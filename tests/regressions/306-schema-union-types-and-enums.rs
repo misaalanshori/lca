@@ -143,7 +143,10 @@ fn an_array_inside_a_union_still_validates_its_items() {
     let err = validate_against_schema(&schema, r#"[1,"two"]"#)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("$[1]: expected integer, found string"), "{err}");
+    assert!(
+        err.contains("$[1]: expected integer, found string"),
+        "{err}"
+    );
 }
 
 /// A `type`-less schema that carries `properties` still validates them. The

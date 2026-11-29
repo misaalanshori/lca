@@ -337,17 +337,59 @@ Constrain the parameters. An enum with three values produces better calls than a
 
 The host validates arguments against this schema before it calls `execute`. An argument that fails validation never reaches the extension. The vocabulary it enforces is `type` (a name or a union of names, so `["string", "null"]` makes a field nullable and both arms are accepted), `enum` (checked whether or not `type` is present, which is what makes `{"enum": ["project", "global"]}` meaningful on its own), `required`, `properties`, and `items`. Validation recurses on the *value*: an object admitted through a union still has its `required` and `properties` checked, and a schema with no `type` at all still validates the `properties` it declares. A type keyword the host does not model is not a rejection.
 
-A tool may declare an output schema and return structured data
-(#49): put the JSON Schema text under the `output-schema` key of
-the schema's extras, and the matching JSON document under the
-`structured_content` key of the result's extras. The model reads
-`content` as text; programmatic callers read `structured_content`
-verbatim, including on error results, which keep their data. The
-host carries both keys opaquely and validates nothing; a declared
-schema for the wire format itself is a later ABI train's job.
-Single-tool guests declare hints the same way: a JSON object under
-the `annotations` extras key lands on the registered spec, where the
-permission prompt can show it. **The keys are MCP's camelCase** —
+### Structured results
+
+A tool may return structured data beside its text, and may **declare** the shape
+of that data. The declaration is a field (gh #353, ADR-0053); the payload is a
+result key, because a payload is arbitrary JSON by definition and a WIT variant
+cannot carry "whatever shape this tool declares":
+
+```rust
+// the declaration, in get-schema() (or in each get-tools() entry)
+Schema {
+    name, description, parameters,
+    output_schema: Some(r#"{"type":"object","properties":{"answer":{"type":"integer"}},"required":["answer"]}"#.to_string()),
+    extras: Vec::new(),
+}
+```
+
+and in the result's `extras`, the matching document under `structured_content`:
+
+```rust
+result.extras.insert("structured_content".to_string(), r#"{"answer":42}"#.to_string());
+```
+
+The model reads `content` as text; programmatic callers read `structured_content`
+verbatim, including on error results, which keep their data.
+
+**The host validates the payload against the declaration** at the boundary, and a
+payload that disagrees is **refused as an error** - the whole result, naming the
+failing path:
+
+```
+tool `report` returned a structured result that does not match its declared output schema:
+  at $.answer: expected integer, found string
+  the extension's schema and its payload disagree; rebuild the extension against this
+  host's `wit/` (docs/extension-authoring.md, "Structured results") or fix the payload
+```
+
+It is not quietly degraded to the text version: if the payload disagrees with the
+declaration, the tool has already failed, and the reader who could fix it is you.
+**Absent means unvalidated**, which is exactly the behaviour before the field
+existed - a tool with no structured result should declare nothing. A declaration
+the host cannot parse refuses the registration rather than acting like no
+declaration at all.
+
+**The vocabulary is the same one the argument path enforces** - `type` (a name or a
+union of names), `enum`, `required`, `properties`, `items` - and a keyword the host
+does not model **matches everything**. A schema written with `oneOf`, `$ref`,
+`patternProperties` or a numeric bound is therefore weaker than it looks: it checks
+what the host understands and passes the rest. Model what you mean with the
+vocabulary above, or expect the check to be partial.
+
+Single-tool guests declare hints the same way they always have: a JSON object under
+the `annotations` extras key lands on the registered spec, where the permission
+prompt can show it. **The keys are MCP's camelCase** —
 `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` —
 which is the spelling every MCP server and every real payload uses. The
 older snake_case spelling (`read_only_hint`, …) is still accepted, so a guest

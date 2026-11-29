@@ -7,6 +7,14 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Changed
+- **A tool can declare the shape of its structured result, and the host enforces it**
+  (gh #353). Extra data a tool returned beside its text (`structured_content`) was
+  unchecked, so a mismatch between what an extension declared and what it produced
+  surfaced as a confused model or a failed parse later on - never at the boundary,
+  never naming the field. A tool now declares a JSON Schema for that payload on its
+  spec, and a payload that disagrees is refused as an error naming the failing path
+  (`at $.answer: expected integer, found string`). A tool that declares nothing
+  behaves exactly as before, and the text the model reads is untouched.
 - **`/handoff` writes the real conversation instead of a notice** (gh #354). Its first
   step - "take a snapshot of the session" - had no channel: a command was handed the
   inline argument and nothing else, so the document could not be built and the command

@@ -2,10 +2,77 @@
 
 ## 0.7 line
 
-Five interface changes on this line: gh #581 and gh #352 add cases to exported
+Six interface changes on this line: gh #581 and gh #352 add cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
 `run` into an ordered plan, gh #354 (below) gives commands a read of the session
-they run in, and gh #407 (below) opened the line with a host-import addition.
+they run in, gh #353 (below) declares a tool's output schema, and gh #407 (below)
+opened the line with a host-import addition.
+
+### gh #353: tools declare their output schema
+
+A tool's structured result crossed as gh #49's untyped `output-schema` extras key,
+so a guest/host skew on the payload surfaced at model-read time - a confused model
+or a failed downstream parse - never at the boundary, and never naming the field
+(ADR-0053).
+
+```wit
+record schema {          // the single-tool world
+  name: string,
+  description: string,
+  parameters: string,
+  /// JSON Schema for this tool's structured result, as JSON text, when it
+  /// declares one.
+  output-schema: option<string>,
+  extras: list<extra-pair>,
+}
+
+record tool-spec {       // the catalog world - same field, same rule
+  name: string,
+  description: string,
+  parameters: string,
+  output-schema: option<string>,
+  exposure: string,
+  namespace: option<tool-namespace>,
+  annotations: option<tool-annotations>,
+  extras: list<extra-pair>,
+}
+```
+
+**Breaking for the contract, inside the open line.** A **record field** is a break
+(the versioning table), so every guest exporting `get-schema` or `get-tools`
+rebuilds - the compiler names each one. No world, name or window moved.
+
+**What the host does with it.** The payload a tool returns under the
+`structured_content` result key is validated against this schema at **both**
+crossings (the single-tool `run` and the catalog `run-tool`), with the argument
+validator the tool-call path already uses. A payload that disagrees is **refused
+as an error**, naming the failing path:
+
+```
+tool `report` returned a structured result that does not match its declared output schema:
+  at $.answer: expected integer, found string
+  the extension's schema and its payload disagree; rebuild the extension against this
+  host's `wit/` (docs/extension-authoring.md, "Structured results") or fix the payload
+```
+
+It is not degraded to the text fallback: a tool whose structured payload
+disagrees with its declaration has already failed, and handing the model the text
+version hides that from everyone who could fix it.
+
+**Absent means unvalidated** - exactly the behaviour before this field - and the
+model-visible `content` path is untouched. A declaration the host cannot parse is
+a **refused registration**, not a silent no-op.
+
+**The vocabulary is this host's, not JSON Schema's**: `type` (a name or a union of
+names), `enum`, `required`, `properties`, `items`. A keyword it does not model
+matches everything, so a schema built on `oneOf`/`$ref`/numeric bounds is weaker
+than it looks.
+
+**What an author must do:** rebuild against the 0.7 `wit/` and move the schema text
+from the spec's extras key into the typed field. The extras key is still **read**
+as a compatibility fallback for one minor version (the typed field wins when both
+are present), so a guest that has not moved yet keeps being validated; its removal
+condition and scan row are in `docs/abi-versioning.md`'s "Compatibility reads".
 
 ### gh #354: `command` can read the session's own turns
 
