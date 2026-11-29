@@ -30,6 +30,7 @@ debug-trace = [
     "lca-session/debug-trace",
     "lca-registry/debug-trace",
     "lca-ext-host/debug-trace",
+    "lca-ui/debug-trace",
     "lca-permissions/debug-trace",
     "lca-tools/debug-trace",
 ]

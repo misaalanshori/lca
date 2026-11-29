@@ -7,6 +7,12 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+# Gh #393: forwards to the debug crate's own switch, the same passthrough every
+# instrumented crate carries (gh #258). Off, the transcript's two `lca_debug::ui`
+# calls compile to nothing.
+debug-trace = ["lca-debug/debug-trace"]
+
 [dependencies]
 lca-tui = { path = "../lca-tui" }
 lca-protocol = { path = "../lca-protocol" }

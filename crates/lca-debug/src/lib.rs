@@ -97,6 +97,7 @@ fn emit_inner(domain: Domain, name: &str, detail: &str) {
         Domain::Net => tracing::info!(target: "lca_net", event = name, detail = %detail),
         Domain::Wasm => tracing::info!(target: "lca_wasm", event = name, detail = %detail),
         Domain::Registry => tracing::info!(target: "lca_registry", event = name, detail = %detail),
+        Domain::Ui => tracing::info!(target: "lca_ui", event = name, detail = %detail),
     }
 }
 
