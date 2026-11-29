@@ -423,7 +423,9 @@ fn every_shipped_manifest_parses() {
 /// A regex over a markdown table is a shortcut with a known limit: the rows are
 /// `` | `world` | description | `` and a reformat to different columns makes this
 /// row fail rather than pass silently - the `at least 16` assertion is what
-/// catches that.
+/// catches that. The scan is bounded by the next heading for the same reason gh #149
+/// found it mattered: the guide grew a second table whose first column is a
+/// backticked lowercase word, and an unbounded scan read `render` as a world.
 #[test]
 fn the_documented_worlds_match_the_vocabulary() {
     let doc = std::fs::read_to_string(concat!(
@@ -435,6 +437,10 @@ fn the_documented_worlds_match_the_vocabulary() {
         .split("### The `worlds` list")
         .nth(1)
         .expect("the worlds section exists");
+    // Stop at the next heading: the row is about *this* table, and a later table
+    // whose first column happens to be a backticked lowercase word (the vocabulary
+    // tables gh #149 added) would otherwise be parsed as more worlds.
+    let section = section.split("\n### ").next().unwrap_or(section);
     let mut documented: Vec<String> = Vec::new();
     for line in section.lines() {
         let Some(rest) = line.trim().strip_prefix("| `") else {

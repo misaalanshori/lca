@@ -353,7 +353,7 @@ longer compiles.
 |---|---|---|
 | a tool result's `status` | `tool-status` | `ok`, `error`, `denied`, `timeout` |
 | a message's `role` | `message-role` | `system`, `user`, `assistant`, `tool` |
-| `render`/`handle(region)` | `ui-region` | `status-line`, `footer`, `panel`, `modal` |
+| a UI region (`render`/`handle`'s argument) | `ui-region` | `status-line`, `footer`, `panel`, `modal` |
 | `on-post-turn-end(status)`, a settle summary's `status` | `turn-status` | `ok`, `error` |
 | a session record's `kind` | `session-kind` | the log's twenty `t` tags |
 | a nested call's parent | `tool-call.parent` | an `option<string>`: the call that made this one |
