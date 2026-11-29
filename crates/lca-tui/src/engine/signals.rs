@@ -150,11 +150,38 @@ pub enum Suspended {
 /// The caller must have restored the terminal first: the whole point of a
 /// suspend is to hand the tty back to the shell.
 ///
-/// Deferred by the brief, deliberately: pi keeps a Node timer alive across the
-/// stop and shields `SIGINT` while suspended. Neither is a Rust problem - the
-/// threads exist independently of any event loop - so this is the plain
-/// suspend, and the report names the two guards as still owed if a live
-/// `Ctrl+C` in the background turns out to be able to kill a suspended LCA.
+/// # The two guards pi has, and why only one of them is a Rust question
+///
+/// pi keeps a Node timer alive across the stop so the event loop does not exit
+/// while suspended, and shields `SIGINT` while suspended. **The first is not a
+/// Rust question**: LCA's reader, resize and renderer threads are real OS
+/// threads that outlive any event loop, and `ProgramStatus` (gh #369) is this
+/// tree's equivalent of the ref'd handle - so there is nothing to keep alive.
+///
+/// **The second was measured rather than assumed** (2026-11-29, real tmux pane,
+/// `bash -i`, the binary under test), with three deliveries to a stopped LCA:
+///
+/// | delivery | result |
+/// |---|---|
+/// | `Ctrl+C` typed at the terminal (the ordinary path) | **does not reach it** - LCA stays stopped (`Tl`) while the shell takes the `^C`, because a stopped job is not the foreground process group and the tty's `ISIG` path delivers to the foreground one |
+/// | `kill -INT <pid>` | **pending, then kills it on `fg`**: the shell reports `130` (128 + `SIGINT`) and the frame never repaints |
+/// | `kill -INT -<pgid>` | the same, and it does **not** reach a running command: LCA puts each child in its own process group, so the child (`sh -c sleep 40` + `sleep 40`) survived its parent |
+///
+/// **No shield is installed, and that is the decision rather than an omission.**
+/// Only an explicit `kill` can reach a suspended LCA, and an explicit `kill -INT`
+/// is a deliberate act aimed at the process: ignoring it while stopped would
+/// silently discard the request (the brief forbids merely *deferring* it to the
+/// resume), and it would make LCA the one program on the machine that ignores a
+/// signal every other program honours. What the shield could buy is smaller than
+/// what it costs: the ordinary path cannot reach us at all, and a `SIGTERM` must
+/// keep winning anyway - a shield that swallowed that would be a blind spot, not
+/// a guard.
+///
+/// What *was* wrong next to it is fixed: the main-screen renderer used to repaint
+/// after the resume from a stale row index, so the frame landed on top of the
+/// shell's prompt (`Screen::handoff_away`/`handoff_back` in `lca-ui`'s `run.rs`).
+/// The receipt is `crates/lca-cli/tests/e2e_terminal.rs`'s
+/// `a_suspend_round_trips_and_a_later_ctrl_c_still_cancels_a_turn`.
 #[cfg(unix)]
 #[allow(unsafe_code)] // documented exemption: one `kill(2)` call, as in `sigpipe`
 pub fn suspend() -> Suspended {

@@ -7,6 +7,14 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **The frame after `Ctrl+Z` and `fg` is no longer written over the shell's prompt**
+  (gh #403). In main-screen mode the renderer repainted from where it believed the
+  cursor was, but a suspended LCA's terminal belongs to the shell while it is stopped:
+  the shell printed its prompt there, and the first resumed frame landed on top of it
+  (`lca403$ fg` and the model badge overlapping). Both handoff directions now reset the
+  terminal's line discipline around the stop - a newline of its own for the shell on the
+  way out, and a dropped render bookkeeping plus a fresh append on the way back. The
+  fullscreen renderer is unchanged: it owns its surface and re-enters it.
 - **A cancel that lands at the instant a turn ends now always interrupts the
   turn's extensions** (gh #610). `CancelFlag::cancel` published the cancelled flag
   before it took the list of registered callbacks, so a turn woken by that flag -

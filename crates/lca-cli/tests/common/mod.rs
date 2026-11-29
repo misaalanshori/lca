@@ -667,14 +667,16 @@ impl Tmux {
         }
     }
 
-    pub fn spawn(
-        &self,
+    /// The sandbox environment a pane starts with: `cd` into the project, then
+    /// every variable the binary expects. Split out so a pane that runs a
+    /// **shell** rather than LCA (gh #403's suspend receipt) starts with the
+    /// same environment, instead of a second copy that drifts.
+    fn pane_env(
         sandbox: &Sandbox,
         mock: Option<&Mock>,
         with_key: bool,
         extra_env: &[(&str, &str)],
-        args: &[&str],
-    ) {
+    ) -> String {
         let key = if with_key {
             " OPENAI_API_KEY=test-key"
         } else {
@@ -701,18 +703,56 @@ impl Tmux {
             .iter()
             .map(|(key, value)| format!(" {key}={value}"))
             .collect();
-        let arguments: String = args.iter().map(|arg| format!(" {arg}")).collect();
-        let command = format!(
+        format!(
             "cd {project} && HOME={home} USERPROFILE={home} XDG_DATA_HOME={data} \
              APPDATA={data} LOCALAPPDATA={data} XDG_CONFIG_HOME={config} \
-             LCA_UPDATE_CHECK=false{endpoint}{key}{model}{colorterm}{extra} {bin}{arguments}",
+             LCA_UPDATE_CHECK=false{endpoint}{key}{model}{colorterm}{extra}",
             project = sandbox.project().display(),
             home = sandbox.home.display(),
             data = sandbox.data.display(),
             config = sandbox.home.join(".config").display(),
-            bin = env!("CARGO_BIN_EXE_lca"),
-        );
+        )
+    }
+
+    pub fn spawn(
+        &self,
+        sandbox: &Sandbox,
+        mock: Option<&Mock>,
+        with_key: bool,
+        extra_env: &[(&str, &str)],
+        args: &[&str],
+    ) {
+        let env = Self::pane_env(sandbox, mock, with_key, extra_env);
+        let arguments: String = args.iter().map(|arg| format!(" {arg}")).collect();
+        let command = format!("{env} {} {arguments}", env!("CARGO_BIN_EXE_lca"));
         self.spawn_raw(&command);
+    }
+
+    /// Start the pane as a **job-control shell** instead of LCA, with the same
+    /// sandbox environment and the binary exported as `LCA_BIN` (gh #403's
+    /// suspend receipt).
+    ///
+    /// Why the shell matters: `Ctrl+Z` reaches a pane through job control, and a
+    /// pane whose only process is LCA is an **orphaned process group** - the
+    /// kernel discards the stop signal there (measured), so `Ctrl+Z` in the
+    /// ordinary harness pane does nothing at all. A shell in the same session
+    /// keeps the group resumable, and `fg` is the resume a user types.
+    pub fn spawn_shell(&self, sandbox: &Sandbox, mock: Option<&Mock>) {
+        let env = Self::pane_env(sandbox, mock, true, &[]);
+        self.spawn_raw(&format!(
+            "export PS1='lca403$ '; {env} LCA_BIN={} bash --norc -i",
+            env!("CARGO_BIN_EXE_lca")
+        ));
+    }
+
+    /// The pane's own process id (the shell for [`Tmux::spawn_shell`], LCA for
+    /// [`Tmux::spawn`]).
+    pub fn pane_pid(&self) -> u32 {
+        let out = Self::tmux(&["list-panes", "-t", &self.name, "-F", "#{pane_pid}"]);
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .expect("pane pid")
     }
 
     /// Start this session with an arbitrary shell command.

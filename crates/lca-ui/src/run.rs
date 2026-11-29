@@ -44,6 +44,39 @@ impl Screen {
         }
     }
 
+    /// Hand the terminal away for a while and come back (`Ctrl+Z`, gh #403).
+    ///
+    /// The two halves exist because the two renderers know different things.
+    /// The alt screen owns the whole surface, so leaving and re-entering it is
+    /// enough. **The main screen does not own it**: the shell printed its prompt
+    /// and whatever the user typed while we were stopped, so both directions need
+    /// the terminal's line discipline reset around us —
+    ///
+    /// * away: the cursor is at the end of our last painted row, and a job-control
+    ///   shell writes its prompt *at* the cursor, so without a newline the prompt
+    ///   lands on top of the frame (measured on a real pane);
+    /// * back: every relative move the renderer would make is off by however many
+    ///   rows the shell used, so its bookkeeping is dropped and the next paint is
+    ///   a fresh append below the prompt, which is the honest answer - the screen
+    ///   is not ours any more.
+    pub(crate) fn handoff_away(&mut self, term: &mut dyn Terminal) {
+        self.leave(term, true);
+        if let Screen::Main(_) = self {
+            term.write("\r\n");
+        }
+    }
+
+    /// The other half of [`Screen::handoff_away`].
+    pub(crate) fn handoff_back(&mut self, term: &mut dyn Terminal) {
+        match self {
+            Screen::Alt(r) => r.enter(term),
+            Screen::Main(r) => {
+                r.reset_render_state();
+                term.write("\r\n");
+            }
+        }
+    }
+
     /// The teardown contract. `preserve = false` is an exit: both
     /// renderers park the cursor on a fresh line below what they rendered
     /// so the returning shell prompt cannot overwrite it (gh #33).

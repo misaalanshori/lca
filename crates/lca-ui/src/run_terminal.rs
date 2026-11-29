@@ -132,14 +132,15 @@ pub(crate) fn suspend(
     if suspend_refusal(supported).is_some() {
         return Suspended::Unsupported;
     }
-    // A handoff, not an exit: `preserve = true` keeps the transcript on the
-    // alt screen's own stack so the resume puts the same frame back.
-    screen.leave(terminal, true);
+    // A handoff, not an exit: the alt screen keeps the transcript on its own
+    // stack, and the main screen parks the cursor so the shell's own prompt gets a
+    // line of its own (`Screen::handoff_away`, gh #403's resume receipt).
+    screen.handoff_away(terminal);
     terminal.stop();
     let suspended = signals::suspend();
     if suspended == Suspended::Resumed {
         restart_reader(terminal, input_tx, resize_tx, early_receiver);
-        screen.enter(terminal);
+        screen.handoff_back(terminal);
     }
     suspended
 }
