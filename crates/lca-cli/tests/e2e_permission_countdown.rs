@@ -116,6 +116,9 @@ fn an_untouched_permission_modal_runs_the_tool_at_its_announced_second() {
     // three seconds cannot be evidence about a one-second promise, and the close
     // tolerance below is this number instead of a constant.
     let mut capture_costs: Vec<Duration> = Vec::new();
+    // Consecutive number-less captures; see the closure arm below (`gh #608`'s class:
+    // the harness saw a torn frame and called it a closed modal).
+    let mut blanks = 0u32;
     while Instant::now() < deadline {
         let capture_started = Instant::now();
         let pane = session.capture();
@@ -133,9 +136,20 @@ fn an_untouched_permission_modal_runs_the_tool_at_its_announced_second() {
             }
             last_shown = Some((elapsed, second));
             closed_at = None;
-        } else if last_shown.is_some() && closed_at.is_none() {
-            closed_at = Some(elapsed);
-            break;
+            blanks = 0;
+        } else if last_shown.is_some() {
+            // **A closed modal needs two consecutive number-less captures**, not one.
+            // The renderer clears a row and then writes it, so a capture taken between
+            // the two sees a torn frame with no countdown in it - and this row treated
+            // that as the end of the modal. Measured on CI's macOS runner (2026-11-29):
+            // `29` at +0.70 s, one blank at +0.73 s, loop over at +1.36 s, and the
+            // paint clause reported "only 1 capture(s) saw a number" while the modal was
+            // still up and correct. Two in a row is a state, one is a paint in flight.
+            blanks += 1;
+            if blanks >= 2 {
+                closed_at = Some(elapsed);
+                break;
+            }
         }
         std::thread::sleep(POLL_INTERVAL);
     }
@@ -292,8 +306,14 @@ struct Paint {
 #[cfg(unix)]
 fn countdown_rate_violation(paints: &[Paint]) -> Option<String> {
     if paints.len() < 2 {
+        // Reachable now only when the modal really did leave the pane after a single
+        // numbered sample (two consecutive blanks close it), which means the run cannot
+        // show the number advancing at all - and the effect clauses below will say
+        // whether the tool still ran. Named as a cadence fact so a reader does not go
+        // looking for a frozen clock that nothing here observed.
         return Some(format!(
-            "the countdown repainted at least once: only {} capture(s) saw a number: {paints:?}",
+            "the modal left the pane after {} numbered capture(s), so the repaint rate \
+             cannot be judged from this run: {paints:?}",
             paints.len()
         ));
     }
