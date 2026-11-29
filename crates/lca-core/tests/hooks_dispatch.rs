@@ -292,20 +292,26 @@ async fn a_trapping_extension_is_reported_and_the_session_survives() {
 // Verifies: FR-CONC-1 (cancelling a turn interrupts a running extension
 // call rather than waiting for its fuel or natural end).
 //
-// Turn-one half: always on, every platform. Turn one's cancellation
-// assertions passed on Windows both times the second turn hung, so this
-// half carries the FR-CONC-1 contract where the full test cannot run.
-// The second-turn half lives in
-// `a_fresh_turn_starts_clean_after_cancellation` below, quarantined on
-// Windows with its own breakdown diagnostics.
-// Quarantined under testing-plan section 13 (2026-10-07, gh #190):
-// the 150ms canceller traps late under load (27s local full-suite run,
-// three hosted-runner firings) — the epoch-bump absorption race is
-// unnamed. Turn-one carried FR-CONC-1; it returns with #190 fixed.
-// The guard prints an elapsed breakdown when it fires so the next
-// observation names the phase. Remove the ignore to un-quarantine.
+// **Un-quarantined 2026-11-30 (gh #190)** by changing what the row asserts, not
+// by making the old assertion pass. It used to claim the trap with a stop reason
+// plus a 3-second promptness bound, and neither proves it: the turn ends
+// `Cancelled` just as well when the cancel lands *before* the guest starts (where
+// `arm` carries the flag into the next call), and a wall-clock bound measures the
+// harness under load rather than the trap. So the row now states the claim in the
+// three observables that make it:
+//
+// 1. a call is **in flight** (`WasmExtension::in_flight`) when the cancel is
+//    sent - the handshake the issue's exit criteria name, instead of a 150 ms
+//    sleep that under load can land before the guest exists;
+// 2. the guest **trapped** (`WasmExtension::interrupt_traps`, gh #190's receipt
+//    from `classify`'s `Trap::Interrupt` arm);
+// 3. the turn ended `Cancelled` and kept its records.
+//
+// No wall-clock window remains beyond the 30 s hang guard, which exists to fail a
+// hang and prints a breakdown when it fires. The second-turn half lives in
+// `a_fresh_turn_starts_clean_after_cancellation` below, quarantined on Windows
+// with its own breakdown diagnostics and untouched by this change.
 #[tokio::test]
-#[ignore = "cancel traps late under load - tracked in gh #190"]
 async fn cancelling_a_turn_interrupts_a_running_extension_call() {
     let root = scratch("cancel-ext");
     let env = Arc::new(HostEnvironment {
@@ -332,11 +338,13 @@ async fn cancelling_a_turn_interrupts_a_running_extension_call() {
         },
         env,
     );
-    let wasm = host
-        .load(CONFORMANCE_WASM, CONFORMANCE_MANIFEST)
-        .expect("load");
+    let wasm: Arc<lca_ext_host::WasmExtension> = Arc::new(
+        host.load(CONFORMANCE_WASM, CONFORMANCE_MANIFEST)
+            .expect("load"),
+    );
     let mut registry = ExtensionRegistry::new();
-    registry.register(Arc::new(wasm));
+    // The row reads the cancellation receipt off the handle, so keep one.
+    registry.register(wasm.clone());
 
     let provider = FakeProvider::builder()
         .turn(|t| {
@@ -351,13 +359,30 @@ async fn cancelling_a_turn_interrupts_a_running_extension_call() {
         .build();
     let mut h = harness("cancel-ext", provider, registry);
 
+    // The handshake (gh #190): cancel only once a call is inside the guest, so the
+    // claim under test is "the cancel reaches a *running* guest" rather than
+    // "the cancel happened to arrive at some point". A cancel that arrives before
+    // the guest exists is a different fact - it is carried by `arm`'s re-arm into
+    // the next call, and `interrupt_receipt_190` pins it - and asserting the trap
+    // here would be asserting it about a guest that never ran.
     let cancel = lca_tools::CancelFlag::new();
+    let sent_while_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let traps_before = wasm.interrupt_traps();
     // A plain thread: the sync extension call occupies the test's
     // current-thread runtime, so the canceller must not depend on it.
     let canceller = {
         let flag = cancel.clone();
+        let handle = wasm.clone();
+        let sent = sent_while_running.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while handle.in_flight() == 0 {
+                if std::time::Instant::now() > deadline {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            sent.store(true, std::sync::atomic::Ordering::SeqCst);
             flag.cancel();
         })
     };
@@ -374,30 +399,43 @@ async fn cancelling_a_turn_interrupts_a_running_extension_call() {
         None,
         h.config.clone(),
     );
-    // The timeout is a hang guard, not the requirement - the assertion
-    // below is the requirement. It fired twice on Windows: first at 10s
-    // (starved runner, CI 36770068204, rerun green), then at 30s (CI
-    // 36864779928, 2026-10-01), and the second firing was diagnosed
-    // rather than quarantined: the cancel's epoch bump was absorbed by
-    // the store's own deadline set during setup (`current_epoch + 1`
-    // measured from set time), so the guest never trapped. Fixed by
-    // re-arming the interrupt after the deadline is set and clearing it
-    // at the turn boundary (`Dispatch::turn_started`); the 30s guard
-    // stays.
-    let outcome = tokio::time::timeout(
+    // The timeout is a hang guard, not the requirement - the assertions below are
+    // the requirement. It fired twice on Windows: at 10s (CI 36770068204, starved
+    // runner, rerun green) and at 30s (CI 36864779928, 2026-10-01), and the second
+    // firing was diagnosed rather than quarantined: the cancel's epoch bump was
+    // absorbed by the store's own deadline set during setup (`current_epoch + 1`
+    // measured from set time), so the guest never trapped. Fixed by re-arming the
+    // interrupt after the deadline is set and clearing it at the turn boundary
+    // (`Dispatch::turn_started`); the guard stays, and it prints a breakdown when
+    // it fires so the next observation names the phase.
+    let outcome = match tokio::time::timeout(
         std::time::Duration::from_secs(30),
         agent.run_turn("spin", &mut sink, &cancel),
     )
     .await
-    .expect("the turn returns");
+    {
+        Ok(outcome) => outcome,
+        Err(_) => panic!(
+            "the turn was still running after 30 s; {}; traps={} in_flight={}",
+            cancel_breakdown(&h, &sink, started.elapsed()),
+            wasm.interrupt_traps() - traps_before,
+            wasm.in_flight()
+        ),
+    };
     canceller.join().expect("canceller");
-    assert_eq!(outcome.stop_reason, StopReason::Cancelled);
-    // From cancel (150ms in) to return: epoch interruption, not fuel
-    // exhaustion (the budget here is u64::MAX).
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
-        "the spinning call stopped promptly, took {:?}",
-        started.elapsed()
+        sent_while_running.load(std::sync::atomic::Ordering::SeqCst),
+        "the cancel was sent while a call was in flight (a cancel that lands before \
+         the guest starts would prove nothing about trapping it)"
+    );
+    assert_eq!(outcome.stop_reason, StopReason::Cancelled);
+    // The claim, from the guest's side: the cancel trapped it. Without this the
+    // row would pass on a cancel the loop noticed between rounds and never took
+    // into a running guest.
+    assert!(
+        wasm.interrupt_traps() > traps_before,
+        "the guest trapped on the epoch a cancel bumps (before {traps_before}, after {})",
+        wasm.interrupt_traps()
     );
     let read = h.store.read(&h.session).expect("read");
     assert!(

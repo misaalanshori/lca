@@ -53,9 +53,17 @@ fn read(rel: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"))
 }
 
-/// The host source that owns the trap seam.
+/// The host sources that own the trap seam: `CallError::Trap`'s shape lives in
+/// `lib.rs` (it is the error enum every caller matches), the vocabulary and the
+/// classification in `failure.rs`. Gh #190's receipt moved into the same file by
+/// gate 11, so the seam is two files now rather than one - joined here so every row
+/// below still asserts about the seam as a whole instead of one arbitrary half.
 fn host() -> String {
-    read("crates/lca-ext-host/src/lib.rs")
+    format!(
+        "{}\n{}",
+        read("crates/lca-ext-host/src/lib.rs"),
+        read("crates/lca-ext-host/src/failure.rs")
+    )
 }
 
 // Verifies: gh #403 gap 5 - **the trap error carries a class, not a raw string.** The

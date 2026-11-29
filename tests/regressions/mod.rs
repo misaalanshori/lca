@@ -21,6 +21,9 @@ mod declared_output_schema;
 // strings, no conversion defaults, no guest spells a role by hand).
 #[path = "149-typed-wit-vocabularies.rs"]
 mod typed_wit_vocabularies;
+// Gh #190: the FR-CONC-1 row asserts the trap (handshake + receipt), not a clock.
+#[path = "190-cancel-asserts-the-trap.rs"]
+mod cancel_asserts_the_trap;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;
