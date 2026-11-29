@@ -435,8 +435,9 @@ pub fn spawn_direct(program: &str, args: &[String], cwd: &Path) -> std::io::Resu
 /// so it cannot go through [`TreeChild`] (which pipes all three). It also used to be
 /// the one spawn with **no** teardown at all beyond `wait`: killing LCA left the
 /// command holding the terminal, and on Windows there was not even a Job Object.
-/// Both are the same defect as the piped transports' and get the same answer - a
-/// [`DeathWatch`] on POSIX, a kill-on-close Job Object on Windows.
+/// Both are the same defect as the piped transports' and get the same answer: the
+/// pipe-and-helper floor on POSIX (private to this module, because it is not an API -
+/// only the answer is), a kill-on-close Job Object on Windows.
 ///
 /// Returns the shell-convention exit code (128 + signal when signalled).
 pub fn spawn_inherited(program: &str, args: &[String], cwd: &Path) -> std::io::Result<i32> {
