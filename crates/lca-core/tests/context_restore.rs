@@ -89,10 +89,10 @@ impl ExtensionDispatch for ProbeTransform {
     ) -> DispatchFuture<'a, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
     fn on_attention_required<'a>(
@@ -287,10 +287,10 @@ impl ExtensionDispatch for SettleForever {
     ) -> DispatchFuture<'a, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
     fn on_attention_required<'a>(
@@ -302,12 +302,12 @@ impl ExtensionDispatch for SettleForever {
     fn on_session_close(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_turn_end<'a>(
-        &'a self,
+    fn on_turn_end(
+        &self,
         _rounds: u32,
         _tool_calls: u32,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<SettleDecision, DispatchError>> {
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<SettleDecision, DispatchError>> {
         Box::pin(std::future::ready(Ok(SettleDecision {
             append: Some("more".to_string()),
             continue_once: true,

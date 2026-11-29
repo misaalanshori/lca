@@ -666,10 +666,10 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
-    ) -> lca_ext_abi::DispatchFuture<'a, Result<(), lca_protocol::DispatchError>> {
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<(), lca_protocol::DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
 
@@ -720,6 +720,29 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
             is_error: None,
         };
         Box::pin(std::future::ready(Ok(patch)))
+    }
+
+    fn on_turn_end(
+        &self,
+        rounds: u32,
+        _tool_calls: u32,
+        status: lca_protocol::TurnStatus,
+    ) -> lca_ext_abi::DispatchFuture<
+        'static,
+        Result<lca_protocol::SettleDecision, lca_protocol::DispatchError>,
+    > {
+        // Gh #149: the settle echo, identical to the guest's - the same marker,
+        // the same sentence, so the cross-mode row compares two answers rather
+        // than one side against a default.
+        let decision = if rounds == crate::TURN_STATUS_ECHO_ROUNDS {
+            lca_protocol::SettleDecision {
+                append: Some(format!("settle-echo: {}", status.as_str())),
+                continue_once: false,
+            }
+        } else {
+            lca_protocol::SettleDecision::default()
+        };
+        Box::pin(std::future::ready(Ok(decision)))
     }
 
     fn on_session_before_compact<'a>(

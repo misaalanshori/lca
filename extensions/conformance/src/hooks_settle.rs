@@ -13,7 +13,21 @@ use exports::lca::ext::hook_turn_end::{Guest as TurnEndGuest, SettleDecision, Se
 pub struct HooksSettleComponent;
 
 impl TurnEndGuest for HooksSettleComponent {
-    fn on_turn_end(_summary: SettleSummary) -> SettleDecision {
+    fn on_turn_end(summary: SettleSummary) -> SettleDecision {
+        if summary.rounds == crate::TURN_STATUS_ECHO_ROUNDS {
+            // Gh #149: how the turn ended is a two-case enum on the wire now.
+            // Echoing which case arrived is the only channel this world has to
+            // report, and it is what makes the host's `turn-status` mapping
+            // observable instead of merely compiled.
+            let seen = match summary.status {
+                lca::ext::types::TurnStatus::Ok => "ok",
+                lca::ext::types::TurnStatus::Error => "error",
+            };
+            return SettleDecision {
+                append: Some(format!("settle-echo: {seen}")),
+                continue_once: false,
+            };
+        }
         SettleDecision {
             append: None,
             continue_once: false,

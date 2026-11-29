@@ -61,14 +61,27 @@ fn to_wit(widget: lca_protocol::Widget) -> WasmWidget {
     }
 }
 
+/// Gh #149: the scripting tables key on the region's name; the crossing's enum is
+/// spelled out here once, so a fifth region is a compile error rather than an
+/// empty render.
+fn region_name(region: lca::ext::types::UiRegion) -> &'static str {
+    use lca::ext::types::UiRegion as R;
+    match region {
+        R::StatusLine => "status-line",
+        R::Footer => "footer",
+        R::Panel => "panel",
+        R::Modal => "modal",
+    }
+}
+
 impl RenderGuest for UiWasm {
-    fn render(region: String) -> Option<Vec<WasmWidget>> {
-        crate::ui_script(&region).map(|nodes| nodes.into_iter().map(to_wit).collect())
+    fn render(region: lca::ext::types::UiRegion) -> Option<Vec<WasmWidget>> {
+        crate::ui_script(region_name(region)).map(|nodes| nodes.into_iter().map(to_wit).collect())
     }
 }
 
 impl InteractionGuest for UiWasm {
-    fn handle(region: String, input: WasmInput) -> WasmEffect {
+    fn handle(region: lca::ext::types::UiRegion, input: WasmInput) -> WasmEffect {
         let input = match input {
             WasmInput::Key(key) => lca_protocol::UiInput::Key { key },
             WasmInput::Submit(text) => lca_protocol::UiInput::Submit { text },
@@ -77,7 +90,7 @@ impl InteractionGuest for UiWasm {
             WasmInput::Click((col, row)) => lca_protocol::UiInput::Click { col, row },
             WasmInput::Scroll(delta) => lca_protocol::UiInput::Scroll { delta },
         };
-        match crate::ui_event_script(&region, &input) {
+        match crate::ui_event_script(region_name(region), &input) {
             lca_protocol::UiEffect::None => WasmEffect::None,
             lca_protocol::UiEffect::CloseModal => WasmEffect::CloseModal,
             lca_protocol::UiEffect::OpenModal => WasmEffect::OpenModal,

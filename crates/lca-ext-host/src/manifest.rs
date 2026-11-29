@@ -69,7 +69,7 @@ pub struct Manifest {
     pub tools: bool,
     /// The `ui` regions this manifest declares (capability catalog's
     /// four-region enum; empty means no rendering rights at all).
-    pub ui_regions: Vec<String>,
+    pub ui_regions: Vec<lca_protocol::UiRegion>,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -274,7 +274,7 @@ impl Manifest {
         let mut parsed_credentials = false;
         let mut parsed_completion = false;
         let mut tools = false;
-        let mut parsed_ui_regions: Vec<String> = Vec::new();
+        let mut parsed_ui_regions: Vec<lca_protocol::UiRegion> = Vec::new();
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -488,7 +488,7 @@ impl Manifest {
             parsed_oauth = oauth;
             parsed_credentials = credentials;
             parsed_completion = completion;
-            let mut ui_regions = Vec::new();
+            let mut ui_regions: Vec<lca_protocol::UiRegion> = Vec::new();
             if let Some(cap) = table.get("ui") {
                 let regions = cap
                     .get("regions")
@@ -502,17 +502,23 @@ impl Manifest {
                     let region = region.as_str().ok_or_else(|| {
                         LoadError::InvalidManifest("ui regions are strings".into())
                     })?;
-                    if !matches!(region, "status-line" | "footer" | "panel" | "modal") {
-                        return Err(LoadError::InvalidManifest(format!(
-                            "`{region}` is not one of status-line, footer, panel, modal"
-                        )));
-                    }
-                    if ui_regions.contains(&region.to_string()) {
+                    // Gh #149: one vocabulary, the protocol's `UiRegion`, so the
+                    // refusal copy and the four names come from the type rather
+                    // than from a second list here.
+                    let parsed = lca_protocol::UiRegion::parse(region).ok_or_else(|| {
+                        let names = lca_protocol::UiRegion::ALL
+                            .iter()
+                            .map(|region| region.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        LoadError::InvalidManifest(format!("`{region}` is not one of {names}"))
+                    })?;
+                    if ui_regions.contains(&parsed) {
                         return Err(LoadError::InvalidManifest(format!(
                             "duplicate ui region `{region}`"
                         )));
                     }
-                    ui_regions.push(region.to_string());
+                    ui_regions.push(parsed);
                 }
             }
             parsed_ui_regions = ui_regions;

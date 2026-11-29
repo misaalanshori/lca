@@ -528,10 +528,10 @@ impl ExtensionDispatch for SettleOnce {
     ) -> DispatchFuture<'a, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
     fn on_attention_required<'a>(
@@ -543,12 +543,12 @@ impl ExtensionDispatch for SettleOnce {
     fn on_session_close(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_turn_end<'a>(
-        &'a self,
+    fn on_turn_end(
+        &self,
         _rounds: u32,
         _tool_calls: u32,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<lca_protocol::SettleDecision, DispatchError>> {
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<lca_protocol::SettleDecision, DispatchError>> {
         let mut continued = self.continued.lock().expect("continued");
         let decision = if *continued {
             lca_protocol::SettleDecision::default()
@@ -615,10 +615,10 @@ impl ExtensionDispatch for StreamLog {
     ) -> DispatchFuture<'a, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
     fn on_attention_required<'a>(

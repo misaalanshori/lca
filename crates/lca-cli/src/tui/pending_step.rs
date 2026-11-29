@@ -165,9 +165,9 @@ mod tests {
             Box::pin(std::future::ready(Ok(())))
         }
 
-        fn on_post_turn_end<'a>(
-            &'a self,
-            _status: &'a str,
+        fn on_post_turn_end(
+            &self,
+            _status: lca_protocol::TurnStatus,
         ) -> lca_ext_abi::DispatchFuture<'static, Result<(), lca_protocol::DispatchError>> {
             Box::pin(std::future::ready(Ok(())))
         }

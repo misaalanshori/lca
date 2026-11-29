@@ -342,26 +342,39 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
     }
 
     fn ui_regions(&self) -> Vec<String> {
-        self.inner.ui_regions.clone()
+        // The trait still speaks strings (the interface layer keys its scroll
+        // state by region name); the *vocabulary* is `UiRegion`, and this is the
+        // one place it is spelled out for that boundary.
+        self.inner
+            .ui_regions
+            .iter()
+            .map(|region| region.as_str().to_string())
+            .collect()
     }
 
     fn render(&self, region: &str) -> Result<Option<lca_protocol::WidgetTree>, DispatchError> {
-        if !self.worlds().contains(&World::Ui) || !self.inner.ui_regions.iter().any(|r| r == region)
-        {
+        let Some(region) = declared_region(&self.inner, region) else {
+            // Gh #149: an unknown spelling is a refusal that names the value,
+            // never a `None` that looks like an empty region. Nothing in this
+            // tree can reach it - the interface passes literals and the manifest
+            // is parsed into the enum - so this is the guard for a future caller
+            // that builds a region name from data.
+            return Err(unknown_region(region));
+        };
+        if !self.worlds().contains(&World::Ui) || !self.inner.ui_regions.contains(&region) {
             if self.worlds().contains(&World::Ui) {
                 // Declared the world but not this region: the denial is
                 // recorded, the export is never called (catalog `ui`).
-                self.inner.cap.note_ui_denial(region);
+                self.inner.cap.note_ui_denial(region.as_str());
             }
             return Ok(None);
         }
-        let region = region.to_string();
         // Frame-time call: the same blocking thread a registration call
         // uses (Wasmtime's sync WASI needs no runtime poll). A small
         // wasm component answers within the frame budget; ponytail:
         // measure with NFR-4's numbers if a heavy extension ever
         // misses it.
-        self.blocking(move |inner| render_work(inner, &region))
+        self.blocking(move |inner| render_work(inner, region))
             .map_err(|err| to_dispatch(err, self.name()))
     }
 
@@ -370,13 +383,14 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         region: &str,
         input: &lca_protocol::UiInput,
     ) -> Result<lca_protocol::UiEffect, DispatchError> {
-        if !self.worlds().contains(&World::Ui) || !self.inner.ui_regions.iter().any(|r| r == region)
-        {
+        let Some(region) = declared_region(&self.inner, region) else {
+            return Err(unknown_region(region));
+        };
+        if !self.worlds().contains(&World::Ui) || !self.inner.ui_regions.contains(&region) {
             return Ok(lca_protocol::UiEffect::None);
         }
-        let region = region.to_string();
         let input = input.clone();
-        self.blocking(move |inner| event_work(inner, &region, &input))
+        self.blocking(move |inner| event_work(inner, region, &input))
             .map_err(|err| to_dispatch(err, self.name()))
     }
 
@@ -481,18 +495,21 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         })
     }
 
-    fn on_post_turn_end<'a>(
-        &'a self,
-        status: &'a str,
-    ) -> lca_ext_abi::DispatchFuture<'a, Result<(), DispatchError>> {
+    fn on_post_turn_end(
+        &self,
+        status: lca_protocol::TurnStatus,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
+        let inner = self.inner.clone();
+        let name = inner.name.clone();
         Box::pin(async move {
-            if !self.worlds().contains(&World::Hooks) {
+            if !inner.worlds.contains(&"hooks".to_string()) {
                 return Ok(());
             }
-            let status = status.to_string();
-            self.on_blocking_pool(move |inner| observe_work(inner, None, Some(&status), None))
-                .await
-                .map_err(|err| to_dispatch(err, self.name()))
+            pool_call(inner, move |inner| {
+                observe_work(inner, None, Some(status), None)
+            })
+            .await
+            .map_err(|err| to_dispatch(err, &name))
         })
     }
 
@@ -598,39 +615,45 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         })
     }
 
-    fn on_turn_end<'a>(
-        &'a self,
+    fn on_turn_end(
+        &self,
         rounds: u32,
         tool_calls: u32,
-        status: &'a str,
-    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::SettleDecision, DispatchError>> {
+        status: lca_protocol::TurnStatus,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<lca_protocol::SettleDecision, DispatchError>>
+    {
+        let inner = self.inner.clone();
+        let name = inner.name.clone();
         Box::pin(async move {
-            if !self.worlds().contains(&World::HooksSettle) {
+            if !inner.worlds.contains(&"hooks-settle".to_string()) {
                 return Ok(lca_protocol::SettleDecision::default());
             }
-            let status = status.to_string();
-            self.on_blocking_pool(move |inner| turn_end_work(inner, rounds, tool_calls, &status))
-                .await
-                .map_err(|err| to_dispatch(err, self.name()))
+            pool_call(inner, move |inner| {
+                turn_end_work(inner, rounds, tool_calls, status)
+            })
+            .await
+            .map_err(|err| to_dispatch(err, &name))
         })
     }
 
-    fn on_agent_before_settle<'a>(
-        &'a self,
+    fn on_agent_before_settle(
+        &self,
         rounds: u32,
         tool_calls: u32,
-        status: &'a str,
-    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::SettleDecision, DispatchError>> {
+        status: lca_protocol::TurnStatus,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<lca_protocol::SettleDecision, DispatchError>>
+    {
+        let inner = self.inner.clone();
+        let name = inner.name.clone();
         Box::pin(async move {
-            if !self.worlds().contains(&World::HooksSettle) {
+            if !inner.worlds.contains(&"hooks-settle".to_string()) {
                 return Ok(lca_protocol::SettleDecision::default());
             }
-            let status = status.to_string();
-            self.on_blocking_pool(move |inner| {
-                before_settle_work(inner, rounds, tool_calls, &status)
+            pool_call(inner, move |inner| {
+                before_settle_work(inner, rounds, tool_calls, status)
             })
             .await
-            .map_err(|err| to_dispatch(err, self.name()))
+            .map_err(|err| to_dispatch(err, &name))
         })
     }
 
@@ -698,4 +721,25 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
                 .map_err(|err| to_dispatch(err, self.name()))
         })
     }
+}
+
+/// A region name from the interface layer, resolved to the vocabulary (gh #149).
+fn declared_region(inner: &Inner, region: &str) -> Option<lca_protocol::UiRegion> {
+    let _ = inner;
+    lca_protocol::UiRegion::parse(region)
+}
+
+/// The refusal for a region name that is not in the vocabulary. It names the
+/// value and the four that exist, because the caller is building a name from
+/// something and the fix is at that site.
+fn unknown_region(region: &str) -> DispatchError {
+    let names = lca_protocol::UiRegion::ALL
+        .iter()
+        .map(|region| region.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    DispatchError::Failed(format!(
+        "`{region}` is not a ui region ({names}); a region name comes from a manifest's \
+         capabilities.ui.regions or from the interface's own constants"
+    ))
 }

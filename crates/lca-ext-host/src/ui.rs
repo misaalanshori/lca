@@ -48,9 +48,24 @@ fn from_wit_widget(widget: ui_exports::render::Widget) -> lca_protocol::Widget {
     }
 }
 
+/// Which region, as the ABI names it (gh #149). One arm per case: the vocabulary
+/// is closed, so a fifth region is a compile error in every world that renders.
+fn to_wit_region(
+    region: lca_protocol::UiRegion,
+) -> lca_ext_abi::host::ui::lca::ext::types::UiRegion {
+    use lca_ext_abi::host::ui::lca::ext::types::UiRegion as W;
+    use lca_protocol::UiRegion as P;
+    match region {
+        P::StatusLine => W::StatusLine,
+        P::Footer => W::Footer,
+        P::Panel => W::Panel,
+        P::Modal => W::Modal,
+    }
+}
+
 pub(super) fn render_work(
     inner: &Inner,
-    region: &str,
+    region: lca_protocol::UiRegion,
 ) -> Result<Option<lca_protocol::WidgetTree>, CallError> {
     // Loop-thread dispatch (gh #124): a question here would wait for the
     // loop to answer itself, so the import refuses while this wraps the
@@ -59,7 +74,7 @@ pub(super) fn render_work(
         let (mut store, instance) = inner.checkout_ui()?;
         let tree = instance
             .lca_ext_render()
-            .call_render(&mut store, region)
+            .call_render(&mut store, to_wit_region(region))
             .map_err(|err| inner.classify(err))?;
         inner.checkin_ui(store, instance);
         Ok(tree.map(|nodes| lca_protocol::WidgetTree {
@@ -70,7 +85,7 @@ pub(super) fn render_work(
 
 pub(super) fn event_work(
     inner: &Inner,
-    region: &str,
+    region: lca_protocol::UiRegion,
     input: &lca_protocol::UiInput,
 ) -> Result<lca_protocol::UiEffect, CallError> {
     // Loop-thread dispatch, like `render_work` above (gh #124).
@@ -88,10 +103,9 @@ pub(super) fn event_work(
         };
         let effect = instance
             .lca_ext_interaction()
-            .call_handle(&mut store, region, &wasm_input)
+            .call_handle(&mut store, to_wit_region(region), &wasm_input)
             .map_err(|err| inner.classify(err))?;
         use ui_exports::interaction::Effect;
-        let _ = region;
         inner.checkin_ui(store, instance);
         Ok(match effect {
             Effect::None => UiEffect::None,

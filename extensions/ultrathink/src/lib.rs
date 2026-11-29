@@ -198,10 +198,10 @@ mod native {
             Box::pin(std::future::ready(Ok(())))
         }
 
-        fn on_post_turn_end<'a>(
-            &'a self,
-            _status: &'a str,
-        ) -> DispatchFuture<'a, Result<(), DispatchError>> {
+        fn on_post_turn_end(
+            &self,
+            _status: lca_protocol::TurnStatus,
+        ) -> DispatchFuture<'static, Result<(), DispatchError>> {
             Box::pin(std::future::ready(Ok(())))
         }
 
@@ -266,7 +266,8 @@ mod wasm_mode {
     }
 
     impl PostTurnGuest for UltrathinkWasm {
-        fn on_post_turn_end(_status: String) {}
+        // Gh #149: the turn-end vocabulary is a two-case enum.
+        fn on_post_turn_end(_status: exports::lca::ext::hook_post_turn_end::TurnStatus) {}
     }
 
     impl AttentionGuest for UltrathinkWasm {

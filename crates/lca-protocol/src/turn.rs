@@ -14,6 +14,17 @@ pub enum TurnStatus {
     Error,
 }
 
+impl TurnStatus {
+    /// The wire spelling (`ok` / `error`), which is the headless turn-end
+    /// vocabulary and the ABI's `turn-status` case names (gh #149).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Error => "error",
+        }
+    }
+}
+
 /// Why a turn stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopReason {

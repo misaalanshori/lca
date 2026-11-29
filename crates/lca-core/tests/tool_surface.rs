@@ -72,9 +72,9 @@ impl ExtensionDispatch for DeferredSuite {
     ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
     ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
@@ -404,9 +404,9 @@ impl ExtensionDispatch for CompletingTool {
     ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
     ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }

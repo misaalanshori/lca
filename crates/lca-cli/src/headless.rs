@@ -319,7 +319,9 @@ impl TurnSink for HeadlessSink {
                 if self.json {
                     self.emit(serde_json::json!({
                         "type": "turn-end",
-                        "status": match status { TurnStatus::Ok => "ok", TurnStatus::Error => "error" },
+                        // Gh #149: the turn-end vocabulary is stated once, on the
+                        // type, so the envelope cannot drift from the ABI's cases.
+                        "status": status.as_str(),
                         "stop_reason": stop_reason_name(stop_reason),
                         "truncated_session": self.session_truncated,
                     }));

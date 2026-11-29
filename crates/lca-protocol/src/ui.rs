@@ -134,6 +134,52 @@ pub enum Widget {
     Vendor(String),
 }
 
+/// Which region a widget tree belongs to (gh #149, ADR-0054). The four names are
+/// the manifest's `capabilities.ui.regions` strings and the ABI's `ui-region`
+/// case names, so one vocabulary is spelled in one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UiRegion {
+    /// The line above the prompt.
+    StatusLine,
+    /// The line below the prompt.
+    Footer,
+    /// The side panel.
+    Panel,
+    /// A modal owned by the extension.
+    Modal,
+}
+
+impl UiRegion {
+    /// Every region, in the order the capability catalog lists them.
+    pub const ALL: [UiRegion; 4] = [
+        UiRegion::StatusLine,
+        UiRegion::Footer,
+        UiRegion::Panel,
+        UiRegion::Modal,
+    ];
+
+    /// The wire spelling: the manifest's region string, the ABI case name, and
+    /// what a log line or a capability denial names.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StatusLine => "status-line",
+            Self::Footer => "footer",
+            Self::Panel => "panel",
+            Self::Modal => "modal",
+        }
+    }
+
+    /// Parse the wire spelling. `None` is the only answer for anything else, and
+    /// the callers that must refuse (the manifest parser, the ABI crossing) say
+    /// so with the value in the message.
+    pub fn parse(value: &str) -> Option<UiRegion> {
+        Self::ALL
+            .into_iter()
+            .find(|region| region.as_str() == value)
+    }
+}
+
 /// A region's rendered tree: the arena, node0 the root.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct WidgetTree {

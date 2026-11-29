@@ -248,6 +248,12 @@ fn fail(err: CapabilityError) -> ModeOutcome {
 /// call, so it needs a way to tell the probe apart from a real result.
 pub const STATUS_ECHO_TOOL: &str = "conformance-status-echo";
 
+/// The round count that turns the settle echo on (gh #149). An ordinary turn must
+/// stay inert - a row asserts `SettleDecision::default()` for one - so the echo is
+/// marker-gated the way the fixture's other levers are (`model-no-warm`,
+/// `tag-mutate`).
+pub const TURN_STATUS_ECHO_ROUNDS: u32 = 149;
+
 /// The status a mode reported, read from the fixture's own extras channel
 /// (gh #149). `status` is the lever that makes all four `tool-status` cases cross
 /// the boundary: without it, a mapping arm that sent `denied` to `error` would be

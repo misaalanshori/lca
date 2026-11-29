@@ -42,8 +42,10 @@ interface hook-post-tool-use {
 }
 
 interface hook-post-turn-end {
-  /// `ok` or `error`, matching the headless turn-end vocabulary.
-  on-post-turn-end: func(status: string);
+  use types.{turn-status};
+
+  /// How the turn ended, matching the headless turn-end vocabulary.
+  on-post-turn-end: func(status: turn-status);
 }
 
 interface hook-attention-required {

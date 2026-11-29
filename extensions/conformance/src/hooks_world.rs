@@ -44,7 +44,7 @@ impl PostToolGuest for HooksComponent {
 }
 
 impl PostTurnGuest for HooksComponent {
-    fn on_post_turn_end(_status: String) {}
+    fn on_post_turn_end(_status: exports::lca::ext::hook_post_turn_end::TurnStatus) {}
 }
 
 impl AttentionGuest for HooksComponent {

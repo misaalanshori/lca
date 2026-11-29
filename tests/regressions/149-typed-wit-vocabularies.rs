@@ -137,6 +137,68 @@ fn the_message_role_cases_are_the_wire_strings() {
     );
 }
 
+// Verifies: gh #149 item 3 - the four `ui-region` cases are the manifest's region
+// strings and the ABI's case names. The published JSON schema carries the same four
+// as an `enum`, so an author's editor and the parser agree.
+#[test]
+fn the_ui_region_cases_are_the_wire_strings() {
+    let protocol = wire_names(&[
+        lca_protocol::UiRegion::StatusLine,
+        lca_protocol::UiRegion::Footer,
+        lca_protocol::UiRegion::Panel,
+        lca_protocol::UiRegion::Modal,
+    ]);
+    assert_eq!(protocol, ["status-line", "footer", "panel", "modal"]);
+    assert_eq!(wit_enum("wit/types.wit", "ui-region"), protocol);
+    // The vocabulary is spelled once in Rust (`ALL`), which is what the interface
+    // layer iterates and what the manifest parser refuses against.
+    let from_all: Vec<String> = lca_protocol::UiRegion::ALL
+        .iter()
+        .map(|region| region.as_str().to_string())
+        .collect();
+    assert_eq!(from_all, protocol);
+    assert!(
+        lca_protocol::UiRegion::parse("pannel").is_none(),
+        "the parser refuses a value outside the vocabulary"
+    );
+}
+
+// Verifies: gh #149 item 3 (the published contract) - the manifest schema's
+// `regions` items carry the same four strings as an `enum`, so a typo is red in an
+// editor before it is red at load.
+#[test]
+fn the_manifest_schema_enumerates_the_four_regions() {
+    let schema: serde_json::Value =
+        serde_json::from_str(&read("schemas/extension-manifest.schema.json")).expect("schema json");
+    let items = &schema["$defs"]["uiCapability"]["properties"]["regions"]["items"];
+    assert_eq!(items["type"], "string");
+    let names: Vec<&str> = items["enum"]
+        .as_array()
+        .expect("an enum, not a free string")
+        .iter()
+        .filter_map(|value| value.as_str())
+        .collect();
+    assert_eq!(names, ["status-line", "footer", "panel", "modal"]);
+}
+
+// Verifies: gh #149 item 4 - the two `turn-status` cases are the headless turn-end
+// vocabulary, in both interfaces that carry it (the observe-only `post-turn-end`
+// hook and the settle summary).
+#[test]
+fn the_turn_status_cases_are_the_wire_strings() {
+    // `TurnStatus` has no serde impl on purpose - it is not a record field; the
+    // spelling is `as_str`, which is what the headless envelope writes.
+    let protocol: Vec<String> = [
+        lca_protocol::TurnStatus::Ok,
+        lca_protocol::TurnStatus::Error,
+    ]
+    .iter()
+    .map(|status| status.as_str().to_string())
+    .collect();
+    assert_eq!(protocol, ["ok", "error"]);
+    assert_eq!(wit_enum("wit/types.wit", "turn-status"), protocol);
+}
+
 // Verifies: gh #149 item 1 and 2 - **no conversion falls back to a default.** The
 // `_ => ToolResultStatus::Error` arm this change deleted is the defect shape: it
 // made a guest's typo indistinguishable from a real failure. An enum makes every
@@ -162,6 +224,27 @@ fn no_vocabulary_conversion_has_a_wildcard_arm() {
             "{function} maps every case instead of defaulting"
         );
     }
+    for function in ["fn to_wit_turn_status", "fn to_settle_turn_status"] {
+        let body = hooks
+            .split(function)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{function} exists"));
+        let body = body.split("\n}\n").next().unwrap();
+        assert!(
+            !body.contains("_ =>"),
+            "{function} maps every turn-status case instead of defaulting"
+        );
+    }
+    let ui = read("crates/lca-ext-host/src/ui.rs");
+    let body = ui
+        .split("fn to_wit_region")
+        .nth(1)
+        .expect("to_wit_region exists");
+    let body = body.split("\n}\n").next().unwrap();
+    assert!(
+        !body.contains("_ =>"),
+        "to_wit_region maps every region instead of defaulting"
+    );
     let wit = read("crates/lca-ext-host/src/host_imports/wit.rs");
     let body = wit
         .split("pub(crate) fn to_message_role")

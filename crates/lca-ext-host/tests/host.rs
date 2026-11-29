@@ -710,13 +710,15 @@ fn render_returns_the_same_tree_through_the_driver() {
             .unwrap_or_else(|| panic!("{region} has a scripted tree"));
         assert!(!tree.is_empty(), "{region} has content");
     }
-    // ...and an ungranted region is still `None`, not an error and not a tree.
+    // ...and a name outside the vocabulary is a *refusal* (gh #149), not the
+    // `None` that means "this region has nothing to draw". The two answers were
+    // the same before the region became an enum, which is what the item is about.
+    let refused = extension
+        .render("no-such-region")
+        .expect_err("an unknown region is a refusal");
     assert!(
-        extension
-            .render("no-such-region")
-            .expect("no error")
-            .is_none(),
-        "an ungranted region answers None through the driver too"
+        refused.to_string().contains("no-such-region"),
+        "the refusal names the value: {refused}"
     );
 }
 
@@ -736,13 +738,14 @@ fn on_ui_event_returns_the_same_effect_through_the_driver() {
         .expect("event again")
         .clone();
     assert_eq!(first, second, "a repeated event is identical");
-    // An ungranted region is still a no-op rather than an error.
-    let none = extension
+    // An unknown region is a refusal (gh #149), the same way `render` answers; a
+    // *granted* region's event is the ordinary effect path above.
+    let refused = extension
         .on_ui_event("no-such-region", &input)
-        .expect("no error");
+        .expect_err("an unknown region is a refusal");
     assert!(
-        matches!(none, lca_protocol::UiEffect::None),
-        "an ungranted region answers None through the driver too, got {none:?}"
+        refused.to_string().contains("no-such-region"),
+        "the refusal names the value: {refused}"
     );
 }
 

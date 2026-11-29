@@ -570,6 +570,21 @@ mod wasm_mode {
     };
     use exports::lca::ext::render::{Guest as RenderGuest, Widget as WasmWidget};
 
+    /// Gh #149: `ui-region` is a closed enum on the wire. The shared, pure
+    /// renderers below key on the region's name (they are extension-internal, and
+    /// the native handle reaches them with a string), so the crossing's enum is
+    /// spelled out once here - and a fifth region would fail to compile here
+    /// rather than render nothing.
+    fn region_name(region: lca::ext::types::UiRegion) -> &'static str {
+        use lca::ext::types::UiRegion as R;
+        match region {
+            R::StatusLine => "status-line",
+            R::Footer => "footer",
+            R::Panel => "panel",
+            R::Modal => "modal",
+        }
+    }
+
     fn to_wit(widget: lca_protocol::Widget) -> WasmWidget {
         use lca_protocol::Widget as W;
         match widget {
@@ -645,21 +660,21 @@ mod wasm_mode {
     pub struct UiExampleWasm;
 
     impl RenderGuest for UiExampleWasm {
-        fn render(region: String) -> Option<Vec<WasmWidget>> {
-            render_region_with(&region, None, &read_plan())
+        fn render(region: lca::ext::types::UiRegion) -> Option<Vec<WasmWidget>> {
+            render_region_with(region_name(region), None, &read_plan())
                 .map(|nodes| nodes.into_iter().map(to_wit).collect())
         }
     }
 
     impl InteractionGuest for UiExampleWasm {
-        fn handle(region: String, input: WasmInput) -> WasmEffect {
+        fn handle(region: lca::ext::types::UiRegion, input: WasmInput) -> WasmEffect {
             // Gh #409: `p` toggles plan mode in the status line. The toggle is
             // the whole mechanism - the host pulls `render` per frame, so the
             // next pull reads the new value from the bag. No redraw request, and
             // in particular none per frame: the #389 footer lesson.
             // The panel owns keys; `status-line`/`footer` are display-only in
             // the host, so a toggle there would never be delivered.
-            if region == "panel"
+            if region == lca::ext::types::UiRegion::Panel
                 && let WasmInput::Key(key) = &input
                 && key == "p"
             {
@@ -676,7 +691,7 @@ mod wasm_mode {
                 WasmInput::Click((col, row)) => lca_protocol::UiInput::Click { col, row },
                 WasmInput::Scroll(delta) => lca_protocol::UiInput::Scroll { delta },
             };
-            match handle_event(&region, &input) {
+            match handle_event(region_name(region), &input) {
                 lca_protocol::UiEffect::None => WasmEffect::None,
                 lca_protocol::UiEffect::CloseModal => WasmEffect::CloseModal,
                 lca_protocol::UiEffect::OpenModal => WasmEffect::OpenModal,

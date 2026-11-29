@@ -200,11 +200,12 @@ pub trait ExtensionDispatch: Send + Sync {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    /// `post-turn-end`: observe with `ok` or `error`.
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
+    /// `post-turn-end`: observe how the turn ended (gh #149: the vocabulary is a
+    /// two-case enum now, not a string every implementation re-matched).
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
 
@@ -270,23 +271,23 @@ pub trait ExtensionDispatch: Send + Sync {
 
     /// Actionable turn end (`hooks-settle` world, gh #45). The
     /// default settles.
-    fn on_turn_end<'a>(
-        &'a self,
+    fn on_turn_end(
+        &self,
         _rounds: u32,
         _tool_calls: u32,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<SettleDecision, DispatchError>> {
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<SettleDecision, DispatchError>> {
         Box::pin(std::future::ready(Ok(SettleDecision::default())))
     }
 
     /// The last word before settlement (`hooks-settle` world, gh
     /// #45). The default settles.
-    fn on_agent_before_settle<'a>(
-        &'a self,
+    fn on_agent_before_settle(
+        &self,
         _rounds: u32,
         _tool_calls: u32,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<SettleDecision, DispatchError>> {
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<SettleDecision, DispatchError>> {
         Box::pin(std::future::ready(Ok(SettleDecision::default())))
     }
 

@@ -31,6 +31,31 @@ interface types {
     timeout,
   }
 
+  /// The four UI regions an extension can draw into (gh #149, ADR-0054). Cases
+  /// are the manifest's `capabilities.ui.regions` strings and the names the host
+  /// asks for, so a typo is a refused manifest entry and a link-time mismatch -
+  /// never a `None` render that looks like an empty region.
+  enum ui-region {
+    /// The line above the prompt.
+    status-line,
+    /// The line below the prompt.
+    footer,
+    /// The side panel.
+    panel,
+    /// A modal owned by the extension.
+    modal,
+  }
+
+  /// How a turn ended (gh #149, ADR-0054). Two cases, and deliberately its own
+  /// enum: a tool result's status has four, and the `_ =>` arms this change
+  /// removed are what happens when one vocabulary is read as another.
+  enum turn-status {
+    /// The turn completed.
+    ok,
+    /// The turn ended with an error.
+    error,
+  }
+
   /// Who wrote a message (gh #149, ADR-0054). Cases are the wire strings, so a
   /// provider request, a log line and a transcript are unchanged; a guest that
   /// writes `"Assistant"` no longer compiles instead of silently reading as

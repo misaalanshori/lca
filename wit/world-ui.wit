@@ -17,24 +17,26 @@ world ui {
 /// One region's content, and the host's rendering contract (the four
 /// regions and their constraints are the capability catalog's table).
 interface render {
-  use types.{widget};
+  use types.{ui-region, widget};
 
-  /// The tree for `region` (`status-line`, `footer`, `panel`, `modal`),
-  /// or nothing to show. The host only asks for regions the manifest
-  /// declared and the user approved; an ungranted ask means this is
-  /// never called (capability catalog `ui`).
+  /// The tree for `region`, or nothing to show (an empty region is a fact, a
+  /// typo is not: `ui-region` is a closed set since gh #149). The host only asks
+  /// for regions the manifest declared and the user approved; an ungranted ask
+  /// means this is never called (capability catalog `ui`).
   ///
   /// Nodes form an arena: a `boxed`/`row`/`column` child is an index
   /// into this same list and node0 is the root, because WIT records
   /// cannot reference themselves (ADR-0003's vocabulary, flattened
   /// without giving the variant's reserved case up).
-  render: func(region: string) -> option<list<widget>>;
+  render: func(region: ui-region) -> option<list<widget>>;
 }
 
 /// User interactions in, effects out. The host delivers events only in
 /// response to real user input, which is what makes FR-UI-6 enforceable:
 /// a modal the extension asks for outside such a delivery is dropped.
 interface interaction {
+  use types.{ui-region};
+
   /// A key or button the user produced (`key`), or a submission of what
   /// they typed into a modal (`submit`), or their dismissal (`cancel`).
   /// The 0.6 mouse cases arrive only for real pointer events the host
@@ -66,5 +68,5 @@ interface interaction {
 
   /// The region the event belongs to, so one modal key and one panel
   /// key never share a branch.
-  handle: func(region: string, input: input) -> effect;
+  handle: func(region: ui-region, input: input) -> effect;
 }

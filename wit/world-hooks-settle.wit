@@ -15,14 +15,16 @@ world hooks-settle {
 /// Shared shapes: WIT files hold only worlds, interfaces, and uses,
 /// so the two points below share one unexported interface.
 interface settle-types {
+  use types.{turn-status};
+
   /// What the turn did, in one summary.
   record settle-summary {
     /// Provider rounds this turn.
     rounds: u32,
     /// Tool calls the turn ran.
     tool-calls: u32,
-    /// `ok` or `error`, the headless turn-end vocabulary.
-    status: string,
+    /// How it ended: the headless turn-end vocabulary, typed (gh #149).
+    status: turn-status,
   }
 
   /// What one handler asks for: `append` injects the text as a

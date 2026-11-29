@@ -334,12 +334,12 @@ impl Agent<'_> {
                     let mut decision = self
                         .config
                         .extensions
-                        .settle_phase(false, rounds, tool_calls, "ok")
+                        .settle_phase(false, rounds, tool_calls, lca_protocol::TurnStatus::Ok)
                         .await;
                     let late = self
                         .config
                         .extensions
-                        .settle_phase(true, rounds, tool_calls, "ok")
+                        .settle_phase(true, rounds, tool_calls, lca_protocol::TurnStatus::Ok)
                         .await;
                     crate::registry::ExtensionRegistry::merge_append(&mut decision, late.append);
                     decision.continue_once |= late.continue_once;

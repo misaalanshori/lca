@@ -826,7 +826,7 @@ struct Inner {
     context_transform: Option<ContextTransformPre<HostState>>,
     ui: Option<UiPre<HostState>>,
     /// The manifest's granted ui regions (the host only asks these).
-    ui_regions: Vec<String>,
+    ui_regions: Vec<lca_protocol::UiRegion>,
     /// The tool specs this host declared, by name (gh #353, ADR-0053): written
     /// by `tool_specs()` on every re-plan and read by the two result crossings,
     /// so a structured result is validated against **the declaration the model

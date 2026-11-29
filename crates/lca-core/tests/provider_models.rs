@@ -71,10 +71,10 @@ impl ExtensionDispatch for TrappingProvider {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
-    ) -> DispatchFuture<'a, Result<(), DispatchError>> {
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
 

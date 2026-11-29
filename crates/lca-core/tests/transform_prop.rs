@@ -77,10 +77,10 @@ impl ExtensionDispatch for MarkerTransform {
     ) -> lca_ext_abi::DispatchFuture<'a, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_post_turn_end<'a>(
-        &'a self,
-        _status: &'a str,
-    ) -> lca_ext_abi::DispatchFuture<'a, Result<(), DispatchError>> {
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
     fn on_attention_required<'a>(

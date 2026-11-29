@@ -512,11 +512,10 @@ impl<'a> Agent<'a> {
                 .unwrap_or_else(|| "the turn ended with an error".to_string());
             self.config.extensions.on_attention_required(&reason).await;
         }
-        let status = match outcome.status {
-            TurnStatus::Ok => "ok",
-            TurnStatus::Error => "error",
-        };
-        self.config.extensions.on_post_turn_end(status).await;
+        self.config
+            .extensions
+            .on_post_turn_end(outcome.status)
+            .await;
         outcome
     }
 

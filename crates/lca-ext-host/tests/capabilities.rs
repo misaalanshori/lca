@@ -192,7 +192,13 @@ fn manifest_declares_and_parses_every_capability() {
         "\n[capabilities.ui]\nregions = [\"status-line\", \"panel\"]\n",
     ))
     .expect("ui parses");
-    assert_eq!(with_ui.ui_regions, vec!["status-line", "panel"]);
+    assert_eq!(
+        with_ui.ui_regions,
+        vec![
+            lca_protocol::UiRegion::StatusLine,
+            lca_protocol::UiRegion::Panel
+        ]
+    );
     assert!(
         Manifest::parse(&manifest_with(
             "\n[capabilities.ui]\nregions = [\"everywhere\"]\n"
@@ -463,7 +469,10 @@ fn an_ungranted_ui_region_never_renders_and_is_recorded() {
 worlds = [\"ui\"]\ndescription = \"x\"\n\
 [capabilities.ui]\nregions = [\"status-line\"]\n";
     let manifest = Manifest::parse(manifest_text).expect("parses");
-    assert_eq!(manifest.ui_regions, vec!["status-line"]);
+    assert_eq!(
+        manifest.ui_regions,
+        vec![lca_protocol::UiRegion::StatusLine]
+    );
 }
 
 // Verifies: gh #157 - the optional `[login] env_base_url` declares the

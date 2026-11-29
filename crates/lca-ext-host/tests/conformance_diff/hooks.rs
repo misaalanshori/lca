@@ -156,8 +156,13 @@ async fn commands_and_hooks_agree_across_modes() {
     native.on_post_tool_use(&observation).await.expect("native");
     wasm.on_pre_turn().await.expect("wasm");
     native.on_pre_turn().await.expect("native");
-    wasm.on_post_turn_end("ok").await.expect("wasm");
-    native.on_post_turn_end("ok").await.expect("native");
+    wasm.on_post_turn_end(lca_protocol::TurnStatus::Ok)
+        .await
+        .expect("wasm");
+    native
+        .on_post_turn_end(lca_protocol::TurnStatus::Ok)
+        .await
+        .expect("native");
     wasm.on_session_close().await.expect("wasm");
     native.on_session_close().await.expect("native");
 
@@ -286,16 +291,47 @@ async fn the_new_hooks_agree_across_modes() {
         );
     }
 
+    // Gh #149: the turn's status crosses the *host -> guest* direction as a
+    // two-case enum, and the settle hook is the world that can report what it
+    // received (its decision's `append`). The marker round count turns the echo
+    // on, so the ordinary turn below stays inert.
+    for (status, name) in [
+        (lca_protocol::TurnStatus::Ok, "ok"),
+        (lca_protocol::TurnStatus::Error, "error"),
+    ] {
+        let wasm_echo = wasm
+            .on_turn_end(149, 0, status)
+            .await
+            .expect("wasm settle echo");
+        let native_echo = native
+            .on_turn_end(149, 0, status)
+            .await
+            .expect("native settle echo");
+        assert_eq!(wasm_echo, native_echo, "settle echo diverges for {name}");
+        assert_eq!(
+            wasm_echo.append.as_deref(),
+            Some(format!("settle-echo: {name}").as_str()),
+            "the guest saw the {name} turn status"
+        );
+    }
+
     // Settle, compact-allow, and stream-observe are inert by default.
     for (wasm_d, native_d) in [
         (
-            wasm.on_turn_end(2, 1, "ok").await.expect("wasm"),
-            native.on_turn_end(2, 1, "ok").await.expect("native"),
+            wasm.on_turn_end(2, 1, lca_protocol::TurnStatus::Ok)
+                .await
+                .expect("wasm"),
+            native
+                .on_turn_end(2, 1, lca_protocol::TurnStatus::Ok)
+                .await
+                .expect("native"),
         ),
         (
-            wasm.on_agent_before_settle(2, 1, "ok").await.expect("wasm"),
+            wasm.on_agent_before_settle(2, 1, lca_protocol::TurnStatus::Ok)
+                .await
+                .expect("wasm"),
             native
-                .on_agent_before_settle(2, 1, "ok")
+                .on_agent_before_settle(2, 1, lca_protocol::TurnStatus::Ok)
                 .await
                 .expect("native"),
         ),

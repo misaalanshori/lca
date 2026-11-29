@@ -62,6 +62,31 @@ fn from_catalog_status(
     }
 }
 
+/// The turn's status -> the `hooks` world's (gh #149). Two cases, its own
+/// generated type, exhaustive - and separate from the tool-status mapping above
+/// because the two vocabularies are separate: wiring one to the other is how a
+/// `denied` tool result once became an `error` turn.
+pub(super) fn to_wit_turn_status(
+    status: lca_protocol::TurnStatus,
+) -> lca_ext_abi::host::hooks::lca::ext::types::TurnStatus {
+    use lca_ext_abi::host::hooks::lca::ext::types::TurnStatus as W;
+    match status {
+        lca_protocol::TurnStatus::Ok => W::Ok,
+        lca_protocol::TurnStatus::Error => W::Error,
+    }
+}
+
+/// The same for the `hooks-settle` world's own copy (its `settle-summary`).
+fn to_settle_turn_status(
+    status: lca_protocol::TurnStatus,
+) -> lca_ext_abi::host::hooks_settle::lca::ext::types::TurnStatus {
+    use lca_ext_abi::host::hooks_settle::lca::ext::types::TurnStatus as W;
+    match status {
+        lca_protocol::TurnStatus::Ok => W::Ok,
+        lca_protocol::TurnStatus::Error => W::Error,
+    }
+}
+
 /// The protocol's status -> the `hooks` world's (`post-tool-use` observes it).
 fn to_wit_status(
     status: ToolResultStatus,
@@ -381,7 +406,7 @@ pub(super) fn pre_tool_work(inner: &Inner, call: ToolCall) -> Result<HookAction,
 pub(super) fn observe_work(
     inner: &Inner,
     observation: Option<&PostToolObservation>,
-    status: Option<&str>,
+    status: Option<lca_protocol::TurnStatus>,
     attention: Option<&str>,
 ) -> Result<(), CallError> {
     let (mut store, instance) = inner.checkout_hooks()?;
@@ -408,7 +433,7 @@ pub(super) fn observe_work(
     } else if let Some(status) = status {
         instance
             .lca_ext_hook_post_turn_end()
-            .call_on_post_turn_end(&mut store, status)
+            .call_on_post_turn_end(&mut store, to_wit_turn_status(status))
             .map_err(|err| inner.classify(err))?;
     } else if let Some(reason) = attention {
         instance
@@ -652,7 +677,7 @@ pub(super) fn turn_end_work(
     inner: &Inner,
     rounds: u32,
     tool_calls: u32,
-    status: &str,
+    status: lca_protocol::TurnStatus,
 ) -> Result<lca_protocol::SettleDecision, CallError> {
     if inner.hooks_settle.is_none() {
         return Ok(lca_protocol::SettleDecision::default());
@@ -662,11 +687,11 @@ pub(super) fn turn_end_work(
         lca_ext_abi::host::hooks_settle::exports::lca::ext::hook_turn_end::SettleSummary {
             rounds,
             tool_calls,
-            status: status.to_string(),
+            status: to_settle_turn_status(status),
         };
     let out = instance
         .lca_ext_hook_turn_end()
-        .call_on_turn_end(&mut store, &summary)
+        .call_on_turn_end(&mut store, summary)
         .map_err(|err| inner.classify(err))?;
     inner.checkin_hooks_settle(store, instance);
     Ok(map_settle(out))
@@ -676,7 +701,7 @@ pub(super) fn before_settle_work(
     inner: &Inner,
     rounds: u32,
     tool_calls: u32,
-    status: &str,
+    status: lca_protocol::TurnStatus,
 ) -> Result<lca_protocol::SettleDecision, CallError> {
     if inner.hooks_settle.is_none() {
         return Ok(lca_protocol::SettleDecision::default());
@@ -686,11 +711,11 @@ pub(super) fn before_settle_work(
         lca_ext_abi::host::hooks_settle::exports::lca::ext::hook_turn_end::SettleSummary {
             rounds,
             tool_calls,
-            status: status.to_string(),
+            status: to_settle_turn_status(status),
         };
     let out = instance
         .lca_ext_hook_agent_before_settle()
-        .call_on_agent_before_settle(&mut store, &summary)
+        .call_on_agent_before_settle(&mut store, summary)
         .map_err(|err| inner.classify(err))?;
     inner.checkin_hooks_settle(store, instance);
     Ok(map_settle(out))
@@ -889,5 +914,51 @@ mod output_schema_tests {
         validate_structured_result(Some(&spec), "t", &mut result);
         assert_eq!(result.status, lca_protocol::ToolResultStatus::Ok);
         assert_eq!(result.content, "just text");
+    }
+}
+
+#[cfg(test)]
+mod turn_status_tests {
+    //! Gh #149 (ADR-0054): the two turn-status conversions, case by case. The
+    //! settle half is observable through the fixture's echo
+    //! (`conformance_diff::hooks`), but `post-turn-end` hands the status to a world
+    //! whose exports return nothing, so this is where that mapping is pinned: a
+    //! flipped arm is a wrong answer no row outside this file could see.
+
+    use lca_protocol::TurnStatus;
+
+    #[test]
+    fn the_hooks_crossing_maps_both_turn_status_cases() {
+        use lca_ext_abi::host::hooks::lca::ext::types::TurnStatus as W;
+        assert!(matches!(super::to_wit_turn_status(TurnStatus::Ok), W::Ok));
+        assert!(matches!(
+            super::to_wit_turn_status(TurnStatus::Error),
+            W::Error
+        ));
+    }
+
+    #[test]
+    fn the_settle_crossing_maps_both_turn_status_cases() {
+        use lca_ext_abi::host::hooks_settle::lca::ext::types::TurnStatus as W;
+        assert!(matches!(
+            super::to_settle_turn_status(TurnStatus::Ok),
+            W::Ok
+        ));
+        assert!(matches!(
+            super::to_settle_turn_status(TurnStatus::Error),
+            W::Error
+        ));
+    }
+
+    /// The two cases are **not** the same answer: a mapping that sent both to one
+    /// variant would pass a per-case row written as `matches!` on a wildcard.
+    #[test]
+    fn the_two_turn_status_cases_are_distinct() {
+        use lca_ext_abi::host::hooks_settle::lca::ext::types::TurnStatus as W;
+        assert_ne!(
+            super::to_settle_turn_status(TurnStatus::Ok),
+            super::to_settle_turn_status(TurnStatus::Error)
+        );
+        let _ = W::Ok;
     }
 }

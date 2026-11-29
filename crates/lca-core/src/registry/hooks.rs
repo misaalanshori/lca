@@ -137,7 +137,7 @@ impl ExtensionRegistry {
     }
 
     /// `post-turn-end` with `ok` or `error`.
-    pub async fn on_post_turn_end(&self, status: &str) {
+    pub async fn on_post_turn_end(&self, status: lca_protocol::TurnStatus) {
         for handle in self
             .enabled()
             .filter(|h| h.worlds().contains(&World::Hooks))
@@ -268,7 +268,7 @@ impl ExtensionRegistry {
         before_settle: bool,
         rounds: u32,
         tool_calls: u32,
-        status: &str,
+        status: lca_protocol::TurnStatus,
     ) -> lca_protocol::SettleDecision {
         let mut decision = lca_protocol::SettleDecision::default();
         for handle in self
