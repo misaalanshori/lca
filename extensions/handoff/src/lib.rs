@@ -7,8 +7,8 @@
 //! the whole shape is testable without a host; [`handoff_plan`] is the thin
 //! shell that turns its outcome into the ordered plan a command answers with
 //! (gh #123), and each delivery mode supplies the three host calls - the turns
-//! ([`lca:host/session-turns`]), the one-shot summary
-//! ([`lca:host/completion`]) and the artifact write ([`lca:host/fs`]).
+//! (`lca:host/session-turns`), the one-shot summary (`lca:host/completion`) and the
+//! artifact write (`lca:host/fs`).
 //!
 //! Until gh #354 the turns had no channel at all, and the command answered with a
 //! static notice naming the seam. The 0.7 line added the feed (ADR-0052) *and*

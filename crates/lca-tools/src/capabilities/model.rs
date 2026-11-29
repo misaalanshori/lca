@@ -161,7 +161,7 @@ pub const MAX_FEED_TEXT: usize = 256 * 1024;
 /// ADR-0052).
 ///
 /// Implemented by the host that owns the store (over the very read the
-/// transcript uses), installed into every extension's [`Capabilities`] at the
+/// transcript uses), installed into every extension's capability engine at the
 /// command seam. The engine above it clamps what a guest may ask for; this
 /// trait answers what an honest host has.
 pub trait TurnSource: Send + Sync {
