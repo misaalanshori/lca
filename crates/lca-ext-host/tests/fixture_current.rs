@@ -204,6 +204,17 @@ struct Probe {
 /// largest at 3.1%, from the per-block conversion the transform probe now runs).
 /// A digest change would have been a behaviour change to explain, not to re-pin.
 ///
+/// **Re-measured 2026-11-30** after gh #149 typed the record vocabularies. Every
+/// digest was **identical again** (a mapping arm is not a behaviour change), and the
+/// single number that moved is `tool-legacy`'s, whose render no longer includes
+/// `duration-ms`: the host stamps the worker's elapsed milliseconds on every
+/// single-tool result, so that extra made the pin a reading of the machine rather
+/// than of the component. The gh #616 within-run determinism row is what caught it -
+/// two runs of the same call differed by a millisecond on a loaded macOS runner and
+/// the pin reddened on a call that had not changed. It is filtered out of the render
+/// now (`duration-ms` is a clock, not behaviour); nothing else about the result moved,
+/// which is what the identical digests elsewhere say.
+///
 /// The providers with no committed fixture (`anthropic`, `github-copilot`,
 /// `kimi-coding`, `llama`, `meta`, `openrouter`) ship inside the binary, as do
 /// the first-party tools and transforms without a `fixtures/` directory, so the
@@ -297,8 +308,8 @@ const PROBES: &[Probe] = &[
         world: "tool",
         call: "execute {text: \"probe\"}",
         settings: &[],
-        digest: "396833b01a9e958f51568a25d0d918d1166d42032504d479abc446a271d187dc",
-        fuel: 2600,
+        digest: "891c3efa2a17a426e95196e4747cddcba7c197eb6e10e578e6d84a6a5ee0ff26",
+        fuel: 2256,
     },
 ];
 
@@ -627,7 +638,14 @@ fn call_once(
                 .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));
             // Gh #353: the extras ride the render. A structured payload lives
             // there, so a pin that rendered only `content` could not see the one
-            // thing this line added to a tool's answer.
+            // thing that line added to a tool's answer.
+            //
+            // **`duration-ms` is the one exception** (gh #149, and it was the
+            // gh #616 within-run row that caught it): the host stamps the worker's
+            // elapsed milliseconds on every result, so two runs of the same call
+            // differ by a millisecond under load and the digest moves with the
+            // machine. It is a clock reading, not behaviour - pinning it would make
+            // the pin a measure of the runner.
             format!(
                 "{:?}|{}|truncated={}|extras={}",
                 result.status,
@@ -636,6 +654,7 @@ fn call_once(
                 result
                     .extras
                     .iter()
+                    .filter(|(key, _)| key.as_str() != "duration-ms")
                     .map(|(key, value)| format!("{key}={value}"))
                     .collect::<Vec<_>>()
                     .join(",")
