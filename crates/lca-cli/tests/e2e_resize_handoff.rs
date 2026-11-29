@@ -167,3 +167,150 @@ fn a_resize_during_the_editor_handoff_reaches_the_layout_on_resume() {
         session.logical_width()
     );
 }
+
+/// The `lca` process under `root`, however deep the pane's shell chain puts it
+/// (gh #403). tmux starts the pane command through `$SHELL -c`, so a shell pane
+/// is `sh` → `bash` → `lca`; matching by command name is what makes the row
+/// independent of how many shells sit in between.
+#[cfg(unix)]
+fn lca_under(root: u32) -> u32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let out = std::process::Command::new("ps")
+            .args(["-eo", "pid=,ppid=,comm="])
+            .output()
+            .expect("ps");
+        let table: Vec<(u32, u32, String)> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split_whitespace();
+                let pid = parts.next()?.parse().ok()?;
+                let ppid = parts.next()?.parse().ok()?;
+                let comm = parts.next()?.to_string();
+                Some((pid, ppid, comm))
+            })
+            .collect();
+        let mut frontier = vec![root];
+        while let Some(parent) = frontier.pop() {
+            for (pid, ppid, comm) in &table {
+                if *ppid != parent {
+                    continue;
+                }
+                if comm == "lca" {
+                    return *pid;
+                }
+                frontier.push(*pid);
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the shell pane never started LCA"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Read one process's state letter from `ps`, e.g. `T` for stopped (gh #403).
+#[cfg(unix)]
+fn process_state(pid: u32) -> Option<String> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    text.chars().next().map(|first| first.to_string())
+}
+
+/// Poll until the process's state letter is `want`, bounded (gh #403).
+#[cfg(unix)]
+fn wait_for_state(pid: u32, want: &str, budget: std::time::Duration) -> String {
+    let deadline = std::time::Instant::now() + budget;
+    loop {
+        let state = process_state(pid).unwrap_or_default();
+        if state == want || std::time::Instant::now() >= deadline {
+            return state;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+// Verifies: gh #403 gap 4's last owed item - **`Ctrl+Z` genuinely stops LCA, `fg`
+// resumes it, and an ordinary `Ctrl+C` afterwards still cancels a turn.**
+//
+// This is the row for the *no-shield* decision recorded in
+// `lca_tui::engine::signals`'s `suspend()` doc: the guards that doc used to name as
+// owed were a Node-style keepalive (not a Rust problem - the threads outlive any
+// event loop) and a `SIGINT` shield. Measured on a real pane, the ordinary path -
+// `Ctrl+C` typed at the terminal while LCA is suspended - **cannot reach** the
+// suspended process, because a suspended job is not the foreground process group
+// and the tty's `ISIG` path delivers to the foreground one. Only an explicit
+// `kill -INT` reaches it, and that is a deliberate act; ignoring it while stopped
+// would silently discard it. So no shield is installed, and what this row pins is
+// the thing a shield *could* have broken: a `Ctrl+C` after the resume still
+// cancels a turn, and a second turn still runs.
+//
+// The pane is a **job-control shell**, not LCA directly (`Tmux::spawn_shell`): a
+// pane whose only process is LCA is an orphaned process group, and the kernel
+// discards `SIGTSTP` there - measured, `Ctrl+Z` then does nothing at all.
+#[cfg(unix)]
+#[test]
+fn a_suspend_round_trips_and_a_later_ctrl_c_still_cancels_a_turn() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    // Turn one's reply is delayed so the cancel lands while the call is genuinely
+    // in flight; turn two is the receipt that the cancel did not poison anything.
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::SseAfter(8_000, sse_text("should not arrive")),
+        Reply::Sse(sse_text("second reply")),
+    ]));
+    let sandbox = sandbox("suspend-roundtrip");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+
+    let session = Tmux::new("suspend");
+    session.spawn_shell(&sandbox, Some(&mock));
+    session.wait_for("lca403$", std::time::Duration::from_secs(20));
+    let shell = session.pane_pid();
+    session.send(&["$LCA_BIN", "Enter"]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(25),
+    );
+    // LCA is the shell's child, not the pane's process.
+    let lca = lca_under(shell);
+
+    // Suspend the way a user does. The assertion is the process state, not the
+    // shell's notice: `T` is the kernel's own word for "stopped".
+    session.send(&["C-z"]);
+    assert_eq!(
+        wait_for_state(lca, "T", std::time::Duration::from_secs(10)),
+        "T",
+        "Ctrl+Z must stop LCA, not merely repaint over it"
+    );
+    // The shell is back: that is what makes the next `fg` possible at all.
+    session.wait_for("lca403$", std::time::Duration::from_secs(10));
+
+    // Resume the way a user does, and wait for the frame: a resumed TUI that
+    // never repaints is indistinguishable from a hung one.
+    session.send(&["fg", "Enter"]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(25),
+    );
+
+    // The thing a suspended-time SIGINT shield could have broken: an ordinary
+    // `Ctrl+C` must still cancel a running turn.
+    session.send(&["count to ten", "Enter"]);
+    session.wait_for("running...", std::time::Duration::from_secs(15));
+    session.send(&["C-c"]);
+    session.wait_for("cancelled", std::time::Duration::from_secs(15));
+
+    // ...and the cancel left nothing latched.
+    session.send(&["second turn", "Enter"]);
+    session.wait_for("second reply", std::time::Duration::from_secs(30));
+
+    session.send(&["/exit", "Enter"]);
+    wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
+}
