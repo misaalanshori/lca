@@ -250,6 +250,8 @@ pub(super) fn execute_work(
         call_id: call.call_id,
         name: call.name,
         arguments: call.arguments,
+        // Gh #149: a nested call keeps its link instead of a guest splitting the id.
+        parent: call.parent_call_id,
         extras: Vec::new(),
     };
     let _inside_guest = inner.in_flight_guard();
@@ -385,6 +387,7 @@ pub(super) fn pre_tool_work(inner: &Inner, call: ToolCall) -> Result<HookAction,
                 call_id: call.call_id,
                 name: call.name,
                 arguments: call.arguments,
+                parent: call.parent_call_id,
                 extras: Vec::new(),
             },
         )
@@ -419,6 +422,7 @@ pub(super) fn observe_work(
                     call_id: observation.call.call_id.clone(),
                     name: observation.call.name.clone(),
                     arguments: observation.call.arguments.clone(),
+                    parent: observation.call.parent_call_id.clone(),
                     extras: Vec::new(),
                 },
                 &lca_ext_abi::host::hooks::exports::lca::ext::hook_post_tool_use::ToolResult {
@@ -524,6 +528,7 @@ pub(super) fn execute_catalog_work(
         call_id: call.call_id,
         name: call.name,
         arguments: call.arguments,
+        parent: call.parent_call_id,
         extras: Vec::new(),
     };
     let _inside_guest = inner.in_flight_guard();
@@ -598,6 +603,7 @@ pub(super) fn tool_call_work(
         call_id: call.call_id,
         name: call.name,
         arguments: call.arguments,
+        parent: call.parent_call_id,
         extras: Vec::new(),
     };
     let out = instance
@@ -625,6 +631,7 @@ pub(super) fn tool_result_work(
         call_id: call.call_id.clone(),
         name: call.name.clone(),
         arguments: call.arguments.clone(),
+        parent: call.parent_call_id.clone(),
         extras: Vec::new(),
     };
     let guest_result = wit::ToolResult {

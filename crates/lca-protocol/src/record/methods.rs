@@ -4,7 +4,7 @@
 
 use crate::tool::ToolCall;
 
-use super::{FORMAT_VERSION, Record, ToolSource};
+use super::{FORMAT_VERSION, Record, RecordKind, ToolSource};
 
 impl Record {
     /// The record's schema version.
@@ -117,30 +117,37 @@ impl Record {
         }
     }
 
+    /// The record's kind, as a value (gh #149). This is the arm list the string
+    /// table derives from: a new variant is a compile error here, and
+    /// [`RecordKind::as_str`] is the only place the `t` spelling is written.
+    pub fn kind(&self) -> RecordKind {
+        match self {
+            Record::SessionStart { .. } => RecordKind::SessionStart,
+            Record::User { .. } => RecordKind::User,
+            Record::Assistant { .. } => RecordKind::Assistant,
+            Record::ToolCall { .. } => RecordKind::ToolCall,
+            Record::ToolResult { .. } => RecordKind::ToolResult,
+            Record::Permission { .. } => RecordKind::Permission,
+            Record::ExtensionEvent { .. } => RecordKind::ExtensionEvent,
+            Record::Compaction { .. } => RecordKind::Compaction,
+            Record::ForkPoint { .. } => RecordKind::ForkPoint,
+            Record::ModelChange { .. } => RecordKind::ModelChange,
+            Record::ThinkingLevelChange { .. } => RecordKind::ThinkingLevelChange,
+            Record::Usage { .. } => RecordKind::Usage,
+            Record::Label { .. } => RecordKind::Label,
+            Record::SessionInfo { .. } => RecordKind::SessionInfo,
+            Record::Custom { .. } => RecordKind::Custom,
+            Record::CustomMessage { .. } => RecordKind::CustomMessage,
+            Record::ContextEdit { .. } => RecordKind::ContextEdit,
+            Record::BranchPoint { .. } => RecordKind::BranchPoint,
+            Record::BranchSummary { .. } => RecordKind::BranchSummary,
+            Record::SessionEnd { .. } => RecordKind::SessionEnd,
+        }
+    }
+
     /// The record's `t` tag as written to the log.
     pub fn type_tag(&self) -> &'static str {
-        match self {
-            Record::SessionStart { .. } => "session-start",
-            Record::User { .. } => "user",
-            Record::Assistant { .. } => "assistant",
-            Record::ToolCall { .. } => "tool-call",
-            Record::ToolResult { .. } => "tool-result",
-            Record::Permission { .. } => "permission",
-            Record::ExtensionEvent { .. } => "extension-event",
-            Record::Compaction { .. } => "compaction",
-            Record::ForkPoint { .. } => "fork-point",
-            Record::ModelChange { .. } => "model-change",
-            Record::ThinkingLevelChange { .. } => "thinking-level-change",
-            Record::Usage { .. } => "usage",
-            Record::Label { .. } => "label",
-            Record::SessionInfo { .. } => "session-info",
-            Record::Custom { .. } => "custom",
-            Record::CustomMessage { .. } => "custom-message",
-            Record::ContextEdit { .. } => "context-edit",
-            Record::BranchPoint { .. } => "branch-point",
-            Record::BranchSummary { .. } => "branch-summary",
-            Record::SessionEnd { .. } => "session-end",
-        }
+        self.kind().as_str()
     }
 }
 

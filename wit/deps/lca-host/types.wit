@@ -18,6 +18,9 @@ interface types {
     call-id: string,
     name: string,
     arguments: string,
+    /// The call that made this one, for a nested call (gh #149). Mirrored from
+    /// `lca:ext/types.tool-call`, which cannot be `use`d across the packages.
+    parent: option<string>,
     extras: list<extra-pair>,
   }
 

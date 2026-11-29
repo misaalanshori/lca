@@ -174,6 +174,9 @@ fn to_host_turn(
                 call_id: call.call_id,
                 name: call.name,
                 arguments: call.arguments,
+                // Gh #149: the feed hands the parent over instead of making the
+                // guest split `<parent>/<n>` out of the id.
+                parent: call.parent_call_id,
                 extras: Vec::new(),
             })
             .collect(),

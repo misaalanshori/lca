@@ -768,6 +768,129 @@ mod compaction {
         );
     }
 
+    /// One record of a decoded kind: the summarizer reads these six by name, so the
+    /// tag it reads is the tag the crossing put there.
+    fn one_of_kind(kind: lca_protocol::RecordKind) -> Vec<lca_protocol::Record> {
+        use lca_protocol::{FORMAT_VERSION, Record, RecordKind};
+        let ts = 10;
+        let record = match kind {
+            RecordKind::User => Record::User {
+                v: FORMAT_VERSION,
+                ts,
+                id: "k1".into(),
+                parent: None,
+                content: "a request".into(),
+                attachments: vec![],
+                queue: None,
+            },
+            RecordKind::Assistant => Record::Assistant {
+                v: FORMAT_VERSION,
+                ts,
+                id: "k1".into(),
+                parent: None,
+                content: vec![lca_protocol::ContentBlock::Text {
+                    text: "an answer".into(),
+                }],
+                reasoning: None,
+                reasoning_signature: None,
+                provider_thinking_level: None,
+                model: None,
+                provider: None,
+                usage: None,
+            },
+            RecordKind::ToolCall => Record::ToolCall {
+                v: FORMAT_VERSION,
+                ts,
+                id: "k1".into(),
+                parent: None,
+                call_id: "c1".into(),
+                name: "read".into(),
+                arguments: r#"{"path":"a.rs"}"#.into(),
+                source: lca_protocol::ToolSource::Builtin,
+            },
+            RecordKind::ToolResult => Record::ToolResult {
+                v: FORMAT_VERSION,
+                ts,
+                id: "k1".into(),
+                parent: None,
+                call_id: "c1".into(),
+                status: lca_protocol::ToolResultStatus::Ok,
+                content: Some("file text".into()),
+                attachment: None,
+                truncated: false,
+                duration_ms: None,
+                exit_code: None,
+                full_output_path: None,
+                nested: vec![],
+                images: vec![],
+            },
+            RecordKind::Custom => Record::Custom {
+                v: FORMAT_VERSION,
+                ts,
+                id: "k1".into(),
+                parent: None,
+                custom_type: "probe".into(),
+                data: serde_json::json!({ "note": "extension state" }),
+            },
+            RecordKind::Compaction => Record::Compaction {
+                v: FORMAT_VERSION,
+                ts,
+                id: "k1".into(),
+                parent: None,
+                replaced_from: "a".into(),
+                replaced_to: "b".into(),
+                first_kept_id: String::new(),
+                summary: "an earlier summary".into(),
+                strategy: "compaction-default".into(),
+                usage: None,
+                read_files: vec![],
+                modified_files: vec![],
+                system_prompt: None,
+            },
+            other => panic!("{other:?} is not a kind the summarizer decodes by name"),
+        };
+        vec![record]
+    }
+
+    /// Gh #149 row - **every record kind the summarizer decodes reaches it as
+    /// itself.** The ABI's `session-kind` is a closed enum; the host maps it from
+    /// `lca_protocol::RecordKind` and the guest maps it back to the tag the
+    /// summarizer keys on. A mapping arm that sent `tool-result` to `tool-call` would
+    /// compile, cross, and summarise the wrong way - this is the row that sees it,
+    /// per case, in both delivery modes.
+    #[tokio::test]
+    async fn every_decoded_record_kind_crosses_as_itself() {
+        use lca_protocol::RecordKind;
+        let native = native("kinds-native");
+        let sandboxed = wasm(FIXTURE, "kinds-committed");
+        for kind in [
+            RecordKind::User,
+            RecordKind::Assistant,
+            RecordKind::ToolCall,
+            RecordKind::ToolResult,
+            RecordKind::Custom,
+            RecordKind::Compaction,
+        ] {
+            let range = one_of_kind(kind);
+            let native_summary = native.compact(&range).await.expect("native compaction");
+            let sandboxed_summary = sandboxed
+                .compact(&range)
+                .await
+                .expect("sandboxed compaction");
+            assert_eq!(
+                sandboxed_summary,
+                native_summary,
+                "the two delivery modes disagree over a single `{}` record",
+                kind.as_str()
+            );
+            assert!(
+                sandboxed_summary.contains(kind.as_str()),
+                "the sandboxed summary names `{}`: {sandboxed_summary:?}",
+                kind.as_str()
+            );
+        }
+    }
+
     /// gh #597 row 2 - **a fresh build answers like its native twin too.**
     ///
     /// Skip-by-name when the artifact is absent (`scripts/wasm-check.sh` or

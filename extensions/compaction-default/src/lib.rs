@@ -454,13 +454,35 @@ mod wasm_mode {
         }
     }
 
+    /// The `t` tag the summarizer keys on (gh #149). The handful of kinds the
+    /// summarizer actually *decodes* are named from the enum, so a rename is a
+    /// compile error; every other kind takes the document's own `t`, which is the
+    /// same tag (`body` is the serialised record) - the summarizer tags those lines
+    /// for the prompt and never looks inside them. Spelling all twenty here would be
+    /// a second copy of the vocabulary for a string the document already carries.
+    fn excerpt_kind(kind: lca::ext::types::SessionKind, body: &str) -> String {
+        use lca::ext::types::SessionKind as K;
+        match kind {
+            K::User => "user".to_string(),
+            K::Assistant => "assistant".to_string(),
+            K::ToolCall => "tool-call".to_string(),
+            K::ToolResult => "tool-result".to_string(),
+            K::Custom => "custom".to_string(),
+            K::Compaction => "compaction".to_string(),
+            _ => serde_json::from_str::<serde_json::Value>(body)
+                .ok()
+                .and_then(|value| value.get("t")?.as_str().map(str::to_string))
+                .unwrap_or_default(),
+        }
+    }
+
     pub struct CompactionWasm;
 
     impl CompactGuest for CompactionWasm {
         fn compact(records: Vec<SessionRecord>) -> Result<String, String> {
             let excerpts: Vec<Excerpt> = records
                 .into_iter()
-                .map(|record| (record.kind, record.body))
+                .map(|record| (excerpt_kind(record.kind, &record.body), record.body))
                 .collect();
             let complete = |prompt: &str| -> Result<String, String> {
                 let messages = vec![lca_protocol::ChatMessage::text(

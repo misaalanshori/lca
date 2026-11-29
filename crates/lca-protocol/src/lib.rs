@@ -41,7 +41,7 @@ pub use provider::{
 };
 pub use record::{
     FORMAT_VERSION, NestedCallRecord, PREVIOUS_SUMMARY_TYPE, PermissionDecision, Record,
-    ToolSource, branch_point_record, branch_summary_record, is_previous_summary,
+    RecordKind, ToolSource, branch_point_record, branch_summary_record, is_previous_summary,
     session_info_record,
 };
 pub use response_guard::ResponseGuard;

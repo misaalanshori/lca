@@ -302,6 +302,7 @@ pub fn mutate_args(arguments: &str) -> lca_protocol::ToolCallPatch {
 pub fn run_tool_mode(
     cap: &dyn Cap,
     parent_call_id: &str,
+    nested_parent: Option<&str>,
     mode: &str,
     args: &serde_json::Value,
 ) -> ModeOutcome {
@@ -329,7 +330,7 @@ pub fn run_tool_mode(
                 extras: Default::default(),
             }
         }
-        _ => run_shared(cap, parent_call_id, mode, args),
+        _ => run_shared(cap, parent_call_id, nested_parent, mode, args),
     }
 }
 
@@ -399,10 +400,19 @@ fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
 pub fn run_shared(
     cap: &dyn Cap,
     parent_call_id: &str,
+    nested_parent: Option<&str>,
     mode: &str,
     args: &serde_json::Value,
 ) -> ModeOutcome {
     match mode {
+        // Gh #149: what this call was handed as `parent`. The probe reports it,
+        // because that is the only way a row can see whether a nested call kept its
+        // link across the crossing.
+        "parent" => ModeOutcome {
+            ok: true,
+            text: format!("parent={}", nested_parent.unwrap_or("none")),
+            extras: Default::default(),
+        },
         "ok" => ModeOutcome {
             ok: true,
             text: "conformance ok".to_string(),

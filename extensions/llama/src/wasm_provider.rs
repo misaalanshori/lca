@@ -245,7 +245,7 @@ impl CompletionGuest for LlamaWasm {
                         call_id: call.call_id.clone(),
                         name: call.name.clone(),
                         arguments: call.arguments.clone(),
-                        parent_call_id: None,
+                        parent_call_id: call.parent.clone(),
                     })
                     .collect(),
                 tool_call_id: message.tool_call_id.clone(),

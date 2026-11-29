@@ -527,6 +527,42 @@ async fn compaction_and_transform_agree_across_modes_with_completion_denied() {
         "every role survives the round trip in order"
     );
 
+    // Gh #149: a nested call keeps its link. The host hands the guest a `parent`
+    // alongside the `<parent>/<n>` id, and the guest hands it back as a
+    // `parent_call_id` - so the round trip below proves both directions. Before
+    // this, the field was dropped at the crossing and a guest had to split the id.
+    let nested_call = lca_protocol::ToolCall {
+        call_id: "parent-call/1".to_string(),
+        name: "shell".to_string(),
+        arguments: "{\"command\":\"ls\"}".to_string(),
+        parent_call_id: Some("parent-call".to_string()),
+    };
+    let nested_message = lca_protocol::ChatMessage {
+        role: lca_protocol::MessageRole::Assistant,
+        content: Vec::new(),
+        tool_calls: vec![nested_call.clone()],
+        tool_call_id: None,
+        usage: None,
+        extras: Default::default(),
+    };
+    let wasm_nested = wasm
+        .transform_messages(vec![nested_message.clone()])
+        .await
+        .expect("wasm transform")
+        .expect("not a rejection");
+    let native_nested = native
+        .transform_messages(vec![nested_message])
+        .await
+        .expect("native transform")
+        .expect("not a rejection");
+    assert_eq!(wasm_nested, native_nested, "the link diverges");
+    assert_eq!(
+        wasm_nested[0].tool_calls[0].parent_call_id.as_deref(),
+        Some("parent-call"),
+        "the nested call's parent survived the crossing: {:?}",
+        wasm_nested[0].tool_calls[0]
+    );
+
     // Transform: pass, inject, and reject - identical in both modes.
     let turns = vec![
         vec![lca_protocol::ChatMessage::text(

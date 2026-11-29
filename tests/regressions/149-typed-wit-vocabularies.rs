@@ -199,6 +199,117 @@ fn the_turn_status_cases_are_the_wire_strings() {
     assert_eq!(wit_enum("wit/types.wit", "turn-status"), protocol);
 }
 
+/// The record types `docs/session-log-format.md` documents, in document order: the
+/// leading `` `tag` `` of every paragraph in the "Record types" section. A wrapped
+/// continuation line can begin with a backtick too (`status` does), so a paragraph
+/// starts only where the previous line is blank.
+fn documented_record_kinds() -> Vec<String> {
+    let text = read("docs/session-log-format.md");
+    let section = text
+        .split("## Record types")
+        .nth(1)
+        .expect("the doc has a Record types section");
+    let section = section.split("\n## ").next().unwrap();
+    let mut out = Vec::new();
+    let mut previous_blank = true;
+    for line in section.lines() {
+        if previous_blank
+            && let Some(rest) = line.strip_prefix('`')
+            && let Some((tag, _)) = rest.split_once('`')
+            && tag.chars().all(|c| c.is_ascii_lowercase() || c == '-')
+        {
+            out.push(tag.to_string());
+        }
+        previous_blank = line.trim().is_empty();
+    }
+    out
+}
+
+// Verifies: gh #149 item 5 - **the enum covers exactly the `t` vocabulary the doc
+// documents.** The row walks the document's own list (it does not carry a copy), so
+// adding a kind to the doc without the enum reddens here, and adding one to the enum
+// without the doc does too. `session-kind` in WIT, `lca_protocol::RecordKind` and the
+// doc are three views of one vocabulary, and this row is where they meet.
+#[test]
+fn the_session_kind_enum_covers_the_documented_vocabulary() {
+    let documented = documented_record_kinds();
+    assert_eq!(documented.len(), 20, "the doc lists {documented:?}");
+    let enum_names: Vec<String> = lca_protocol::RecordKind::ALL
+        .iter()
+        .map(|kind| kind.as_str().to_string())
+        .collect();
+    let mut sorted_documented = documented.clone();
+    sorted_documented.sort();
+    let mut sorted_enum = enum_names.clone();
+    sorted_enum.sort();
+    assert_eq!(
+        sorted_enum, sorted_documented,
+        "the enum and `docs/session-log-format.md` name the same record types"
+    );
+    assert_eq!(
+        wit_enum("wit/types.wit", "session-kind"),
+        enum_names,
+        "the ABI's `session-kind` is the same vocabulary, in the same order"
+    );
+    // And the tags the writer actually emits are that set, not a subset of it: every
+    // record variant names itself through the enum.
+    for kind in lca_protocol::RecordKind::ALL {
+        assert_eq!(
+            lca_protocol::RecordKind::parse(kind.as_str()),
+            Some(kind),
+            "`{}` parses back to itself",
+            kind.as_str()
+        );
+    }
+    assert!(lca_protocol::RecordKind::parse("not-a-record").is_none());
+}
+
+// Verifies: gh #149 item 6 - **both `tool-call` records declare the parent.** The
+// guest package's record and the host package's mirror both hand a nested call's
+// link over; one of them missing it is a guest that has to split the id, which is
+// the shape the item removes.
+#[test]
+fn both_tool_call_records_declare_the_parent() {
+    for file in ["wit/types.wit", "wit/deps/lca-host/types.wit"] {
+        let text = read(file);
+        let record = text
+            .split("record tool-call {")
+            .nth(1)
+            .unwrap_or_else(|| panic!("{file} declares `record tool-call`"));
+        let body = record.split("\n  }").next().unwrap();
+        assert!(
+            body.contains("parent: option<string>,"),
+            "{file}'s tool-call carries the nested call's parent"
+        );
+    }
+}
+
+// Verifies: gh #149 item 6, the other half - **no guest splits a call id to find its
+// parent.** The issue said this was "verified"; the answer is that no in-tree guest
+// ever did (fourteen were converted for the other five items and none of them parsed
+// an id). The row states it so the next guest cannot start: with `parent` on the
+// record, an id split is a workaround for a field that exists.
+#[test]
+fn no_guest_splits_a_call_id_to_find_its_parent() {
+    let mut offenders = Vec::new();
+    for (path, text) in sources_under(&root().join("extensions")) {
+        for (index, line) in code_only(&text).lines().enumerate() {
+            let splits = line.contains("split('/')") || line.contains("rsplit('/')");
+            let about_a_call = line.contains("call_id")
+                || line.contains("call.call")
+                || line.contains("call.parent");
+            if splits && about_a_call {
+                offenders.push(format!("{}:{}: {line}", path.display(), index + 1));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "read `parent` off the record instead of splitting the id (gh #149):\n{}",
+        offenders.join("\n")
+    );
+}
+
 // Verifies: gh #149 item 1 and 2 - **no conversion falls back to a default.** The
 // `_ => ToolResultStatus::Error` arm this change deleted is the defect shape: it
 // made a guest's typo indistinguishable from a real failure. An enum makes every

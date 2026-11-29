@@ -9,11 +9,43 @@ use lca_ext_abi::host::context_transform::exports::lca::ext as transform_exports
 // Compaction and context-transform work
 // ---------------------------------------------------------------------------
 
+/// A record's kind -> the ABI's `session-kind` (gh #149). Twenty arms between two
+/// enums, and the only place the mapping is written: the protocol's `RecordKind` is
+/// the vocabulary, and this is the crossing.
+fn to_wit_session_kind(
+    kind: lca_protocol::RecordKind,
+) -> lca_ext_abi::host::compaction::lca::ext::types::SessionKind {
+    use lca_ext_abi::host::compaction::lca::ext::types::SessionKind as W;
+    use lca_protocol::RecordKind as K;
+    match kind {
+        K::SessionStart => W::SessionStart,
+        K::User => W::User,
+        K::Assistant => W::Assistant,
+        K::ToolCall => W::ToolCall,
+        K::ToolResult => W::ToolResult,
+        K::Permission => W::Permission,
+        K::ExtensionEvent => W::ExtensionEvent,
+        K::Compaction => W::Compaction,
+        K::ForkPoint => W::ForkPoint,
+        K::ModelChange => W::ModelChange,
+        K::ThinkingLevelChange => W::ThinkingLevelChange,
+        K::Usage => W::Usage,
+        K::Label => W::Label,
+        K::SessionInfo => W::SessionInfo,
+        K::Custom => W::Custom,
+        K::CustomMessage => W::CustomMessage,
+        K::ContextEdit => W::ContextEdit,
+        K::BranchPoint => W::BranchPoint,
+        K::BranchSummary => W::BranchSummary,
+        K::SessionEnd => W::SessionEnd,
+    }
+}
+
 fn to_wit_session_record(
     record: &lca_protocol::Record,
 ) -> compaction_exports::compact::SessionRecord {
     compaction_exports::compact::SessionRecord {
-        kind: record.type_tag().to_string(),
+        kind: to_wit_session_kind(record.kind()),
         id: record.id().unwrap_or_default().to_string(),
         body: serde_json::to_string(record).unwrap_or_default(),
         extras: Vec::new(),
@@ -101,6 +133,7 @@ fn to_wit_messages(
                         call_id: call.call_id.clone(),
                         name: call.name.clone(),
                         arguments: call.arguments.clone(),
+                                parent: call.parent_call_id.clone(),
                         extras: Vec::new(),
                     },
                 )
@@ -160,7 +193,7 @@ fn from_wit_messages(
                     call_id: call.call_id.clone(),
                     name: call.name.clone(),
                     arguments: call.arguments.clone(),
-                    parent_call_id: None,
+                    parent_call_id: call.parent.clone(),
                 })
                 .collect(),
             tool_call_id: message.tool_call_id,

@@ -303,7 +303,13 @@ impl ExecuteTrait for ToolComponent {
         if mode == "log" {
             log::info(&"x".repeat(50_000));
         }
-        let outcome = crate::run_tool_mode(&GuestCap, &call.call_id, &mode, &args);
+        let outcome = crate::run_tool_mode(
+            &GuestCap,
+            &call.call_id,
+            call.parent.as_deref(),
+            &mode,
+            &args,
+        );
         WasmResult {
             call_id: call.call_id,
             // Gh #149: the four-value status crosses as an enum, and every case

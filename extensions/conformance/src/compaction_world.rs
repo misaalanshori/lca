@@ -24,13 +24,29 @@ fn to_capability(err: completion::Error) -> String {
     }
 }
 
+/// The `t` tag, from the document the host serialised (gh #149): the fixture's
+/// summarizer keys on the tag text, and `body` is the record, so this is the same
+/// vocabulary rather than a twenty-arm copy of it in a probe.
+fn excerpt_kind(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| value.get("t")?.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
 pub struct CompactionWasm;
 
 impl CompactGuest for CompactionWasm {
     fn compact(records: Vec<SessionRecord>) -> Result<String, String> {
         let excerpts: Vec<(String, String)> = records
             .into_iter()
-            .map(|record| (record.kind, record.body))
+            // Gh #149: `kind` is a closed enum now. This probe summarizes by tag
+            // text, so it reads the tag from the body - and the match below is what
+            // proves the enum's cases reach it at all.
+            .map(|record| {
+                let _: lca::ext::types::SessionKind = record.kind;
+                (excerpt_kind(&record.body), record.body)
+            })
             .collect();
         let ask = || -> Result<String, String> {
             let request = completion::Message {

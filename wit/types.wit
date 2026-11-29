@@ -74,13 +74,68 @@ interface types {
   /// A tool call the model requested, as handed to the `tool` world.
   record tool-call {
     /// Provider-side call identifier; results reference it.
+    ///
+    /// A nested call's id is `<parent id>/<n>`; `parent` (below) says which
+    /// call that was, so a guest never has to split the id to find out (gh #149).
     call-id: string,
     /// Tool name.
     name: string,
     /// Argument string (JSON object text), accumulated host-side.
     arguments: string,
+    /// The call that made this one, for a nested call (gh #149). Absent for a
+    /// call the model asked for directly - which is the common case, and the
+    /// reason this is an option rather than an empty string.
+    parent: option<string>,
     /// Reserved map.
     extras: list<extra-pair>,
+  }
+
+  /// A session log record's type, as the log's `t` tag spells it (gh #149,
+  /// ADR-0054). Enumerated from `docs/session-log-format.md`, and the vocabulary
+  /// test walks that document's list so the two cannot drift. The record `body`
+  /// stays JSON text: typing every field of every record is a later migration,
+  /// explicitly not this one.
+  enum session-kind {
+    /// The first record: format version, agent version, working directory.
+    session-start,
+    /// One user message.
+    user,
+    /// One model message.
+    assistant,
+    /// A tool call the model requested.
+    tool-call,
+    /// A tool call's outcome.
+    tool-result,
+    /// A grant decision made during the session.
+    permission,
+    /// A load, disable, trap, or capability denial.
+    extension-event,
+    /// A compaction marker and its summary.
+    compaction,
+    /// A forked session's origin.
+    fork-point,
+    /// A model switch.
+    model-change,
+    /// A thinking-level switch.
+    thinking-level-change,
+    /// Model-attributed usage outside an assistant message.
+    usage,
+    /// A user bookmark.
+    label,
+    /// The session's display name.
+    session-info,
+    /// Extension state.
+    custom,
+    /// Extension context injection.
+    custom-message,
+    /// An omission or replacement of one earlier entry.
+    context-edit,
+    /// A navigation point inside one log.
+    branch-point,
+    /// What an abandoned path learned.
+    branch-summary,
+    /// Written on a clean exit.
+    session-end,
   }
 
   /// The outcome of one tool call.
@@ -240,8 +295,8 @@ interface types {
   }
 
   record session-record {
-    /// The log's `t` tag: user, assistant, tool-call, tool-result, ...
-    kind: string,
+    /// The log's `t` tag, as a closed set.
+    kind: session-kind,
     /// Record identifier, sortable by creation order.
     id: string,
     /// JSON-serialized record body, shaped by `kind`.

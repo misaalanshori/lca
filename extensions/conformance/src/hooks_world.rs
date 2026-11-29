@@ -33,6 +33,9 @@ impl PreToolGuest for HooksComponent {
                 call_id: replacement.call_id,
                 name: replacement.name,
                 arguments: replacement.arguments,
+                // Gh #149: the guest's record carries the link, and a replacement
+                // keeps it - a nested call stays nested through the hook.
+                parent: replacement.parent_call_id,
                 extras: Vec::new(),
             }),
         }
