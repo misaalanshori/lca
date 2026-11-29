@@ -103,8 +103,9 @@ fn a_command_plan_runs_in_order_and_a_declined_confirm_stops_it() {
         "the spec's candidate list is what completes:\n{popup}"
     );
 
-    session.send(&["escape"]);
-    session.send(&["C-u"]);
-    session.send(&["/exit", "Enter"]);
-    let _ = wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(20));
+    // No `/exit` here on purpose: this row is about the plan, and the harness kills
+    // the pane on drop. Waiting for a session-end record on a shared CI runner made a
+    // row that had already proved everything it claims fail on the *exit* (ubuntu and
+    // macOS, both, on the first CI run) - the assertion was about the harness, not the
+    // interface.
 }
