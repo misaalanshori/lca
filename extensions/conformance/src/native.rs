@@ -326,6 +326,7 @@ impl NativeConformance {
             name,
             description,
             parameters: serde_json::from_str(&parameters).expect("schema is json"),
+            output_schema: Some(crate::output_schema_value()),
             exposure: lca_protocol::ToolExposure::Direct,
             namespace: None,
             annotations: None,
@@ -351,7 +352,14 @@ impl NativeConformance {
             &mode,
             &args,
         );
-        outcome_to_result(&call.call_id, outcome)
+        let mut result = outcome_to_result(&call.call_id, outcome);
+        // Gh #353: the native twin holds itself to the same rule the WASM
+        // crossings get from the host - through the host's own helper, so the
+        // refusal copy is one sentence in one place and the conformance diff
+        // compares two answers rather than two implementations.
+        let spec = self.schema();
+        lca_ext_host::check_structured_result(&spec, &spec.name, &mut result);
+        result
     }
 }
 

@@ -272,6 +272,7 @@ pub fn guard_scan_tool_spec() -> lca_protocol::ToolSpec {
             },
             "required": ["text"]
         }),
+        output_schema: None,
         exposure: lca_protocol::ToolExposure::Direct,
         namespace: None,
         annotations: None,
@@ -665,6 +666,7 @@ mod wasm_mode {
                 name: spec.name,
                 description: spec.description,
                 parameters: spec.parameters.to_string(),
+                output_schema: None,
                 extras: Vec::new(),
             }
         }

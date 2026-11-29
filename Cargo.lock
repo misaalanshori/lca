@@ -427,6 +427,7 @@ name = "conformance"
 version = "0.6.0"
 dependencies = [
  "lca-ext-abi",
+ "lca-ext-host",
  "lca-permissions",
  "lca-protocol",
  "lca-tools",

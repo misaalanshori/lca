@@ -50,20 +50,21 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         // A suite guest serves every tool through the catalog (gh
         // #77); a single-tool guest wraps its one schema as a direct
         // tool with no namespace, exactly the pre-catalog shape.
-        if self.worlds().contains(&World::ToolCatalog) {
-            return self
-                .blocking(catalog_specs_work)
-                .map_err(|err| to_dispatch(err, self.name()));
-        }
-        if !self.worlds().contains(&World::Tool) {
+        let specs = if self.worlds().contains(&World::ToolCatalog) {
+            self.blocking(catalog_specs_work)
+                .map_err(|err| to_dispatch(err, self.name()))?
+        } else if !self.worlds().contains(&World::Tool) {
             return Err(DispatchError::MissingWorld {
                 extension: self.name().to_string(),
                 world: "tool",
             });
-        }
-        self.schema()
-            .map(|spec| vec![spec])
-            .map_err(|err| to_dispatch(err, self.name()))
+        } else {
+            vec![self.schema().map_err(|err| to_dispatch(err, self.name()))?]
+        };
+        // Gh #353: remember what we declared, so the result crossing validates a
+        // structured payload against the **same** spec the model was shown.
+        self.inner.declare_specs(&specs);
+        Ok(specs)
     }
 
     fn execute_tool<'a>(

@@ -53,6 +53,7 @@ fn a_turn_streams_typed_events_over_the_codex_shape() {
             name: "read".to_string(),
             description: "read".to_string(),
             parameters: serde_json::json!({"type": "object"}),
+            output_schema: None,
             exposure: lca_protocol::ToolExposure::Direct,
             namespace: None,
             annotations: None,

@@ -555,6 +555,7 @@ fn a_guest_annotations_json_reaches_the_prompt_through_the_one_decode() {
         name: "guest_tool".to_string(),
         description: "a guest tool".to_string(),
         parameters: serde_json::json!({"type": "object"}),
+        output_schema: None,
         exposure: lca_protocol::ToolExposure::Direct,
         namespace: None,
         annotations: None,
@@ -613,6 +614,7 @@ fn a_guest_annotations_json_reaches_the_prompt_through_the_one_decode() {
         name: "guest_tool".to_string(),
         description: String::new(),
         parameters: serde_json::json!({"type": "object"}),
+        output_schema: None,
         exposure: lca_protocol::ToolExposure::Direct,
         namespace: None,
         annotations: Some(ToolAnnotations {

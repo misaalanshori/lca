@@ -69,6 +69,9 @@ mod ui;
 pub use driver::{driver_exits, driver_spawns};
 use instance_cache::InstanceCache;
 pub use manifest::{LoadError, Manifest};
+// Gh #353: the structured-result refusal, for a native handle that wants the same
+// guarantee the WASM crossings get (ADR-0053).
+pub use tool_hooks::check_structured_result;
 
 #[path = "env_grant.rs"]
 mod env_grant;
@@ -382,6 +385,12 @@ pub enum CallError {
     /// The guest's arguments failed the host's shape check.
     #[error("invalid arguments: {0}")]
     InvalidArguments(String),
+    /// An extension's declaration cannot be read: a spec field the host must
+    /// parse (gh #353's `output-schema`) is not what it claims to be. A defect
+    /// in the extension, refused where the spec is read rather than carried as a
+    /// no-op - a declaration the host silently ignores is worse than none.
+    #[error("{0}")]
+    BadDeclaration(String),
     /// A provider login submission failed (ADR-0033).
     #[error("login failed: {0}")]
     LoginFailed(String),
@@ -749,6 +758,7 @@ impl ExtHost {
                 ui,
                 serve_http,
                 ui_regions: manifest.ui_regions.clone(),
+                declared_specs: Mutex::new(std::collections::HashMap::new()),
                 manifest_text: manifest_text.to_string(),
                 granted_env,
                 limits: effective_limits,
@@ -817,6 +827,12 @@ struct Inner {
     ui: Option<UiPre<HostState>>,
     /// The manifest's granted ui regions (the host only asks these).
     ui_regions: Vec<String>,
+    /// The tool specs this host declared, by name (gh #353, ADR-0053): written
+    /// by `tool_specs()` on every re-plan and read by the two result crossings,
+    /// so a structured result is validated against **the declaration the model
+    /// saw** rather than a fresh re-read of the guest. Empty until the registry
+    /// first asks, which is when nothing can have run yet.
+    declared_specs: Mutex<std::collections::HashMap<String, lca_protocol::ToolSpec>>,
     /// The `extension.toml` text this handle loaded with (gh #157):
     /// the host reads manifest-declared provider needs off it.
     manifest_text: String,

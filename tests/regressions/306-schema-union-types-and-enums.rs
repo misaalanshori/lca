@@ -73,8 +73,11 @@ fn an_enum_without_a_type_is_enforced() {
     let err = validate_against_schema(&schema, r#""whatever""#)
         .unwrap_err()
         .to_string();
+    // Gh #353: the copy now reads `{path}: expected ..., found ...` - one shape
+    // for both sides of the disagreement, shared with the structured-result
+    // crossing (`$.answer: expected integer, found string`).
     assert!(
-        err.contains("must be one of"),
+        err.contains("expected one of"),
         "the error names the allowed set: {err}"
     );
     assert!(err.contains("project") && err.contains("global"), "{err}");
@@ -92,7 +95,7 @@ fn an_enum_alongside_a_type_is_enforced() {
     let err = validate_against_schema(&schema, r#""exec""#)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("must be one of"), "{err}");
+    assert!(err.contains("expected one of"), "{err}");
 }
 
 /// A non-string enum member works: JSON Schema allows any JSON value.
@@ -125,7 +128,10 @@ fn an_object_inside_a_union_still_validates_its_children() {
     let wrong = validate_against_schema(&schema, r#"{"path":1}"#)
         .unwrap_err()
         .to_string();
-    assert!(wrong.contains("$.path must be string"), "{wrong}");
+    assert!(
+        wrong.contains("$.path: expected string, found integer"),
+        "{wrong}"
+    );
 }
 
 /// An array inside a union still validates its `items`.
@@ -137,7 +143,7 @@ fn an_array_inside_a_union_still_validates_its_items() {
     let err = validate_against_schema(&schema, r#"[1,"two"]"#)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("$[1] must be integer"), "{err}");
+    assert!(err.contains("$[1]: expected integer, found string"), "{err}");
 }
 
 /// A `type`-less schema that carries `properties` still validates them. The
@@ -157,7 +163,10 @@ fn a_typeless_schema_with_properties_still_validates_them() {
     let wrong = validate_against_schema(&schema, r#"{"path":1}"#)
         .unwrap_err()
         .to_string();
-    assert!(wrong.contains("$.path must be string"), "{wrong}");
+    assert!(
+        wrong.contains("$.path: expected string, found integer"),
+        "{wrong}"
+    );
 }
 
 /// A single-string `type` keeps behaving exactly as before - this is the row
@@ -200,5 +209,5 @@ fn the_project_memory_scope_shape_is_enforced() {
     let err = validate_against_schema(&schema, r#"{"key":"k","scope":"elsewhere"}"#)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("$.scope must be one of"), "{err}");
+    assert!(err.contains("$.scope: expected one of"), "{err}");
 }

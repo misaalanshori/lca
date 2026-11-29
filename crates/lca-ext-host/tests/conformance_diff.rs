@@ -293,6 +293,13 @@ async fn native_and_wasm_modes_produce_identical_results() {
         env_get_args("LCA_CONFORMANCE_ENV"),
         env_get_args("LCA_CONFORMANCE_UNSET"),
         env_get_args("LCA_CONFORMANCE_UNDECLARED"),
+        // Gh #353: the structured-result crossing. `structured-ok` conforms to
+        // the declared output schema and must cross whole; `structured-bad`
+        // violates it and must be refused by **both** modes with the same copy,
+        // naming `$.answer`. Comparing the two is what proves the native twin
+        // holds itself to the same rule the WASM crossing gets from the host.
+        r#"{"mode":"structured-ok"}"#.to_string(),
+        r#"{"mode":"structured-bad"}"#.to_string(),
     ];
     for scenario in &scenarios {
         let wasm_result = wasm.execute_tool(&call(scenario)).await.expect("wasm");
@@ -355,6 +362,33 @@ async fn native_and_wasm_modes_produce_identical_results() {
         refused.content.contains("left the scope"),
         "{}",
         refused.content
+    );
+    // Gh #353: and the structured-result refusal is the same sentence in both
+    // modes, not merely equal between them (two identical wrong answers would
+    // pass the loop above).
+    let wasm_bad = wasm
+        .execute_tool(&call(r#"{"mode":"structured-bad"}"#))
+        .await
+        .expect("runs");
+    assert_eq!(wasm_bad.status, lca_protocol::ToolResultStatus::Error);
+    assert!(
+        wasm_bad
+            .content
+            .contains("at $.answer: expected integer, found string"),
+        "{}",
+        wasm_bad.content
+    );
+    let wasm_ok = wasm
+        .execute_tool(&call(r#"{"mode":"structured-ok"}"#))
+        .await
+        .expect("runs");
+    assert_eq!(wasm_ok.status, lca_protocol::ToolResultStatus::Ok);
+    assert!(
+        wasm_ok
+            .extras
+            .contains_key(lca_protocol::ToolSpec::STRUCTURED_CONTENT_KEY),
+        "a conforming payload keeps its structured data: {:?}",
+        wasm_ok.extras
     );
 }
 

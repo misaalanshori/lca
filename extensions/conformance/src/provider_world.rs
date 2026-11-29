@@ -199,6 +199,7 @@ fn from_wit_request(request: &CompletionRequest) -> lca_protocol::CompletionRequ
             description: tool.description.clone(),
             parameters: serde_json::from_str(&tool.parameters)
                 .unwrap_or_else(|_| serde_json::json!({ "type": "object" })),
+            output_schema: None,
             exposure: lca_protocol::ToolExposure::Direct,
             namespace: None,
             annotations: None,

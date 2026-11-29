@@ -38,6 +38,7 @@ impl SchemaGuest for LegacyTool {
             name: "legacy-echo".to_string(),
             description: "Echoes its input (the pre-catalog shape).".to_string(),
             parameters: r#"{"type":"object","properties":{"text":{"type":"string"}}}"#.to_string(),
+            output_schema: None,
             extras: Vec::new(),
         }
     }

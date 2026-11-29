@@ -13,6 +13,10 @@ mod part3;
 // re-reading the log, the world's three imports, one install site).
 #[path = "354-session-turn-feed.rs"]
 mod session_turn_feed;
+// Gh #353: the declared output schema's structural guard (no guest on the extras
+// key, both crossings validate, both WIT records declare the field).
+#[path = "353-declared-output-schema.rs"]
+mod declared_output_schema;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;

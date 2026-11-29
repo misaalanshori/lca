@@ -136,23 +136,32 @@ async fn structured_output_round_trips_in_both_modes() {
     // above, not on a third `host.load`. `schema()` is a fresh call
     // into the same component, so a second compile proves nothing
     // about the declaration - it only paid `Component::new` again.
+    //
+    // Gh #353: the declaration is the **typed** field now, not the extras key -
+    // this row moved with it, and the fixture's extras are empty on purpose so a
+    // guest that went back to the old key would fail here.
     {
         let spec = concrete.schema().expect("wasm schema");
         assert!(
+            spec.output_schema
+                .as_ref()
+                .is_some_and(|schema| schema.to_string().contains("answer")),
+            "wasm schema declares the output shape in the typed field: {spec:?}"
+        );
+        assert!(
+            !spec.extras.contains_key("output-schema"),
+            "and not in the extras key any more (#353): {:?}",
             spec.extras
-                .get("output-schema")
-                .is_some_and(|schema| schema.contains("answer")),
-            "wasm schema declares the output shape"
         );
     }
     {
         let native = conformance::NativeConformance::new(fixture.capabilities());
         let spec = native.schema();
         assert!(
-            spec.extras
-                .get("output-schema")
-                .is_some_and(|schema| schema.contains("answer")),
-            "native schema declares the output shape"
+            spec.output_schema
+                .as_ref()
+                .is_some_and(|schema| schema.to_string().contains("answer")),
+            "native schema declares the output shape in the typed field: {spec:?}"
         );
     }
 }

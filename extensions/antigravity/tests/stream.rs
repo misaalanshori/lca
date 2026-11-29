@@ -102,6 +102,7 @@ fn tool_channels_split_by_model_class() {
             name: "read".to_string(),
             description: "read".to_string(),
             parameters: schema.clone(),
+            output_schema: None,
             exposure: lca_protocol::ToolExposure::Direct,
             namespace: None,
             annotations: None,

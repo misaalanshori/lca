@@ -25,6 +25,7 @@ fn to_wit_spec(spec: &lca_protocol::ToolSpec) -> ToolSpec {
         name: spec.name.clone(),
         description: spec.description.clone(),
         parameters: spec.parameters.to_string(),
+        output_schema: spec.output_schema.as_ref().map(|schema| schema.to_string()),
         exposure: spec.exposure.as_str().to_string(),
         namespace: spec.namespace.as_ref().map(|namespace| ToolNamespace {
             name: namespace.name.clone(),

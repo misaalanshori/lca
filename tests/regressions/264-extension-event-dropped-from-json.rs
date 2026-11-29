@@ -85,6 +85,7 @@ impl ExtensionDispatch for FailingExtension {
             name: "flaky".to_string(),
             description: "always fails".to_string(),
             parameters: serde_json::json!({"type": "object"}),
+            output_schema: None,
             exposure: lca_protocol::ToolExposure::Direct,
             namespace: None,
             annotations: None,

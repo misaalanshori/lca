@@ -31,6 +31,7 @@ fn user_request(model: &str) -> lca_protocol::CompletionRequest {
             name: "read".to_string(),
             description: "read".to_string(),
             parameters: serde_json::json!({"type": "object"}),
+            output_schema: None,
             exposure: lca_protocol::ToolExposure::Direct,
             namespace: None,
             annotations: None,

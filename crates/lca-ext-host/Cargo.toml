@@ -13,6 +13,10 @@ debug-trace = ["lca-debug/debug-trace"]
 [dependencies]
 lca-debug = { path = "../lca-debug" }
 lca-permissions = { path = "../lca-permissions" }
+# Gh #353: the schema validator the argument path already uses, now shared with
+# the result crossing so both directions speak one vocabulary. It was already in
+# this crate's graph as a dev-dependency, so this adds no package.
+lca-provider = { path = "../lca-provider" }
 lca-protocol = { path = "../lca-protocol" }
 lca-tools = { path = "../lca-tools" }
 lca-ext-abi = { path = "../lca-ext-abi", features = ["host"] }
@@ -25,7 +29,6 @@ anyhow.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-lca-provider = { path = "../lca-provider" }
 # The golden digest of the shipped listing (gh #614). Already in the workspace
 # graph through `lca-registry`'s digest pin, so this adds no package.
 sha2.workspace = true

@@ -288,6 +288,7 @@ impl SchemaGuest for ToolComponent {
             name,
             description,
             parameters,
+            output_schema: Some(crate::OUTPUT_SCHEMA.to_string()),
             extras: crate::schema_extras()
                 .into_iter()
                 .map(|(key, value)| lca::ext::types::ExtraPair { key, value })

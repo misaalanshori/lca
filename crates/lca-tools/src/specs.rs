@@ -35,6 +35,7 @@ impl ToolExecutor {
                         "properties": properties,
                         "required": required,
                     }),
+                    output_schema: None,
                     exposure: lca_protocol::ToolExposure::Direct,
                     namespace: None,
                     annotations: None,

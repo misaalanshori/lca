@@ -4,6 +4,28 @@ use super::*;
 
 pub(super) type DispatchCommandSpec = lca_protocol::CommandSpec;
 
+// Gh #353: `Inner`'s declaration table. The accessors live here rather than in
+// `lib.rs` because this is the file that reads them (the two result crossings
+// and the `tool_specs()` answer that fills them) - an inherent impl may be
+// partitioned across files (gh #574), and `lib.rs` is at the ceiling.
+impl Inner {
+    /// Record what this host declares (gh #353): the specs `tool_specs()`
+    /// returns, keyed by name, so a result crossing can validate against the
+    /// declaration the model saw.
+    pub(super) fn declare_specs(&self, specs: &[lca_protocol::ToolSpec]) {
+        let mut table = lock(&self.declared_specs);
+        table.clear();
+        for spec in specs {
+            table.insert(spec.name.clone(), spec.clone());
+        }
+    }
+
+    /// The declaration for `name`, when this host declared one (gh #353).
+    pub(super) fn declared_spec(&self, name: &str) -> Option<lca_protocol::ToolSpec> {
+        lock(&self.declared_specs).get(name).cloned()
+    }
+}
+
 pub(super) fn schema_work(inner: &Inner) -> Result<ToolSpec, CallError> {
     let (mut store, instance) = inner.checkout_tool()?;
     let schema = instance
@@ -13,20 +35,109 @@ pub(super) fn schema_work(inner: &Inner) -> Result<ToolSpec, CallError> {
     let parameters = serde_json::from_str(&schema.parameters)
         .unwrap_or_else(|_| serde_json::json!({ "type": "object" }));
     inner.checkin_tool(store, instance);
+    let extras: std::collections::BTreeMap<String, String> = schema
+        .extras
+        .into_iter()
+        .map(|pair| (pair.key, pair.value))
+        .collect();
+    // Gh #353: the typed field, with #49's extras key as the compat read.
+    let output_schema = output_schema_of(&schema.name, schema.output_schema.as_deref(), &extras)?;
     Ok(ToolSpec {
         name: schema.name,
         description: schema.description,
         parameters,
+        output_schema,
         exposure: lca_protocol::ToolExposure::Direct,
         namespace: None,
         annotations: None,
-        // #49: the output-schema declaration rides schema extras.
-        extras: schema
-            .extras
-            .into_iter()
-            .map(|pair| (pair.key, pair.value))
-            .collect(),
+        extras,
     })
+}
+
+/// A tool's declared structured-result schema: the typed field, else the extras
+/// key gh #49 established (gh #353, ADR-0053).
+///
+/// The typed field **wins** when a guest declares both - they are the same fact,
+/// and the typed one is the one the WIT promises. The extras read stays for one
+/// minor version so a guest built before the field still gets its payload
+/// validated; `tests/regressions/353-*` is the scan that proves no in-tree guest
+/// still needs it, which is the removal condition.
+///
+/// Malformed text - typed or in extras - is a **refused registration**, not a
+/// silent "no schema": a declaration the host cannot read would otherwise look
+/// exactly like no declaration at all, and the guest's author would never learn
+/// that the payload they believe is checked is not.
+fn output_schema_of(
+    tool: &str,
+    typed: Option<&str>,
+    extras: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<serde_json::Value>, CallError> {
+    let (text, declared_where) = match typed {
+        Some(text) => (text, "declares"),
+        None => match extras.get(lca_protocol::ToolSpec::OUTPUT_SCHEMA_KEY) {
+            Some(text) => (text.as_str(), "declares (in its schema extras)"),
+            None => return Ok(None),
+        },
+    };
+    serde_json::from_str(text).map(Some).map_err(|err| {
+        CallError::BadDeclaration(format!(
+            "tool `{tool}` {declared_where} an `output-schema` that is not valid JSON: {err}\n               a declaration the host cannot read is a defect, not a no-op: fix the schema text in              your spec (docs/extension-authoring.md, \"Structured results\")"
+        ))
+    })
+}
+
+/// Validate a structured payload against a declared output schema, replacing the
+/// result with a refusal when they disagree (gh #353, ADR-0053).
+///
+/// Public because a **native** handle is not an ABI crossing: the two WASM paths
+/// call this from the host, and a native extension (or the conformance twin that
+/// mirrors one) can hold itself to the same rule with the same copy by calling
+/// it. That keeps one refusal sentence in the tree instead of two that drift. A
+/// native handle that does not call it is unvalidated, which is the honest
+/// asymmetry: there is no boundary between the host and code the host compiled.
+pub fn check_structured_result(
+    spec: &lca_protocol::ToolSpec,
+    tool: &str,
+    result: &mut lca_protocol::ToolResult,
+) {
+    validate_structured_result(Some(spec), tool, result);
+}
+
+/// Validate a guest's structured payload against its declared output schema, at
+/// the result crossing (gh #353, ADR-0053).
+///
+/// **Refuse, never degrade.** A payload that disagrees with its declaration means
+/// the extension has a defect: handing the model the text fallback and dropping
+/// the structured data would hide it, and every programmatic caller would then
+/// get a different answer than the tool promised. So the whole result becomes an
+/// error naming the failing path - the same shape as an argument refusal, one
+/// direction later.
+///
+/// A tool that declares no schema, or returns no structured payload, is untouched
+/// - today's behaviour by construction.
+fn validate_structured_result(
+    declared: Option<&lca_protocol::ToolSpec>,
+    tool: &str,
+    result: &mut lca_protocol::ToolResult,
+) {
+    let Some(schema) = declared.and_then(|spec| spec.output_schema.as_ref()) else {
+        return;
+    };
+    let Some(payload) = result
+        .extras
+        .get(lca_protocol::ToolSpec::STRUCTURED_CONTENT_KEY)
+    else {
+        return;
+    };
+    let Err(reason) = lca_provider::validate_against_schema(schema, payload) else {
+        return;
+    };
+    *result = lca_protocol::ToolResult::error(
+        result.call_id.clone(),
+        format!(
+            "tool `{tool}` returned a structured result that does not match its declared output              schema:\n  at {reason}\n  the extension's schema and its payload disagree; rebuild the              extension against this host's `wit/` (docs/extension-authoring.md, \"Structured              results\") or fix the payload"
+        ),
+    );
 }
 
 pub(super) struct InFlightGuard<'a> {
@@ -81,7 +192,7 @@ pub(super) fn execute_work(
         .map(|pair| (pair.key, pair.value))
         .collect();
     extras.insert("duration-ms".to_string(), ms.to_string());
-    Ok(lca_protocol::ToolResult {
+    let mut result = lca_protocol::ToolResult {
         call_id: guest_result.call_id,
         status: match guest_result.status.as_str() {
             "ok" => ToolResultStatus::Ok,
@@ -99,7 +210,11 @@ pub(super) fn execute_work(
         exit_code: None,
         full_output_path: None,
         nested: Vec::new(),
-    })
+    };
+    // Gh #353: the first of the two result crossings.
+    let declared = inner.declared_spec(&tool_name);
+    validate_structured_result(declared.as_ref(), &tool_name, &mut result);
+    Ok(result)
 }
 
 pub(super) fn command_specs_work(inner: &Inner) -> Result<Vec<DispatchCommandSpec>, CallError> {
@@ -273,10 +388,17 @@ fn parse_catalog_spec(
         .map_err(|err| CallError::InvalidArguments(err.to_string()))?;
     let parameters = serde_json::from_str(&spec.parameters)
         .unwrap_or_else(|_| serde_json::json!({ "type": "object" }));
+    let extras: std::collections::BTreeMap<String, String> = spec
+        .extras
+        .iter()
+        .map(|pair| (pair.key.clone(), pair.value.clone()))
+        .collect();
+    let output_schema = output_schema_of(&spec.name, spec.output_schema.as_deref(), &extras)?;
     Ok(ToolSpec {
         name: spec.name.clone(),
         description: spec.description.clone(),
         parameters,
+        output_schema,
         exposure,
         namespace: spec
             .namespace
@@ -295,11 +417,7 @@ fn parse_catalog_spec(
                 idempotent_hint: annotations.idempotent_hint,
                 open_world_hint: annotations.open_world_hint,
             }),
-        extras: spec
-            .extras
-            .iter()
-            .map(|pair| (pair.key.clone(), pair.value.clone()))
-            .collect(),
+        extras,
     })
 }
 
@@ -332,7 +450,13 @@ pub(super) fn execute_catalog_work(
         .call_run_tool(&mut store, name, &guest_call)
         .map_err(|err| inner.classify(err))?;
     inner.checkin_tool_catalog(store, instance);
-    Ok(map_guest_result(guest_result))
+    let mut result = map_guest_result(guest_result);
+    // Gh #353: the second result crossing. A tool served through the catalog is
+    // validated exactly like the single-tool world's - the registry dispatches
+    // both through one path, and the boundary is the same boundary.
+    let declared = inner.declared_spec(name);
+    validate_structured_result(declared.as_ref(), name, &mut result);
+    Ok(result)
 }
 
 /// Map a catalog-world result onto the protocol result (the same
@@ -593,4 +717,130 @@ pub(super) fn trust_work(
         .map_err(|err| inner.classify(err))?;
     inner.checkin_hooks_trust(store, instance);
     Ok((lca_protocol::TrustVote::parse(&out.trusted), out.remember))
+}
+
+#[cfg(test)]
+mod output_schema_tests {
+    //! Gh #353 (ADR-0053): the declaration's two reads (typed field, extra-key
+    //! fallback) and the malformed-declaration refusal. These are unit rows
+    //! because the functions are the *only* place the schema text is parsed, and
+    //! the behavioural wiring through both crossings is covered in
+    //! `tests/output_schema_353.rs`.
+
+    use super::{output_schema_of, validate_structured_result};
+
+    fn extras(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    const SCHEMA: &str = r#"{"type":"object","properties":{"answer":{"type":"integer"}}}"#;
+
+    // Verifies: gh #353 row 4 - a guest that declares the schema **only** in its
+    // schema extras still gets its result validated. This is the compatibility
+    // read, and its removal condition is "#581's pattern": no in-tree guest needs
+    // it (`tests/regressions/353-*` scans for the key).
+    #[test]
+    fn the_extras_key_is_read_when_the_typed_field_is_absent() {
+        let declared = output_schema_of("legacy", None, &extras(&[("output-schema", SCHEMA)]))
+            .expect("extras-only declaration reads");
+        let schema = declared.expect("a schema came back");
+        assert!(schema.to_string().contains("answer"), "{schema}");
+    }
+
+    // Verifies: gh #353 row 5 - the typed field **wins** when a guest declares
+    // both. The two schemas disagree on purpose (`answer` is a string in the
+    // extras copy), so the outcome says which one was used.
+    #[test]
+    fn the_typed_field_wins_over_the_extras_key() {
+        let declared = output_schema_of(
+            "both",
+            Some(SCHEMA),
+            &extras(&[(
+                "output-schema",
+                r#"{"type":"object","properties":{"answer":{"type":"string"}}}"#,
+            )]),
+        )
+        .expect("reads")
+        .expect("a schema came back");
+        let mut result = lca_protocol::ToolResult::ok("c1", "text");
+        result.extras.insert(
+            "structured_content".to_string(),
+            r#"{"answer":"text"}"#.to_string(),
+        );
+        let spec = lca_protocol::ToolSpec {
+            name: "both".to_string(),
+            description: String::new(),
+            parameters: serde_json::json!({"type": "object"}),
+            output_schema: Some(declared),
+            exposure: lca_protocol::ToolExposure::Direct,
+            namespace: None,
+            annotations: None,
+            extras: Default::default(),
+        };
+        validate_structured_result(Some(&spec), "both", &mut result);
+        assert_eq!(
+            result.status,
+            lca_protocol::ToolResultStatus::Error,
+            "the typed schema (integer) refused a string: {result:?}"
+        );
+    }
+
+    // Verifies: gh #353 row 6 - malformed schema text is refused **where it is
+    // read**, with copy that names the field and says what to do. A silent
+    // "no schema" would look exactly like no declaration at all.
+    #[test]
+    fn a_malformed_typed_declaration_is_refused_with_copy() {
+        let err = output_schema_of("report", Some("{ not json"), &Default::default())
+            .expect_err("malformed text is an error");
+        let text = err.to_string();
+        assert!(text.contains("tool `report`"), "{text}");
+        assert!(text.contains("output-schema"), "{text}");
+        assert!(text.contains("not valid JSON"), "{text}");
+        assert!(text.contains("docs/extension-authoring.md"), "{text}");
+    }
+
+    // Verifies: gh #353 row 6's fallback half - a malformed declaration in the
+    // **extras** key is refused too, not skipped in favour of "no schema".
+    #[test]
+    fn a_malformed_extras_declaration_is_refused_too() {
+        let err = output_schema_of(
+            "legacy",
+            None,
+            &extras(&[("output-schema", "\"unterminated")]),
+        )
+        .expect_err("malformed extras text is an error");
+        assert!(err.to_string().contains("schema extras"), "{err}");
+    }
+
+    // Verifies: gh #353 - no declaration and no payload are both no-ops, so the
+    // unchanged-behaviour half is a property of the function and not of a caller.
+    #[test]
+    fn no_declaration_reads_as_none() {
+        assert!(
+            output_schema_of("plain", None, &Default::default())
+                .expect("no declaration is not an error")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_payload_without_structured_content_is_never_validated() {
+        let spec = lca_protocol::ToolSpec {
+            name: "t".to_string(),
+            description: String::new(),
+            parameters: serde_json::json!({"type": "object"}),
+            output_schema: Some(serde_json::json!({"type": "object"})),
+            exposure: lca_protocol::ToolExposure::Direct,
+            namespace: None,
+            annotations: None,
+            extras: Default::default(),
+        };
+        let mut result = lca_protocol::ToolResult::ok("c1", "just text");
+        validate_structured_result(Some(&spec), "t", &mut result);
+        assert_eq!(result.status, lca_protocol::ToolResultStatus::Ok);
+        assert_eq!(result.content, "just text");
+    }
 }

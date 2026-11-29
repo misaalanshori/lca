@@ -243,75 +243,6 @@ fn fail(err: CapabilityError) -> ModeOutcome {
     }
 }
 
-/// The schema's extras, identical in both modes (#49): the probe
-/// declares an output schema for its structured result data. The
-/// host carries extras opaquely; validation is a later ABI train's
-/// job (the issue's own direction).
-pub fn schema_extras() -> std::collections::BTreeMap<String, String> {
-    let mut extras = std::collections::BTreeMap::new();
-    extras.insert(
-        "output-schema".to_string(),
-        r#"{"type":"object","properties":{"answer":{"type":"integer"},"unit":{"type":"string"}}}"#
-            .to_string(),
-    );
-    extras
-}
-
-/// The tool schema, identical in both modes.
-pub fn schema_json() -> (String, String, String) {
-    (
-        "conformance".to_string(),
-        "ABI conformance probe: dispatches on the mode argument.".to_string(),
-        r#"{"type":"object","properties":{"mode":{"type":"string"}}}"#.to_string(),
-    )
-}
-
-/// The suite both modes register (gh #77, EFG-035's three tools):
-/// the legacy `conformance` tool stays `direct` with no namespace, and
-/// two namespaced tools exercise discovery (`deferred`) and
-/// registration-time callability (`codemode`). All three dispatch
-/// through the same shared modes.
-pub fn catalog_specs() -> Vec<lca_protocol::ToolSpec> {
-    let parameters = serde_json::json!({"type":"object","properties":{"mode":{"type":"string"}}});
-    vec![
-        lca_protocol::ToolSpec {
-            name: "conformance".to_string(),
-            description: "ABI conformance probe: dispatches on the mode argument.".to_string(),
-            parameters: parameters.clone(),
-            exposure: lca_protocol::ToolExposure::Direct,
-            namespace: None,
-            annotations: None,
-            extras: Default::default(),
-        },
-        lca_protocol::ToolSpec {
-            name: "conformance-deferred".to_string(),
-            description: "ABI conformance probe (deferred discovery).".to_string(),
-            parameters: parameters.clone(),
-            exposure: lca_protocol::ToolExposure::Deferred,
-            namespace: Some(lca_protocol::ToolNamespace {
-                name: "demo".to_string(),
-                description: "Deferred demonstration tools.".to_string(),
-                instructions: Some("Search for these, then call them nested.".to_string()),
-            }),
-            annotations: None,
-            extras: Default::default(),
-        },
-        lca_protocol::ToolSpec {
-            name: "conformance-code".to_string(),
-            description: "ABI conformance probe (codemode callability).".to_string(),
-            parameters,
-            exposure: lca_protocol::ToolExposure::Codemode,
-            namespace: Some(lca_protocol::ToolNamespace {
-                name: "demo".to_string(),
-                description: "Deferred demonstration tools.".to_string(),
-                instructions: None,
-            }),
-            annotations: None,
-            extras: Default::default(),
-        },
-    ]
-}
-
 /// The redaction token (gh #45): message and result hooks rewrite
 /// exactly this, so journeys asserting the rewritten text prove
 /// composition ran. Absent everywhere else by construction.
@@ -450,6 +381,26 @@ pub fn run_shared(
             ok: true,
             text: "conformance ok".to_string(),
             extras: Default::default(),
+        },
+        // Gh #353: a structured result. Three modes, because the boundary has
+        // three answers to give: a payload that conforms to the declaration, one
+        // that does not (refused, with the failing path named), and one that is
+        // not checked at all because the tool declares no schema.
+        "structured-ok" => ModeOutcome {
+            ok: true,
+            text: "conformance structured ok".to_string(),
+            extras: std::collections::BTreeMap::from([(
+                lca_protocol::ToolSpec::STRUCTURED_CONTENT_KEY.to_string(),
+                structured_ok(),
+            )]),
+        },
+        "structured-bad" => ModeOutcome {
+            ok: true,
+            text: "conformance structured bad".to_string(),
+            extras: std::collections::BTreeMap::from([(
+                lca_protocol::ToolSpec::STRUCTURED_CONTENT_KEY.to_string(),
+                structured_bad(),
+            )]),
         },
         // gh #170: the `env` grant, as a whole probe. Both delivery modes read
         // through `std::env::var`, which in a component is served by
@@ -975,10 +926,19 @@ pub use scripts::{
 // ---------------------------------------------------------------------------
 
 mod command;
+// Gh #353: the declared output schema and its payloads, split off for gate 11
+// with the names re-exported below so `crate::OUTPUT_SCHEMA` and friends keep
+// their paths.
+mod specs;
+mod structured;
 
 // The command fixture's two names, at the crate root where their callers (the
 // native handle, the wasm bridge, the conformance diff) already name them.
 pub use command::{command_leaf, invoke_command};
+pub use specs::{catalog_specs, schema_json};
+pub use structured::{
+    OUTPUT_SCHEMA, output_schema_value, schema_extras, structured_bad, structured_ok,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;

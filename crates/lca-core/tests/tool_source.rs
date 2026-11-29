@@ -36,6 +36,7 @@ impl ExtensionDispatch for SourceDouble {
             name: "test-tool".to_string(),
             description: "test tool".to_string(),
             parameters: serde_json::json!({"type": "object"}),
+            output_schema: None,
             exposure: ToolExposure::Direct,
             namespace: None,
             annotations: None,

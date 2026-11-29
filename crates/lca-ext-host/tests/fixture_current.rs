@@ -241,10 +241,15 @@ const PROBES: &[Probe] = &[
         extension: "conformance",
         fixture: "tool-world.wasm",
         world: "tool",
-        call: "execute mode=ok",
+        // Gh #353: the canonical call returns a **structured** payload now, so
+        // the pin sees the field this line's last change added. The rendered
+        // result carries the result's extras, which is where a structured
+        // payload travels (and would have been invisible to a `content`-only
+        // render).
+        call: "execute mode=structured-ok (a declared output schema and a conforming payload)",
         settings: &[],
-        digest: "f67953d3cb0f9dc2c45435d23b2c9359bbc51dd36ef41bcfb0f2b7013f555ebb",
-        fuel: 5569,
+        digest: "b71eb3b7af3eb74c70d3f315e526d76207c33de29886de0871de03a44b7e22c5",
+        fuel: 7930,
     },
     Probe {
         // Gh #354: the command world's first committed component. With no feed
@@ -292,7 +297,7 @@ const PROBES: &[Probe] = &[
         world: "tool",
         call: "execute {text: \"probe\"}",
         settings: &[],
-        digest: "85fec61d987288508d1bf826c7034b2a8ac1ba7e1fe83908b4bc78b7e6b45c71",
+        digest: "396833b01a9e958f51568a25d0d918d1166d42032504d479abc446a271d187dc",
         fuel: 2600,
     },
 ];
@@ -607,7 +612,7 @@ fn call_once(
         }
         "tool" => {
             let arguments = if probe.extension == "conformance" {
-                r#"{"mode":"ok"}"#.to_string()
+                r#"{"mode":"structured-ok"}"#.to_string()
             } else {
                 r#"{"text":"probe"}"#.to_string()
             };
@@ -620,9 +625,20 @@ fn call_once(
             let result = runtime()
                 .block_on(handle.execute_tool(&call))
                 .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));
+            // Gh #353: the extras ride the render. A structured payload lives
+            // there, so a pin that rendered only `content` could not see the one
+            // thing this line added to a tool's answer.
             format!(
-                "{:?}|{}|truncated={}",
-                result.status, result.content, result.truncated
+                "{:?}|{}|truncated={}|extras={}",
+                result.status,
+                result.content,
+                result.truncated,
+                result
+                    .extras
+                    .iter()
+                    .map(|(key, value)| format!("{key}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
             )
         }
         "command" => {

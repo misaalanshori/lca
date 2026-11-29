@@ -155,6 +155,18 @@ pub struct ToolSpec {
     pub description: String,
     /// JSON Schema for the arguments.
     pub parameters: serde_json::Value,
+    /// JSON Schema for this tool's structured result, when it declares one
+    /// (gh #353, ADR-0053): the host validates the payload under the
+    /// `structured_content` result key against it and refuses a mismatch at the
+    /// boundary. Absent means that payload is not validated - the behaviour
+    /// before the declaration existed - and is the right answer for a tool that
+    /// returns no structured data.
+    ///
+    /// **Parsed, not text**: a malformed declaration is refused when the spec is
+    /// read, so nothing downstream has to re-parse it per call, and no caller
+    /// can hold a schema it cannot validate against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
     /// How the model reaches the tool (gh #77); absent means
     /// `direct`, so specs written before exposure parse unchanged.
     #[serde(default)]
@@ -171,6 +183,18 @@ pub struct ToolSpec {
 }
 
 impl ToolSpec {
+    /// The structured-result key a tool's payload travels under (#49).
+    ///
+    /// An extras convention, kept because the *payload* is deliberately not a
+    /// typed field: a tool's structured result is arbitrary JSON by definition,
+    /// and a WIT variant cannot carry "whatever shape this tool declares". The
+    /// declaration is typed (gh #353); the document stays text.
+    pub const STRUCTURED_CONTENT_KEY: &'static str = "structured_content";
+
+    /// The legacy extras key for the output-schema declaration (#49), read as a
+    /// fallback for one minor version (gh #353).
+    pub const OUTPUT_SCHEMA_KEY: &'static str = "output-schema";
+
     /// Fill `annotations` from the `annotations` extras key when the
     /// guest did not declare them structurally (#78): single-tool
     /// guests cross no annotations field in WIT, so the JSON rides
@@ -460,6 +484,7 @@ mod annotation_spelling_tests {
             name: "guest_tool".to_string(),
             description: String::new(),
             parameters: serde_json::json!({"type": "object"}),
+            output_schema: None,
             exposure: super::ToolExposure::Direct,
             namespace: None,
             annotations: None,

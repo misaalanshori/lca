@@ -26,6 +26,7 @@ pub(super) fn tool_search_spec() -> lca_protocol::ToolSpec {
             "type": "object",
             "properties": { "query": { "type": "string" } },
         }),
+        output_schema: None,
         exposure: lca_protocol::ToolExposure::Direct,
         namespace: None,
         annotations: None,

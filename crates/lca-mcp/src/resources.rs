@@ -174,6 +174,7 @@ pub fn resource_tool_specs(exposure: lca_protocol::ToolExposure) -> Vec<lca_prot
             name: name.to_string(),
             description: description.to_string(),
             parameters,
+            output_schema: None,
             exposure,
             namespace: None,
             annotations: None,

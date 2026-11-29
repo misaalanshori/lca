@@ -34,7 +34,7 @@ fn required_and_typed_fields_are_enforced() {
         validate_against_schema(&schema, r#"{"path":1}"#)
             .unwrap_err()
             .to_string()
-            .contains("$.path must be string")
+            .contains("$.path: expected string, found integer")
     );
     assert!(
         validate_against_schema(&schema, "{}")

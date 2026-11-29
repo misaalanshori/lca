@@ -299,6 +299,7 @@ pub fn assigned_pairs(
             name: name.clone(),
             description: tool.description,
             parameters: tool.parameters,
+            output_schema: None,
             exposure: exposure.as_tool_exposure(),
             namespace: Some(lca_protocol::ToolNamespace {
                 name: mcp_namespace(server),

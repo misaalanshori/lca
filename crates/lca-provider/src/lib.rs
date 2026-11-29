@@ -293,12 +293,19 @@ pub enum SchemaError {
     #[error("not valid JSON: {0}")]
     Json(String),
     /// A value's JSON type does not match the schema's `type`.
-    #[error("{path} must be {expected}")]
+    ///
+    /// Gh #353 added `found`: a refusal that names only what was wanted leaves
+    /// the author guessing whether they sent a string where a number goes or a
+    /// number where a string does, and the same copy now serves the *result*
+    /// crossing, where the payload may not be in front of the reader.
+    #[error("{path}: expected {expected}, found {found}")]
     Type {
         /// The dotted path (or array index) that failed.
         path: String,
         /// The schema's expected JSON type.
         expected: String,
+        /// The JSON type the value actually had.
+        found: String,
     },
     /// A schema-required key is absent.
     #[error("{path}.{key} is required")]
@@ -331,6 +338,20 @@ pub fn validate_against_schema(
     validate_value(schema, &value, "$")
 }
 
+/// The JSON type name of a value, for a refusal that says what it found.
+fn type_name(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "boolean",
+        serde_json::Value::Number(number) if number.is_i64() || number.is_u64() => "integer",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
+    .to_string()
+}
+
 /// Whether `value` satisfies one JSON Schema type name. An unrecognized name
 /// matches everything: the validator models the vocabulary the project ships
 /// and leaves newer keywords alone rather than rejecting them.
@@ -361,6 +382,7 @@ fn check_type(
                 Err(SchemaError::Type {
                     path: path.to_string(),
                     expected: expected.clone(),
+                    found: type_name(value),
                 })
             }
         }
@@ -374,6 +396,7 @@ fn check_type(
                 Err(SchemaError::Type {
                     path: path.to_string(),
                     expected: names.join(" | "),
+                    found: type_name(value),
                 })
             }
         }
@@ -396,6 +419,7 @@ fn check_enum(
     Err(SchemaError::Type {
         path: path.to_string(),
         expected: format!("one of {allowed:?}"),
+        found: type_name(value),
     })
 }
 

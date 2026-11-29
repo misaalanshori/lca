@@ -41,6 +41,24 @@ interface tool-schema {
     description: string,
     /// JSON Schema for the arguments, as JSON text.
     parameters: string,
+    /// JSON Schema for this tool's **structured result**, as JSON text, when it
+    /// declares one (gh #353, ADR-0053).
+    ///
+    /// The host validates the JSON document the tool returns under the
+    /// `structured_content` result key against this schema, and refuses the
+    /// result at the boundary when they disagree, naming the failing path.
+    /// Absent means that payload is not validated - exactly the behaviour
+    /// before this field existed, and the right answer for a tool that returns
+    /// no structured data at all.
+    ///
+    /// Malformed JSON text is a *refused registration*, not a silent no-op: a
+    /// declaration the host cannot read is a defect in the extension.
+    ///
+    /// The vocabulary is **this host's**, not JSON Schema's: `type` (a name or a
+    /// union of names), `enum`, `required`, `properties` and `items`. A keyword
+    /// the host does not model matches everything, so a schema built on one is
+    /// weaker than it looks.
+    output-schema: option<string>,
     extras: list<extra-pair>,
   }
 
@@ -118,6 +136,12 @@ interface catalog {
     description: string,
     /// JSON Schema for the arguments, as JSON text.
     parameters: string,
+    /// JSON Schema for this tool's **structured result**, as JSON text, when it
+    /// declares one (gh #353, ADR-0053). Same rule as the single-tool world's
+    /// `schema.output-schema`: the host validates `structured_content` against
+    /// it and refuses a mismatch at the boundary; absent means unvalidated;
+    /// malformed text refuses the registration.
+    output-schema: option<string>,
     exposure: string,
     namespace: option<tool-namespace>,
     annotations: option<tool-annotations>,

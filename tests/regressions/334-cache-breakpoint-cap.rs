@@ -57,6 +57,7 @@ fn tool() -> ToolSpec {
         name: "read".to_string(),
         description: "read a file".to_string(),
         parameters: serde_json::json!({"type": "object"}),
+        output_schema: None,
         exposure: lca_protocol::ToolExposure::Direct,
         namespace: None,
         annotations: None,

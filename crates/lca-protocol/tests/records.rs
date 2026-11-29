@@ -365,6 +365,7 @@ fn abi_crossing_types_round_trip_their_extras() {
         name: "t".into(),
         description: "d".into(),
         parameters: serde_json::json!({"type": "object"}),
+        output_schema: None,
         exposure: lca_protocol::ToolExposure::Direct,
         namespace: None,
         annotations: None,
