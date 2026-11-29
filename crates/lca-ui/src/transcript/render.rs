@@ -113,7 +113,7 @@ pub(crate) fn render_key_hint(
 /// `app.tools.expand` gets `… +12 lines`, not `… +12 lines ()` and not a blank
 /// key press. The parentheses live here, so a caller cannot accidentally leave
 /// half a clause behind.
-fn paren_hint(
+pub(super) fn paren_hint(
     theme: &Theme,
     keybindings: &lca_tui::engine::keybindings::KeybindingsManager,
     action: &str,
@@ -127,9 +127,9 @@ fn paren_hint(
     }
 }
 
-/// Gh #393: the compaction card lives in its own module (`compaction_card.rs`);
-/// this is the one call site.
-use crate::transcript::compaction_card::render_card as render_compaction_card;
+/// Gh #393: the meta cards live in their own module (`meta_card.rs`); this is the
+/// one call site.
+use crate::transcript::meta_card::{MarkdownInputs, render_card as render_meta_card};
 
 // Eight rendering inputs plus the sink; like `render_assistant` below,
 // a context struct is the upgrade if a ninth arrives.
@@ -189,13 +189,18 @@ pub(super) fn render_entry(
         }
         // Gh #393: the collapsed card. `expanded` is the per-entry override over
         // the global default, the same rule a tool card follows.
-        Entry::Compaction { card, expanded } => {
-            render_compaction_card(
+        Entry::Meta { card, expanded } => {
+            render_meta_card(
                 card,
                 expanded.unwrap_or(tools_expanded),
                 width,
                 theme,
                 keybindings,
+                &MarkdownInputs {
+                    codeblock_border,
+                    transformers,
+                    tuning,
+                },
                 out,
             );
             0

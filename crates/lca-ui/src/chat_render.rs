@@ -594,7 +594,7 @@ impl Chat {
             {
                 ClickOutcome::ToolToggled
             }
-            Some(EntryHit::Compaction(index)) if self.transcript.toggle_entry_compaction(index) => {
+            Some(EntryHit::MetaCard(index)) if self.transcript.toggle_entry_meta(index) => {
                 ClickOutcome::ToolToggled
             }
             _ => ClickOutcome::Ignored,

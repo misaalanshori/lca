@@ -10,8 +10,9 @@
 
 use lca_tui::widgets::image::ImageInfo;
 
+use super::meta_card::{Compacted, Custom, MetaCard};
 use super::nested::ChildCall;
-use super::{Card, Entry, ToolStatus, Transcript};
+use super::{Entry, ToolStatus, Transcript};
 
 impl Transcript {
     /// Append a replay of persisted records with the rendering the live
@@ -198,36 +199,66 @@ impl Transcript {
                 // Gh #393: a card, not a wall of prose. The record still holds
                 // the full summary - this is the view.
                 //
-                // No count: the display view has already **suppressed** the
+                // No entry count: the display view has already **suppressed** the
                 // records this compaction replaced (`lca_session::view::
                 // suppress_compacted`), so the range's ends are not in this slice
-                // and the number is not derivable here. Pi shows "Compacted from N
-                // tokens" because its message carries `tokensBefore`; LCA's record
-                // carries no pre-compaction token count (its `usage` is the
-                // summarization call's own cost), so the card names the record
-                // range instead of inventing a figure.
+                // and the number is not derivable here. The token figure is: the
+                // record's `usage` is the summarisation call's own cost, whose input
+                // side is exactly the context that call read (pi's `tokensBefore`).
                 Record::Compaction {
                     summary,
                     strategy,
                     replaced_from,
                     replaced_to,
+                    usage,
                     ..
                 } => {
-                    self.entries.push(Entry::Compaction {
-                        card: Card::replay(strategy, summary, replaced_from, replaced_to, None),
-                        expanded: None,
+                    let tokens = usage.as_ref().map(|usage| {
+                        usage.input + usage.cache_read + usage.cache_write + usage.cache_write_1h
                     });
+                    self.push_meta_card(MetaCard::compaction(&Compacted::replay(
+                        strategy,
+                        summary,
+                        replaced_from,
+                        replaced_to,
+                        None,
+                        tokens,
+                    )));
                 }
                 // Gh #393 gap 2: a branch summary is the same wall-of-text
                 // problem in a different record. Before this it rendered
                 // **nowhere** - `BranchSummary` fell into the `_ => {}` arm below,
                 // so a resumed fork silently lost the text that explained it.
                 Record::BranchSummary { summary, .. } => {
-                    self.entries.push(Entry::Compaction {
-                        card: Card::branch(summary),
-                        expanded: None,
-                    });
+                    self.push_meta_card(MetaCard::branch(summary));
                 }
+                // Gh #393 gap 3: an extension's injected message, when it asked to be
+                // shown. `display: false` is the record's own contract - the model
+                // reads it, the reader does not - so it stays out of the transcript.
+                Record::CustomMessage {
+                    custom_type,
+                    content,
+                    display: true,
+                    details,
+                    ..
+                } => match MetaCard::custom(custom_type, content, details.as_deref()) {
+                    Custom::Card(card) => self.push_meta_card(card),
+                    Custom::Unavailable(card) => {
+                        // The reader is told what happened in their terms; the log gets
+                        // the entry's identity, because a resumed session holding an
+                        // entry whose renderer this host lacks is a fact worth finding.
+                        lca_debug::ui::event(
+                            "meta_card.renderer_unavailable",
+                            &format!("type={custom_type}"),
+                        );
+                        self.push_meta_card(card);
+                    }
+                    // Legal and silent: zero height, and a log line so the empty entry
+                    // is distinguishable from the failed one (gh #393 gap 3).
+                    Custom::Empty => {
+                        lca_debug::ui::event("meta_card.empty", &format!("type={custom_type}"))
+                    }
+                },
                 // Permission decisions, extension events, fork points, and
                 // the end marker are transient or structural: the live path
                 // shows them as the bottom notice, not as transcript lines.
@@ -236,11 +267,11 @@ impl Transcript {
         }
     }
 
-    /// Append a compaction card (gh #393). A *new* card always starts collapsed:
-    /// the reader's expansion belongs to the card they opened, not to the next
-    /// summary that arrives.
-    pub fn push_compaction_card(&mut self, card: Card) {
-        self.entries.push(Entry::Compaction {
+    /// Append a meta card (gh #393). A *new* card always starts collapsed: the
+    /// reader's expansion belongs to the card they opened, not to the next summary
+    /// that arrives.
+    pub fn push_meta_card(&mut self, card: MetaCard) {
+        self.entries.push(Entry::Meta {
             card,
             expanded: None,
         });

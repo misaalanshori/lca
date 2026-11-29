@@ -261,6 +261,8 @@ impl Chat {
         // along - on a failure especially, since `success: false` means nothing
         // was rewritten and a neutral line would say the opposite.
         self.transcript
-            .push_compaction_card(crate::transcript::Card::live(reason, success));
+            .push_meta_card(crate::transcript::MetaCard::compaction(
+                &crate::transcript::Compacted::live(reason, success),
+            ));
     }
 }

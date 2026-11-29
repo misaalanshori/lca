@@ -1942,12 +1942,14 @@ name = "lca-ui"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "lca-debug",
  "lca-permissions",
  "lca-protocol",
  "lca-testkit",
  "lca-tools",
  "lca-tui",
  "regex",
+ "serde_json",
  "toml",
 ]
 

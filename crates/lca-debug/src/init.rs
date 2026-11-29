@@ -14,7 +14,7 @@ use crate::logfiles::{DebugPaths, RotatingWriter};
 
 /// Default directives for the internal file.
 pub const INTERNAL_FILTER: &str =
-    "lca_core=debug,lca_session=debug,lca_permissions=debug,lca_registry=debug";
+    "lca_core=debug,lca_session=debug,lca_permissions=debug,lca_registry=debug,lca_ui=debug";
 /// Default directives for the wire file.
 pub const WIRE_FILTER: &str = "lca_net=debug,lca_wasm=debug";
 
@@ -127,7 +127,13 @@ pub fn subscriber(config: &DebugConfig) -> std::io::Result<impl tracing::Subscri
         .with_filter(scoped(
             config.filter.as_deref(),
             INTERNAL_FILTER,
-            &["lca_core", "lca_session", "lca_permissions", "lca_registry"],
+            &[
+                "lca_core",
+                "lca_session",
+                "lca_permissions",
+                "lca_registry",
+                "lca_ui",
+            ],
         ));
     let wire_layer = fmt::layer()
         .with_ansi(false)

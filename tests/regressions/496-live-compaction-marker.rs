@@ -108,9 +108,9 @@ fn replaying_a_session_still_puts_the_summary_in_record_order() {
     let card = transcript
         .entries()
         .iter()
-        .position(|entry| matches!(entry, lca_ui::Entry::Compaction { .. }))
+        .position(|entry| matches!(entry, lca_ui::Entry::Meta { .. }))
         .expect("the record became a card");
-    assert!(transcript.toggle_entry_compaction(card), "the card opens");
+    assert!(transcript.toggle_entry_meta(card), "the card opens");
     let expanded = transcript.render(100, &lca_ui::Theme::default()).join("\n");
     assert!(
         expanded.contains("SUMMARY"),
@@ -159,7 +159,7 @@ fn the_live_marker_and_the_replayed_summary_are_different_on_purpose() {
     // renderer. What this row still pins is the *data* the live path passes: a
     // reason and a success flag, and no summary.
     assert!(
-        body.contains("Card::live("),
+        body.contains("Compacted::live("),
         "the live marker builds a card from the event:\n{body}"
     );
     assert!(
@@ -182,7 +182,7 @@ fn the_live_marker_and_the_replayed_summary_are_different_on_purpose() {
     // And the card renderer still names the event for both views.
     let card = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/crates/lca-ui/src/transcript/compaction_card.rs"
+        "/crates/lca-ui/src/transcript/meta_card.rs"
     ))
     .expect("the card renderer is readable");
     assert!(

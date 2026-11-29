@@ -44,10 +44,10 @@ impl Transcript {
                     }
                     return Some(EntryHit::ToolBody(i));
                 }
-                // Gh #393: the whole compaction card is the target, because the
-                // card is the thing being opened.
-                if matches!(self.entries.get(i), Some(Entry::Compaction { .. })) {
-                    return Some(EntryHit::Compaction(i));
+                // Gh #393: the whole meta card is the target, because the card is
+                // the thing being opened.
+                if matches!(self.entries.get(i), Some(Entry::Meta { .. })) {
+                    return Some(EntryHit::MetaCard(i));
                 }
                 return None;
             }

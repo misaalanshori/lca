@@ -107,19 +107,23 @@ pub enum Entry {
         /// assume the most recent running card is the one being answered.
         call_id: Option<String>,
     },
-    /// A compaction summary, collapsed to one self-describing line (gh #393).
+    /// A meta event folded to one self-describing line (gh #393): a compaction
+    /// summary, a branch summary, a skill invocation, or an extension's custom
+    /// entry.
     ///
-    /// It was an `Entry::Raw` string - the fully expanded summary, every time -
-    /// so a long session's transcript was mostly summary the reader had already
-    /// watched happen. The card keeps the *fact* visible (strategy, record range,
-    /// counts) and hides the prose until asked.
+    /// All four used to be painted in full - a compaction was an `Entry::Raw`
+    /// string carrying the whole summary, a skill was its `SKILL.md` in a user
+    /// bubble - so a long session's transcript was mostly prose the reader had
+    /// already watched happen. The card keeps the *fact* visible (kind label,
+    /// strategy, record range, counts, tokens) and hides the prose until asked;
+    /// `meta_card.rs` owns the four shapes and the reason they are one kind.
     ///
     /// `expanded` follows the tool card's per-entry override over the global
     /// default (gh #166's lifecycle), so there is one collapse mechanism in the
-    /// transcript rather than a second one for this entry.
-    Compaction {
-        /// What the card knows.
-        card: Card,
+    /// transcript rather than a second one for these entries.
+    Meta {
+        /// What the card says, and which kind it is.
+        card: MetaCard,
         /// This card's expansion, when the reader toggled it; `None` follows
         /// [`Transcript::tools_expanded`].
         expanded: Option<bool>,
@@ -236,9 +240,9 @@ pub enum EntryHit {
     /// A row inside an expanded tool card's output (by entry index,
     /// gh #247): clicks here toggle like header clicks.
     ToolBody(usize),
-    /// Any row of a compaction card (by entry index, gh #393): the whole card
-    /// is the target, because the card is the thing being opened.
-    Compaction(usize),
+    /// Any row of a meta card (by entry index, gh #393): the whole card is the
+    /// target, because the card is the thing being opened.
+    MetaCard(usize),
 }
 
 /// The transcript: an ordered list of entries.
@@ -521,11 +525,23 @@ impl Transcript {
     }
 
     /// Append a user prompt.
+    ///
+    /// **The one seam both views cross** (gh #393): a submitted prompt arrives here
+    /// live, and `replay_records` calls the same method for `Record::User`, so a
+    /// prompt that is really a *skill invocation* becomes a folded card in both
+    /// views or in neither. The text itself is untouched - the model still reads the
+    /// whole `SKILL.md`, and the record still stores it - only the paint differs.
     pub fn push_user(&mut self, text: impl Into<String>) {
         // A user message ends any assistant message before it - the
         // steering boundary - so it never leaves a streaming marker behind.
         self.finish_assistant();
-        self.entries.push(Entry::User(text.into()));
+        let text = text.into();
+        if let Some((name, source, body)) = meta_card::skill_block(&text) {
+            let card = MetaCard::skill(name, source, body);
+            self.push_meta_card(card);
+            return;
+        }
+        self.entries.push(Entry::User(text));
     }
 
     /// Begin an assistant message.
@@ -962,13 +978,13 @@ impl Transcript {
     }
 }
 
-mod compaction_card;
 mod image_blocks;
 mod image_display;
+mod meta_card;
 pub use image_blocks::RowStage;
 mod measure;
-pub use compaction_card::Card;
 pub use measure::image_label;
+pub use meta_card::{Compacted, Custom, MetaCard, MetaKind};
 mod nested;
 mod startup_header;
 pub use RowStage as TranscriptStage;
@@ -981,10 +997,6 @@ use render::*;
 // gh #410: the hint formatter crosses for a sibling module; the rest stays private.
 #[cfg(test)]
 pub(crate) use render::render_key_hint;
-
-#[cfg(test)]
-#[path = "compaction_card_tests.rs"]
-mod compaction_card_tests;
 
 #[cfg(test)]
 #[path = "image_tests.rs"]

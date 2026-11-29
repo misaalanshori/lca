@@ -1,5 +1,12 @@
-//! NFR-24 guard for gh #393: the compaction card stays a collapsed *view*, and the
-//! record stays the record.
+//! NFR-24 guard for gh #393: the meta card stays a collapsed *view*, and the record
+//! stays the record.
+//!
+//! The cycle that generalised #393 to four kinds (compaction, branch, skill, custom)
+//! renamed the entry and the toggle - `Entry::Compaction`/`toggle_entry_compaction`
+//! became `Entry::Meta`/`toggle_entry_meta`, and the module moved from
+//! `compaction_card.rs` to `meta_card.rs` - so the rows below name the new spellings.
+//! The properties they guard are unchanged; that is why they are updated rather than
+//! deleted (AGENTS.md's rule for a row whose subject was deliberately replaced).
 //!
 //! These rows read the source, because the promise is about *shape*: a later cycle
 //! could pass every behaviour row while re-expanding the summary by default,
@@ -101,16 +108,16 @@ fn the_card_reuses_the_per_entry_override_lifecycle() {
     let source = code_only(&read("crates/lca-ui/src/transcript/mod.rs"));
     // The variant carries the same `Option<bool>` override a tool card does.
     assert!(
-        source.contains("Compaction {") && source.contains("expanded: Option<bool>"),
+        source.contains("Meta {") && source.contains("expanded: Option<bool>"),
         "the entry carries the per-entry override"
     );
     // And the toggle reads the global default exactly as the tool toggle does.
-    // The toggle lives in `compaction_card.rs` (it moved there for the 1,200-line
-    // ceiling), so this reads the card module - keyed on the function, not on the
-    // file, because the file is what the split changes.
-    let card_source = code_only(&read("crates/lca-ui/src/transcript/compaction_card.rs"));
+    // The toggle lives in `meta_card.rs` (it moved there for the 1,200-line ceiling),
+    // so this reads the card module - keyed on the function, not on the file, because
+    // the file is what the split changes.
+    let card_source = code_only(&read("crates/lca-ui/src/transcript/meta_card.rs"));
     let toggle = card_source
-        .find("fn toggle_entry_compaction")
+        .find("fn toggle_entry_meta")
         .expect("the compaction toggle exists");
     let body = &card_source[toggle..];
     let end = body.find("\n    }\n").unwrap_or(body.len());
@@ -124,7 +131,7 @@ fn the_card_reuses_the_per_entry_override_lifecycle() {
         "and drops the cached frame, or the next paint is stale:\n{body}"
     );
     // The card must not invent a second keybinding.
-    let card = code_only(&read("crates/lca-ui/src/transcript/compaction_card.rs"));
+    let card = code_only(&read("crates/lca-ui/src/transcript/meta_card.rs"));
     assert!(
         card.contains("\"app.tools.expand\""),
         "the hint names the existing expand action, not a new one"
@@ -143,7 +150,7 @@ fn both_the_live_and_replay_paths_build_the_same_card_type() {
     let body = &events[live..];
     let end = body.find("\n    }\n").unwrap_or(body.len());
     assert!(
-        body[..end].contains("Card::live("),
+        body[..end].contains("Compacted::live("),
         "the live path builds the shared card"
     );
 
@@ -151,7 +158,7 @@ fn both_the_live_and_replay_paths_build_the_same_card_type() {
     // row reads the module - the file is what the split changes, not the arm.
     let transcript = code_only(&crate::module_text("crates/lca-ui/src/transcript/mod.rs"));
     assert!(
-        transcript.contains("Card::replay("),
+        transcript.contains("Compacted::replay("),
         "the replay path builds the shared card"
     );
     // And neither path renders text itself any more: the renderer is one function.
@@ -186,7 +193,7 @@ fn a_branch_summary_is_handled_rather_than_dropped() {
     );
     let text = live.render(100, &lca_ui::Theme::default()).join("\n");
     assert!(
-        text.contains("branch summary"),
+        text.contains("[branch]") && text.contains("Branch summary"),
         "the branch summary has a card:\n{text}"
     );
 }

@@ -12,6 +12,12 @@ lca-tui = { path = "../lca-tui" }
 lca-protocol = { path = "../lca-protocol" }
 lca-permissions = { path = "../lca-permissions" }
 lca-tools = { path = "../lca-tools" }
+# Gh #393: the transcript's folded meta cards log the two shapes that paint nothing
+# (a legal empty entry, an unavailable renderer), which no frame can distinguish.
+lca-debug = { path = "../lca-debug" }
+# A custom entry's `details` is JSON (the record's own field); the card reads the
+# renderer name out of it (gh #393 gap 3).
+serde_json.workspace = true
 regex.workspace = true
 anyhow.workspace = true
 # S5: custom theme files are TOML, the project's config format (ADR-0036 addendum).

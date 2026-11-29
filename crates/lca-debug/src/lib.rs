@@ -20,6 +20,7 @@ pub mod net;
 pub mod permissions;
 pub mod redact;
 pub mod session;
+pub mod ui;
 pub mod wasm;
 
 pub use logfiles::{DebugPaths, RotatingWriter, FILE_CAP_BYTES};
@@ -39,6 +40,9 @@ pub enum Domain {
     Wasm,
     /// Reference parsing, manifests, digests, lockfiles.
     Registry,
+    /// The interface's own decisions: what the transcript painted, and what it
+    /// deliberately painted nothing for.
+    Ui,
 }
 
 impl Domain {
@@ -52,6 +56,7 @@ impl Domain {
             Domain::Net => "lca_net",
             Domain::Wasm => "lca_wasm",
             Domain::Registry => "lca_registry",
+            Domain::Ui => "lca_ui",
         }
     }
 
