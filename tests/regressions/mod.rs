@@ -72,6 +72,9 @@ mod typed_reasoning_block;
 // Gh #581: the truncation is a typed stream case, and no guest smuggles it as a string.
 #[path = "581-typed-truncated-event.rs"]
 mod typed_truncated_event;
+// Gh #617: every spawn that creates a process group arms the death-of-owner floor.
+#[path = "617-every-group-spawn-arms-the-floor.rs"]
+mod every_group_spawn_arms_the_floor;
 
 /// Every implementation file a module is spread across, as
 /// `(path, source)` pairs in declaration order.
