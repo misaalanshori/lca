@@ -256,18 +256,23 @@ impl Ui {
                 // prompt the turn would have used.
                 let system_prompt = Some(live.system_prompt.clone());
                 std::thread::spawn(move || {
-                    let notice = match lca_core::compact_now(
+                    // Gh #393: a summary is a folded card (the interface paints it),
+                    // so the summary text travels as itself and a failure travels as
+                    // the dock line that says what to do next.
+                    let outcome = match lca_core::compact_now(
                         store,
                         session,
                         extensions,
                         backend,
                         system_prompt,
                     ) {
-                        Ok(summary) => format!("compacted: {summary}"),
-                        Err(detail) => format!("nothing was compacted: {detail}"),
+                        Ok(summary) => lca_ui::CompactOutcome::Summary(summary),
+                        Err(detail) => lca_ui::CompactOutcome::Failed(format!(
+                            "nothing was compacted: {detail}"
+                        )),
                     };
                     *state.lock().unwrap_or_else(|p| p.into_inner()) =
-                        lca_ui::CompactState::Done(notice);
+                        lca_ui::CompactState::Done(outcome);
                 });
                 CommandEffect::None
             }

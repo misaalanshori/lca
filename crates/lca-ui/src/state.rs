@@ -134,7 +134,26 @@ pub enum BranchSummaryState {
     /// A provider call for the abandoned path is running now.
     Running,
     /// Finished - or failed; the string is the notice to show either way.
+    ///
+    /// A `String`, unlike [`CompactState::Done`]: this notice is a **short** line
+    /// (`summarized branch at … · N chars`) and the summary itself reaches the
+    /// transcript through the record's replay as a branch card (gh #393), so there is
+    /// no prose here to fold.
     Done(String),
+}
+
+/// How a compaction ended, in the shape the interface paints (gh #393).
+///
+/// The split exists because the two ends are different *kinds* of message. A summary
+/// is a meta event - the wall gh #393 was filed about - and belongs in the transcript
+/// folded, exactly as a turn-driven compaction's marker does. A failure is a refusal
+/// to act, which the dock states once and the transcript does not keep.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompactOutcome {
+    /// The summary the run wrote: a card, with the prose behind the fold.
+    Summary(String),
+    /// Why nothing was written; the dock line, because it asks the reader to act.
+    Failed(String),
 }
 
 /// The background compaction's state.
@@ -145,8 +164,9 @@ pub enum CompactState {
     Idle,
     /// Summarizing now, for the reason the separator names (gh #388 gap 2).
     Running(crate::CompactionReason),
-    /// Finished - or failed; the string is the notice to show either way.
-    Done(String),
+    /// Finished - or failed. The outcome says which, because a summary is painted
+    /// as a folded card and a failure is a dock line (gh #393).
+    Done(CompactOutcome),
 }
 
 /// Escape sequences and other control characters become visible text

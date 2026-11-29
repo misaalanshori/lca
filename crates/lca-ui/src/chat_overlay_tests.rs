@@ -620,19 +620,45 @@ fn a_background_compaction_drives_the_working_state() {
     );
     assert!(!chat.poll_compact(), "still running: no repaint storm");
 
-    // The summary lands.
-    *state.lock().unwrap() = CompactState::Done("compacted: 42 tokens".into());
+    // The summary lands: gh #393 paints it as the folded card every other meta event
+    // gets, not as a dock line carrying the whole summary (the wall, one channel over).
+    *state.lock().unwrap() =
+        CompactState::Done(crate::CompactOutcome::Summary("THE-SUMMARY".to_string()));
     assert!(chat.poll_compact());
     assert_eq!(chat.separator.state(), &crate::SeparatorState::Idle);
+    let frame = chat
+        .transcript
+        .render(100, &crate::Theme::default())
+        .join("\n");
+    assert!(
+        frame.contains("[compaction]") && frame.contains("summarised (manual)"),
+        "the summary is a folded card:\n{frame}"
+    );
+    assert!(
+        !frame.contains("THE-SUMMARY"),
+        "and its prose waits behind the fold:\n{frame}"
+    );
+    assert!(
+        chat.last_notice().is_none(),
+        "the dock says nothing extra: the card is the receipt ({:?})",
+        chat.last_notice()
+    );
+    assert!(!chat.poll_compact(), "the result is consumed");
+
+    // A failure stays a dock line: it asks the reader to act, and it is not history.
+    *state.lock().unwrap() = CompactState::Done(crate::CompactOutcome::Failed(
+        "nothing was compacted: the model refused".to_string(),
+    ));
+    assert!(chat.poll_compact());
     assert!(
         chat.last_notice()
             .as_deref()
             .unwrap_or_default()
-            .contains("compacted: 42 tokens"),
+            .contains("nothing was compacted"),
         "{:?}",
         chat.last_notice()
     );
-    assert!(!chat.poll_compact(), "the result is consumed");
+    assert!(!chat.poll_compact(), "the failure is consumed too");
 }
 
 // Verifies: pi's model-selector row count (`(1/126)` in

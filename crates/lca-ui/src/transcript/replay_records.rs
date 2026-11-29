@@ -213,9 +213,7 @@ impl Transcript {
                     usage,
                     ..
                 } => {
-                    let tokens = usage.as_ref().map(|usage| {
-                        usage.input + usage.cache_read + usage.cache_write + usage.cache_write_1h
-                    });
+                    let tokens = usage.as_ref().and_then(Self::compacted_tokens);
                     self.push_meta_card(MetaCard::compaction(&Compacted::replay(
                         strategy,
                         summary,
@@ -265,6 +263,17 @@ impl Transcript {
                 _ => {}
             }
         }
+    }
+
+    /// The context a compaction replaced, from the summarisation call's own usage.
+    ///
+    /// `None` when the call reported nothing: a provider that sent no usage (a mock, an
+    /// older log) yields **all zero** buckets, and "Compacted from 0 tokens" is a lie
+    /// about the context where the record range is the honest answer. Measured in a
+    /// real pane: the first version of this printed exactly that.
+    fn compacted_tokens(usage: &lca_protocol::Usage) -> Option<u64> {
+        let total = usage.input + usage.cache_read + usage.cache_write + usage.cache_write_1h;
+        (total > 0).then_some(total)
     }
 
     /// Append a meta card (gh #393). A *new* card always starts collapsed: the

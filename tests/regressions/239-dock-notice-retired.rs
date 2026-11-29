@@ -90,6 +90,10 @@ fn model_switch_confirmation_lands_in_the_transcript() {
 
 // Verifies: gh #239 - a compaction summary lands in the transcript;
 // the working start stays out of history (the separator shows it).
+//
+// Gh #393 changed *how* it lands: the summary is a folded meta card now, so this row
+// asserts the card rather than a dock line carrying the prose. The #239 property -
+// the finish is in history, the start is not - is what it was always pinning.
 #[test]
 fn compaction_summary_lands_in_the_transcript() {
     let mut chat = chat();
@@ -103,13 +107,22 @@ fn compaction_summary_lands_in_the_transcript() {
         chat.last_notice().is_none() && chat.toasts.is_empty(),
         "the start stays out of history"
     );
-    *state.lock().unwrap() = lca_ui::CompactState::Done("compacted: 42 tokens".to_string());
+    *state.lock().unwrap() = lca_ui::CompactState::Done(lca_ui::CompactOutcome::Summary(
+        "42 tokens were summarised".to_string(),
+    ));
     assert!(chat.poll_compact(), "the summary repaints");
+    let frame = chat.transcript.render(100, &lca_ui::Theme::default()).join("\n");
     assert!(
-        chat.last_notice()
-            .as_deref()
-            .is_some_and(|n| n.contains("compacted: 42 tokens")),
-        "the summary lands in history: {:?}",
+        frame.contains("[compaction]"),
+        "the summary lands in history as a card:\n{frame}"
+    );
+    assert!(
+        !frame.contains("42 tokens were summarised"),
+        "folded, so the prose is one key away rather than printed:\n{frame}"
+    );
+    assert!(
+        chat.last_notice().is_none(),
+        "and the dock carries no second copy: {:?}",
         chat.last_notice()
     );
 }

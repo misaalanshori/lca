@@ -97,7 +97,9 @@ fn an_interactive_compaction_carries_the_budget_derived_from_the_model_window() 
     // reply's own latency.
     session.wait_for("first reply", std::time::Duration::from_secs(45));
     session.send(&["/compact", "Enter"]);
-    session.wait_for("compacted:", std::time::Duration::from_secs(30));
+    // Gh #393: the manual summary paints as a folded card, not as a `compacted: …`
+    // dock line carrying the prose - so the receipt that the run finished is the card.
+    session.wait_for("[compaction]", std::time::Duration::from_secs(30));
 
     let bodies = mock.bodies();
     let summarization = bodies

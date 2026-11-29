@@ -123,11 +123,10 @@ impl MetaCard {
         MetaCard {
             kind: MetaKind::Compaction,
             headline: facts.headline(),
-            body: if facts.live {
-                String::new()
-            } else {
-                facts.summary.clone()
-            },
+            // A live *marker* carries no summary (the event has none), so this is
+            // empty for it and the card offers no key it cannot honour; a manual
+            // `/compact` does have one and paints the same card with it (gh #393).
+            body: facts.summary.clone(),
         }
     }
 
@@ -144,7 +143,8 @@ impl MetaCard {
 
     /// A skill invocation. pi renders "only the skill block itself - user message is
     /// rendered separately" (`skill-invocation-message.ts`); in this tree the whole
-    /// submission *is* the block (see [`skill_block`]), so the card replaces it.
+    /// submission *is* the block (its first line is the record's `[skill …]` marker),
+    /// so the card replaces it.
     #[must_use]
     pub fn skill(name: &str, source: &str, body: &str) -> MetaCard {
         let headline = if source.is_empty() {
@@ -286,6 +286,22 @@ impl Compacted {
             reason: String::new(),
             success: true,
             live: false,
+        }
+    }
+
+    /// A manually requested compaction, whose summary the caller holds.
+    ///
+    /// `/compact` runs the summary itself and has the text; the turn-driven path only
+    /// sees `TurnEvent::CompactionEnded`. Both paint one card, and this is the
+    /// constructor that carries the body for the manual one.
+    #[must_use]
+    pub fn manual(summary: &str) -> Self {
+        Self {
+            summary: summary.to_string(),
+            reason: "manual".to_string(),
+            success: true,
+            live: true,
+            ..Self::default()
         }
     }
 

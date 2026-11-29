@@ -6,6 +6,19 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Changed
+- **Meta events fold into one-line cards: compaction summaries, branch summaries, skill
+  invocations and extension messages** (gh #393). A long session's transcript was mostly
+  summary you had already watched happen - a compaction printed every line of its
+  summary, `/compact` dumped it into the dock, and `/skill:` pasted a whole `SKILL.md`
+  into the transcript as if you had typed it. Each is now a card that names itself
+  (`[compaction] Compacted from 128,450 tokens via llm`, `[branch] Branch summary`,
+  `[skill] lean-build`, `[mcp] …`) with the prose behind `ctrl+o` or a click anywhere on
+  the card. Folded is not hidden: the line still names the strategy, the record range it
+  replaced, and the counts, and every card comes back the same way after `/resume`. An
+  extension message whose renderer this build does not have says so and still shows the
+  text; one that is empty paints nothing.
+
 ### Fixed
 - **A command no longer outlives a killed LCA.** `SIGINT`, `SIGTERM`, `SIGHUP` and even
   `SIGKILL` end LCA without unwinding, so nothing that a `Drop` or an explicit teardown does

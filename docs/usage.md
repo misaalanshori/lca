@@ -96,6 +96,18 @@ one per line when expanded.
 The footer tracks the folder, session, model, context share, and
 accumulated cost.
 
+**Meta events fold** (gh #393). A compaction summary, a branch summary, a skill
+invocation and an extension's own message are all prose you have already watched
+happen, so each one is a card that names itself in one line — `[compaction] Compacted
+from 128,450 tokens via llm (ctrl+o to expand)` — instead of a wall in the transcript.
+`ctrl+o` opens every card at once (it is the key that already expands a tool card's
+output), and clicking anywhere on one card opens just that one. The prose is the record
+you already have: a compaction's summary is still in the session log, reached through the
+card, and a skill's instructions still reach the model in full — only the view folds.
+Folded is not hidden: the line names the kind, the strategy that produced it, the record
+range it replaced, and its entry or token count, so you can see your context was
+summarised without opening anything.
+
 The startup header is a block (gh #399, gh #400). Its first lines are the LCA mark
 beside a line of key hints and a line telling you how to see more; beneath them sits
 **one line** naming the version, the resource counts, and the key that reveals the
@@ -464,6 +476,11 @@ of them, `/name` titles the current one, `/session` shows its file,
 id, message count, tokens, and cost. `/fork` clones the tip into a
 new session; `/tree` walks the branch history; `/compact` replaces
 old history with a summary so a long session stays affordable.
+
+A compaction's summary and a branch's summary come back as the same folded cards after
+`/resume`, and a skill invocation is a card there too - a resume rebuilds the view it
+left, never a different one. An extension's message that this build cannot render says
+so in its own band and still shows the text; one that says nothing paints nothing at all.
 
 `/resume` shows a **tree** when a project has forks (gh #395). A session that was
 forked heads its own block and its descendants hang under it, indented with

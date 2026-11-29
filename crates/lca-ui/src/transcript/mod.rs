@@ -984,7 +984,7 @@ mod meta_card;
 pub use image_blocks::RowStage;
 mod measure;
 pub use measure::image_label;
-pub use meta_card::{Compacted, Custom, MetaCard, MetaKind};
+pub use meta_card::{Compacted, Custom, MetaCard, MetaKind, skill_block};
 mod nested;
 mod startup_header;
 pub use RowStage as TranscriptStage;

@@ -13,6 +13,7 @@ use crate::chat_pickers::{
     SettingsPicker, ThemePicker, ThinkingPicker, TrustPicker, thinking_offered_all,
 };
 use crate::state::Action;
+use crate::transcript::{Compacted, MetaCard};
 
 /// Commands that must wait for the turn boundary (composer-polish
 /// fold-in): they touch the session while a running turn may be appending
@@ -670,10 +671,22 @@ impl Chat {
                     true
                 }
             }
-            crate::state::CompactState::Done(notice) => {
+            crate::state::CompactState::Done(outcome) => {
                 self.compacting = false;
                 self.separator.idle();
-                self.say(notice);
+                match outcome {
+                    // Gh #393: the summary is a meta event, so it is painted as the
+                    // folded card every other meta event gets - the manual path used
+                    // to dump it into the dock, which is the wall this issue was
+                    // filed about, one channel over. pi paints the same card here.
+                    crate::state::CompactOutcome::Summary(summary) => {
+                        self.transcript
+                            .push_meta_card(MetaCard::compaction(&Compacted::manual(&summary)));
+                    }
+                    // A failure is a refusal to act, not history: the dock says it
+                    // once, where the reader is looking.
+                    crate::state::CompactOutcome::Failed(notice) => self.say(notice),
+                }
                 // Gh #401 (pi's `flushCompactionQueue`): what the user
                 // typed while it ran now goes where it belongs.
                 self.flush_compaction_queue();

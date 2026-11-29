@@ -142,7 +142,8 @@ pub use state::{
     display_path, sanitize_block, sanitize_text,
 };
 pub use state::{
-    BranchSummaryPoll, BranchSummaryStart, BranchSummaryState, CompactPoll, CompactState,
+    BranchSummaryPoll, BranchSummaryStart, BranchSummaryState, CompactOutcome, CompactPoll,
+    CompactState,
 };
 pub use state_persona::{PersonaApply, PersonaBundle, PersonaCheck, PersonaList};
 pub use theme::Theme;
