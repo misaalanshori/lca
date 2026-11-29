@@ -196,7 +196,12 @@ fn lca_under(root: u32) -> u32 {
                 if *ppid != parent {
                     continue;
                 }
-                if comm == "lca" {
+                // **The basename, not the whole field**: Linux's `comm` is the
+                // truncated executable name (`lca`), while macOS's is the full
+                // path (`/tmp/…/target/debug/lca`). Comparing the raw field
+                // matched on Linux and never on macOS, which is how this row
+                // failed its first CI run (`test (macos-latest, shell)`).
+                if comm.rsplit('/').next() == Some("lca") {
                     return *pid;
                 }
                 frontier.push(*pid);
