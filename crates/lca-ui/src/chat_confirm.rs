@@ -50,6 +50,33 @@ impl Chat {
         Some(Action::Continue)
     }
 
+    /// A command's `confirm` gate, while open (gh #123).
+    ///
+    /// Yes continues the plan the command parked (the effects after the gate, in
+    /// order); no drops it. Either way the command is done, and a decline is a
+    /// **normal** outcome - it is not an error, so nothing here paints one.
+    pub(super) fn handle_command_confirm(&mut self, key: Option<&str>) -> Option<Action> {
+        let gate = self.world.command_confirm.take()?;
+        match key {
+            Some("y" | "Y" | "enter") => {
+                let action = self.run_command_effects(gate.rest);
+                if action != Action::Continue {
+                    return Some(action);
+                }
+            }
+            Some("n" | "N" | "escape") => {
+                // A receipt, not an error: the reader asked for a command that
+                // asked a question, and answered it. Silence here reads as a
+                // dropped command.
+                self.say(format!("declined: {}", gate.prompt));
+            }
+            // Every other key keeps the question up: a gate that guesses is not a
+            // gate.
+            _ => self.world.command_confirm = Some(gate),
+        }
+        Some(Action::Continue)
+    }
+
     /// The provider-switch confirm, while open (gh #177).
     pub(super) fn handle_switch_confirm(&mut self, key: Option<&str>) -> Option<Action> {
         let prompt = self.world.switch_confirm.take()?;

@@ -459,8 +459,8 @@ mod memo_tests {
             &self,
             _name: &str,
             _argument: &str,
-        ) -> Result<CommandEffect, DispatchError> {
-            Ok(CommandEffect::None)
+        ) -> Result<Vec<CommandEffect>, DispatchError> {
+            Ok(vec![CommandEffect::None])
         }
 
         fn provider_models(

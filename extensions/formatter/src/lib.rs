@@ -602,7 +602,7 @@ mod native {
             Ok(vec![lca_protocol::CommandSpec {
                 name: "formatter".to_string(),
                 hint: "on|off|run [path]".to_string(),
-                completion: "file".to_string(),
+                completion: lca_protocol::Completion::File,
                 extras: Default::default(),
             }])
         }
@@ -611,11 +611,11 @@ mod native {
             &self,
             _name: &str,
             argument: &str,
-        ) -> Result<lca_protocol::CommandEffect, DispatchError> {
-            Ok(lca_protocol::CommandEffect::ShowWidget(
+        ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
+            Ok(vec![lca_protocol::CommandEffect::ShowWidget(
                 self.state
                     .handle_command(self.cap.as_ref(), self.cap.as_ref(), argument),
-            ))
+            )])
         }
 
         fn transform_messages(
@@ -731,8 +731,40 @@ mod wasm_mode {
             },
         });
 
-        use exports::lca::ext::command_spec::{Guest as SpecGuest, Spec};
+        use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};
         use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};
+
+        /// The typed completion in the WIT shape (gh #123). The case names differ only
+        /// where WIT's grammar forced them (`candidates`, because `list` is a keyword).
+        fn wit_completion(completion: lca_protocol::Completion) -> Completion {
+            match completion {
+                lca_protocol::Completion::None => Completion::None,
+                lca_protocol::Completion::File => Completion::File,
+                lca_protocol::Completion::List(items) => Completion::Candidates(items),
+            }
+        }
+
+        /// One command's ordered plan, in the WIT shape (gh #123).
+        ///
+        /// `AttachImage` is host-only (the built-in `/attach`); a guest never produces it,
+        /// so it is dropped rather than given an invented encoding.
+        fn wit_effects(effects: Vec<lca_protocol::CommandEffect>) -> Vec<Effect> {
+            use lca_protocol::CommandEffect;
+            effects
+                .into_iter()
+                .filter_map(|effect| match effect {
+                    CommandEffect::InsertText(text) => Some(Effect::InsertText(text)),
+                    CommandEffect::SubmitPrompt(text) => Some(Effect::SubmitPrompt(text)),
+                    CommandEffect::SendMessage(text) => Some(Effect::SendMessage(text)),
+                    CommandEffect::SwitchSession(id) => Some(Effect::SwitchSession(id)),
+                    CommandEffect::SetModel(id) => Some(Effect::SetModel(id)),
+                    CommandEffect::ShowWidget(text) => Some(Effect::ShowWidget(text)),
+                    CommandEffect::Confirm(prompt) => Some(Effect::Confirm(prompt)),
+                    CommandEffect::None => Some(Effect::None),
+                    CommandEffect::AttachImage { .. } => None,
+                })
+                .collect()
+        }
 
         pub struct FormatterCommand;
 
@@ -743,16 +775,16 @@ mod wasm_mode {
                 Spec {
                     name: "formatter".to_string(),
                     hint: "on|off|run [path]".to_string(),
-                    completion: "none".to_string(),
+                    completion: wit_completion(lca_protocol::Completion::None),
                     extras: Vec::new(),
                 }
             }
         }
 
         impl InvokeGuest for FormatterCommand {
-            fn run(argument: String) -> Effect {
+            fn run(argument: String) -> Vec<Effect> {
                 let word = argument.split_whitespace().next().unwrap_or("");
-                match word {
+                let effect = match word {
                     "on" => {
                         super::ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
                         Effect::ShowWidget(
@@ -767,7 +799,8 @@ mod wasm_mode {
                     _ => Effect::ShowWidget(
                         "formatter (wasm): run needs the native half".to_string(),
                     ),
-                }
+                };
+                vec![effect]
             }
         }
 

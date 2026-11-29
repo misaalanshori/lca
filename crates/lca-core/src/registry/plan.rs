@@ -62,6 +62,12 @@ pub(crate) struct Table {
     /// Full command name (`ext.command`, a claimed built-in leaf, or an
     /// auto-namespaced identity export) -> where it leads.
     pub(crate) commands: HashMap<String, Route>,
+    /// The typed argument completion each command's spec declared (gh #123).
+    ///
+    /// Kept beside the routes rather than re-asked of the handles: the editor asks
+    /// on every keystroke, and a guest call per keystroke would be a per-key
+    /// round-trip to another process. Absent means the command declared none.
+    pub(crate) command_completions: HashMap<String, lca_protocol::Completion>,
     /// The collision log (FR-EXT-11's report).
     pub(crate) collisions: Vec<CollisionReport>,
     /// The specs version each entry was planned from (gh #584): the watermark
@@ -80,7 +86,7 @@ pub(crate) struct Fetch {
 /// What [`plan`] decided, ready to install.
 pub(crate) struct Planned {
     tools: Vec<ToolSpec>,
-    commands: Vec<(String, PendingRoute)>,
+    commands: Vec<(String, PendingRoute, lca_protocol::Completion)>,
     /// The collisions this handle lost (FR-EXT-11's report).
     pub(crate) reports: Vec<CollisionReport>,
 }
@@ -112,11 +118,14 @@ impl Table {
             self.tools.insert(spec.name.clone(), entry);
             self.tool_schemas.insert(spec.name.clone(), spec);
         }
-        for (full, pending) in planned.commands {
+        for (full, pending, completion) in planned.commands {
             let route = match pending {
                 PendingRoute::World(leaf) => Route::World { entry, leaf },
                 PendingRoute::Identity(op) => Route::Identity { entry, op },
             };
+            if !matches!(completion, lca_protocol::Completion::None) {
+                self.command_completions.insert(full.clone(), completion);
+            }
             self.commands.insert(full, route);
         }
     }
@@ -139,6 +148,15 @@ impl Table {
         for name in owned {
             self.tools.remove(&name);
             self.tool_schemas.remove(&name);
+        }
+        let withdrawn: Vec<String> = self
+            .commands
+            .iter()
+            .filter(|(_, route)| route.entry() == entry)
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &withdrawn {
+            self.command_completions.remove(name);
         }
         self.commands.retain(|_, route| route.entry() != entry);
     }
@@ -289,9 +307,11 @@ fn plan_commands(
                             kind: "command",
                             winner,
                         }),
-                        None => planned
-                            .commands
-                            .push((full, PendingRoute::World(spec.name))),
+                        None => planned.commands.push((
+                            full,
+                            PendingRoute::World(spec.name),
+                            spec.completion,
+                        )),
                     }
                 }
             }
@@ -328,7 +348,14 @@ fn plan_commands(
                     kind: "command",
                     winner,
                 }),
-                None => planned.commands.push((full, PendingRoute::Identity(op))),
+                // An identity export declares no argument completion (its
+                // argument is a provider name, and the editor's own `/login` row
+                // completes those).
+                None => planned.commands.push((
+                    full,
+                    PendingRoute::Identity(op),
+                    lca_protocol::Completion::None,
+                )),
             }
         }
     }

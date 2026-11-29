@@ -62,8 +62,12 @@ impl ExtensionDispatch for Marker {
         Ok(Vec::new())
     }
 
-    fn invoke_command(&self, _name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
-        Ok(CommandEffect::None)
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::None])
     }
 
     fn on_session_close(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
@@ -164,8 +168,8 @@ fn a_cancelled_teardown_stops_before_completing() {
             &self,
             _name: &str,
             _argument: &str,
-        ) -> Result<CommandEffect, DispatchError> {
-            Ok(CommandEffect::None)
+        ) -> Result<Vec<CommandEffect>, DispatchError> {
+            Ok(vec![CommandEffect::None])
         }
         fn on_session_close(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
             let entered = self.entered.clone();

@@ -770,6 +770,9 @@ mod chat_toast_scrollback_tests;
 #[path = "chat_command_guards.rs"]
 mod command_guards;
 #[cfg(test)]
+#[path = "chat_command_plan_tests.rs"]
+mod command_plan_tests;
+#[cfg(test)]
 #[path = "depth_frame_tests.rs"]
 mod depth_frame_tests;
 #[cfg(test)]

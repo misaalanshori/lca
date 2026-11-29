@@ -432,7 +432,7 @@ mod native {
             Ok(vec![lca_protocol::CommandSpec {
                 name: "stream-guard".to_string(),
                 hint: "[text to probe]".to_string(),
-                completion: "none".to_string(),
+                completion: lca_protocol::Completion::None,
                 extras: Default::default(),
             }])
         }
@@ -441,11 +441,11 @@ mod native {
             &self,
             _name: &str,
             argument: &str,
-        ) -> Result<lca_protocol::CommandEffect, DispatchError> {
-            Ok(lca_protocol::CommandEffect::ShowWidget(run_command(
+        ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
+            Ok(vec![lca_protocol::CommandEffect::ShowWidget(run_command(
                 &self.rules,
                 argument,
-            )))
+            ))])
         }
 
         fn transform_messages(

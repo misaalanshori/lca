@@ -141,7 +141,11 @@ impl ExtensionDispatch for Recorder {
     fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
         Ok(Vec::new())
     }
-    fn invoke_command(&self, name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
+    fn invoke_command(
+        &self,
+        name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
         Err(DispatchError::Failed(format!("no commands: {name}")))
     }
     fn interrupt(&self) {}

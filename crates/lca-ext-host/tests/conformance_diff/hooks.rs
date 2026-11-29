@@ -24,16 +24,33 @@ async fn commands_and_hooks_agree_across_modes() {
         wasm.command_specs().expect("wasm"),
         native.command_specs().expect("native")
     );
-    for argument in ["submit", "insert:hello", "", "unknown"] {
+    // Gh #123: the answer is an **ordered plan** now, and the fixture's two shapes
+    // that only the plan can express are here - `chain` (two effects, in order) and
+    // `deploy` (a confirm gate and the message behind it) - so the boundary is
+    // proven in both delivery modes for the plan as well as for one effect.
+    for argument in ["submit", "insert:hello", "chain", "deploy", "", "unknown"] {
         assert_eq!(
             wasm.invoke_command("probe", argument).expect("wasm"),
             native.invoke_command("probe", argument).expect("native"),
-            "command effect divergence for {argument:?}"
+            "command plan divergence for {argument:?}"
         );
     }
+    // The ordered plan's *shape*, not only its equality between modes: a fixture
+    // that lost the second effect on both sides would pass the loop above.
+    let chain = native.invoke_command("probe", "chain").expect("native");
+    assert_eq!(chain.len(), 2, "`chain` is two effects: {chain:?}");
+    let deploy = native.invoke_command("probe", "deploy").expect("native");
+    assert!(
+        matches!(deploy.as_slice(), [_, CommandEffect::Confirm(question), _] if question.contains("deploy to production")),
+        "`deploy` confirms before it sends: {deploy:?}"
+    );
+    // Gh #123: the answer is an ordered plan, so the shape is compared as a list
+    // (the pair above already proved the two delivery modes agree).
     assert_eq!(
         wasm.invoke_command("probe", "submit").expect("effect"),
-        CommandEffect::SubmitPrompt("conformance submitted".to_string())
+        vec![CommandEffect::SubmitPrompt(
+            "conformance submitted".to_string()
+        )]
     );
 
     for tool in ["read", "probe-deny-tool", "shell"] {

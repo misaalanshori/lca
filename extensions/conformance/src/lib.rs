@@ -939,29 +939,6 @@ pub fn pre_tool_action(name: &str) -> lca_protocol::HookAction {
     }
 }
 
-/// The command leaf both modes register (`<extension>.probe` once the
-/// host namespaces it).
-pub fn command_leaf() -> lca_protocol::CommandSpec {
-    lca_protocol::CommandSpec {
-        name: "probe".to_string(),
-        hint: "conformance command probe".to_string(),
-        completion: "none".to_string(),
-        extras: Default::default(),
-    }
-}
-
-/// The command effect both modes produce.
-pub fn invoke_command(argument: &str) -> lca_protocol::CommandEffect {
-    use lca_protocol::CommandEffect;
-    if argument == "submit" {
-        CommandEffect::SubmitPrompt("conformance submitted".to_string())
-    } else if let Some(text) = argument.strip_prefix("insert:") {
-        CommandEffect::InsertText(text.to_string())
-    } else {
-        CommandEffect::None
-    }
-}
-
 /// Build a protocol result from an outcome (the native path).
 pub fn outcome_to_result(call_id: &str, outcome: ModeOutcome) -> ToolResult {
     ToolResult {
@@ -996,6 +973,12 @@ pub use scripts::{
 // ---------------------------------------------------------------------------
 // Native delivery mode (compiled into the host, unsandboxed, labeled so)
 // ---------------------------------------------------------------------------
+
+mod command;
+
+// The command fixture's two names, at the crate root where their callers (the
+// native handle, the wasm bridge, the conformance diff) already name them.
+pub use command::{command_leaf, invoke_command};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;

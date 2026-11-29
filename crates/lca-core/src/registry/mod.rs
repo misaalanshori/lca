@@ -432,7 +432,7 @@ impl ExtensionRegistry {
         command: &str,
         argument: &str,
         active: &str,
-    ) -> Option<CommandEffect> {
+    ) -> Option<Vec<CommandEffect>> {
         let names = self.provider_names();
         if names.is_empty() {
             return None;
@@ -449,33 +449,33 @@ impl ExtensionRegistry {
                     if names.iter().any(|name| name == argument) {
                         argument.to_string()
                     } else {
-                        return Some(CommandEffect::ShowWidget(format!(
+                        return Some(vec![CommandEffect::ShowWidget(format!(
                             "no provider named `{argument}`; installed: {}",
                             names.join(", ")
-                        )));
+                        ))]);
                     }
                 } else if names.len() == 1 {
                     names[0].clone()
                 } else {
-                    return Some(CommandEffect::ShowWidget(format!(
+                    return Some(vec![CommandEffect::ShowWidget(format!(
                         "{} installed: {}. Choose: /login <name>",
                         names.len(),
                         names.join(", ")
-                    )));
+                    ))]);
                 }
             }
             IdentityCommand::Logout | IdentityCommand::Usage => match self.provider(active) {
                 Some(_) => active.to_string(),
                 None => {
-                    return Some(CommandEffect::ShowWidget(format!(
-                        "no provider is enabled (configured `{active}` is unavailable);                          installed: {}",
+                    return Some(vec![CommandEffect::ShowWidget(format!(
+                        "no provider is enabled (configured `{active}` is unavailable); installed: {}",
                         names.join(", ")
-                    )));
+                    ))]);
                 }
             },
         };
         let handle = self.provider(&target)?.clone();
-        Some(self.identity_effect(&handle, op))
+        Some(vec![self.identity_effect(&handle, op)])
     }
 
     /// Every registered handle's name, enabled or not (the grant
@@ -521,10 +521,26 @@ impl ExtensionRegistry {
         names
     }
 
+    /// Each command's typed argument completion, by full name without the slash
+    /// (gh #123): what the input editor completes an argument from.
+    ///
+    /// A snapshot of the table, so a caller reads names and completions from one
+    /// state; a command that declared `none` is absent rather than present-and-empty.
+    pub fn command_completions(
+        &self,
+    ) -> std::collections::BTreeMap<String, lca_protocol::Completion> {
+        self.refresh();
+        self.lock_table()
+            .command_completions
+            .iter()
+            .map(|(name, completion)| (name.clone(), completion.clone()))
+            .collect()
+    }
+
     /// Invoke a full command name (the host namespaced it, it is a
     /// claimed built-in slot, or it is an auto-namespaced identity
     /// export, FR-PROV-10).
-    pub fn invoke_command(&self, full: &str, argument: &str) -> Option<CommandEffect> {
+    pub fn invoke_command(&self, full: &str, argument: &str) -> Option<Vec<CommandEffect>> {
         // Re-plans first (gh #584): a command a late-landing handle declares
         // becomes invocable too, and a withdrawn one stops being.
         self.refresh();
@@ -539,7 +555,7 @@ impl ExtensionRegistry {
         }
         match route {
             Route::World { leaf, .. } => handle.invoke_command(&leaf, argument).ok(),
-            Route::Identity { op, .. } => Some(self.identity_effect(&handle, op)),
+            Route::Identity { op, .. } => Some(vec![self.identity_effect(&handle, op)]),
         }
     }
 

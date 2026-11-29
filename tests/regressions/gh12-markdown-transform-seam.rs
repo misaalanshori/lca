@@ -148,8 +148,9 @@ fn chat_with_models() -> Chat {
             codeblock_border: Default::default(),
             plain: true,
             color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
-            invoke_command: Arc::new(|_, _| lca_protocol::CommandEffect::None),
+            invoke_command: Arc::new(|_, _| vec![lca_protocol::CommandEffect::None]),
             slash_commands: Vec::new(),
+            command_completions: Default::default(),
             models: Vec::new(),
             workspace: PathBuf::from("."),
             keybinding_overrides: Default::default(),
@@ -212,8 +213,8 @@ fn a_native_extension_transform_reaches_the_host_collection() {
             &self,
             _name: &str,
             _argument: &str,
-        ) -> Result<lca_protocol::CommandEffect, lca_protocol::DispatchError> {
-            Ok(lca_protocol::CommandEffect::None)
+        ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
+            Ok(vec![lca_protocol::CommandEffect::None])
         }
         fn on_pre_turn(
             &self,
@@ -295,8 +296,8 @@ fn a_native_extension_transform_reaches_the_host_collection() {
             &self,
             _name: &str,
             _argument: &str,
-        ) -> Result<lca_protocol::CommandEffect, lca_protocol::DispatchError> {
-            Ok(lca_protocol::CommandEffect::None)
+        ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
+            Ok(vec![lca_protocol::CommandEffect::None])
         }
         fn on_pre_turn(
             &self,

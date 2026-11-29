@@ -759,8 +759,8 @@ mod tests {
             &self,
             _name: &str,
             _argument: &str,
-        ) -> Result<lca_protocol::CommandEffect, DispatchError> {
-            Ok(lca_protocol::CommandEffect::None)
+        ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
+            Ok(vec![lca_protocol::CommandEffect::None])
         }
 
         fn on_pre_tool_use<'a>(

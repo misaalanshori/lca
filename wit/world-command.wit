@@ -10,13 +10,31 @@ world command {
 interface command-spec {
   use types.{extra-pair};
 
+  /// How the editor completes a command's argument (gh #123).
+  ///
+  /// **A variant, not an enum plus a side channel**: `candidates` carries its
+  /// items, because a case whose items live in `extras` is the stringly shape
+  /// this replaced. A typo in a stringly completion used to
+  /// be silently "no completion"; a typo in a variant case does not build.
+  variant completion {
+    /// No argument completion at all.
+    none,
+    /// Complete file paths inside the workspace.
+    file,
+    /// Complete from these candidates, in the order given.
+    ///
+    /// Not spelled `list`: `list` is a WIT keyword and cannot be a case name,
+    /// so the case is named for what it carries.
+    candidates(list<string>),
+  }
+
   record spec {
     /// Command name without the slash.
     name: string,
     /// Argument hint shown in the input editor.
     hint: string,
-    /// Completion behavior: `none`, `file`, or `list`.
-    completion: string,
+    /// How the editor completes the argument.
+    completion: completion,
     extras: list<extra-pair>,
   }
 
@@ -24,17 +42,40 @@ interface command-spec {
 }
 
 interface invoke {
-  /// What the command asks the input editor to do.
+  /// Ordered host actions, executed in order (gh #123).
+  ///
+  /// A command returns a **list** because the useful ones do more than one
+  /// thing (`/deploy` confirms, then sends), and because `none` stays a legal
+  /// member: a no-op is then "a list holding `none`", which says what it means,
+  /// while an empty list is indistinguishable from a command that returned
+  /// nothing by mistake. The host runs the members in order and stops at the
+  /// first that cannot proceed.
   variant effect {
     /// Insert text into the input editor.
     insert-text(string),
-    /// Submit a prompt to the agent.
+    /// Submit a prompt to the agent, replacing whatever the editor holds.
     submit-prompt(string),
-    /// Show a widget (Phase6 renders it through the `ui` world).
+    /// Deliver a prompt without touching the editor's contents.
+    send-message(string),
+    /// Open another session by id.
+    switch-session(string),
+    /// Select a model by id.
+    set-model(string),
+    /// Show text (Phase 6 renders it through the `ui` world).
     show-widget(string),
-    /// Do nothing.
+    /// Ask the user yes/no. On **yes** the executor continues with the effects
+    /// *after* this one in the same list; on **no** the command stops here.
+    ///
+    /// A gate in the plan rather than a nested list of its own: WIT has no
+    /// recursive types (not even through `list`), and the flattened form turns
+    /// out to say the thing more directly - the list *is* the plan, and its
+    /// stop rule is the same rule a declined confirm obeys. A confirm nested
+    /// inside a confirm is also a question nobody wants to answer.
+    confirm(string),
+    /// Do nothing. A legal, zero-effect list member, so an exhaustive guest
+    /// match reads naturally and "nothing" is stated rather than omitted.
     none,
   }
 
-  run: func(argument: string) -> effect;
+  run: func(argument: string) -> list<effect>;
 }

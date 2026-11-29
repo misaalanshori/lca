@@ -1002,7 +1002,7 @@ fn empty_discovery_falls_through_to_consent() {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push((name.to_string(), argument.to_string()));
-        lca_protocol::CommandEffect::None
+        vec![lca_protocol::CommandEffect::None]
     });
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     for c in "/model".chars() {

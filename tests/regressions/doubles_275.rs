@@ -92,8 +92,12 @@ impl ExtensionDispatch for Double {
         Ok(Vec::new())
     }
 
-    fn invoke_command(&self, _name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
-        Ok(CommandEffect::None)
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::None])
     }
 
     fn compact(

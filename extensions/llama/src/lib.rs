@@ -343,7 +343,7 @@ pub fn command_spec() -> lca_protocol::CommandSpec {
     lca_protocol::CommandSpec {
         name: "llama".to_string(),
         hint: "list | load <model> | unload <model>".to_string(),
-        completion: "none".to_string(),
+        completion: lca_protocol::Completion::None,
         extras: Default::default(),
     }
 }

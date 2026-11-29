@@ -60,7 +60,9 @@ fn model_picker_searches_and_selects() {
     let cell = selected.clone();
     chat.world.options.invoke_command = Arc::new(move |name: &str, arg: &str| {
         *cell.lock().unwrap_or_else(|p| p.into_inner()) = format!("{name}:{arg}");
-        CommandEffect::ShowWidget(format!("model for this session: {arg}"))
+        vec![CommandEffect::ShowWidget(format!(
+            "model for this session: {arg}"
+        ))]
     });
     for c in "/model".chars() {
         chat.handle_key(&c.to_string());
@@ -701,7 +703,9 @@ fn the_namespaced_login_reaches_the_host_command_dispatch() {
     let hit = invoked.clone();
     options.invoke_command = Arc::new(move |_, _| {
         hit.store(true, std::sync::atomic::Ordering::SeqCst);
-        CommandEffect::ShowWidget("identity flow started".to_string())
+        vec![CommandEffect::ShowWidget(
+            "identity flow started".to_string(),
+        )]
     });
 
     let mut chat = Chat::new(options, Arc::new(KeybindingsManager::new()));

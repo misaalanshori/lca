@@ -191,7 +191,17 @@ impl Chat {
     /// a picker (which returns early), a modal, or the side panel.
     fn has_overlay(&self) -> bool {
         self.picker_open()
-            || self.world.modal_active()
+            // Gh #123: **the same predicate `compose_overlays` paints by**, not a
+            // second list. This one asked `world.modal_active()`, which omits
+            // `bug_review`, `switch_confirm` and (now) a command's `confirm` gate -
+            // every modal `compose_modals` paints and `modal_active` does not know
+            // about. In main-screen mode that omission meant the anchor was never
+            // applied, so those modals were composited into rows the scrollback had
+            // already pushed off screen: the modal was up, owned every keystroke, and
+            // painted nowhere. Found by a real pane (`e2e_command_plan_123`), which
+            // is the only place the difference between "paints" and "is visible"
+            // shows.
+            || self.modal_raised_by_fields()
             || self.panel_shown_now()
             || self.world.dialog.is_some()
             || self.world.wizard.is_some()

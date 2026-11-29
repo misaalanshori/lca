@@ -138,8 +138,8 @@ mod tests {
             &self,
             _name: &str,
             _argument: &str,
-        ) -> Result<lca_protocol::CommandEffect, lca_protocol::DispatchError> {
-            Ok(lca_protocol::CommandEffect::None)
+        ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
+            Ok(vec![lca_protocol::CommandEffect::None])
         }
 
         fn on_pre_turn(

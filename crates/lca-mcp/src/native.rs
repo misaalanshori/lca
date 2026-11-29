@@ -973,7 +973,7 @@ impl lca_ext_abi::ExtensionDispatch for McpBridge {
         &self,
         _name: &str,
         _argument: &str,
-    ) -> Result<lca_protocol::CommandEffect, lca_protocol::DispatchError> {
+    ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
         Err(lca_protocol::DispatchError::MissingWorld {
             extension: self.name().to_string(),
             world: "command",

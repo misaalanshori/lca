@@ -101,6 +101,19 @@ pub struct SwitchPrompt {
     pub prompt: String,
 }
 
+/// A command's `confirm` gate, while it waits (gh #123).
+///
+/// The command returned an ordered plan and the host met a `confirm`: the rest
+/// of the plan is **here**, not in the guest, because the guest has already
+/// returned. `y` runs it, `n` drops it, and either way the command is done.
+pub struct CommandConfirm {
+    /// The question the command asked.
+    pub prompt: String,
+    /// The effects after the gate, in order. Empty when the command confirmed
+    /// and then had nothing left to do, which is legal.
+    pub rest: Vec<lca_protocol::CommandEffect>,
+}
+
 /// A worker asking a host-rendered question (gh #124): the question
 /// plus where the answer goes. The TUI loop drains these and opens
 /// native chrome; headless answers the denied values without asking.

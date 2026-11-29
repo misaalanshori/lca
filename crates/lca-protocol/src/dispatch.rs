@@ -14,20 +14,60 @@ pub struct CommandSpec {
     pub name: String,
     /// Argument hint shown in the input editor.
     pub hint: String,
-    /// Completion behavior: `none`, `file`, or `list`.
-    pub completion: String,
+    /// How the editor completes this command's argument (gh #123).
+    pub completion: Completion,
     /// Reserved map (ABI `extras`).
     pub extras: BTreeMap<String, String>,
 }
 
+/// How the editor completes a command's argument (gh #123).
+///
+/// **A typed variant, not a string.** The string it replaced (`"none"`,
+/// `"file"`, `"list"`) had two defects: a typo became silently "no completion",
+/// and `list` had nowhere to keep its candidates, so they would have had to
+/// ride a side channel (`extras`) - the shape this change removes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Completion {
+    /// No completion.
+    #[default]
+    None,
+    /// Complete file paths inside the workspace.
+    File,
+    /// Complete from these candidates, in the order given.
+    List(Vec<String>),
+}
+
 /// What a command asks the input editor to do (the `command` world's
 /// `effect` variant).
+///
+/// A command returns a **list** (gh #123): the useful ones do more than one
+/// thing, and the executor runs them in order, stopping at the first that
+/// cannot proceed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandEffect {
     /// Insert text into the input editor.
     InsertText(String),
-    /// Submit a prompt to the agent.
+    /// Submit a prompt to the agent, replacing whatever the editor holds.
     SubmitPrompt(String),
+    /// Deliver a prompt without touching the editor's contents.
+    ///
+    /// The difference from [`CommandEffect::SubmitPrompt`] is the editor, not
+    /// the delivered text: a prompt submitted this way leaves a draft the user
+    /// was typing exactly where it was.
+    SendMessage(String),
+    /// Open another session by id, through the switch the interface already
+    /// has (`SwitchSession`, the seam `/resume` and `/tabs` use).
+    SwitchSession(String),
+    /// Select a model by id, through the command that already does it
+    /// (`/model`).
+    SetModel(String),
+    /// Ask the user yes/no; on yes the executor continues with the effects
+    /// **after** this one, and on no it stops there.
+    ///
+    /// A gate in the plan rather than a nested list (gh #123): WIT has no
+    /// recursive types, and the flattened form is the clearer one - the list is
+    /// the plan and a declined confirm is simply the point it stopped at.
+    Confirm(String),
     /// Show text in the notice area (the `show-widget` case, rendered by
     /// the host until the `ui` world lands in Phase 6).
     ShowWidget(String),

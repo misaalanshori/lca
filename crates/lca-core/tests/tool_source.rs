@@ -54,8 +54,12 @@ impl ExtensionDispatch for SourceDouble {
     fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
         Ok(Vec::new())
     }
-    fn invoke_command(&self, _name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
-        Ok(CommandEffect::None)
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::None])
     }
     fn on_pre_tool_use<'a>(
         &'a self,

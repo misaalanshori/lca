@@ -2,8 +2,68 @@
 
 ## 0.7 line
 
-Three interface changes on this line: gh #581 and gh #352 add cases to exported
-variants, and gh #407 (below) opened the line with a host-import addition.
+Four interface changes on this line: gh #581 and gh #352 add cases to exported
+variants, gh #123 (below) types the `command` world's completion and turns its
+`run` into an ordered plan, and gh #407 (below) opened the line with a
+host-import addition.
+
+### gh #123: `command` gains typed completions and ordered effects
+
+The `command` world's spec and its one-shot `run` were the last stringly surface an
+extension author touched (ADR-0051):
+
+```wit
+variant completion {
+  none,
+  file,
+  candidates(list<string>),
+}
+
+record spec {
+  name: string,
+  hint: string,
+  completion: completion,
+  extras: list<extra-pair>,
+}
+
+variant effect {
+  insert-text(string),
+  submit-prompt(string),
+  send-message(string),
+  switch-session(string),
+  set-model(string),
+  show-widget(string),
+  /// Ask the user; on yes the runner continues with the effects **after** this one.
+  confirm(string),
+  none,
+}
+
+run: func(argument: string) -> list<effect>;
+```
+
+**Breaking for the contract, inside the open line.** A guest that exports `command`
+rebuilds its `run` as a `list<effect>` and maps the new cases (the compiler names
+every site); a guest that *reads* a spec's `completion` now reads a variant. No
+label moves and no window changes - `ABI_VERSION` stays `0.7`, and the line's
+annotation in `docs/abi-versioning.md` records this as its fourth change.
+
+**Why the shape is not exactly the issue's sketch** (ADR-0051 has the reasoning in
+full): `list` is a WIT keyword, so the case is `candidates`; WIT has no recursive
+types, so `confirm` is a **gate in the plan** rather than a pair of nested lists, and
+that flat form is what the executor's stop rule wants anyway; `none` stays a member so
+a no-op states itself; and `show-tree` is deliberately **not** here, because the `ui`
+world's regions are pull-only (a guest's own `render` export) and a command's one-shot
+tree has no slot in that model yet.
+
+**`submit-prompt` vs `send-message`** is the editor: `submit-prompt` puts its text in
+the editor and submits it (the composer ends empty), `send-message` delivers its text
+without touching what the user was typing.
+
+**What an author must do:** rebuild against the 0.7 `wit/`. If your guest exports
+`command`, return a list (one element is the common case) and add arms for
+`send-message`, `switch-session`, `set-model` and `confirm`; if it declares
+`completion`, declare a variant case rather than a string - and note that a declared
+completion now actually reaches the editor, which it did not before.
 
 ### gh #352: `content-block` gains a typed `reasoning` case
 

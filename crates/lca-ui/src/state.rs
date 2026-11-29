@@ -19,8 +19,8 @@ use lca_protocol::{TurnEvent, TurnOutcome};
 // below still resolves through this re-export, exactly as `setting_row.rs`'"'"'s
 // types do (gh #30).
 pub use crate::state_modals::{
-    BugReview, DialogExchange, DialogModal, GrantPrompt, LoginHistoryEntry, PermissionModal,
-    PickerPrompt, SecretPrompt, SwitchPrompt,
+    BugReview, CommandConfirm, DialogExchange, DialogModal, GrantPrompt, LoginHistoryEntry,
+    PermissionModal, PickerPrompt, SecretPrompt, SwitchPrompt,
 };
 
 pub use crate::state_hooks::{
@@ -743,6 +743,9 @@ pub struct UiOptions {
     pub invoke_command: CommandInvoker,
     /// Slash commands offered by completion.
     pub slash_commands: Vec<String>,
+    /// Each extension command's **typed argument completion** (gh #123), by full
+    /// name without the slash. Absent means the command declared none.
+    pub command_completions: std::collections::BTreeMap<String, lca_protocol::Completion>,
     /// Model rows (`(id, label)`) offered by `/model <Tab>` argument
     /// completion: the menu shows the label, the insert is the id.
     pub models: Vec<crate::state::ModelRow>,

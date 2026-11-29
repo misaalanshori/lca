@@ -68,9 +68,9 @@ impl ExtensionDispatch for Llama {
         &self,
         _name: &str,
         argument: &str,
-    ) -> Result<lca_protocol::CommandEffect, DispatchError> {
+    ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
         let cap = self.cap.clone();
-        Ok(invoke_command(cap.as_ref(), argument))
+        Ok(vec![invoke_command(cap.as_ref(), argument)])
     }
 
     fn provider_models(

@@ -613,7 +613,7 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
         &self,
         _name: &str,
         argument: &str,
-    ) -> Result<lca_protocol::CommandEffect, lca_protocol::DispatchError> {
+    ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
         Ok(invoke_command(argument))
     }
 

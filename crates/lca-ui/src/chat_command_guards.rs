@@ -97,12 +97,15 @@ fn the_reachable_now_advertise_accurately() {
 fn chat_with(registered: Vec<String>, reached: Arc<Mutex<Vec<(String, String)>>>) -> Chat {
     let options = UiOptions {
         slash_commands: registered,
+        command_completions: Default::default(),
         invoke_command: Arc::new(move |name: &str, argument: &str| {
             reached
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push((name.to_string(), argument.to_string()));
-            lca_protocol::CommandEffect::ShowWidget(format!("ran {name}"))
+            vec![lca_protocol::CommandEffect::ShowWidget(format!(
+                "ran {name}"
+            ))]
         }),
         ..crate::chat::tests::options()
     };

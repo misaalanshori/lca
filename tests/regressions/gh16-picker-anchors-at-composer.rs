@@ -45,8 +45,9 @@ fn chat() -> Chat {
             codeblock_border: Default::default(),
             plain: true,
             color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
-            invoke_command: Arc::new(|_, _| lca_protocol::CommandEffect::None),
+            invoke_command: Arc::new(|_, _| vec![lca_protocol::CommandEffect::None]),
             slash_commands: vec!["/help".into(), "/model".into()],
+            command_completions: Default::default(),
             models: vec![
                 lca_ui::ModelRow::from(("alpha".to_string(), "alpha".to_string())),
                 lca_ui::ModelRow::from(("beta".to_string(), "beta".to_string())),

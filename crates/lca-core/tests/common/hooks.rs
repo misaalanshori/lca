@@ -208,7 +208,11 @@ impl ExtensionDispatch for PolicyExt {
             world: "command",
         })
     }
-    fn invoke_command(&self, _name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
         Err(DispatchError::MissingWorld {
             extension: self.name.to_string(),
             world: "command",

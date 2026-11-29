@@ -826,7 +826,7 @@ fn skill_colon_form_routes_like_the_space_form() {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push((name.to_string(), argument.to_string()));
-        CommandEffect::None
+        vec![CommandEffect::None]
     });
     let mut chat = Chat::new(options, std::sync::Arc::new(KeybindingsManager::new()));
     for c in "/skill:pdf-tools extract report.pdf".chars() {

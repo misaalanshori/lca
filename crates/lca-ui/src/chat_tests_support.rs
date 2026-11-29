@@ -54,8 +54,9 @@ pub(crate) fn options() -> UiOptions {
         codeblock_border: Default::default(),
         plain: true,
         color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
-        invoke_command: Arc::new(|_, _| CommandEffect::None),
+        invoke_command: Arc::new(|_, _| vec![CommandEffect::None]),
         slash_commands: vec!["/help".into(), "/model".into(), "/login".into()],
+        command_completions: Default::default(),
         models: vec![
             crate::ModelRow::from(("alpha".into(), "alpha".into())),
             crate::ModelRow::from(("beta".into(), "beta".into())),
@@ -94,7 +95,7 @@ pub(super) fn chat_with_commands(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push((name.to_string(), argument.to_string()));
-        CommandEffect::None
+        vec![CommandEffect::None]
     });
     Chat::new(options, Arc::new(KeybindingsManager::new()))
 }

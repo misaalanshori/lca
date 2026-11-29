@@ -87,7 +87,10 @@ impl Ui {
         let (keybinding_overrides, keybinding_error) =
             crate::load_user_keybindings(&crate::data_dir());
         let invoke_command: lca_ui::CommandInvoker =
-            Arc::new(move |name, argument| ui.dispatch_command(name, argument));
+            // Gh #123: the invoker answers with an **ordered plan**. A guest
+            // command's plan is passed through untouched (the registry's table is
+            // where those names live); a built-in is the one-element case.
+            Arc::new(move |name, argument| ui.dispatch_command_plan(name, argument));
         UiOptions {
             model_label: self.label_cell.clone(),
             context_window: self.context_window_cell.clone(),
@@ -167,6 +170,9 @@ impl Ui {
             follow_up_mode: lca_protocol::QueueMode::parse(config.queue_follow_up_mode())
                 .unwrap_or_default(),
             slash_commands: self.slash_commands(),
+            // Gh #123: each extension command's typed argument completion, from the
+            // same registry snapshot the names come from.
+            command_completions: self.registry().command_completions(),
             workspace: self.cwd.clone(),
             // gh #66: the user key file sits beside the config (the
             // settings ladder's user rung - below flags and env, which
@@ -326,17 +332,25 @@ impl Ui {
                             "waiting for browser sign-in… (esc cancels)".to_string(),
                         )
                     }
-                    None => self
-                        .registry()
-                        .invoke_command(name, argument)
-                        .unwrap_or(CommandEffect::None),
+                    None => CommandEffect::None,
                 }
             }
-            _ => self
-                .registry()
-                .invoke_command(name, argument)
-                .unwrap_or(CommandEffect::None),
+            _ => CommandEffect::None,
         }
+    }
+
+    /// One command as an ordered plan (gh #123): the seam the interface's
+    /// executor consumes.
+    ///
+    /// A name the registry owns is a guest command, whose own `list<effect>` is
+    /// the answer - it is returned **before** `dispatch_command` so the guest is
+    /// asked exactly once. Everything else is a built-in, and a built-in is the
+    /// one-element case of the same list.
+    fn dispatch_command_plan(self: &Arc<Self>, name: &str, argument: &str) -> Vec<CommandEffect> {
+        if let Some(plan) = self.registry().invoke_command(name, argument) {
+            return plan;
+        }
+        vec![self.dispatch_command(name, argument)]
     }
 
     /// The generic `/login`, `/logout`, `/usage` (FR-PROV-11): the
@@ -367,8 +381,11 @@ impl Ui {
         let argument = argument.to_string();
         let live = self.live_name();
         step.run(ticket, move || {
-            match registry.invoke_generic(&command, &argument, &live) {
-                Some(CommandEffect::ShowWidget(text)) => lca_ui::LoginNext::Message(text),
+            match registry
+                .invoke_generic(&command, &argument, &live)
+                .as_deref()
+            {
+                Some([CommandEffect::ShowWidget(text)]) => lca_ui::LoginNext::Message(text.clone()),
                 Some(_) => lca_ui::LoginNext::Message(format!("{command} done")),
                 None => lca_ui::LoginNext::Message(crate::no_model_message(&live)),
             }

@@ -524,7 +524,51 @@ On the stdio transport, the reader takes the first message that carries the requ
 
 ## Other worlds
 
-The `command` world adds a slash command. The spec function returns a name, an argument hint, and a completion mode. The invoke function takes the argument string and returns an effect: insert text into the input, submit a prompt, show a widget, or do nothing.
+The `command` world adds a slash command. The spec function returns a name, an
+argument hint, and a **typed** completion - `none`, `file`, or `candidates(list<string>)`
+from which the editor completes the argument - and the invoke function takes the
+argument string and returns an **ordered plan** of effects (gh #123, ADR-0051):
+
+```wit
+variant effect {
+  insert-text(string),      // an editor edit; the plan continues
+  submit-prompt(string),    // puts the text in the editor and submits it (the plan stops)
+  send-message(string),     // submits its own text; the editor is untouched (the plan stops)
+  switch-session(string),   // through the session switch /resume uses (the plan stops)
+  set-model(string),        // through /model itself
+  show-widget(string),      // a notice line; the plan continues
+  confirm(string),          // ask yes/no; on yes the plan continues after it
+  none,                     // a no-op member, so "nothing" is stated rather than omitted
+}
+
+run: func(argument: string) -> list<effect>;
+```
+
+The host runs the list in order and stops at the first effect that cannot proceed -
+that is the whole contract, and it is why `confirm` is a *gate in the plan* rather
+than a list of its own (WIT has no recursive types; a decline is simply where the
+plan stopped). A plan longer than 32 effects stops with a notice, because the plan is
+your data and one keypress must not paint a thousand lines.
+
+A worked example - confirm, then send, then note it:
+
+```rust
+impl InvokeGuest for Deploy {
+    fn run(argument: String) -> Vec<Effect> {
+        vec![
+            Effect::ShowWidget(format!("deploying {argument}")),
+            Effect::Confirm(format!("deploy {argument} to production?")),
+            Effect::SendMessage(format!("deploy {argument}")),
+            Effect::ShowWidget("queued".to_string()),
+        ]
+    }
+}
+```
+
+Declaring a completion is worth doing: unlike before gh #123, the field now reaches
+the editor. `candidates` filters its own list by the typed prefix and names your
+extension as the row's provenance; `file` walks the workspace through the same walk
+the `@` trigger uses; an empty candidate list is legal and completes nothing.
 
 The `hooks` world observes and intercepts the agent loop, one function per hook point: `pre-turn`, `pre-tool-use`, `post-tool-use`, `post-turn-end`, `attention-required`, and `session-close`. The pre-tool hook is the one with power: it returns allow, deny with a reason, or replace the call. A replaced call passes through the permission layer like any other call and is not fed back through the hooks. A hook that denies a call returns a reason the model sees, which is how a policy extension teaches a model what not to do. These six points are frozen: they keep their shapes.
 

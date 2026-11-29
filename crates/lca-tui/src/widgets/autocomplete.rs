@@ -353,6 +353,18 @@ struct WalkBudget {
 }
 
 /// The `@file` matcher: rank by score, then path length, then name.
+/// The workspace's files that match `prefix`, as argument completions (gh #123).
+///
+/// The public face of the path walk the `@` trigger and the plain-token branch
+/// already use: a command whose spec says `completion.file` completes its argument
+/// the same way, so there is one file walk and not a second one written for
+/// commands. `base` is the workspace root, for the same reason the provider's own
+/// path completion is relative to it.
+#[must_use]
+pub fn file_completions(prefix: &str, base: &Path) -> Vec<AutocompleteItem> {
+    fuzzy_files(prefix, base).items
+}
+
 fn fuzzy_files(query: &str, base: &Path) -> Suggestions {
     // The query in display form, once: candidates are normalised per entry
     // inside the walk, so both sides of the comparison use `/` on every

@@ -14,6 +14,9 @@
 //! struct keeps one definition and every method keeps the path a caller
 //! already used; what a split may move is code, never ownership (gh #574).
 
+#[cfg(test)]
+#[path = "autocomplete_command_tests.rs"]
+mod autocomplete_command_tests;
 pub mod autocomplete_issues;
 pub mod autocomplete_provider;
 pub mod chat;

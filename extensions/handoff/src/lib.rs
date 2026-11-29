@@ -159,12 +159,26 @@ pub fn run_handoff(
     })
 }
 
+/// One `/handoff` invocation, in both delivery modes (gh #123 made the answer an
+/// ordered plan; it is still the one notice below).
+///
+/// SEAM (gh #196): the invocation carries the inline instructions but no session
+/// turns, so there is nothing to summarize yet. Report the seam rather than faking
+/// a document; when the host feeds turns, this calls `run_handoff` with the live
+/// turns and `cap.complete`.
+pub fn invoke_command(_argument: &str) -> Vec<lca_protocol::CommandEffect> {
+    vec![lca_protocol::CommandEffect::ShowWidget(
+        "The handoff document needs the session-turns feed, which command invocations do not carry yet (gh #196). The pipeline itself is built and tested; only the feed is missing."
+            .to_string(),
+    )]
+}
+
 /// The `/handoff` command spec the host lists and tab-completes.
 pub fn handoff_command_spec() -> lca_protocol::CommandSpec {
     lca_protocol::CommandSpec {
         name: "handoff".to_string(),
         hint: "[instructions]".to_string(),
-        completion: "none".to_string(),
+        completion: lca_protocol::Completion::None,
         extras: Default::default(),
     }
 }
@@ -234,17 +248,9 @@ mod native {
         fn invoke_command(
             &self,
             _name: &str,
-            _argument: &str,
-        ) -> Result<lca_protocol::CommandEffect, DispatchError> {
-            // SEAM (gh #196): the invocation carries the inline
-            // instructions but no session turns, so there is nothing
-            // to summarize yet. Report the seam in the notice area
-            // rather than faking a document; when the host feeds
-            // turns, this calls `run_handoff` with the live turns
-            // and `cap.complete`.
-            Ok(lca_protocol::CommandEffect::ShowWidget(
-                "The handoff document needs the session-turns feed, which command invocations do not carry yet (gh #196). The pipeline itself is built and tested; only the feed is missing.".to_string(),
-            ))
+            argument: &str,
+        ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
+            Ok(invoke_command(argument))
         }
 
         fn transform_messages(
@@ -281,8 +287,40 @@ mod wasm_mode {
         },
     });
 
-    use exports::lca::ext::command_spec::{Guest as SpecGuest, Spec};
+    use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};
     use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};
+
+    /// The typed completion in the WIT shape (gh #123). The case names differ only
+    /// where WIT's grammar forced them (`candidates`, because `list` is a keyword).
+    fn wit_completion(completion: lca_protocol::Completion) -> Completion {
+        match completion {
+            lca_protocol::Completion::None => Completion::None,
+            lca_protocol::Completion::File => Completion::File,
+            lca_protocol::Completion::List(items) => Completion::Candidates(items),
+        }
+    }
+
+    /// One command's ordered plan, in the WIT shape (gh #123).
+    ///
+    /// `AttachImage` is host-only (the built-in `/attach`); a guest never produces it,
+    /// so it is dropped rather than given an invented encoding.
+    fn wit_effects(effects: Vec<lca_protocol::CommandEffect>) -> Vec<Effect> {
+        use lca_protocol::CommandEffect;
+        effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                CommandEffect::InsertText(text) => Some(Effect::InsertText(text)),
+                CommandEffect::SubmitPrompt(text) => Some(Effect::SubmitPrompt(text)),
+                CommandEffect::SendMessage(text) => Some(Effect::SendMessage(text)),
+                CommandEffect::SwitchSession(id) => Some(Effect::SwitchSession(id)),
+                CommandEffect::SetModel(id) => Some(Effect::SetModel(id)),
+                CommandEffect::ShowWidget(text) => Some(Effect::ShowWidget(text)),
+                CommandEffect::Confirm(prompt) => Some(Effect::Confirm(prompt)),
+                CommandEffect::None => Some(Effect::None),
+                CommandEffect::AttachImage { .. } => None,
+            })
+            .collect()
+    }
 
     pub struct HandoffWasm;
 
@@ -292,19 +330,18 @@ mod wasm_mode {
             Spec {
                 name: spec.name,
                 hint: spec.hint,
-                completion: spec.completion,
+                completion: wit_completion(spec.completion),
                 extras: Vec::new(),
             }
         }
     }
 
     impl InvokeGuest for HandoffWasm {
-        fn run(_argument: String) -> Effect {
-            // SEAM (gh #196): same missing turns feed as the native
-            // handle; the notice carries the reason, not a document.
-            Effect::ShowWidget(
-                "The handoff document needs the session-turns feed, which command invocations do not carry yet (gh #196).".to_string(),
-            )
+        fn run(argument: String) -> Vec<Effect> {
+            // SEAM (gh #196): same missing turns feed as the native handle, and now
+            // the same one-element plan (gh #123) - the helper is shared, so the two
+            // delivery modes cannot drift.
+            wit_effects(super::invoke_command(&argument))
         }
     }
 

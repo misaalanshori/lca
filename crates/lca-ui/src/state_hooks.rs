@@ -23,7 +23,11 @@ use crate::state::{
 };
 
 /// How the input editor invokes a registered slash command.
-pub type CommandInvoker = Arc<dyn Fn(&str, &str) -> CommandEffect + Send + Sync>;
+///
+/// A **list** since gh #123: an extension command returns an ordered plan, and the
+/// interface's executor applies it. A built-in answer (a notice, a prompt) is the
+/// one-element case, so the host keeps exactly one shape for both.
+pub type CommandInvoker = Arc<dyn Fn(&str, &str) -> Vec<CommandEffect> + Send + Sync>;
 
 /// The host's login seam: `/login` calls this to choose between a message,
 /// a list picker, and a masked secret prompt. The CLI owns provider

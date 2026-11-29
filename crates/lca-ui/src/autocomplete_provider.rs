@@ -87,6 +87,11 @@ fn inner_provider_for(options: &UiOptions) -> CombinedAutocompleteProvider {
     // First occurrence wins, because the host's order is deliberate (interface
     // commands lead).
     let mut seen = std::collections::HashSet::new();
+    // Gh #123: a command's own spec decides how its argument completes. The map is
+    // the host's snapshot of the registry's table, so it costs a lookup per command
+    // rather than a guest call per keystroke.
+    let spec_completions = options.command_completions.clone();
+    let workspace = options.workspace.clone();
     let mut commands: Vec<SlashCommand> = options
         .slash_commands
         .iter()
@@ -134,7 +139,39 @@ fn inner_provider_for(options: &UiOptions) -> CombinedAutocompleteProvider {
                             .collect()
                     }))
                 }
-                _ => None,
+                // The command's own typed completion (gh #123), when it declared
+                // one. Nothing here for a command that declared `none`, which is
+                // also what the editor did before the field existed.
+                _ => match spec_completions.get(&name) {
+                    Some(lca_protocol::Completion::File) => {
+                        let base = workspace.clone();
+                        Some(Arc::new(move |prefix: &str| {
+                            lca_tui::widgets::autocomplete::file_completions(prefix, &base)
+                        }))
+                    }
+                    Some(lca_protocol::Completion::List(items)) => {
+                        let items = items.clone();
+                        let owner = name.split('.').next().unwrap_or(&name).to_string();
+                        Some(Arc::new(move |prefix: &str| {
+                            items
+                                .iter()
+                                .filter(|candidate| candidate.starts_with(prefix))
+                                .map(|candidate| AutocompleteItem {
+                                    // The insert is the candidate itself; the row
+                                    // shows the same text, because an extension's
+                                    // candidate is its own vocabulary.
+                                    value: candidate.clone(),
+                                    label: candidate.clone(),
+                                    description: None,
+                                    origin: Origin::Extension(owner.clone()),
+                                    dim: false,
+                                })
+                                .collect()
+                        }))
+                    }
+                    // `none`, or a command the table no longer holds.
+                    _ => None,
+                },
             };
             SlashCommand {
                 origin: origin_for_command(&name),

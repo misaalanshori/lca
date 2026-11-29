@@ -90,13 +90,17 @@ impl ExtensionDispatch for HooksExample {
         Ok(vec![CommandSpec {
             name: "stats".to_string(),
             hint: "session statistics".to_string(),
-            completion: "none".to_string(),
+            completion: lca_protocol::Completion::None,
             extras: Default::default(),
         }])
     }
 
-    fn invoke_command(&self, _name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
-        Ok(CommandEffect::ShowWidget((self.stats)()))
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::ShowWidget((self.stats)())])
     }
 
     fn builtin_command_slots(&self) -> Vec<String> {

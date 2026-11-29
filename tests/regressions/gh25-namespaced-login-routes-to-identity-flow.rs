@@ -97,12 +97,15 @@ fn chat(seams: &Seams) -> Chat {
         color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
         invoke_command: Arc::new(move |name, argument| {
             invoke_seams.record(format!("invoke:{name}:{argument}"));
-            CommandEffect::ShowWidget("identity flow started".to_string())
+            vec![CommandEffect::ShowWidget(
+                "identity flow started".to_string(),
+            )]
         }),
         // What the real host registers: the built-ins plus every extension
         // command, including each provider's auto-namespaced identity
         // exports (FR-PROV-10).
         slash_commands: vec!["/login".into(), "/antigravity.login".into()],
+        command_completions: Default::default(),
         models: Vec::new(),
         workspace: PathBuf::from("."),
         keybinding_overrides: Default::default(),

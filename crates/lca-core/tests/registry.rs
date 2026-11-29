@@ -65,7 +65,7 @@ impl FakeExt {
         self.commands.push(CommandSpec {
             name: leaf.to_string(),
             hint: String::new(),
-            completion: "none".to_string(),
+            completion: lca_protocol::Completion::None,
             extras: Default::default(),
         });
         self
@@ -152,8 +152,15 @@ impl ExtensionDispatch for FakeExt {
     fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
         Ok(self.commands.clone())
     }
-    fn invoke_command(&self, name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
-        Ok(CommandEffect::ShowWidget(format!("{}:{name}", self.name)))
+    fn invoke_command(
+        &self,
+        name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::ShowWidget(format!(
+            "{}:{name}",
+            self.name
+        ))])
     }
     fn builtin_command_slots(&self) -> Vec<String> {
         self.slots.clone()
@@ -254,7 +261,7 @@ fn extension_commands_are_namespaced() {
     assert_eq!(registry.command_names(), vec!["foo.stats".to_string()]);
     assert_eq!(
         registry.invoke_command("foo.stats", ""),
-        Some(CommandEffect::ShowWidget("foo:stats".to_string()))
+        Some(vec![CommandEffect::ShowWidget("foo:stats".to_string())])
     );
     assert_eq!(registry.invoke_command("stats", ""), None, "no bare shadow");
 }
@@ -273,7 +280,9 @@ fn a_native_handle_fills_a_reserved_builtin_slot() {
     assert_eq!(registry.command_names(), vec!["stats".to_string()]);
     assert_eq!(
         registry.invoke_command("stats", ""),
-        Some(CommandEffect::ShowWidget("stats-native:stats".to_string()))
+        Some(vec![CommandEffect::ShowWidget(
+            "stats-native:stats".to_string()
+        )])
     );
 
     // A second claim of the same slot loses to the earlier one
@@ -290,7 +299,9 @@ fn a_native_handle_fills_a_reserved_builtin_slot() {
     assert_eq!(collisions[0].winner, "stats-native");
     assert_eq!(
         registry.invoke_command("stats", ""),
-        Some(CommandEffect::ShowWidget("stats-native:stats".to_string())),
+        Some(vec![CommandEffect::ShowWidget(
+            "stats-native:stats".to_string()
+        )]),
         "the winner keeps the slot"
     );
 }
@@ -401,9 +412,9 @@ fn the_native_conformance_handle_registers_through_the_table() {
     );
     assert_eq!(
         registry.invoke_command("conformance.probe", "submit"),
-        Some(CommandEffect::SubmitPrompt(
+        Some(vec![CommandEffect::SubmitPrompt(
             "conformance submitted".to_string()
-        ))
+        )])
     );
     // Gh #77's suite: three tools through the table, sorted.
     assert_eq!(registry.tool_specs().len(), 3);
@@ -840,7 +851,7 @@ impl LateExt {
         self.commands.lock().expect("commands").push(CommandSpec {
             name: leaf.to_string(),
             hint: String::new(),
-            completion: "none".to_string(),
+            completion: lca_protocol::Completion::None,
             extras: Default::default(),
         });
         self.version
@@ -884,8 +895,15 @@ impl ExtensionDispatch for LateExt {
             world: "tool",
         })))
     }
-    fn invoke_command(&self, name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
-        Ok(CommandEffect::ShowWidget(format!("{}:{name}", self.name)))
+    fn invoke_command(
+        &self,
+        name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::ShowWidget(format!(
+            "{}:{name}",
+            self.name
+        ))])
     }
 }
 
@@ -955,7 +973,7 @@ fn a_command_that_lands_after_registration_is_invocable() {
 
     assert_eq!(
         registry.invoke_command("late.probe", ""),
-        Some(CommandEffect::ShowWidget("late:probe".to_string())),
+        Some(vec![CommandEffect::ShowWidget("late:probe".to_string())]),
         "the landed command routes to its handle's world (gh #584)"
     );
 }
@@ -1121,7 +1139,7 @@ fn a_fixed_handle_is_never_asked_for_its_specs_again() {
             &self,
             name: &str,
             argument: &str,
-        ) -> Result<CommandEffect, DispatchError> {
+        ) -> Result<Vec<CommandEffect>, DispatchError> {
             self.inner.invoke_command(name, argument)
         }
     }

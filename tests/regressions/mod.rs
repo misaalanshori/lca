@@ -75,6 +75,9 @@ mod typed_truncated_event;
 // Gh #617: every spawn that creates a process group arms the death-of-owner floor.
 #[path = "617-every-group-spawn-arms-the-floor.rs"]
 mod every_group_spawn_arms_the_floor;
+// Gh #123: command specs carry typed completions and guests answer with ordered plans.
+#[path = "123-typed-command-effects.rs"]
+mod typed_command_effects;
 
 /// Every implementation file a module is spread across, as
 /// `(path, source)` pairs in declaration order.

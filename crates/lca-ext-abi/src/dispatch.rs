@@ -110,9 +110,18 @@ pub trait ExtensionDispatch: Send + Sync {
     /// Registered commands (`command` world), registration-time.
     fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError>;
 
-    /// Invoke one command (`command` world). Runs on the input
-    /// editor's thread, outside any async context.
-    fn invoke_command(&self, name: &str, argument: &str) -> Result<CommandEffect, DispatchError>;
+    /// Invoke one command (`command` world). Runs on the input editor's
+    /// thread, outside any async context.
+    ///
+    /// A **list** of effects, executed in order (gh #123): a command that
+    /// confirms and then sends is one command, and the executor stops at the
+    /// first effect that cannot proceed (a declined confirm is a normal stop,
+    /// not an error).
+    fn invoke_command(
+        &self,
+        name: &str,
+        argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError>;
 
     /// Reserved built-in slash slots this handle fills (SRDD's
     /// built-in command list). Only first-party *native* handles may

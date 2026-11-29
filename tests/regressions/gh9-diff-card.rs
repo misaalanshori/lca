@@ -44,8 +44,9 @@ fn chat() -> Chat {
             // through their raw SGR (the plain theme emits none).
             plain: false,
             color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
-            invoke_command: Arc::new(|_, _| lca_protocol::CommandEffect::None),
+            invoke_command: Arc::new(|_, _| vec![lca_protocol::CommandEffect::None]),
             slash_commands: Vec::new(),
+            command_completions: Default::default(),
             models: Vec::new(),
             workspace: PathBuf::new(),
             keybinding_overrides: Default::default(),

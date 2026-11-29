@@ -7,8 +7,40 @@ wit_bindgen::generate!({
     },
 });
 
-use exports::lca::ext::command_spec::{Guest as SpecGuest, Spec};
+use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};
 use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};
+
+/// The typed completion in the WIT shape (gh #123). The case names differ only
+/// where WIT's grammar forced them (`candidates`, because `list` is a keyword).
+fn wit_completion(completion: lca_protocol::Completion) -> Completion {
+    match completion {
+        lca_protocol::Completion::None => Completion::None,
+        lca_protocol::Completion::File => Completion::File,
+        lca_protocol::Completion::List(items) => Completion::Candidates(items),
+    }
+}
+
+/// One command's ordered plan, in the WIT shape (gh #123).
+///
+/// `AttachImage` is host-only (the built-in `/attach`); a guest never produces it,
+/// so it is dropped rather than given an invented encoding.
+fn wit_effects(effects: Vec<lca_protocol::CommandEffect>) -> Vec<Effect> {
+    use lca_protocol::CommandEffect;
+    effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            CommandEffect::InsertText(text) => Some(Effect::InsertText(text)),
+            CommandEffect::SubmitPrompt(text) => Some(Effect::SubmitPrompt(text)),
+            CommandEffect::SendMessage(text) => Some(Effect::SendMessage(text)),
+            CommandEffect::SwitchSession(id) => Some(Effect::SwitchSession(id)),
+            CommandEffect::SetModel(id) => Some(Effect::SetModel(id)),
+            CommandEffect::ShowWidget(text) => Some(Effect::ShowWidget(text)),
+            CommandEffect::Confirm(prompt) => Some(Effect::Confirm(prompt)),
+            CommandEffect::None => Some(Effect::None),
+            CommandEffect::AttachImage { .. } => None,
+        })
+        .collect()
+}
 
 pub struct CommandComponent;
 
@@ -18,23 +50,18 @@ impl SpecGuest for CommandComponent {
         Spec {
             name: leaf.name,
             hint: leaf.hint,
-            completion: leaf.completion,
+            completion: wit_completion(leaf.completion),
             extras: Vec::new(),
         }
     }
 }
 
 impl InvokeGuest for CommandComponent {
-    fn run(argument: String) -> Effect {
-        match crate::invoke_command(&argument) {
-            lca_protocol::CommandEffect::InsertText(text) => Effect::InsertText(text),
-            lca_protocol::CommandEffect::SubmitPrompt(text) => Effect::SubmitPrompt(text),
-            lca_protocol::CommandEffect::ShowWidget(text) => Effect::ShowWidget(text),
-            // Host-only (the built-in `/attach`); an extension never
-            // produces it, so the note is the faithful WIT fallback.
-            lca_protocol::CommandEffect::AttachImage { note, .. } => Effect::ShowWidget(note),
-            lca_protocol::CommandEffect::None => Effect::None,
-        }
+    fn run(argument: String) -> Vec<Effect> {
+        // The plan is the fixture's own (gh #123): the same vocabulary the native
+        // handle answers with, translated by the one helper below, so the two
+        // delivery modes cannot drift.
+        wit_effects(crate::invoke_command(&argument))
     }
 }
 

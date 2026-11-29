@@ -104,7 +104,11 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
             .map_err(|err| to_dispatch(err, self.name()))
     }
 
-    fn invoke_command(&self, _name: &str, argument: &str) -> Result<CommandEffect, DispatchError> {
+    fn invoke_command(
+        &self,
+        _name: &str,
+        argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
         if !self.worlds().contains(&World::Command) {
             return Err(DispatchError::MissingWorld {
                 extension: self.name().to_string(),

@@ -41,8 +41,9 @@ fn options() -> UiOptions {
         codeblock_border: Default::default(),
         plain: true,
         color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
-        invoke_command: Arc::new(|_, _| CommandEffect::None),
+        invoke_command: Arc::new(|_, _| vec![CommandEffect::None]),
         slash_commands: vec!["/help".into(), "/model".into()],
+        command_completions: Default::default(),
         models: vec![lca_ui::ModelRow::from(("p/m".to_string(), "M".to_string()))],
         workspace: PathBuf::from("."),
         keybinding_overrides: Default::default(),
@@ -70,8 +71,11 @@ fn chat() -> Chat {
 #[test]
 fn model_switch_confirmation_lands_in_the_transcript() {
     let mut opts = options();
-    opts.invoke_command =
-        Arc::new(|_, _| CommandEffect::ShowWidget("model for this session: p/m".to_string()));
+    opts.invoke_command = Arc::new(|_, _| {
+        vec![CommandEffect::ShowWidget(
+            "model for this session: p/m".to_string(),
+        )]
+    });
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     for c in "/model".chars() {
         chat.handle_key(&c.to_string());

@@ -7,6 +7,13 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Changed
+- **A slash command from an extension can now do several things in order, ask you a
+  question, switch session, and choose a model** (gh #123). It returns a plan - insert
+  text, submit a prompt, send a message, switch session, set model, show a notice, or a
+  `confirm` gate whose answer decides whether the rest runs - and the interface runs it
+  in order, stopping at the first thing it cannot do. A command's argument completion is
+  a typed declaration now (`none`, `file`, or its own candidate list) and, unlike
+  before, it actually reaches the editor.
 - **Meta events fold into one-line cards: compaction summaries, branch summaries, skill
   invocations and extension messages** (gh #393). A long session's transcript was mostly
   summary you had already watched happen - a compaction printed every line of its

@@ -101,8 +101,9 @@ fn options(hooks: UiHooks) -> UiOptions {
         codeblock_border: Default::default(),
         plain: true,
         color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
-        invoke_command: Arc::new(|_, _| CommandEffect::None),
+        invoke_command: Arc::new(|_, _| vec![CommandEffect::None]),
         slash_commands: Vec::new(),
+        command_completions: Default::default(),
         models: Vec::new(),
         workspace: PathBuf::from("."),
         keybinding_overrides: Default::default(),
@@ -177,9 +178,9 @@ fn the_selector_shows_key_value_and_source_and_q_closes_it() {
     let mut plain = chat(UiHooks::default());
     plain.world.options.slash_commands = vec!["/settings".to_string()];
     plain.world.options.invoke_command = Arc::new(|_, _| {
-        CommandEffect::ShowWidget(
+        vec![CommandEffect::ShowWidget(
             "settings (key = value [source]; run /grants for permissions):".to_string(),
-        )
+        )]
     });
     open_settings(&mut plain);
     assert!(plain.settings_picker.is_none(), "no rows, no selector");

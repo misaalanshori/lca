@@ -48,8 +48,12 @@ impl ExtensionDispatch for FakeProvider {
         Ok(Vec::new())
     }
 
-    fn invoke_command(&self, _name: &str, _argument: &str) -> Result<CommandEffect, DispatchError> {
-        Ok(CommandEffect::None)
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::None])
     }
 
     fn provider_models(
@@ -165,10 +169,12 @@ async fn the_generic_command_dispatches_from_inside_a_running_runtime() {
     );
 }
 
-fn widget(effect: Option<CommandEffect>) -> String {
-    match effect {
-        Some(CommandEffect::ShowWidget(text)) => text,
-        other => panic!("expected a notice, got {other:?}"),
+/// The one notice a command's plan carried (gh #123: the invoker answers with an
+/// ordered list, and an identity export's answer is the one-element case).
+fn widget(effects: Option<Vec<CommandEffect>>) -> String {
+    match effects.as_deref() {
+        Some([CommandEffect::ShowWidget(text)]) => text.clone(),
+        other => panic!("expected one notice, got {other:?}"),
     }
 }
 
@@ -242,8 +248,8 @@ impl ExtensionDispatch for FakeProviderWithNotSupported {
     fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, DispatchError> {
         Ok(Vec::new())
     }
-    fn invoke_command(&self, _n: &str, _a: &str) -> Result<CommandEffect, DispatchError> {
-        Ok(CommandEffect::None)
+    fn invoke_command(&self, _n: &str, _a: &str) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(vec![CommandEffect::None])
     }
     fn identity_login(&self) -> DispatchFuture<'static, Result<IdentityOutcome, DispatchError>> {
         Box::pin(std::future::ready(Ok(IdentityOutcome::NotSupported)))

@@ -112,7 +112,7 @@ pub(super) fn command_specs_work(inner: &Inner) -> Result<Vec<DispatchCommandSpe
     Ok(vec![DispatchCommandSpec {
         name: spec.name,
         hint: spec.hint,
-        completion: spec.completion,
+        completion: to_completion(spec.completion),
         extras: spec
             .extras
             .into_iter()
@@ -125,7 +125,7 @@ pub(super) fn invoke_work(
     inner: &Inner,
     leaf: &str,
     argument: &str,
-) -> Result<CommandEffect, CallError> {
+) -> Result<Vec<CommandEffect>, CallError> {
     // Command dispatch runs on the loop thread (gh #124): no questions.
     super::host_imports::without_dialogs(|| {
         let (mut store, instance) = inner.checkout_command()?;
@@ -134,15 +134,43 @@ pub(super) fn invoke_work(
             .call_run(&mut store, argument)
             .map_err(|err| inner.classify(err))?;
         let _ = leaf;
-        use lca_ext_abi::host::command::exports::lca::ext::invoke::Effect;
         inner.checkin_command(store, instance);
-        Ok(match effect {
-            Effect::InsertText(text) => CommandEffect::InsertText(text),
-            Effect::SubmitPrompt(text) => CommandEffect::SubmitPrompt(text),
-            Effect::ShowWidget(text) => CommandEffect::ShowWidget(text),
-            Effect::None => CommandEffect::None,
-        })
+        // Gh #123: the guest answers with an ordered plan; the host only
+        // translates it, in the guest's order, and the executor applies it.
+        Ok(effect.into_iter().map(to_effect).collect())
     })
+}
+
+/// The guest's completion case, in the protocol's vocabulary (gh #123).
+///
+/// The one place the WIT shape and the host's shape meet: a second mapping
+/// anywhere else would be the drift this change exists to remove.
+fn to_completion(
+    completion: lca_ext_abi::host::command::exports::lca::ext::command_spec::Completion,
+) -> lca_protocol::Completion {
+    use lca_ext_abi::host::command::exports::lca::ext::command_spec::Completion;
+    match completion {
+        Completion::None => lca_protocol::Completion::None,
+        Completion::File => lca_protocol::Completion::File,
+        Completion::Candidates(items) => lca_protocol::Completion::List(items),
+    }
+}
+
+/// One effect of a command's ordered plan, translated (gh #123).
+fn to_effect(
+    effect: lca_ext_abi::host::command::exports::lca::ext::invoke::Effect,
+) -> CommandEffect {
+    use lca_ext_abi::host::command::exports::lca::ext::invoke::Effect;
+    match effect {
+        Effect::InsertText(text) => CommandEffect::InsertText(text),
+        Effect::SubmitPrompt(text) => CommandEffect::SubmitPrompt(text),
+        Effect::SendMessage(text) => CommandEffect::SendMessage(text),
+        Effect::SwitchSession(id) => CommandEffect::SwitchSession(id),
+        Effect::SetModel(id) => CommandEffect::SetModel(id),
+        Effect::ShowWidget(text) => CommandEffect::ShowWidget(text),
+        Effect::Confirm(prompt) => CommandEffect::Confirm(prompt),
+        Effect::None => CommandEffect::None,
+    }
 }
 
 pub(super) fn pre_tool_work(inner: &Inner, call: ToolCall) -> Result<HookAction, CallError> {

@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use crate::state::{
-    BugReview, DialogModal, GrantPrompt, LoginHistoryEntry, PermissionModal, PickerPrompt,
-    SecretPrompt, SwitchPrompt, UiOptions,
+    BugReview, CommandConfirm, DialogModal, GrantPrompt, LoginHistoryEntry, PermissionModal,
+    PickerPrompt, SecretPrompt, SwitchPrompt, UiOptions,
 };
 /// The ui-world state: the options, the open modals, and the small flags
 /// the interface tracks across keys. No buffer, no transcript, no editing.
@@ -30,6 +30,9 @@ pub struct UiState {
     /// A staged `/bug` bundle awaiting the user's review (gh #411 gap 2): the
     /// inspection is the gate, so nothing is zipped until this is answered.
     pub bug_review: Option<BugReview>,
+    /// A command's `confirm` gate, while it waits (gh #123): the rest of the
+    /// plan is held here until the user answers.
+    pub command_confirm: Option<CommandConfirm>,
     /// A background login/identity step is running (R4); the label names
     /// it (and carries the auth URL once the provider has asked for one).
     pub login_waiting: Option<String>,
@@ -101,6 +104,7 @@ impl UiState {
             grant: None,
             switch_confirm: None,
             bug_review: None,
+            command_confirm: None,
             login_waiting: None,
             auth_url: None,
             url_copied_at: None,
@@ -175,8 +179,9 @@ mod tests {
             codeblock_border: Default::default(),
             plain: true,
             color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
-            invoke_command: Arc::new(|_, _| CommandEffect::None),
+            invoke_command: Arc::new(|_, _| vec![CommandEffect::None]),
             slash_commands: Vec::new(),
+            command_completions: Default::default(),
             models: Vec::new(),
             workspace: PathBuf::from("."),
             keybinding_overrides: Default::default(),

@@ -53,9 +53,10 @@ fn chat(invoked: Arc<Mutex<Vec<(String, String)>>>) -> Chat {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .push((name.to_string(), argument.to_string()));
-                lca_protocol::CommandEffect::None
+                vec![lca_protocol::CommandEffect::None]
             }),
             slash_commands: vec!["/help".into(), "/compact".into()],
+            command_completions: Default::default(),
             models: Vec::new(),
             workspace: PathBuf::from("."),
             keybinding_overrides: Default::default(),

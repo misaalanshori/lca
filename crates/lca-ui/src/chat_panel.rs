@@ -172,6 +172,7 @@ impl Chat {
             // absent from `modal_active`.
             || self.world.bug_review.is_some()
             || self.world.switch_confirm.is_some()
+            || self.world.command_confirm.is_some()
     }
 }
 
@@ -263,6 +264,14 @@ impl Chat {
                 &body,
                 &self.theme,
             );
+        } else if let Some(gate) = &self.world.command_confirm {
+            // Gh #123: a command's question, answered like every other yes/no.
+            let body = vec![
+                gate.prompt.clone(),
+                String::new(),
+                "Yes [y] / No [n]".to_string(),
+            ];
+            overlay_box(viewport, width, height, "command", &body, &self.theme);
         } else if let Some(switch) = &self.world.switch_confirm {
             let body = vec![
                 switch.prompt.clone(),

@@ -923,11 +923,21 @@ impl Chat {
                     if let Some(id) = picker.selected_model().map(str::to_string) {
                         // The row's id, raw: the label decoration never
                         // reaches this path (G2).
-                        match (self.world.options.invoke_command)("model", &id) {
-                            lca_protocol::CommandEffect::ShowWidget(text) => {
-                                self.say(crate::state::sanitize_block(&text));
-                            }
-                            _ => self.say(format!("model: {id}")),
+                        // Gh #123: the invoker answers with a plan now, so the
+                        // picker runs it through the same executor every command
+                        // goes through instead of reading one effect out of it.
+                        let effects = (self.world.options.invoke_command)("model", &id);
+                        // A silent plan still needs a receipt here: confirming a
+                        // picker row must name what it chose (gh #386 gap 2's row),
+                        // and a command that says nothing is normal everywhere else.
+                        let silent = effects
+                            .iter()
+                            .all(|effect| matches!(effect, lca_protocol::CommandEffect::None));
+                        if self.run_command_effects(effects) == Action::Submit {
+                            return Some(Action::Submit);
+                        }
+                        if silent {
+                            self.say(format!("model: {id}"));
                         }
                     }
                 }
