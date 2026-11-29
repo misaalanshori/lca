@@ -520,6 +520,16 @@ pub trait ExtensionDispatch: Send + Sync {
     /// shape (their tools cannot complete, exactly as before).
     fn set_completion_backend(&self, _backend: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
 
+    /// Install the session-turn feed a command guest may read (gh #354,
+    /// ADR-0052). Type-free for the same reason as
+    /// [`set_completion_backend`](Self::set_completion_backend): this contract
+    /// cannot name the capability engine, so the host wraps its source in
+    /// `lca_tools::SharedTurns` and a handle that has such an engine downcasts
+    /// it back. The default ignores it, and a handle without one keeps the
+    /// import answering empty - exactly today's shape for a host with no
+    /// session.
+    fn set_turn_source(&self, _turns: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
+
     /// Start-of-turn bookkeeping on the host side: clear the
     /// cancellation `interrupt` left behind, so the next turn's first
     /// call is not pre-cancelled by the previous turn's cancel

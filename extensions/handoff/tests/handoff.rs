@@ -2,16 +2,15 @@
 //! the artifact writer, and the full pipeline as a pure function of
 //! its dependencies (turns, a completion call, a filesystem).
 //!
-//! Verifies: the summarization prompt requires all four sections,
-//! instructions steer the focus, the artifact lands at the specified
-//! path, empty sessions get the documented message, a failed
-//! completion propagates instead of writing a hollow artifact, and
-//! the invoke seam reports the missing host feed rather than
-//! faking a document.
+//! Verifies: the summarization prompt requires all four sections, instructions
+//! steer the focus, the artifact lands at the specified path, empty sessions get
+//! the documented message, a failed completion propagates instead of writing a
+//! hollow artifact, and the command's answer is the ordered plan #196 describes
+//! (the artifact's location, then the document as the next checkpoint).
 
 use handoff::{
     EMPTY_SESSION_MESSAGE, HANDOFF_DIR, artifact_filename, build_summarization_prompt,
-    format_artifact, run_handoff,
+    format_artifact, handoff_plan, run_handoff, turn,
 };
 
 fn turns() -> Vec<handoff::Turn> {
@@ -165,4 +164,86 @@ fn manifest_grants_match_the_manifest() {
         manifest.contains("workspace = \"read-write\""),
         "{manifest}"
     );
+}
+
+// Verifies: gh #354 - a working handoff answers #196's step 3 as an ordered plan:
+// the artifact's location first, then the document delivered as the session's
+// fresh checkpoint. `SendMessage`, not `SubmitPrompt`: what the reader was typing
+// is theirs.
+#[test]
+fn a_working_handoff_names_the_artifact_then_injects_the_document() {
+    use lca_protocol::CommandEffect;
+    let plan = handoff_plan(
+        &turns(),
+        "",
+        |_| Ok("## Completed Tasks\n- Parser split.".to_string()),
+        |_, _| Ok(()),
+        1_700_000_000,
+    );
+    assert_eq!(plan.len(), 2, "two effects: {plan:?}");
+    match &plan[0] {
+        CommandEffect::ShowWidget(notice) => {
+            assert!(
+                notice.contains(".lca/extensions/handoff/handoff-1700000000.md"),
+                "the notice names where it went: {notice}"
+            );
+        }
+        other => panic!("the first effect is the artifact's location: {other:?}"),
+    }
+    assert_eq!(
+        plan[1],
+        CommandEffect::SendMessage("## Completed Tasks\n- Parser split.".to_string()),
+        "the document is injected as the next checkpoint"
+    );
+}
+
+// Verifies: #196's acceptance 5 / gh #354 row 5 - an empty session still answers
+// the documented message, as a single notice (no artifact, no injection).
+#[test]
+fn an_empty_session_answers_the_documented_notice_only() {
+    use lca_protocol::CommandEffect;
+    let plan = handoff_plan(&[], "", |_| Ok(String::new()), |_, _| Ok(()), 0);
+    assert_eq!(
+        plan,
+        vec![CommandEffect::ShowWidget(EMPTY_SESSION_MESSAGE.to_string())]
+    );
+}
+
+// Verifies: a refused summary says so and writes nothing - the reader must not be
+// left with a notice claiming success next to no file.
+#[test]
+fn a_refused_summary_answers_with_the_reason() {
+    use lca_protocol::CommandEffect;
+    let wrote = std::cell::RefCell::new(0);
+    let plan = handoff_plan(
+        &turns(),
+        "",
+        |_| Err("no active provider is available".to_string()),
+        |_, _| {
+            *wrote.borrow_mut() += 1;
+            Ok(())
+        },
+        0,
+    );
+    assert_eq!(*wrote.borrow(), 0, "nothing is written");
+    match &plan[0] {
+        CommandEffect::ShowWidget(text) => {
+            assert!(text.contains("no active provider"), "{text}");
+            assert!(!text.contains("written"), "no false receipt: {text}");
+        }
+        other => panic!("one notice: {other:?}"),
+    }
+}
+
+// Verifies: gh #354 - a feed message that asked for tools and said nothing arrives
+// as a line naming the calls, so a handoff reader learns that work happened rather
+// than reading an empty line.
+#[test]
+fn a_silent_tool_turn_names_the_calls_it_made() {
+    let named = turn("assistant", "", &["shell".to_string(), "read".to_string()]);
+    assert_eq!(named.text, "(called shell, read)");
+    let spoken = turn("assistant", "done", &["shell".to_string()]);
+    assert_eq!(spoken.text, "done", "text wins when there is text");
+    let plain = turn("user", "hello", &[]);
+    assert_eq!(plain.text, "hello");
 }

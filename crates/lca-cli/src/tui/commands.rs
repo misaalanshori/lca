@@ -347,6 +347,22 @@ impl Ui {
     /// asked exactly once. Everything else is a built-in, and a built-in is the
     /// one-element case of the same list.
     fn dispatch_command_plan(self: &Arc<Self>, name: &str, argument: &str) -> Vec<CommandEffect> {
+        // Gh #354 (ADR-0052): the session-turn feed a command guest may read
+        // through `lca:host/session-turns`. Installed here - the one seam every
+        // slash command passes - because the feed is a property of the
+        // *session*, not of the turn: a command runs between turns, where the
+        // loop's per-turn installs (`tools_view`, the nested backend) have
+        // already been cleared. The source reads the live session cell, so
+        // `/resume`, `/tabs` and a fork all feed from wherever the reader is
+        // without reinstalling anything.
+        let turns: Arc<dyn std::any::Any + Send + Sync> =
+            Arc::new(lca_tools::SharedTurns(Arc::new(lca_core::StoreTurns::new(
+                self.store.clone(),
+                self.current_session.clone(),
+            ))));
+        for handle in self.registry().handles() {
+            handle.set_turn_source(&turns);
+        }
         if let Some(plan) = self.registry().invoke_command(name, argument) {
             return plan;
         }

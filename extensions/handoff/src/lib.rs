@@ -1,21 +1,25 @@
-//! Structured task-transition handoffs (gh #196): `/handoff
-//! [instructions]` snapshots the session, summarizes it through the
-//! host's `completion` capability, saves the document under
-//! `.lca/extensions/handoff/`, and returns it as a fresh checkpoint.
+//! Structured task-transition handoffs (gh #196): `/handoff [instructions]`
+//! snapshots the session, summarizes it through the host's `completion`
+//! capability, saves the document under `.lca/extensions/handoff/`, and injects
+//! it back as a fresh checkpoint.
 //!
-//! The pipeline core ([`run_handoff`]) is a pure function of its
-//! dependencies so the whole shape is testable without a host. Two
-//! host feeds do not exist yet under the 0.6 freeze, and the code
-//! marks both: the command invocation carries no session turns (so
-//! `invoke_command` reports the seam instead of faking a document),
-//! and the WASM `run` has no turns either. When the turns feed lands,
-//! `invoke_command` calls `run_handoff` with the live turns and
-//! `cap.complete` — one line each.
+//! The pipeline core ([`run_handoff`]) is a pure function of its dependencies so
+//! the whole shape is testable without a host; [`handoff_plan`] is the thin
+//! shell that turns its outcome into the ordered plan a command answers with
+//! (gh #123), and each delivery mode supplies the three host calls - the turns
+//! ([`lca:host/session-turns`]), the one-shot summary
+//! ([`lca:host/completion`]) and the artifact write ([`lca:host/fs`]).
+//!
+//! Until gh #354 the turns had no channel at all, and the command answered with a
+//! static notice naming the seam. The 0.7 line added the feed (ADR-0052) *and*
+//! gave this world the `completion` and `fs` imports it had always declared in
+//! its manifest and could never call - which is the other half of why the notice
+//! existed.
 //!
 //! # Unsafe-code exemption
 //!
-//! The `wasm32` half carries generated `wit-bindgen` export shims; the
-//! module holds the allowance.
+//! The `wasm32` half carries generated `wit-bindgen` export shims; the module
+//! holds the allowance.
 
 #![deny(unsafe_code)]
 
@@ -40,15 +44,32 @@ pub fn manifest_grants() -> lca_tools::CapabilityGrants {
     }
 }
 
-/// One conversation turn the handoff summarizes: the shape the host's
-/// turns feed will supply once it exists (today only the pipeline
-/// test constructs these).
+/// One conversation turn the handoff summarizes: the shape the host's turn feed
+/// supplies (gh #354), flattened from the ABI's `message` record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Turn {
-    /// `user`, `assistant`, or the tool event's name.
+    /// `user`, `assistant`, or `tool`.
     pub role: String,
     /// The turn's text.
     pub text: String,
+}
+
+/// One feed message, in the shape the summarization prompt reads.
+///
+/// `calls` names the tools an assistant message asked for. A message that asked
+/// for tools and said nothing would otherwise arrive as an empty line, and a
+/// handoff reader needs to know *that work happened* - the call's arguments and
+/// its result are already in the following messages when the session has them, so
+/// only the names are added, and only when the message has no text of its own.
+pub fn turn(role: &str, text: &str, calls: &[String]) -> Turn {
+    let mut text = text.to_string();
+    if text.trim().is_empty() && !calls.is_empty() {
+        text = format!("(called {})", calls.join(", "));
+    }
+    Turn {
+        role: role.to_string(),
+        text,
+    }
 }
 
 /// The handoff artifact directory, workspace-relative.
@@ -159,18 +180,56 @@ pub fn run_handoff(
     })
 }
 
-/// One `/handoff` invocation, in both delivery modes (gh #123 made the answer an
-/// ordered plan; it is still the one notice below).
+/// One `/handoff` invocation's answer, as the ordered plan a command returns
+/// (gh #123): the artifact's location, then the document itself as the session's
+/// next checkpoint.
 ///
-/// SEAM (gh #196): the invocation carries the inline instructions but no session
-/// turns, so there is nothing to summarize yet. Report the seam rather than faking
-/// a document; when the host feeds turns, this calls `run_handoff` with the live
-/// turns and `cap.complete`.
-pub fn invoke_command(_argument: &str) -> Vec<lca_protocol::CommandEffect> {
-    vec![lca_protocol::CommandEffect::ShowWidget(
-        "The handoff document needs the session-turns feed, which command invocations do not carry yet (gh #196). The pipeline itself is built and tested; only the feed is missing."
-            .to_string(),
-    )]
+/// The two host calls arrive as closures so this stays a pure function of its
+/// dependencies - the native handle and the WASM bridge differ only in how they
+/// reach `completion` and `fs`, which is exactly what the conformance diff
+/// compares.
+///
+/// The document is delivered with `send-message`, not `submit-prompt`: #196 says
+/// the handoff becomes the session's fresh starting point, and the reader may
+/// have been typing something they do not want replaced.
+pub fn handoff_plan(
+    turns: &[Turn],
+    instructions: &str,
+    complete: impl FnOnce(String) -> Result<String, String>,
+    write_artifact: impl FnOnce(&str, &str) -> Result<(), String>,
+    timestamp: u64,
+) -> Vec<lca_protocol::CommandEffect> {
+    use lca_protocol::CommandEffect;
+    match run_handoff(turns, instructions, complete, write_artifact, timestamp) {
+        Ok(HandoffOutcome {
+            document,
+            artifact: Some(path),
+        }) => vec![
+            CommandEffect::ShowWidget(format!("handoff written to {path}")),
+            CommandEffect::SendMessage(document),
+        ],
+        // No artifact: the empty-session message, which is an answer, not a
+        // failure (the pipeline never reached completion).
+        Ok(HandoffOutcome {
+            document,
+            artifact: None,
+        }) => vec![CommandEffect::ShowWidget(document)],
+        Err(reason) => vec![CommandEffect::ShowWidget(format!(
+            "the handoff could not be completed: {reason}"
+        ))],
+    }
+}
+
+/// The wall clock the artifact's filename is stamped with, in milliseconds.
+///
+/// Two modes, one number's origin: the native half could ask `lca-session`, but
+/// the WASM half cannot, and a filename whose unit differed between the two
+/// deliveries would be a bug nobody would ever see in a test that only runs one.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// The `/handoff` command spec the host lists and tab-completes.
@@ -195,19 +254,19 @@ mod native {
     use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
     use lca_protocol::DispatchError;
 
-    /// The native handle. The `completion` backend rides the
-    /// engine; the session turns do not reach `invoke_command` under
-    /// ABI 0.6 (see the module docs), so the command reports the seam
-    /// until the host feeds turns to command invocations.
+    /// The native handle. The `completion` backend and the session-turn feed ride
+    /// the engine, and both are installed there by the host (gh #354): this handle
+    /// only asks the same `Capabilities` the WASM bridge reaches through an
+    /// import, which is what keeps the two delivery modes one implementation.
     pub struct Handoff {
-        _cap: Arc<lca_tools::Capabilities>,
+        cap: Arc<lca_tools::Capabilities>,
     }
 
     impl Handoff {
         /// Build from the engine whose manifest grants carry
         /// `completion` and workspace `fs`.
         pub fn new(cap: Arc<lca_tools::Capabilities>) -> Handoff {
-            Handoff { _cap: cap }
+            Handoff { cap }
         }
     }
 
@@ -250,7 +309,15 @@ mod native {
             _name: &str,
             argument: &str,
         ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
-            Ok(invoke_command(argument))
+            Ok(self.handoff(argument))
+        }
+
+        /// Install the session-turn feed (gh #354). Anything else downcasts to
+        /// nothing and is ignored, like every other type-free install.
+        fn set_turn_source(&self, turns: &Arc<dyn std::any::Any + Send + Sync>) {
+            if let Ok(shared) = turns.clone().downcast::<lca_tools::SharedTurns>() {
+                self.cap.set_turn_source(shared.0.clone());
+            }
         }
 
         fn transform_messages(
@@ -264,6 +331,45 @@ mod native {
                 extension: "handoff".to_string(),
                 world: "context-transform",
             })))
+        }
+    }
+
+    impl Handoff {
+        /// The native `/handoff`: the same three host calls the WASM bridge makes
+        /// through imports, answered by the same capability engine.
+        fn handoff(&self, argument: &str) -> Vec<lca_protocol::CommandEffect> {
+            let turns: Vec<Turn> = self
+                .cap
+                .recent_turns(u32::MAX)
+                .into_iter()
+                .map(|message| {
+                    let calls: Vec<String> = message
+                        .tool_calls
+                        .iter()
+                        .map(|call| call.name.clone())
+                        .collect();
+                    turn(&message.role, &message.text, &calls)
+                })
+                .collect();
+            let complete = |prompt: String| -> Result<String, String> {
+                // One user message: the prompt already carries the four sections
+                // and the transcript, and a system role here would be a second
+                // set of instructions the host's prompt did not write.
+                let messages = vec![lca_protocol::ChatMessage::text(
+                    lca_protocol::MessageRole::User,
+                    prompt,
+                )];
+                self.cap
+                    .complete(messages)
+                    .map(|(text, _usage)| text)
+                    .map_err(|err| err.to_string())
+            };
+            let write = |path: &str, text: &str| -> Result<(), String> {
+                self.cap
+                    .fs_write("workspace", path, text.as_bytes())
+                    .map_err(|err| err.to_string())
+            };
+            handoff_plan(&turns, argument, complete, write, now_ms())
         }
     }
 }
@@ -284,11 +390,19 @@ mod wasm_mode {
         export_macro_name: "export_handoff",
         with: {
             "lca:host/ui-dialogs@0.7.0": generate,
+            // Gh #354: the feed, and the two imports this world gained with it
+            // (`completion` and `fs` had always been in the manifest and never
+            // reachable from a command).
+            "lca:host/session-turns@0.7.0": generate,
+            "lca:host/completion@0.7.0": generate,
+            "lca:host/fs@0.7.0": generate,
+            "lca:host/types@0.7.0": generate,
         },
     });
 
     use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};
     use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};
+    use lca::host::{completion, fs, session_turns};
 
     /// The typed completion in the WIT shape (gh #123). The case names differ only
     /// where WIT's grammar forced them (`candidates`, because `list` is a keyword).
@@ -338,10 +452,43 @@ mod wasm_mode {
 
     impl InvokeGuest for HandoffWasm {
         fn run(argument: String) -> Vec<Effect> {
-            // SEAM (gh #196): same missing turns feed as the native handle, and now
-            // the same one-element plan (gh #123) - the helper is shared, so the two
-            // delivery modes cannot drift.
-            wit_effects(super::invoke_command(&argument))
+            // Gh #354: the same three host calls the native handle makes, reached
+            // through the ABI instead of directly. `u32::MAX` asks for everything
+            // the host will give; the host caps it (`MAX_TURNS`), which is the
+            // point - a guest cannot pull an unbounded document.
+            let turns: Vec<super::Turn> = session_turns::get_recent_turns(u32::MAX)
+                .into_iter()
+                .map(|message| {
+                    let calls: Vec<String> = message
+                        .tool_calls
+                        .iter()
+                        .map(|call| call.name.clone())
+                        .collect();
+                    super::turn(&message.role, &message.content, &calls)
+                })
+                .collect();
+            let complete = |prompt: String| -> Result<String, String> {
+                let messages = vec![completion::Message {
+                    role: "user".to_string(),
+                    content: prompt,
+                    tool_calls: Vec::new(),
+                    tool_call_id: None,
+                    extras: Vec::new(),
+                }];
+                completion::request(&messages)
+                    .map(|response| response.text)
+                    .map_err(|err| format!("{err:?}"))
+            };
+            let write = |path: &str, text: &str| -> Result<(), String> {
+                fs::write("workspace", path, text.as_bytes()).map_err(|err| format!("{err:?}"))
+            };
+            wit_effects(super::handoff_plan(
+                &turns,
+                &argument,
+                complete,
+                write,
+                super::now_ms(),
+            ))
         }
     }
 

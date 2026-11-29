@@ -23,6 +23,7 @@ pub mod instructions;
 mod quota;
 mod registry;
 mod turn;
+mod turns;
 
 pub mod ext_provider;
 pub mod pricing;
@@ -40,6 +41,7 @@ pub use registry::{
     BUILTIN_COMMANDS, BUILTIN_TOOL_ALIASES, BUILTIN_TOOLS, CollisionReport, ExtensionRegistry,
 };
 pub use turn::{catalog_context_window, effective_context_window};
+pub use turns::{StoreTurns, recent_turns};
 // The turn types live in the protocol layer so the interface and the
 // embedding SDK can render them without depending on this crate.
 pub use lca_protocol::{StopReason, TurnEvent, TurnOutcome, TurnStatus};

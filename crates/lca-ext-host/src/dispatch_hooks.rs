@@ -407,6 +407,15 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         }
     }
 
+    /// Install the session-turn feed (gh #354, ADR-0052). Anything else
+    /// downcasts to nothing and is ignored, like the completion backend above:
+    /// a foreign object never rewires the capability engine.
+    fn set_turn_source(&self, turns: &Arc<dyn std::any::Any + Send + Sync>) {
+        if let Ok(shared) = turns.clone().downcast::<lca_tools::SharedTurns>() {
+            self.inner.cap.set_turn_source(shared.0.clone());
+        }
+    }
+
     fn turn_started(&self) {
         // The turn boundary clears both halves of the previous turn's
         // cancellation, so this turn's first call starts clean

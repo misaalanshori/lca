@@ -1,0 +1,41 @@
+/// The session's own turns, for an extension that must read the conversation it
+/// is running in (gh #354, ADR-0052).
+///
+/// Always granted, never declared in a manifest: reading the session one is
+/// already inside is not a grant-gated act. What the *document* an extension
+/// builds may quote is still bounded by the untrusted-project rule, and that is
+/// the extension's obligation to honour.
+///
+/// The one caller today is `/handoff`: its pipeline's first step is a snapshot
+/// of the conversation, and `command.run(argument)` carries only the inline
+/// argument. Serialising turns into that string was rejected (unbounded, and it
+/// breaks the slash-command contract) and so was re-reading `log.jsonl` through
+/// `fs` (it bypasses branch ancestry, context-edit omissions and the state-dir
+/// exclusion) - see ADR-0052.
+interface session-turns {
+  use types.{message};
+
+  /// The most recent display turns, newest last, at most `max-turns` of them.
+  ///
+  /// Resolved through the **display view** the transcript itself reads: the
+  /// tip's ancestry is followed (an abandoned branch is not part of "the
+  /// conversation"), context edits are already applied, and a compaction
+  /// summary stands in for the range it replaced. Never raw log order.
+  ///
+  /// `max-turns` is a request, not a limit: the host caps it at its own maximum
+  /// (200 today), so a guest cannot pull an unbounded document. A **turn** is
+  /// one user message plus everything the agent did in response, so the list may
+  /// be longer than `max-turns` messages.
+  ///
+  /// A message longer than the host's per-message ceiling is cut head-and-tail
+  /// with a marker naming how much went, because a handoff summariser needs the
+  /// opening and the conclusion of a tool result, not its middle.
+  ///
+  /// Reasoning blocks are **not** in the feed: a handoff document is the
+  /// conversation, and a model's private reasoning is neither addressed to the
+  /// next agent nor safe to paste into an artefact.
+  ///
+  /// An empty or not-yet-started session answers an empty list rather than an
+  /// error - there is nothing to hand off, which is a fact, not a failure.
+  get-recent-turns: func(max-turns: u32) -> list<message>;
+}

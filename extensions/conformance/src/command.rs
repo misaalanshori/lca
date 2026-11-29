@@ -6,6 +6,20 @@
 //! keep the paths their callers (the native handle, the wasm bridge, the tests)
 //! already use.
 
+/// The turn feed, rendered for comparison (gh #354).
+///
+/// Role and text per message, in order, so a divergence in either - or in the
+/// count, or in the order - reddens the cross-mode row. Nothing here is
+/// product behaviour: the fixture's job is to be a faithful bridge, and this is
+/// the smallest faithful rendering of what the import said.
+pub fn turns_report(turns: &[(String, String)]) -> String {
+    let rendered: Vec<String> = turns
+        .iter()
+        .map(|(role, text)| format!("{role}={text}"))
+        .collect();
+    format!("turns: {}", rendered.join(";"))
+}
+
 /// The command leaf both modes register (`<extension>.probe` once the
 /// host namespaces it).
 ///
@@ -35,9 +49,17 @@ pub fn command_leaf() -> lca_protocol::CommandSpec {
 /// - `chain` - **two** effects in order, both applied (the order row's fixture);
 /// - `deploy` - a `confirm` gate and the message behind it (the stop row's), which
 ///   is the pair a real `/deploy` command is made of.
-pub fn invoke_command(argument: &str) -> Vec<lca_protocol::CommandEffect> {
+pub fn invoke_command(
+    argument: &str,
+    turns: &[(String, String)],
+) -> Vec<lca_protocol::CommandEffect> {
     use lca_protocol::CommandEffect;
     match argument {
+        // Gh #354: the session-turn feed, reported as a shape rather than as
+        // content. The fixture is the boundary's proof, so what it must show is
+        // that both delivery modes saw the *same* feed: the pair list is rendered
+        // one way, in one place, and the test compares the two answers.
+        "turns" => vec![CommandEffect::ShowWidget(turns_report(turns))],
         "submit" => vec![CommandEffect::SubmitPrompt(
             "conformance submitted".to_string(),
         )],

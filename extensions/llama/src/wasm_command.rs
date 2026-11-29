@@ -9,6 +9,13 @@ wit_bindgen::generate!({
     export_macro_name: "export_command",
     with: {
         "lca:host/ui-dialogs@0.7.0": generate,
+        // Gh #354: the command world gained the turn feed plus the `completion`
+        // and `fs` imports it never had; every world's `generate!` must map
+        // exactly the imports it declares.
+        "lca:host/session-turns@0.7.0": generate,
+        "lca:host/types@0.7.0": generate,
+        "lca:host/completion@0.7.0": generate,
+        "lca:host/fs@0.7.0": generate,
     },
 });
 

@@ -247,6 +247,19 @@ const PROBES: &[Probe] = &[
         fuel: 5569,
     },
     Probe {
+        // Gh #354: the command world's first committed component. With no feed
+        // installed the call answers the empty-session notice - the one path that
+        // needs neither a model nor a clock, which is what makes a command probe
+        // possible offline at all.
+        extension: "handoff",
+        fixture: "component.wasm",
+        world: "command",
+        call: "run(\"probe\") with no session-turn feed installed",
+        settings: &[],
+        digest: "cb7fab3e05c31de0793121974fe2546dd097627313800d877b316113935d2ec8",
+        fuel: 1624,
+    },
+    Probe {
         extension: "grok",
         fixture: "component.wasm",
         world: "provider",
@@ -612,6 +625,15 @@ fn call_once(
                 result.status, result.content, result.truncated
             )
         }
+        "command" => {
+            let plan = handle
+                .invoke_command("handoff", "probe")
+                .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));
+            plan.iter()
+                .map(|effect| format!("{effect:?}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
         other => panic!("{}: no render for world `{other}`", probe.extension),
     }
 }
@@ -733,7 +755,6 @@ fn the_probe_table_covers_every_committed_component() {
         "anthropic",
         "formatter",
         "github-copilot",
-        "handoff",
         "hash-edit",
         "hooks-example",
         "kimi-coding",

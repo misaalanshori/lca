@@ -55,6 +55,10 @@ pub use capabilities::{
     RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES,
     STATE_VALUE_MAX_BYTES, decode_query_component, loopback_oauth_page, parse_callback_query,
 };
+/// The session-turn feed a command guest reads (gh #354, ADR-0052).
+pub use capabilities::{
+    MAX_FEED_TEXT, MAX_TURN_TEXT, MAX_TURNS, SharedTurns, TurnMessage, TurnSource,
+};
 pub use open::{UrlLauncher, open_url, url_launchers, windows_url_launcher};
 pub use ops::{Entry, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat, ToolOps};
 pub use paths::{

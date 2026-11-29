@@ -47,6 +47,8 @@ mod serve_http_tests;
 mod store;
 mod tls;
 mod traits;
+#[cfg(test)]
+mod turn_feed_tests;
 
 pub use oauth_page::{decode_query_component, loopback_oauth_page, parse_callback_query};
 use tls::proxied_stack;
@@ -72,11 +74,14 @@ pub fn set_owner_only(path: &std::path::Path) -> Result<(), String> {
 
 pub use errors::{BrowserError, CompletionError};
 pub use model::{
-    BrowserOpener, CapabilityGrants, Denial, MAX_OAUTH_FLOW_HOSTS, RESOURCE_FILE_MAX_BYTES,
-    RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES,
-    STATE_VALUE_MAX_BYTES, default_user_agent,
+    BrowserOpener, CapabilityGrants, Denial, MAX_FEED_TEXT, MAX_OAUTH_FLOW_HOSTS, MAX_TURN_TEXT,
+    MAX_TURNS, RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES,
+    ResourceSource, STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES, SharedTurns, TurnMessage,
+    TurnSource, default_user_agent,
 };
-pub(crate) use model::{collect_resources, lock, resolve_addrs, resource_relative, resource_under};
+pub(crate) use model::{
+    clamp_turn_text, collect_resources, lock, resolve_addrs, resource_relative, resource_under,
+};
 
 type HttpClient = Client<hyper_rustls::HttpsConnector<proxy::ProxyTcp>, Full<hyper::body::Bytes>>;
 
@@ -263,6 +268,12 @@ pub struct Capabilities {
     next_flow: std::sync::atomic::AtomicU32,
     /// The extension's read-only resource bag (ADR-0030, ADR-0032).
     resources: ResourceSource,
+    /// The session's own turns, when the host has installed a feed (gh #354).
+    /// Unlike every capability above this is **not** grant-gated: reading the
+    /// session one is already inside is not an act that needs consent, so the
+    /// only gate is the numeric one - [`MAX_TURNS`] and [`MAX_TURN_TEXT`].
+    /// Empty until installed, which is honest for a host with no session.
+    turns: Arc<Mutex<Option<Arc<dyn TurnSource>>>>,
 }
 
 /// A completion backend behind a type-free boundary (#49): the
@@ -324,6 +335,7 @@ impl Capabilities {
             flows: Arc::new(Mutex::new(HashMap::new())),
             next_flow: std::sync::atomic::AtomicU32::new(1),
             resources: ResourceSource::None,
+            turns: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -459,6 +471,79 @@ impl Capabilities {
             self.record("completion", &self.name, &err.to_string());
             err
         })
+    }
+
+    /// Install the session-turn feed (gh #354, ADR-0052): the host owns the
+    /// store and installs one source per session; the import answers through it.
+    pub fn set_turn_source(&self, source: Arc<dyn TurnSource>) {
+        *lock(&self.turns) = Some(source);
+    }
+
+    /// The session's most recent display turns (gh #354, ADR-0052), clamped to
+    /// what the host allows a guest to pull.
+    ///
+    /// `max_turns` is a request: it is clamped to [`MAX_TURNS`], and each
+    /// message's text is clamped to [`MAX_TURN_TEXT`] head-and-tail with a
+    /// marker naming the bytes that went. Both clamps live here, at the trust
+    /// boundary, so no source - in-tree or installed by a future host - can hand
+    /// a guest an unbounded document. No source installed answers empty: a host
+    /// with no session has nothing to hand off, which is a fact, not a refusal.
+    pub fn recent_turns(&self, max_turns: u32) -> Vec<TurnMessage> {
+        let max_turns = max_turns.min(MAX_TURNS) as usize;
+        if max_turns == 0 {
+            return Vec::new();
+        }
+        let source = lock(&self.turns).clone();
+        let Some(source) = source else {
+            return Vec::new();
+        };
+        // A source is asked for `max_turns` and then **held to it**: the ceiling
+        // is the host's promise, so an in-tree source that over-answers (a bug)
+        // or a future host's source that ignores the argument cannot widen it.
+        let mut turns: Vec<Vec<TurnMessage>> = source.recent_turns(max_turns);
+        let keep_from = turns.len().saturating_sub(max_turns);
+        turns.drain(..keep_from);
+        let turns: Vec<Vec<TurnMessage>> = turns
+            .into_iter()
+            .map(|turn| {
+                turn.into_iter()
+                    .map(|mut message| {
+                        message.text = clamp_turn_text(&message.text, MAX_TURN_TEXT);
+                        message
+                    })
+                    .collect()
+            })
+            .collect();
+        // Spend the byte budget from the newest end and keep **whole** turns, so
+        // the answer never opens with a tool result whose question was cut away.
+        let mut kept: Vec<Vec<TurnMessage>> = Vec::new();
+        let mut total = 0usize;
+        for mut turn in turns.into_iter().rev() {
+            let size: usize = turn.iter().map(|message| message.text.len()).sum();
+            if total + size > MAX_FEED_TEXT {
+                if kept.is_empty() {
+                    // The newest turn alone is over budget: keep the newest
+                    // messages of it that fit, so the feed still ends where the
+                    // conversation did rather than returning nothing.
+                    let mut partial: Vec<TurnMessage> = Vec::new();
+                    let mut part = 0usize;
+                    for message in turn.drain(..).rev() {
+                        if !partial.is_empty() && part + message.text.len() > MAX_FEED_TEXT {
+                            break;
+                        }
+                        part += message.text.len();
+                        partial.push(message);
+                    }
+                    partial.reverse();
+                    kept.push(partial);
+                }
+                break;
+            }
+            total += size;
+            kept.push(turn);
+        }
+        kept.reverse();
+        kept.into_iter().flatten().collect()
     }
 
     /// The grant store this engine reads ad hoc grants from, shared so

@@ -10,10 +10,30 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
+use std::sync::Arc;
+
 use lca_ext_abi::World;
 use lca_protocol::{CommandEffect, HookAction, ToolCall};
 
 use super::Fixture;
+
+/// A scripted turn feed (gh #354): the same source installed into both delivery
+/// modes, so the comparison is over one answer reached two ways.
+struct ScriptedTurns(Vec<Vec<lca_tools::TurnMessage>>);
+
+impl lca_tools::TurnSource for ScriptedTurns {
+    fn recent_turns(&self, max_turns: usize) -> Vec<Vec<lca_tools::TurnMessage>> {
+        self.0.iter().take(max_turns).cloned().collect()
+    }
+}
+
+fn turns_message(role: &str, text: &str) -> lca_tools::TurnMessage {
+    lca_tools::TurnMessage {
+        role: role.to_string(),
+        text: text.to_string(),
+        ..Default::default()
+    }
+}
 // Commands and hooks: same spec, same effects, same verdicts.
 #[tokio::test]
 async fn commands_and_hooks_agree_across_modes() {
@@ -28,7 +48,15 @@ async fn commands_and_hooks_agree_across_modes() {
     // that only the plan can express are here - `chain` (two effects, in order) and
     // `deploy` (a confirm gate and the message behind it) - so the boundary is
     // proven in both delivery modes for the plan as well as for one effect.
-    for argument in ["submit", "insert:hello", "chain", "deploy", "", "unknown"] {
+    for argument in [
+        "submit",
+        "insert:hello",
+        "chain",
+        "deploy",
+        "turns",
+        "",
+        "unknown",
+    ] {
         assert_eq!(
             wasm.invoke_command("probe", argument).expect("wasm"),
             native.invoke_command("probe", argument).expect("native"),
@@ -64,6 +92,36 @@ async fn commands_and_hooks_agree_across_modes() {
         let native_action = native.on_pre_tool_use(&call).await.expect("native");
         assert_eq!(wasm_action, native_action, "hook divergence for {tool}");
     }
+    // Gh #354: the session-turn feed agrees across the boundary. Both handles get
+    // the *same* scripted source installed through the same type-free carrier
+    // (the WASM handle's import and the native handle's engine each downcast it),
+    // and the fixture renders what each saw. A source that only one side received,
+    // a cap applied on one side, or a reasoning block leaking into the text on one
+    // side all show up here as a divergence.
+    let scripted: Arc<dyn lca_tools::TurnSource> = Arc::new(ScriptedTurns(vec![
+        vec![turns_message("user", "question one")],
+        vec![
+            turns_message("assistant", "answer one"),
+            turns_message("tool", "result one"),
+        ],
+        vec![turns_message("user", "question two")],
+    ]));
+    let carrier: Arc<dyn std::any::Any + Send + Sync> = Arc::new(lca_tools::SharedTurns(scripted));
+    wasm.set_turn_source(&carrier);
+    native.set_turn_source(&carrier);
+    let from_wasm = wasm.invoke_command("probe", "turns").expect("wasm");
+    let from_native = native.invoke_command("probe", "turns").expect("native");
+    assert_eq!(from_wasm, from_native, "turn feed divergence");
+    // And the shape, not only the equality: a feed that arrived empty on both
+    // sides would pass the comparison above.
+    let CommandEffect::ShowWidget(report) = &from_native[0] else {
+        panic!("`turns` answers with one notice: {from_native:?}");
+    };
+    assert_eq!(
+        report, "turns: user=question one;assistant=answer one;tool=result one;user=question two",
+        "the feed keeps order, roles and text"
+    );
+
     let denied = wasm
         .on_pre_tool_use(&ToolCall {
             call_id: "c9".to_string(),

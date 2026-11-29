@@ -1,5 +1,7 @@
-//! The **bags and state** capability domains: `log`, `resources`, `state`, and
-//! the `lca:ext/types` instantiation (ADR-0030/0032, FR-EXT-9).
+//! The **bags and state** capability domains: `log`, `resources`, `state`, the
+//! `lca:ext/types` instantiation (ADR-0030/0032, FR-EXT-9), and the session's
+//! own turn feed (gh #354, ADR-0052) - all four answer *what the extension may
+//! read about itself*, which is the unit a reviewer reasons about here.
 
 use lca_protocol::CapabilityError;
 
@@ -123,6 +125,56 @@ fn state_error(err: CapabilityError) -> lca_ext_abi::host::tool::lca::host::stat
 }
 
 impl lca_ext_abi::host::tool::lca::ext::types::Host for HostState {}
+
+/// The `session-turns` import (gh #354, ADR-0052): the conversation the command
+/// guest is running in, through the same display view the transcript reads.
+///
+/// No consent text and no manifest capability: reading the session one is
+/// already inside is not a grant-gated act. What *is* enforced here is the
+/// bound - [`lca_tools::MAX_TURNS`], [`lca_tools::MAX_TURN_TEXT`] and
+/// [`lca_tools::MAX_FEED_TEXT`] - because the guest author's obligation (not to
+/// quote what the untrusted-project rule excludes) is theirs, while "one
+/// command cannot pull an unbounded document" is the host's.
+impl lca_ext_abi::host::command::lca::host::session_turns::Host for HostState {
+    fn get_recent_turns(
+        &mut self,
+        max_turns: u32,
+    ) -> Vec<lca_ext_abi::host::command::lca::host::types::Message> {
+        self.cap
+            .recent_turns(max_turns)
+            .into_iter()
+            .map(to_host_turn)
+            .collect()
+    }
+}
+
+/// One feed message -> the ABI's `lca:host/types.message` (ADR-0052's crossing).
+///
+/// The last place a reasoning block could reappear is here, so this is where the
+/// feed's promise is kept: [`lca_tools::TurnMessage`] carries a *text* string
+/// that a source built from text blocks only, and `extras` is empty because the
+/// feed has no reserved keys to publish.
+fn to_host_turn(
+    message: lca_tools::TurnMessage,
+) -> lca_ext_abi::host::command::lca::host::types::Message {
+    use lca_ext_abi::host::command::lca::host::types as host_types;
+    host_types::Message {
+        role: message.role,
+        content: message.text,
+        tool_calls: message
+            .tool_calls
+            .into_iter()
+            .map(|call| host_types::ToolCall {
+                call_id: call.call_id,
+                name: call.name,
+                arguments: call.arguments,
+                extras: Vec::new(),
+            })
+            .collect(),
+        tool_call_id: message.tool_call_id,
+        extras: Vec::new(),
+    }
+}
 
 impl HostState {
     pub(crate) fn record_log(&mut self, message: String) {

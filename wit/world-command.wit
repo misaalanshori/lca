@@ -1,8 +1,25 @@
 package lca:ext@0.7.0;
 
 /// The `command` world: a slash command.
+///
+/// Every import below is host-satisfied whether or not a guest uses it, so a
+/// command guest built before any of these lines keeps loading and running -
+/// only the two exports are the byte-compatibility promise (the same argument
+/// `world-tool.wit` makes for `tools` and `net`).
 world command {
   import lca:host/ui-dialogs@0.7.0;
+  // Gh #354: the session's own turns, so a command that must read the
+  // conversation (`/handoff`) has a channel for it. Always granted: reading the
+  // session one is already inside is not a consent-gated act (ADR-0052).
+  import lca:host/session-turns@0.7.0;
+  // Gh #354: both were reachable from the tool and compaction worlds only, so a
+  // command guest could declare `[capabilities.completion]` and
+  // `[capabilities.fs]` in its manifest and still have no way to call them -
+  // which is half of why `/handoff` shipped a static notice instead of a
+  // document. Denied by default, like every capability: the manifest's grant is
+  // what raises them (FR-PERM-3).
+  import lca:host/completion@0.7.0;
+  import lca:host/fs@0.7.0;
   export command-spec;
   export invoke;
 }

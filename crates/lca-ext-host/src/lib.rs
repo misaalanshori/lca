@@ -608,6 +608,16 @@ impl ExtHost {
             |state| state,
         )
         .map_err(|err| LoadError::Link(format!("completion imports: {err}")))?;
+        // Gh #354 (ADR-0052): the `command` world's session-turn feed. It is
+        // imported by that world alone, so nothing else's `add_to_linker` would
+        // define it, and it must be defined before `instantiate_pre` validates
+        // the component. Always granted, so there is no grant to check here -
+        // the bound is the engine's (`lca_tools::MAX_TURNS`).
+        lca_ext_abi::host::command::lca::host::session_turns::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|err| LoadError::Link(format!("session-turns imports: {err}")))?;
         // The provider world's remaining imports link unconditionally, in a
         // denied state until the manifest declares them - the same rule the
         // compaction world's `completion` follows (FR-PERM-3). A component

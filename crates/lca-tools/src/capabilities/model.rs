@@ -114,6 +114,98 @@ pub const RESOURCE_READ_MAX_BYTES: u64 = RESOURCE_FILE_MAX_BYTES;
 /// Per-package size cap (ADR-0030's suggested 32 MB), enforced at install.
 pub const RESOURCE_PACKAGE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
+/// How many turns `get-recent-turns` will ever answer (gh #354, ADR-0052).
+///
+/// A request, clamped here rather than trusted: the guest asks, the host
+/// decides, so a guest asking `u32::MAX` gets 200 and cannot pull an unbounded
+/// document out of the session it is already inside.
+///
+/// **How 200 was chosen** - measured, and the measurement decided something
+/// other than what was expected. On a synthetic 2,000-turn session (one user
+/// message, one assistant reply and a 4 KiB tool result per turn; 9.9 MB,
+/// 8,002 records) the *read* dominates everything: reading the display view took
+/// 1.6 s (release) and is the session reader's cost, paid by the turn loop
+/// anyway. Building the feed for 200 turns took **13 ms** and for all 2,000
+/// turns 10.5 ms - the same order, because both walk the same records. So this
+/// number is **not** a clock: it is the size of the document a handoff should
+/// be. 200 turns is past the point where a summary stops learning anything (the
+/// in-tree `/handoff` summariser's own transcript budget is 12,000 characters,
+/// roughly 20-40 turns), and it is the largest count whose answer still reads as
+/// a conversation rather than a dump. The bytes are bounded separately, below.
+pub const MAX_TURNS: u32 = 200;
+
+/// How much text one message of the feed carries, head and tail (gh #354).
+///
+/// Without this a single 10 MB tool result would occupy the whole feed while
+/// saying one thing. 4 KiB is about three screenfuls, and the cut keeps both
+/// ends because a result's *conclusion* (`exit 0`, the failing assertion, the
+/// summary line) is on the opposite end from its opening.
+pub const MAX_TURN_TEXT: usize = 4096;
+
+/// How much message text one **answer** carries, across every message (gh #354).
+///
+/// The bound that makes "a guest cannot pull an unbounded document" literally
+/// true: [`MAX_TURNS`] bounds the turn count but not the messages inside a turn
+/// (one turn can hold a hundred tool calls), so without this the answer would be
+/// bounded only by the session's own size - 8.1 MB on the 2,000-turn session
+/// above, which is a dump rather than a handoff.
+///
+/// 256 KiB is 21x the in-tree summariser's 12,000-character transcript budget:
+/// enough that a guest with a larger appetite is not starved, small enough that
+/// one `/handoff` cannot copy a session into a widget. Budgets are spent from
+/// the **newest** end, so what survives is the tail the next session continues
+/// from.
+pub const MAX_FEED_TEXT: usize = 256 * 1024;
+
+/// The session's own turns, resolved through the **display view** (gh #354,
+/// ADR-0052).
+///
+/// Implemented by the host that owns the store (over the very read the
+/// transcript uses), installed into every extension's [`Capabilities`] at the
+/// command seam. The engine above it clamps what a guest may ask for; this
+/// trait answers what an honest host has.
+pub trait TurnSource: Send + Sync {
+    /// The most recent `max_turns` display turns, oldest first, each turn a list
+    /// of messages oldest first. `max_turns` is already clamped to
+    /// [`MAX_TURNS`] by the caller.
+    ///
+    /// Turns rather than one flat list because the engine's byte budget
+    /// ([`MAX_FEED_TEXT`]) must be spent on **whole** turns: a feed that began
+    /// halfway through one would open with a tool result whose question was cut
+    /// off, in a document whose whole purpose is to be read by someone who was
+    /// not there.
+    fn recent_turns(&self, max_turns: usize) -> Vec<Vec<TurnMessage>>;
+}
+
+/// One message of the turn feed: the session's own, flattened the way the ABI's
+/// `lca:host/types.message` record carries it (one text string, the tool calls,
+/// the call this answers).
+///
+/// Flattened here rather than at the ABI crossing for one reason: the text
+/// ceiling ([`MAX_TURN_TEXT`]) is the *host's* promise, and the host is the
+/// engine, not the binding. A source that handed back blocks would put the cut
+/// on the far side of the promise.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TurnMessage {
+    /// `user`, `assistant`, or `tool`.
+    pub role: String,
+    /// The message's text. Reasoning blocks never reach this field (ADR-0052).
+    pub text: String,
+    /// The calls an assistant message asked for.
+    pub tool_calls: Vec<lca_protocol::ToolCall>,
+    /// The call this message answers, for a `tool` message.
+    pub tool_call_id: Option<String>,
+}
+
+/// A [`TurnSource`] behind a type-free boundary, the way [`SharedBackend`] is:
+/// the extension-dispatch trait cannot name this crate without dragging it into
+/// the contract crate, so the host wraps the `Arc` in this sized carrier and the
+/// capability engine downcasts it back.
+///
+/// [`SharedBackend`]: super::SharedBackend
+#[derive(Clone)]
+pub struct SharedTurns(pub Arc<dyn TurnSource>);
+
 /// Per-value cap for one `state` entry (ADR-0030's "few MB").
 pub const STATE_VALUE_MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Per-namespace cap for the whole `state` bag.
@@ -206,4 +298,66 @@ pub(crate) fn resolve_addrs(host: &str, port: u16) -> Result<Vec<IpAddr>, Capabi
         .to_socket_addrs()
         .map(|iter| iter.map(|addr: SocketAddr| addr.ip()).collect())
         .map_err(|err| CapabilityError::Io(format!("cannot resolve {host}: {err}")))
+}
+
+/// Cut one feed message's text to `limit` bytes, keeping **both ends** and
+/// naming that it was cut (gh #354).
+///
+/// Head and tail rather than head-only: a tool result's conclusion (`exit 0`,
+/// the failing assertion, the summary line) is on the other end from its
+/// invocation, and a summariser that sees only the opening of `cargo test`
+/// output learns nothing. Never splits a UTF-8 sequence: both cuts walk back to
+/// a char boundary, and the middle is replaced by a marker.
+pub(crate) fn clamp_turn_text(text: &str, limit: usize) -> String {
+    const MARKER: &str = "\n[... truncated]\n";
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    // Guard the degenerate limit: without room for two halves and the marker,
+    // the marker would exceed the ceiling it exists to enforce.
+    if limit <= MARKER.len() + 2 {
+        return text.chars().take(limit).collect();
+    }
+    let keep = limit - MARKER.len();
+    let mut head_end = (keep / 2).min(text.len());
+    while head_end > 0 && !text.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = text.len() - (keep - head_end);
+    while tail_start < text.len() && !text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    format!("{}{MARKER}{}", &text[..head_end], &text[tail_start..])
+}
+
+#[cfg(test)]
+mod turn_text_tests {
+    use super::clamp_turn_text;
+
+    // Verifies: gh #354 - the feed's per-message ceiling keeps both ends, stays
+    // inside its own limit, and never splits a character.
+    #[test]
+    fn a_long_message_keeps_its_opening_and_its_conclusion() {
+        let text = format!("OPENING{}CONCLUSION", "x".repeat(10_000));
+        let out = clamp_turn_text(&text, 4_096);
+        assert!(out.starts_with("OPENING"), "{out:.60}");
+        assert!(out.ends_with("CONCLUSION"), "{:60}", &out[out.len() - 60..]);
+        assert!(out.len() <= 4_096, "{} > 4096", out.len());
+        assert!(out.contains("truncated"));
+    }
+
+    #[test]
+    fn a_short_message_is_untouched() {
+        assert_eq!(clamp_turn_text("short", 4_096), "short");
+    }
+
+    #[test]
+    fn a_multibyte_message_is_cut_on_a_character_boundary() {
+        // Three bytes per char, an odd limit, and a length past the limit: the
+        // cut must land on a boundary or the format! would panic.
+        let text = "é".repeat(5_000);
+        let out = clamp_turn_text(&text, 1_000);
+        assert!(out.len() <= 1_000);
+        assert!(out.starts_with('é') && out.ends_with('é'));
+    }
 }

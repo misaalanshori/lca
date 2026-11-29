@@ -4,11 +4,18 @@ wit_bindgen::generate!({
     export_macro_name: "export_command",
     with: {
         "lca:host/ui-dialogs@0.7.0": generate,
+        // Gh #354: the world's three new imports, generated so the fixture can
+        // call the feed from inside the sandbox.
+        "lca:host/session-turns@0.7.0": generate,
+        "lca:host/types@0.7.0": generate,
+        "lca:host/completion@0.7.0": generate,
+        "lca:host/fs@0.7.0": generate,
     },
 });
 
 use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};
 use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};
+use lca::host::session_turns;
 
 /// The typed completion in the WIT shape (gh #123). The case names differ only
 /// where WIT's grammar forced them (`candidates`, because `list` is a keyword).
@@ -58,10 +65,16 @@ impl SpecGuest for CommandComponent {
 
 impl InvokeGuest for CommandComponent {
     fn run(argument: String) -> Vec<Effect> {
+        // Gh #354: the feed through the import; the native handle asks the same
+        // engine directly, and the cross-mode row compares the two answers.
+        let turns: Vec<(String, String)> = session_turns::get_recent_turns(u32::MAX)
+            .into_iter()
+            .map(|message| (message.role, message.content))
+            .collect();
         // The plan is the fixture's own (gh #123): the same vocabulary the native
         // handle answers with, translated by the one helper below, so the two
         // delivery modes cannot drift.
-        wit_effects(crate::invoke_command(&argument))
+        wit_effects(crate::invoke_command(&argument, &turns))
     }
 }
 

@@ -9,6 +9,10 @@ mod part2;
 
 #[path = "part3.rs"]
 mod part3;
+// Gh #354: the session-turn feed's structural guard (the removed seam, no guest
+// re-reading the log, the world's three imports, one install site).
+#[path = "354-session-turn-feed.rs"]
+mod session_turn_feed;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;

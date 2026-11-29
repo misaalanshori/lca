@@ -614,7 +614,24 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
         _name: &str,
         argument: &str,
     ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
-        Ok(invoke_command(argument))
+        // Gh #354: the feed through the engine, exactly as the guest reaches it
+        // through the import - so the cross-mode row compares the two channels
+        // rather than one channel against itself.
+        let turns: Vec<(String, String)> = self
+            .cap
+            .recent_turns(u32::MAX)
+            .into_iter()
+            .map(|message| (message.role, message.text))
+            .collect();
+        Ok(invoke_command(argument, &turns))
+    }
+
+    /// Install the session-turn feed (gh #354), the same type-free carrier the
+    /// WASM host downcasts.
+    fn set_turn_source(&self, turns: &Arc<dyn std::any::Any + Send + Sync>) {
+        if let Ok(shared) = turns.clone().downcast::<lca_tools::SharedTurns>() {
+            self.cap.set_turn_source(shared.0.clone());
+        }
     }
 
     fn on_pre_tool_use<'a>(
