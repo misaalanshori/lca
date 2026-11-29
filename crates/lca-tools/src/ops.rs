@@ -374,6 +374,10 @@ async fn platform_exec(
     let Some(pgid) = child.id() else {
         return Err(std::io::Error::other("the spawned shell has no pid"));
     };
+    // The shell's own group dies with *this process*, not just with this handle
+    // (gh #617): `kill_on_drop` above covers cancellation, and nothing covers a
+    // signal. Dropped when this function returns, after the group is dead.
+    let _watch = crate::process::DeathWatch::arm(pgid)?;
     let Some(mut stdout) = child.stdout.take() else {
         return Err(std::io::Error::other("the shell's stdout was not piped"));
     };

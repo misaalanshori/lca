@@ -422,7 +422,44 @@ On unix the sequence is `leave` (restore the tty) → `stop` (drop the reader) �
 Two guards pi carries are **not** ported, and the reason is structural rather than an omission:
 
 - pi keeps a Node timer alive across the stop (`setInterval(…, 2**30)`) so the event loop has a ref'ed handle while suspended. Rust threads are not tied to an event loop, so the suspend is a process stop and holds by construction.
-- pi shields `SIGINT` while suspended so `Ctrl+C` in the shell does not kill the backgrounded process. LCA's reader thread owns input under raw mode, and the signal disposition is the shell's while we are stopped - if a live `Ctrl+C` in the background turns out to kill a suspended LCA, that is a real defect and the shield is the fix; it is listed in the #403 gap 4 report as still owed rather than assumed fixed.
+- pi shields `SIGINT` while suspended so `Ctrl+C` in the shell does not kill the backgrounded process. LCA does not, and the reason is a measurement rather than an omission: a `Ctrl+C` typed at the terminal **cannot reach a suspended job at all** (a stopped job is not the foreground process group, so the tty's `ISIG` path delivers the signal to the shell), while an explicit `kill -INT <pid>` reaches it and kills it on resume with status 130. Only a deliberate `kill` can get there, and silently discarding it while stopped would make LCA the one program that ignores it. The table and the three deliveries are in `crates/lca-tui/src/engine/signals.rs`'s `suspend()` doc, and the receipt row is `a_suspend_round_trips_and_a_later_ctrl_c_still_cancels_a_turn`.
+
+## A command must not outlive a killed LCA (gh #617)
+
+Every spawn that runs a command gives it **its own process group** - `crates/lca-tools/src/process.rs:323` and `:387` (`spawn_direct*`), `crates/lca-tools/src/pty.rs:388` (the pty session), `crates/lca-tools/src/ops.rs:372` (the shell tool's piped transport), and `crates/lca-tools/src/process.rs:460` (`spawn_inherited`, the interactive `!`/`!i` handoff). The group is what makes teardown one call: `TreeChild::kill_tree`, `PtyChild::kill` and the exec future's timeout/cancel arms all signal `-PGID`, and `TreeChild`/`PtyChild` also do it from `Drop`.
+
+**None of that runs when the process is killed.** `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGKILL` end the process without unwinding, so no `Drop` runs; and an ordinary `/exit` with a command still running ends the runtime without dropping the futures that own the spawn. The command therefore survived, with `ppid 1`, holding its pty, its CPU, and a place in the user's process table. Measured on real panes before the fix:
+
+| signal | piped `!cmd` (shell tool) | `pty` capability session | interactive `!i` handoff |
+|---|---|---|---|
+| `SIGINT` | orphaned | orphaned | orphaned |
+| `SIGTERM` | orphaned | orphaned | orphaned |
+| `SIGHUP` (tmux `kill-server`) | orphaned | same mechanism | same mechanism |
+| `SIGKILL` | orphaned | orphaned | orphaned |
+| plain `/exit` mid-command | orphaned | - | - |
+
+Zero survivors after, in the same panes (`crates/lca-tools/tests/death_watch.rs` is that measurement as a row, with a helper process it `SIGKILL`s).
+
+### The floor is a pipe, not a handler
+
+A signal handler can only see the signals it is installed for, has to be async-signal-safe, and cannot see `SIGKILL` at all. What the kernel does for **every** death is close the process's file descriptors, so that is the signal LCA actually uses: each command's tree is watched by a small `sh` helper that blocks on the read end of a pipe whose write end only LCA holds. LCA dying closes the write end, the helper's `read` returns EOF, and the helper kills the group. Nothing is written to the pipe, ever, and both ends are `O_CLOEXEC` - which is load-bearing: a child that inherited the write end would keep the helper from ever seeing EOF.
+
+| platform | mechanism | who provides it |
+|---|---|---|
+| Linux, macOS, every unix | `DeathWatch`: a `sh` helper holding the pipe's read end, killed the moment the owner's write end closes | this tree (`lca-tools/src/process.rs`) |
+| Windows | a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`; process death closes the handle and the kernel kills the job | the kernel (`crates/lca-tools/src/ops.rs`, `windows_job`) |
+
+Three things about the unix helper are deliberate and each has a failure behind it:
+
+- **`kill -9 -- "-PGID" 2>/dev/null || kill -9 "-PGID"`.** The `--` is what procps needs (without it `/bin/kill` before 4.0.5 truncates `-1234` to `-1` and kills every process of the uid - see the `kill_process_group` note), and `--` is exactly what **dash's builtin `kill` rejects** (`kill: Illegal number: -`). The first version of this line was the single `--` form and silently killed nothing under `/bin/sh` on Debian; the behavioural row caught it, and `tests/regressions/617-*` pins both spellings.
+- **The helper is a sibling, not a wrapper.** The command's `ppid` is still LCA and its argv in `ps` is exactly what the caller asked for; the helper is one extra `sh` process per live tree, with null stdio, in a group of its own. Its own group matters: a `kill -INT -PGID` aimed at LCA (the #403 delivery) must not kill the watcher before it fires.
+- **It is disarmed with its tree.** `kill_tree`/`PtyChild::kill` take the watch before killing the group, so the ordinary exit kills the helper rather than letting it fire at a group that is already gone.
+
+**What the user sees:** one extra `sh -c read -r _; kill -9 -- ...` line in `ps` per running command. It is a supervisor, it has no output, and it exits with the tree. Nothing else about the command changes - same argv, same process group, same exit status, same pipes (`the_watchdog_does_not_change_the_childs_argv_group_pipes_or_exit_status`).
+
+**What it does not cover:** the window between the command's `spawn` and the helper's (one `sh` fork, about a millisecond), and a machine that kills everything of the user's (`kill -9 -1`) - nothing survives that. Windows' floor has no such window: the job exists before the command can outlive anything. The `$EDITOR` composer handoff is **not** on this floor yet: it spawns through `lca-cli`'s `editor.rs` in LCA's **own** process group (an interactive editor must receive the terminal's `Ctrl+C`, which goes to the foreground group), so it dies with a group signal but not with a pid-targeted kill. Arming it means either giving it its own group and making it the tty's foreground group, or watching our own group - both a larger change than this cycle's, and recorded in the gh #617 report as the remaining path of the same class.
+
+**A hostile command gains nothing.** The helper observes one bit - whether its owner is alive - and holds no descriptor of the command's. The write end is the only descriptor LCA keeps, and it is never written.
 
 ## A dead terminal
 

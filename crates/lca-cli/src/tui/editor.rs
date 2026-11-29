@@ -127,42 +127,24 @@ fn run_through_shell(command: &str) -> std::io::Result<std::process::ExitStatus>
 /// or close the terminal. The parent cannot observe a key while the child holds
 /// the terminal in raw mode - that is what inheritance means - so inventing a
 /// parent-side escape here would be a promise the architecture cannot keep.
-#[cfg(unix)]
 pub(super) fn interactive_run(cwd: &std::path::Path, command: &str) -> Option<i32> {
-    use std::os::unix::process::CommandExt;
-    let mut cmd = std::process::Command::new("sh");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit());
-    // Own process group, like `spawn_direct`: a `!vim | less` pipeline's
-    // children die with it rather than being reparented.
-    cmd.process_group(0);
-    let mut child = cmd.spawn().ok()?;
-    let status = child.wait().ok()?;
-    use std::os::unix::process::ExitStatusExt;
-    Some(
-        status
-            .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)),
-    )
+    let (program, args) = interactive_argv(command);
+    // The spawn, its own process group, and the guarantee that the command dies
+    // with LCA all live in `lca-tools` now (gh #617): this used to be the one spawn
+    // in the tree with no teardown at all, and the Windows half had no Job Object.
+    lca_tools::spawn_inherited(program, &args, cwd).ok()
+}
+
+/// The command that runs `command` on our terminal, per platform.
+#[cfg(unix)]
+fn interactive_argv(command: &str) -> (&'static str, Vec<String>) {
+    ("sh", vec!["-c".to_string(), command.to_string()])
 }
 
 /// The Windows half: the same inheritance through `cmd /C`.
 #[cfg(windows)]
-pub(super) fn interactive_run(cwd: &std::path::Path, command: &str) -> Option<i32> {
-    let mut child = std::process::Command::new("cmd")
-        .arg("/C")
-        .arg(command)
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .spawn()
-        .ok()?;
-    child.wait().ok().and_then(|status| status.code())
+fn interactive_argv(command: &str) -> (&'static str, Vec<String>) {
+    ("cmd", vec!["/C".to_string(), command.to_string()])
 }
 
 #[cfg(test)]

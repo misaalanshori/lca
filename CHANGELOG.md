@@ -7,6 +7,13 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **A command no longer outlives a killed LCA.** `SIGINT`, `SIGTERM`, `SIGHUP` and even
+  `SIGKILL` end LCA without unwinding, so nothing that a `Drop` or an explicit teardown does
+  ever ran: the command was left running with `ppid 1`, holding its pty and its CPU. Every
+  command now runs beside a small supervisor that kills the command's process group the
+  moment LCA's end of a pipe closes, which the kernel does for any death - `SIGKILL`
+  included. The ordinary exit and `/exit` are covered by the same mechanism. Nothing about
+  the command changes: same argv, same process group, same exit status, same pipes.
 - **The frame after `Ctrl+Z` and `fg` is no longer written over the shell's prompt**
   (gh #403). In main-screen mode the renderer repainted from where it believed the
   cursor was, but a suspended LCA's terminal belongs to the shell while it is stopped:

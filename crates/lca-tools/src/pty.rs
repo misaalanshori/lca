@@ -110,6 +110,10 @@ struct Inner {
     drain_concluded: bool,
     /// Drain windows this session has concluded (`DrainDiagnostic::windows`).
     drain_windows: u32,
+    /// The death-of-this-process floor (gh #617): a command started here must not
+    /// outlive an LCA that was killed without unwinding. Disarmed by `kill`, so the
+    /// helper is reaped with the session rather than with the handle.
+    watch: Option<crate::process::DeathWatch>,
 }
 
 #[cfg(windows)]
@@ -120,8 +124,9 @@ struct Inner {
     output: std::fs::File,
     console: windows_conpty::Console,
     child: windows_conpty::ProcessHandle,
-    /// Whole-tree kill, same identity the Job Object path uses.
-    job: Option<crate::ops::windows_job::Job>,
+    /// Whole-tree kill, same identity the Job Object path uses. Unconditional: a
+    /// session without one has no floor under a killed LCA (gh #617).
+    job: crate::ops::windows_job::Job,
 }
 
 impl PtyChild {
@@ -390,6 +395,11 @@ fn spawn_impl(
     // makes "no data yet" an empty read instead of a frozen frame
     // (read_impl maps WouldBlock to an empty chunk; EOF stays EIO).
     unsafe_ptmx::set_nonblocking(&master)?;
+    // Armed before the session is handed back, so the only window is the spawn
+    // itself (`DeathWatch`'s doc names it).
+    let watch = crate::process::DeathWatch::arm(pgid).inspect_err(|_| {
+        crate::process::kill_process_group(pgid);
+    })?;
     Ok(Inner {
         master,
         child,
@@ -401,6 +411,7 @@ fn spawn_impl(
         last_drain: None,
         drain_concluded: false,
         drain_windows: 0,
+        watch: Some(watch),
     })
 }
 
@@ -616,6 +627,9 @@ fn wait_impl(inner: &mut Inner) -> std::io::Result<i32> {
 
 #[cfg(unix)]
 fn kill_impl(inner: &mut Inner) {
+    // The session is ending: disarm the death-of-this-process floor so its helper
+    // does not outlive the session it watched (gh #617).
+    drop(inner.watch.take());
     // Group kill first: the child may have forked (platform notes).
     crate::process::kill_process_group(inner.pgid);
     let _ = inner.child.kill();
@@ -994,8 +1008,18 @@ fn spawn_impl(
     let (console, input_write, output_read) = windows_conpty::Console::new(rows, cols)?;
     let input = windows_conpty::file_from_pipe(input_write);
     let output = windows_conpty::file_from_pipe(output_read);
-    let child = windows_conpty::spawn_with_console(program, args, cwd, &console, envs)?;
-    let job = child.pid().and_then(crate::ops::windows_job::Job::attach);
+    let mut child = windows_conpty::spawn_with_console(program, args, cwd, &console, envs)?;
+    // The Job Object *is* this platform's death-of-owner floor (gh #617): closing
+    // its handle - which is what process death does - kills the tree. A session
+    // without one can outlive LCA, so refuse it here for the same reason
+    // `spawn_direct` refuses (gh #322) instead of handing back a session whose tree
+    // cannot be killed.
+    let Some(job) = child.pid().and_then(crate::ops::windows_job::Job::attach) else {
+        child.kill();
+        return Err(std::io::Error::other(
+            "cannot assign the pty session's process to a Job Object",
+        ));
+    };
     Ok(Inner {
         input,
         output,
@@ -1090,9 +1114,9 @@ fn wait_impl(inner: &mut Inner) -> std::io::Result<i32> {
 
 #[cfg(windows)]
 fn kill_impl(inner: &mut Inner) {
-    if let Some(job) = inner.job.take() {
-        job.kill();
-    }
+    // The job is unconditional now (gh #617): the tree kill is the job kill, and
+    // `TerminateJobObject` on an already-empty job is a no-op like the group kill.
+    inner.job.kill();
     inner.child.kill();
     inner.console.close();
 }

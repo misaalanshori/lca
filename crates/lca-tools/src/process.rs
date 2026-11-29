@@ -4,6 +4,15 @@
 //! `TreeChild` owns a spawned program and whatever it forked: POSIX kills
 //! the process group the spawn created, Windows kills the Job Object the
 //! spawn joined (docs/platform-notes.md).
+//!
+//! **Ownership ends with the process, not with the handle.** A `Drop` that kills
+//! the tree is not a guarantee: `SIGINT`/`SIGTERM`/`SIGHUP`/`SIGKILL` end this
+//! process without unwinding, so no `Drop` runs and the command survives, orphaned
+//! on its pty (gh #617, measured in `docs/platform-notes.md`). Every spawn here
+//! therefore arms a [`DeathWatch`] as well - a helper process holding the read end
+//! of a pipe whose write end dies with this process, so the kernel closes it
+//! whatever the signal. Windows needs no helper: `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+//! is already that floor, and closing the handle is what process death does.
 
 #![deny(unsafe_code)]
 
@@ -54,10 +63,126 @@ fn kill_group_argv(pgid: u32) -> [String; 3] {
     ["-9".to_string(), "--".to_string(), format!("-{pgid}")]
 }
 
+/// The floor: a spawned tree dies when the process that spawned it dies,
+/// **however** that process dies (gh #617).
+///
+/// # Why a pipe, and why a helper
+///
+/// Every teardown in this module is a `Drop` or an explicit kill. Neither runs when
+/// the kernel ends the process: `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGKILL` all
+/// stop the process without unwinding, so the command it started lives on with
+/// `ppid 1`, holding its pty and its CPU. Measured on real panes before this
+/// existed, for all three POSIX spawn seams ([`TreeChild`], `pty::PtyChild`,
+/// `ops::platform_exec`) and for the interactive `!` handoff: every signal, plus a
+/// plain `/exit` with a command running, left `sh -c sleep 40` alive.
+///
+/// The one thing that survives any death is what the **kernel** does to an open
+/// file description: it closes it. So the command gets a small supervisor whose
+/// stdin is the read end of a pipe, and this process keeps the write end - never
+/// written to, never inherited (both ends are `O_CLOEXEC`, which is load-bearing:
+/// a child holding the write end would keep the supervisor from ever seeing EOF).
+/// When this process dies the write end closes, the helper's `read` returns EOF,
+/// and the helper kills the group.
+///
+/// This is why there is no signal handler: a handler can only be installed for
+/// *some* of the ways a process dies, and it would have to be async-signal-safe.
+/// The pipe covers all of them, `SIGKILL` included, with no code on the death path.
+///
+/// # What it does not cover
+///
+/// The window between the command's `spawn` and this call (one pipe and one `sh`
+/// fork, a millisecond): a process killed exactly there has not armed its watch
+/// yet. Closing it would mean spawning the helper first, which cannot know the
+/// group it is watching - and the group is the child's own pid. Named in
+/// `docs/platform-notes.md` rather than hidden.
+#[cfg(unix)]
+pub(crate) struct DeathWatch {
+    /// The helper: `sh` blocked in `read` on the pipe.
+    ///
+    /// Its own process group, because it must outlive a signal aimed at ours: the
+    /// `kill -INT -PGID` a user sends to end LCA reaches LCA's group, and a helper
+    /// that died with it would never fire (gh #403 measured exactly that delivery).
+    helper: std::process::Child,
+    /// Holds the write end open for as long as the tree is live. Dropping it is
+    /// what tells the helper we are gone; nothing is ever written to it.
+    _lifeline: std::io::PipeWriter,
+}
+
+/// The helper's program. `$0` is the group to kill, and the pipe is stdin: it
+/// never carries a byte, so the only thing `read` can return is EOF.
+///
+/// Two spellings, because `kill` is not the same program everywhere and both
+/// differences are load-bearing:
+///
+/// * `--` is the shape [`kill_process_group`] documents: procps `/bin/kill` before
+///   4.0.5 reads `-1234` as an option cluster, truncates it to `-1`, and kills
+///   **every process of our uid** - a runaway kill that looks like a mystery
+///   cancellation, not like a bug (2026-10-15).
+/// * dash's **builtin** `kill` rejects `--` outright (`kill: Illegal number: -`),
+///   and a helper whose kill silently did nothing is exactly the defect this watch
+///   exists to prevent - measured: the first version of this line left every child
+///   alive. The fallback therefore only runs where `--` was refused, which is a
+///   shell builtin, which does not have the procps parsing bug.
+#[cfg(unix)]
+const WATCHDOG_SCRIPT: &str = r#"read -r _; kill -9 -- "-$0" 2>/dev/null || kill -9 "-$0""#;
+
+#[cfg(unix)]
+impl DeathWatch {
+    /// Watch `pgid` - the group a spawn just created, so the child's own pid.
+    pub(crate) fn arm(pgid: u32) -> std::io::Result<DeathWatch> {
+        // The same guard `kill_process_group` keeps: `-0` is our own group and
+        // `-1` is every process of our uid. A spawn's pgid is its pid, so these
+        // are unreachable, and refusing is cheaper than ever aiming the helper.
+        if pgid <= 1 {
+            return Err(std::io::Error::other(format!(
+                "refusing to watch process group {pgid}"
+            )));
+        }
+        use std::os::unix::process::CommandExt;
+        let (read, write) = std::io::pipe()?;
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg(WATCHDOG_SCRIPT)
+            .arg(pgid.to_string())
+            .stdin(std::process::Stdio::from(read))
+            // The helper must own no part of our terminal, our output, or a pipe a
+            // caller is reading: null, the same reason `kill_process_group`
+            // silences its own child.
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0);
+        let helper = cmd.spawn()?;
+        Ok(DeathWatch {
+            helper,
+            _lifeline: write,
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for DeathWatch {
+    fn drop(&mut self) {
+        // The ordinary path, where the caller's own teardown already killed the
+        // group: stop the helper instead of letting it fire, so a group kill is
+        // never aimed at a pgid that a normal exit has already released.
+        let _ = self.helper.kill();
+        let _ = self.helper.wait();
+    }
+}
+
 /// A spawned child plus its pipes and tree identity.
 pub struct TreeChild {
     child: std::process::Child,
     tree: Tree,
+    /// The death-of-this-process floor (gh #617). Unix only: on Windows the Job
+    /// Object in `tree` already is that floor, because the kernel closes its
+    /// handle when the process dies.
+    ///
+    /// The death-of-this-process floor (gh #617). Taken by [`TreeChild::kill_tree`],
+    /// because a tree that is already dead needs no watcher and its helper should be
+    /// reaped with it rather than with the handle.
+    #[cfg(unix)]
+    watch: Option<DeathWatch>,
 }
 
 impl TreeChild {
@@ -95,6 +220,11 @@ impl TreeChild {
 
     /// Kill the whole tree and reap the child.
     pub fn kill_tree(&mut self) {
+        // The tree is about to be dead: the watcher is disarmed *first*, so its
+        // helper process does not outlive the tree it was watching (and so the
+        // ordinary exit kills the helper rather than letting it fire).
+        #[cfg(unix)]
+        let _disarmed = self.watch.take();
         #[cfg(unix)]
         {
             let Tree::Group { pgid } = self.tree;
@@ -211,7 +341,25 @@ pub fn spawn_direct_with_env(
             ));
         }
     };
-    Ok(TreeChild { child, tree })
+    #[cfg(unix)]
+    let watch = match DeathWatch::arm(child.id()) {
+        Ok(watch) => watch,
+        Err(err) => {
+            // Same rule as the Windows job attach above: a tree we cannot kill is
+            // not a tree we spawn.
+            let mut child = child;
+            kill_process_group(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+    };
+    Ok(TreeChild {
+        child,
+        tree,
+        #[cfg(unix)]
+        watch: Some(watch),
+    })
 }
 
 /// Spawn `program` with an explicit argv in `cwd`, no shell, pipes for
@@ -258,7 +406,82 @@ pub fn spawn_direct(program: &str, args: &[String], cwd: &Path) -> std::io::Resu
         }
     };
 
-    Ok(TreeChild { child, tree })
+    #[cfg(unix)]
+    let watch = match DeathWatch::arm(child.id()) {
+        Ok(watch) => watch,
+        Err(err) => {
+            // Same rule as the Windows job attach above: a tree we cannot kill is
+            // not a tree we spawn.
+            let mut child = child;
+            kill_process_group(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+    };
+    Ok(TreeChild {
+        child,
+        tree,
+        #[cfg(unix)]
+        watch: Some(watch),
+    })
+}
+
+/// Run `program` with **this process's own terminal** - the `$EDITOR` and
+/// interactive-`!` handoff - with the same whole-tree guarantee the piped spawns
+/// have (gh #617).
+///
+/// The handoff child is the one spawn in the tree that inherits stdin/stdout/stderr,
+/// so it cannot go through [`TreeChild`] (which pipes all three). It also used to be
+/// the one spawn with **no** teardown at all beyond `wait`: killing LCA left the
+/// command holding the terminal, and on Windows there was not even a Job Object.
+/// Both are the same defect as the piped transports' and get the same answer - a
+/// [`DeathWatch`] on POSIX, a kill-on-close Job Object on Windows.
+///
+/// Returns the shell-convention exit code (128 + signal when signalled).
+pub fn spawn_inherited(program: &str, args: &[String], cwd: &Path) -> std::io::Result<i32> {
+    if !cwd.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "working directory does not exist: {}",
+            cwd.display()
+        )));
+    }
+    let cwd = without_verbatim(cwd);
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args)
+        .current_dir(&cwd)
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Its own group, so a pipeline the user typed dies as one (unchanged).
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn()?;
+    #[cfg(unix)]
+    let _watch = match DeathWatch::arm(child.id()) {
+        Ok(watch) => watch,
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+    };
+    #[cfg(windows)]
+    let _job = match crate::ops::windows_job::Job::attach(child.id()) {
+        Some(job) => job,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::other(
+                "cannot assign the spawned process to a Job Object",
+            ));
+        }
+    };
+    let status = child.wait()?;
+    Ok(exit_code(&status))
 }
 
 /// Read up to `max` bytes, **blocking** until at least one byte arrives or the
