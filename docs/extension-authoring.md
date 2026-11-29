@@ -166,7 +166,9 @@ grep -h 'import lca:host' wit/world-tool.wit
 ```
 
 And `ToolResult` is a plain record (`call-id`, `status`, `content`,
-`truncated`, `extras`), not a constructor: there is no `ToolResult::text`.
+`truncated`, `extras`), not a constructor: there is no `ToolResult::text`. `status`
+is the `tool-status` enum since the 0.7 line's gh #149 change - `ToolStatus::Ok`,
+not `"ok"` (see "The closed vocabularies" below).
 
 The block below matches the imports on the **current line**, which is what cloning
 the default branch gives you. If you vendored a release tag instead, compare it
@@ -194,7 +196,7 @@ wit_bindgen::generate!({
 
 use exports::lca::ext::execute::{Guest as ExecuteGuest, ToolResult};
 use exports::lca::ext::tool_schema::{Guest as SchemaGuest, Schema};
-use lca::ext::types::ToolCall;
+use lca::ext::types::{ToolCall, ToolStatus};
 
 struct Component;
 
@@ -218,9 +220,9 @@ impl SchemaGuest for Component {
 
 impl ExecuteGuest for Component {
     fn run(call: ToolCall) -> ToolResult {
-        let reply = |status: &str, content: String| ToolResult {
+        let reply = |status: ToolStatus, content: String| ToolResult {
             call_id: call.call_id.clone(),
-            status: status.to_string(),
+            status,
             content: Some(content),
             truncated: false,
             extras: Vec::new(),
@@ -228,20 +230,23 @@ impl ExecuteGuest for Component {
 
         let args: serde_json::Value = match serde_json::from_str(&call.arguments) {
             Ok(v) => v,
-            Err(e) => return reply("error", format!("bad arguments: {e}")),
+            Err(e) => return reply(ToolStatus::Error, format!("bad arguments: {e}")),
         };
 
         let path = match args["path"].as_str() {
             Some(p) => p,
-            None => return reply("error", "path is required".to_string()),
+            None => return reply(ToolStatus::Error, "path is required".to_string()),
         };
 
         match lca::host::fs::read("workspace", path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
-                reply("ok", format!("{} words", text.split_whitespace().count()))
+                reply(
+                    ToolStatus::Ok,
+                    format!("{} words", text.split_whitespace().count()),
+                )
             }
-            Err(e) => reply("error", format!("cannot read {path}: {e}")),
+            Err(e) => reply(ToolStatus::Error, format!("cannot read {path}: {e}")),
         }
     }
 }
@@ -336,6 +341,39 @@ Describe when to use the tool and when not to. Models pick tools by description,
 Constrain the parameters. An enum with three values produces better calls than a string with three values named in prose.
 
 The host validates arguments against this schema before it calls `execute`. An argument that fails validation never reaches the extension. The vocabulary it enforces is `type` (a name or a union of names, so `["string", "null"]` makes a field nullable and both arms are accepted), `enum` (checked whether or not `type` is present, which is what makes `{"enum": ["project", "global"]}` meaningful on its own), `required`, `properties`, and `items`. Validation recurses on the *value*: an object admitted through a union still has its `required` and `properties` checked, and a schema with no `type` at all still validates the `properties` it declares. A type keyword the host does not model is not a rejection.
+
+### The closed vocabularies
+
+Six facts cross the ABI as **enums**, not strings (gh #149, ADR-0054). The case names
+are the wire strings, so nothing you read in a log changed - but the compiler now
+checks what used to be a comment, and a spelling the vocabulary does not contain no
+longer compiles.
+
+| Where | Enum | Cases |
+|---|---|---|
+| a tool result's `status` | `tool-status` | `ok`, `error`, `denied`, `timeout` |
+| a message's `role` | `message-role` | `system`, `user`, `assistant`, `tool` |
+| `render`/`handle(region)` | `ui-region` | `status-line`, `footer`, `panel`, `modal` |
+| `on-post-turn-end(status)`, a settle summary's `status` | `turn-status` | `ok`, `error` |
+| a session record's `kind` | `session-kind` | the log's twenty `t` tags |
+| a nested call's parent | `tool-call.parent` | an `option<string>`: the call that made this one |
+
+Two rules follow from the change, and both are load-bearing:
+
+- **Do not write a `_ =>` arm over one of these.** A catch-all is what the change
+  removed: `tool-result.status` used to fall through to `error`, so a guest that wrote
+  `"Ok"` reported a failure the model then acted on. If a case needs handling, handle
+  it; if it does not, let the compiler make you say so.
+- **A nested call's parent is `call.parent`, not a split of `call.call-id`.** The id
+  is still `<parent id>/<n>` - that is the log's linkage - but the record carries the
+  parent as its own field, and reading it out of the id is guesswork the ABI no longer
+  asks for.
+
+The two closed sets that stay strings are `tool-spec.exposure` (additive by design: a
+new exposure is a new value a newer host accepts, and an unknown one is already
+refused) and `trust-decision.trusted` (an unknown vote already fails safe as
+undecided). Everything else in a record `body` is still JSON text: the kind is typed,
+the body is not.
 
 ### Structured results
 

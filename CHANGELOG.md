@@ -7,6 +7,14 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Changed
+- **A tool's status, a message's role, a UI region, a turn's status and a session
+  record's kind are closed sets now, and the compiler checks them** (gh #149). They
+  were strings, and a tool result whose status was not spelled exactly `ok` fell
+  through to `error` - a guest typo became a failure the model then worked around.
+  The names on the wire are unchanged (a session log, a headless envelope and a
+  transcript read exactly what they read before); what changed is that an extension
+  that spells one wrong no longer builds. A nested tool call also carries its parent
+  as a field now, instead of the id being the only place the link existed.
 - **A tool can declare the shape of its structured result, and the host enforces it**
   (gh #353). Extra data a tool returned beside its text (`structured_content`) was
   unchecked, so a mismatch between what an extension declared and what it produced

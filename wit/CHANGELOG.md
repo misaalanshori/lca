@@ -2,11 +2,60 @@
 
 ## 0.7 line
 
-Six interface changes on this line: gh #581 and gh #352 add cases to exported
+Seven interface changes on this line: gh #581 and gh #352 add cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
 `run` into an ordered plan, gh #354 (below) gives commands a read of the session
-they run in, gh #353 (below) declares a tool's output schema, and gh #407 (below)
-opened the line with a host-import addition.
+they run in, gh #353 (below) declares a tool's output schema, gh #149 (below) types
+six closed vocabularies, and gh #407 (below) opened the line with a host-import
+addition.
+
+### gh #149: the closed vocabularies are enums
+
+The line's seventh change, and the **largest author-facing one**: six facts that
+crossed the ABI as `string` are typed. WIT enums and variants serialise as their case
+names, so **the bytes do not move** - a session log, a headless envelope and a
+transcript read what they read before. What moves is where the vocabulary is checked:
+from a comment (and, for a tool result's status, a `_ => Error` arm) to your compiler
+and the canonical ABI.
+
+```wit
+enum tool-status { ok, error, denied, timeout }          // tool-result.status
+enum message-role { system, user, assistant, tool }      // message.role
+enum ui-region { status-line, footer, panel, modal }     // render/handle(region)
+enum turn-status { ok, error }                           // post-turn-end, settle-summary
+enum session-kind { session-start, user, assistant, /* … twenty, the log's `t` tags */ }
+
+record tool-call {
+  call-id: string,
+  name: string,
+  arguments: string,
+  parent: option<string>,   // NEW: the call that made this nested one
+  extras: list<extra-pair>,
+}
+
+record session-record {
+  kind: session-kind,       // was `string`
+  id: string,
+  body: string,             // still JSON text (gh #149 scopes record typing out)
+  extras: list<extra-pair>,
+}
+```
+
+**Breaking for the contract, inside the open line** (ADR-0054). A record field is a
+break; no world, name, window or `ABI_VERSION` moved, and every guest that exports a
+record carrying one of these recompiles - the compiler names each one.
+
+**What an author must do.** Rebuild against the 0.7 `wit/`. Then: a status is
+`ToolStatus::Ok` rather than `"ok"`, a role is `MessageRole::User`, a session record's
+kind is a `SessionKind` case, and a nested call's parent is `call.parent` rather than
+a split of `call.call-id`. **There is no compat read this time**, deliberately: a new
+enum *case* can have a typed alternative, but a record field cannot be read out of the
+older shape at all, so the break is at the link. Do not write a `_ =>` arm to paper
+over a case you do not handle - the compiler is the reason this change exists.
+
+The two values that stay strings on purpose are named in the ADR: `tool-spec.exposure`
+(additive by design, already refused when unknown) and `trust-decision.trusted`
+(fails safe, and outside this item's six).
 
 ### gh #353: tools declare their output schema
 
