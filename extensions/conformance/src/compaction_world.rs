@@ -34,7 +34,7 @@ impl CompactGuest for CompactionWasm {
             .collect();
         let ask = || -> Result<String, String> {
             let request = completion::Message {
-                role: "user".to_string(),
+                role: lca::host::types::MessageRole::User,
                 content: "conformance completion request".to_string(),
                 tool_calls: Vec::new(),
                 tool_call_id: None,

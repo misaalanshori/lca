@@ -1,0 +1,13 @@
+{"t":"session-start","v":1,"ts":1764000000000,"agent_version":"0.6.0","abi_version":"0.6","working_dir":"/home/user/project"}
+{"t":"user","v":1,"ts":1764000001000,"id":"r01","content":"list the notes and then read them"}
+{"t":"assistant","v":1,"ts":1764000002000,"id":"r02","parent":"r01","content":[{"type":"text","text":"Two calls, one after the other."}],"model":"faux-1","provider":"fake","usage":{"input":120,"output":18,"cache_read":0,"cache_write":0,"cache_write_1h":0,"cost":0.0001}}
+{"t":"tool-call","v":1,"ts":1764000002100,"id":"r03","parent":"r02","call_id":"call-1","name":"shell","arguments":"{\"command\":\"ls\"}","source":"builtin"}
+{"t":"tool-result","v":1,"ts":1764000003000,"id":"r04","parent":"r03","call_id":"call-1","status":"ok","content":"notes.txt","truncated":false,"duration_ms":12}
+{"t":"tool-call","v":1,"ts":1764000003100,"id":"r05","parent":"r04","call_id":"call-2","name":"shell","arguments":"{\"command\":\"cat notes.txt\"}","source":"builtin"}
+{"t":"tool-result","v":1,"ts":1764000004000,"id":"r06","parent":"r05","call_id":"call-2","status":"denied","content":"the user denied this call","truncated":false}
+{"t":"tool-call","v":1,"ts":1764000004100,"id":"r07","parent":"r06","call_id":"call-3","name":"shell","arguments":"{\"command\":\"sleep 40\"}","source":"builtin"}
+{"t":"tool-result","v":1,"ts":1764000005000,"id":"r08","parent":"r07","call_id":"call-3","status":"timeout","content":"the command exceeded its timeout","truncated":false,"duration_ms":30000}
+{"t":"tool-call","v":1,"ts":1764000005100,"id":"r09","parent":"r08","call_id":"call-4","name":"shell","arguments":"{\"command\":\"exit 1\"}","source":"builtin"}
+{"t":"tool-result","v":1,"ts":1764000006000,"id":"r10","parent":"r09","call_id":"call-4","status":"error","content":"exit code 1","truncated":false,"exit_code":1}
+{"t":"assistant","v":1,"ts":1764000007000,"id":"r11","parent":"r10","content":[{"type":"text","text":"The list worked; the read was denied; the sleep timed out."}],"model":"faux-1","provider":"fake"}
+{"t":"session-end","v":1,"ts":1764000008000,"id":"r12","parent":"r11"}

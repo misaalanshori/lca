@@ -670,6 +670,7 @@ mod wasm_mode {
     use exports::lca::ext::execute::{Guest as ExecuteTrait, ToolResult as WasmResult};
     use exports::lca::ext::tool_schema::{Guest as SchemaGuest, Schema};
     use lca::ext::types::ToolCall;
+    use lca::ext::types::ToolStatus;
     use lca::host::fs;
 
     struct GuestFs;
@@ -713,7 +714,7 @@ mod wasm_mode {
         fn run(call: ToolCall) -> WasmResult {
             let fail = |content: String| WasmResult {
                 call_id: call.call_id.clone(),
-                status: "error".to_string(),
+                status: ToolStatus::Error,
                 content: Some(content),
                 truncated: false,
                 extras: Vec::new(),
@@ -725,7 +726,7 @@ mod wasm_mode {
             match super::run_hash_edit(&GuestFs, &path, &edits) {
                 Ok(report) => WasmResult {
                     call_id: call.call_id,
-                    status: "ok".to_string(),
+                    status: ToolStatus::Ok,
                     content: Some(report),
                     truncated: false,
                     extras: Vec::new(),
@@ -759,6 +760,7 @@ mod wasm_hook {
     });
 
     use exports::lca::ext::hook_tool_result::{Guest, ToolCall, ToolResult, ToolResultPatch};
+    use lca::ext::types::ToolStatus;
 
     pub struct HashEditHook;
 
@@ -770,7 +772,7 @@ mod wasm_hook {
             };
             // Only a successful read: an error result has no line list, and a
             // failed one must not be rewritten.
-            if outcome.status != "ok" {
+            if outcome.status != ToolStatus::Ok {
                 return identity;
             }
             let Some(text) = outcome.content.as_deref() else {

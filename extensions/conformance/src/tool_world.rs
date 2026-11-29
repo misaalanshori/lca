@@ -306,7 +306,15 @@ impl ExecuteTrait for ToolComponent {
         let outcome = crate::run_tool_mode(&GuestCap, &call.call_id, &mode, &args);
         WasmResult {
             call_id: call.call_id,
-            status: if outcome.ok { "ok" } else { "error" }.to_string(),
+            // Gh #149: the four-value status crosses as an enum, and every case
+            // is mapped - the fixture's `status` mode is what lets a row prove
+            // `denied` is not quietly reported as `error`.
+            status: match crate::mode_status(&outcome) {
+                lca_protocol::ToolResultStatus::Ok => lca::ext::types::ToolStatus::Ok,
+                lca_protocol::ToolResultStatus::Error => lca::ext::types::ToolStatus::Error,
+                lca_protocol::ToolResultStatus::Denied => lca::ext::types::ToolStatus::Denied,
+                lca_protocol::ToolResultStatus::Timeout => lca::ext::types::ToolStatus::Timeout,
+            },
             content: Some(outcome.text),
             truncated: false,
             extras: outcome

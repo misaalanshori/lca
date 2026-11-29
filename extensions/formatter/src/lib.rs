@@ -686,6 +686,7 @@ mod wasm_mode {
         });
 
         use exports::lca::ext::hook_tool_result::{Guest, ToolCall, ToolResult, ToolResultPatch};
+        use lca::ext::types::ToolStatus;
         use lca::host::log;
 
         pub struct FormatterHook;
@@ -699,7 +700,7 @@ mod wasm_mode {
                 if !super::ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
                     return none;
                 }
-                if outcome.status != "ok" {
+                if outcome.status != ToolStatus::Ok {
                     return none;
                 }
                 let Some(path) = super::super::extract_path(&call.name, &call.arguments) else {

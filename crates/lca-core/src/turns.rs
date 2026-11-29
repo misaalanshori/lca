@@ -124,13 +124,7 @@ pub fn recent_turns(records: &[Record], max_turns: usize) -> Vec<Vec<TurnMessage
 /// reasoning never reaches a guest (ADR-0052).
 fn flatten(message: &ChatMessage) -> TurnMessage {
     TurnMessage {
-        role: match message.role {
-            MessageRole::System => "system",
-            MessageRole::User => "user",
-            MessageRole::Assistant => "assistant",
-            MessageRole::Tool => "tool",
-        }
-        .to_string(),
+        role: message.role,
         text: message
             .content
             .iter()

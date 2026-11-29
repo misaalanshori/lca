@@ -11,6 +11,41 @@ interface types {
     value: string,
   }
 
+  /// How one tool call ended (gh #149, ADR-0054). The four cases are the wire
+  /// strings - `ok`, `error`, `denied`, `timeout` - so a session log, a headless
+  /// envelope and a transcript read the same bytes before and after this type
+  /// existed; what changed is that a guest now gets the vocabulary from the
+  /// compiler instead of from a comment.
+  ///
+  /// One enum per vocabulary on purpose: a turn's status has two cases
+  /// (`turn-status`), a tool result's has four, and conflating them is how a
+  /// `denied` became an `error` in a `_ =>` arm.
+  enum tool-status {
+    /// The tool ran and reported success.
+    ok,
+    /// The tool ran and reported failure.
+    error,
+    /// A hook or the permission layer refused the call.
+    denied,
+    /// The command exceeded its timeout.
+    timeout,
+  }
+
+  /// Who wrote a message (gh #149, ADR-0054). Cases are the wire strings, so a
+  /// provider request, a log line and a transcript are unchanged; a guest that
+  /// writes `"Assistant"` no longer compiles instead of silently reading as
+  /// `tool`.
+  enum message-role {
+    /// System instructions.
+    system,
+    /// User input.
+    user,
+    /// Model output.
+    assistant,
+    /// A tool result attached to a preceding tool call.
+    tool,
+  }
+
   /// A tool call the model requested, as handed to the `tool` world.
   record tool-call {
     /// Provider-side call identifier; results reference it.
@@ -32,8 +67,8 @@ interface types {
   record tool-result {
     /// Call this answers.
     call-id: string,
-    /// `ok`, `error`, `denied`, or `timeout` (docs/headless.md vocabulary).
-    status: string,
+    /// How the call ended (`docs/headless.md`'s four-value vocabulary).
+    status: tool-status,
     /// Text handed to the model, when there is no attachment.
     content: option<string>,
     /// Whether the content was truncated by the configured size limit.
@@ -73,8 +108,8 @@ interface types {
   /// A message crossing into an extension (compaction, context-transform,
   /// provider).
   record message {
-    /// `system`, `user`, `assistant`, or `tool`.
-    role: string,
+    /// Who wrote it.
+    role: message-role,
     /// Content blocks in order.
     content: list<content-block>,
     /// Tool calls this message carries, for assistant messages.

@@ -540,6 +540,7 @@ mod wasm_mode {
     use exports::lca::ext::execute::{Guest as ExecuteTrait, ToolResult as WasmResult};
     use exports::lca::ext::tool_schema::{Guest as SchemaGuest, Schema};
     use lca::ext::types::ToolCall;
+    use lca::ext::types::ToolStatus;
     use lca::host::ui_dialogs;
 
     struct GuestDialogs;
@@ -616,7 +617,7 @@ mod wasm_mode {
             };
             WasmResult {
                 call_id: call.call_id,
-                status: "ok".to_string(),
+                status: ToolStatus::Ok,
                 content: Some(content),
                 truncated: false,
                 extras: Vec::new(),

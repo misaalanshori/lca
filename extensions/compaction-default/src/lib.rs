@@ -471,10 +471,14 @@ mod wasm_mode {
                     .iter()
                     .map(|message| completion::Message {
                         role: match message.role {
-                            lca_protocol::MessageRole::System => "system".to_string(),
-                            lca_protocol::MessageRole::User => "user".to_string(),
-                            lca_protocol::MessageRole::Assistant => "assistant".to_string(),
-                            lca_protocol::MessageRole::Tool => "tool".to_string(),
+                            lca_protocol::MessageRole::System => {
+                                lca::host::types::MessageRole::System
+                            }
+                            lca_protocol::MessageRole::User => lca::host::types::MessageRole::User,
+                            lca_protocol::MessageRole::Assistant => {
+                                lca::host::types::MessageRole::Assistant
+                            }
+                            lca_protocol::MessageRole::Tool => lca::host::types::MessageRole::Tool,
                         },
                         content: message
                             .content

@@ -763,6 +763,7 @@ mod wasm_mode {
     use exports::lca::ext::execute::{Guest as ExecuteTrait, ToolResult as WasmResult};
     use exports::lca::ext::tool_schema::{Guest as SchemaGuest, Schema};
     use lca::ext::types::ToolCall;
+    use lca::ext::types::ToolStatus;
     use lca::host::net;
 
     /// The `net` import, as a [`super::NetView`] - so the WASM half runs
@@ -847,7 +848,7 @@ mod wasm_mode {
         fn run(call: ToolCall) -> WasmResult {
             let fail = |content: String| WasmResult {
                 call_id: call.call_id.clone(),
-                status: "error".to_string(),
+                status: ToolStatus::Error,
                 content: Some(content),
                 truncated: false,
                 extras: Vec::new(),
@@ -859,7 +860,7 @@ mod wasm_mode {
             match super::fetch(&request, &HostNet) {
                 Ok(text) => WasmResult {
                     call_id: call.call_id,
-                    status: "ok".to_string(),
+                    status: ToolStatus::Ok,
                     content: Some(text),
                     truncated: false,
                     extras: Vec::new(),

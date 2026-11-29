@@ -27,9 +27,9 @@ impl lca_tools::TurnSource for ScriptedTurns {
     }
 }
 
-fn turns_message(role: &str, text: &str) -> lca_tools::TurnMessage {
+fn turns_message(role: lca_protocol::MessageRole, text: &str) -> lca_tools::TurnMessage {
     lca_tools::TurnMessage {
-        role: role.to_string(),
+        role,
         text: text.to_string(),
         ..Default::default()
     }
@@ -99,12 +99,18 @@ async fn commands_and_hooks_agree_across_modes() {
     // a cap applied on one side, or a reasoning block leaking into the text on one
     // side all show up here as a divergence.
     let scripted: Arc<dyn lca_tools::TurnSource> = Arc::new(ScriptedTurns(vec![
-        vec![turns_message("user", "question one")],
+        vec![turns_message(
+            lca_protocol::MessageRole::User,
+            "question one",
+        )],
         vec![
-            turns_message("assistant", "answer one"),
-            turns_message("tool", "result one"),
+            turns_message(lca_protocol::MessageRole::Assistant, "answer one"),
+            turns_message(lca_protocol::MessageRole::Tool, "result one"),
         ],
-        vec![turns_message("user", "question two")],
+        vec![turns_message(
+            lca_protocol::MessageRole::User,
+            "question two",
+        )],
     ]));
     let carrier: Arc<dyn std::any::Any + Send + Sync> = Arc::new(lca_tools::SharedTurns(scripted));
     wasm.set_turn_source(&carrier);
@@ -244,6 +250,41 @@ async fn the_new_hooks_agree_across_modes() {
         wasm_composed.content.as_deref(),
         Some("the token is conformance-redacted!")
     );
+
+    // Gh #149: the tool-status vocabulary crosses the *host -> guest* direction
+    // too, one case at a time. `hooks-tool-result` is the only world whose
+    // handler can report what it received (a tool-result patch's content), so
+    // this is where the host's `ToolResultStatus -> ToolStatus` mapping is
+    // observed rather than merely compiled: a mapping that sent `denied` as
+    // `error` is a wrong echo, and one that only one mode got right is a
+    // divergence.
+    for (status, name) in [
+        (lca_protocol::ToolResultStatus::Ok, "ok"),
+        (lca_protocol::ToolResultStatus::Error, "error"),
+        (lca_protocol::ToolResultStatus::Denied, "denied"),
+        (lca_protocol::ToolResultStatus::Timeout, "timeout"),
+    ] {
+        let mut result = lca_protocol::ToolResult::ok("c-status", "");
+        result.status = status;
+        let echo_call = ToolCall {
+            name: "conformance-status-echo".to_string(),
+            ..plain.clone()
+        };
+        let wasm_echo = wasm
+            .on_tool_result(&echo_call, &result)
+            .await
+            .expect("wasm echo");
+        let native_echo = native
+            .on_tool_result(&echo_call, &result)
+            .await
+            .expect("native echo");
+        assert_eq!(wasm_echo, native_echo, "status echo diverges for {name}");
+        assert_eq!(
+            wasm_echo.content.as_deref(),
+            Some(format!("status-echo: {name}").as_str()),
+            "the guest saw the {name} case"
+        );
+    }
 
     // Settle, compact-allow, and stream-observe are inert by default.
     for (wasm_d, native_d) in [

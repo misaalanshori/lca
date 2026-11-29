@@ -26,7 +26,7 @@ use exports::lca::ext::execute::{Guest as ExecuteTrait, ToolResult as WasmResult
 #[cfg(target_arch = "wasm32")]
 use exports::lca::ext::tool_schema::{Guest as SchemaGuest, Schema};
 #[cfg(target_arch = "wasm32")]
-use lca::ext::types::ToolCall;
+use lca::ext::types::{ToolCall, ToolStatus};
 
 #[cfg(target_arch = "wasm32")]
 pub struct LegacyTool;
@@ -49,7 +49,7 @@ impl ExecuteTrait for LegacyTool {
     fn run(call: ToolCall) -> WasmResult {
         WasmResult {
             call_id: call.call_id,
-            status: "ok".to_string(),
+            status: ToolStatus::Ok,
             content: Some(format!("legacy-echo: {}", call.arguments)),
             truncated: false,
             extras: Vec::new(),

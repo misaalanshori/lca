@@ -629,7 +629,7 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
             .cap
             .recent_turns(u32::MAX)
             .into_iter()
-            .map(|message| (message.role, message.text))
+            .map(|message| (message.role.as_str().to_string(), message.text))
             .collect();
         Ok(invoke_command(argument, &turns))
     }
@@ -698,12 +698,23 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
 
     fn on_tool_result<'a>(
         &'a self,
-        _call: &'a ToolCall,
+        call: &'a ToolCall,
         result: &'a lca_protocol::ToolResult,
     ) -> lca_ext_abi::DispatchFuture<
         'a,
         Result<lca_protocol::ToolResultPatch, lca_protocol::DispatchError>,
     > {
+        // Gh #149: the status echo, identical to the guest's - the native twin
+        // answers with the case it received, which is the only way the
+        // `ToolResultStatus -> ToolStatus` mapping is observable rather than
+        // merely compiled.
+        if call.name == crate::STATUS_ECHO_TOOL {
+            let patch = lca_protocol::ToolResultPatch {
+                content: Some(format!("status-echo: {}", result.status.as_str())),
+                is_error: None,
+            };
+            return Box::pin(std::future::ready(Ok(patch)));
+        }
         let patch = lca_protocol::ToolResultPatch {
             content: crate::redact_text(&result.content),
             is_error: None,

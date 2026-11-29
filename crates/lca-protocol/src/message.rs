@@ -21,6 +21,20 @@ pub enum MessageRole {
     Tool,
 }
 
+impl MessageRole {
+    /// The wire spelling - `system`, `user`, `assistant`, `tool` - which is what
+    /// a provider request, the session log, and the ABI's `message-role` case names
+    /// all use (gh #149).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::Tool => "tool",
+        }
+    }
+}
+
 /// One block of message content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

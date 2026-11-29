@@ -49,15 +49,16 @@ pub(super) fn compact_work(
 fn to_wit_messages(
     messages: &[lca_protocol::ChatMessage],
 ) -> Vec<transform_exports::transform::Message> {
+    use lca_ext_abi::host::context_transform::lca::ext::types::MessageRole as transform_role;
     use transform_exports::transform::Message as WitMessage;
     messages
         .iter()
         .map(|message| WitMessage {
             role: match message.role {
-                lca_protocol::MessageRole::System => "system".to_string(),
-                lca_protocol::MessageRole::User => "user".to_string(),
-                lca_protocol::MessageRole::Assistant => "assistant".to_string(),
-                lca_protocol::MessageRole::Tool => "tool".to_string(),
+                lca_protocol::MessageRole::System => transform_role::System,
+                lca_protocol::MessageRole::User => transform_role::User,
+                lca_protocol::MessageRole::Assistant => transform_role::Assistant,
+                lca_protocol::MessageRole::Tool => transform_role::Tool,
             },
             content: message
                 .content
@@ -122,14 +123,15 @@ fn to_wit_messages(
 fn from_wit_messages(
     messages: Vec<transform_exports::transform::Message>,
 ) -> Vec<lca_protocol::ChatMessage> {
+    use lca_ext_abi::host::context_transform::lca::ext::types::MessageRole as transform_role;
     messages
         .into_iter()
         .map(|message| lca_protocol::ChatMessage {
-            role: match message.role.as_str() {
-                "system" => lca_protocol::MessageRole::System,
-                "user" => lca_protocol::MessageRole::User,
-                "assistant" => lca_protocol::MessageRole::Assistant,
-                _ => lca_protocol::MessageRole::Tool,
+            role: match message.role {
+                transform_role::System => lca_protocol::MessageRole::System,
+                transform_role::User => lca_protocol::MessageRole::User,
+                transform_role::Assistant => lca_protocol::MessageRole::Assistant,
+                transform_role::Tool => lca_protocol::MessageRole::Tool,
             },
             content: message
                 .content

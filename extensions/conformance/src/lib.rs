@@ -19,7 +19,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use lca_protocol::ToolCall;
-use lca_protocol::{CapabilityError, ToolResult, ToolResultStatus};
+use lca_protocol::{CapabilityError, ToolResult};
 
 /// The capability surface a delivery mode provides to the probe.
 pub trait Cap {
@@ -243,6 +243,26 @@ fn fail(err: CapabilityError) -> ModeOutcome {
     }
 }
 
+/// The tool whose `hooks-tool-result` handler echoes the status it received
+/// (gh #149). The name is the whole trigger: the handler is installed for every
+/// call, so it needs a way to tell the probe apart from a real result.
+pub const STATUS_ECHO_TOOL: &str = "conformance-status-echo";
+
+/// The status a mode reported, read from the fixture's own extras channel
+/// (gh #149). `status` is the lever that makes all four `tool-status` cases cross
+/// the boundary: without it, a mapping arm that sent `denied` to `error` would be
+/// invisible to every row, because no probe could produce a `denied`.
+pub fn mode_status(outcome: &ModeOutcome) -> lca_protocol::ToolResultStatus {
+    match outcome.extras.get("status").map(String::as_str) {
+        Some("denied") => lca_protocol::ToolResultStatus::Denied,
+        Some("timeout") => lca_protocol::ToolResultStatus::Timeout,
+        Some("error") => lca_protocol::ToolResultStatus::Error,
+        Some("ok") => lca_protocol::ToolResultStatus::Ok,
+        _ if outcome.ok => lca_protocol::ToolResultStatus::Ok,
+        _ => lca_protocol::ToolResultStatus::Error,
+    }
+}
+
 /// The redaction token (gh #45): message and result hooks rewrite
 /// exactly this, so journeys asserting the rewritten text prove
 /// composition ran. Absent everywhere else by construction.
@@ -402,6 +422,22 @@ pub fn run_shared(
                 structured_bad(),
             )]),
         },
+        // Gh #149: every case of the `tool-status` vocabulary, so the crossing is
+        // exercised once per case in both worlds and both delivery modes.
+        "status" => {
+            let status = args
+                .get("value")
+                .and_then(|value| value.as_str())
+                .unwrap_or("error");
+            ModeOutcome {
+                ok: status == "ok",
+                text: format!("conformance status {status}"),
+                extras: std::collections::BTreeMap::from([(
+                    "status".to_string(),
+                    status.to_string(),
+                )]),
+            }
+        }
         // gh #170: the `env` grant, as a whole probe. Both delivery modes read
         // through `std::env::var`, which in a component is served by
         // `wasi:cli/environment` from the `WasiCtx` the host built - so this
@@ -894,11 +930,7 @@ pub fn pre_tool_action(name: &str) -> lca_protocol::HookAction {
 pub fn outcome_to_result(call_id: &str, outcome: ModeOutcome) -> ToolResult {
     ToolResult {
         call_id: call_id.to_string(),
-        status: if outcome.ok {
-            ToolResultStatus::Ok
-        } else {
-            ToolResultStatus::Error
-        },
+        status: mode_status(&outcome),
         content: outcome.text,
         truncated: false,
         images: Vec::new(),

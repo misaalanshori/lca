@@ -26,6 +26,69 @@ impl Inner {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Gh #149: the tool-result status vocabulary, one mapping per crossing
+// ---------------------------------------------------------------------------
+//
+// Every world's `bindgen!` expansion carries its own copy of the package's
+// enums, so this is one small function per generated type rather than one
+// generic - and each `match` is **exhaustive**, which is the point of the
+// change: the `_ => ToolResultStatus::Error` arm this replaced turned a
+// guest's `"Ok"` into a failed result indistinguishable from a real failure.
+
+/// The guest's four-value status -> the protocol's (the single-tool crossing).
+pub(super) fn to_result_status(
+    status: lca_ext_abi::host::tool::lca::ext::types::ToolStatus,
+) -> ToolResultStatus {
+    use lca_ext_abi::host::tool::lca::ext::types::ToolStatus as W;
+    match status {
+        W::Ok => ToolResultStatus::Ok,
+        W::Error => ToolResultStatus::Error,
+        W::Denied => ToolResultStatus::Denied,
+        W::Timeout => ToolResultStatus::Timeout,
+    }
+}
+
+/// The catalog world's copy of the same vocabulary.
+fn from_catalog_status(
+    status: lca_ext_abi::host::tool_catalog::lca::ext::types::ToolStatus,
+) -> ToolResultStatus {
+    use lca_ext_abi::host::tool_catalog::lca::ext::types::ToolStatus as W;
+    match status {
+        W::Ok => ToolResultStatus::Ok,
+        W::Error => ToolResultStatus::Error,
+        W::Denied => ToolResultStatus::Denied,
+        W::Timeout => ToolResultStatus::Timeout,
+    }
+}
+
+/// The protocol's status -> the `hooks` world's (`post-tool-use` observes it).
+fn to_wit_status(
+    status: ToolResultStatus,
+) -> lca_ext_abi::host::hooks::lca::ext::types::ToolStatus {
+    use lca_ext_abi::host::hooks::lca::ext::types::ToolStatus as W;
+    match status {
+        ToolResultStatus::Ok => W::Ok,
+        ToolResultStatus::Error => W::Error,
+        ToolResultStatus::Denied => W::Denied,
+        ToolResultStatus::Timeout => W::Timeout,
+    }
+}
+
+/// The same, for the `hooks-tool-result` world (a separate generated copy of the
+/// same package types).
+fn to_hooks_tool_result_status(
+    status: ToolResultStatus,
+) -> lca_ext_abi::host::hooks_tool_result::lca::ext::types::ToolStatus {
+    use lca_ext_abi::host::hooks_tool_result::lca::ext::types::ToolStatus as W;
+    match status {
+        ToolResultStatus::Ok => W::Ok,
+        ToolResultStatus::Error => W::Error,
+        ToolResultStatus::Denied => W::Denied,
+        ToolResultStatus::Timeout => W::Timeout,
+    }
+}
+
 pub(super) fn schema_work(inner: &Inner) -> Result<ToolSpec, CallError> {
     let (mut store, instance) = inner.checkout_tool()?;
     let schema = instance
@@ -174,12 +237,16 @@ pub(super) fn execute_work(
         .lca_ext_execute()
         .call_run(&mut store, &guest_call)
         .map_err(|err| inner.classify(err))?;
+    // Gh #149: the guest's status is a `tool-status` enum now, so the log line
+    // prints the protocol name the four cases map to - the wire spelling, which
+    // is what a reader of `LCA_LOG` already expects.
+    let status = to_result_status(guest_result.status);
     lca_debug::wasm::event(
         "export.tools.done",
         &format!(
             "name={tool_name} ms={} status={}",
             started.elapsed().as_millis(),
-            guest_result.status
+            status.as_str()
         ),
     );
     inner.checkin_tool(store, instance);
@@ -194,12 +261,7 @@ pub(super) fn execute_work(
     extras.insert("duration-ms".to_string(), ms.to_string());
     let mut result = lca_protocol::ToolResult {
         call_id: guest_result.call_id,
-        status: match guest_result.status.as_str() {
-            "ok" => ToolResultStatus::Ok,
-            "denied" => ToolResultStatus::Denied,
-            "timeout" => ToolResultStatus::Timeout,
-            _ => ToolResultStatus::Error,
-        },
+        status,
         content: guest_result.content.unwrap_or_default(),
         truncated: guest_result.truncated,
         images: Vec::new(),
@@ -336,12 +398,7 @@ pub(super) fn observe_work(
                 },
                 &lca_ext_abi::host::hooks::exports::lca::ext::hook_post_tool_use::ToolResult {
                     call_id: observation.result.call_id.clone(),
-                    status: match observation.result.status {
-                        ToolResultStatus::Ok => "ok".to_string(),
-                        ToolResultStatus::Error => "error".to_string(),
-                        ToolResultStatus::Denied => "denied".to_string(),
-                        ToolResultStatus::Timeout => "timeout".to_string(),
-                    },
+                    status: to_wit_status(observation.result.status),
                     content: Some(observation.result.content.clone()),
                     truncated: observation.result.truncated,
                     extras: Vec::new(),
@@ -466,12 +523,7 @@ fn map_guest_result(
 ) -> lca_protocol::ToolResult {
     lca_protocol::ToolResult {
         call_id: guest_result.call_id,
-        status: match guest_result.status.as_str() {
-            "ok" => ToolResultStatus::Ok,
-            "denied" => ToolResultStatus::Denied,
-            "timeout" => ToolResultStatus::Timeout,
-            _ => ToolResultStatus::Error,
-        },
+        status: from_catalog_status(guest_result.status),
         content: guest_result.content.unwrap_or_default(),
         truncated: guest_result.truncated,
         images: Vec::new(),
@@ -552,12 +604,7 @@ pub(super) fn tool_result_work(
     };
     let guest_result = wit::ToolResult {
         call_id: result.call_id.clone(),
-        status: match result.status {
-            ToolResultStatus::Ok => "ok".to_string(),
-            ToolResultStatus::Error => "error".to_string(),
-            ToolResultStatus::Denied => "denied".to_string(),
-            ToolResultStatus::Timeout => "timeout".to_string(),
-        },
+        status: to_hooks_tool_result_status(result.status),
         content: Some(result.content.clone()),
         truncated: result.truncated,
         extras: Vec::new(),

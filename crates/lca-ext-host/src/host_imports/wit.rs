@@ -8,13 +8,19 @@ use lca_protocol::{CapabilityError, CompletionRequest, IdentityOutcome, ToolCall
 
 use crate::HostState;
 
-pub(crate) fn role_str(role: lca_protocol::MessageRole) -> &'static str {
+/// The protocol's role -> the `provider` world's `message-role` enum (gh #149).
+/// Exhaustive by construction: the `_ => Tool` arm this replaced read every
+/// unknown role as `tool`, which a guest could not distinguish from a real one.
+pub(crate) fn to_message_role(
+    role: lca_protocol::MessageRole,
+) -> lca_ext_abi::host::provider::lca::ext::types::MessageRole {
+    use lca_ext_abi::host::provider::lca::ext::types::MessageRole as W;
     use lca_protocol::MessageRole;
     match role {
-        MessageRole::System => "system",
-        MessageRole::User => "user",
-        MessageRole::Assistant => "assistant",
-        MessageRole::Tool => "tool",
+        MessageRole::System => W::System,
+        MessageRole::User => W::User,
+        MessageRole::Assistant => W::Assistant,
+        MessageRole::Tool => W::Tool,
     }
 }
 
@@ -39,7 +45,7 @@ pub(crate) fn to_wit_request(request: &CompletionRequest) -> wit_completion::Com
             .messages
             .iter()
             .map(|message| WitMessage {
-                role: role_str(message.role).to_string(),
+                role: to_message_role(message.role),
                 content: message
                     .content
                     .iter()
@@ -242,13 +248,14 @@ fn completion_error(err: CapabilityError) -> wit_cap_completion::Error {
 fn from_host_message(
     message: lca_ext_abi::host::compaction::lca::host::types::Message,
 ) -> lca_protocol::ChatMessage {
+    use lca_ext_abi::host::compaction::lca::host::types::MessageRole as host_role;
     use lca_protocol::{ChatMessage, ContentBlock, MessageRole};
     ChatMessage {
-        role: match message.role.as_str() {
-            "system" => MessageRole::System,
-            "user" => MessageRole::User,
-            "assistant" => MessageRole::Assistant,
-            _ => MessageRole::Tool,
+        role: match message.role {
+            host_role::System => MessageRole::System,
+            host_role::User => MessageRole::User,
+            host_role::Assistant => MessageRole::Assistant,
+            host_role::Tool => MessageRole::Tool,
         },
         content: if message.content.is_empty() {
             Vec::new()

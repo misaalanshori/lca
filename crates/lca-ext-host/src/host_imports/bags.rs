@@ -158,8 +158,14 @@ fn to_host_turn(
     message: lca_tools::TurnMessage,
 ) -> lca_ext_abi::host::command::lca::host::types::Message {
     use lca_ext_abi::host::command::lca::host::types as host_types;
+    use lca_ext_abi::host::command::lca::host::types::MessageRole as host_role;
     host_types::Message {
-        role: message.role,
+        role: match message.role {
+            lca_protocol::MessageRole::System => host_role::System,
+            lca_protocol::MessageRole::User => host_role::User,
+            lca_protocol::MessageRole::Assistant => host_role::Assistant,
+            lca_protocol::MessageRole::Tool => host_role::Tool,
+        },
         content: message.text,
         tool_calls: message
             .tool_calls

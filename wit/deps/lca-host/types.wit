@@ -21,9 +21,25 @@ interface types {
     extras: list<extra-pair>,
   }
 
+  /// Who wrote a message (gh #149, ADR-0054). This package cannot `use` the
+  /// `lca:ext/types` enum (lca:ext imports lca:host, so the reverse edge would
+  /// be a cycle), so the vocabulary is mirrored case for case - the same rule
+  /// the records above already follow, and the wire strings are still the case
+  /// names.
+  enum message-role {
+    /// System instructions.
+    system,
+    /// User input.
+    user,
+    /// Model output.
+    assistant,
+    /// A tool result attached to a preceding tool call.
+    tool,
+  }
+
   record message {
-    /// `system`, `user`, `assistant`, or `tool`.
-    role: string,
+    /// Who wrote it.
+    role: message-role,
     /// Concatenated text content.
     content: string,
     tool-calls: list<tool-call>,

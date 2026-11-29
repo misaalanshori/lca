@@ -65,7 +65,7 @@ impl Scripted {
 
 fn message(text: &str) -> TurnMessage {
     TurnMessage {
-        role: "user".to_string(),
+        role: lca_protocol::MessageRole::User,
         text: text.to_string(),
         ..Default::default()
     }
@@ -129,7 +129,7 @@ fn a_huge_message_is_cut_to_the_per_message_ceiling() {
     impl TurnSource for Huge {
         fn recent_turns(&self, _max: usize) -> Vec<Vec<TurnMessage>> {
             vec![vec![TurnMessage {
-                role: "tool".to_string(),
+                role: lca_protocol::MessageRole::Tool,
                 text: format!("HEAD{}TAIL", "x".repeat(MAX_TURN_TEXT * 4)),
                 ..Default::default()
             }]]
@@ -160,14 +160,14 @@ fn the_byte_budget_keeps_whole_turns_from_the_newest_end() {
                 .map(|turn| {
                     vec![
                         TurnMessage {
-                            role: "user".to_string(),
+                            role: lca_protocol::MessageRole::User,
                             text: format!("q{turn}"),
                             ..Default::default()
                         },
                         // 8 KiB per turn, twice MAX_TURN_TEXT split over two
                         // messages, so 200 turns are far over the budget.
                         TurnMessage {
-                            role: "tool".to_string(),
+                            role: lca_protocol::MessageRole::Tool,
                             text: format!("a{turn}{}", "y".repeat(8 * 1024)),
                             ..Default::default()
                         },
@@ -187,7 +187,11 @@ fn the_byte_budget_keeps_whole_turns_from_the_newest_end() {
     assert!(!feed.is_empty(), "the budget never answers nothing");
     // Whole turns: the feed starts at a `user` message, never at the `tool`
     // result whose question was cut away.
-    assert_eq!(feed[0].role, "user", "the feed begins at a turn boundary");
+    assert_eq!(
+        feed[0].role,
+        lca_protocol::MessageRole::User,
+        "the feed begins at a turn boundary"
+    );
     // Newest end: the last message is the newest turn's.
     assert!(
         feed.iter()
@@ -213,7 +217,7 @@ fn a_turn_larger_than_the_budget_answers_its_newest_messages() {
             vec![
                 (0..200)
                     .map(|i| TurnMessage {
-                        role: "tool".to_string(),
+                        role: lca_protocol::MessageRole::Tool,
                         text: format!("{i}{}", "z".repeat(MAX_TURN_TEXT - 8)),
                         ..Default::default()
                     })

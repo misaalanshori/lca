@@ -17,6 +17,10 @@ mod session_turn_feed;
 // key, both crossings validate, both WIT records declare the field).
 #[path = "353-declared-output-schema.rs"]
 mod declared_output_schema;
+// Gh #149: the typed vocabularies' structural guard (case names are the wire
+// strings, no conversion defaults, no guest spells a role by hand).
+#[path = "149-typed-wit-vocabularies.rs"]
+mod typed_wit_vocabularies;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;

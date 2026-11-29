@@ -540,6 +540,7 @@ mod wasm_mode {
         use exports::lca::ext::execute::{Guest as ExecuteTrait, ToolResult as WasmResult};
         use exports::lca::ext::tool_schema::{Guest as SchemaGuest, Schema};
         use lca::ext::types::ToolCall;
+        use lca::ext::types::ToolStatus;
         use lca::host::fs;
 
         impl super::super::FsView for super::GuestFs {
@@ -585,7 +586,7 @@ mod wasm_mode {
             fn run(call: ToolCall) -> WasmResult {
                 let fail = |content: String| WasmResult {
                     call_id: call.call_id.clone(),
-                    status: "error".to_string(),
+                    status: ToolStatus::Error,
                     content: Some(content),
                     truncated: false,
                     extras: Vec::new(),
@@ -606,7 +607,7 @@ mod wasm_mode {
                 match super::super::learn_fact(&super::GuestFs, true, &fact, scope) {
                     Ok(confirmation) => WasmResult {
                         call_id: call.call_id,
-                        status: "ok".to_string(),
+                        status: ToolStatus::Ok,
                         content: Some(confirmation),
                         truncated: false,
                         extras: Vec::new(),
@@ -637,11 +638,11 @@ mod wasm_mode {
 
         fn from_wasm(message: &WasmMessage) -> lca_protocol::ChatMessage {
             lca_protocol::ChatMessage {
-                role: match message.role.as_str() {
-                    "system" => lca_protocol::MessageRole::System,
-                    "user" => lca_protocol::MessageRole::User,
-                    "assistant" => lca_protocol::MessageRole::Assistant,
-                    _ => lca_protocol::MessageRole::Tool,
+                role: match message.role {
+                    lca::ext::types::MessageRole::System => lca_protocol::MessageRole::System,
+                    lca::ext::types::MessageRole::User => lca_protocol::MessageRole::User,
+                    lca::ext::types::MessageRole::Assistant => lca_protocol::MessageRole::Assistant,
+                    lca::ext::types::MessageRole::Tool => lca_protocol::MessageRole::Tool,
                 },
                 content: message
                     .content
@@ -685,10 +686,10 @@ mod wasm_mode {
         fn to_wasm(message: &lca_protocol::ChatMessage) -> WasmMessage {
             WasmMessage {
                 role: match message.role {
-                    lca_protocol::MessageRole::System => "system".to_string(),
-                    lca_protocol::MessageRole::User => "user".to_string(),
-                    lca_protocol::MessageRole::Assistant => "assistant".to_string(),
-                    lca_protocol::MessageRole::Tool => "tool".to_string(),
+                    lca_protocol::MessageRole::System => lca::ext::types::MessageRole::System,
+                    lca_protocol::MessageRole::User => lca::ext::types::MessageRole::User,
+                    lca_protocol::MessageRole::Assistant => lca::ext::types::MessageRole::Assistant,
+                    lca_protocol::MessageRole::Tool => lca::ext::types::MessageRole::Tool,
                 },
                 content: message
                     .content

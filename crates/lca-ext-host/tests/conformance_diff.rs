@@ -300,6 +300,13 @@ async fn native_and_wasm_modes_produce_identical_results() {
         // holds itself to the same rule the WASM crossing gets from the host.
         r#"{"mode":"structured-ok"}"#.to_string(),
         r#"{"mode":"structured-bad"}"#.to_string(),
+        // Gh #149: every case of the `tool-status` vocabulary. The diff alone
+        // would pass two equally wrong answers, so the loop below also asserts
+        // the WASM answer is the case the scenario asked for.
+        r#"{"mode":"status","value":"ok"}"#.to_string(),
+        r#"{"mode":"status","value":"error"}"#.to_string(),
+        r#"{"mode":"status","value":"denied"}"#.to_string(),
+        r#"{"mode":"status","value":"timeout"}"#.to_string(),
     ];
     for scenario in &scenarios {
         let wasm_result = wasm.execute_tool(&call(scenario)).await.expect("wasm");
@@ -317,6 +324,28 @@ async fn native_and_wasm_modes_produce_identical_results() {
             }
             result
         };
+        // Gh #149: the status a scenario asked for must be the status that
+        // crossed. Without this, a mapping that sent `denied` to `error` in
+        // *both* modes would satisfy the equality above.
+        if let Some(requested) = scenario
+            .strip_prefix(r#"{"mode":"status","value":""#)
+            .and_then(|rest| rest.strip_suffix(r#""}"#))
+        {
+            let expected = match requested {
+                "ok" => lca_protocol::ToolResultStatus::Ok,
+                "denied" => lca_protocol::ToolResultStatus::Denied,
+                "timeout" => lca_protocol::ToolResultStatus::Timeout,
+                _ => lca_protocol::ToolResultStatus::Error,
+            };
+            assert_eq!(
+                wasm_result.status, expected,
+                "the sandboxed crossing reported {requested}"
+            );
+            assert_eq!(
+                native_result.status, expected,
+                "the native crossing reported {requested}"
+            );
+        }
         // The pty echo tail races too (`exit 0 ` vs `exit 0 pty-marker`,
         // macOS CI): one retry absorbs it. A second mismatch is a real
         // divergence, not timing — assert it loud.
@@ -469,6 +498,33 @@ async fn compaction_and_transform_agree_across_modes_with_completion_denied() {
             .iter()
             .any(|denial| denial.capability == "completion"),
         "the denial was recorded (FR-PERM-3)"
+    );
+
+    // Gh #149: all four roles cross the transform in both directions. The
+    // transform passes a message through unless a marker asks otherwise, so the
+    // round trip must come back **unchanged** - a host mapping that sent
+    // `system` as `user` (the `_ => Tool` default this change deleted) shows up
+    // here as a differing role, and the exact equality below also rules out both
+    // modes making the same mistake.
+    let every_role = vec![
+        lca_protocol::ChatMessage::text(lca_protocol::MessageRole::System, "sys"),
+        lca_protocol::ChatMessage::text(lca_protocol::MessageRole::User, "usr"),
+        lca_protocol::ChatMessage::text(lca_protocol::MessageRole::Assistant, "ast"),
+        lca_protocol::ChatMessage::text(lca_protocol::MessageRole::Tool, "tol"),
+    ];
+    let wasm_roles = wasm
+        .transform_messages(every_role.clone())
+        .await
+        .expect("wasm transform");
+    let native_roles = native
+        .transform_messages(every_role.clone())
+        .await
+        .expect("native transform");
+    assert_eq!(wasm_roles, native_roles, "role vocabulary diverges");
+    assert_eq!(
+        wasm_roles.as_deref(),
+        Ok(every_role.as_slice()),
+        "every role survives the round trip in order"
     );
 
     // Transform: pass, inject, and reject - identical in both modes.

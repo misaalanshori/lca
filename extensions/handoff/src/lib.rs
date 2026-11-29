@@ -348,7 +348,7 @@ mod native {
                         .iter()
                         .map(|call| call.name.clone())
                         .collect();
-                    turn(&message.role, &message.text, &calls)
+                    turn(message.role.as_str(), &message.text, &calls)
                 })
                 .collect();
             let complete = |prompt: String| -> Result<String, String> {
@@ -464,12 +464,20 @@ mod wasm_mode {
                         .iter()
                         .map(|call| call.name.clone())
                         .collect();
-                    super::turn(&message.role, &message.content, &calls)
+                    // Gh #149: the feed's role is a `message-role` enum, so the
+                    // document's heading cannot be spelled `"Assistant"`.
+                    let role = match message.role {
+                        lca::host::types::MessageRole::System => "system",
+                        lca::host::types::MessageRole::User => "user",
+                        lca::host::types::MessageRole::Assistant => "assistant",
+                        lca::host::types::MessageRole::Tool => "tool",
+                    };
+                    super::turn(role, &message.content, &calls)
                 })
                 .collect();
             let complete = |prompt: String| -> Result<String, String> {
                 let messages = vec![completion::Message {
-                    role: "user".to_string(),
+                    role: lca::host::types::MessageRole::User,
                     content: prompt,
                     tool_calls: Vec::new(),
                     tool_call_id: None,

@@ -145,11 +145,11 @@ fn from_wit_request(request: &CompletionRequest) -> lca_protocol::CompletionRequ
         .messages
         .iter()
         .map(|message| lca_protocol::ChatMessage {
-            role: match message.role.as_str() {
-                "system" => lca_protocol::MessageRole::System,
-                "user" => lca_protocol::MessageRole::User,
-                "assistant" => lca_protocol::MessageRole::Assistant,
-                _ => lca_protocol::MessageRole::Tool,
+            role: match message.role {
+                lca::ext::types::MessageRole::System => lca_protocol::MessageRole::System,
+                lca::ext::types::MessageRole::User => lca_protocol::MessageRole::User,
+                lca::ext::types::MessageRole::Assistant => lca_protocol::MessageRole::Assistant,
+                lca::ext::types::MessageRole::Tool => lca_protocol::MessageRole::Tool,
             },
             content: message
                 .content

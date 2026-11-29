@@ -8,7 +8,7 @@
 //! exactly as the interface does.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
-use lca_protocol::{ContentBlock, FORMAT_VERSION, Record};
+use lca_protocol::{ContentBlock, FORMAT_VERSION, MessageRole, Record};
 use lca_session::{SessionStore, ViewMode};
 use lca_tools::TurnMessage;
 
@@ -68,7 +68,7 @@ fn feed(
 fn texts(messages: &[TurnMessage]) -> Vec<String> {
     messages
         .iter()
-        .map(|m| format!("{}={}", m.role, m.text))
+        .map(|m| format!("{}={}", m.role.as_str(), m.text))
         .collect()
 }
 
@@ -142,7 +142,7 @@ fn the_installed_source_reads_the_display_view_of_the_live_session() {
     let shown: Vec<String> = turns
         .iter()
         .flatten()
-        .map(|m| format!("{}={}", m.role, m.text))
+        .map(|m| format!("{}={}", m.role.as_str(), m.text))
         .collect();
     assert!(
         shown.contains(&"user=live request".to_string()),
@@ -205,7 +205,7 @@ fn the_feed_carries_the_turn_and_not_its_reasoning() {
     let messages = feed(&store, &session, 200);
     let answer = messages
         .iter()
-        .find(|m| m.role == "assistant")
+        .find(|m| m.role == MessageRole::Assistant)
         .expect("the assistant turn is in the feed");
     assert_eq!(answer.text, "it is 4", "the text is the answer");
     assert!(
@@ -277,7 +277,7 @@ fn the_system_prompt_is_not_conversation() {
     store.append(&session, user("a", "hello")).unwrap();
     let messages = feed(&store, &session, 200);
     assert!(
-        !messages.iter().any(|m| m.role == "system"),
+        !messages.iter().any(|m| m.role == MessageRole::System),
         "no system message crosses the feed: {:?}",
         texts(&messages)
     );
@@ -355,14 +355,14 @@ fn a_tool_call_rides_the_assistant_message_that_asked_for_it() {
     let messages = feed(&store, &session, 200);
     let reply = messages
         .iter()
-        .find(|m| m.role == "assistant")
+        .find(|m| m.role == MessageRole::Assistant)
         .expect("the assistant turn is there even with no text");
     assert_eq!(reply.text, "", "no invented text");
     assert_eq!(reply.tool_calls.len(), 1, "the call rides its message");
     assert_eq!(reply.tool_calls[0].name, "shell");
     let result = messages
         .iter()
-        .find(|m| m.role == "tool")
+        .find(|m| m.role == MessageRole::Tool)
         .expect("the result follows");
     assert_eq!(result.text, "42 passed");
     assert_eq!(result.tool_call_id.as_deref(), Some("call-1"));

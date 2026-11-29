@@ -185,16 +185,32 @@ pub trait TurnSource: Send + Sync {
 /// ceiling ([`MAX_TURN_TEXT`]) is the *host's* promise, and the host is the
 /// engine, not the binding. A source that handed back blocks would put the cut
 /// on the far side of the promise.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TurnMessage {
-    /// `user`, `assistant`, or `tool`.
-    pub role: String,
+    /// Who wrote it: the protocol's own enum (gh #149), so the feed cannot
+    /// invent a fifth role and the host's `lca:host/types` crossing has nothing
+    /// to parse.
+    pub role: lca_protocol::MessageRole,
     /// The message's text. Reasoning blocks never reach this field (ADR-0052).
     pub text: String,
     /// The calls an assistant message asked for.
     pub tool_calls: Vec<lca_protocol::ToolCall>,
     /// The call this message answers, for a `tool` message.
     pub tool_call_id: Option<String>,
+}
+
+impl Default for TurnMessage {
+    /// What a builder that fills only some fields gets: no text, no calls, and
+    /// the role of a message nobody attributed - user input. (`MessageRole`
+    /// itself has no default on purpose: every real message states its role.)
+    fn default() -> Self {
+        Self {
+            role: lca_protocol::MessageRole::User,
+            text: String::new(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        }
+    }
 }
 
 /// A [`TurnSource`] behind a type-free boundary, the way [`SharedBackend`] is:

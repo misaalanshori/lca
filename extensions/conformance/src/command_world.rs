@@ -69,7 +69,15 @@ impl InvokeGuest for CommandComponent {
         // engine directly, and the cross-mode row compares the two answers.
         let turns: Vec<(String, String)> = session_turns::get_recent_turns(u32::MAX)
             .into_iter()
-            .map(|message| (message.role, message.content))
+            .map(|message| {
+                let role = match message.role {
+                    lca::host::types::MessageRole::System => "system",
+                    lca::host::types::MessageRole::User => "user",
+                    lca::host::types::MessageRole::Assistant => "assistant",
+                    lca::host::types::MessageRole::Tool => "tool",
+                };
+                (role.to_string(), message.content)
+            })
             .collect();
         // The plan is the fixture's own (gh #123): the same vocabulary the native
         // handle answers with, translated by the one helper below, so the two

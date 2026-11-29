@@ -243,6 +243,20 @@ pub enum ToolResultStatus {
     Timeout,
 }
 
+impl ToolResultStatus {
+    /// The wire spelling - `ok`, `error`, `denied`, `timeout` - which is what the
+    /// session log, the headless envelope, and the ABI's `tool-status` case names
+    /// all use (gh #149). Stated once so a rename has one place to fail.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Error => "error",
+            Self::Denied => "denied",
+            Self::Timeout => "timeout",
+        }
+    }
+}
+
 /// An image a tool returned (R5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImageContent {

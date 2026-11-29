@@ -12,7 +12,23 @@ use exports::lca::ext::hook_tool_result::{Guest, ToolCall, ToolResult, ToolResul
 pub struct HooksToolResultComponent;
 
 impl Guest for HooksToolResultComponent {
-    fn on_tool_result(_call: ToolCall, outcome: ToolResult) -> ToolResultPatch {
+    fn on_tool_result(call: ToolCall, outcome: ToolResult) -> ToolResultPatch {
+        // Gh #149: the status the host hands over is a `tool-status` enum. The
+        // echo probe answers with the case it received, so a crossing that sends
+        // `denied` as `error` is a visible diff rather than an invisible one -
+        // this is the only channel the tool-result hook has to report with.
+        if call.name == crate::STATUS_ECHO_TOOL {
+            let seen = match outcome.status {
+                lca::ext::types::ToolStatus::Ok => "ok",
+                lca::ext::types::ToolStatus::Error => "error",
+                lca::ext::types::ToolStatus::Denied => "denied",
+                lca::ext::types::ToolStatus::Timeout => "timeout",
+            };
+            return ToolResultPatch {
+                content: Some(format!("status-echo: {seen}")),
+                is_error: None,
+            };
+        }
         ToolResultPatch {
             content: outcome.content.as_deref().and_then(crate::redact_text),
             is_error: None,
