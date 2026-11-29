@@ -524,7 +524,13 @@ On the stdio transport, the reader takes the first message that carries the requ
 
 ## Other worlds
 
-The `command` world adds a slash command. The spec function returns a name, an
+The `command` world adds a slash command. It imports the two capabilities a command
+needs to *do* something with the session - `lca:host/completion` (one-shot model calls)
+and `lca:host/fs` (scoped files) - plus `lca:host/session-turns` (see below). All three
+are imports: the host satisfies them, and the manifest's grants are what raise
+`completion`/`fs` from their denied default.
+
+The spec function returns a name, an
 argument hint, and a **typed** completion - `none`, `file`, or `candidates(list<string>)`
 from which the editor completes the argument - and the invoke function takes the
 argument string and returns an **ordered plan** of effects (gh #123, ADR-0051):

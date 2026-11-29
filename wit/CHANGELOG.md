@@ -2,10 +2,56 @@
 
 ## 0.7 line
 
-Four interface changes on this line: gh #581 and gh #352 add cases to exported
+Five interface changes on this line: gh #581 and gh #352 add cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
-`run` into an ordered plan, and gh #407 (below) opened the line with a
-host-import addition.
+`run` into an ordered plan, gh #354 (below) gives commands a read of the session
+they run in, and gh #407 (below) opened the line with a host-import addition.
+
+### gh #354: `command` can read the session's own turns
+
+`/handoff` could not see the conversation it was asked to hand off: `run(argument)`
+carries the inline argument and nothing else, so the extension shipped a static
+notice where its document belonged. A new host-package interface (ADR-0052), imported
+by the `command` world:
+
+```wit
+// wit/deps/lca-host/session.wit
+interface session-turns {
+  use types.{message};
+  /// The most recent display turns, newest last, at most `max-turns` of them.
+  get-recent-turns: func(max-turns: u32) -> list<message>;
+}
+```
+
+**Always granted** - no manifest capability, no consent text: reading the session one
+is already inside is not a gated act. The host resolves it through the **display view**
+the transcript reads (tip ancestry followed, context edits applied, compaction
+summaries in place of what they replaced), so an abandoned branch is not in it and a
+message a transform removed is not either. **Reasoning blocks are not in the feed**: a
+handoff document is the conversation, and a model's private reasoning (and its replay
+signature) is neither addressed to the next agent nor safe to paste into an artefact.
+
+`max-turns` is a **request**: the host caps it at 200 turns, cuts any single message at
+4 KiB head-and-tail, and keeps the whole answer under 256 KiB by spending the budget
+from the newest end on whole turns. A guest cannot pull an unbounded document out of
+the session it is inside.
+
+**The same change gives the `command` world `completion` and `fs`.** Both were
+reachable from the tool and compaction worlds only, so a command guest could declare
+`[capabilities.completion]` and `[capabilities.fs]` in its manifest and call neither -
+which is the other half of why `/handoff` had a notice instead of a document. Denied by
+default like every capability; the manifest's grant raises them.
+
+**Nothing breaks for an existing guest.** All three are imports, and the host
+satisfies them whether or not a guest uses them, so a command component built before
+this line keeps loading and running (the argument `world-tool.wit` makes for `tools`
+and `net`).
+
+**What an author must do:** nothing, unless you want the feed. Then rebuild against
+the 0.7 `wit/` (each world's `wit_bindgen::generate!` maps exactly the imports it
+declares, so a guest that does not add the import needs no change) and call
+`get-recent-turns`. An empty or not-yet-started session answers an empty list rather
+than an error.
 
 ### gh #123: `command` gains typed completions and ordered effects
 

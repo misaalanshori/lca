@@ -7,6 +7,17 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Changed
+- **`/handoff` writes the real conversation instead of a notice** (gh #354). Its first
+  step - "take a snapshot of the session" - had no channel: a command was handed the
+  inline argument and nothing else, so the document could not be built and the command
+  printed an apology naming the seam. A command can now read the session's own turns
+  through a host import that is always granted, resolved through the same display view
+  the transcript shows, so an abandoned branch is not in it and an edited-away message
+  is not either. A model's private reasoning never crosses it. The host caps what a
+  command may pull (200 turns, 4 KiB per message, 256 KiB per answer). The handoff
+  artifact lands where it always said it would, and the document is handed back as the
+  session's next checkpoint. The same change gave command extensions the `completion`
+  and `fs` capabilities their manifests could declare and their code could not call.
 - **A slash command from an extension can now do several things in order, ask you a
   question, switch session, and choose a model** (gh #123). It returns a plan - insert
   text, submit a prompt, send a message, switch session, set model, show a notice, or a

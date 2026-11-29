@@ -103,7 +103,7 @@ private = "read-write"
 home-config = "read"
 ```
 
-Import interface: `lca:host/fs`. Open, read, write, list, and stat functions taking a scope name and a path relative to that scope.
+Import interface: `lca:host/fs`. Open, read, write, list, and stat functions taking a scope name and a path relative to that scope. The `tool` world imports it, and (gh #354) the `command` world does too, so a command can write the artefact it produces without going through a tool.
 
 | Scope | Resolves to | Typical use |
 |---|---|---|
@@ -265,6 +265,20 @@ State is **not secret-grade**: secrets go in `credentials`. It never enters a se
 
 On denial: a bad key or an over-cap write returns an invalid error; a read of an absent key returns `none`.
 
+### session-turns
+
+Always granted. Never declared in a manifest and never shown at install time (like `log`). The conversation the extension is running in, resolved through the **display view** the transcript itself reads (gh #354, ADR-0052).
+
+Import interface: `lca:host/session-turns`, imported by the `command` world. `get-recent-turns(max-turns)` returns `list<message>` - the host package's own copy of the message record - oldest first, newest last.
+
+Gating: none on *who* may ask (reading the session one is already inside is not a consent-gated act) and three on *how much*: the request is clamped to 200 turns, each message's text is cut at 4 KiB head-and-tail with a marker, and the whole answer is kept under 256 KiB by spending that budget from the newest end on whole turns. All three numbers live in `lca-tools::capabilities` with the measurement that chose them beside the constant.
+
+What is in it: the tip's ancestry (an abandoned branch is not "the conversation"), context edits applied, a compaction summary standing in for the range it replaced, and tool calls riding the assistant message that asked for them. What is not: the host's system prompt (it is instruction, not conversation, and it names the agent's runtime configuration), and **reasoning blocks with their replay signatures** (a document an extension writes is the conversation; a model's private reasoning is not addressed to the next agent).
+
+What it cannot enforce: the untrusted-project rule bounds what a *document* an extension builds may quote, and the host enforces only the half the transcript already enforces. Keeping a project's own secrets out of an artefact the extension writes into the workspace is the extension's obligation, exactly as it is for anything else it writes.
+
+On denial: there is nothing to deny - an empty or not-yet-started session answers an empty list, which is a fact rather than a failure. A host with no session installed answers the same.
+
 ### oauth
 
 Grants the loopback authorization flow. The extension never binds a port.
@@ -373,7 +387,7 @@ Grants the right to ask the host for a response from whichever provider is curre
 reason = "Summarizes older parts of the conversation when compacting."
 ```
 
-Import interface: `lca:host/completion`. A request function taking a message list and returning a response, using the same typed shape the `provider` world's own streaming events resolve into. The host records the usage and cost of each request on the session record that caused it, a `compaction` record for a summarization call, so the spend shows up in session cost. Tool-driven completions attribute the same way: the turn installs its own backend into handles that carry none, stamps each call's spend onto its result (`extras.usage`), and folds it into the turn totals the stats sum (#49). Every request the host makes through this capability carries an explicit generation budget, riding the request's non-structural extras as `max-tokens`: `floor(0.8 × reserve)` derived from the same reserve the compaction trigger uses, so the budget scales with the model's published window (4096 only as the stopgap for an unknown reserve — `docs/compaction.md`'s rule). An endpoint's own default never decides when a summarization is cut; the strategy pairs the budget with a bounded, structured summary prompt, and a generation that still ends on the cap surfaces as a failure naming the number and, when it is our own budget that cut it, that it is ours (gh #169, gh #594).
+Import interface: `lca:host/completion`, imported by the `compaction` world and (gh #354) the `command` world. A request function taking a message list and returning a response, using the same typed shape the `provider` world's own streaming events resolve into. The host records the usage and cost of each request on the session record that caused it, a `compaction` record for a summarization call, so the spend shows up in session cost. Tool-driven completions attribute the same way: the turn installs its own backend into handles that carry none, stamps each call's spend onto its result (`extras.usage`), and folds it into the turn totals the stats sum (#49). Every request the host makes through this capability carries an explicit generation budget, riding the request's non-structural extras as `max-tokens`: `floor(0.8 × reserve)` derived from the same reserve the compaction trigger uses, so the budget scales with the model's published window (4096 only as the stopgap for an unknown reserve — `docs/compaction.md`'s rule). An endpoint's own default never decides when a summarization is cut; the strategy pairs the budget with a bounded, structured summary prompt, and a generation that still ends on the cap surfaces as a failure naming the number and, when it is our own budget that cut it, that it is ours (gh #169, gh #594).
 
 This keeps the extension graph a star with the host at the center: an extension holding `completion` never calls another extension directly, it asks the host, and the host routes to the active provider. This is the reasoning already established in ADR-0008 for why extension-to-extension calls are not supported.
 
