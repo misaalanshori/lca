@@ -111,7 +111,10 @@ fn compaction_summary_lands_in_the_transcript() {
         "42 tokens were summarised".to_string(),
     ));
     assert!(chat.poll_compact(), "the summary repaints");
-    let frame = chat.transcript.render(100, &lca_ui::Theme::default()).join("\n");
+    let frame = chat
+        .transcript
+        .render(100, &lca_ui::Theme::default())
+        .join("\n");
     assert!(
         frame.contains("[compaction]"),
         "the summary lands in history as a card:\n{frame}"
