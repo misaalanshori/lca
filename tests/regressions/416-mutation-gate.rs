@@ -412,8 +412,55 @@ fn a_gate_that_cannot_run_reports_error_or_refuses_the_arguments() {
         String::from_utf8_lossy(&no_diff.stderr)
     );
 
-    // A stub that fails: the tool broke, the reports are absent, and the
-    // verdict must not be PASS.
+    // A stub that writes a *clean-looking* report and exits 4 (baseline
+    // failed): this is the shape CI produced on the first run of the gate - no
+    // `nextest`, so the unmutated suite failed, `missed.txt` was empty, and the
+    // gate read that as a pass. An empty report is only trustworthy when the
+    // run that wrote it says nothing failed.
+    let baseline_failed = scratch.write(
+        "baseline-failed.sh",
+        &STUB.replace(
+            "echo \"stub: wrote $out\"",
+            "echo 'FAILED Unmutated baseline'; exit 4",
+        ),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut perms = std::fs::metadata(&baseline_failed)
+            .expect("stat")
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&baseline_failed, perms).expect("chmod");
+    }
+    let output = Command::new("bash")
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("gate")
+        .arg("--diff")
+        .arg(&diff)
+        .env("MUTANTS_BIN", &baseline_failed)
+        .env("MUTANTS_OUT", scratch.path("out-baseline"))
+        .env("MUTANTS_BUDGET", "600")
+        .output()
+        .expect("run scripts/mutants.sh");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "an unmutated suite that failed proves nothing about the mutants:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        stderr.contains("the unmutated suite failed (exit 4)"),
+        "and the user reads why:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("MUTATION-GATE: ERROR"),
+        "a baseline failure reads ERROR, never PASS:\n{stdout}"
+    );
+
+    // A stub that fails outright: the reports are absent, and the verdict must
+    // not be PASS.
     let broken = scratch.write(
         "broken.sh",
         "#!/usr/bin/env bash\necho 'cc: error: something broke' >&2\nexit 1\n",
@@ -738,7 +785,19 @@ fn the_workflow_wires_the_gate_to_the_diff_and_forwards_the_scripts_verdict() {
         );
     }
 
+    // `test_tool = "nextest"`: without the runner the baseline fails, and the
+    // first CI run of this job proved the gate misread that as a pass until the
+    // script learned exit 4.
+    assert!(
+        gate.contains("tool: cargo-nextest"),
+        "the gate job installs the runner the config names: {gate}"
+    );
+
     let sweep = job(&workflow, "sweep");
+    assert!(
+        sweep.contains("tool: cargo-nextest"),
+        "and so does the sweep: {sweep}"
+    );
     assert!(
         sweep.contains("timeout-minutes:"),
         "the sweep has its own (larger) ceiling: {sweep}"

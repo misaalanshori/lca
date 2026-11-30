@@ -92,6 +92,14 @@ jobs:
           # worker (cargo-mutants copies no `target/`; see `.cargo/mutants.toml`),
           # so the cache is what keeps a cold runner from paying for it twice.
           shared-key: mutation-gate
+      # Both tools: cargo-mutants is the mutator, and `test_tool = "nextest"` in
+      # `.cargo/mutants.toml` means the sweep runs the suite's own runner. The
+      # first CI run of this job had only the mutator, the baseline failed with
+      # `no such command: nextest`, and the gate read that as a pass until the
+      # script learned to classify exit 4.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: Install cargo-mutants (pinned)
         run: cargo install cargo-mutants --locked --version "$CARGO_MUTANTS_VERSION"
       - id: label
@@ -169,6 +177,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: mutation-sweep
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: Install cargo-mutants (pinned)
         run: cargo install cargo-mutants --locked --version "$CARGO_MUTANTS_VERSION"
       - name: Sweep tier ${{ matrix.tier }}

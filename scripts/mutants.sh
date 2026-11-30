@@ -366,6 +366,31 @@ for pkg in "${packages[@]}"; do
     status=${PIPESTATUS[0]}
     set -e
 
+    # cargo-mutants' exit codes (27.1.0, `exit_code.rs`): 0 nothing escaped, 2 a
+    # survivor, 3 a timeout, 4 the *unmutated* suite failed, 5 the diff does not
+    # match this tree, 6 the diff could not be parsed. Only 0/2/3 carry a report
+    # this script can classify; 4/5/6 mean the run said nothing about the
+    # mutants, and its report reads exactly like a clean one. Measured the hard
+    # way: the first CI run of the gate had no `nextest` installed, the baseline
+    # failed (exit 4), `missed.txt` was empty, and the gate reported PASS.
+    if [ "$mode" = "gate" ]; then
+        case "$status" in
+            0 | 2 | 3) ;;
+            4)
+                echo "mutants: $pkg: the unmutated suite failed (exit 4) - a red suite or a missing test runner proves nothing about the mutants" >&2
+                failed=1
+                ;;
+            5)
+                echo "mutants: $pkg: the diff does not match this tree (exit 5) - the gate must diff the base against the tree it reads" >&2
+                failed=1
+                ;;
+            6)
+                echo "mutants: $pkg: the diff could not be parsed (exit 6)" >&2
+                failed=1
+                ;;
+        esac
+    fi
+
     if [ ! -f "$out/outcomes.json" ] &&
         grep -qE 'Found 0 mutants|Diff file is empty|Diff changes no Rust source files|No mutants to filter' "$report/run.log"; then
         # No file to report on because there was nothing to mutate: every file
