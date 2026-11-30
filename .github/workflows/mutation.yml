@@ -159,17 +159,46 @@ jobs:
             target/mutants/**/mutants.out/diff/**
           if-no-files-found: ignore
 
-  sweep:
-    name: mutation sweep (tier ${{ matrix.tier }})
+  plan:
+    name: plan the sweep
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    # Five hours: the whole-point of a schedule is that it may be slow, and the
-    # measured per-crate wall times in the testing plan are what set the cadence.
-    timeout-minutes: 300
+    timeout-minutes: 20
+    outputs:
+      entries: ${{ steps.matrix.outputs.entries }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup set profile minimal
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Install cargo-mutants (pinned)
+        run: cargo install cargo-mutants --locked --version "$CARGO_MUTANTS_VERSION"
+      - id: matrix
+        name: One job per crate, sharded to fit the ceiling
+        # The list comes from the inventory's one home (`--tier-list`), and the
+        # shard count from the mutants each crate actually generates
+        # (`--list`), so no package name and no shard count is copied into this
+        # file - both would drift from the thing they describe.
+        run: echo "entries=$(bash scripts/mutation-matrix.sh)" >>"$GITHUB_OUTPUT"
+
+  sweep:
+    name: sweep ${{ matrix.package }} ${{ matrix.shard }}/${{ matrix.shards }} (tier ${{ matrix.tier }})
+    needs: plan
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # A shard is `ceil(mutants / MUTATION_SHARD_TARGET)` at ~7.4 s per mutant
+    # (measured; see the testing plan), i.e. ~110 minutes for the default 900 -
+    # and a job killed by its own ceiling reports nothing, which is why the
+    # shard count exists instead of one job per crate.
+    timeout-minutes: 180
     strategy:
+      # Every shard's result matters: one crate's survivors must not hide
+      # another's, and a shard that fails must not cancel its siblings.
       fail-fast: false
       matrix:
-        tier: [2, 3]
+        include: ${{ fromJSON(needs.plan.outputs.entries) }}
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
@@ -182,29 +211,29 @@ jobs:
           tool: cargo-nextest
       - name: Install cargo-mutants (pinned)
         run: cargo install cargo-mutants --locked --version "$CARGO_MUTANTS_VERSION"
-      - name: Sweep tier ${{ matrix.tier }}
+      - name: Sweep tier ${{ matrix.tier }}, ${{ matrix.package }} shard ${{ matrix.shard }}/${{ matrix.shards }}
         shell: bash
         # `baseline`, not `check`: survivors on a whole-crate sweep are the
         # report (phase 2 worked from a list of 234), so the job fails only when
         # the sweep itself did not complete. Tier 1 is deliberately absent - it
-        # is the gate's set, and its survivors are asserted zero by
-        # tests/regressions/415-*.
+        # is the gate's set, and its survivors are argued one by one in
+        # docs/testing-plan.md section 13.
         run: |
           set -o pipefail
+          log="mutation-sweep-${{ matrix.package }}-${{ matrix.shard }}.log"
           status=0
-          bash scripts/mutants.sh baseline --tier ${{ matrix.tier }} 2>&1 \
-            | tee "mutation-sweep-tier${{ matrix.tier }}.log" \
+          bash scripts/mutants.sh baseline ${{ matrix.package }} \
+            --shard ${{ matrix.shard }}/${{ matrix.shards }} 2>&1 | tee "$log" \
             || status=${PIPESTATUS[0]}
-          sed -n '/^mutants: summary/,$p' "mutation-sweep-tier${{ matrix.tier }}.log" \
-            >>"$GITHUB_STEP_SUMMARY" || true
+          sed -n '/^mutants: summary/,$p' "$log" >>"$GITHUB_STEP_SUMMARY" || true
           exit "$status"
       - name: Keep the sweep's report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mutation-sweep-tier${{ matrix.tier }}
+          name: mutation-sweep-${{ matrix.package }}-${{ matrix.shard }}
           path: |
-            mutation-sweep-tier${{ matrix.tier }}.log
+            mutation-sweep-${{ matrix.package }}-${{ matrix.shard }}.log
             target/mutants/**/mutants.out/missed.txt
             target/mutants/**/mutants.out/timeout.txt
             target/mutants/**/mutants.out/unviable.txt

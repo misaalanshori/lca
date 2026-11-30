@@ -117,6 +117,8 @@ PACKAGE...            packages to mutate; default is the Tier 1 set, or - in
                       diff's Rust sources belong to
   --tier N            add tier N's packages (1, 2, 3); repeatable
   --diff FILE         the diff `gate` restricts mutants to (required by gate)
+  --tier-list N       print tier N\'s packages, one per line, and exit
+  --shard K/N         mutate only shard K of N (a scheduled sweep is several jobs)
 
 environment:
   MUTANTS_JOBS        worker processes (default: half the CPUs, at least 1)
@@ -141,6 +143,8 @@ mode="baseline"
 packages=()
 tiers=()
 diff_file=""
+tier_list=""
+shard=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -h | --help)
@@ -167,6 +171,22 @@ while [ $# -gt 0 ]; do
             diff_file="${1#--diff=}"
             shift
             ;;
+        --shard)
+            shard="${2:-}"
+            shift 2 || true
+            ;;
+        --shard=*)
+            shard="${1#--shard=}"
+            shift
+            ;;
+        --tier-list)
+            tier_list="${2:-}"
+            shift 2 || true
+            ;;
+        --tier-list=*)
+            tier_list="${1#--tier-list=}"
+            shift
+            ;;
         -*)
             echo "mutants: unknown option $1" >&2
             usage >&2
@@ -190,6 +210,29 @@ tier_packages() {
             ;;
     esac
 }
+
+# `K/N`, the tool's own spelling: a scheduled sweep of a 6,000-mutant crate is
+# several jobs, and each one has to know which slice it owns.
+if [ -n "$shard" ]; then
+    case "$shard" in
+        */*) ;;
+        *)
+            echo "mutants: --shard takes K/N, got $shard" >&2
+            exit 2
+            ;;
+    esac
+fi
+
+# A workflow that wants one job per crate reads the list from here rather than
+# copying it: the inventory has one home.
+if [ -n "$tier_list" ]; then
+    if ! list=$(tier_packages "$tier_list"); then
+        exit 2
+    fi
+    # shellcheck disable=SC2086  # one package per line
+    printf '%s\n' $list
+    exit 0
+fi
 
 for tier in "${tiers[@]}"; do
     if ! list=$(tier_packages "$tier"); then
@@ -352,6 +395,9 @@ for pkg in "${packages[@]}"; do
     extra_args=()
     if [ "$mode" = "gate" ]; then
         extra_args+=("--in-diff" "$diff_file")
+    fi
+    if [ -n "$shard" ]; then
+        extra_args+=("--shard" "$shard")
     fi
 
     echo "mutants: $pkg${features:+ (features: $features)} -> $out"

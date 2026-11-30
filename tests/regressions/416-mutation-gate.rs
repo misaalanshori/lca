@@ -111,6 +111,12 @@ done
 if [ -n "${STUB_LOG:-}" ]; then
     echo "$*" >>"$STUB_LOG"
 fi
+case "$*" in
+    *--list*)
+        for i in $(seq 1 "${STUB_LIST:-0}"); do echo "crates/x/src/lib.rs:$i: replace + with -"; done
+        exit 0
+        ;;
+esac
 out="$output/mutants.out"
 mkdir -p "$out/diff" "$out/log"
 for list in caught missed timeout unviable; do : >"$out/$list.txt"; done
@@ -793,6 +799,16 @@ fn the_workflow_wires_the_gate_to_the_diff_and_forwards_the_scripts_verdict() {
         "the gate job installs the runner the config names: {gate}"
     );
 
+    let plan = job(&workflow, "plan");
+    assert!(
+        plan.contains("scripts/mutation-matrix.sh"),
+        "the sweep's job list is derived, not copied: {plan}"
+    );
+    assert!(
+        plan.contains("outputs:") && plan.contains("entries:"),
+        "the plan job publishes the entry list the sweep consumes: {plan}"
+    );
+
     let sweep = job(&workflow, "sweep");
     assert!(
         sweep.contains("tool: cargo-nextest"),
@@ -803,11 +819,15 @@ fn the_workflow_wires_the_gate_to_the_diff_and_forwards_the_scripts_verdict() {
         "the sweep has its own (larger) ceiling: {sweep}"
     );
     assert!(
-        sweep.contains("--tier ${{ matrix.tier }}"),
-        "the sweep takes its package set from the tier inventory: {sweep}"
+        sweep.contains("needs: plan") && sweep.contains("fromJSON(needs.plan.outputs.entries)"),
+        "the sweep's matrix is the plan's: {sweep}"
     );
     assert!(
-        sweep.contains("baseline") && !sweep.contains("check --tier"),
+        sweep.contains("--shard ${{ matrix.shard }}/${{ matrix.shards }}"),
+        "each job knows which slice it owns: {sweep}"
+    );
+    assert!(
+        sweep.contains("baseline") && !sweep.contains("check ${{ matrix"),
         "a scheduled sweep records survivors instead of gating on them: {sweep}"
     );
     assert!(
@@ -816,11 +836,173 @@ fn the_workflow_wires_the_gate_to_the_diff_and_forwards_the_scripts_verdict() {
          job the gate exists to avoid): {sweep}"
     );
 
+    // No package name is copied into the workflow: the inventory has one home,
+    // and a copy here would be a list that silently stops matching it.
+    for line in workflow.lines() {
+        let candidate = line.trim().trim_start_matches("- ");
+        let bare = candidate.trim_matches('"');
+        if bare.starts_with("lca-") || TIER3.contains(&bare) {
+            panic!(
+                "the workflow names a package (`{candidate}`); read it from --tier-list instead"
+            );
+        }
+    }
+
     // And the YAML-parse gate reads this file: a workflow that does not parse
     // is a check that never runs.
     let ci = read(".github/workflows/ci.yml");
     assert!(
         ci.contains(".github/workflows/mutation.yml"),
         "the workflow-syntax gate parses mutation.yml too"
+    );
+}
+
+/// Run `scripts/mutation-matrix.sh` with the stub answering `--list`.
+fn matrix(scratch: &Scratch, env: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    let stub = scratch.write("stub.sh", STUB);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut perms = std::fs::metadata(&stub).expect("stat").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&stub, perms).expect("chmod");
+    }
+    let mut cmd = Command::new("bash");
+    cmd.arg(root().join("scripts/mutation-matrix.sh"))
+        .env("MUTANTS_BIN", &stub);
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
+    let output = cmd.output().expect("run scripts/mutation-matrix.sh");
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+// Verifies: gh #416 - **the scheduled sweep's job list is derived from the
+// inventory and the measured mutant counts**, and a crate too big for one job's
+// ceiling is sharded rather than truncated. A job killed by its own ceiling
+// reports nothing: that is the failure this row exists to prevent, and the two
+// cases below are the two ends of it.
+#[test]
+#[cfg(unix)]
+fn the_sweep_matrix_shards_a_big_crate_and_keeps_a_small_one_whole() {
+    let scratch = Scratch::new("matrix");
+
+    let (code, stdout, stderr) = matrix(
+        &scratch,
+        &[
+            ("STUB_LIST", "2500"),
+            ("MUTATION_SHARD_TARGET", "1000"),
+            ("MUTATION_TIERS", "2"),
+        ],
+    );
+    assert_eq!(code, Some(0), "{stdout}\n{stderr}");
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|err| panic!("{err}: {stdout}"));
+    // Tier 2's seven crates, three shards each (2500 over a 1000 target).
+    assert_eq!(
+        entries.len(),
+        7 * 3,
+        "one entry per (crate, shard): {stdout}"
+    );
+    let named: Vec<&str> = entries
+        .iter()
+        .map(|e| e["package"].as_str().expect("package is a string"))
+        .collect();
+    for package in TIER2 {
+        assert!(
+            named.contains(package),
+            "the inventory's {package} is planned"
+        );
+    }
+    for entry in &entries {
+        assert_eq!(entry["shards"], 3, "2500 mutants over 1000 is three shards");
+        assert_eq!(entry["tier"], 2, "the tier travels with the entry");
+        let shard = entry["shard"].as_u64().expect("shard is a number");
+        assert!(
+            (1..=3).contains(&shard),
+            "shards are numbered 1..=n, got {shard}"
+        );
+    }
+
+    // One small crate stays one job.
+    let (code, stdout, stderr) = matrix(&scratch, &[("STUB_LIST", "5"), ("MUTATION_TIERS", "3")]);
+    assert_eq!(code, Some(0), "{stdout}\n{stderr}");
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(stdout.trim()).unwrap_or_else(|err| panic!("{err}: {stdout}"));
+    assert_eq!(
+        entries.len(),
+        TIER3.len(),
+        "five mutants is one job per crate: {stdout}"
+    );
+    for entry in &entries {
+        assert_eq!(entry["shards"], 1, "{entry}");
+    }
+
+    // And a target of zero is refused rather than divided by.
+    let (code, _, stderr) = matrix(&scratch, &[("MUTATION_SHARD_TARGET", "0")]);
+    assert_eq!(
+        code,
+        Some(2),
+        "a zero shard target is a usage error: {stderr}"
+    );
+}
+
+// Verifies: gh #416 - **a shard travels to the tool, and a malformed one is
+// refused.** `--shard 2/7` is what the scheduled job passes; a bare `2` would be
+// a shard of one, i.e. a silent whole-crate sweep in a job sized for a slice.
+#[test]
+#[cfg(unix)]
+fn the_shard_flag_reaches_the_tool_and_a_malformed_one_is_refused() {
+    let scratch = Scratch::new("shard");
+    let stub = scratch.write("stub.sh", STUB);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut perms = std::fs::metadata(&stub).expect("stat").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&stub, perms).expect("chmod");
+    }
+    let log = scratch.path("stub.log");
+    let output = Command::new("bash")
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("baseline")
+        .arg("lca-config")
+        .arg("--shard")
+        .arg("2/7")
+        .env("MUTANTS_BIN", &stub)
+        .env("MUTANTS_OUT", scratch.path("out"))
+        .env("STUB_LOG", &log)
+        .env("MUTANTS_BUDGET", "600")
+        .output()
+        .expect("run scripts/mutants.sh");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        calls.contains("--shard 2/7"),
+        "the tool gets the shard, got:\n{calls}"
+    );
+
+    let bad = Command::new("bash")
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("baseline")
+        .arg("lca-config")
+        .arg("--shard=2")
+        .env("MUTANTS_BIN", &stub)
+        .output()
+        .expect("run scripts/mutants.sh");
+    assert_eq!(
+        bad.status.code(),
+        Some(2),
+        "a bare number is not K/N: {}",
+        String::from_utf8_lossy(&bad.stderr)
     );
 }
