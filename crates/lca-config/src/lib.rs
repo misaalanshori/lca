@@ -717,24 +717,9 @@ impl Config {
     }
 }
 
-/// The dotted key an `LCA_` environment variable sets, if it is one of the
-/// documented keys. Mapping is by enumeration, because underscores cannot be
-/// split back into dots unambiguously (`tool.timeout_seconds`).
-pub fn env_key_target(key: &str) -> Option<&'static str> {
-    KNOWN_KEYS
-        .iter()
-        .copied()
-        .find(|dotted| dotted_to_env_key(dotted) == key)
-}
-
 /// Build the `LCA_` environment map from the process environment.
 pub fn collect_env() -> BTreeMap<String, String> {
     std::env::vars()
         .filter(|(key, _)| key.starts_with("LCA_"))
         .collect()
-}
-
-/// The environment variable that sets `key`, inverse of [`env_key_target`].
-pub fn dotted_key_to_env(key: &str) -> String {
-    dotted_to_env_key(key)
 }

@@ -484,6 +484,8 @@ fn a_closed_vocabulary_refuses_the_same_word_from_both_channels() {
         ("ui.thinking", "full", "verbose"),
         ("ui.color", "auto", "rainbow"),
         ("markdown.codeblock_border", "horizontal", "rounded"),
+        ("terminal.hyperlinks", "auto", "rainbow"),
+        ("terminal.images", "iterm2", "rainbow"),
     ] {
         from_env(key, good).unwrap_or_else(|err| panic!("env {key}={good}: {err}"));
         let file = from_file("closed-vocab", key, &format!("\"{good}\""));
@@ -654,10 +656,11 @@ fn the_merge_source_labels_are_the_ones_settings_shows() {
     assert_eq!(MergeSource::Default.to_string(), "default");
 }
 
-// Verifies: gh #415 - the environment channel resolves the *inverse* map too:
-// each documented key has an `LCA_` spelling, and a key's source is attributed
-// to the environment. `env_key_target`'s body and its comparison were mutable
-// into "no key matches", which would make every variable inert.
+// Verifies: gh #415 - the environment channel maps each documented key to its
+// `LCA_` spelling and attributes the source to the environment. (The two public
+// helpers that spelled this map in both directions, `env_key_target` and
+// `dotted_key_to_env`, had no caller anywhere in the workspace - found by this
+// cycle's sweep - so they were deleted rather than tested.)
 #[test]
 fn the_environment_channel_maps_a_dotted_key_both_ways() {
     let config = Config::load(&lca_config::LoadInput {
@@ -682,4 +685,74 @@ fn the_environment_channel_maps_a_dotted_key_both_ways() {
     })
     .expect("an unknown LCA_ variable is ignored");
     assert_eq!(config.source_of("not.a.key"), MergeSource::Default);
+}
+
+// Verifies: gh #415 - `collect_env` reads the process environment and keeps only
+// `LCA_` variables: its body was replaceable by an empty map (every variable
+// inert) or by a fabricated one, and its only caller is `lca-cli`, outside this
+// package - so this package's own suite could not see it.
+#[test]
+fn collect_env_keeps_only_lca_variables() {
+    unsafe {
+        std::env::set_var("LCA_415_COLLECTED", "yes");
+        std::env::set_var("LCA415_NOT_PREFIXED", "no");
+    }
+    let env = lca_config::collect_env();
+    assert_eq!(
+        env.get("LCA_415_COLLECTED").map(String::as_str),
+        Some("yes")
+    );
+    assert!(
+        !env.contains_key("LCA415_NOT_PREFIXED"),
+        "only the `LCA_` prefix is kept"
+    );
+    unsafe {
+        std::env::remove_var("LCA_415_COLLECTED");
+        std::env::remove_var("LCA415_NOT_PREFIXED");
+    }
+}
+
+// Verifies: gh #415 - the indent key's file spelling is a *short single line*:
+// eight characters are fine, nine are not, and a newline is not. The guard's
+// `contains('\n') || len > 8` had each half mutable independently.
+#[test]
+fn a_code_block_indent_is_short_and_single_line() {
+    for good in ["", "  ", "        "] {
+        let literal = format!("{good:?}").replace('"', "\"");
+        assert!(
+            from_file("indent-ok", "markdown.code_block_indent", &literal).is_ok(),
+            "indent {good:?} is accepted"
+        );
+    }
+    for bad in ["\"         \"", "\"a\\nb\"", "\"x          y\""] {
+        let err = from_file("indent-bad", "markdown.code_block_indent", bad).expect_err("refused");
+        assert!(
+            err.to_string().contains("short single-line indent"),
+            "{bad}: {err}"
+        );
+    }
+    // The env channel agrees, through the same rule.
+    assert!(from_env("markdown.code_block_indent", "  ").is_ok());
+    from_env("markdown.code_block_indent", "         ").expect_err("nine is long");
+}
+
+// Verifies: gh #415 - `flatten` keeps an integer leaf: the inventory that
+// `/settings` lists is built from it, and the `Integer` arm was deletable (every
+// numeric setting then vanished from the listing while still applying).
+#[test]
+fn the_inventory_lists_an_integer_leaf() {
+    let dir = scratch("inventory-integer");
+    let path = dir.join("user.toml");
+    write(&path, "compaction.reserve_tokens = 1234\n");
+    let config = Config::load(&lca_config::LoadInput {
+        user_file: Some(path),
+        ..Default::default()
+    })
+    .expect("loads");
+    let listed = config
+        .resolved()
+        .find(|(key, _, _)| *key == "compaction.reserve_tokens")
+        .map(|(_, value, _)| value)
+        .unwrap_or_default();
+    assert_eq!(listed, "1234", "the integer is listed with its value");
 }

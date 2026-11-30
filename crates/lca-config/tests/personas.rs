@@ -602,3 +602,33 @@ fn a_loaded_persona_carries_the_layer_it_came_from() {
         "the project file's persona is the project layer"
     );
 }
+
+// Verifies: gh #415 - a persona table of the wrong *shape* names the type it
+// found: `personas = "x"` and an entry that is not a table both go through
+// `type_name`, whose body was mutable into an empty string ("got " with nothing
+// after it).
+#[test]
+fn a_wrong_persona_shape_names_what_it_found() {
+    let dir = scratch("persona-shape");
+    for (i, (text, expected)) in [
+        ("personas = \"plan\"\n", "got a string"),
+        ("personas = 3\n", "got an integer"),
+        ("[personas]\nplan = 3\n", "got an integer"),
+        ("[personas]\nplan = [\"model\"]\n", "got a list"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = dir.join(format!("shape{i}.toml"));
+        write(&path, text);
+        let err = Config::load(&lca_config::LoadInput {
+            user_file: Some(path),
+            ..Default::default()
+        })
+        .expect_err("refused");
+        assert!(
+            err.to_string().contains(expected),
+            "{text:?} should say {expected:?}: {err}"
+        );
+    }
+}
