@@ -56,19 +56,43 @@ case "$TARGET" in
 esac
 
 entries=()
-for tier in $TIERS; do
-    tier_list=$(bash scripts/mutants.sh --tier-list "$tier")
-    for pkg in $tier_list; do
-        # `--list` prints one mutant per line and does not build anything, which
-        # is why the plan job is seconds rather than the sweep itself.
-        count=$("$mutants_bin" mutants -p "$pkg" --list 2>/dev/null | grep -c . || true)
-        shards=$(((count + TARGET - 1) / TARGET))
-        [ "$shards" -lt 1 ] && shards=1
-        for shard in $(seq 1 "$shards"); do
-            entries+=("{\"tier\":$tier,\"package\":\"$pkg\",\"shard\":$shard,\"shards\":$shards}")
+# `MUTATION_PACKAGES` is a manual re-run's scope (a workflow dispatch picks an
+# audit target without editing the inventory): one package or a list, in the
+# tier it belongs to.
+if [ -n "${MUTATION_PACKAGES:-}" ]; then
+    PLANNED=""
+    for pkg in ${MUTATION_PACKAGES//,/ }; do
+        for tier in $TIERS; do
+            if bash scripts/mutants.sh --tier-list "$tier" | grep -qx "$pkg"; then
+                PLANNED+="$tier:$pkg "
+            fi
         done
-        echo "mutation-matrix: $pkg $count mutants -> $shards job(s)" >&2
     done
+    if [ -z "$PLANNED" ]; then
+        echo "mutation-matrix: MUTATION_PACKAGES names no package of tier(s) $TIERS" >&2
+        exit 2
+    fi
+else
+    PLANNED=""
+    for tier in $TIERS; do
+        for pkg in $(bash scripts/mutants.sh --tier-list "$tier"); do
+            PLANNED+="$tier:$pkg "
+        done
+    done
+fi
+
+for scoped in $PLANNED; do
+    tier=${scoped%%:*}
+    pkg=${scoped#*:}
+    # `--list` prints one mutant per line and does not build anything, which is
+    # why the plan job is seconds rather than the sweep itself.
+    count=$("$mutants_bin" mutants -p "$pkg" --list 2>/dev/null | grep -c . || true)
+    shards=$(((count + TARGET - 1) / TARGET))
+    [ "$shards" -lt 1 ] && shards=1
+    for shard in $(seq 1 "$shards"); do
+        entries+=("{\"tier\":$tier,\"package\":\"$pkg\",\"shard\":$shard,\"shards\":$shards}")
+    done
+    echo "mutation-matrix: $pkg $count mutants -> $shards job(s)" >&2
 done
 
 printf '[%s]\n' "$(

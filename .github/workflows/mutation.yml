@@ -47,6 +47,11 @@ on:
     # docs/testing-plan.md section 13 with the per-crate wall times.
     - cron: "41 3 * * 6"
   workflow_dispatch:
+    inputs:
+      packages:
+        description: "Audit scope: packages from the tier inventory, comma separated (empty = the whole inventory)"
+        required: false
+        default: ""
 
 env:
   CARGO_TERM_COLOR: always
@@ -181,6 +186,10 @@ jobs:
         # shard count from the mutants each crate actually generates
         # (`--list`), so no package name and no shard count is copied into this
         # file - both would drift from the thing they describe.
+        env:
+          # A manual run can audit one crate (`gh workflow run mutation.yml -f
+          # packages=lca-provider`) without editing the inventory.
+          MUTATION_PACKAGES: ${{ inputs.packages }}
         run: echo "entries=$(bash scripts/mutation-matrix.sh)" >>"$GITHUB_OUTPUT"
 
   sweep:

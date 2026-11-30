@@ -805,6 +805,10 @@ fn the_workflow_wires_the_gate_to_the_diff_and_forwards_the_scripts_verdict() {
         "the sweep's job list is derived, not copied: {plan}"
     );
     assert!(
+        plan.contains("MUTATION_PACKAGES:"),
+        "a manual run's scope reaches the planner: {plan}"
+    );
+    assert!(
         plan.contains("outputs:") && plan.contains("entries:"),
         "the plan job publishes the entry list the sweep consumes: {plan}"
     );
@@ -941,6 +945,15 @@ fn the_sweep_matrix_shards_a_big_crate_and_keeps_a_small_one_whole() {
     for entry in &entries {
         assert_eq!(entry["shards"], 1, "{entry}");
     }
+
+    // A manual run's scope must be a package of the inventory, not a typo that
+    // sweeps nothing and reports success.
+    let (code, _, stderr) = matrix(&scratch, &[("MUTATION_PACKAGES", "lca-nonsense")]);
+    assert_eq!(
+        code,
+        Some(2),
+        "an unknown audit scope is a usage error: {stderr}"
+    );
 
     // And a target of zero is refused rather than divided by.
     let (code, _, stderr) = matrix(&scratch, &[("MUTATION_SHARD_TARGET", "0")]);
