@@ -26,6 +26,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 
 fn root() -> PathBuf {
@@ -64,9 +65,11 @@ const TIER3: &[&str] = &[
     "lca-ui",
 ];
 
+#[cfg(unix)]
 /// A scratch directory that goes away with the row.
 struct Scratch(PathBuf);
 
+#[cfg(unix)]
 impl Scratch {
     fn new(label: &str) -> Self {
         let base =
@@ -87,17 +90,20 @@ impl Scratch {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(unix)]
 /// A `cargo-mutants` that writes the four list files the script classifies,
 /// with counts from the environment, and records its argv in `$STUB_LOG`.
 ///
 /// Its report format mirrors the real tool's: `missed.txt` holds
 /// `path:line:col: description` with no package name (the script adds it).
+#[cfg(unix)]
 const STUB: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
 output=""
@@ -144,6 +150,7 @@ total=$(( ${STUB_MISSED:-0} + ${STUB_TIMEOUT:-0} + ${STUB_UNVIABLE:-0} ))
 echo "stub: wrote $out"
 "#;
 
+#[cfg(unix)]
 /// The argv the stub saw, one invocation per line.
 #[derive(Debug, Default)]
 struct GateRun {
@@ -153,6 +160,7 @@ struct GateRun {
     calls: Vec<String>,
 }
 
+#[cfg(unix)]
 impl GateRun {
     fn verdict(&self) -> String {
         self.stdout
@@ -163,6 +171,7 @@ impl GateRun {
     }
 }
 
+#[cfg(unix)]
 /// Run `scripts/mutants.sh` with the stub as `cargo-mutants`.
 fn gate(scratch: &Scratch, diff: &str, env: &[(&str, &str)]) -> GateRun {
     let stub = scratch.write("stub.sh", STUB);
@@ -202,8 +211,10 @@ fn gate(scratch: &Scratch, diff: &str, env: &[(&str, &str)]) -> GateRun {
     }
 }
 
+#[cfg(unix)]
 /// A diff that touches one crate's and one extension's `src/`, plus a test file
 /// that must not name a package.
+#[cfg(unix)]
 const DIFF_WITH_SOURCES: &str = "\
 diff --git a/crates/lca-permissions/src/shell/tokens.rs b/crates/lca-permissions/src/shell/tokens.rs
 --- a/crates/lca-permissions/src/shell/tokens.rs
@@ -225,8 +236,10 @@ diff --git a/crates/lca-permissions/tests/net.rs b/crates/lca-permissions/tests/
 +y
 ";
 
+#[cfg(unix)]
 /// A diff that changes only tests and docs: a PR that cannot break a product
 /// branch, so the gate has nothing to mutate.
+#[cfg(unix)]
 const DIFF_WITHOUT_SOURCES: &str = "\
 diff --git a/crates/lca-permissions/tests/net.rs b/crates/lca-permissions/tests/net.rs
 --- a/crates/lca-permissions/tests/net.rs
@@ -861,6 +874,7 @@ fn the_workflow_wires_the_gate_to_the_diff_and_forwards_the_scripts_verdict() {
     );
 }
 
+#[cfg(unix)]
 /// Run `scripts/mutation-matrix.sh` with the stub answering `--list`.
 fn matrix(scratch: &Scratch, env: &[(&str, &str)]) -> (Option<i32>, String, String) {
     let stub = scratch.write("stub.sh", STUB);
