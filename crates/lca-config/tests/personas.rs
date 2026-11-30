@@ -560,3 +560,45 @@ fn a_personas_bookkeeping_answers_are_its_own() {
         "the refusal's text is what the user reads"
     );
 }
+
+// Verifies: gh #415 - the *provenance* of a loaded persona is the layer it came
+// from. The loader's `MergeSource` → `PersonaSource` mapping had its
+// `ProjectFile` arm deletable: a project persona then arrived as a user one,
+// which applies without trust (FR-PERM-9) and wins the wholesale-replace rule
+// by insertion order - so the verdict looked right while the block was gone.
+#[test]
+fn a_loaded_persona_carries_the_layer_it_came_from() {
+    let dir = scratch("persona-provenance");
+    write(
+        &dir.join("user.toml"),
+        "[personas.mine]\nmodel = \"user-model\"\n",
+    );
+    write(
+        &dir.join("project.toml"),
+        "[personas.shared]\nmodel = \"project-model\"\n",
+    );
+    let config = Config::load(&lca_config::LoadInput {
+        user_file: Some(dir.join("user.toml")),
+        project_file: Some(dir.join("project.toml")),
+        trusted: true,
+        ..Default::default()
+    })
+    .expect("load");
+    let available = config.personas().available(true);
+    let source_of = |name: &str| {
+        available
+            .iter()
+            .find(|(candidate, _, _)| *candidate == name)
+            .map(|(_, _, source)| *source)
+    };
+    assert_eq!(
+        source_of("mine"),
+        Some(PersonaSource::UserFile),
+        "the user file's persona is the user layer"
+    );
+    assert_eq!(
+        source_of("shared"),
+        Some(PersonaSource::ProjectFile),
+        "the project file's persona is the project layer"
+    );
+}

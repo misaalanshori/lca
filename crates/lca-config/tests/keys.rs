@@ -459,3 +459,76 @@ fn a_non_boolean_show_hardware_cursor_is_refused_at_load_naming_the_key() {
         "and says what was expected: {text}"
     );
 }
+
+// Verifies: gh #415 - a catalog id's charset rule is all three classes: a dot,
+// a slash or a space is refused, and each of letters/digits/`-`/`_` is not.
+// The `||` chain in `is_valid_catalog_id` was mutable into `&&` (which no
+// character satisfies, so every id passed the charset half).
+#[test]
+fn a_catalog_id_is_letters_digits_dash_underscore_only() {
+    for good in ["acme", "ACME-corp_2", "a", "0", "x-y_z"] {
+        assert!(lca_config::is_valid_catalog_id(good), "{good} is valid");
+    }
+    for bad in ["", "acme.corp", "a/b", "a b", "../x", "a\\b", "é"] {
+        assert!(!lca_config::is_valid_catalog_id(bad), "{bad} is invalid");
+    }
+}
+
+// Verifies: gh #415 - the free-text string keys are routed: `ui.theme`,
+// `shell.path` and `shell.command_prefix` are ordinary strings (their `match`
+// arm was deletable, which would refuse them as unknown keys), and
+// `terminal.hyperlinks`/`terminal.images` take the boolean and string spellings
+// the type allows (`false` as a TOML bool for both; the string forms too).
+#[test]
+fn the_free_text_and_terminal_image_keys_keep_their_spellings() {
+    let root = scratch("free-text");
+    let path = root.join("user.toml");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    std::fs::write(
+        &path,
+        "ui.theme = \"plain\"\nshell.path = \"/bin/bash\"\nshell.command_prefix = \"pre\"\nterminal.hyperlinks = false\nterminal.images = false\n",
+    )
+    .expect("write");
+    let config = Config::load(&LoadInput {
+        user_file: Some(path),
+        ..Default::default()
+    })
+    .expect("loads");
+    assert_eq!(config.source_of("ui.theme"), MergeSource::UserFile);
+    assert_eq!(config.shell_path(), Some("/bin/bash"));
+    assert_eq!(config.shell_command_prefix(), Some("pre"));
+    assert_eq!(config.terminal_hyperlinks(), "false");
+    assert_eq!(config.terminal_images(), "false");
+
+    // The string spellings of the same two keys.
+    let path = root.join("user2.toml");
+    std::fs::write(
+        &path,
+        "terminal.hyperlinks = \"auto\"\nterminal.images = \"iterm2\"\n",
+    )
+    .expect("write");
+    let config = Config::load(&LoadInput {
+        user_file: Some(path),
+        ..Default::default()
+    })
+    .expect("loads");
+    assert_eq!(config.terminal_hyperlinks(), "auto");
+    assert_eq!(config.terminal_images(), "iterm2");
+}
+
+// Verifies: gh #415 - an integer leaf survives `flatten`: a count key set as a
+// TOML integer reaches its getter (the `Integer` arm of the layer walk was
+// deletable, which drops every numeric setting on the floor).
+#[test]
+fn an_integer_leaf_reaches_its_getter() {
+    let root = scratch("integer-leaf");
+    let path = root.join("user.toml");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    std::fs::write(&path, "compaction.reserve_tokens = 1234\n").expect("write");
+    let config = Config::load(&LoadInput {
+        user_file: Some(path),
+        ..Default::default()
+    })
+    .expect("loads");
+    assert_eq!(config.compaction_reserve_tokens(), 1234);
+}
