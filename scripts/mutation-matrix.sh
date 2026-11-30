@@ -95,7 +95,10 @@ for scoped in $PLANNED; do
     echo "mutation-matrix: $pkg $count mutants -> $shards job(s)" >&2
 done
 
+# `${arr[*]}` on an empty array is the same bash-3.2 hazard as `${arr[@]}`, and
+# the join is by comma, so the expansion is spelled out rather than quoted.
 printf '[%s]\n' "$(
     IFS=,
-    echo "${entries[*]}"
+    # shellcheck disable=SC2048  # the comma join is the point
+    echo ${entries[*]+"${entries[*]}"}
 )"

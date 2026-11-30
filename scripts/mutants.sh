@@ -253,6 +253,12 @@ if [ -n "$tier_list" ]; then
     exit 0
 fi
 
+# bash 3.2 (macOS's /bin/bash) calls `"${arr[@]}"` on an *empty* array an
+# unbound variable under `set -u`; bash 4.4+ does not. The macOS CI leg runs
+# this script, so every array expansion below is written for the older shell:
+# `${arr[@]+"${arr[@]}"}` is empty when the array is, and a count guard is used
+# where a loop would otherwise iterate nothing.
+if [ ${#tiers[@]} -gt 0 ]; then
 for tier in "${tiers[@]}"; do
     if ! list=$(tier_packages "$tier"); then
         exit 2
@@ -260,6 +266,7 @@ for tier in "${tiers[@]}"; do
     # shellcheck disable=SC2206  # a tier list is a space-separated constant
     packages+=($list)
 done
+fi
 
 # In gate mode with no explicit selection, the diff decides the packages: a PR
 # pays only for the crates whose sources it touches. Every other mode defaults
@@ -302,7 +309,7 @@ if [ "$mode" = "gate" ] && [ ${#packages[@]} -eq 0 ]; then
     # crate, a renamed directory); `-p` would reject it and the gate would
     # report an error for a normal PR.
     kept=()
-    for pkg in "${packages[@]}"; do
+    for pkg in ${packages[@]+"${packages[@]}"}; do
         if [ -f "crates/$pkg/Cargo.toml" ] || [ -f "extensions/$pkg/Cargo.toml" ]; then
             kept+=("$pkg")
         fi
@@ -425,7 +432,8 @@ for pkg in "${packages[@]}"; do
     # tool can lie.
     set +e
     TMPDIR="$scratch" timeout "$remaining" \
-        "$mutants_bin" mutants -p "$pkg" "${feature_args[@]}" "${extra_args[@]}" \
+        "$mutants_bin" mutants -p "$pkg" \
+        ${feature_args[@]+"${feature_args[@]}"} ${extra_args[@]+"${extra_args[@]}"} \
         --jobs "$jobs" --output "$report" \
         2>&1 | tee "$report/run.log"
     status=${PIPESTATUS[0]}
@@ -516,7 +524,7 @@ mutants: summary ($mode, ${elapsed}s wall, jobs=$jobs)
   unviable           $total_unviable
 per package:
 SUMMARY
-for line in "${reports[@]}"; do echo "  $line"; done
+for line in ${reports[@]+"${reports[@]}"}; do echo "  $line"; done
 
 if [ ${#survivors[@]} -gt 0 ]; then
     echo "mutants: survived (the list to work through):"
