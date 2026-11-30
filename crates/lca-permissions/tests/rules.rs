@@ -222,10 +222,12 @@ fn program_valued_flags_review_in_a_trusted_folder() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// Verifies: gh #415 - the glob's backtracking step advances the pattern by one,
-// not by a multiplication: `a*b` must match `acb` (a star that consumed `c`),
-// and `axxb`. With the step mutated, the retry loop loses the star's position
-// and the match fails.
+// Verifies: gh #415 - the glob backtracks through a star one character at a
+// time: `a*b` matches `acb` and `axxb`, `*b` matches `aab`, and `git *` does not
+// match `git status` by accident of a shared prefix. (The `pi = s + 1` step's
+// `*` mutant is *equivalent* - re-entering the star branch answers the same
+// pattern position one iteration later, measured - so this row protects the
+// behaviour rather than that mutant.)
 #[test]
 fn a_star_backtracks_one_character_at_a_time() {
     assert!(lca_permissions::wildcard_match("a*b", "acb"));
