@@ -71,7 +71,11 @@ jobs:
     runs-on: ubuntu-latest
     # The job ceiling, not the expected cost: measured for a 10-30 line diff in
     # docs/testing-plan.md section 13. A gate that outlives this reports nothing.
+    # The script's own budget sits below it, so a slow diff ends with a named
+    # report (`MUTATION-GATE: ERROR ... budget`) instead of a killed job.
     timeout-minutes: 30
+    env:
+      MUTANTS_BUDGET: "1500"
     steps:
       - uses: actions/checkout@v4
         with:
