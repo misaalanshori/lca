@@ -337,3 +337,5 @@ The rows live in `crates/lca-tools/tests/shell_fidelity.rs`: a command, the mark
 Where it runs: the POSIX rows on every `cargo test` on Linux and macOS, and on Windows through the Git Bash leg; the `cmd` and PowerShell rows on `windows-latest`, once per interpreter the ladder resolves (all four are present on that runner). A missing interpreter is a named skip with its reason, never a silent pass. The Windows ladder itself, including the WSL-stub trap, is unit-tested on every platform through the `Probe` trait, which is how a Windows-only trap stays covered on a Linux runner.
 
 Property tests (`proptest`, `crates/lca-tools/src/shell.rs`) carry the invariants for arbitrary command text, not just the corpus: the POSIX script text is the command byte for byte, argv never carries a multi-line body (the invariant the requoting bug violated), and cmd's script text differs from the command only by line-ending normalization.
+
+<!-- probe: a docs-only change must not start the mutation workflow (#416 proof 3) -->
