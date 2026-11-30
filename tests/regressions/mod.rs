@@ -32,6 +32,10 @@ mod mutation_baseline;
 // not), the diff-scoped package set, and the tier inventory.
 #[path = "416-mutation-gate.rs"]
 mod mutation_gate;
+// Gh #416 part two: the scheduled sweep's derived job list, the tier inventory,
+// and the workflow that wires the gate and the sweep.
+#[path = "416-mutation-sweep.rs"]
+mod mutation_sweep;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;
