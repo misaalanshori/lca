@@ -83,22 +83,36 @@ done
 if [ -n "${STUB_LOG:-}" ]; then
     echo "$*" >>"$STUB_LOG"
 fi
+# `while`, not `for i in $(seq 1 N)`: BSD `seq` (macOS) prints `1` and `0` for
+# `seq 1 0` where GNU prints nothing, so a "zero survivors" stub wrote two lines
+# on macOS and every count in the report was wrong by two. Measured on the macOS
+# CI leg, which is what a stub has to be boring enough to survive.
 case "$*" in
     *--list*)
-        for i in $(seq 1 "${STUB_LIST:-0}"); do echo "crates/x/src/lib.rs:$i: replace + with -"; done
+        i=0
+        while [ "$i" -lt "${STUB_LIST:-0}" ]; do
+            i=$((i + 1))
+            echo "crates/x/src/lib.rs:$i: replace + with -"
+        done
         exit 0
         ;;
 esac
 out="$output/mutants.out"
 mkdir -p "$out/diff" "$out/log"
 for list in caught missed timeout unviable; do : >"$out/$list.txt"; done
-for i in $(seq 1 "${STUB_MISSED:-0}"); do
+i=0
+while [ "$i" -lt "${STUB_MISSED:-0}" ]; do
+    i=$((i + 1))
     echo "crates/lca-config/src/keys.rs:1:$i: replace body with ()" >>"$out/missed.txt"
 done
-for i in $(seq 1 "${STUB_TIMEOUT:-0}"); do
+i=0
+while [ "$i" -lt "${STUB_TIMEOUT:-0}" ]; do
+    i=$((i + 1))
     echo "crates/lca-config/src/keys.rs:2:$i: replace + with -" >>"$out/timeout.txt"
 done
-for i in $(seq 1 "${STUB_UNVIABLE:-0}"); do
+i=0
+while [ "$i" -lt "${STUB_UNVIABLE:-0}" ]; do
+    i=$((i + 1))
     echo "crates/lca-config/src/keys.rs:3:$i: replace with ()" >>"$out/unviable.txt"
 done
 echo '[{"scenario":"Baseline"}]' >"$out/outcomes.json"
@@ -106,7 +120,9 @@ total=$(( ${STUB_MISSED:-0} + ${STUB_TIMEOUT:-0} + ${STUB_UNVIABLE:-0} ))
 {
     printf '['
     first=1
-    for i in $(seq 1 "$total"); do
+    i=0
+    while [ "$i" -lt "$total" ]; do
+        i=$((i + 1))
         if [ "$first" -eq 0 ]; then printf ','; fi
         printf '{"name":"m%s"}' "$i"
         first=0
