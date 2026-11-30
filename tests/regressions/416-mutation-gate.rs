@@ -1,0 +1,634 @@
+//! Gh #416's structural guard: **the pull-request gate has its own verdict
+//! semantics, it mutates only what the diff touched, and the tier inventory is
+//! the document's.**
+//!
+//! Phase 1 built the sweep and phase 2 killed the Tier 1 survivors; this phase
+//! makes the technique survive contact with a pull request, where the whole
+//! point is that a *survivor* and a *timeout* must not be the same verdict. The
+//! rows here pin three things a quiet edit could invert:
+//!
+//! 1. **A survivor fails the gate; a timeout does not.** `check` fails on
+//!    either (it is a deliberate sweep, with no excuse for a hang), and the PR
+//!    gate must not: 14 documented mutants are infinite loops, and a gate that
+//!    went red on them would be ignored within a week. The rows drive the real
+//!    script with a **stub** `cargo-mutants` (`MUTANTS_BIN`) that writes the
+//!    report files, so the classification is exercised without a sweep - and
+//!    the stub name is the point: nothing but a row sets it.
+//! 2. **The diff decides the packages.** A PR pays for the crates whose `src/`
+//!    it touches and nothing else; a diff that touches only a test, a doc or
+//!    the config has nothing to mutate and must pass, not error.
+//! 3. **The tier lists are `../mutation-testing/lca-mutation.testing.md`'s.**
+//!    Tier 2 and Tier 3 are what the scheduled sweep audits, so a quiet edit to
+//!    one constant would silently change the schedule's coverage.
+//!
+//! Verifies: docs/testing-plan.md section 13, gh #416.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read(rel: &str) -> String {
+    let path = root().join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"))
+}
+
+/// Tier 2 and Tier 3 exactly as `../mutation-testing/lca-mutation.testing.md`
+/// names them (section "Tiered crate prioritization"): Tier 2 is the session
+/// DAG, the wire accumulators and the turn orchestration; Tier 3 is the tool
+/// algorithms and extensions, then the TUI parser/state modules and the UI
+/// state reducers.
+const TIER2: &[&str] = &[
+    "lca-session",
+    "lca-wire-anthropic",
+    "lca-wire-openai",
+    // The inventory spells this `lca-wire-mcp`; gh #418 renamed the crate (and
+    // its wire kit) to `lca-mcp`, so the sweep must name the package the
+    // workspace has.
+    "lca-mcp",
+    "lca-provider",
+    "lca-protocol",
+    "lca-core",
+];
+const TIER3: &[&str] = &[
+    "lca-tools",
+    "hash-edit",
+    "compaction-default",
+    "stream-guard",
+    "rules-compat",
+    "lca-tui",
+    "lca-ui",
+];
+
+/// A scratch directory that goes away with the row.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(label: &str) -> Self {
+        let base =
+            std::env::temp_dir().join(format!("lca-test-416-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create scratch");
+        Self(base)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    fn write(&self, name: &str, body: &str) -> PathBuf {
+        let path = self.path(name);
+        std::fs::write(&path, body).expect("write scratch file");
+        path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A `cargo-mutants` that writes the four list files the script classifies,
+/// with counts from the environment, and records its argv in `$STUB_LOG`.
+///
+/// Its report format mirrors the real tool's: `missed.txt` holds
+/// `path:line:col: description` with no package name (the script adds it).
+const STUB: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+output=""
+prev=""
+for arg in "$@"; do
+    case "$prev" in
+        --output) output="$arg" ;;
+    esac
+    prev="$arg"
+done
+if [ -n "${STUB_LOG:-}" ]; then
+    echo "$*" >>"$STUB_LOG"
+fi
+out="$output/mutants.out"
+mkdir -p "$out/diff" "$out/log"
+for list in caught missed timeout unviable; do : >"$out/$list.txt"; done
+for i in $(seq 1 "${STUB_MISSED:-0}"); do
+    echo "crates/lca-config/src/keys.rs:1:$i: replace body with ()" >>"$out/missed.txt"
+done
+for i in $(seq 1 "${STUB_TIMEOUT:-0}"); do
+    echo "crates/lca-config/src/keys.rs:2:$i: replace + with -" >>"$out/timeout.txt"
+done
+for i in $(seq 1 "${STUB_UNVIABLE:-0}"); do
+    echo "crates/lca-config/src/keys.rs:3:$i: replace with ()" >>"$out/unviable.txt"
+done
+echo '[{"scenario":"Baseline"}]' >"$out/outcomes.json"
+total=$(( ${STUB_MISSED:-0} + ${STUB_TIMEOUT:-0} + ${STUB_UNVIABLE:-0} ))
+{
+    printf '['
+    first=1
+    for i in $(seq 1 "$total"); do
+        if [ "$first" -eq 0 ]; then printf ','; fi
+        printf '{"name":"m%s"}' "$i"
+        first=0
+    done
+    printf ']'
+} >"$out/mutants.json"
+echo "stub: wrote $out"
+"#;
+
+/// The argv the stub saw, one invocation per line.
+#[derive(Debug, Default)]
+struct GateRun {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    calls: Vec<String>,
+}
+
+impl GateRun {
+    fn verdict(&self) -> String {
+        self.stdout
+            .lines()
+            .find(|l| l.starts_with("MUTATION-GATE:"))
+            .unwrap_or_else(|| panic!("no verdict line in:\n{}\n{}", self.stdout, self.stderr))
+            .to_string()
+    }
+}
+
+/// Run `scripts/mutants.sh` with the stub as `cargo-mutants`.
+fn gate(scratch: &Scratch, diff: &str, env: &[(&str, &str)]) -> GateRun {
+    let stub = scratch.write("stub.sh", STUB);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut perms = std::fs::metadata(&stub).expect("stat stub").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&stub, perms).expect("chmod stub");
+    }
+    let log = scratch.path("stub.log");
+    let mut cmd = Command::new("bash");
+    cmd.arg(root().join("scripts/mutants.sh"))
+        .arg("gate")
+        .arg("--diff")
+        .arg(diff)
+        .env("MUTANTS_BIN", &stub)
+        .env("MUTANTS_OUT", scratch.path("out"))
+        .env("STUB_LOG", &log)
+        // The stub is instant; a budget is still set so the row cannot inherit
+        // a hostile environment's value.
+        .env("MUTANTS_BUDGET", "600");
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
+    let output = cmd.output().expect("run scripts/mutants.sh");
+    let calls = std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    GateRun {
+        code: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        calls,
+    }
+}
+
+/// A diff that touches one crate's and one extension's `src/`, plus a test file
+/// that must not name a package.
+const DIFF_WITH_SOURCES: &str = "\
+diff --git a/crates/lca-permissions/src/shell/tokens.rs b/crates/lca-permissions/src/shell/tokens.rs
+--- a/crates/lca-permissions/src/shell/tokens.rs
++++ b/crates/lca-permissions/src/shell/tokens.rs
+@@ -1 +1 @@
+-x
++y
+diff --git a/extensions/hash-edit/src/lib.rs b/extensions/hash-edit/src/lib.rs
+--- a/extensions/hash-edit/src/lib.rs
++++ b/extensions/hash-edit/src/lib.rs
+@@ -1 +1 @@
+-x
++y
+diff --git a/crates/lca-permissions/tests/net.rs b/crates/lca-permissions/tests/net.rs
+--- a/crates/lca-permissions/tests/net.rs
++++ b/crates/lca-permissions/tests/net.rs
+@@ -1 +1 @@
+-x
++y
+";
+
+/// A diff that changes only tests and docs: a PR that cannot break a product
+/// branch, so the gate has nothing to mutate.
+const DIFF_WITHOUT_SOURCES: &str = "\
+diff --git a/crates/lca-permissions/tests/net.rs b/crates/lca-permissions/tests/net.rs
+--- a/crates/lca-permissions/tests/net.rs
++++ b/crates/lca-permissions/tests/net.rs
+@@ -1 +1 @@
+-x
++y
+diff --git a/docs/testing-plan.md b/docs/testing-plan.md
+--- a/docs/testing-plan.md
++++ b/docs/testing-plan.md
+@@ -1 +1 @@
+-x
++y
+";
+
+// Verifies: gh #416 - **a survivor fails the gate, and a timeout does not.**
+// This is the one classification that can be wrong in the direction of a gate
+// that quietly never fires, and it is the opposite of `check`'s (which fails on
+// a timeout too, because a deliberate sweep has no excuse for a hang).
+#[test]
+#[cfg(unix)]
+fn a_survivor_fails_the_gate_and_a_timeout_is_only_reported() {
+    let scratch = Scratch::new("verdict");
+    let diff = scratch.write("pr.diff", DIFF_WITH_SOURCES);
+
+    let clean = gate(&scratch, diff.to_str().expect("utf-8"), &[]);
+    assert_eq!(
+        clean.code,
+        Some(0),
+        "an empty report passes:\n{}\n{}",
+        clean.stdout,
+        clean.stderr
+    );
+    assert!(
+        clean
+            .verdict()
+            .starts_with("MUTATION-GATE: PASS survivors=0 "),
+        "{}",
+        clean.verdict()
+    );
+
+    let timeouts = gate(
+        &scratch,
+        diff.to_str().expect("utf-8"),
+        &[("STUB_TIMEOUT", "2"), ("STUB_UNVIABLE", "1")],
+    );
+    assert_eq!(
+        timeouts.code,
+        Some(0),
+        "a timeout is a harness fact, not a suite gap - two of them and an \
+         unviable mutant must still pass:\n{}\n{}",
+        timeouts.stdout,
+        timeouts.stderr
+    );
+    let verdict = timeouts.verdict();
+    assert!(
+        verdict.starts_with("MUTATION-GATE: PASS survivors=0 timeouts=4 unviable=2 "),
+        "the verdict counts what it saw: {verdict}"
+    );
+
+    let survivors = gate(
+        &scratch,
+        diff.to_str().expect("utf-8"),
+        &[("STUB_MISSED", "2")],
+    );
+    assert_eq!(
+        survivors.code,
+        Some(1),
+        "two survivors must fail the gate:\n{}\n{}",
+        survivors.stdout,
+        survivors.stderr
+    );
+    assert!(
+        survivors
+            .verdict()
+            .starts_with("MUTATION-GATE: FAIL survivors=4 "),
+        "{}",
+        survivors.verdict()
+    );
+    // The failing output names the mutants, which is what a reviewer reads.
+    assert!(
+        survivors.stdout.contains("replace body with ()"),
+        "the survivor list is in the failing output:\n{}",
+        survivors.stdout
+    );
+}
+
+// Verifies: gh #416 - **the diff decides what is mutated**, down to the tool
+// invocation: `--in-diff <the diff>` and `-p <the crate whose src/ it touched>`.
+// A PR that pays for the whole workspace would be the 84-minute sweep again.
+#[test]
+#[cfg(unix)]
+fn the_gate_mutates_only_the_packages_the_diff_touches() {
+    let scratch = Scratch::new("packages");
+    let diff = scratch.write("pr.diff", DIFF_WITH_SOURCES);
+    let run = gate(&scratch, diff.to_str().expect("utf-8"), &[]);
+    assert_eq!(run.code, Some(0), "{}\n{}", run.stdout, run.stderr);
+
+    let mut packages: Vec<&str> = run
+        .calls
+        .iter()
+        .filter_map(|call| {
+            let words: Vec<&str> = call.split_whitespace().collect();
+            words
+                .windows(2)
+                .find(|pair| pair[0] == "-p")
+                .map(|pair| pair[1])
+        })
+        .collect();
+    packages.sort_unstable();
+    assert_eq!(
+        packages,
+        vec!["hash-edit", "lca-permissions"],
+        "the diff's src/ files name the packages; its test file names none: {:?}",
+        run.calls
+    );
+    for call in &run.calls {
+        assert!(
+            call.contains("--in-diff"),
+            "the gate's invocation restricts mutants to the diff, got {call}"
+        );
+        assert!(
+            call.contains(diff.to_str().expect("utf-8")),
+            "the gate passes the diff file it was given, got {call}"
+        );
+        // A gate must not skip the baseline: the measured test timeout is what
+        // separates a hang from a survivor, and 14 documented mutants hang.
+        assert!(
+            !call.contains("--baseline=skip"),
+            "the gate keeps the measured baseline timeout, got {call}"
+        );
+    }
+}
+
+// Verifies: gh #416 - **a diff with nothing to mutate passes, and does not even
+// invoke the tool.** A docs-only or test-only PR is the common case; a gate that
+// errored on it, or that swept a package anyway, would be either a false red or
+// a wasted minute.
+#[test]
+#[cfg(unix)]
+fn a_diff_that_touches_no_crate_source_passes_without_invoking_the_tool() {
+    let scratch = Scratch::new("nosource");
+    let diff = scratch.write("pr.diff", DIFF_WITHOUT_SOURCES);
+    let run = gate(
+        &scratch,
+        diff.to_str().expect("utf-8"),
+        &[("STUB_MISSED", "3")],
+    );
+    assert_eq!(
+        run.code,
+        Some(0),
+        "a diff that touches no crate's src/ has nothing to say:\n{}\n{}",
+        run.stdout,
+        run.stderr
+    );
+    assert!(
+        run.verdict()
+            .starts_with("MUTATION-GATE: PASS survivors=0 timeouts=0 "),
+        "{}",
+        run.verdict()
+    );
+    assert!(
+        run.calls.is_empty(),
+        "the tool was invoked for a diff with no sources: {:?}",
+        run.calls
+    );
+}
+
+// Verifies: gh #416 - **a gate that could not run says so.** An absent or empty
+// diff, and a sweep that broke halfway, must read as ERROR rather than as PASS:
+// an unreliable gate that reports green is worse than no gate.
+#[test]
+#[cfg(unix)]
+fn a_gate_that_cannot_run_reports_error_or_refuses_the_arguments() {
+    let scratch = Scratch::new("error");
+    let diff = scratch.write("pr.diff", DIFF_WITH_SOURCES);
+
+    // No `--diff` at all: a usage error, not a silent whole-workspace sweep.
+    let no_diff = Command::new("bash")
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("gate")
+        .env("MUTANTS_BIN", scratch.write("stub.sh", STUB))
+        .output()
+        .expect("run scripts/mutants.sh");
+    assert_eq!(
+        no_diff.status.code(),
+        Some(2),
+        "gate mode without a diff is a usage error: {}",
+        String::from_utf8_lossy(&no_diff.stderr)
+    );
+
+    // A stub that fails: the tool broke, the reports are absent, and the
+    // verdict must not be PASS.
+    let broken = scratch.write(
+        "broken.sh",
+        "#!/usr/bin/env bash\necho 'cc: error: something broke' >&2\nexit 1\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut perms = std::fs::metadata(&broken).expect("stat").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&broken, perms).expect("chmod");
+    }
+    let output = Command::new("bash")
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("gate")
+        .arg("--diff")
+        .arg(&diff)
+        .env("MUTANTS_BIN", &broken)
+        .env("MUTANTS_OUT", scratch.path("out"))
+        .env("MUTANTS_BUDGET", "600")
+        .output()
+        .expect("run scripts/mutants.sh");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a sweep that produced no report fails:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("MUTATION-GATE: ERROR"),
+        "an incomplete sweep reads ERROR, never PASS:\n{stdout}"
+    );
+}
+
+// Verifies: gh #416 - **`check` still fails on a timeout, and the gate still
+// does not.** The two semantics are code paths, and the timeout half of each
+// cannot be exercised cheaply (a real hang costs its whole budget), so this row
+// reads the conditions in the script - named as a structural claim rather than
+// a behavioural one, and beside the behavioural rows above that cover the
+// survivor half of both.
+#[test]
+fn check_fails_on_a_timeout_and_the_gate_does_not() {
+    let script = read("scripts/mutants.sh");
+    let check = script
+        .find("if [ \"$mode\" = \"check\" ]; then")
+        .expect("`check`'s verdict block exists");
+    let check_block = &script[check..];
+    let check_block = &check_block[..check_block.find("\n        exit 1").expect("closes")];
+    assert!(
+        check_block.contains("total_timeout"),
+        "`check` fails on a timeout: {check_block}"
+    );
+
+    let gate = script
+        .find("if [ \"$mode\" = \"gate\" ]; then\n    # The machine-readable verdict")
+        .expect("the gate's verdict block exists");
+    let gate_block = &script[gate..];
+    let gate_block = &gate_block[..gate_block.find("\nfi\n").expect("closes")];
+    // The verdict assignment is the failure condition; the printf below it
+    // *reports* the timeout count, which is the distinction this row is about.
+    let verdict_at = gate_block
+        .find("verdict=PASS")
+        .expect("the verdict starts here");
+    let verdict = &gate_block[verdict_at..];
+    let verdict = &verdict[..verdict.find("\n    fi\n").expect("closes")];
+    assert!(
+        verdict.contains("total_missed"),
+        "the gate fails on a survivor: {verdict}"
+    );
+    assert!(
+        !verdict.contains("total_timeout"),
+        "the gate must not fail on a timeout (it reports the count): {verdict}"
+    );
+    assert!(
+        gate_block.contains("timeouts=%d"),
+        "and the verdict line still reports the timeouts: {gate_block}"
+    );
+}
+
+/// The value of a `readonly TIER<n>="..."` constant.
+fn tier_constant(script: &str, name: &str) -> Vec<String> {
+    let start = script
+        .find(&format!("readonly {name}="))
+        .unwrap_or_else(|| panic!("scripts/mutants.sh defines {name}"));
+    let line = script[start..].lines().next().expect("one line");
+    let value = line
+        .split_once('"')
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(value, _)| value)
+        .expect("quoted");
+    value.split_whitespace().map(str::to_string).collect()
+}
+
+// Verifies: gh #416 - **each tier's list is the inventory's.** Tier 2 and Tier 3
+// are what the scheduled sweep audits, so a name dropped from a constant is
+// coverage that vanishes without a diff; and every name must be a real workspace
+// package, or the sweep's `-p` would reject it (or, worse, match nothing).
+#[test]
+fn every_tier_list_is_the_inventorys_and_names_a_real_package() {
+    let script = read("scripts/mutants.sh");
+    for (name, inventory) in [("TIER2", TIER2), ("TIER3", TIER3)] {
+        let list = tier_constant(&script, name);
+        let mut sorted = list.clone();
+        sorted.sort_unstable();
+        let mut expected: Vec<String> = inventory.iter().map(|s| s.to_string()).collect();
+        expected.sort_unstable();
+        assert_eq!(
+            sorted, expected,
+            "scripts/mutants.sh's {name} must be the inventory's list"
+        );
+        for package in &list {
+            let exists = root()
+                .join("crates")
+                .join(package)
+                .join("Cargo.toml")
+                .is_file()
+                || root()
+                    .join("extensions")
+                    .join(package)
+                    .join("Cargo.toml")
+                    .is_file();
+            assert!(
+                exists,
+                "{package} is a workspace package (knows `-p {package}`)"
+            );
+        }
+    }
+    // Tier 1 is asserted against gh #414's issue text by 414-*.rs; here only
+    // that it is disjoint from the others, because a package in two tiers is a
+    // sweep that pays twice.
+    let mut tier1 = tier_constant(&script, "TIER1");
+    tier1.sort_unstable();
+    for other in [TIER2, TIER3] {
+        for package in other {
+            assert!(
+                !tier1.iter().any(|p| p == package),
+                "{package} must live in exactly one tier"
+            );
+        }
+    }
+}
+
+// Verifies: gh #416 - **the tier selector reaches the sweep, and an unknown
+// tier is refused.** `--tier 2` is what the scheduled job runs; a typo'd tier
+// that fell back to Tier 1 would audit the wrong crates and report green.
+#[test]
+#[cfg(unix)]
+fn the_tier_selector_adds_that_tiers_packages_and_refuses_an_unknown_tier() {
+    let scratch = Scratch::new("tier");
+    let stub = scratch.write("stub.sh", STUB);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut perms = std::fs::metadata(&stub).expect("stat").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&stub, perms).expect("chmod");
+    }
+    let log = scratch.path("stub.log");
+    let output = Command::new("bash")
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("baseline")
+        .arg("--tier")
+        .arg("3")
+        .env("MUTANTS_BIN", &stub)
+        .env("MUTANTS_OUT", scratch.path("out"))
+        .env("STUB_LOG", &log)
+        .env("MUTANTS_BUDGET", "600")
+        .output()
+        .expect("run scripts/mutants.sh");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    for package in TIER3 {
+        assert!(
+            calls.contains(&format!("-p {package}")),
+            "--tier 3 must sweep {package}, got:\n{calls}"
+        );
+    }
+
+    let unknown = Command::new("bash")
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("baseline")
+        .arg("--tier=9")
+        .env("MUTANTS_BIN", &stub)
+        .output()
+        .expect("run scripts/mutants.sh");
+    assert_eq!(
+        unknown.status.code(),
+        Some(2),
+        "an unknown tier is a usage error: {}",
+        String::from_utf8_lossy(&unknown.stderr)
+    );
+}
+
+// Verifies: gh #416 - **the testing plan states the gate's three verdicts.**
+// The semantics are the contract a contributor reads before wondering why a
+// timeout did not red their PR; if the doc and the script drift, the doc is
+// wrong about the thing it exists to explain.
+#[test]
+fn the_testing_plan_states_the_gates_three_verdicts() {
+    let plan = read("docs/testing-plan.md");
+    let at = plan
+        .find("**Mutation gate on pull requests")
+        .or_else(|| plan.find("**The pull-request gate"))
+        .expect("section 13 has the gate's paragraph");
+    // From the gate's heading to the next mutation sub-topic: the paragraph,
+    // its verdict table, and the tier/escape-hatch sentences are one material.
+    let end = plan
+        .find("**Adding an exclusion is a measured act")
+        .expect("the next mutation sub-topic follows");
+    let paragraph = &plan[at..end];
+    for phrase in ["survivor", "timeout", "unviable", "mutation-skip"] {
+        assert!(
+            paragraph.contains(phrase),
+            "the gate's paragraph must name `{phrase}`: {paragraph}"
+        );
+    }
+}

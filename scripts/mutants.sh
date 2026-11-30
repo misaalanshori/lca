@@ -10,13 +10,32 @@
 # and (from gh #416) CI run the same command, the same config
 # (`.cargo/mutants.toml`) and the same tier list.
 #
-# Two modes, one run:
+# Three modes, one run:
 #
 #   baseline  Record what survives. Survivors are the *output* - they are
-#             phase 2's work list (gh #415) - so this mode exits 0 when the
-#             sweep completes, whatever it found.
-#   check     The gate shape: same sweep, but exit non-zero if anything
-#             survived or timed out. (No CI job calls it yet; gh #416 owns it.)
+#             a work list - so this mode exits 0 when the sweep completes,
+#             whatever it found.
+#   check     The sweep's own gate shape: exit non-zero if anything survived
+#             or timed out. For a deliberate, whole-crate sweep (a phase's
+#             work), not for a pull request.
+#   gate      The pull-request gate (gh #416): mutate only the lines a diff
+#             touches (`cargo-mutants --in-diff`), because a full Tier 1 sweep
+#             is 84 minutes on four cores and a PR cannot pay that. Its
+#             semantics are a *third* one, not `check` under another name:
+#
+#               a survivor   FAILS the job    - the suite is green and the
+#                                               product is not guaranteed
+#               a timeout    is reported      - the harness could not run the
+#                                               mutant; a harness fact, not a
+#                                               suite gap (14 of them are the
+#                                               documented loop-index class)
+#               unviable     is reported      - the mutation did not compile
+#               no mutants   passes          - a diff that touches no mutated
+#                                               line has nothing to say
+#
+#             `check` fails on a timeout because a deliberate sweep has no
+#             excuse for one; the PR gate must not, or a haunted loop condition
+#             would make every PR red and the gate would be ignored.
 #
 # A *timeout* is not a survivor and not a kill: it is a mutant the harness
 # could not run, usually because the mutation made a poll/EOF condition never
@@ -42,11 +61,29 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# The Tier 1 set: crates where one flipped boolean is a security defect, a
-# secret in a log, or a silently overridden setting, and whose suites are fast
-# enough to sweep in minutes. `tests/regressions/414-*.rs` asserts this list is
-# the one gh #414 names, so it cannot drift away from the issue.
+# The tier inventory, named by `../mutation-testing/lca-mutation.testing.md`
+# and asserted, list by list, by `tests/regressions/416-*.rs`: the sweep's
+# scope cannot drift from the document without a row going red.
+#
+#   Tier 1  security gates, redaction, configuration merging. A surviving
+#           mutant here is a security incident and the suites are minutes, so
+#           this is the set `baseline`/`check` default to and the set a PR
+#           gate must be able to cover.
+#   Tier 2  stateful domain crates: the session DAG, the wire accumulators,
+#           the turn orchestration. Off-by-ones and deleted struct fields;
+#           minutes to hours per crate, so a schedule, never a PR.
+#   Tier 3  pure logic inside OS/TUI crates: the tool algorithms and the
+#           extensions' bodies, then the TUI parser/state modules and the UI
+#           state reducers.
+#
+# The extension crates are named by their package names (`hash-edit`, ...), not
+# by path, because that is what `-p` takes and what the inventory names. One
+# spelling is this tree's, not the document's: the inventory's `lca-wire-mcp` is
+# `lca-mcp` here (gh #418 renamed the crate and its wire kit), and `-p` takes the
+# package that exists.
 readonly TIER1="lca-permissions lca-debug lca-config"
+readonly TIER2="lca-session lca-wire-anthropic lca-wire-openai lca-mcp lca-provider lca-protocol lca-core"
+readonly TIER3="lca-tools hash-edit compaction-default stream-guard rules-compat lca-tui lca-ui"
 readonly BUDGET_SECONDS="${MUTANTS_BUDGET:-10800}"
 readonly OUT_ROOT="${MUTANTS_OUT:-target/mutants}"
 
@@ -65,40 +102,69 @@ features_for() {
 
 usage() {
     cat <<'USAGE'
-usage: scripts/mutants.sh [baseline|check] [PACKAGE...]
+usage: scripts/mutants.sh [baseline|check|gate] [PACKAGE...] [--tier N] [--diff FILE]
 
 Inject one defect per mutant and report which ones the suite does not catch.
 
   baseline            record the sweep (default); survivors are the output
-  check               same sweep, exit non-zero if a mutant survived or timed out
+  check               whole-crate sweep, exit non-zero if a mutant survived or
+                      timed out
+  gate                pull-request gate: mutate only the lines the diff
+                      touches; a survivor fails, a timeout is reported
 
-PACKAGE...            packages to mutate; default is the Tier 1 set
-                      (lca-permissions lca-debug lca-config)
+PACKAGE...            packages to mutate; default is the Tier 1 set, or - in
+                      gate mode with no explicit selection - the packages the
+                      diff's Rust sources belong to
+  --tier N            add tier N's packages (1, 2, 3); repeatable
+  --diff FILE         the diff `gate` restricts mutants to (required by gate)
 
 environment:
   MUTANTS_JOBS        worker processes (default: half the CPUs, at least 1)
   MUTANTS_BUDGET      whole-run ceiling in seconds, shared across packages
                       (default 10800)
   MUTANTS_OUT         report root (default target/mutants)
+  MUTANTS_BIN         the cargo-mutants executable, for a harness that stubs it
 
 Each package is swept in its own invocation, with the features its tests need,
 so the report is per package: $MUTANTS_OUT/<timestamp>/<package>/mutants.out/.
 The summary names each report. Per-mutant diffs are in mutants.out/diff/, the
 full record in mutants.out/outcomes.json, and the survivors one per line in
 mutants.out/missed.txt.
+
+In gate mode the last line is machine-readable so a workflow can quote it:
+
+  MUTATION-GATE: PASS survivors=0 timeouts=2 unviable=0 packages=1 mutants=9 wall=83s
 USAGE
 }
 
 mode="baseline"
 packages=()
+tiers=()
+diff_file=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -h | --help)
             usage
             exit 0
             ;;
-        baseline | check)
+        baseline | check | gate)
             mode="$1"
+            shift
+            ;;
+        --tier)
+            tiers+=("${2:-}")
+            shift 2 || true
+            ;;
+        --tier=*)
+            tiers+=("${1#--tier=}")
+            shift
+            ;;
+        --diff)
+            diff_file="${2:-}"
+            shift 2 || true
+            ;;
+        --diff=*)
+            diff_file="${1#--diff=}"
             shift
             ;;
         -*)
@@ -112,14 +178,94 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
-if [ ${#packages[@]} -eq 0 ]; then
-    # shellcheck disable=SC2206  # the tier list is a space-separated constant
+
+tier_packages() {
+    case "$1" in
+        1) echo "$TIER1" ;;
+        2) echo "$TIER2" ;;
+        3) echo "$TIER3" ;;
+        *)
+            echo "mutants: unknown tier $1 (1, 2 or 3)" >&2
+            return 2
+            ;;
+    esac
+}
+
+for tier in "${tiers[@]}"; do
+    if ! list=$(tier_packages "$tier"); then
+        exit 2
+    fi
+    # shellcheck disable=SC2206  # a tier list is a space-separated constant
+    packages+=($list)
+done
+
+# In gate mode with no explicit selection, the diff decides the packages: a PR
+# pays only for the crates whose sources it touches. Every other mode defaults
+# to Tier 1, the set a deliberate sweep starts from.
+if [ ${#packages[@]} -eq 0 ] && [ "$mode" != "gate" ]; then
+    # shellcheck disable=SC2206
     packages=($TIER1)
+fi
+if [ "$mode" = "gate" ]; then
+    if [ -z "$diff_file" ]; then
+        echo "mutants: gate mode needs --diff FILE (the diff to restrict mutants to)" >&2
+        exit 2
+    fi
+    if [ ! -f "$diff_file" ]; then
+        echo "mutants: no diff file at $diff_file" >&2
+        exit 2
+    fi
+fi
+
+# The packages a diff's Rust sources belong to, from its `+++ b/<path>` lines:
+# `crates/<pkg>/src/...` and `extensions/<pkg>/src/...`. A path with a tab is
+# git's way of spelling one with a space; `/dev/null` is a deletion and names
+# no package. Anything outside a crate's `src/` (tests, docs, the config) is
+# deliberately not a package: the mutation of a test file is not a product
+# defect, and `--in-diff` would find no mutants there anyway.
+packages_from_diff() {
+    sed -nE 's/^\+\+\+ (b\/)?//p' "$1" \
+        | sed -E 's/\t.*$//' \
+        | sed -nE 's#^(crates|extensions)/([^/]+)/(src|.*/src)/.*$#\2#p' \
+        | sort -u
+}
+
+if [ "$mode" = "gate" ] && [ ${#packages[@]} -eq 0 ]; then
+    derived=$(packages_from_diff "$diff_file")
+    if [ -n "$derived" ]; then
+        # shellcheck disable=SC2206  # a package list is one name per line
+        packages=($derived)
+    fi
+    # A diff can name a directory that holds no workspace member (a fixture
+    # crate, a renamed directory); `-p` would reject it and the gate would
+    # report an error for a normal PR.
+    kept=()
+    for pkg in "${packages[@]}"; do
+        if [ -f "crates/$pkg/Cargo.toml" ] || [ -f "extensions/$pkg/Cargo.toml" ]; then
+            kept+=("$pkg")
+        fi
+    done
+    packages=()
+    if [ ${#kept[@]} -gt 0 ]; then
+        packages=("${kept[@]}")
+    fi
+    if [ ${#packages[@]} -eq 0 ]; then
+        echo "mutants: the diff touches no workspace crate's src/; nothing to mutate"
+        echo "MUTATION-GATE: PASS survivors=0 timeouts=0 unviable=0 packages=0 mutants=0 wall=0s"
+        exit 0
+    fi
 fi
 
 # `cargo install` puts the binary in $CARGO_HOME/bin (usually ~/.cargo/bin),
 # which is not always on PATH - the same trap `scripts/wasm-check.sh` names.
-mutants_bin=$(command -v cargo-mutants 2>/dev/null || true)
+# `MUTANTS_BIN` is the row seam: the classification below (a survivor fails,
+# a timeout does not) is the one thing in this script that can be wrong in the
+# direction of a gate that never fires, so `tests/regressions/416-*.rs` drives
+# it with a stub that writes the report files. Nothing else sets it.
+mutants_bin="${MUTANTS_BIN:-}"
+if [ -z "$mutants_bin" ]; then
+    mutants_bin=$(command -v cargo-mutants 2>/dev/null || true)
+fi
 if [ -z "$mutants_bin" ]; then
     for candidate in "${CARGO_HOME:-$HOME/.cargo}/bin/cargo-mutants" "$HOME/.cargo/bin/cargo-mutants"; do
         if [ -x "$candidate" ]; then
@@ -195,6 +341,18 @@ for pkg in "${packages[@]}"; do
     if [ -n "$features" ]; then
         feature_args+=("--features=$features")
     fi
+    # The gate's only difference in the invocation: the tool generates mutants
+    # for the whole package and keeps those whose span the diff touched. The
+    # baseline stays a real run (`--baseline=run`, the tool's default) even
+    # though a gate is exactly the "the suite is already green" case the
+    # recommended recipe skips: `--baseline=skip` replaces the measured test
+    # timeout with a 300 s fallback, and 14 of this tree's mutants are hangs,
+    # so skipping it would buy one build per package and pay five minutes per
+    # hang. Measured: the baseline costs ~45 s per touched package.
+    extra_args=()
+    if [ "$mode" = "gate" ]; then
+        extra_args+=("--in-diff" "$diff_file")
+    fi
 
     echo "mutants: $pkg${features:+ (features: $features)} -> $out"
     # `--baseline=run` is the default and stays: a sweep whose unmutated suite
@@ -202,13 +360,14 @@ for pkg in "${packages[@]}"; do
     # tool can lie.
     set +e
     TMPDIR="$scratch" timeout "$remaining" \
-        "$mutants_bin" mutants -p "$pkg" "${feature_args[@]}" \
+        "$mutants_bin" mutants -p "$pkg" "${feature_args[@]}" "${extra_args[@]}" \
         --jobs "$jobs" --output "$report" \
         2>&1 | tee "$report/run.log"
     status=${PIPESTATUS[0]}
     set -e
 
-    if [ ! -f "$out/outcomes.json" ] && grep -q 'Found 0 mutants' "$report/run.log"; then
+    if [ ! -f "$out/outcomes.json" ] &&
+        grep -qE 'Found 0 mutants|Diff file is empty|Diff changes no Rust source files|No mutants to filter' "$report/run.log"; then
         # No file to report on because there was nothing to mutate: every file
         # in the package matched an exclusion. That is legitimate for a package
         # asked for by name (`lca-testkit`), and a broken filter for a tier
@@ -216,7 +375,7 @@ for pkg in "${packages[@]}"; do
         # package that silently sweeps nothing is the quiet failure the
         # exclusions' rows exist to prevent.
         echo "mutants: $pkg has 0 mutants under the active filters"
-        reports+=("$pkg: gen=0 (every file excluded)  $out")
+        reports+=("$pkg: gen=0 (no mutants under the active filters or the diff)  $out")
         case " $TIER1 " in
             *" $pkg "*)
                 echo "mutants: $pkg is a Tier 1 package and must produce mutants; check exclude_globs" >&2
@@ -272,6 +431,25 @@ for line in "${reports[@]}"; do echo "  $line"; done
 if [ ${#survivors[@]} -gt 0 ]; then
     echo "mutants: survived (the list to work through):"
     for line in "${survivors[@]}"; do echo "  $line"; done
+fi
+
+if [ "$mode" = "gate" ]; then
+    # The machine-readable verdict the workflow quotes. A sweep that did not
+    # complete is an ERROR rather than a PASS: an unreliable gate that reads
+    # green is worse than a red one.
+    verdict=PASS
+    if [ "$failed" -ne 0 ]; then
+        verdict=ERROR
+    elif [ "$total_missed" -gt 0 ]; then
+        verdict=FAIL
+    fi
+    printf 'MUTATION-GATE: %s survivors=%d timeouts=%d unviable=%d packages=%d mutants=%d wall=%ss\n' \
+        "$verdict" "$total_missed" "$total_timeout" "$total_unviable" \
+        "${#packages[@]}" "$total_gen" "$elapsed"
+    if [ "$verdict" != "PASS" ]; then
+        exit 1
+    fi
+    exit 0
 fi
 
 if [ "$failed" -ne 0 ]; then

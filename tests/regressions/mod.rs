@@ -28,6 +28,10 @@ mod cancel_asserts_the_trap;
 // still name files (and say why), and the tier list is the issue's.
 #[path = "414-mutation-baseline.rs"]
 mod mutation_baseline;
+// Gh #416: the PR gate's verdict semantics (a survivor fails, a timeout does
+// not), the diff-scoped package set, and the tier inventory.
+#[path = "416-mutation-gate.rs"]
+mod mutation_gate;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;
