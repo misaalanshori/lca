@@ -1,0 +1,197 @@
+name: mutation
+
+# Mutation testing, per pull request and on a schedule (gh #414 → #415 → #416).
+#
+# Two jobs, two costs:
+#
+#   gate    runs on a pull request that touches a crate's `src/`. It mutates
+#           only the lines the diff touched (`cargo-mutants --in-diff`), because
+#           a full Tier 1 sweep is 84 minutes on four cores. A *survivor* fails
+#           the job; a *timeout* or an *unviable* mutant is reported and does
+#           not, because those are harness facts, not suite gaps - 14 of this
+#           tree's mutants are loop-index hangs no test can catch.
+#   sweep   runs weekly for Tier 2 and Tier 3, in parallel, whole-crate. A
+#           survivor there is the *output* (that is what phase 2 worked from),
+#           so the job records and publishes rather than gating; it fails only
+#           when the sweep itself could not complete.
+#
+# The verdict semantics live in `scripts/mutants.sh` (modes `gate`, `check`,
+# `baseline`) and in `docs/testing-plan.md` section 13, not here: this file only
+# wires them to the event, the diff and the artifacts.
+#
+# This check is **not** one of the eleven release gates: a tag does not run it,
+# and whether a red check blocks a merge is branch protection's decision. The
+# promotion rule (a quarter of green runs, under 10% noise, an explicit issue)
+# is in the testing plan beside the gate's paragraph.
+#
+# Verifies: docs/testing-plan.md section 13, gh #416.
+
+on:
+  pull_request:
+    # A change that cannot introduce a mutant does not pay for the gate. A
+    # docs-only PR does not start this workflow at all; a PR that *does* touch
+    # `src/` but cannot be mutation-tested (a rename, a pure refactor) uses the
+    # `mutation-skip` label, and that run still exists and says so.
+    paths:
+      - "crates/**/src/**"
+      - "extensions/**/src/**"
+      - ".cargo/mutants.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/mutants.sh"
+      - ".config/nextest.toml"
+      - ".github/workflows/mutation.yml"
+  schedule:
+    # Weekly, Saturday 03:41 UTC. Tier 2 and Tier 3 are whole-crate sweeps
+    # (minutes to hours each); the cadence is a measured decision, recorded in
+    # docs/testing-plan.md section 13 with the per-crate wall times.
+    - cron: "41 3 * * 6"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # The pin the script's error message names; a runtime that drifts from it
+  # changes what "unviable" means.
+  CARGO_MUTANTS_VERSION: "27.1.0"
+
+# A superseded push should not leave a doomed gate running (the same rule as
+# ci.yml). The sweep is on the default branch, where a newer run replacing an
+# older one is also what you want.
+concurrency:
+  group: mutation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: mutation gate (--in-diff)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    # The job ceiling, not the expected cost: measured for a 10-30 line diff in
+    # docs/testing-plan.md section 13. A gate that outlives this reports nothing.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The base commit must be present to diff against, and the checkout
+          # of a PR is the merge commit: `git diff <base> HEAD` is the PR's
+          # effective change and its post-image is the tree on disk, which is
+          # what `--in-diff` verifies (a mismatch exits 5, not 0).
+          fetch-depth: 0
+      - name: Install the pinned toolchain
+        run: rustup set profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The gate builds the mutated package's dependency graph once per
+          # worker (cargo-mutants copies no `target/`; see `.cargo/mutants.toml`),
+          # so the cache is what keeps a cold runner from paying for it twice.
+          shared-key: mutation-gate
+      - name: Install cargo-mutants (pinned)
+        run: cargo install cargo-mutants --locked --version "$CARGO_MUTANTS_VERSION"
+      - id: label
+        name: Is the mutation-skip label set?
+        # Read from the event payload rather than the API: no token scope, no
+        # request, and the labels are already there.
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          case ",$LABELS," in
+            *,mutation-skip,*) echo "skip=true" >>"$GITHUB_OUTPUT" ;;
+            *) echo "skip=false" >>"$GITHUB_OUTPUT" ;;
+          esac
+      - name: Report a label-skipped gate
+        if: steps.label.outputs.skip == 'true'
+        run: |
+          echo "MUTATION-GATE: SKIPPED-BY-LABEL (the \`mutation-skip\` label is set on this PR)" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "This run exists so a skipped gate is visible in the checks list rather" \
+            "than absent from it. Say in the PR body why the change cannot be" \
+            "mutation-tested (a rename, a pure refactor with no behaviour)."
+      - name: Compute the pull request's diff
+        if: steps.label.outputs.skip != 'true'
+        run: |
+          git diff "${{ github.event.pull_request.base.sha }}" HEAD >"$RUNNER_TEMP/pr.diff"
+          echo "diff: $(grep -cE '^\+\+\+ ' "$RUNNER_TEMP/pr.diff") file(s), $(grep -cE '^[+-][^+-]' "$RUNNER_TEMP/pr.diff") changed line(s)"
+          grep -E '^\+\+\+ ' "$RUNNER_TEMP/pr.diff" | head -20 || true
+      - name: Mutation gate
+        if: steps.label.outputs.skip != 'true'
+        shell: bash
+        # `set -o pipefail` and `tee` keep the whole log (the survivor list with
+        # each mutant's diff) while `grep` puts the one verdict line in the step
+        # summary. The script decides the verdict; this step only reports it and
+        # forwards the status, so a survivor is a red check and a timeout is not.
+        run: |
+          set -o pipefail
+          status=0
+          bash scripts/mutants.sh gate --diff "$RUNNER_TEMP/pr.diff" 2>&1 \
+            | tee mutation-gate.log \
+            || status=${PIPESTATUS[0]}
+          grep -E '^MUTATION-GATE:' mutation-gate.log >>"$GITHUB_STEP_SUMMARY" \
+            || echo "MUTATION-GATE: ERROR (the script printed no verdict; see the log)" >>"$GITHUB_STEP_SUMMARY"
+          # The survivor list is what a reviewer acts on; put it in the summary too.
+          sed -n '/^mutants: survived/,/^MUTATION-GATE:/p' mutation-gate.log >>"$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
+      - name: Keep the gate's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-gate
+          path: |
+            mutation-gate.log
+            target/mutants/**/mutants.out/missed.txt
+            target/mutants/**/mutants.out/timeout.txt
+            target/mutants/**/mutants.out/unviable.txt
+            target/mutants/**/mutants.out/outcomes.json
+            target/mutants/**/mutants.out/diff/**
+          if-no-files-found: ignore
+
+  sweep:
+    name: mutation sweep (tier ${{ matrix.tier }})
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # Five hours: the whole-point of a schedule is that it may be slow, and the
+    # measured per-crate wall times in the testing plan are what set the cadence.
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned toolchain
+        run: rustup set profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mutation-sweep
+      - name: Install cargo-mutants (pinned)
+        run: cargo install cargo-mutants --locked --version "$CARGO_MUTANTS_VERSION"
+      - name: Sweep tier ${{ matrix.tier }}
+        shell: bash
+        # `baseline`, not `check`: survivors on a whole-crate sweep are the
+        # report (phase 2 worked from a list of 234), so the job fails only when
+        # the sweep itself did not complete. Tier 1 is deliberately absent - it
+        # is the gate's set, and its survivors are asserted zero by
+        # tests/regressions/415-*.
+        run: |
+          set -o pipefail
+          status=0
+          bash scripts/mutants.sh baseline --tier ${{ matrix.tier }} 2>&1 \
+            | tee "mutation-sweep-tier${{ matrix.tier }}.log" \
+            || status=${PIPESTATUS[0]}
+          sed -n '/^mutants: summary/,$p' "mutation-sweep-tier${{ matrix.tier }}.log" \
+            >>"$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
+      - name: Keep the sweep's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-sweep-tier${{ matrix.tier }}
+          path: |
+            mutation-sweep-tier${{ matrix.tier }}.log
+            target/mutants/**/mutants.out/missed.txt
+            target/mutants/**/mutants.out/timeout.txt
+            target/mutants/**/mutants.out/unviable.txt
+            target/mutants/**/mutants.out/outcomes.json
+          if-no-files-found: ignore

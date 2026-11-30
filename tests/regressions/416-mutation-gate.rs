@@ -632,3 +632,136 @@ fn the_testing_plan_states_the_gates_three_verdicts() {
         );
     }
 }
+
+/// One job's text, from its `  <name>:` header to the next line indented by
+/// exactly two spaces (the next job, or the end of the `jobs:` block).
+fn job(workflow: &str, name: &str) -> String {
+    let header = format!("\n  {name}:\n");
+    let start = workflow
+        .find(&header)
+        .unwrap_or_else(|| panic!("the workflow defines the `{name}` job"))
+        + 1;
+    let mut out = Vec::new();
+    for line in workflow[start..].lines() {
+        let is_sibling = line.len() > 2
+            && line.starts_with("  ")
+            && !line[2..].starts_with(' ')
+            && line.trim_end().ends_with(':');
+        if is_sibling && !out.is_empty() {
+            break;
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+// Verifies: gh #416 - **the gate is wired to the changed lines and to nothing
+// else.** The workflow is allowed to be dumb - it computes the diff, calls the
+// script, forwards the status and uploads the report - and that is the point:
+// the verdict semantics live in one place. The assertions below are the wiring
+// facts that would silently make the gate wrong: a three-dot diff (whose
+// post-image is not the tree, so `--in-diff` exits 5), a gate that skipped the
+// baseline, a gate that ran on a docs-only PR, and a label that is documented
+// but never read.
+#[test]
+fn the_workflow_wires_the_gate_to_the_diff_and_forwards_the_scripts_verdict() {
+    let workflow = read(".github/workflows/mutation.yml");
+
+    // A PR that cannot introduce a mutant does not pay.
+    let trigger = &workflow[..workflow.find("\njobs:\n").expect("jobs follow the trigger")];
+    assert!(trigger.contains("pull_request:"), "the gate is a PR check");
+    assert!(
+        trigger.contains("\"crates/**/src/**\"") && trigger.contains("\"extensions/**/src/**\""),
+        "the workflow runs only for a change to a crate's source: {trigger}"
+    );
+    assert!(
+        trigger.contains("\".cargo/mutants.toml\"") && trigger.contains("\"scripts/mutants.sh\""),
+        "a change to the config or the script itself is mutation-relevant: {trigger}"
+    );
+    assert!(
+        trigger.contains("schedule:") && trigger.contains("cron:"),
+        "the tier sweep is scheduled, not gated: {trigger}"
+    );
+
+    let gate = job(&workflow, "gate");
+    assert!(
+        gate.contains("github.event_name == 'pull_request'") || gate.contains("== 'pull_request'"),
+        "the gate job does not run on the schedule: {gate}"
+    );
+    assert!(
+        gate.contains("timeout-minutes:"),
+        "every job that can run cargo-mutants has its own ceiling: {gate}"
+    );
+    assert!(
+        gate.contains("git diff \"${{ github.event.pull_request.base.sha }}\" HEAD"),
+        "the diff is two-dot base..HEAD, so its post-image is the checked-out \
+         tree that --in-diff verifies: {gate}"
+    );
+    assert!(
+        !gate.contains("...HEAD"),
+        "a three-dot diff's post-image is not the merge tree, and --in-diff \
+         refuses it (exit 5): {gate}"
+    );
+    assert!(
+        gate.contains("bash scripts/mutants.sh gate --diff"),
+        "the gate is the script's mode, not a second implementation: {gate}"
+    );
+    assert!(
+        !gate.contains("--baseline=skip"),
+        "the baseline measures the timeout that separates a hang from a \
+         survivor; the gate must not skip it: {gate}"
+    );
+    // The label is read from the event payload and bound to a step condition.
+    assert!(
+        gate.contains("mutation-skip"),
+        "the escape hatch is wired: {gate}"
+    );
+    assert!(
+        gate.contains("steps.label.outputs.skip == 'true'")
+            && gate.contains("steps.label.outputs.skip != 'true'"),
+        "the label disables the sweep but not the job (a skipped gate must be \
+         visible in the checks list): {gate}"
+    );
+    assert!(
+        gate.contains("SKIPPED-BY-LABEL"),
+        "a label-skipped run says so instead of going quiet: {gate}"
+    );
+    // The script's status is the job's status: a survivor red, a timeout not.
+    assert!(
+        gate.contains("status=${PIPESTATUS[0]}") && gate.contains("exit \"$status\""),
+        "the step forwards the script's own exit status: {gate}"
+    );
+    for artifact in ["missed.txt", "outcomes.json", "diff/**", "timeout.txt"] {
+        assert!(
+            gate.contains(artifact),
+            "the report artefact carries {artifact}: {gate}"
+        );
+    }
+
+    let sweep = job(&workflow, "sweep");
+    assert!(
+        sweep.contains("timeout-minutes:"),
+        "the sweep has its own (larger) ceiling: {sweep}"
+    );
+    assert!(
+        sweep.contains("--tier ${{ matrix.tier }}"),
+        "the sweep takes its package set from the tier inventory: {sweep}"
+    );
+    assert!(
+        sweep.contains("baseline") && !sweep.contains("check --tier"),
+        "a scheduled sweep records survivors instead of gating on them: {sweep}"
+    );
+    assert!(
+        sweep.contains("github.event_name != 'pull_request'"),
+        "the sweep does not run on a pull request (it would be the 84-minute \
+         job the gate exists to avoid): {sweep}"
+    );
+
+    // And the YAML-parse gate reads this file: a workflow that does not parse
+    // is a check that never runs.
+    let ci = read(".github/workflows/ci.yml");
+    assert!(
+        ci.contains(".github/workflows/mutation.yml"),
+        "the workflow-syntax gate parses mutation.yml too"
+    );
+}

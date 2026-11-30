@@ -341,7 +341,7 @@ jobs:
         shell: bash
         run: |
           bash scripts/prune-unstable-ghcr.sh selftest
-          python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in ['.github/workflows/unstable.yml', '.github/workflows/publish.yml', '.github/workflows/publish-extensions.yml', '.github/workflows/ci.yml']]; print('workflows parse')"
+          python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in ['.github/workflows/unstable.yml', '.github/workflows/publish.yml', '.github/workflows/publish-extensions.yml', '.github/workflows/ci.yml', '.github/workflows/mutation.yml']]; print('workflows parse')"
       # Verifies: FR-PROV-9 (#92, QA-017) - the binary builds and its unit
       # tests pass with no bundled provider compiled in, so the TUI opens
       # into the zero-provider state instead of refusing at compile time.
