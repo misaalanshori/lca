@@ -113,8 +113,16 @@ pub fn parse_net_pattern(value: &str) -> Result<NetPattern, PatternError> {
         None => (value, None),
     };
     let wildcard = host_part.starts_with("*.");
-    let host = host_part.trim_start_matches('*').to_ascii_lowercase();
-    if host.is_empty() || host == "*" {
+    // Case and a trailing dot normalize away (a DNS name is the same name with
+    // or without it); `matches_host` trims the *host* the same way, so a pattern
+    // spelled with a dot would otherwise be one that can never match.
+    let host = host_part
+        .trim_start_matches('*')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    // Every `*` was trimmed above, so an all-star host arrives here empty; a
+    // literal `*` was refused as `BareWildcard` before the split.
+    if host.is_empty() {
         return Err(invalid("not a hostname"));
     }
     // Bare single labels are refused except `localhost`, the one real
@@ -123,12 +131,7 @@ pub fn parse_net_pattern(value: &str) -> Result<NetPattern, PatternError> {
     if !host.contains('.') && !host.contains(':') && !host.eq_ignore_ascii_case("localhost") {
         return Err(invalid("not a hostname"));
     }
-    if wildcard {
-        let rest = host.trim_start_matches('.');
-        if rest.starts_with('.') || rest.is_empty() {
-            return Err(invalid("wildcard must take the form *.example.com"));
-        }
-    }
+
     Ok(NetPattern {
         host: host.to_string(),
         port,
@@ -206,10 +209,19 @@ fn last_address(net: &IpNet) -> Option<IpAddr> {
         IpNet::V4(v4) => Some(IpAddr::V4(v4.broadcast())),
         IpNet::V6(v6) => {
             let network = u128::from(v6.network());
-            // Host bits are the low (128 - prefix) bits: the last address
-            // inside the block.
-            let max = network | (u128::MAX >> (128 - u32::from(v6.prefix_len())));
-            let bytes = max.to_be_bytes();
+            // Host bits are the low (128 - prefix) bits, so the last address is
+            // every host bit set. `MAX >> (128 - prefix)` is the same number for
+            // 1..=127 but overflows at the two ends (gh #415): a /128 has no
+            // host bits - the address *is* the last one - and `>> 0` is not the
+            // mask for it, while a /0 shifts by 128, which panicked (a manifest
+            // or a store line carrying `::/0` aborted the process).
+            let host_bits = 128 - u32::from(v6.prefix_len());
+            let mask = if host_bits == 128 {
+                u128::MAX
+            } else {
+                (1u128 << host_bits) - 1
+            };
+            let bytes = (network | mask).to_be_bytes();
             Some(IpAddr::V6(std::net::Ipv6Addr::from(bytes)))
         }
     }

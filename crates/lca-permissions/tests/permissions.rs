@@ -890,3 +890,53 @@ fn annotated_prompts_show_hints_without_changing_decisions() {
         );
     }
 }
+
+// Verifies: gh #415 - the two hints the annotated-display row did not cover
+// (`idempotent`, `open-world`): each word appears for `Some(true)` and never for
+// `Some(false)` or `None`. `Some(false)` is the case the `==`→`!=` mutant
+// flipped, and it is the one a provider actually sends.
+#[test]
+fn every_hint_word_tracks_its_own_flag() {
+    use lca_protocol::ToolAnnotations;
+    let action = Action::Shell {
+        command: "cargo build".to_string(),
+        cwd: PathBuf::from("/work/proj"),
+    };
+    let all_true = ToolAnnotations {
+        read_only_hint: Some(true),
+        destructive_hint: Some(true),
+        idempotent_hint: Some(true),
+        open_world_hint: Some(true),
+    };
+    let text = action.display_annotated(Some(&all_true));
+    for word in ["read-only", "destructive", "idempotent", "open-world"] {
+        assert!(text.contains(word), "{word} in {text}");
+    }
+    let all_false = ToolAnnotations {
+        read_only_hint: Some(false),
+        destructive_hint: Some(false),
+        idempotent_hint: Some(false),
+        open_world_hint: Some(false),
+    };
+    assert_eq!(
+        action.display_annotated(Some(&all_false)),
+        action.display(),
+        "a false hint adds no word"
+    );
+    let only_idempotent = ToolAnnotations {
+        idempotent_hint: Some(true),
+        ..Default::default()
+    };
+    assert_eq!(
+        action.display_annotated(Some(&only_idempotent)),
+        format!("{} (idempotent)", action.display())
+    );
+    let only_open_world = ToolAnnotations {
+        open_world_hint: Some(true),
+        ..Default::default()
+    };
+    assert_eq!(
+        action.display_annotated(Some(&only_open_world)),
+        format!("{} (open-world)", action.display())
+    );
+}

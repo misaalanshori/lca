@@ -487,3 +487,71 @@ fn each_common_typo_shape_is_caught() {
         }
     }
 }
+
+// Verifies: gh #415 - "only wildcards" means *only* wildcards: a pattern of
+// `* *` or `*?` matches every path just as `*` does, and the guard's `||` chain
+// was mutable into `&&` (which no character can satisfy, so nothing was
+// refused). The one-word cases were already pinned; these are the shapes that
+// need the chain, not just its first clause.
+#[test]
+fn a_pattern_of_several_wildcards_is_still_just_wildcards() {
+    for typed in ["read * *", "read *?", "write ? *"] {
+        let error = compile(typed, &project()).expect_err("matches everything");
+        assert!(
+            matches!(error, RuleRejection::MatchesEverything(_)),
+            "`{typed}`: got {error:?}"
+        );
+    }
+    // A wildcard next to a real component is a rule about that component.
+    assert_eq!(
+        compile("read **/x", &project()).expect("anchored").pattern,
+        "**/x"
+    );
+}
+
+// Verifies: gh #415 - an absolute pattern is compared as written, whatever
+// spelling the platform uses. A UNC path (`\\server\share\x`) starts with a
+// backslash and is *not* `Path::is_absolute()` on Unix; the three-way guard on
+// the absolute check had each `||` mutable, and any of those mutations sends
+// the pattern to the `*`-anchoring branch, where it matches nothing.
+#[test]
+fn a_unc_path_is_kept_as_written() {
+    let rule = compile(r"read \\server\share\x", &project()).expect("compiles");
+    assert_eq!(
+        rule.pattern, r"\\server\share\x",
+        "a UNC path is absolute on every platform that reads the rule"
+    );
+}
+
+// Verifies: gh #415 - `is_one_edit`'s transposition test is a *swap*: both
+// characters must exchange places. `ab`→`bc` differs in two positions but is
+// not a transposition, and a one-sided match is not one either.
+#[test]
+fn a_transposition_swaps_both_characters() {
+    let one = |a: &str, b: &str| super::is_one_edit(&chars(a), &chars(b));
+    assert!(one("ab", "ba"), "a real transposition");
+    assert!(!one("ab", "bc"), "two substitutions, not a swap");
+    assert!(!one("abc", "cba"), "two swaps are not one");
+    assert!(one("abc", "bac"), "swapping the first pair is one");
+    assert!(one("abc", "acb"), "and so is the last pair");
+}
+
+// Verifies: gh #415 - one insertion or one deletion, at either end: the walk's
+// bound is `i < shorter.len() && j < longer.len()`, and a trailing insertion
+// (`ab` → `abc`) is the shape that reaches the bounds.
+#[test]
+fn one_insertion_or_deletion_at_either_end() {
+    let one = |a: &str, b: &str| super::is_one_edit(&chars(a), &chars(b));
+    assert!(one("ab", "abc"), "appended");
+    assert!(one("ab", "xab"), "prepended");
+    assert!(one("ab", "axb"), "inserted in the middle");
+    assert!(one("abc", "ab"), "deleted at the end");
+    assert!(one("xab", "ab"), "deleted at the start");
+    assert!(!one("ab", "abcd"), "two insertions");
+    assert!(!one("ab", "abcd"), "and not one");
+    assert!(!one("ab", "ab"), "identical words are not one edit apart");
+}
+
+fn chars(text: &str) -> Vec<char> {
+    text.chars().collect()
+}

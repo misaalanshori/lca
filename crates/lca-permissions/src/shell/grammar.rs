@@ -131,10 +131,27 @@ fn s_command_executes(script: &str) -> bool {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            // A standalone `e` command: `e cmd`, at the start or after `;`/newline.
-            'e' if i == 0 || matches!(bytes[i - 1], ';' | '\n' | '}') => return true,
+            // A standalone `e` command: `e cmd`, at the start or after
+            // `;`/newline/`}`, or after a numeric/`$` address (`2e id`,
+            // `$e id`). A `/`-addressed `e` (`/x/e`) is not distinguished from
+            // a replacement that starts with `e`, so it is not listed here;
+            // the substitution scan above catches the common spellings.
+            'e' if i == 0
+                || matches!(bytes[i - 1], ';' | '\n' | '}' | '$')
+                || bytes[i - 1].is_ascii_digit() =>
+            {
+                return true;
+            }
             // An `s` command: `s<delim>pattern<delim>replacement<delim>flags`.
-            's' if i == 0 || matches!(bytes[i - 1], ';' | '\n' | '}') => {
+            //
+            // Every `s` is examined, not just one at a command start: an `s`
+            // command may carry an address (`2s/…`, `/x/,/y/s/…`, `1,5s/…`),
+            // and modelling sed's address grammar here would be a parser with
+            // its own blind spots. A nested `s` that happens to parse the same
+            // way only makes a refusal more likely, which is the direction the
+            // analyzer errs in (gh #415: an addressed substitution with the `e`
+            // flag was auto-approved before this change).
+            's' => {
                 if let Some(delim) = bytes.get(i + 1).copied() {
                     let mut seen = 0;
                     let mut j = i + 2;
@@ -569,19 +586,15 @@ pub(super) fn program_valued_flag(program: &str, args: &[String]) -> bool {
 /// lets `:g/x/!id` through would be worse than a prompt on `:wq`.
 fn editor_command_flag(args: &[String]) -> bool {
     for arg in args {
-        if arg == "-c" || arg == "--cmd" || arg == "-C" {
+        // `-c` alone, `-c <cmd>`, `-c<cmd>`: one rule. A dangling `-c` proves
+        // nothing about what it would have run, so it refuses too.
+        if arg.starts_with("-c") || arg == "--cmd" || arg == "-C" {
             return true;
         }
         // `-c':!id'`, `--cmd=:!id'`, `-c:!id` - a glued command argument. A
         // cluster that merely *contains* `c` (`-es`, `-Nu`) is not this: `-c`
         // must be the flag with the command attached.
         if let Some(rest) = arg.strip_prefix("--cmd=") {
-            let _ = rest;
-            return true;
-        }
-        if let Some(rest) = arg.strip_prefix("-c")
-            && !rest.is_empty()
-        {
             let _ = rest;
             return true;
         }
@@ -629,8 +642,12 @@ fn tar_program_flag(args: &[String]) -> bool {
         // value. Classic tar also accepts flags with **no leading dash**
         // (`tar cIf gzip …`, `tar xf a.tar`), so the cluster scan does not
         // depend on one - only on a first character that is a tar flag letter.
+        // Classic tar takes a cluster with or without a leading dash
+        // (`-xIf`, `cIf`), and a long option (`--to-command`) is matched by
+        // name above rather than by its letters - which is what the
+        // `starts_with('-')` test after stripping keeps out.
         let cluster = arg.strip_prefix('-').unwrap_or(arg);
-        if !cluster.is_empty() && !cluster.starts_with('-') {
+        if !cluster.starts_with('-') {
             for ch in cluster.chars() {
                 if ch == 'I' || ch == 'F' {
                     return true;

@@ -373,3 +373,41 @@ fn violations_describe_themselves_for_the_record() {
     assert!(text.contains("workspace"), "{text}");
     assert!(text.contains("../outside"), "{text}");
 }
+
+// Verifies: gh #415 - an absolute path is refused **even when it points inside
+// the scope**. The absolute check is the vocabulary's rule (a guest names a
+// relative path inside a granted root), not a containment accident: `..` and
+// joins already contain an escape, so the only way to see this guard is an
+// absolute path that happens to land in the root.
+#[test]
+fn an_absolute_path_inside_the_root_is_still_refused() {
+    let sandbox = Sandbox::new("absolute-inside");
+    let roots = sandbox.roots();
+    let grants = sandbox.granted(&[("workspace", FsMode::ReadWrite)]);
+    std::fs::write(sandbox.root.join("workspace/ok.txt"), "x").expect("seed");
+    let inside = sandbox.root.join("workspace/ok.txt").display().to_string();
+    let err = roots
+        .resolve(&grants, "workspace", &inside, false)
+        .expect_err("an absolute path is not the scope's vocabulary");
+    assert!(
+        matches!(err.kind, ScopeViolationKind::Escape),
+        "got {err:?}"
+    );
+}
+
+// Verifies: gh #415 - `ServeHttpSettings::parse`'s leading-slash rule in both
+// directions. The check's `!` was deletable: without it a valid prefix is
+// refused and an invalid one is accepted, and both halves must be pinned.
+#[test]
+fn a_serve_http_prefix_has_a_leading_slash() {
+    assert!(lca_permissions::ServeHttpSettings::parse("/api", false).is_ok());
+    assert!(lca_permissions::ServeHttpSettings::parse("/", false).is_ok());
+    for bad in ["api", "", " /api", "."] {
+        assert!(
+            lca_permissions::ServeHttpSettings::parse(bad, false).is_err(),
+            "`{bad}` has no leading slash"
+        );
+    }
+    // `..` is refused whatever the leading slash says.
+    assert!(lca_permissions::ServeHttpSettings::parse("/api/../x", false).is_err());
+}

@@ -765,3 +765,125 @@ fn the_glued_eval_flag_is_only_its_own_flag() {
     assert!(ok("python3 -x scripts/run.py"));
     assert!(!ok("python3 -cprint(1)"));
 }
+
+// ---------------------------------------------------------------------------
+// gh #415 - the per-tool grammar's other guards.
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #415 - an **addressed** `s` command is still an `s` command:
+// `1,5s/a/b/e` and `/x/,/y/s/a/b/e` re-execute the substitution's result just
+// like `s/a/b/e` does, and the scanner's "command start" test did not model
+// addresses, so those forms auto-approved. Found by the mutation baseline, not
+// by a report.
+#[test]
+fn an_addressed_executing_substitution_reviews() {
+    for command in [
+        "sed '1,5s/a/b/e' f.txt",
+        "sed '2s/a/b/e' f.txt",
+        "sed -n '1,$s/a/b/e/p' f.txt",
+        "sed '1,5s/a/b/' f.txt",
+    ] {
+        let expected = command.contains("e'") || command.contains("e/p");
+        assert_eq!(!ok(command), expected, "`{command}`");
+    }
+    // The address forms that do *not* execute stay scoped.
+    for command in ["sed '1,5s/a/b/' f.txt", "sed '2s/x/y/g' f.txt"] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+}
+
+// Verifies: gh #415 - an `e` **command** may carry a numeric or `$` address
+// (`2e id`, `$e id`), which runs the pattern space as a command.
+#[test]
+fn an_addressed_e_command_reviews() {
+    for command in [
+        "sed '2e id' f.txt",
+        "sed '$e id' f.txt",
+        "sed -n '1e whoami' f.txt",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    // A replacement that merely starts with `e` is not the command.
+    assert!(ok("sed 's/2/e/' f.txt"));
+    assert!(ok("sed 'y/s/e/' f.txt"));
+}
+
+// Verifies: gh #415 - `-f` names a **script file**: the folder's own code, and
+// its *name* is never parsed as a script. Without the file branch the name is
+// read as sed program text, so `serate.sed` (starts with `s`… as an executing
+// substitution) or `escalate.sed` (starts with `e`) would review while the real
+// script is a workspace file.
+#[test]
+fn a_sed_script_file_is_never_read_as_program_text() {
+    for command in [
+        "sed -f escalate.sed f.txt",
+        "sed -f scripts/run.sed f.txt",
+        "sed --file=scripts/run.sed f.txt",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+}
+
+// Verifies: gh #415 - a dangling `-e`/`--expression` proves nothing (the script
+// that would follow is missing), so it reviews; the attached and following
+// spellings keep working.
+#[test]
+fn a_dangling_sed_expression_flag_reviews() {
+    for command in ["sed -e", "sed --expression"] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    assert!(ok("sed -e 's/a/b/' f.txt"));
+    assert!(ok("sed --expression='s/a/b/' f.txt"));
+}
+
+// Verifies: gh #415 - an escaped delimiter inside a substitution is skipped by
+// two characters, so `s/a\\/b/c/e` finds its two real delimiters and its `e`
+// flag; the escape step's `+=` was mutable into a multiplication (which skips
+// the flag run) or a subtraction (which underflows the index).
+#[test]
+fn an_escaped_delimiter_does_not_hide_the_executing_flag() {
+    assert!(!ok(r"sed 's/a\/b/c/e' f.txt"));
+    assert!(ok(r"sed 's/a\/b/c/' f.txt"));
+    // An unterminated substitution has no flag run at all: the scan walks to
+    // the end of the script and stops, rather than indexing past it.
+    assert!(ok("sed 's/x' f.txt"));
+}
+
+// Verifies: gh #415 - a multi-call applet's *arguments* are the applet's, not
+// the wrapper's: `busybox awk -f scripts/x.awk` is the folder's own script.
+// Including the applet name shifted the argument list by one, so the `-f` was
+// never seen and the invocation reviewed as program text.
+#[test]
+fn a_multi_call_applets_file_argument_is_seen() {
+    for command in [
+        "busybox awk -f scripts/x.awk data.txt",
+        "busybox sed -f scripts/x.sed f.txt",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+    // The program-text form is still refused through the applet.
+    assert!(!ok(r#"busybox awk 'BEGIN{system("id")}'"#));
+}
+
+// Verifies: gh #415 - `vim +` is "go to the last line", not a command; `+cmd`
+// and `-c cmd` are commands. The editor flag rule had an unreachable emptiness
+// guard and a dangling `-c` that proved nothing.
+#[test]
+fn an_editor_command_flag_reviews_and_a_bare_plus_does_not() {
+    for command in ["vim + main.rs", "vim main.rs"] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+    // `+1` is a *line*, not a command, and the analyzer still reviews it: the
+    // rule is "any `+<rest>` is a command" because a partially-parsed ex
+    // command is the gh #458 class. Recorded as over-review, not as a claim.
+    for command in [
+        "vim +1 main.rs",
+        "vim '+!id' f",
+        "vim -c ':!id' f",
+        "vim -c",
+        "vim -c':!id' f",
+        "vim --cmd ':!id' f",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+}

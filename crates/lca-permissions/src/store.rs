@@ -59,8 +59,15 @@ impl ProposalDiff {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct StoreData {
+    /// The format version this file was written with (gh #415).
+    ///
+    /// `default = "store_version"` covers a file written before the field
+    /// existed; `Default` below covers a store that does not exist yet. Both
+    /// answer the same number, so a *new* store is not written as `version: 0`
+    /// (which is what the derived `Default` produced, making the field's own
+    /// migration key read as "older than any format").
     #[serde(default = "store_version")]
     version: u32,
     /// Global rules, the user's defaults across every project.
@@ -68,6 +75,16 @@ pub(crate) struct StoreData {
     rules: RuleSet,
     #[serde(default)]
     projects: BTreeMap<String, ProjectEntry>,
+}
+
+impl Default for StoreData {
+    fn default() -> Self {
+        StoreData {
+            version: store_version(),
+            rules: RuleSet::default(),
+            projects: BTreeMap::new(),
+        }
+    }
 }
 
 fn store_version() -> u32 {
