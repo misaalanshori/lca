@@ -200,10 +200,24 @@ fn a_persisted_net_pattern_that_no_longer_parses_is_skipped() {
     // pattern: the vocabulary is validated at approval, so this shape only
     // arrives from a hand-edited file.
     let project_key = std::fs::canonicalize(&project).expect("canonical");
-    let body = format!(
-        r#"{{"version":1,"rules":{{"allow":[],"deny":[]}},"projects":{{"{}":{{"trusted":false,"patterns":[],"proposal_patterns":[],"approved_proposals":{{}},"extensions":{{}},"net_patterns":["api.example.com:443","workspace"]}}}}}}"#,
-        project_key.display()
-    );
+    // Built as a value, not a `format!`: the key is a filesystem path, and a
+    // Windows one carries backslashes that are not valid JSON escapes (this row
+    // was red on the Windows leg for exactly that).
+    let body = serde_json::json!({
+        "version": 1,
+        "rules": {"allow": [], "deny": []},
+        "projects": {
+            project_key.display().to_string(): {
+                "trusted": false,
+                "patterns": [],
+                "proposal_patterns": [],
+                "approved_proposals": {},
+                "extensions": {},
+                "net_patterns": ["api.example.com:443", "workspace"],
+            }
+        },
+    })
+    .to_string();
     std::fs::write(&path, body).expect("write store");
 
     let store = GrantStore::open(&path).expect("open");
