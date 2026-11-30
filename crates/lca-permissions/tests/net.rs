@@ -231,3 +231,28 @@ fn a_local_range_needs_both_ends_local() {
     );
     assert!(parse_local_pattern("fe80::/10").is_ok());
 }
+
+// Verifies: gh #415 - the two ends of the IPv6 host-bit mask. A `/0` block has
+// every bit as host bits (and the mask arithmetic there used to shift by 128,
+// which panicked: a manifest or a store line could abort the process), while a
+// `/128` has none - the address *is* the last one, which is what lets a
+// single-host grant be spelled.
+#[test]
+fn the_ipv6_mask_handles_both_ends_of_the_prefix_range() {
+    assert!(
+        matches!(
+            parse_local_pattern("::/0"),
+            Err(PatternError::OutOfRange { .. })
+        ),
+        "the whole v6 space is not a local range, and it is a refusal - not a panic"
+    );
+    assert!(
+        parse_local_pattern("::1/128").is_ok(),
+        "a single loopback address is inside the loopback range"
+    );
+    assert!(parse_local_pattern("fe80::1/128").is_ok());
+    assert!(matches!(
+        parse_local_pattern("2001:db8::/32"),
+        Err(PatternError::OutOfRange { .. })
+    ));
+}

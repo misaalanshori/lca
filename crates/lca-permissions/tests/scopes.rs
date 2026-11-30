@@ -411,3 +411,39 @@ fn a_serve_http_prefix_has_a_leading_slash() {
     // `..` is refused whatever the leading slash says.
     assert!(lca_permissions::ServeHttpSettings::parse("/api/../x", false).is_err());
 }
+
+// Verifies: gh #415 - a scope violation's conversion names the *kind*: "not
+// granted" and "unknown scope" are `CapabilityError::NotGranted` (the category
+// the interface tells the user to fix by granting), everything else is
+// `Permission`. The match arm carrying those two was deletable, which sent both
+// to `Permission` - a different sentence and a different remedy.
+#[test]
+fn a_not_granted_violation_converts_to_the_not_granted_category() {
+    use lca_protocol::CapabilityError;
+    let sandbox = Sandbox::new("conversion");
+    let roots = sandbox.roots();
+    // An ungranted scope, and a scope name outside the vocabulary.
+    let ungranted = roots
+        .resolve(&[], "workspace", "x.txt", false)
+        .expect_err("not granted");
+    assert!(matches!(
+        CapabilityError::from(ungranted),
+        CapabilityError::NotGranted(_)
+    ));
+    let granted = sandbox.granted(&[("workspace", FsMode::ReadWrite)]);
+    let unknown = roots
+        .resolve(&granted, "elsewhere", "x.txt", false)
+        .expect_err("unknown scope");
+    assert!(matches!(
+        CapabilityError::from(unknown),
+        CapabilityError::NotGranted(_)
+    ));
+    // An escape is not a "grant this" problem.
+    let escape = roots
+        .resolve(&granted, "workspace", "/etc/passwd", false)
+        .expect_err("escape");
+    assert!(matches!(
+        CapabilityError::from(escape),
+        CapabilityError::Permission(_)
+    ));
+}

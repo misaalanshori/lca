@@ -86,11 +86,6 @@ impl NetPattern {
             None => port == 443,
         }
     }
-
-    /// The granted port, when pinned.
-    pub fn pinned_port(&self) -> Option<u16> {
-        self.port
-    }
 }
 
 /// Parse a `net` manifest entry.

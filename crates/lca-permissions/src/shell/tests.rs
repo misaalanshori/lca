@@ -844,6 +844,12 @@ fn a_dangling_sed_expression_flag_reviews() {
 fn an_escaped_delimiter_does_not_hide_the_executing_flag() {
     assert!(!ok(r"sed 's/a\/b/c/e' f.txt"));
     assert!(ok(r"sed 's/a\/b/c/' f.txt"));
+    // The escape at an *even* offset is the shape that separates "+2" from a
+    // doubling: skipping two lands on the pattern's remaining characters and
+    // then counts both delimiters, while doubling jumps past the closing
+    // delimiter and loses the flag run entirely.
+    assert!(!ok(r"sed 's/xy\/z/w/e' f.txt"));
+    assert!(ok(r"sed 's/xy\/z/w/' f.txt"));
     // An unterminated substitution has no flag run at all: the scan walks to
     // the end of the script and stops, rather than indexing past it.
     assert!(ok("sed 's/x' f.txt"));

@@ -232,7 +232,7 @@ fn removing_a_rule_reports_it_and_persists_the_removal() {
             &project,
             lca_permissions::RuleScope::Project,
             lca_permissions::RuleDecision::Deny,
-            "shell: rm -rf *",
+            "rm -rf *",
         )
         .expect("add");
     assert!(
@@ -241,7 +241,7 @@ fn removing_a_rule_reports_it_and_persists_the_removal() {
                 &project,
                 lca_permissions::RuleScope::Project,
                 lca_permissions::RuleDecision::Deny,
-                "shell: rm -rf *",
+                "rm -rf *",
             )
             .expect("remove"),
         "removing a rule that existed reports true"
@@ -252,7 +252,7 @@ fn removing_a_rule_reports_it_and_persists_the_removal() {
                 &project,
                 lca_permissions::RuleScope::Project,
                 lca_permissions::RuleDecision::Deny,
-                "shell: rm -rf *",
+                "rm -rf *",
             )
             .expect("remove twice"),
         "a second removal reports false"
@@ -482,5 +482,39 @@ fn an_outcome_reads_as_denied_only_when_it_is() {
         .expect("authorize");
     assert!(!denied.allowed());
     assert!(denied.denied());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Verifies: gh #415 - an approved proposal set is what `proposal_patterns`
+// returns. Its body was replaceable by `vec![]`, and the difference matters: the
+// install-consent group edits these only by re-approving the whole set, so an
+// empty view shows a project with no consent.
+#[test]
+fn the_approved_proposal_set_is_the_proposal_patterns_view() {
+    let root = scratch("lca-415-proposal-view");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    let path = root.join("grants.json");
+    let mut store = GrantStore::open(&path).expect("open");
+    let proposals = [
+        ("shell: make".to_string(), "allow".to_string()),
+        ("shell: ./build".to_string(), "allow".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    store
+        .apply_proposals(&project, &proposals)
+        .expect("approve the set");
+    let mut copied = store.proposal_patterns(&project);
+    copied.sort();
+    assert_eq!(
+        copied,
+        vec!["shell: ./build".to_string(), "shell: make".to_string()],
+        "the proposal patterns are the approved set"
+    );
+    assert!(
+        store.patterns(&project).is_empty(),
+        "and they are not in the directly-approved group"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

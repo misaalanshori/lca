@@ -940,3 +940,65 @@ fn every_hint_word_tracks_its_own_flag() {
         format!("{} (open-world)", action.display())
     );
 }
+
+// Verifies: gh #415 - the dialog slot forwards `notify` (a body replaceable by
+// `()` would make every transient notice from a dialog silent) and a prompter
+// that predates `questionnaire` keeps the headless answer (`None`, a dismissal)
+// rather than an empty answer set.
+#[test]
+fn the_dialog_slot_forwards_notices_and_a_plain_dialog_dismisses_questions() {
+    use lca_permissions::{Answer, DialogPrompt, Question, SharedDialogs};
+    use std::sync::{Arc, Mutex};
+
+    struct Recorder {
+        notices: Arc<Mutex<Vec<(String, String)>>>,
+    }
+    impl DialogPrompt for Recorder {
+        fn confirm(&mut self, _title: &str, _message: &str) -> bool {
+            false
+        }
+        fn select(&mut self, _title: &str, _options: &[String]) -> Option<String> {
+            None
+        }
+        fn input(&mut self, _label: &str, _placeholder: Option<&str>) -> Option<String> {
+            None
+        }
+        fn notify(&mut self, message: &str, level: &str) {
+            self.notices
+                .lock()
+                .expect("notices")
+                .push((message.to_string(), level.to_string()));
+        }
+        // `questionnaire` deliberately not overridden: this is a prompter written
+        // before gh #407, and the trait's default must answer it.
+    }
+
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let dialogs = SharedDialogs::default();
+    dialogs.set(Arc::new(Mutex::new(Recorder {
+        notices: notices.clone(),
+    })));
+    let mut slot = dialogs.clone();
+    slot.notify("installed", "info");
+    assert_eq!(
+        notices.lock().expect("notices").as_slice(),
+        &[("installed".to_string(), "info".to_string())],
+        "the notice reached the installed dialog"
+    );
+    let questions = vec![Question {
+        header: "mode".to_string(),
+        prompt: "Which mode?".to_string(),
+        options: vec!["a".to_string()],
+        multiple: false,
+    }];
+    assert_eq!(
+        slot.questionnaire("setup", &questions),
+        None::<Vec<Answer>>,
+        "a dialog without a questionnaire parks the ask (a dismissal, not an empty set)"
+    );
+
+    // With nothing installed at all, both are the headless answers.
+    let mut empty = SharedDialogs::default();
+    empty.notify("nobody listens", "info");
+    assert_eq!(empty.questionnaire("setup", &questions), None);
+}

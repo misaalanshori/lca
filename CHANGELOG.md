@@ -54,6 +54,32 @@ Dates are UTC.
   text; one that is empty paints nothing.
 
 ### Fixed
+- **A `sed` script that carries an address no longer hides its `e` flag from the
+  workspace check** (gh #415). `sed '1,5s/a/b/e' file`, `sed '2e id'` and
+  `sed '$e id'` re-execute text as a command exactly like the unflagged spellings,
+  and in a trusted folder they were auto-approved: the analyzer only treated an
+  `s` or `e` as a command when it started one, and a sed address sits in front of
+  it. Every substitution form is examined now, and a numeric or `$` address is
+  accepted before the `e` command. The common spellings (`s/a/b/e`,
+  `-e 's/a/b/'`) behave as before, and a replacement that merely starts with `e`
+  (`s/2/e/`) is still workspace-scoped.
+- **A malformed `net-local` range no longer crashes LCA** (gh #415). A manifest or
+  a stored grant for `::/0` shifted a 128-bit mask by 128 - an overflow that
+  aborted the process - and a single-address IPv6 grant (`::1`, `::1/128`) was
+  refused as out of range because the same arithmetic treated `/128` as
+  "every address". Both ends of the host-bit mask are handled: `/128` is the
+  address itself, `/0` is the whole space, and an out-of-range block is a refusal
+  naming the range rather than a panic.
+- **A global package install spelled with the `global` verb no longer
+  auto-approves** (gh #415). `is_package_mutation` knew the `-g`/`--global`
+  flags and not the npm family's own verb, so `yarn global add x` and
+  `pnpm global add x` ran without a prompt in a trusted folder - a mutation of
+  state outside the workspace. The verb is in the deny set with the flags.
+- **A range refusal names the number you typed** (gh #415). A count outside its
+  range said "expected an integer 3-20, got an integer", and
+  `ui.quiet_startup = "sideways"` said "got a string" where every sibling key
+  echoes the word. Both now say what was actually there, which is what has to
+  change.
 - **A command no longer outlives a killed LCA.** `SIGINT`, `SIGTERM`, `SIGHUP` and even
   `SIGKILL` end LCA without unwinding, so nothing that a `Drop` or an explicit teardown does
   ever ran: the command was left running with `ppid 1`, holding its pty and its CPU. Every
