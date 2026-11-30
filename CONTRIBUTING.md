@@ -89,6 +89,14 @@ currently ABI `0.6`); the crates are internal structure.
   wasm, perf, installers). **Commits on `main` are green or reverted.**
 - A fix for a shipped defect carries its regression test in
   `tests/regressions/`, named after the tracking issue.
+- **A survivor reds the mutation check** (gh #416). A pull request whose
+  `crates/**/src/**` or `extensions/**/src/**` changes gets `mutation` on the
+  lines it touched: a mutant the suite does not catch fails the job, a timeout
+  or an unviable mutant is only reported. Add the assertion; if the change
+  cannot be mutation-tested at all (a rename, a pure refactor), say so in the
+  PR body and add the `mutation-skip` label — the run then reports
+  "skipped by label" instead of going quiet. Section 13 of
+  `docs/testing-plan.md` has the semantics and the measured cost.
 - A change touching the ABI needs the WIT edit, regenerated bindings,
   a `wit/CHANGELOG.md` entry, and the conformance extension updated
   in the same change (see `docs/abi-versioning.md`).
