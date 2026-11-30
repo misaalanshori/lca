@@ -736,23 +736,27 @@ fn a_code_block_indent_is_short_and_single_line() {
     from_env("markdown.code_block_indent", "         ").expect_err("nine is long");
 }
 
-// Verifies: gh #415 - `flatten` keeps an integer leaf: the inventory that
-// `/settings` lists is built from it, and the `Integer` arm was deletable (every
-// numeric setting then vanished from the listing while still applying).
+// Verifies: gh #415 - `flatten` keeps an integer leaf. It is the layer walk the
+// settings picker reads (`layers::read_layer`), not `Config::resolved()` - so a
+// row through the config never touched it, and its `Integer` arm was deletable:
+// every numeric key would vanish from the picker while still applying.
 #[test]
-fn the_inventory_lists_an_integer_leaf() {
-    let dir = scratch("inventory-integer");
+fn the_picker_layer_keeps_an_integer_leaf() {
+    let dir = scratch("picker-integer");
     let path = dir.join("user.toml");
-    write(&path, "compaction.reserve_tokens = 1234\n");
-    let config = Config::load(&lca_config::LoadInput {
-        user_file: Some(path),
-        ..Default::default()
-    })
-    .expect("loads");
-    let listed = config
-        .resolved()
-        .find(|(key, _, _)| *key == "compaction.reserve_tokens")
-        .map(|(_, value, _)| value)
-        .unwrap_or_default();
-    assert_eq!(listed, "1234", "the integer is listed with its value");
+    write(
+        &path,
+        "compaction.reserve_tokens = 1234\nui.color = \"auto\"\n",
+    );
+    let layer = lca_config::layers::read_layer(&path).expect("the layer reads");
+    assert_eq!(
+        layer.get("compaction.reserve_tokens").map(String::as_str),
+        Some("1234"),
+        "the integer leaf is in the picker's view with its value"
+    );
+    assert_eq!(
+        layer.get("ui.color").map(String::as_str),
+        Some("auto"),
+        "and a string leaf keeps its spelling"
+    );
 }

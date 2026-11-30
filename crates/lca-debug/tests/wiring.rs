@@ -132,6 +132,7 @@ fn a_scoped_filter_takes_the_target_and_its_subtree_only() {
 // let the file grow one byte past the cap before rotating.
 #[test]
 fn the_log_rotates_at_the_cap_not_past_it() {
+    use std::io::Write as _;
     let root = lca_testkit::scratch_path("debug-rotate-cap");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("mkdir");
@@ -155,21 +156,22 @@ fn the_log_rotates_at_the_cap_not_past_it() {
 // `||` → `&&` made it require all three, so `X-Api-Key` leaked verbatim.
 #[test]
 fn any_sensitive_word_in_a_header_name_masks_it() {
-    for header in [
-        "X-Api-Key: sk-live-123456",
-        "Authorization: Bearer sk-live-123456",
-        "X-Auth-Token: sk-live-123456",
-        "Set-Cookie: session=sk-live-123456",
+    for (name, value) in [
+        ("X-Api-Key", "sk-live-123456"),
+        ("Authorization", "Bearer sk-live-123456"),
+        ("X-Auth-Token", "sk-live-123456"),
+        ("Set-Cookie", "session=sk-live-123456"),
     ] {
-        let masked = lca_debug::redact_header(header);
+        let masked = lca_debug::redact::redact_header(name, value);
         assert!(
             !masked.contains("sk-live-123456"),
-            "{header} masked: {masked}"
+            "{name} masked: {masked}"
         );
+        assert!(masked.contains(name), "the name survives: {masked}");
     }
     // A name with none of the words is left alone (the row is not "mask all").
     assert_eq!(
-        lca_debug::redact_header("Content-Type: text/plain"),
+        lca_debug::redact::redact_header("Content-Type", "text/plain"),
         "Content-Type: text/plain"
     );
 }
@@ -179,7 +181,7 @@ fn any_sensitive_word_in_a_header_name_masks_it() {
 // dropping a character or the whole query start.
 #[test]
 fn a_redacted_url_keeps_its_shape() {
-    let masked = lca_debug::redact_url("https://x.test/cb?token=sk-live-123456&state=ok");
+    let masked = lca_debug::redact::redact_url("https://x.test/cb?token=sk-live-123456&state=ok");
     assert!(
         masked.starts_with("https://x.test/cb?"),
         "the path and the `?` survive: {masked}"
@@ -191,7 +193,7 @@ fn a_redacted_url_keeps_its_shape() {
     );
     // No query at all: unchanged.
     assert_eq!(
-        lca_debug::redact_url("https://x.test/cb"),
+        lca_debug::redact::redact_url("https://x.test/cb"),
         "https://x.test/cb"
     );
 }
@@ -208,11 +210,9 @@ fn a_second_install_reports_already_set() {
         filter: None,
     };
     lca_debug::init(&config).expect("first install");
+    // `InitError` is deliberately not exported (the caller's remedy is "keep the
+    // first"), so the row reads the sentence a user would see.
     let err = lca_debug::init(&config).expect_err("a second install cannot take");
-    assert!(
-        matches!(err, lca_debug::InitError::AlreadySet),
-        "got {err:?}"
-    );
     assert!(
         err.to_string().contains("already initialized"),
         "the message says what happened: {err}"
