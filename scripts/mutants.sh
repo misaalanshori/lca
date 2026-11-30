@@ -26,8 +26,9 @@
 # One sweep per package, because a package's feature set is part of what its
 # tests are: `lca-permissions` and `lca-debug` keep their emission tests behind
 # `debug-trace`, and with the feature off `event()` compiles to nothing, so
-# every mutant of an emission path survives *by construction* (measured: 5
-# `event` mutants, 0 caught with the feature off, 2 caught with it on). Per
+# every mutant of an emission path survives *by construction* (measured on
+# `lca-debug`: 7 emission mutants survive without the feature, 4 of them are
+# killed with it on). Per
 # package also means per-package wall times, which is what phase 3's gating
 # decision needs.
 #
