@@ -27,6 +27,19 @@ pub(super) const KEYS: &[&str] = &[
 /// Type one of [`KEYS`]. The arms are the ones the closure held, verbatim except
 /// that `this.apply(...)` became the return: the dispatch in `toml_layer/mod.rs`
 /// is the single place that applies a typed value.
+/// What the user typed, for a refusal.
+///
+/// A range error has to show the *number*: "expected an integer 3-20, got an
+/// integer" names nothing the user can fix (gh #415's rows caught it), while
+/// `2` is exactly the thing that has to change. A value of another type has no
+/// number to show, so its type is the useful half.
+fn seen(value: &toml::Value) -> String {
+    match value {
+        toml::Value::Integer(number) => number.to_string(),
+        other => type_name(other).to_string(),
+    }
+}
+
 pub(super) fn parse(
     key: &str,
     value: &toml::Value,
@@ -44,7 +57,7 @@ pub(super) fn parse(
                 Some(n) if (3..=20).contains(&n) => Ok(TypedValue::Count(n)),
                 _ => Err(invalid(format!(
                     "expected an integer 3-20, got {}",
-                    type_name(value)
+                    seen(value)
                 ))),
             }
         }
@@ -54,7 +67,7 @@ pub(super) fn parse(
                 Some(n) if n <= 3 => Ok(TypedValue::Count(n)),
                 _ => Err(invalid(format!(
                     "expected an integer 0-3, got {}",
-                    type_name(value)
+                    seen(value)
                 ))),
             }
         }
@@ -62,10 +75,7 @@ pub(super) fn parse(
             let count = value.as_integer().and_then(|i| u64::try_from(i).ok());
             match count {
                 Some(0) | Some(1) => Ok(TypedValue::Count(count.unwrap_or(1))),
-                _ => Err(invalid(format!(
-                    "expected 0 or 1, got {}",
-                    type_name(value)
-                ))),
+                _ => Err(invalid(format!("expected 0 or 1, got {}", seen(value)))),
             }
         }
         "terminal.image_width_cells" => {
@@ -74,7 +84,7 @@ pub(super) fn parse(
                 Some(n) if n >= 1 => Ok(TypedValue::Count(n)),
                 _ => Err(invalid(format!(
                     "expected a positive integer, got {}",
-                    type_name(value)
+                    seen(value)
                 ))),
             }
         }
@@ -82,7 +92,7 @@ pub(super) fn parse(
             let number = value
                 .as_float()
                 .or_else(|| value.as_integer().map(|i| i as f64))
-                .ok_or_else(|| invalid(format!("expected a number, got {}", type_name(value))))?;
+                .ok_or_else(|| invalid(format!("expected a number, got {}", seen(value))))?;
             if !(0.0..=1.0).contains(&number) {
                 return Err(invalid(format!(
                     "expected a fraction in 0.0..=1.0, got {number}"
@@ -106,7 +116,7 @@ pub(super) fn parse(
                 .ok_or_else(|| {
                     invalid(format!(
                         "expected a non-negative integer, got {}",
-                        type_name(value)
+                        seen(value)
                     ))
                 })?;
             Ok(TypedValue::Count(count))

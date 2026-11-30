@@ -143,6 +143,11 @@ pub(super) fn parse(
             let text = match value {
                 toml::Value::Boolean(flag) => flag.to_string(),
                 toml::Value::String(text) if text == "header" => text.clone(),
+                toml::Value::String(text) => {
+                    return Err(invalid(format!(
+                        "expected true, false, or \"header\", got `{text}`"
+                    )));
+                }
                 _ => {
                     return Err(invalid(format!(
                         "expected true, false, or \"header\", got {}",

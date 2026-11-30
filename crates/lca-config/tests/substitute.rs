@@ -224,3 +224,50 @@ fn a_plain_path_into_the_state_directory_is_refused() {
     assert!(text.contains("refused"), "{text}");
     assert!(!text.contains("FAKESECRET"), "leaked: {text}");
 }
+
+// Verifies: gh #415 - a TOML *array* of strings is substituted element-wise
+// (the `Array` arm of the walk). Dropping that arm leaves `["{env:X}", "literal"]`
+// untouched, so a list key would carry the token text.
+#[test]
+fn an_array_of_strings_is_substituted() {
+    let dir = scratch("subst-array");
+    unsafe { std::env::set_var("LCA_415_ONE", "literal-one") };
+    let config = load_user(
+        &dir,
+        "user.toml",
+        "models.enabled = [\"{env:LCA_415_ONE}\", \"other\"]\n",
+    )
+    .expect("load");
+    assert_eq!(
+        config.models_enabled(),
+        vec!["literal-one".to_string(), "other".to_string()],
+        "each element is interpolated"
+    );
+    assert!(config.substituted("models.enabled"));
+}
+
+// Verifies: gh #415 - a brace that is not a `{env:}`/`{file:}` token is copied
+// through and the rest of the string still resolves. The passthrough advances
+// the scan by one character plus the brace (`open + 1`); the arithmetic was
+// mutable into `-`/`*`, which either skips the following text or indexes out of
+// the slice.
+#[test]
+fn a_brace_that_is_not_a_token_is_copied_through() {
+    let dir = scratch("subst-brace");
+    unsafe { std::env::set_var("LCA_415_ONE", "literal-one") };
+    let config = load_user(
+        &dir,
+        "user.toml",
+        "model = \"{not-a-token} and {env:LCA_415_ONE} after\"\n",
+    )
+    .expect("load");
+    assert_eq!(
+        config.model(),
+        Some("{not-a-token} and literal-one after"),
+        "the plain braces survive verbatim, the token resolves"
+    );
+    // A lone opening brace at the end has no closing brace: the scan stops.
+    let dir = scratch("subst-brace-open");
+    let config = load_user(&dir, "user.toml", "model = \"tail {\"\n").expect("load");
+    assert_eq!(config.model(), Some("tail {"));
+}

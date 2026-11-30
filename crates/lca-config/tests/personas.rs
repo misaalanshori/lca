@@ -423,3 +423,140 @@ model = "opus"
         "and does not offer it as a persona spelling: {text}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// gh #415 - the provenance rules at their own seam.
+//
+// The end-to-end rows above load a *config*, and an untrusted project file's
+// `[personas]` never reaches the session at all - so they passed with
+// `PersonaSource::applies`, `Personas::blocked` and the precedence guard all
+// mutated. These rows drive the public `Personas` handle the session actually
+// holds: it is what decides "may this persona apply, and is it blocked".
+// ---------------------------------------------------------------------------
+
+use lca_config::{Persona, Personas};
+use std::collections::BTreeMap;
+
+fn persona(model: &str) -> Persona {
+    Persona::new(model, None, None, None)
+}
+
+// Verifies: gh #415 - the project layer applies only while the project is
+// trusted, and `blocked` is the negative half the message needs (an untrusted
+// persona is refused *saying why*, not treated as missing).
+#[test]
+fn a_project_persona_applies_only_while_the_project_is_trusted() {
+    let mut personas = Personas::default();
+    personas.insert_layer(
+        PersonaSource::ProjectFile,
+        BTreeMap::from([("plan".to_string(), persona("project-model"))]),
+    );
+    assert!(
+        personas.get("plan", true).is_some(),
+        "trusted: the project persona applies"
+    );
+    assert!(
+        personas.get("plan", false).is_none(),
+        "untrusted: it does not"
+    );
+    assert!(personas.blocked("plan", false), "and it is *blocked*");
+    assert!(!personas.blocked("plan", true), "not when trusted");
+    assert!(
+        !personas.blocked("nosuch", false),
+        "an absent name is not blocked, it is absent"
+    );
+    assert!(personas.available(false).is_empty());
+    assert_eq!(personas.available(true).len(), 1);
+}
+
+// Verifies: gh #415 - the user layer always applies, trusted or not: it is the
+// user's own file (FR-PERM-9's other half).
+#[test]
+fn a_user_persona_applies_without_trust() {
+    let mut personas = Personas::default();
+    personas.insert_layer(
+        PersonaSource::UserFile,
+        BTreeMap::from([("mine".to_string(), persona("user-model"))]),
+    );
+    assert!(personas.get("mine", false).is_some());
+    assert!(!personas.blocked("mine", false));
+}
+
+// Verifies: gh #415 - precedence is *strictly* higher wins, and re-inserting the
+// same layer keeps the later definition: the guard is `existing > source`, so
+// `>=`/`==` would make a same-layer reload keep the stale bundle.
+#[test]
+fn a_higher_layer_replaces_and_a_same_layer_reloads() {
+    let mut personas = Personas::default();
+    personas.insert_layer(
+        PersonaSource::UserFile,
+        BTreeMap::from([("plan".to_string(), persona("user-model"))]),
+    );
+    personas.insert_layer(
+        PersonaSource::ProjectFile,
+        BTreeMap::from([("plan".to_string(), persona("project-model"))]),
+    );
+    assert_eq!(
+        personas.get("plan", true).map(|p| p.model.as_str()),
+        Some("project-model"),
+        "the project layer replaces the user one"
+    );
+    // ...and a second insert from the *same* (project) layer replaces it again.
+    personas.insert_layer(
+        PersonaSource::ProjectFile,
+        BTreeMap::from([("plan".to_string(), persona("project-model-2"))]),
+    );
+    assert_eq!(
+        personas.get("plan", true).map(|p| p.model.as_str()),
+        Some("project-model-2"),
+        "the later definition of the same layer wins"
+    );
+    // A user-layer insert may not replace the project one.
+    personas.insert_layer(
+        PersonaSource::UserFile,
+        BTreeMap::from([("plan".to_string(), persona("late-user-model"))]),
+    );
+    assert_eq!(
+        personas.get("plan", true).map(|p| p.model.as_str()),
+        Some("project-model-2"),
+        "the lower layer never replaces the higher one"
+    );
+}
+
+// Verifies: gh #415 - `sets_tools` distinguishes "no loadout" from "no tools",
+// `is_empty`/`total` count what exists, and a refusal's `message` is the text a
+// user reads (each body was replaceable by a constant).
+#[test]
+fn a_personas_bookkeeping_answers_are_its_own() {
+    let mut personas = Personas::default();
+    assert!(personas.is_empty());
+    assert_eq!(personas.total(), 0);
+    personas.insert_layer(
+        PersonaSource::UserFile,
+        BTreeMap::from([
+            (
+                "chat".to_string(),
+                Persona::new("", None, Some(Vec::new()), None),
+            ),
+            (
+                "coder".to_string(),
+                Persona::new("", None, Some(vec!["read".to_string()]), None),
+            ),
+        ]),
+    );
+    assert!(!personas.is_empty());
+    assert_eq!(personas.total(), 2, "both layers' personas are counted");
+    assert!(
+        personas.get("chat", true).expect("chat").sets_tools(),
+        "`Some(vec![])` *is* a tool loadout: no tools is a choice"
+    );
+    let none = Persona::new("m", None, None, None);
+    assert!(!none.sets_tools(), "`None` is no loadout at all");
+
+    let error = lca_config::PersonaError::from("plan sets nothing".to_string());
+    assert_eq!(
+        error.message(),
+        "plan sets nothing",
+        "the refusal's text is what the user reads"
+    );
+}

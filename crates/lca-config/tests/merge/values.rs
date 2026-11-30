@@ -428,3 +428,258 @@ fn cache_warming_keys_default_off_and_round_trip() {
     assert_eq!(config.cache_warming(), "idle");
     assert!(config.cache_miss_notices());
 }
+
+// ---------------------------------------------------------------------------
+// gh #415 - the typed-key parsers, from both channels.
+//
+// Every documented scalar key has *two* parsers: the flag/environment one
+// (`keys::parse_typed`) and the TOML one (`toml_layer::*::parse`). The mutation
+// baseline left 36 survivors in the first and 9 in the second, because each
+// guard had a row for its happy path and none for its refusal. These rows drive
+// the same key through both channels - a bad value must be refused by *both*,
+// with the value named - which is also what keeps the two mirrors honest
+// (`tests/keys_agree.rs` compares the key lists, not the values).
+// ---------------------------------------------------------------------------
+
+use std::collections::BTreeMap;
+
+/// The environment variable `LCA_` gives a dotted key.
+fn env_name(key: &str) -> String {
+    format!("LCA_{}", key.replace('.', "_").to_uppercase())
+}
+
+/// Load one value for `key` through the environment channel.
+fn from_env(key: &str, value: &str) -> Result<Config, lca_config::ConfigError> {
+    Config::load(&lca_config::LoadInput {
+        env: BTreeMap::from([(env_name(key), value.to_string())]),
+        ..Default::default()
+    })
+}
+
+/// Load one TOML assignment for `key` through the file channel.
+fn from_file(tag: &str, key: &str, toml_value: &str) -> Result<Config, lca_config::ConfigError> {
+    let dir = scratch(tag);
+    let path = dir.join("user.toml");
+    write(&path, &format!("{key} = {toml_value}\n"));
+    Config::load(&lca_config::LoadInput {
+        user_file: Some(path),
+        ..Default::default()
+    })
+}
+
+// Verifies: gh #415 - a closed vocabulary refuses an unknown word *from either
+// channel*. The env parser's guards and the file parser's tables are separate
+// code; a row that only drives one leaves the other free to accept anything.
+#[test]
+fn a_closed_vocabulary_refuses_the_same_word_from_both_channels() {
+    for (key, good, bad) in [
+        ("ui.double_escape_action", "fork", "sideways"),
+        ("trust.default_project", "always", "sometimes"),
+        ("ui.tree_filter_mode", "no-tools", "sideways"),
+        ("cache.warming", "idle", "sideways"),
+        ("ui.fullscreen_scrollbar", "always", "sideways"),
+        ("ui.fullscreen_exit_output", "transcript", "sideways"),
+        ("markdown.mermaid", "final", "sideways"),
+        ("ui.quiet_startup", "header", "sideways"),
+        ("ui.thinking", "full", "verbose"),
+        ("ui.color", "auto", "rainbow"),
+        ("markdown.codeblock_border", "horizontal", "rounded"),
+    ] {
+        from_env(key, good).unwrap_or_else(|err| panic!("env {key}={good}: {err}"));
+        let file = from_file("closed-vocab", key, &format!("\"{good}\""));
+        assert!(file.is_ok(), "file {key}={good}: {:?}", file.err());
+        let env_err = from_env(key, bad).expect_err(&format!("env {key}={bad} is refused"));
+        assert!(
+            env_err.to_string().contains(bad),
+            "the refusal names the word: {env_err}"
+        );
+        let file_err = from_file("closed-vocab-bad", key, &format!("\"{bad}\""))
+            .expect_err(&format!("file {key}={bad} is refused"));
+        assert!(
+            file_err.to_string().contains(bad),
+            "the refusal names the word: {file_err}"
+        );
+    }
+}
+
+// Verifies: gh #415 - every numeric range refuses its boundary, from both
+// channels: 3-20, 0-3, 0|1, 1-100, 1.. and the 0.0-1.0 fraction. Each guard
+// had a mutant that turned "outside the range" into "accepted".
+#[test]
+fn a_numeric_range_refuses_the_same_bound_from_both_channels() {
+    // (key, accepted values, refused values) - the pairs are the boundaries,
+    // because a guard is only ever wrong at its edge.
+    for (key, ok, bad) in [
+        (
+            "ui.autocomplete_max_visible",
+            &["3", "20"][..],
+            &["2", "21"][..],
+        ),
+        ("ui.editor_padding_x", &["0", "3"][..], &["4"][..]),
+        ("ui.output_pad", &["0", "1"][..], &["2"][..]),
+        (
+            "ui.fullscreen_wheel_lines",
+            &["auto", "1", "100"][..],
+            &["0", "101"][..],
+        ),
+        ("terminal.image_width_cells", &["1", "80"][..], &["0"][..]),
+    ] {
+        for value in ok {
+            from_env(key, value).unwrap_or_else(|err| panic!("env {key}={value}: {err}"));
+            let literal = if value.chars().all(|c| c.is_ascii_digit()) {
+                (*value).to_string()
+            } else {
+                format!("\"{value}\"")
+            };
+            assert!(
+                from_file("numeric-ok", key, &literal).is_ok(),
+                "file {key}={value}"
+            );
+        }
+        for value in bad {
+            let env_err = from_env(key, value).expect_err(&format!("env {key}={value}"));
+            assert!(env_err.to_string().contains(value), "{env_err}");
+            let literal = if value.chars().all(|c| c.is_ascii_digit()) {
+                (*value).to_string()
+            } else {
+                format!("\"{value}\"")
+            };
+            let file_err =
+                from_file("numeric-bad", key, &literal).expect_err(&format!("file {key}={value}"));
+            assert!(file_err.to_string().contains(value), "{file_err}");
+        }
+    }
+    // The fraction: both ends inclusive, beyond them refused.
+    for good in ["0.0", "0.5", "1.0"] {
+        from_env("compaction.threshold", good).unwrap_or_else(|err| panic!("{good}: {err}"));
+    }
+    for bad in ["1.1", "-0.1"] {
+        from_env("compaction.threshold", bad).expect_err("out of range");
+    }
+}
+
+// Verifies: gh #415 - a key whose TOML value is the wrong *type* says which type
+// it found: the refusal's `type_name` is user copy ("got a string", "got a
+// float"), and its body was mutable into an empty string.
+#[test]
+fn a_wrong_toml_type_names_what_it_found() {
+    let cases = [
+        ("ui.fullscreen", "\"yes\"", "a string"),
+        ("ui.editor_padding_x", "\"3\"", "a string"),
+        ("ui.autocomplete_max_visible", "3.5", "a float"),
+        ("terminal.image_width_cells", "true", "a boolean"),
+        ("ui.output_pad", "\"1\"", "a string"),
+    ];
+    for (index, (key, value, type_name)) in cases.iter().enumerate() {
+        let err = from_file(&format!("wrong-type-{index}"), key, value).expect_err("refused");
+        let text = err.to_string();
+        assert!(
+            text.contains(type_name),
+            "`{key} = {value}` should say {type_name}: {text}"
+        );
+    }
+}
+
+// Verifies: gh #415 - the table-shaped keys and the two scalars read back
+// through their getters. `thinking.budgets` and `permissions.proposals` each had
+// a body replaceable by an empty map, and `tool.max_iterations` by `0`: nothing
+// read the value after the load, so "returns nothing" was indistinguishable.
+#[test]
+fn the_table_keys_and_the_scalars_read_back() {
+    let dir = scratch("table-keys");
+    let path = dir.join("user.toml");
+    write(
+        &path,
+        // Scalars first: after a table header every bare key belongs to it.
+        "models.enabled = [\"a\", \"b\"]\ntool.max_iterations = 7\n\n[thinking.budgets]\nlow = 4096\nhigh = 32768\n",
+    );
+    let config = Config::load(&lca_config::LoadInput {
+        user_file: Some(path),
+        ..Default::default()
+    })
+    .expect("loads");
+    assert_eq!(
+        config.thinking_budgets().get("low").copied(),
+        Some(4096),
+        "a level's budget survives the load"
+    );
+    assert_eq!(config.thinking_budgets().get("high").copied(), Some(32768));
+    assert_eq!(config.models_enabled(), vec!["a", "b"]);
+    assert_eq!(config.tool_max_iterations(), 7);
+    assert_ne!(config.tool_max_iterations(), 0, "the getter is not a zero");
+
+    // `permissions.proposals` is honoured only from a **trusted project file**
+    // (FR-PERM-9), so it gets its own layer.
+    let project_dir = scratch("table-keys-proposals");
+    let project = project_dir.join(".lca/config.toml");
+    write(&project, "[permissions.proposals]\nnotes = \"allow\"\n");
+    let config = Config::load(&lca_config::LoadInput {
+        project_file: Some(project),
+        trusted: true,
+        ..Default::default()
+    })
+    .expect("loads");
+    assert_eq!(
+        config
+            .permissions_proposals()
+            .get("notes")
+            .map(String::as_str),
+        Some("allow"),
+        "the proposals map is what the project file declared"
+    );
+}
+
+// Verifies: gh #415 - the session's `set_models_enabled` is not a no-op: the
+// `/model` command's checkbox state lives here, and a body replaced by `()`
+// would silently ignore every toggle.
+#[test]
+fn set_models_enabled_changes_the_getter() {
+    let mut config = Config::defaults();
+    config.set_models_enabled(vec!["only-this".to_string()]);
+    assert_eq!(config.models_enabled(), vec!["only-this".to_string()]);
+    config.set_models_enabled(Vec::new());
+    assert!(config.models_enabled().is_empty(), "and clearing clears");
+}
+
+// Verifies: gh #415 - the merge sources print as the words `/settings` shows in
+// its "source" column. `Display`'s body was mutable into an empty string, which
+// would blank the column rather than break anything a test was watching.
+#[test]
+fn the_merge_source_labels_are_the_ones_settings_shows() {
+    use lca_config::MergeSource;
+    assert_eq!(MergeSource::Flag.to_string(), "flag");
+    assert_eq!(MergeSource::Env.to_string(), "environment");
+    assert_eq!(MergeSource::ProjectFile.to_string(), "project file");
+    assert_eq!(MergeSource::UserFile.to_string(), "user file");
+    assert_eq!(MergeSource::Default.to_string(), "default");
+}
+
+// Verifies: gh #415 - the environment channel resolves the *inverse* map too:
+// each documented key has an `LCA_` spelling, and a key's source is attributed
+// to the environment. `env_key_target`'s body and its comparison were mutable
+// into "no key matches", which would make every variable inert.
+#[test]
+fn the_environment_channel_maps_a_dotted_key_both_ways() {
+    let config = Config::load(&lca_config::LoadInput {
+        env: BTreeMap::from([
+            ("LCA_UI_EDITOR_PADDING_X".to_string(), "2".to_string()),
+            ("LCA_TOOL_MAX_ITERATIONS".to_string(), "9".to_string()),
+        ]),
+        ..Default::default()
+    })
+    .expect("load");
+    assert_eq!(config.ui_editor_padding_x(), 2);
+    assert_eq!(config.tool_max_iterations(), 9);
+    assert_eq!(
+        config.source_of("ui.editor_padding_x"),
+        MergeSource::Env,
+        "the source is the environment"
+    );
+    // A variable that is not a documented key is not quietly mapped onto one.
+    let config = Config::load(&lca_config::LoadInput {
+        env: BTreeMap::from([("LCA_NOT_A_KEY".to_string(), "1".to_string())]),
+        ..Default::default()
+    })
+    .expect("an unknown LCA_ variable is ignored");
+    assert_eq!(config.source_of("not.a.key"), MergeSource::Default);
+}
