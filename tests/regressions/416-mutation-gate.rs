@@ -452,6 +452,17 @@ fn a_gate_that_cannot_run_reports_error_or_refuses_the_arguments() {
         perms.set_mode(0o755);
         std::fs::set_permissions(&baseline_failed, perms).expect("chmod");
     }
+    // Pre-flight: the stub has to be an executable the platform will run,
+    // or the gate's "no report" message would blame the sweep for the harness.
+    let preflight = Command::new(&baseline_failed).arg("--list").output();
+    if let Ok(preflight) = &preflight {
+        assert!(
+            preflight.status.success(),
+            "the stub did not execute: {:?}\n{}",
+            preflight.status.code(),
+            String::from_utf8_lossy(&preflight.stderr)
+        );
+    }
     let output = Command::new("bash")
         .arg(root().join("scripts/mutants.sh"))
         .arg("gate")
@@ -464,14 +475,51 @@ fn a_gate_that_cannot_run_reports_error_or_refuses_the_arguments() {
         .expect("run scripts/mutants.sh");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+    // The stub is a file this row just wrote and chmod'd: if the platform
+    // refuses to execute it, the run says `exit 127` and the failure should
+    // name *that*, not the assertion two layers up.
+    let mut logs = String::new();
+    if let Ok(report_roots) = std::fs::read_dir(scratch.path("out-baseline")) {
+        for package in report_roots.flatten() {
+            if let Ok(files) = std::fs::read_dir(package.path()) {
+                for file in files.flatten() {
+                    if file.file_name() == "run.log" {
+                        logs.push_str(&format!(
+                            "--- {}\n{}\n",
+                            file.path().display(),
+                            std::fs::read_to_string(file.path()).unwrap_or_default()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let about = format!(
+        "stub={} exists={} mode={:o}\nstdout:\n{stdout}\nstderr:\n{stderr}\nrun.log:\n{logs}",
+        baseline_failed.display(),
+        baseline_failed.exists(),
+        std::fs::metadata(&baseline_failed)
+            .map(|m| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    m.permissions().mode()
+                }
+                #[cfg(not(unix))]
+                {
+                    0
+                }
+            })
+            .unwrap_or(0),
+    );
     assert_eq!(
         output.status.code(),
         Some(1),
-        "an unmutated suite that failed proves nothing about the mutants:\n{stdout}\n{stderr}"
+        "an unmutated suite that failed proves nothing about the mutants:\n{about}"
     );
     assert!(
         stderr.contains("the unmutated suite failed (exit 4)"),
-        "and the user reads why:\n{stderr}"
+        "and the user reads why:\n{about}"
     );
     assert!(
         stdout.contains("MUTATION-GATE: ERROR"),
