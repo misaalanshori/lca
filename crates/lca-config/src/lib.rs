@@ -755,6 +755,11 @@ mod page_size_tests {
         assert_eq!(clamp_page_size(0), DEFAULT_PAGE_SIZE);
         assert_eq!(clamp_page_size(5), 5);
         assert_eq!(clamp_page_size(5000), MAX_PAGE_SIZE);
-        assert!(page_size_was_clamped(5000));
+        // Both boundaries, and both operands of the conjunction: the first
+        // mutation run of this change survived `-> bool with true`, `&&` -> `||`
+        // and `>` -> `>=`, because 5000 satisfies every clause at once.
+        assert!(!page_size_was_clamped(0), "the absent value is not a clamp");
+        assert!(!page_size_was_clamped(MAX_PAGE_SIZE), "the maximum itself is not a clamp");
+        assert!(page_size_was_clamped(MAX_PAGE_SIZE + 1), "one past the maximum is");
     }
 }
