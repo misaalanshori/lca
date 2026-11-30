@@ -160,6 +160,11 @@ fn any_sensitive_word_in_a_header_name_masks_it() {
         ("X-Api-Key", "sk-live-123456"),
         ("Authorization", "Bearer sk-live-123456"),
         ("X-Auth-Token", "sk-live-123456"),
+        // One word each: a name with `token` and no `auth`, and one with `auth`
+        // and no `token`. A `||` chain that only loses one link still masks any
+        // name carrying both, so the single-word names are what pin the chain.
+        ("X-Request-Token", "sk-live-123456"),
+        ("X-Auth-Id", "sk-live-123456"),
         ("Set-Cookie", "session=sk-live-123456"),
     ] {
         let masked = lca_debug::redact::redact_header(name, value);
@@ -182,14 +187,10 @@ fn any_sensitive_word_in_a_header_name_masks_it() {
 #[test]
 fn a_redacted_url_keeps_its_shape() {
     let masked = lca_debug::redact::redact_url("https://x.test/cb?token=sk-live-123456&state=ok");
-    assert!(
-        masked.starts_with("https://x.test/cb?"),
-        "the path and the `?` survive: {masked}"
-    );
-    assert!(!masked.contains("sk-live-123456"), "{masked}");
-    assert!(
-        masked.contains("state=ok"),
-        "other params survive: {masked}"
+    assert_eq!(
+        masked, "https://x.test/cb?token=sk-live...[REDACTED]&state=ok",
+        "the head keeps its last character before the `?`, the sensitive value is masked, \
+         and every other parameter is untouched"
     );
     // No query at all: unchanged.
     assert_eq!(
