@@ -160,6 +160,28 @@ pub struct LoadInput {
     pub headless: bool,
 }
 
+/// Clamp a settings-page size into the range the picker can draw, so a
+/// malformed `ui.page_size` cannot make the list unusable.
+#[must_use]
+pub fn clamp_page_size(requested: usize) -> usize {
+    if requested == 0 {
+        return DEFAULT_PAGE_SIZE;
+    }
+    requested.min(MAX_PAGE_SIZE)
+}
+
+/// The page size used when the setting is absent or nonsensical.
+pub const DEFAULT_PAGE_SIZE: usize = 20;
+
+/// The largest page the picker draws at once.
+pub const MAX_PAGE_SIZE: usize = 200;
+
+/// Whether a requested page size needed clamping (the picker says so).
+#[must_use]
+pub fn page_size_was_clamped(requested: usize) -> bool {
+    requested != 0 && requested > MAX_PAGE_SIZE
+}
+
 /// One merged configuration.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -722,4 +744,17 @@ pub fn collect_env() -> BTreeMap<String, String> {
     std::env::vars()
         .filter(|(key, _)| key.starts_with("LCA_"))
         .collect()
+}
+
+#[cfg(test)]
+mod page_size_tests {
+    use super::*;
+
+    #[test]
+    fn a_page_size_clamps_to_the_picker_range() {
+        assert_eq!(clamp_page_size(0), DEFAULT_PAGE_SIZE);
+        assert_eq!(clamp_page_size(5), 5);
+        assert_eq!(clamp_page_size(5000), MAX_PAGE_SIZE);
+        assert!(page_size_was_clamped(5000));
+    }
 }
