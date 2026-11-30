@@ -40,8 +40,14 @@ copy_target = false
 # mutation: a 40 ms suite multiplied by 3 is not a 120 ms budget for spawning
 # processes. `scripts/mutants.sh` prints timeouts in their own column; they are
 # neither "killed" nor "survived" (gh #414's brief, section 1.3).
+#
+# 25 s, not 10 (gh #415): `lca-permissions`' baseline test phase is ~2 s, so the
+# floor *was* the budget - and under four mutant workers on four cores the whole
+# suite took longer than 10 s, which reported three unrelated mutants as
+# timeouts (two `is_local_address` body replacements and one `||`). A budget that
+# trips on the harness is a claim about the box, not about the mutant.
 timeout_multiplier = 3.0
-minimum_test_timeout = 10
+minimum_test_timeout = 25
 
 # Exclusions. Every entry is a hazard *class* the studies in
 # `../mutation-testing/` name, and every entry carries its reason on its own
