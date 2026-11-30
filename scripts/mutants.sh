@@ -327,6 +327,54 @@ fi
 
 # `cargo install` puts the binary in $CARGO_HOME/bin (usually ~/.cargo/bin),
 # which is not always on PATH - the same trap `scripts/wasm-check.sh` names.
+# The budget's clock. `timeout(1)` is GNU coreutils: a stock macOS has neither
+# it nor `gtimeout` unless coreutils is installed, and macOS is one of this
+# project's own platforms (`tests/regressions/416-*.rs` runs this script there,
+# and a contributor will). Measured: the macOS CI leg printed
+# `mutants.sh: line 434: timeout: command not found` and every package reported
+# no run at all. So: whichever GNU tool exists, else a bash watchdog that is
+# given its own process group (`set -m`) so a hung worker tree can be reaped as
+# one unit - `kill` on the child alone leaves cargo-mutants' workers behind.
+budgeted() {
+    local budget="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$budget" "$@"
+        return $?
+    fi
+    if command -v gtimeout >/dev/null 2>&1; then
+        gtimeout "$budget" "$@"
+        return $?
+    fi
+    # Job control on for both children: each becomes its own process group, so
+    # the watchdog can end a hung worker *tree* with one signal, and the run's
+    # own completion can end the watchdog - including its `sleep`, which
+    # otherwise stays alive holding the caller's pipe open (that is what a row
+    # driving this script through a captured pipe measures: it hangs).
+    set -m
+    "$@" &
+    local child=$!
+    (
+        sleep "$budget"
+        kill -TERM -- "-$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null
+        sleep 15
+        kill -KILL -- "-$child" 2>/dev/null || kill -KILL "$child" 2>/dev/null
+    ) >/dev/null 2>&1 &
+    local watchdog=$!
+    set +m
+    local status=0
+    wait "$child" || status=$?
+    kill -TERM -- "-$watchdog" 2>/dev/null || kill -TERM "$watchdog" 2>/dev/null
+    wait "$watchdog" 2>/dev/null
+    # A run the watchdog had to end is a timeout, the same reading `timeout`'s
+    # own 124 has: the mutant could not be run, which is neither a kill nor a
+    # survivor.
+    if [ "$status" -ge 128 ]; then
+        return 124
+    fi
+    return "$status"
+}
+
 # `MUTANTS_BIN` is the row seam: the classification below (a survivor fails,
 # a timeout does not) is the one thing in this script that can be wrong in the
 # direction of a gate that never fires, so `tests/regressions/416-*.rs` drives
@@ -387,11 +435,18 @@ survivors=()
 
 for pkg in "${packages[@]}"; do
     remaining=$((deadline - $(date +%s)))
-    if [ "$remaining" -le 60 ]; then
+    if [ "$remaining" -le 0 ]; then
         echo "mutants: budget exhausted; skipping $pkg (raise MUTANTS_BUDGET)" >&2
         failed=1
         continue
     fi
+    # A *short* remaining budget is not skipped: the budget is a ceiling, so a
+    # sweep started with three seconds left is ended at three seconds and says
+    # so ("it hit the remaining budget"), which is a better report than a skip
+    # and is what lets a row prove the watchdog in three seconds instead of a
+    # minute. (The old floor of 60 s existed to avoid starting a package that
+    # certainly could not finish; with per-shard jobs that is no longer the
+    # trade the budget is making.)
 
     report="$OUT_ROOT/$stamp/$pkg"
     out="$report/mutants.out"
@@ -431,7 +486,7 @@ for pkg in "${packages[@]}"; do
     # is red would report every mutant as "killed", which is the one way this
     # tool can lie.
     set +e
-    TMPDIR="$scratch" timeout "$remaining" \
+    TMPDIR="$scratch" budgeted "$remaining" \
         "$mutants_bin" mutants -p "$pkg" \
         ${feature_args[@]+"${feature_args[@]}"} ${extra_args[@]+"${extra_args[@]}"} \
         --jobs "$jobs" --output "$report" \

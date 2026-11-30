@@ -1110,3 +1110,184 @@ fn the_shard_flag_reaches_the_tool_and_a_malformed_one_is_refused() {
         );
     }
 }
+
+/// A `PATH` containing the tools a POSIX shell script needs, and **not**
+/// `timeout`/`gtimeout`: `timeout(1)` is GNU coreutils, which a stock macOS does
+/// not have (the macOS CI leg printed `timeout: command not found` and every
+/// package reported no run at all). Returns the directory, or `None` when a
+/// tool could not be found to link.
+#[cfg(unix)]
+fn path_without_timeout(scratch: &Scratch) -> Option<PathBuf> {
+    let dir = scratch.path("bin");
+    std::fs::create_dir_all(&dir).ok()?;
+    let tools = [
+        "bash", "cat", "cut", "date", "dirname", "env", "find", "grep", "head", "ln", "ls",
+        "mkdir", "mktemp", "mv", "printf", "rm", "sed", "seq", "sleep", "sort", "tail", "tee",
+        "tr", "wc", "xargs",
+    ];
+    for tool in tools {
+        let found = Command::new("sh")
+            .arg("-c")
+            .arg(format!("command -v {tool}"))
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&found.stdout).trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        let _ = std::os::unix::fs::symlink(&text, dir.join(tool));
+    }
+    Some(dir)
+}
+
+// Verifies: gh #416 - **the budget is a ceiling, not a GNU dependency.** The
+// script's whole promise is that a sweep cannot outlive its budget, and
+// `timeout` is not on a stock macOS - one of this project's own platforms, and
+// the one whose CI leg found this. With `timeout` and `gtimeout` absent the
+// script must still run, and its watchdog must still be a ceiling.
+#[test]
+#[cfg(unix)]
+fn the_budget_is_a_ceiling_without_gnu_timeout() {
+    let scratch = Scratch::new("notimeout");
+    let path = path_without_timeout(&scratch).expect("a PATH can be assembled");
+    let diff = scratch.write("pr.diff", DIFF_WITH_SOURCES);
+    let stub = scratch.write("stub.sh", STUB);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut perms = std::fs::metadata(&stub).expect("stat").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&stub, perms).expect("chmod");
+    }
+    let log = scratch.path("stub.log");
+    // Absolute, resolved before the PATH shrinks: with `PATH` set to the shim,
+    // the OS would search the shim for `sh` and `bash` themselves.
+    let absolute = |name: &str| -> String {
+        String::from_utf8_lossy(
+            &Command::new("sh")
+                .arg("-c")
+                .arg(format!("command -v {name}"))
+                .output()
+                .expect("resolve")
+                .stdout,
+        )
+        .trim()
+        .to_string()
+    };
+    let sh = absolute("sh");
+    let bash = absolute("bash");
+    assert!(sh.starts_with('/') && bash.starts_with('/'), "{sh} {bash}");
+    let output = Command::new(&sh)
+        .arg("-c")
+        .arg("command -v timeout || echo 'no timeout(1) on this PATH'")
+        .env("PATH", &path)
+        .output()
+        .expect("probe the shim PATH");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("no timeout(1)"),
+        "the shim PATH must not carry timeout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    let run = Command::new(&bash)
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("gate")
+        .arg("--diff")
+        .arg(&diff)
+        .env("PATH", &path)
+        .env("MUTANTS_BIN", &stub)
+        .env("MUTANTS_OUT", scratch.path("out"))
+        .env("STUB_LOG", &log)
+        .env("STUB_MISSED", "1")
+        .env("MUTANTS_BUDGET", "120")
+        .env("MUTANTS_JOBS", "1")
+        .output()
+        .expect("run scripts/mutants.sh without timeout(1)");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.code().is_some(),
+        "the script ran to completion: {stdout}\n{stderr}"
+    );
+    // The verdict is the one the report says, not an ERROR from a missing tool.
+    assert!(
+        stdout.contains("MUTATION-GATE: FAIL survivors="),
+        "the gate reached its verdict without timeout(1):\n{stdout}\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("timeout: command not found"),
+        "and nothing in it needs timeout(1):\n{stderr}"
+    );
+}
+
+// Verifies: gh #416 - **the fallback watchdog is a ceiling, not decoration.**
+// With no `timeout(1)` on the PATH, a run that never returns has to be ended by
+// the script's own budget - that is the whole promise of `MUTANTS_BUDGET`, and
+// the path a stock macOS takes. A 300 s stub under a 3 s budget must be over in
+// seconds, with the run reported as incomplete rather than as a pass.
+#[test]
+#[cfg(unix)]
+fn the_watchdog_ends_a_hung_run_without_gnu_timeout() {
+    let scratch = Scratch::new("watchdog");
+    let path = path_without_timeout(&scratch).expect("a PATH can be assembled");
+    let absolute = |name: &str| -> String {
+        String::from_utf8_lossy(
+            &Command::new("sh")
+                .arg("-c")
+                .arg(format!("command -v {name}"))
+                .output()
+                .expect("resolve")
+                .stdout,
+        )
+        .trim()
+        .to_string()
+    };
+    let bash = absolute("bash");
+    let sleep = absolute("sleep");
+    // The absolute `sleep`: the shim PATH is not guaranteed to carry one, and a
+    // stub that dies instantly would make this row pass for the wrong reason.
+    let hang = scratch.write("hang.sh", &format!("#!/bin/sh\n{sleep} 300\n"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut perms = std::fs::metadata(&hang).expect("stat").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&hang, perms).expect("chmod");
+    }
+    let started = std::time::Instant::now();
+    let run = Command::new(&bash)
+        .arg(root().join("scripts/mutants.sh"))
+        .arg("baseline")
+        .arg("lca-config")
+        .env("PATH", &path)
+        .env("MUTANTS_BIN", &hang)
+        .env("MUTANTS_OUT", scratch.path("out"))
+        .env("MUTANTS_BUDGET", "3")
+        .env("MUTANTS_JOBS", "1")
+        .output()
+        .expect("run scripts/mutants.sh");
+    let elapsed = started.elapsed();
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        elapsed < std::time::Duration::from_secs(90),
+        "a 3 s budget ended a 300 s run in {elapsed:?}:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        elapsed >= std::time::Duration::from_secs(2),
+        "the row must actually wait out the budget, not watch the stub die: {elapsed:?}"
+    );
+    assert_ne!(
+        run.status.code(),
+        Some(0),
+        "a run that had to be ended is not a pass:\n{stdout}\n{stderr}"
+    );
+    // The specific message, not just "something went wrong": a run the budget
+    // ended is a timeout, and the script has one line for exactly that. (A stub
+    // that failed to start would also read "did not complete", which is the
+    // reason this assertion names the budget.)
+    assert!(
+        stderr.contains("hit the remaining budget") || stdout.contains("hit the remaining budget"),
+        "the script names the budget as the reason:\n{stdout}\n{stderr}"
+    );
+}
