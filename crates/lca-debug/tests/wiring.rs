@@ -64,3 +64,157 @@ fn file_for_matches_the_layers() {
     assert_eq!(paths.file_for(Domain::Core), &paths.log);
     assert_eq!(paths.file_for(Domain::Net), &paths.wire);
 }
+
+// Verifies: gh #415 - every domain that writes the *log* file lands there, not
+// just `core`: `permissions`, `session` and `ui` each had a facade whose body
+// was replaceable by `()` and no row observing them, so "the event is emitted"
+// was untested for three of the six domains. The shape is `domains_reach_their_file`'s.
+#[test]
+fn every_log_domain_reaches_the_log_file() {
+    let root = lca_testkit::scratch_path("debug-all-log-domains");
+    let paths = DebugPaths::in_dir(&root);
+    let config = lca_debug::DebugConfig {
+        paths: paths.clone(),
+        filter: None,
+    };
+    let subscriber = lca_debug::subscriber(&config).expect("subscriber");
+    tracing::subscriber::with_default(subscriber, || {
+        lca_debug::permissions::event("rule.deny", "pattern=/etc/*");
+        lca_debug::session::event("record.append", "type=user");
+        lca_debug::ui::event("meta_card.empty", "tool=read");
+    });
+    let log = std::fs::read_to_string(&paths.log).expect("log");
+    for (target, needle) in [
+        ("lca_permissions", "rule.deny"),
+        ("lca_session", "record.append"),
+        ("lca_ui", "meta_card.empty"),
+    ] {
+        assert!(
+            log.contains(needle),
+            "{target} lands in debug.log ({needle}):\n{log}"
+        );
+    }
+    // And each carries its own target, so the filter can name it.
+    assert!(log.contains("lca_permissions"), "{log}");
+    assert!(log.contains("lca_session"), "{log}");
+    assert!(log.contains("lca_ui"), "{log}");
+}
+
+// Verifies: gh #415 - a `scoped` filter accepts a target *subtree*
+// (`lca_net::wire`) and nothing else: the comparison is `equals || starts_with
+// "::"`, and its `==` was mutable into `!=`, which would pass everything.
+#[test]
+fn a_scoped_filter_takes_the_target_and_its_subtree_only() {
+    let root = lca_testkit::scratch_path("debug-scoped-subtree");
+    let paths = DebugPaths::in_dir(&root);
+    let config = lca_debug::DebugConfig {
+        paths: paths.clone(),
+        filter: None,
+    };
+    let subscriber = lca_debug::subscriber(&config).expect("subscriber");
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(target: "lca_net::wire", event = "subtree.event", "x");
+        tracing::info!(target: "lca_netx", event = "not.the.subtree", "x");
+    });
+    let wire = std::fs::read_to_string(&paths.wire).expect("wire");
+    assert!(
+        wire.contains("subtree.event"),
+        "a child target of a wire domain is the wire domain:\n{wire}"
+    );
+    assert!(
+        !wire.contains("not.the.subtree"),
+        "a name that only shares the prefix is not:\n{wire}"
+    );
+}
+
+// Verifies: gh #415 - a rotating writer's cap is inclusive at the boundary: a
+// file at exactly the cap rotates on the next write. `size < cap` → `<=` would
+// let the file grow one byte past the cap before rotating.
+#[test]
+fn the_log_rotates_at_the_cap_not_past_it() {
+    let root = lca_testkit::scratch_path("debug-rotate-cap");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let path = root.join("debug.log");
+    let mut writer = lca_debug::RotatingWriter::with_cap(&path, 4).expect("writer");
+    writer.write_all(b"ab").expect("write");
+    writer.write_all(b"cd").expect("write");
+    // Exactly at the cap: the next write rotates, so the live file holds 2.
+    writer.write_all(b"ef").expect("write");
+    writer.flush().expect("flush");
+    drop(writer);
+    let live = std::fs::read_to_string(&path).expect("live file");
+    let spare = std::fs::read_to_string(root.join("debug.log.1")).expect("spare");
+    assert_eq!(live, "ef", "the live file is what came after the rotation");
+    assert_eq!(spare, "abcd", "and the full file is the spare");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Verifies: gh #415 - `redact_header`'s word test is a *contains* chain: a
+// header whose name holds `key`/`token`/`auth` anywhere is secret-bearing.
+// `||` → `&&` made it require all three, so `X-Api-Key` leaked verbatim.
+#[test]
+fn any_sensitive_word_in_a_header_name_masks_it() {
+    for header in [
+        "X-Api-Key: sk-live-123456",
+        "Authorization: Bearer sk-live-123456",
+        "X-Auth-Token: sk-live-123456",
+        "Set-Cookie: session=sk-live-123456",
+    ] {
+        let masked = lca_debug::redact_header(header);
+        assert!(
+            !masked.contains("sk-live-123456"),
+            "{header} masked: {masked}"
+        );
+    }
+    // A name with none of the words is left alone (the row is not "mask all").
+    assert_eq!(
+        lca_debug::redact_header("Content-Type: text/plain"),
+        "Content-Type: text/plain"
+    );
+}
+
+// Verifies: gh #415 - `redact_url` keeps the query separator: the head is
+// `..query_start + 1` (including the `?`), which `+` → `-`/`*` breaks by
+// dropping a character or the whole query start.
+#[test]
+fn a_redacted_url_keeps_its_shape() {
+    let masked = lca_debug::redact_url("https://x.test/cb?token=sk-live-123456&state=ok");
+    assert!(
+        masked.starts_with("https://x.test/cb?"),
+        "the path and the `?` survive: {masked}"
+    );
+    assert!(!masked.contains("sk-live-123456"), "{masked}");
+    assert!(
+        masked.contains("state=ok"),
+        "other params survive: {masked}"
+    );
+    // No query at all: unchanged.
+    assert_eq!(
+        lca_debug::redact_url("https://x.test/cb"),
+        "https://x.test/cb"
+    );
+}
+
+// Verifies: gh #415 - `init` reports what it could not do: `AlreadySet` when
+// the process already traces, and a successful install reports nothing. Its body
+// was replaceable by `Ok(())`, which would claim success for a second install.
+#[test]
+fn a_second_install_reports_already_set() {
+    let root = lca_testkit::scratch_path("debug-init-once");
+    let paths = DebugPaths::in_dir(&root);
+    let config = lca_debug::DebugConfig {
+        paths,
+        filter: None,
+    };
+    lca_debug::init(&config).expect("first install");
+    let err = lca_debug::init(&config).expect_err("a second install cannot take");
+    assert!(
+        matches!(err, lca_debug::InitError::AlreadySet),
+        "got {err:?}"
+    );
+    assert!(
+        err.to_string().contains("already initialized"),
+        "the message says what happened: {err}"
+    );
+}
