@@ -1004,18 +1004,47 @@ fn the_shard_flag_reaches_the_tool_and_a_malformed_one_is_refused() {
         "the tool gets the shard, got:\n{calls}"
     );
 
-    let bad = Command::new("bash")
+    // `1/1` is the whole crate, and the tool refuses it ("shard k must be less
+    // than n") - measured: the first manual CI run of a single-shard crate died
+    // on exactly that, with no report. So it is dropped, not forwarded.
+    let whole = scratch.path("whole.log");
+    let output = Command::new("bash")
         .arg(root().join("scripts/mutants.sh"))
         .arg("baseline")
         .arg("lca-config")
-        .arg("--shard=2")
+        .arg("--shard")
+        .arg("1/1")
         .env("MUTANTS_BIN", &stub)
+        .env("MUTANTS_OUT", scratch.path("out-whole"))
+        .env("STUB_LOG", &whole)
+        .env("MUTANTS_BUDGET", "600")
         .output()
         .expect("run scripts/mutants.sh");
     assert_eq!(
-        bad.status.code(),
-        Some(2),
-        "a bare number is not K/N: {}",
-        String::from_utf8_lossy(&bad.stderr)
+        output.status.code(),
+        Some(0),
+        "one shard is the whole crate"
     );
+    let calls = std::fs::read_to_string(&whole).unwrap_or_default();
+    assert!(
+        !calls.contains("--shard"),
+        "`1/1` must not reach the tool, got:\n{calls}"
+    );
+
+    for bad_shard in ["2", "0/2", "3/2", "2/x", "-1/2"] {
+        let bad = Command::new("bash")
+            .arg(root().join("scripts/mutants.sh"))
+            .arg("baseline")
+            .arg("lca-config")
+            .arg(format!("--shard={bad_shard}"))
+            .env("MUTANTS_BIN", &stub)
+            .output()
+            .expect("run scripts/mutants.sh");
+        assert_eq!(
+            bad.status.code(),
+            Some(2),
+            "`{bad_shard}` is not a shard of N: {}",
+            String::from_utf8_lossy(&bad.stderr)
+        );
+    }
 }

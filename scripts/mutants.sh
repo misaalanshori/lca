@@ -212,7 +212,11 @@ tier_packages() {
 }
 
 # `K/N`, the tool's own spelling: a scheduled sweep of a 6,000-mutant crate is
-# several jobs, and each one has to know which slice it owns.
+# several jobs, and each one has to know which slice it owns. `K/N` is checked
+# here because the tool's own message ("shard k must be less than n") arrives
+# after a build; and `K/1` is dropped, because one shard *is* the whole crate and
+# the tool refuses `1/1` outright - measured: the first manual CI run of a
+# single-shard crate died on exactly that, with no report.
 if [ -n "$shard" ]; then
     case "$shard" in
         */*) ;;
@@ -221,6 +225,21 @@ if [ -n "$shard" ]; then
             exit 2
             ;;
     esac
+    shard_k=${shard%%/*}
+    shard_n=${shard##*/}
+    case "$shard_k$shard_n" in
+        *[!0-9]* | '')
+            echo "mutants: --shard takes K/N as numbers, got $shard" >&2
+            exit 2
+            ;;
+    esac
+    if [ "$shard_k" -lt 1 ] || [ "$shard_n" -lt 1 ] || [ "$shard_k" -gt "$shard_n" ]; then
+        echo "mutants: --shard needs 1 <= K <= N, got $shard" >&2
+        exit 2
+    fi
+    if [ "$shard_n" -eq 1 ]; then
+        shard=""
+    fi
 fi
 
 # A workflow that wants one job per crate reads the list from here rather than
