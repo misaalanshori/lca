@@ -24,6 +24,10 @@ mod typed_wit_vocabularies;
 // Gh #190: the FR-CONC-1 row asserts the trap (handshake + receipt), not a clock.
 #[path = "190-cancel-asserts-the-trap.rs"]
 mod cancel_asserts_the_trap;
+// Gh #414: the mutation configuration is the one the tool reads, its exclusions
+// still name files (and say why), and the tier list is the issue's.
+#[path = "414-mutation-baseline.rs"]
+mod mutation_baseline;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;

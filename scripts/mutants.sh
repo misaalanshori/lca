@@ -182,8 +182,12 @@ for pkg in "${packages[@]}"; do
     # Each worker builds its own dependency graph in a scratch directory, so
     # keep that on the same filesystem as the report - /tmp is a small tmpfs on
     # many machines (5.9 GB here, against a 40 GB target/), and the copy fails
-    # mid-run.
-    mkdir -p "$report/tmp"
+    # mid-run. Absolute, because $MUTANTS_OUT may already be.
+    case "$report" in
+        /*) scratch="$report/tmp" ;;
+        *) scratch="$PWD/$report/tmp" ;;
+    esac
+    mkdir -p "$scratch"
 
     features=$(features_for "$pkg")
     feature_args=()
@@ -196,7 +200,7 @@ for pkg in "${packages[@]}"; do
     # is red would report every mutant as "killed", which is the one way this
     # tool can lie.
     set +e
-    TMPDIR="$PWD/$report/tmp" timeout "$remaining" \
+    TMPDIR="$scratch" timeout "$remaining" \
         "$mutants_bin" mutants -p "$pkg" "${feature_args[@]}" \
         --jobs "$jobs" --output "$report" \
         2>&1 | tee "$report/run.log"
