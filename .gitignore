@@ -7,3 +7,7 @@ fuzz/artifacts
 crash-*
 # gh #260: the model catalog is a build artifact, never committed.
 /target/models-catalog.json.gz
+# gh #414: cargo-mutants' default report directory, when someone runs
+# `cargo mutants` by hand rather than through scripts/mutants.sh (which writes
+# under target/). A report is read, never committed.
+mutants.out*/

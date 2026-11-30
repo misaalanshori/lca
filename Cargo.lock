@@ -1805,6 +1805,7 @@ dependencies = [
  "clap",
  "compaction-default",
  "formatter",
+ "globset",
  "hash-edit",
  "image",
  "lca-cli",
@@ -1837,6 +1838,7 @@ dependencies = [
  "skills",
  "stream-guard",
  "tokio",
+ "toml",
  "tracing",
  "zip",
 ]

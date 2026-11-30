@@ -78,6 +78,12 @@ lca-wire-anthropic = { path = "crates/lca-wire-anthropic" }
 # child stdio server, and its foreign-id row pins the shared selector
 # (gh #418: the crate is `lca-mcp`, and its wire kit is `lca_mcp::wire`).
 lca-mcp = { path = "crates/lca-mcp" }
+# gh #414: the mutation-config guard parses `.cargo/mutants.toml` and matches
+# its exclusion globs against the tree, using the same `globset` semantics
+# cargo-mutants uses (`literal_separator`, `**/` for a slashless glob). Both are
+# already in the shipped graph, so these edges add no package.
+globset.workspace = true
+toml.workspace = true
 # gh #299: the skill-injection payload guard drives the real transform the
 # skills extension runs, and the three provider body builders it feeds.
 skills = { path = "extensions/skills" }
@@ -289,6 +295,17 @@ incremental = false
 [profile.test]
 debug = 0
 incremental = false
+
+# gh #414: the mutation-testing profile. A mutation run links the mutated crate
+# and its test binaries once per mutant - hundreds of times - and DWARF is what
+# those links spend their time on. `inherits = "test"` keeps debug assertions on
+# (a mutant whose defect is caught by a `debug_assert!` must still be killed),
+# and `debug = "none"` drops the symbol bolt-on that no mutant run reads.
+# Backtraces from a killed test are shorter as a result; the same trade the
+# `test` profile above already makes.
+[profile.mutants]
+inherits = "test"
+debug = "none"
 
 [profile.release]
 opt-level = 3

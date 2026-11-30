@@ -1,0 +1,93 @@
+# Mutation-testing configuration for cargo-mutants (verified against 27.1.0:
+# `cargo mutants --emit-schema config` lists exactly the keys used below).
+#
+# Why: line coverage says a statement ran; it cannot say whether any assertion
+# would notice if the statement were wrong. Mutation testing injects one
+# syntactic defect per mutant and asks the suite to fail - so a mutant that
+# survives is a place where the suite is green and the product is not
+# guaranteed. `docs/testing-plan.md` section 13 is the contract and
+# `scripts/mutants.sh` is the entry point. `tests/regressions/414-*.rs` parses
+# this file, so a key the tool would reject, or a glob that no longer matches
+# a file, fails the suite instead of silently narrowing what is mutated.
+
+# The suite's own runner, so a mutation run behaves like CI: one process per
+# test, the `.config/nextest.toml` ceilings, and a non-zero exit the moment a
+# test fails. With `cargo test` a panic in one test can be masked by the
+# harness and a hang can wedge the whole binary.
+test_tool = "nextest"
+
+# `[profile.mutants]` in the workspace manifest: `test` with `debug = "none"`.
+# Every mutant re-links its crate's test binaries, so DWARF is the cost that
+# repeats hundreds of times in a sweep.
+profile = "mutants"
+
+# Run only the mutated package's tests. At `true`, one mutant in a library
+# re-links and runs every downstream suite - including `lca-cli`'s 36 e2e
+# binaries - for every mutant.
+test_workspace = false
+
+# Do not copy `target/` into each worker's scratch directory. This tree's
+# `target/` is ~40 GB (every crate, every test binary, the fuzz workspace), so
+# a copy per job is both slower than one cold build and more disk than the box
+# has; each worker builds its own dependency graph once instead (measured: 35 s
+# for `lca-config`, then ~4 s per mutant of incremental rebuild).
+copy_target = false
+
+# A hang is a *timeout*, never a survivor: the multiplier is against the
+# baseline suite's own measured time, so a mutant that makes a test 3x slower
+# than the unmutated suite is killed as unrun rather than reported as a gap.
+# The floor keeps the runner's own start-up cost from being charged to the
+# mutation: a 40 ms suite multiplied by 3 is not a 120 ms budget for spawning
+# processes. `scripts/mutants.sh` prints timeouts in their own column; they are
+# neither "killed" nor "survived" (gh #414's brief, section 1.3).
+timeout_multiplier = 3.0
+minimum_test_timeout = 10
+
+# Exclusions. Every entry is a hazard *class* the studies in
+# `../mutation-testing/` name, and every entry carries its reason on its own
+# line - so an exclusion cannot be added without an argument beside it, and
+# `tests/regressions/414-*.rs` fails on one that lost its reason or stopped
+# matching a file. Nothing here is excluded because its mutants would be
+# inconvenient to kill.
+exclude_globs = [
+    # Test doubles: mutating the instrument breaks other crates' fakes, and a
+    # "survivor" there says a fake was not asserted on, not that the product is.
+    "crates/lca-testkit/**", # test doubles, not product logic
+    # Wasm delivery shims: the tests that exercise them run a committed
+    # `fixtures/*.wasm` binary, so a mutation cannot infect the code under test
+    # and comes back as a silent false survivor. The native twins keep the
+    # signal for both paths (the conformance diff asserts they agree).
+    "crates/*/src/**/wasm*.rs", # guest-side shim; the fixture, not the source, runs
+    "extensions/*/src/wasm*.rs", # same shape, one directory over
+    "extensions/conformance/**", # a probe by construction; nothing asserts its body
+    "extensions/*-example/**", # documentation-shaped guests; no test asserts them
+    # OS glue where a mutation hangs a worker instead of failing a test, or the
+    # mutation is unviable/undefined. A flipped EOF/poll/termination condition
+    # makes a child process never exit: a timeout, a lost cycle.
+    "crates/lca-tools/src/pty.rs", # pty read/poll loop: a flipped EOF blocks forever
+    "crates/lca-tools/src/capabilities/windows_acl.rs", # Win32 FFI: unviable or UB
+    "crates/lca-tui/src/engine/sys.rs", # termios/ioctl FFI and the stdin read loop
+    "crates/lca-tui/src/engine/crash.rs", # the panic hook: a mutant hook eats the report
+    "crates/lca-cli/src/sigpipe.rs", # one libc disposition call, no observable surface
+    # Table data with no assertion surface: a mutated RGB triple or glyph is a
+    # "survivor" no test should catch, and it crowds out the mutants that matter.
+    "crates/lca-ui/src/theme/palette.rs", # colour constants
+    "crates/lca-tui/src/widgets/latex/symbols.rs", # glyph lookup table
+]
+
+# Deliberately NOT excluded, and the list is the point:
+#
+# * `crates/lca-tui/src/engine/colors.rs` - the studies' prototype exclusion,
+#   but in this tree it parses three OSC 11 reply dialects and the DEC
+#   colour-scheme report. That is parsing logic with committed tests, i.e.
+#   exactly what a mutation run is for. `tests/regressions/414-*.rs` asserts no
+#   glob swallows it.
+# * `crates/lca-tools/src/process.rs`, `crates/lca-cli/src/doctor.rs`,
+#   `crates/lca-cli/src/bug.rs` - no hazard class names them here; if a sweep
+#   finds them noisy or hanging, the exclusion comes with the measurement
+#   beside it (docs/testing-plan.md section 13's rule).
+#
+# `skip_calls_defaults` (on by default) already skips `with_capacity`; these
+# add the rest of the capacity-only allocation hints, which change memory
+# behaviour and nothing observable.
+skip_calls = ["reserve", "shrink_to_fit"]
