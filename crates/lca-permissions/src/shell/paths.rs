@@ -43,6 +43,18 @@ pub(super) fn redirection_target<'a>(token: &'a str, next: Option<&'a String>) -
 }
 
 pub(super) fn looks_like_path(token: &str) -> bool {
+    looks_like_path_on(token, cfg!(windows))
+}
+
+/// [`looks_like_path`] with the platform rule as a parameter.
+///
+/// The Windows shape (`a\\b`, `c:x`) is a path only on Windows; keeping the
+/// rule behind `cfg!` inside the predicate would make every mutation of it
+/// unobservable on Linux, and a Windows-only test could not reach it from the
+/// job that runs the sweep. Same reason the shell ladder's WSL trap is tested
+/// through a `Probe` parameter rather than only on Windows (gh #612's family,
+/// `docs/testing-plan.md` section 16).
+pub(super) fn looks_like_path_on(token: &str, windows: bool) -> bool {
     if token.is_empty() {
         return false;
     }
@@ -51,7 +63,7 @@ pub(super) fn looks_like_path(token: &str) -> bool {
         || token == "."
         || token == ".."
         || token.contains("..")
-        || (cfg!(windows) && (token.contains('\\') || token.as_bytes().get(1) == Some(&b':')))
+        || (windows && (token.contains('\\') || token.as_bytes().get(1) == Some(&b':')))
 }
 
 /// Whether a path token resolves inside `workspace` (base `cwd`).

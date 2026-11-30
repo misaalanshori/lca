@@ -191,10 +191,10 @@ pub fn workspace_scoped(command: &str, cwd: &Path, workspace: &Path) -> bool {
         return false;
     }
     // Command substitution, process substitution, and variable expansion can
-    // all hide a path or a program from this analyzer.
+    // all hide a path or a program from this analyzer. The `$` clause covers
+    // both `$(` and `${`, so they are not spelled separately: one guard is one
+    // decision (a second spelling of it is a second thing that can rot).
     if command.contains('`')
-        || command.contains("$(")
-        || command.contains("${")
         || command.contains("<(")
         || command.contains(">(")
         || command.contains('$')
@@ -244,34 +244,38 @@ fn segment_ok(segment: &str, cwd: &Path, workspace: &Path) -> bool {
     if DENY_PROGRAMS.contains(&name.as_str()) {
         return false;
     }
-    if interpreter_inline_eval(&name, &toks[i + 1..]) {
+    // Everything after the program: the slice every classifier below reads, so
+    // "the program is token `i` and its arguments start at `i + 1`" is stated
+    // once instead of at each call site.
+    let args = &toks[i + 1..];
+    if interpreter_inline_eval(&name, args) {
         return false;
     }
-    if denied_program_behind_indirection(&name, &toks[i + 1..]) {
+    if denied_program_behind_indirection(&name, args) {
         return false;
     }
-    if let Some(applet_args) = multi_call_applet(&name, &toks[i + 1..])
+    if let Some(applet_args) = multi_call_applet(&name, args)
         && positional_program_text(&applet_args.0, &applet_args.1)
     {
         return false;
     }
-    if positional_program_text(&name, &toks[i + 1..]) {
+    if positional_program_text(&name, args) {
         return false;
     }
-    if name == "sed" && sed_script_executes(&toks[i + 1..]) {
+    if name == "sed" && sed_script_executes(args) {
         return false;
     }
     // GH #458: a flag whose *value* is a program (or a shell string) is the
     // gh #347 class reached another way - `vim -c ':!id'`, `tar
     // --to-command=id`, and four sibling tar flags the enumeration found.
-    if program_valued_flag(&name, &toks[i + 1..]) {
+    if program_valued_flag(&name, args) {
         return false;
     }
     if name == "git" {
         // GH #345: the subcommand can sit behind any number of global flags
         // (`git -C . push`, `git --no-pager push`). Classify past them; an
         // invocation we cannot classify is refused, never assumed benign.
-        match git_subcommand(&toks[i + 1..]) {
+        match git_subcommand(args) {
             Some(sub) if GIT_EGRESS.contains(&sub) || sub == "config" => return false,
             None => return false,
             Some(_) => {}
@@ -301,31 +305,28 @@ fn segment_ok(segment: &str, cwd: &Path, workspace: &Path) -> bool {
     if name == "rm" && toks.iter().any(|t| t == "--no-preserve-root") {
         return false;
     }
-    if is_package_mutation(&name, &toks[i + 1..]) {
+    if is_package_mutation(&name, args) {
         return false;
     }
-    // Every redirection target and path-like token must stay inside.
-    let mut j = i + 1;
-    while j < toks.len() {
-        let token = &toks[j];
-        if redirection_target(token, toks.get(j + 1)).is_some() {
-            let target = redirection_target(token, toks.get(j + 1)).unwrap_or("");
+    // Every redirection target and path-like token must stay inside. The walk
+    // is over `args`, so "the program itself is not a path to check here" is
+    // structural rather than an index the loop has to remember.
+    let mut j = 0;
+    while j < args.len() {
+        let token = &args[j];
+        if redirection_target(token, args.get(j + 1)).is_some() {
+            let target = redirection_target(token, args.get(j + 1)).unwrap_or("");
             if !path_ok(target, cwd, workspace) {
                 return false;
             }
-            // An attached target (`>file`) consumes one token; a split one two.
-            if token.contains(['>', '<'])
-                && token.trim_start_matches(|c: char| c.is_ascii_digit()) != ">"
-                && token.trim_start_matches(|c: char| c.is_ascii_digit()) != ">>"
-                && token.trim_start_matches(|c: char| c.is_ascii_digit()) != "<"
-                && token.trim_start_matches(|c: char| c.is_ascii_digit()) != "<<"
-                && token != ">"
-                && token != ">>"
-                && token != "<"
-            {
-                j += 1;
-            } else {
+            // An attached target (`>file`) consumes one token; a bare operator
+            // (`>`, `>>`, `<`, and their fd forms `2>`) consumes two. `<<`
+            // never reaches here: a heredoc's target is refused above.
+            let op = token.trim_start_matches(|c: char| c.is_ascii_digit());
+            if matches!(op, ">" | ">>" | "<") {
                 j += 2;
+            } else {
+                j += 1;
             }
             continue;
         }
@@ -444,16 +445,19 @@ fn eval_flag_matches(token: &str, flag: &str) -> bool {
     if token.eq_ignore_ascii_case(flag) {
         return true;
     }
-    // The glued short form: a one-letter flag (`-c`) followed by its
-    // argument in the same token. Only single-dash, exactly-two-char flags.
+    // The glued short form: a one-letter flag (`-c`) followed by its argument
+    // in the same token (`-c'print(1)'` tokenizes to `-cprint(1)`).
+    //
+    // Three clauses, each carrying a distinct fact, because two spellings of
+    // one fact are two things a later edit can leave disagreeing: the flag is a
+    // single letter (`len == 2`), and the token *starts with* it. A long flag
+    // (`--eval`) needs no exclusion: its first two characters are `--`, which
+    // is not any two-character flag, so the comparison alone keeps it out. A
+    // token of exactly the flag's length is the exact match returned above.
     flag.len() == 2
-        && flag.starts_with('-')
-        && token.starts_with('-')            // not `--…`
-        && !token.starts_with("--")
         && token
             .get(..2)
             .is_some_and(|head| head.eq_ignore_ascii_case(flag))
-        && token.len() > 2
 }
 
 /// A package tool doing a publish or a global install (network/global state).
@@ -466,9 +470,16 @@ fn is_package_mutation(program: &str, args: &[String]) -> bool {
     let joined: Vec<&str> = args.iter().map(String::as_str).collect();
     match program {
         "cargo" => matches!(sub, "install" | "publish" | "login"),
+        // `global` is the npm family's own verb for the global store
+        // (`yarn global add x`, `pnpm global list`), so it is the same hazard
+        // as the `-g`/`--global` flags - found by gh #415: the flag spelling
+        // was covered and the verb spelling was not, so `yarn global add`
+        // auto-approved.
         "npm" | "pnpm" | "yarn" | "bun" => {
-            matches!(sub, "install" | "i" | "add" | "publish" | "exec" | "dlx")
-                || joined.contains(&"-g")
+            matches!(
+                sub,
+                "install" | "i" | "add" | "publish" | "exec" | "dlx" | "global"
+            ) || joined.contains(&"-g")
                 || joined.contains(&"--global")
         }
         "pip" | "pip3" => sub == "install",
@@ -479,15 +490,18 @@ fn is_package_mutation(program: &str, args: &[String]) -> bool {
     }
 }
 
+/// Whether `token` is a shell assignment (`NAME=value`).
+///
+/// The shell's rule, no wider: a name starts with a letter or `_` and holds
+/// only letters, digits and `_`. `next()` answers the empty name too, so the
+/// emptiness test is not spelled twice.
 fn is_assignment(token: &str) -> bool {
     let Some((name, _)) = token.split_once('=') else {
         return false;
     };
-    !name.is_empty()
-        && name
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    name.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
