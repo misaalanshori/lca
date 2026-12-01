@@ -62,6 +62,35 @@ and fields may be added, never removed or retyped (release policy).
 | `error` | `message`, `class`, `retryable` | An error that did not necessarily end the run. A scheduled retry also emits this row for compatibility; prefer `retry-scheduled`. |
 | `turn-end` | `status`, `stop_reason`, `truncated_session` | The turn finished. `status` is `ok` or `error`. |
 
+### Framing guarantees (gh #621)
+
+The table above is a **pairing** contract, and every pair holds on every exit —
+a turn that fails to start, fails mid-round, is refused by a transform, is
+cancelled, or hits the iteration limit:
+
+- `turn-start` closes with exactly one `turn-end`, and it is the last record of
+  the turn. A turn that cannot record the user's message never starts: no
+  `turn-start`, no `turn-end`.
+- every `message-start` closes with a `message-end` for the same role before the
+  next `message-start` or the `turn-end`. An **assistant message is opened once
+  per provider call**, so the deltas of a retried attempt never land in a second
+  message; and a call that fails after its first delta still closes its message
+  (with the partial text already delivered as `text-delta`s) before `turn-end`.
+- every `tool-call` closes with a `tool-result`. A call whose card was emitted
+  and whose turn then failed closes with `status: "error"` and the reason "the
+  turn ended before this tool call finished" — a settled card, never a call that
+  looks like it is still running.
+- every `retry-scheduled` closes with a `retry-end` before the turn's own
+  `turn-end` — including a retry cancelled during its backoff (`success: false`).
+- a **stream that has committed is not retried.** Once an attempt has emitted a
+  `text-delta`, `thinking-delta` or tool-call row, the consumer has painted it;
+  a retry would emit a second answer over the first. The failure is terminal for
+  the turn (the partial text stays) and `error.message` says so. A failure
+  *before* the first delta still retries per FR-CORE-6.
+- `usage` is reported for what a **failed or cancelled** call already billed,
+  before the `turn-end`, and the turn's own cost counters carry it (FR-CORE-8) —
+  a failure is not a refund.
+
 ### Pi-shape mapping
 
 Documented mapping, not byte-clone: pi names on the left, ours on the

@@ -10,24 +10,32 @@
 //! | file | what it owns |
 //! |---|---|
 //! | this file | the loop, the cancellation and steer-queue endings, the call's accumulated shape (`CallResponse`/`CallFail`), and the window/usage helpers the front ends share |
+//! | [`frames`] | the turn's framing contract as a guard: which pairs are open, and the one place they are opened and closed (gh #621) |
 //! | [`execute`] | one tool call through mutation, verdict, permission, dispatch, composition |
 //! | [`stream`] | one provider attempt's events, accumulated and replayed |
 //! | `request` | assembling one request: transform chain, skills merge, the three stable-prefix steps, and the protocol refusal |
 //! | `persist` | writing the response and the compaction decisions around it |
 //!
-//! [`turn_body`](Agent::turn_body) is **the loop**, deliberately one function.
-//! Its phases share long-lived state across `await` points - the round
+//! [`turn_body`](Agent::turn_body) is the framing wrapper: it writes the user
+//! record, opens a [`frames::TurnFrame`], runs [`turn_rounds`](Agent::turn_rounds),
+//! and closes the frame. `turn_rounds` is **the loop**, deliberately one
+//! function. Its phases share long-lived state across `await` points - the round
 //! counters, the nested-completion server, `active_seen`, the cancellation
 //! flag - so extracting them into named functions is a change to the hot path
 //! (each boundary needs its own behaviour-pinned rows and an order mutation),
 //! not a move. It is a separate change with its own bar; do not split it while
 //! moving code.
+//!
+//! The split is gh #621's: every in-loop exit returns a [`frames::TurnEnd`],
+//! which has no `usage` field, so no failure path can drop what the provider
+//! billed - the wrapper attaches the usage it accumulated, once. And every
+//! event the loop emits goes through the frame, so a start without its end is
+//! not something a future exit can produce.
 
-use lca_protocol::{
-    FORMAT_VERSION, Record, StopReason, ToolCall, TurnEvent, TurnOutcome, TurnStatus, Usage,
-};
+use lca_protocol::{FORMAT_VERSION, Record, StopReason, ToolCall, TurnEvent, TurnOutcome, Usage};
 
 pub(super) mod execute;
+pub(super) mod frames;
 pub(super) mod stream;
 // Plain `mod`, not `pub(super)`: the two boundaries are this module's alone, and
 // the structural guards reach them through the ordinary `mod` syntax that
@@ -35,6 +43,7 @@ pub(super) mod stream;
 mod persist;
 mod request;
 use self::execute::{NestedGuard, NestedServer};
+use self::frames::{TurnEnd, TurnFrame};
 use lca_provider::ProtocolError;
 use lca_session::ViewMode;
 use lca_tools::CancelFlag;
@@ -68,14 +77,14 @@ pub(super) struct CallResponse {
 /// A turn ending is not an error, so it does not travel as one. This enum says
 /// exactly the two things that can happen and nothing else: there is no error
 /// channel in it, so an end-of-turn cannot be mistaken for a failure, and a
-/// real failure still travels the way it always did (as a `TurnOutcome` with
+/// real failure still travels the way it always did (as a [`TurnEnd`] with
 /// `status: Error`, built by `fail`).
 #[derive(Debug)]
 pub(super) enum TurnStep<T> {
     /// Keep going with this value.
     Continue(T),
-    /// The turn is over; this is its outcome.
-    End(TurnOutcome),
+    /// The turn is over; this is how it ended.
+    End(TurnEnd),
 }
 
 /// `?` for [`TurnStep`], usable from the sibling modules this module owns.
@@ -96,17 +105,34 @@ pub(super) use step;
 
 /// Why one completion call did not produce a response.
 pub(super) enum CallFail {
-    Cancelled,
+    /// The user cancelled. `billed` is what the interrupted attempt had already
+    /// reported (gh #621 §3): a cancel is not a refund.
+    ///
+    /// Boxed because a `Usage` is large next to the rest of the variant, and
+    /// returning a large `Err` by value is the `result_large_err` lint the
+    /// module deliberately keeps at zero (see [`TurnStep`]).
+    Cancelled { billed: Box<Usage> },
     Provider {
         message: String,
         class: String,
         retryable: bool,
+        /// What the failed attempt(s) already reported. A provider that bills a
+        /// 429, a truncated stream or a capacity error has billed it (gh #621 §3).
+        billed: Box<Usage>,
     },
 }
 
 impl Agent<'_> {
-    /// The loop skeleton: cancel check, steer drain, assemble, call,
-    /// persist, tool rounds.
+    /// One turn, framed: the user record, the framing guard, the loop, the
+    /// turn's single outcome (gh #621).
+    ///
+    /// The order is load-bearing in three places. The user record is written
+    /// **before** the guard opens, so a store that cannot record the message
+    /// produces no turn at all rather than a turn with a missing message. The
+    /// frame wraps the loop, so every event the loop emits - and every pair it
+    /// leaves open - is closed however the loop exits. And the usage is attached
+    /// **here**, from the one accumulator: a failure path returns a
+    /// [`TurnEnd`], which has no usage to zero.
     pub(super) async fn turn_body(
         &mut self,
         input: &str,
@@ -131,18 +157,52 @@ impl Agent<'_> {
                 queue: queue.map(|mode| mode.marker().to_string()),
             },
         ) {
-            return self.fail(
-                StopReason::Error,
-                format!("cannot write to the session log: {err}"),
-            );
+            // No frame yet: a turn that cannot record the user's message never
+            // starts, so there is no `TurnStarted` to pair and nothing to bill.
+            return TurnOutcome {
+                status: lca_protocol::TurnStatus::Error,
+                stop_reason: StopReason::Error,
+                usage: Usage::default(),
+                error: Some(format!("cannot write to the session log: {err}")),
+            };
         }
 
         // The run boundaries headless `--mode json` and `--mode rpc`
-        // reconstruct from (pi's agent/turn/message taxonomy, our names).
-        sink.on_event(TurnEvent::TurnStarted);
-        sink.on_event(TurnEvent::MessageStarted { role: "user" });
-        sink.on_event(TurnEvent::MessageEnded { role: "user" });
+        // reconstruct from (pi's agent/turn/message taxonomy, our names). The
+        // frame owns the turn's own pair from here; the user message is opened
+        // and closed two lines apart, before any work that can fail.
+        let mut frame = TurnFrame::start(sink);
+        frame.on_event(TurnEvent::MessageStarted { role: "user" });
+        frame.on_event(TurnEvent::MessageEnded { role: "user" });
+        let mut turn_usage = Usage::default();
+        let end = self
+            .turn_rounds(input, &turn_record_id, &mut frame, &mut turn_usage, cancel)
+            .await;
+        // #49's turn-end drain: a nested completion the last tool (or a settle
+        // hook) asked for is this turn's cost, and the per-call drain cannot see
+        // one made after the last tool returned (gh #621 §3).
+        self.drain_nested_usage(&mut turn_usage);
+        frame.finish(&end);
+        TurnOutcome {
+            status: end.status,
+            stop_reason: end.stop_reason,
+            usage: turn_usage,
+            error: end.error,
+        }
+    }
 
+    /// The loop skeleton: cancel check, steer drain, assemble, call,
+    /// persist, tool rounds. Every exit says how the turn ended; none of them
+    /// can name a usage, which is what makes "the usage survives" structural.
+    #[allow(clippy::too_many_arguments)] // the loop's own state; see the module doc on why it is not split further.
+    async fn turn_rounds(
+        &mut self,
+        input: &str,
+        turn_record_id: &str,
+        sink: &mut dyn TurnSink,
+        turn_usage: &mut Usage,
+        cancel: &CancelFlag,
+    ) -> TurnEnd {
         // `pre-turn` fires once, after the user record and before any provider
         // or compaction work (SRDD hook points; `docs/flows.md`).
         self.config.extensions.on_pre_turn().await;
@@ -186,14 +246,13 @@ impl Agent<'_> {
         let mut tool_calls = 0u32;
         let mut settle_continued = false;
 
-        let mut turn_usage = Usage::default();
         let mut rounds = 0u32;
         // Gh #36 phase 3: one overflow recovery per turn - compact and
         // retry once, then surface if still capped.
         let mut overflow_recovered = false;
         loop {
             if cancel.is_cancelled() {
-                return self.cancelled(turn_usage, sink);
+                return self.cancelled();
             }
 
             // ADR-0038: steered messages join the turn's input at this
@@ -203,7 +262,7 @@ impl Agent<'_> {
             }
 
             let request = match self
-                .assemble_request(input, &turn_record_id, rounds == 0, sink, &mut active_seen)
+                .assemble_request(input, turn_record_id, rounds == 0, sink, &mut active_seen)
                 .await
             {
                 TurnStep::Continue(request) => request,
@@ -212,12 +271,19 @@ impl Agent<'_> {
 
             let mut response = match self.provider_call(request, sink, cancel).await {
                 Ok(response) => response,
-                Err(CallFail::Cancelled) => return self.cancelled(turn_usage, sink),
+                Err(CallFail::Cancelled { billed }) => {
+                    // Gh #621 §3: a cancel is not a refund - whatever the
+                    // interrupted attempt reported is still this turn's cost.
+                    report_billed(turn_usage, sink, *billed);
+                    return self.cancelled();
+                }
                 Err(CallFail::Provider {
                     message,
                     class,
                     retryable,
+                    billed,
                 }) => {
+                    report_billed(turn_usage, sink, *billed);
                     // Gh #36 phase 3: the error is the signal - a capped
                     // generation compacts and retries. The partial attempt
                     // text is not persisted (LCA never persists failed
@@ -246,7 +312,7 @@ impl Agent<'_> {
                             }
                         };
                         if self
-                            .compact_before_turn(&records, &turn_record_id, sink, "overflow")
+                            .compact_before_turn(&records, turn_record_id, sink, "overflow")
                             .await
                         {
                             continue;
@@ -257,16 +323,7 @@ impl Agent<'_> {
                         class: class.clone(),
                         retryable,
                     });
-                    sink.on_event(TurnEvent::TurnEnded {
-                        status: TurnStatus::Error,
-                        stop_reason: StopReason::Error,
-                    });
-                    return TurnOutcome {
-                        status: TurnStatus::Error,
-                        stop_reason: StopReason::Error,
-                        usage: turn_usage,
-                        error: Some(message),
-                    };
+                    return TurnEnd::failed(StopReason::Error, message);
                 }
             };
 
@@ -287,7 +344,7 @@ impl Agent<'_> {
                 response.usage.cost_cache_read = priced.cost_cache_read;
                 response.usage.cost_cache_write = priced.cost_cache_write;
             }
-            accumulate_usage(&mut turn_usage, &response.usage);
+            accumulate_usage(turn_usage, &response.usage);
             // Gh #390 gap 1: **a truncation outranks everything else**, and it
             // ends the turn here - before any tool call runs.
             //
@@ -306,18 +363,9 @@ impl Agent<'_> {
                 if let TurnStep::End(outcome) = self.persist_response(&response, sink).await {
                     return outcome;
                 }
-                sink.on_event(TurnEvent::TurnEnded {
-                    status: TurnStatus::Ok,
-                    stop_reason: StopReason::Length,
-                });
-                return TurnOutcome {
-                    status: TurnStatus::Ok,
-                    stop_reason: StopReason::Length,
-                    usage: turn_usage,
-                    error: None,
-                };
+                return TurnEnd::ok(StopReason::Length);
             }
-            if let TurnStep::End(outcome) = self.reject_incomplete(&response, sink, &turn_usage) {
+            if let TurnStep::End(outcome) = self.reject_incomplete(&response, sink) {
                 return outcome;
             }
             if let TurnStep::End(outcome) = self.persist_response(&response, sink).await {
@@ -368,16 +416,21 @@ impl Agent<'_> {
                         continue;
                     }
                 }
-                sink.on_event(TurnEvent::TurnEnded {
-                    status: TurnStatus::Ok,
-                    stop_reason: StopReason::Stop,
-                });
-                return TurnOutcome {
-                    status: TurnStatus::Ok,
-                    stop_reason: StopReason::Stop,
-                    usage: turn_usage,
-                    error: None,
-                };
+                // Gh #621 §4 (ADR-0038's INV-3): **a steer that arrived during
+                // this turn is delivered by this turn.** The settle point is a
+                // model-call boundary like any other, so it drains the queue
+                // instead of ending the turn and stranding the message into the
+                // *next* user turn - after the next prompt's own record, where
+                // the log read as the user answering themselves.
+                //
+                // Why `continue` rather than a drain here: the loop's top is
+                // the one drain (records in order, `UserInjected` events, a
+                // store failure that ends the turn), so a second drain site is
+                // a second thing to keep in step with it.
+                if self.steer_waiting() {
+                    continue;
+                }
+                return TurnEnd::ok(StopReason::Stop);
             }
 
             // FR-CORE-9: bound the tool rounds. `0` (the default since
@@ -394,47 +447,37 @@ impl Agent<'_> {
                     class: "iteration-limit".to_string(),
                     retryable: false,
                 });
-                sink.on_event(TurnEvent::TurnEnded {
-                    status: TurnStatus::Error,
-                    stop_reason: StopReason::IterationLimit,
-                });
-                return TurnOutcome {
-                    status: TurnStatus::Error,
-                    stop_reason: StopReason::IterationLimit,
-                    usage: turn_usage,
-                    error: Some(message),
-                };
+                return TurnEnd::failed(StopReason::IterationLimit, message);
             }
 
             // Sequential execution inside one turn (FR-CONC-2).
             for call in &response.calls {
                 tool_calls += 1;
                 if let TurnStep::End(outcome) = self
-                    .run_tool_call(call, sink, cancel, &mut nested, &mut turn_usage)
+                    .run_tool_call(call, sink, cancel, &mut nested, turn_usage)
                     .await
                 {
                     return outcome;
                 }
                 if cancel.is_cancelled() {
-                    return self.cancelled(turn_usage, sink);
+                    return self.cancelled();
                 }
             }
         }
     }
 
     /// The cancellation exit: the turn ends `Ok` with `Cancelled`, keeping
-    /// every record already written.
-    fn cancelled(&self, usage: Usage, sink: &mut dyn TurnSink) -> TurnOutcome {
-        sink.on_event(TurnEvent::TurnEnded {
-            status: TurnStatus::Ok,
-            stop_reason: StopReason::Cancelled,
-        });
-        TurnOutcome {
-            status: TurnStatus::Ok,
-            stop_reason: StopReason::Cancelled,
-            usage,
-            error: None,
-        }
+    /// every record already written (and, from the wrapper, the usage the
+    /// interrupted round had already been billed for).
+    fn cancelled(&self) -> TurnEnd {
+        TurnEnd::ok(StopReason::Cancelled)
+    }
+
+    /// Whether a queued steer is waiting (gh #621 §4): the settle point asks
+    /// this before ending the turn, and the answer is the loop's own boundary
+    /// condition, not a copy of the queue's lock discipline.
+    fn steer_waiting(&self) -> bool {
+        !super::lock(&self.config.steer).is_empty()
     }
 
     /// Drain the steering queue into user records at this boundary
@@ -532,6 +575,28 @@ pub fn catalog_context_window(provider: &str, model: &str) -> Option<u32> {
     lca_registry::models::lookup(provider, model)?.context_window()
 }
 
+/// Add one call's usage to the turn's total (FR-CORE-8).
+///
+/// Gh #621 (INV-4): the token counters were summed and the **cost breakdown**
+/// was not - `cost` alone moved, so a turn's `cost_input`, `cost_cache_read`
+/// and `cost_cache_write` stayed at zero and `lca session cache` attributed
+/// every cache miss to `$0.00` (ADR-0017). The four money fields are the same
+/// contract as the four counters: a turn's cost is the sum of its calls'.
+/// Add what a failed or cancelled call already billed, and tell the consumer
+/// (gh #621 §3).
+///
+/// The `Usage` event is the row a consumer sums, and a failing turn used to
+/// emit none at all: the turn's cost was in the outcome and nowhere on the
+/// stream. Only a non-empty report is emitted - an empty one would claim the
+/// provider said zero.
+fn report_billed(total: &mut Usage, sink: &mut dyn TurnSink, billed: Usage) {
+    if billed.prompt_tokens() == 0 && billed.output == 0 && billed.cost == 0.0 {
+        return;
+    }
+    accumulate_usage(total, &billed);
+    sink.on_event(TurnEvent::Usage(billed));
+}
+
 fn accumulate_usage(total: &mut Usage, per_call: &Usage) {
     total.input = total.input.saturating_add(per_call.input);
     total.output = total.output.saturating_add(per_call.output);
@@ -539,6 +604,9 @@ fn accumulate_usage(total: &mut Usage, per_call: &Usage) {
     total.cache_write = total.cache_write.saturating_add(per_call.cache_write);
     total.cache_write_1h = total.cache_write_1h.saturating_add(per_call.cache_write_1h);
     total.cost += per_call.cost;
+    total.cost_input += per_call.cost_input;
+    total.cost_cache_read += per_call.cost_cache_read;
+    total.cost_cache_write += per_call.cost_cache_write;
 }
 
 #[cfg(test)]

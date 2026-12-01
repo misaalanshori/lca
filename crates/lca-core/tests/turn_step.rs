@@ -89,9 +89,27 @@ fn the_step_enum_has_two_arms_and_no_error_channel() {
         .split('}')
         .next()
         .expect("the enum closes");
+    // Gh #621: the end arm's payload is the framing crate's `TurnEnd`, which
+    // carries no usage - so "a failure path zeroed what the provider billed" is
+    // not expressible from here (the old payload was a whole `TurnOutcome`).
     assert!(
-        declaration.contains("Continue(T)") && declaration.contains("End(TurnOutcome)"),
+        declaration.contains("Continue(T)") && declaration.contains("End(TurnEnd)"),
         "the two arms are the whole vocabulary: {declaration}"
+    );
+    let frames = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/turn/frames.rs"),
+    )
+    .expect("read turn/frames.rs");
+    let end = frames
+        .split("pub(crate) struct TurnEnd {")
+        .nth(1)
+        .expect("`TurnEnd` is declared")
+        .split('}')
+        .next()
+        .expect("the struct closes");
+    assert!(
+        !end.contains("usage"),
+        "a turn's end has no usage field to erase (gh #621): {end}"
     );
     assert!(
         !declaration.to_lowercase().contains("error"),

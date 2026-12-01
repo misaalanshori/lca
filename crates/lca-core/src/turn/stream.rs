@@ -49,6 +49,43 @@ impl Span {
     }
 }
 
+/// One provider attempt's outcome (gh #621 §2).
+pub(super) struct Attempt {
+    /// The response, or why this attempt did not produce one.
+    pub(super) response: Result<CallResponse, AttemptFail>,
+    /// Whether this attempt reached **commitment**: it emitted at least one
+    /// event the consumer paints (a text or reasoning delta, or any part of a
+    /// tool call). A retry is only honest before this point - after it, the
+    /// consumer holds text from this attempt and a second one would be painted
+    /// over it.
+    pub(super) committed: bool,
+}
+
+/// Why one attempt did not produce a response, and what it billed first.
+pub(super) struct AttemptFail {
+    pub(super) message: String,
+    pub(super) class: String,
+    pub(super) retryable: bool,
+    /// The user cancelled this attempt (which outranks any provider error).
+    pub(super) cancelled: bool,
+    /// What the attempt reported before it failed: dropping it would be a
+    /// refund the provider did not give (gh #621 §3).
+    pub(super) billed: Usage,
+}
+
+impl AttemptFail {
+    /// A provider failure with nothing billed yet.
+    fn provider(message: String, class: &str, retryable: bool, billed: Usage) -> AttemptFail {
+        AttemptFail {
+            message,
+            class: class.to_string(),
+            retryable,
+            cancelled: false,
+            billed,
+        }
+    }
+}
+
 impl Agent<'_> {
     /// Replay one closed stream to `hooks-stream` observers (gh #45),
     /// in arrival order, labeled with the producing provider+model.
@@ -105,23 +142,51 @@ impl Agent<'_> {
         cancel: &CancelFlag,
     ) -> Result<CallResponse, CallFail> {
         let mut attempt = 0u32;
+        // Gh #621 §3: every attempt that reported usage before failing adds to
+        // this, and every exit carries it - a failed call is billed.
+        let mut billed = Usage::default();
+        // Gh #621 §2: **one assistant message per call**, opened here rather
+        // than per attempt. The retry that used to open a second one was how
+        // two attempts' text ended up concatenated in every consumer that
+        // appends deltas to the open message.
+        sink.on_event(TurnEvent::MessageStarted { role: "assistant" });
         loop {
             match self.stream_once(request.clone(), sink, cancel).await {
-                Ok(response) => {
+                Attempt {
+                    response: Ok(response),
+                    ..
+                } => {
                     if attempt > 0 {
                         sink.on_event(TurnEvent::RetryFinished { success: true });
                     }
                     return Ok(response);
                 }
-                Err(CallFail::Cancelled) => return Err(CallFail::Cancelled),
-                Err(CallFail::Provider {
-                    message,
-                    class,
-                    retryable,
-                }) => {
+                Attempt {
+                    response: Err(failure),
+                    committed,
+                } => {
+                    super::accumulate_usage(&mut billed, &failure.billed);
+                    if failure.cancelled {
+                        return Err(CallFail::Cancelled {
+                            billed: Box::new(billed),
+                        });
+                    }
+                    let AttemptFail {
+                        message,
+                        class,
+                        retryable,
+                        ..
+                    } = failure;
                     // Gh #202: capacity names retry even when the
                     // provider flagged the failure non-retryable.
                     let retry = retryable || lca_protocol::is_capacity_error(&message);
+                    // Gh #621 §2: **a committed stream is not retryable.** Once
+                    // an attempt has emitted an event the consumer paints, a
+                    // retry would stream a second answer over the first: the
+                    // deltas of both attempts concatenate, and no event tells a
+                    // consumer which text belongs to which attempt. The failure
+                    // is therefore terminal for the turn, and it says why.
+                    let retry = retry && !committed;
                     if retry && attempt < self.config.retry_limit {
                         let backoff = self
                             .config
@@ -153,11 +218,23 @@ impl Agent<'_> {
                         );
                         if !delay.is_zero() {
                             tokio::select! {
-                                _ = tokio::time::sleep(delay) => {}
-                                _ = cancel.wait_cancelled() => return Err(CallFail::Cancelled),
-                            }
+                                    _ = tokio::time::sleep(delay) => {}
+                                    // Gh #621 §1: the pair is closed here, not at
+                                    // the turn's end, so a consumer reading the
+                                    // backoff sees `retry-end` before the cancellation
+                                    // reaches it.
+                                    _ = cancel.wait_cancelled() => {
+                                        sink.on_event(TurnEvent::RetryFinished { success: false });
+                                        return Err(CallFail::Cancelled {
+                                billed: Box::new(billed),
+                            });
+                                    }
+                                }
                         } else if cancel.is_cancelled() {
-                            return Err(CallFail::Cancelled);
+                            sink.on_event(TurnEvent::RetryFinished { success: false });
+                            return Err(CallFail::Cancelled {
+                                billed: Box::new(billed),
+                            });
                         }
                         attempt += 1;
                         continue;
@@ -170,6 +247,10 @@ impl Agent<'_> {
                     let message = if attempt > 0 {
                         sink.on_event(TurnEvent::RetryFinished { success: false });
                         format!("{message} (retries exhausted after {attempt})")
+                    } else if committed {
+                        format!(
+                            "{message} (the answer had already started streaming, so it was not retried)"
+                        )
                     } else {
                         message
                     };
@@ -177,6 +258,7 @@ impl Agent<'_> {
                         message,
                         class,
                         retryable,
+                        billed: Box::new(billed),
                     });
                 }
             }
@@ -188,8 +270,10 @@ impl Agent<'_> {
         request: CompletionRequest,
         sink: &mut dyn TurnSink,
         cancel: &CancelFlag,
-    ) -> Result<CallResponse, CallFail> {
-        sink.on_event(TurnEvent::MessageStarted { role: "assistant" });
+    ) -> Attempt {
+        // Gh #621 §2: `MessageStarted` is **not** emitted here. It belongs to
+        // the call, once, so a retried attempt continues the same message
+        // instead of opening a second one; `provider_call` owns it.
         let (tx, mut rx) = tokio::sync::mpsc::channel(32);
         // The replay labels events with the producing model; the
         // request itself moves into the producer below.
@@ -215,6 +299,9 @@ impl Agent<'_> {
         // observation never steers or stalls a live stream.
         let mut stream_log: Vec<StreamEvent> = Vec::new();
         let mut natural_end = false;
+        // Gh #621 §2: set by the first event the consumer paints. From here a
+        // retry cannot be honest, and `provider_call` says so.
+        let mut committed = false;
         // Gh #464: the generation span, stamped here - where the events are
         // consumed - rather than in whatever thread renders the footer.
         let mut span = Span::default();
@@ -222,15 +309,34 @@ impl Agent<'_> {
         loop {
             tokio::select! {
                 biased;
-                _ = cancel.wait_cancelled() => return Err(CallFail::Cancelled),
+                // Gh #621 §1: cancellation used to return before
+                // `replay_stream`, so `hooks-stream` observers never saw the
+                // events the attempt did produce - a cancelled turn's partial
+                // text vanished from the observation log while the transcript
+                // had painted it. The replay is an await, and it is worth one.
+                _ = cancel.wait_cancelled() => {
+                    self.replay_stream(&model, stream_log).await;
+                    return Attempt {
+                        response: Err(AttemptFail {
+                            message: "the turn was cancelled".to_string(),
+                            class: "cancelled".to_string(),
+                            retryable: false,
+                            cancelled: true,
+                            billed: usage,
+                        }),
+                        committed,
+                    };
+                }
                 item = rx.recv() => match item {
                     Some(StreamEvent::TextDelta { delta }) => {
+                        committed = true;
                         stream_log.push(StreamEvent::TextDelta { delta: delta.clone() });
                         text.push_str(&delta);
                         span.note(std::time::Instant::now());
                         sink.on_event(TurnEvent::TextDelta(delta));
                     }
                     Some(StreamEvent::ReasoningDelta { delta }) => {
+                        committed = true;
                         stream_log.push(StreamEvent::ReasoningDelta { delta: delta.clone() });
                         reasoning.push_str(&delta);
                         span.note(std::time::Instant::now());
@@ -239,6 +345,9 @@ impl Agent<'_> {
                     Some(event @ (StreamEvent::ToolCallStart { .. }
                     | StreamEvent::ToolCallArgDelta { .. }
                     | StreamEvent::ToolCallEnd { .. })) => {
+                        // A tool-call delta is a card the consumer paints, so it
+                        // commits the attempt exactly as text does.
+                        committed = true;
                         stream_log.push(event.clone());
                         acc.handle(event)
                     }
@@ -281,12 +390,14 @@ impl Agent<'_> {
                     while let Some(item) = rx.recv().await {
                         match item {
                             StreamEvent::TextDelta { delta } => {
+                                committed = true;
                                 stream_log.push(StreamEvent::TextDelta { delta: delta.clone() });
                                 text.push_str(&delta);
                                 span.note(std::time::Instant::now());
                                 sink.on_event(TurnEvent::TextDelta(delta));
                             }
                             StreamEvent::ReasoningDelta { delta } => {
+                                committed = true;
                                 stream_log.push(StreamEvent::ReasoningDelta { delta: delta.clone() });
                                 reasoning.push_str(&delta);
                                 span.note(std::time::Instant::now());
@@ -295,6 +406,7 @@ impl Agent<'_> {
                             event @ (StreamEvent::ToolCallStart { .. }
                             | StreamEvent::ToolCallArgDelta { .. }
                             | StreamEvent::ToolCallEnd { .. }) => {
+                                committed = true;
                                 stream_log.push(event.clone());
                                 acc.handle(event)
                             }
@@ -327,11 +439,10 @@ impl Agent<'_> {
 
         self.replay_stream(&model, stream_log).await;
         if let Some((message, class, retryable)) = failure {
-            return Err(CallFail::Provider {
-                message,
-                class: class.to_string(),
-                retryable,
-            });
+            return Attempt {
+                response: Err(AttemptFail::provider(message, class, retryable, usage)),
+                committed,
+            };
         }
         let (mut calls, protocol_errors) = acc.finish(natural_end);
         // Pi-name aliases dispatch as their canonical tool (gh #119):
@@ -356,19 +467,22 @@ impl Agent<'_> {
                 .extras
                 .insert(GENERATION_US_EXTRA.to_string(), micros.to_string());
         }
-        Ok(CallResponse {
-            text,
-            reasoning: if reasoning.is_empty() {
-                None
-            } else {
-                Some(reasoning)
-            },
-            signature,
-            calls,
-            protocol_errors,
-            usage,
-            truncated,
-        })
+        Attempt {
+            response: Ok(CallResponse {
+                text,
+                reasoning: if reasoning.is_empty() {
+                    None
+                } else {
+                    Some(reasoning)
+                },
+                signature,
+                calls,
+                protocol_errors,
+                usage,
+                truncated,
+            }),
+            committed,
+        }
     }
 }
 

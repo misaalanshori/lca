@@ -124,3 +124,29 @@ out. Three additions close the gap, none of them a change of decision:
 The record marker is untouched: a message flushed out of the compaction
 queue still writes `Record::User.queue` with the mode it was submitted
 in, because that is what it was.
+
+## Annotation — 2026-12-02 (gh #621): the settle point is a boundary too
+
+The decision above says a steer "appends the message to the turn's input at the
+**next model-call boundary**". Read literally that was not what shipped: the
+queue was drained only at the top of a round, so a steer that arrived during a
+round with **no tool calls** — the round that was about to end the turn — was
+delivered to the *next* user turn, after that turn's own prompt record. The log
+then read as the user answering a question they had not been asked, which is the
+opposite of "each steered message extends the message list the way any user
+message does".
+
+The loop now asks whether a steer is waiting **before settling**, and if one is,
+it continues to the next boundary instead of ending the turn. That is the same
+decision, made true: no new mode, no new queue, and no event. Two consequences
+worth naming:
+
+- the steer is delivered inside the turn it was submitted during, so
+  `queue-flushed` and the `UserInjected` event arrive before that turn's
+  `turn-end` — a host can rely on the ordering;
+- a steer that arrives **after** the turn ended still belongs to the next turn
+  and keeps its ADR-0038 marker. A turn **cancelled** with a steer still queued
+  does not deliver it either: starting a round in a turn the user just stopped
+  would contradict the cancel. The queue stays as the interface left it, which is
+  what makes the restore-to-editor path (annotation of 2026-10-21) work for
+  headless hosts as well.

@@ -149,7 +149,10 @@ sequenceDiagram
     Core->>Prov: next completion carries the steered message
 ```
 
-`Steer` joins the next model call; `FollowUp` (Alt+Enter) waits and auto-runs at turn end, in submission order. An aborted turn returns the whole queue to the editor. The marker travels on the session record's `queue` field and in the message's `extras["queue"]`, so a `context-transform` extension can tell a steer from a follow-up. A steer never rewrites an in-flight stream; the ceiling is that it lands at the next boundary, not mid-step.
+`Steer` joins the next model call; the settle point counts as a boundary, so a
+steer that arrives during a round with no tool calls is delivered by that turn
+instead of waiting for the next user prompt (gh #621). `FollowUp` (Alt+Enter)
+waits and auto-runs at turn end, in submission order. An aborted turn returns the whole queue to the editor. The marker travels on the session record's `queue` field and in the message's `extras["queue"]`, so a `context-transform` extension can tell a steer from a follow-up. A steer never rewrites an in-flight stream; the ceiling is that it lands at the next boundary, not mid-step.
 
 ## Extension instantiation and capability resolution
 

@@ -19,10 +19,7 @@
 //! crate root; from a child of `turn` the same items are `crate::assemble` and
 //! `crate::lock`. Everything else in the moved bodies is byte-identical.
 
-use lca_protocol::{
-    ChatMessage, FORMAT_VERSION, MessageRole, Record, StopReason, TurnEvent, TurnOutcome,
-    TurnStatus, Usage,
-};
+use lca_protocol::{ChatMessage, FORMAT_VERSION, MessageRole, Record, StopReason, TurnEvent};
 use lca_provider::{CompletionRequest, ProtocolError};
 use lca_session::ViewMode;
 use lca_tools::ToolExecutor;
@@ -117,21 +114,18 @@ impl Agent<'_> {
         let messages = match transformed {
             Ok(messages) => messages,
             Err(reason) => {
+                // Gh #621 §3: a rejected transform ends the turn with no call,
+                // and the usage already accumulated rides the outcome - the
+                // frame emits the turn's end, this path emits no `TurnEnded`.
                 sink.on_event(TurnEvent::Error {
                     message: reason.clone(),
                     class: "invalid".to_string(),
                     retryable: false,
                 });
-                sink.on_event(TurnEvent::TurnEnded {
-                    status: TurnStatus::Error,
-                    stop_reason: StopReason::Error,
-                });
-                return TurnStep::End(TurnOutcome {
-                    status: TurnStatus::Error,
-                    stop_reason: StopReason::Error,
-                    usage: Usage::default(),
-                    error: Some(reason),
-                });
+                return TurnStep::End(crate::turn::frames::TurnEnd::failed(
+                    StopReason::Error,
+                    reason,
+                ));
             }
         };
         // FR-CTX-2 / ADR-0030: the host's own three-source skills merge
@@ -348,7 +342,6 @@ impl Agent<'_> {
         &self,
         response: &CallResponse,
         sink: &mut dyn TurnSink,
-        usage: &Usage,
     ) -> TurnStep<()> {
         if response.protocol_errors.is_empty() {
             return TurnStep::Continue(());
@@ -370,16 +363,10 @@ impl Agent<'_> {
                 class: "protocol".to_string(),
                 retryable: false,
             });
-            sink.on_event(TurnEvent::TurnEnded {
-                status: TurnStatus::Error,
-                stop_reason: StopReason::Error,
-            });
-            return TurnStep::End(TurnOutcome {
-                status: TurnStatus::Error,
-                stop_reason: StopReason::Error,
-                usage: usage.clone(),
-                error: Some(message),
-            });
+            return TurnStep::End(crate::turn::frames::TurnEnd::failed(
+                StopReason::Error,
+                message,
+            ));
         }
         TurnStep::Continue(())
     }

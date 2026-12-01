@@ -519,13 +519,16 @@ impl<'a> Agent<'a> {
         outcome
     }
 
-    fn fail(&self, reason: StopReason, message: String) -> TurnOutcome {
-        TurnOutcome {
-            status: TurnStatus::Error,
-            stop_reason: reason,
-            usage: Default::default(),
-            error: Some(message),
-        }
+    /// End the turn in an error, for the loop's own exits
+    /// (`crate::turn::frames::TurnEnd`).
+    ///
+    /// Gh #621: this used to return a whole `TurnOutcome` with
+    /// `usage: Default::default()`, so every one of the fourteen `fail()` sites
+    /// **erased** the usage the turn had already been billed for. A `TurnEnd`
+    /// has no usage field: the wrapper attaches the accumulator's total, so the
+    /// erasure is not expressible any more.
+    fn fail(&self, reason: StopReason, message: String) -> crate::turn::frames::TurnEnd {
+        crate::turn::frames::TurnEnd::failed(reason, message)
     }
 
     /// Append an extension lifecycle record and surface it (FR-EXT-3's

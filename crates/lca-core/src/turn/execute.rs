@@ -330,7 +330,7 @@ impl Agent<'_> {
     /// Drain the turn backend's accrued nested-completion usage (#49)
     /// into the turn totals; returns it for result attribution. `None`
     /// without a backend, or when nothing accrued since the last drain.
-    fn drain_nested_usage(&self, total: &mut Usage) -> Option<Usage> {
+    pub(super) fn drain_nested_usage(&self, total: &mut Usage) -> Option<Usage> {
         let drained = self.nested_backend.as_ref()?.take_usage()?;
         super::accumulate_usage(total, &drained);
         Some(drained)

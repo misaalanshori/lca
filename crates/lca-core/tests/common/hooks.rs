@@ -337,3 +337,105 @@ pub fn cancel_breakdown(
         h.provider.call_count(),
     )
 }
+
+/// A `context-transform` extension that refuses every request (gh #621).
+///
+/// It is the cheapest way to reach the turn's **pre-round failure**: the user
+/// record is written, `turn-start` is emitted, and no provider call ever
+/// happens. The row that needs it (`framing_621.rs`) is about the framing
+/// contract surviving exactly that exit.
+pub struct RejectingTransform {
+    reason: String,
+}
+
+impl RejectingTransform {
+    /// A transform that rejects with `reason`.
+    pub fn new(reason: &str) -> RejectingTransform {
+        RejectingTransform {
+            reason: reason.to_string(),
+        }
+    }
+}
+
+impl ExtensionDispatch for RejectingTransform {
+    fn name(&self) -> &str {
+        "rejecting-transform"
+    }
+    fn delivery(&self) -> DeliveryMode {
+        DeliveryMode::Native
+    }
+    fn worlds(&self) -> Vec<World> {
+        vec![World::ContextTransform]
+    }
+    fn tool_specs(&self) -> Result<Vec<ToolSpec>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "tool",
+        })
+    }
+    fn execute_tool<'a>(
+        &'a self,
+        _call: &'a ToolCall,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
+        Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "tool",
+        })))
+    }
+    fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "command",
+        })
+    }
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "command",
+        })
+    }
+    fn on_pre_turn(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn on_pre_tool_use<'a>(
+        &'a self,
+        _call: &'a ToolCall,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<HookAction, DispatchError>> {
+        Box::pin(std::future::ready(Ok(HookAction::Allow)))
+    }
+    fn on_post_tool_use<'a>(
+        &'a self,
+        _observation: &'a PostToolObservation,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<(), DispatchError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn on_post_turn_end(
+        &self,
+        _status: lca_protocol::TurnStatus,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn on_attention_required<'a>(
+        &'a self,
+        _reason: &'a str,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<(), DispatchError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn on_session_close(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn transform_messages(
+        &self,
+        _messages: Vec<lca_protocol::ChatMessage>,
+    ) -> lca_ext_abi::DispatchFuture<
+        'static,
+        Result<Result<Vec<lca_protocol::ChatMessage>, String>, DispatchError>,
+    > {
+        let reason = self.reason.clone();
+        Box::pin(std::future::ready(Ok(Err(reason))))
+    }
+}

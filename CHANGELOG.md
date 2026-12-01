@@ -53,6 +53,22 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- A turn's framing events now pair on **every** exit (gh #621): a turn that
+  fails to start, fails mid-round or is cancelled emits its `turn-end`, and an
+  assistant message or tool card that was opened closes with its own end. A
+  `--mode json`/`--mode rpc` client that pairs the events no longer waits
+  forever on a failed turn.
+- A provider stream that fails **after** its first delta is no longer retried
+  (gh #621): the retry used to open a second assistant message, and every
+  consumer appended two attempts' text into one answer. The turn now ends with
+  the partial text and says why it was not retried.
+- What a failed or cancelled call already billed is reported in the turn's
+  `usage` row and outcome instead of being dropped, and a turn's
+  `cost_input`/`cost_cache_read`/`cost_cache_write` are summed across its rounds
+  instead of staying at zero (gh #621).
+- A steer that arrives while a turn runs is delivered by that turn even when the
+  round it arrived in made no tool call (gh #621): it used to be stranded into
+  the next user turn, after that turn's own prompt.
 - **A cancelled turn no longer disables the extension features that are not part of a
   turn** (gh #627). Pressing `Esc`/`Ctrl+C` set a cancellation latch that only the *next*
   chat turn cleared, so until you typed again every WASM UI panel stopped painting, slash
