@@ -37,7 +37,6 @@ fn sources() -> Vec<(String, String)> {
         "crates/lca-tools/src/process.rs",
         "crates/lca-tools/src/pty.rs",
         "crates/lca-tools/src/capabilities/mod.rs",
-        "crates/lca-tools/src/capabilities/windows_acl.rs",
     ] {
         out.push((path.to_string(), read(path)));
     }

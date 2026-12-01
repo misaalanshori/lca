@@ -13,11 +13,18 @@
 //! re-export below is the path a caller named before the split
 //! (`lca_permissions::GrantStore`, `…::SharedPrompt`, `…::authorize`).
 
-#![forbid(unsafe_code)]
+// The crate is safe code except for one documented FFI module: the Windows
+// owner-only DACL (gh #630), which `lca-tools` re-exports so the grant store and
+// the credential files share one ACE sequence. `deny` rather than `forbid` is
+// what lets that one module carry its own `#[allow(unsafe_code)]` with a reason.
+#![deny(unsafe_code)]
 
 mod action;
 mod authorize;
 mod net;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod owner_only;
 mod prompt;
 pub mod rule_entry;
 mod rules;
@@ -48,6 +55,17 @@ pub use store::{Error, GrantStore, ProposalDiff, Proposals, canonical_key, propo
 // The one per-project trust state (gh #630): a caller that needs *why* a folder
 // is trusted asks for this rather than combining the old booleans.
 pub use trust::ProjectTrust;
+
+/// Replace a file's ACL with an owner-only DACL (NFR-14, Windows).
+///
+/// One implementation for every owner-only file the product writes: the grant
+/// store (`store.rs`, gh #630) and the capability credential files
+/// (`lca-tools`, which re-exports this). A no-op does not exist on purpose - on
+/// Windows a file created in the user profile inherits that directory's ACL,
+/// which is usually right but is not a guarantee - so callers get a real result
+/// and decide what a failure means.
+#[cfg(windows)]
+pub use owner_only::set_owner_only;
 
 // ---------------------------------------------------------------------------
 // Filesystem scopes (ADR-0005, capability catalog `fs`)

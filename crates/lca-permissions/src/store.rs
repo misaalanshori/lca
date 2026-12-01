@@ -6,9 +6,11 @@
 //! the atomic-persistence behaviour are unchanged. `lib.rs` re-exports every
 //! `pub` item named here.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -257,29 +259,25 @@ impl GrantStore {
             }
             return Ok(());
         }
-        // Gh #630: the change is staged, written, and only then applied - a
-        // failed write leaves the store answering what it answered before.
-        let mut staged = self.data.clone();
-        let set = match scope {
-            RuleScope::Project => {
-                &mut staged
-                    .projects
-                    .entry(canonical_key(project_dir))
-                    .or_default()
-                    .rules
+        // Gh #630: the change is applied to the file first, and only then to
+        // memory - a failed write leaves the store answering what it answered
+        // before.
+        let key = canonical_key(project_dir);
+        self.mutate(move |data| {
+            let set = match scope {
+                RuleScope::Project => &mut data.projects.entry(key).or_default().rules,
+                RuleScope::Session => unreachable!("session rules returned above"),
+                RuleScope::Global => &mut data.rules,
+            };
+            match decision {
+                RuleDecision::Allow => {
+                    set.allow.insert(rule);
+                }
+                RuleDecision::Deny => {
+                    set.deny.insert(rule);
+                }
             }
-            RuleScope::Session => unreachable!("session rules returned above"),
-            RuleScope::Global => &mut staged.rules,
-        };
-        match decision {
-            RuleDecision::Allow => {
-                set.allow.insert(rule);
-            }
-            RuleDecision::Deny => {
-                set.deny.insert(rule);
-            }
-        }
-        self.commit(staged)
+        })
     }
 
     /// Remove a rule at one scope. Returns whether it existed.
@@ -303,24 +301,27 @@ impl GrantStore {
                 RuleDecision::Deny => set.deny.remove(&rule),
             });
         }
-        let mut staged = self.data.clone();
-        let set = match scope {
-            RuleScope::Project => match staged.projects.get_mut(&canonical_key(project_dir)) {
-                Some(entry) => &mut entry.rules,
-                None => return Ok(false),
-            },
-            RuleScope::Session => unreachable!("session rules returned above"),
-            RuleScope::Global => &mut staged.rules,
-        };
-        let removed = match decision {
-            RuleDecision::Allow => set.allow.remove(&rule),
-            RuleDecision::Deny => set.deny.remove(&rule),
-        };
-        if !removed {
-            return Ok(false);
-        }
-        self.commit(staged)?;
-        Ok(true)
+        let key = canonical_key(project_dir);
+        // Whether the rule was there is decided against the fresh state, so a
+        // "nothing to remove" answer cannot come from a stale snapshot.
+        let removed = Rc::new(Cell::new(false));
+        let seen = Rc::clone(&removed);
+        self.mutate(move |data| {
+            let set = match scope {
+                RuleScope::Project => match data.projects.get_mut(&key) {
+                    Some(entry) => &mut entry.rules,
+                    None => return,
+                },
+                RuleScope::Session => unreachable!("session rules returned above"),
+                RuleScope::Global => &mut data.rules,
+            };
+            let hit = match decision {
+                RuleDecision::Allow => set.allow.remove(&rule),
+                RuleDecision::Deny => set.deny.remove(&rule),
+            };
+            seen.set(hit);
+        })?;
+        Ok(removed.get())
     }
 
     /// Every rule visible for this project, session first.
@@ -441,14 +442,11 @@ impl GrantStore {
         project_dir: &Path,
         rule: impl Into<crate::rules::ScopedRule>,
     ) -> Result<(), Error> {
-        let mut staged = self.data.clone();
-        staged
-            .projects
-            .entry(canonical_key(project_dir))
-            .or_default()
-            .patterns
-            .insert(rule.into());
-        self.commit(staged)
+        let key = canonical_key(project_dir);
+        let rule = rule.into();
+        self.mutate(move |data| {
+            data.projects.entry(key).or_default().patterns.insert(rule);
+        })
     }
 
     /// Record trust state for this project (FR-PERM-19).
@@ -462,10 +460,14 @@ impl GrantStore {
     /// than the refusal.
     pub fn set_trusted(&mut self, project_dir: &Path, trusted: bool) -> Result<(), Error> {
         let key = canonical_key(project_dir);
-        let mut staged = self.data.clone();
-        staged.projects.entry(key.clone()).or_default().trusted = trusted;
+        let staged_key = key.clone();
+        self.mutate(move |data| {
+            data.projects.entry(staged_key).or_default().trusted = trusted;
+        })?;
+        // Only after the write: a save that failed changed nothing, so the
+        // session trust must stay as it was.
         self.session.trust.remove(&key);
-        self.commit(staged)
+        Ok(())
     }
 
     /// Per-project extension enablement (FR-PERM-19).
@@ -483,14 +485,15 @@ impl GrantStore {
         name: &str,
         enabled: bool,
     ) -> Result<(), Error> {
-        let mut staged = self.data.clone();
-        staged
-            .projects
-            .entry(canonical_key(project_dir))
-            .or_default()
-            .extensions
-            .insert(name.to_string(), enabled);
-        self.commit(staged)
+        let key = canonical_key(project_dir);
+        let name = name.to_string();
+        self.mutate(move |data| {
+            data.projects
+                .entry(key)
+                .or_default()
+                .extensions
+                .insert(name, enabled);
+        })
     }
 
     /// The extension names this project has explicitly disabled (FR-PROV-9).
@@ -574,14 +577,15 @@ impl GrantStore {
     /// Record one ad hoc `net` grant for this project (FR-PERM-16).
     pub fn approve_net_pattern(&mut self, project_dir: &Path, pattern: &str) -> Result<(), Error> {
         parse_net_pattern(pattern).map_err(|err| Error::Pattern(err.to_string()))?;
-        let mut staged = self.data.clone();
-        staged
-            .projects
-            .entry(canonical_key(project_dir))
-            .or_default()
-            .net_patterns
-            .insert(pattern.to_string());
-        self.commit(staged)
+        let key = canonical_key(project_dir);
+        let pattern = pattern.to_string();
+        self.mutate(move |data| {
+            data.projects
+                .entry(key)
+                .or_default()
+                .net_patterns
+                .insert(pattern);
+        })
     }
 
     // --- the grants view's read/write surface (S8) ------------------------
@@ -643,26 +647,28 @@ impl GrantStore {
     /// patterns, and a stale verb must not leave a rule the user can no longer
     /// see.
     pub fn revoke_pattern(&mut self, project_dir: &Path, pattern: &str) -> Result<(), Error> {
-        let mut staged = self.data.clone();
-        staged
-            .projects
-            .entry(canonical_key(project_dir))
-            .or_default()
-            .patterns
-            .retain(|rule| rule.pattern != pattern);
-        self.commit(staged)
+        let key = canonical_key(project_dir);
+        let pattern = pattern.to_string();
+        self.mutate(move |data| {
+            data.projects
+                .entry(key)
+                .or_default()
+                .patterns
+                .retain(|rule| rule.pattern != pattern);
+        })
     }
 
     /// Remove one ad hoc `net` pattern (the grants view's revoke path, S8).
     pub fn revoke_net_pattern(&mut self, project_dir: &Path, pattern: &str) -> Result<(), Error> {
-        let mut staged = self.data.clone();
-        staged
-            .projects
-            .entry(canonical_key(project_dir))
-            .or_default()
-            .net_patterns
-            .remove(pattern);
-        self.commit(staged)
+        let key = canonical_key(project_dir);
+        let pattern = pattern.to_string();
+        self.mutate(move |data| {
+            data.projects
+                .entry(key)
+                .or_default()
+                .net_patterns
+                .remove(&pattern);
+        })
     }
 
     /// Difference between the project's proposals and the approved set
@@ -703,32 +709,123 @@ impl GrantStore {
         project_dir: &Path,
         proposals: &Proposals,
     ) -> Result<(), Error> {
-        let mut staged = self.data.clone();
-        let entry = staged
-            .projects
-            .entry(canonical_key(project_dir))
-            .or_default();
-        entry.approved_proposals = proposals.clone();
-        entry.approved_hash = Some(proposal_hash(proposals));
-        entry.proposal_patterns = proposals.keys().cloned().collect();
-        self.commit(staged)
+        let key = canonical_key(project_dir);
+        let proposals = proposals.clone();
+        self.mutate(move |data| {
+            let entry = data.projects.entry(key).or_default();
+            entry.approved_hash = Some(proposal_hash(&proposals));
+            entry.proposal_patterns = proposals.keys().cloned().collect();
+            entry.approved_proposals = proposals;
+        })
     }
 
-    /// Write the store as it stands now (no staging).
+    /// Apply one change to the store **on disk**, then to memory.
     ///
-    /// Every mutator above stages instead (gh #630): it clones, writes the
-    /// clone, and only then swaps. This exists for a caller that has already
-    /// decided to write and wants the file to match memory.
+    /// This is the whole cross-process story (gh #630), and the order is the
+    /// point at every step:
     ///
-    /// # Errors
-    ///
-    /// [`Error::Save`], naming the file and saying the change was not applied.
-    pub fn save(&mut self) -> Result<(), Error> {
-        self.write(&self.data.clone())
+    /// 1. **Take the lock.** A sibling file (`grants.json.lock`) held across
+    ///    the read, the change and the write, so two processes cannot
+    ///    interleave a read-modify-write. The wait is bounded: a wedged holder
+    ///    must not hang the interface, so [`Error::Busy`] after
+    ///    [`LOCK_WAIT`] rather than a blocking `lock()`.
+    /// 2. **Re-read the file.** Another process may have changed it since this
+    ///    handle opened - `lca ext disable` while the TUI is running is the
+    ///    everyday case - so the change is applied to what is on disk *now*,
+    ///    not to the snapshot this handle started from. That is what makes the
+    ///    update not get lost: each mutator expresses one absolute change, and
+    ///    applying it to the fresh state keeps every other writer's changes.
+    /// 3. **Write atomically**, to a unique temp file, then rename.
+    /// 4. **Swap memory in last**, so a save that fails leaves `self.data`
+    ///    exactly as it was and `is_allowed` keeps answering what it answered
+    ///    before the attempt - a mutation the user was told failed must never
+    ///    grant anything.
+    fn mutate(&mut self, apply: impl FnOnce(&mut StoreData)) -> Result<(), Error> {
+        let _lock = self.lock_store()?;
+        let mut fresh = self.read_disk()?;
+        apply(&mut fresh);
+        self.write(&fresh)?;
+        self.data = fresh;
+        Ok(())
     }
 
-    /// Write `data` to the store file, atomically (temp file, then rename).
+    /// Re-read the store file: what another process may have written since this
+    /// handle opened. A file that has gone away inside the lock is an empty
+    /// store (the change is all there is); a file that no longer parses is
+    /// refused rather than overwritten, because clobbering a store this build
+    /// cannot read is how a user loses every grant they ever made.
+    fn read_disk(&self) -> Result<StoreData, Error> {
+        match std::fs::read_to_string(&self.path) {
+            Ok(text) => serde_json::from_str::<StoreData>(&text).map_err(|source| Error::Corrupt {
+                path: self.path.clone(),
+                source,
+            }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(StoreData::default()),
+            // This read happens inside a save, so a failure here is a save that
+            // did not happen - the same copy as a failed write, because the
+            // user's question is "did my decision land?" either way.
+            Err(source) => Err(Error::Save {
+                path: self.path.clone(),
+                source,
+            }),
+        }
+    }
+
+    /// Take the cross-process lock, waiting at most [`LOCK_WAIT`].
+    fn lock_store(&self) -> Result<std::fs::File, Error> {
+        let path = self.lock_path();
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path).map_err(|source| Error::Save {
+            path: path.clone(),
+            source,
+        })?;
+        let deadline = std::time::Instant::now() + LOCK_WAIT;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(Error::Busy {
+                            path: self.path.clone(),
+                        });
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(std::fs::TryLockError::Error(source)) => {
+                    return Err(Error::Save { path, source });
+                }
+            }
+        }
+    }
+
+    /// The lock file's path: the store's, beside it and never renamed.
+    fn lock_path(&self) -> PathBuf {
+        self.path.with_extension("json.lock")
+    }
+
+    /// Write `data` to the store file, atomically (unique temp file, then
+    /// rename), owner-only.
+    ///
+    /// The temp name carries the process id and a counter (gh #630), so two
+    /// writers cannot clobber each other's temp file - which the old fixed
+    /// `grants.json.tmp` allowed, and a clobbered temp is a mangled store. The
+    /// file is created `create_new` and `0o600` on unix (owner-only DACL on
+    /// Windows) before the rename publishes it.
     fn write(&self, data: &StoreData) -> Result<(), Error> {
+        if self.path.as_os_str().is_empty() {
+            return Err(Error::Save {
+                path: self.path.clone(),
+                source: std::io::Error::other(
+                    "this run has no grant store file to write (it started without one)",
+                ),
+            });
+        }
         let save_error = |path: PathBuf, source: std::io::Error| Error::Save { path, source };
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)
@@ -738,14 +835,32 @@ impl GrantStore {
             path: self.path.clone(),
             source: std::io::Error::other(err),
         })?;
-        let temp = self.path.with_extension("json.tmp");
-        {
-            let mut file =
-                std::fs::File::create(&temp).map_err(|source| save_error(temp.clone(), source))?;
-            file.write_all(&bytes)
-                .map_err(|source| save_error(temp.clone(), source))?;
-            file.flush()
-                .map_err(|source| save_error(temp.clone(), source))?;
+        let temp = self.temp_path();
+        let written = (|| -> Result<(), std::io::Error> {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&temp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        if let Err(source) = written {
+            let _ = std::fs::remove_file(&temp);
+            return Err(save_error(temp, source));
+        }
+        // NFR-14 on Windows: the profile directory's inherited ACL is usually
+        // right and is not a guarantee, so the temp file gets an explicit
+        // owner-only DACL before the rename publishes it. Unix got its mode at
+        // creation above, which the rename preserves.
+        #[cfg(windows)]
+        if let Err(err) = crate::set_owner_only(&temp) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(save_error(temp, std::io::Error::other(err)));
         }
         if let Err(source) = std::fs::rename(&temp, &self.path) {
             // A half-written temp file is litter the user did not ask for; the
@@ -756,18 +871,25 @@ impl GrantStore {
         Ok(())
     }
 
-    /// Write a staged state, then apply it.
-    ///
-    /// The order is the point (gh #630): a save that fails leaves `self.data`
-    /// exactly as it was, so `is_allowed` keeps answering what it answered
-    /// before the attempt - a mutation the user was told failed must never
-    /// grant anything.
-    fn commit(&mut self, staged: StoreData) -> Result<(), Error> {
-        self.write(&staged)?;
-        self.data = staged;
-        Ok(())
+    /// A temp path no other writer can be using: `<store>.<pid>.<n>.tmp`.
+    fn temp_path(&self) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = self
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "grants.json".to_string());
+        self.path
+            .with_file_name(format!("{name}.{}.{n}.tmp", std::process::id()))
     }
 }
+
+/// How long a writer waits for another process's save before giving up (gh
+/// #630). A save is a few milliseconds, so two seconds is a hundred saves'
+/// worth of room for a loaded machine; past that something is wrong and saying
+/// so beats hanging the interface behind a mutex nobody will release.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Canonical key for a project: the working copy's canonical path
 /// (ADR-0006: two checkouts are two projects).
@@ -824,6 +946,18 @@ pub enum Error {
         /// The underlying parse error.
         #[source]
         source: serde_json::Error,
+    },
+    /// Another process held the store's lock for longer than the wait.
+    ///
+    /// A save takes milliseconds; past a couple of seconds something is wrong,
+    /// and saying so beats hanging the interface behind a lock nobody will
+    /// release. Nothing was changed.
+    #[error(
+        "another LCA process is saving your permission grants ({path}) and did not          finish in time. Nothing was changed - try again in a moment."
+    )]
+    Busy {
+        /// The store file that could not be locked.
+        path: PathBuf,
     },
     /// A pattern value failed validation.
     #[error("invalid pattern: {0}")]

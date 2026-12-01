@@ -110,6 +110,21 @@ project's own state is — lifting it restores exactly what the project said.
 `/trust` prints the state in those words, so "not trusted (for this session)" and
 "nobody has answered" are no longer the same line.
 
+### The store file, when two LCA processes share it
+
+`~/.lca/grants.json` is one file per user and more than one process writes it — `lca ext disable`
+while a TUI session is running is the everyday case, and two LCA windows are ordinary. It used to
+be written as "serialize my snapshot through one fixed temp file", which lost the other process's
+change, could clobber the other process's half-written temp, and left the result world-readable.
+A save now takes a lock, **re-reads the file**, applies its one change to what is there, writes a
+unique temp file (`0o600`; owner-only DACL on Windows) and renames. Each change is absolute, so
+two writers both land; a store that no longer parses is refused rather than overwritten; and a
+save that fails changes nothing, in the file or in memory.
+
+The lock's wait is bounded: a save takes milliseconds, so after two seconds the answer is
+"another LCA process is saving your permission grants … Nothing was changed - try again in a
+moment" rather than a frozen interface.
+
 
 ## A rule's verb bounds its action kind (gh #630)
 

@@ -47,3 +47,40 @@ Two requirements follow. WHEN the project proposal set changes after approval, t
 ## Revisit conditions
 
 Evidence that users approve proposal differences without reading them at a rate that makes the mechanism theater. That would argue for narrowing what a proposal can contain, not for removing the split.
+
+## Addendum (2026-12-01, gh #630) — the store file is written for more than one process
+
+The Decision above describes one store file per user; it did not describe how that file is
+written. It was written as "serialize the in-memory state, through a fixed `grants.json.tmp`,
+0477 & ~umask", which is wrong in three ways once two LCA processes share the file - and they do,
+routinely (`lca ext disable` while a TUI session is running):
+
+- **A lost update.** Each process holds the snapshot it read at start and wrote *that*, so the
+  second save silently dropped whatever the first had added - including a grant the user had just
+  approved.
+- **A clobbered temp.** One fixed temp name means two savers write through the same file, and the
+  rename publishes whichever bytes survived.
+- **A readable file.** `grants.json` was 0644 everywhere: rule patterns, project paths and
+  extension decisions readable by every other account on the machine.
+
+A save now: takes an exclusive lock on a stable sibling (`grants.json.lock`, held across the
+whole read-modify-write, bounded wait, `Error::Busy` rather than a hang) → **re-reads the file** →
+applies its one change to what is there now → writes to a unique temp file (`<store>.<pid>.<n>.tmp`,
+`create_new`, `0o600` on unix, an owner-only DACL on Windows) → renames → and only then swaps
+memory, so a save that fails leaves the process answering what it answered before.
+
+The merge decision is the one this ADR's "one source of enforcement" framing implies: every
+mutator expresses **one absolute change** (add this rule, revoke that pattern, set this flag),
+so applying it to the freshly read file keeps every other writer's changes. There is no
+"last writer wins per rule" to reason about, and no version vector to get wrong. A store file
+that no longer parses inside the lock is **refused**, never overwritten: clobbering a store this
+build cannot read is how a user loses every grant they ever made.
+
+The owner-only write moved to `lca-permissions` (from `lca-tools`, which re-exports it) because
+the store owns its own file's protection; the ACE sequence is unchanged and is still one
+implementation for both crates.
+
+Guards: `tests/regressions/630-trust-and-platform-gates.rs` - two writers keep both changes, a
+removal sees a rule another process added, a save whose read or write fails changes nothing in
+memory, a held lock is reported rather than waited out, the file and its lock are `0600`, and a
+successful save leaves no temp file behind.

@@ -20,6 +20,20 @@ ipnet.workspace = true
 sha2.workspace = true
 tracing.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# Dependency justification: the Win32 security API, for the owner-only DACL on
+# files this crate writes (NFR-14, gh #630). Already in the lock file at this
+# version as a Wasmtime/lca-tools transitive dependency, so the workspace's
+# transitive footprint does not change. Only the security, authorization,
+# foundation and file-system features are needed here - the store applies one
+# DACL to one file.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+] }
+
 [dev-dependencies]
 lca-testkit = { path = "../lca-testkit" }
 proptest.workspace = true

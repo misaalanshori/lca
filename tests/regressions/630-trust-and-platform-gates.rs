@@ -674,3 +674,306 @@ fn an_always_answer_for_an_env_write_is_a_write_rule_only() {
         "the same path cannot be read on a write approval"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The cross-process save (gh #630)
+// ---------------------------------------------------------------------------
+
+use lca_permissions::rule_entry::compile;
+
+// Verifies: gh #630 - **two writers do not lose each other's changes.** The
+// everyday case is `lca ext disable` while a TUI session is running: two
+// processes, one `~/.lca/grants.json`, each holding a snapshot it read at start.
+// The store wrote from that snapshot, so the second save dropped whatever the
+// first had added - a lost update, silent, and a grant the user had just
+// approved vanished. A save now takes the store's lock, **re-reads the file**,
+// and applies its one change to what is there now.
+//
+// Deterministic, with no sleeps: two handles opened against the same path, one
+// change each, then a third read of the file.
+#[test]
+fn two_writers_do_not_lose_each_others_rules() {
+    let root = scratch("two-writers");
+    let project = project_dir(&root);
+    let path = root.join("grants.json");
+    let mut first = GrantStore::open(&path).expect("first");
+    let mut second = GrantStore::open(&path).expect("second");
+    // Both opened before either wrote: `second`'s snapshot is now stale by
+    // construction, which is exactly the situation the old code lost.
+    first
+        .approve_pattern(&project, compile("read *.py", &project).expect("rule"))
+        .expect("first save");
+    second
+        .approve_pattern(&project, compile("write *.rs", &project).expect("rule"))
+        .expect("second save");
+
+    let reopened = GrantStore::open(&path).expect("reopen");
+    let rules = reopened.approved_rules(&project);
+    let labels: Vec<String> = rules.iter().map(|rule| rule.label()).collect();
+    assert_eq!(
+        labels,
+        vec!["read *.py".to_string(), "write *.rs".to_string()],
+        "both processes' changes survive: {labels:?}"
+    );
+    // And the stale handle now agrees with the file rather than with its own
+    // memory: the save replaced its state with what it wrote.
+    assert_eq!(
+        second.approved_rules(&project).len(),
+        2,
+        "the writing handle holds the merged state"
+    );
+}
+
+// Verifies: gh #630 - **a removal is decided against the file, not against a
+// snapshot.** The same lost-update defect from the other side: `remove_rule`
+// answered `false` when its own stale state did not hold the rule, so the caller
+// was told "nothing to remove" while the file did hold it. The answer now comes
+// from the state the change is applied to.
+#[test]
+fn a_removal_sees_a_rule_another_process_added() {
+    let root = scratch("remove-fresh");
+    let project = project_dir(&root);
+    let path = root.join("grants.json");
+    let mut first = GrantStore::open(&path).expect("first");
+    let mut stale = GrantStore::open(&path).expect("stale");
+    let rule = compile("shell cargo build", &project).expect("rule");
+    first
+        .add_rule(
+            &project,
+            lca_permissions::RuleScope::Project,
+            lca_permissions::RuleDecision::Allow,
+            rule.clone(),
+        )
+        .expect("save");
+    let removed = stale
+        .remove_rule(
+            &project,
+            lca_permissions::RuleScope::Project,
+            lca_permissions::RuleDecision::Allow,
+            rule,
+        )
+        .expect("remove");
+    assert!(
+        removed,
+        "the rule is there - in the file, which is what counts"
+    );
+    let reopened = GrantStore::open(&path).expect("reopen");
+    assert!(
+        reopened.rules(&project).is_empty(),
+        "and it is gone from the file"
+    );
+}
+
+// Verifies: gh #630 - **a save whose read fails does not change memory.** The
+// rollback row (slice 1) from the cross-process side: the re-read inside the
+// save is the first thing a write does now, and a store that has become
+// unreadable (here: replaced by a directory) must leave the answer as it was.
+// The copy is the save's, not the read's - the user's question is "did my
+// decision land?" either way.
+#[test]
+fn a_save_whose_read_fails_changes_nothing_in_memory() {
+    let root = scratch("save-read-fails");
+    let project = project_dir(&root);
+    let path = root.join("grants.json");
+    let mut store = GrantStore::open(&path).expect("open");
+    let rule = compile("read *.py", &project).expect("rule");
+    // Make the re-read fail on every platform: a directory where the file goes.
+    std::fs::create_dir_all(&path).expect("a directory where the file goes");
+    let err = store
+        .approve_pattern(&project, rule)
+        .expect_err("a directory cannot be read as a store");
+    assert!(
+        matches!(err, lca_permissions::Error::Save { .. }),
+        "the error names the file and says nothing changed: {err}"
+    );
+    assert!(
+        store.approved_rules(&project).is_empty(),
+        "nothing was granted in memory either"
+    );
+    // The message is the user's copy, not the subsystem's (the tree's rule).
+    let text = err.to_string();
+    assert!(
+        text.contains("Nothing was changed") && text.contains("try again"),
+        "says what happened and what to do: {text}"
+    );
+}
+
+// Verifies: gh #630 - **the write happens before memory is swapped.** This is
+// the ordering the rollback rests on, and only a failure *after* a successful
+// re-read can prove it: a read-only parent directory lets the read through and
+// refuses the temp file, so a `mutate` that swapped first would leave the rule
+// granted in memory while the file never changed.
+//
+// Unix-only: mode bits are the portable-enough way to refuse creation, and
+// Windows has no equivalent short of an ACL. The cross-process code is the same
+// one line there (`self.write(&fresh)?; self.data = fresh;`), and the row above
+// runs on every platform.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "no mode bits on Windows; the ordering is the same code on every platform (documented in the row)"
+)]
+fn a_save_that_cannot_be_written_changes_nothing_in_memory() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let root = scratch("save-write-fails");
+    let project = project_dir(&root);
+    let path = root.join("grants.json");
+    let mut store = GrantStore::open(&path).expect("open");
+    // A first save creates the store and the lock file, so the lock below opens
+    // fine inside the directory that is about to become read-only.
+    store
+        .approve_pattern(&project, compile("read *.py", &project).expect("rule"))
+        .expect("first save");
+    let before = store.approved_rules(&project);
+    assert_eq!(before.len(), 1);
+    // Root ignores directory modes, so this row would be meaningless there.
+    let uid = std::fs::metadata(&path).expect("metadata").uid();
+    if uid == 0 {
+        eprintln!("skipped: running as root, which ignores directory permissions");
+        return;
+    }
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500))
+        .expect("make the parent read-only");
+    let attempt = store.approve_pattern(&project, compile("write *.rs", &project).expect("rule"));
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))
+        .expect("restore the parent");
+    let err = attempt.expect_err("a read-only folder cannot take the temp file");
+    assert!(
+        matches!(err, lca_permissions::Error::Save { .. }),
+        "the error is the save's: {err}"
+    );
+    assert_eq!(
+        store.approved_rules(&project),
+        before,
+        "the refused save left memory exactly as it was"
+    );
+    let reopened = GrantStore::open(&path).expect("reopen");
+    assert_eq!(
+        reopened.approved_rules(&project),
+        before,
+        "and the file never learned about it"
+    );
+}
+
+// Verifies: gh #630 - **a writer that cannot get the lock says so instead of
+// hanging.** The lock is held across a read-modify-write, so a wedged holder
+// must not stop the interface forever: the wait is bounded, and the error names
+// the file and says nothing changed. The row holds the lock itself, which is the
+// one way to be sure the wait is bounded rather than merely short.
+#[test]
+fn a_held_lock_is_reported_not_waited_out_forever() {
+    let root = scratch("busy");
+    let project = project_dir(&root);
+    let path = root.join("grants.json");
+    let mut store = GrantStore::open(&path).expect("open");
+    // Someone else holds the lock: the test, through the same file the store
+    // locks (`grants.json.lock`, never renamed).
+    let holder = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("grants.json.lock"))
+        .expect("open the lock file");
+    holder.try_lock().expect("the row takes the lock");
+    let started = std::time::Instant::now();
+    let err = store
+        .approve_pattern(&project, compile("read *.py", &project).expect("rule"))
+        .expect_err("the lock is held");
+    let waited = started.elapsed();
+    drop(holder);
+    assert!(
+        matches!(err, lca_permissions::Error::Busy { .. }),
+        "it reports the other writer: {err}"
+    );
+    assert!(
+        waited < std::time::Duration::from_secs(10),
+        "and gives up rather than hanging (waited {waited:?})"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("another LCA process") && text.contains("Nothing was changed"),
+        "the copy names the situation and the outcome: {text}"
+    );
+    assert!(store.approved_rules(&project).is_empty(), "nothing applied");
+}
+
+// Verifies: gh #630 - **the store file is owner-only.** It carries the user's
+// own decisions - rule patterns, project paths, extension enablement - and was
+// written 0644: readable by every other account on the machine. The temp file is
+// created `0o600` and the rename keeps its mode.
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "mode bits are a unix claim; Windows' owner-only DACL is lca_permissions::tests::owner_only_windows"
+)]
+fn the_store_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("owner-only");
+    let project = project_dir(&root);
+    let path = root.join("grants.json");
+    let mut store = GrantStore::open(&path).expect("open");
+    store
+        .approve_pattern(&project, compile("read *.py", &project).expect("rule"))
+        .expect("save");
+    let mode = std::fs::metadata(&path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "owner-only, whatever the umask was");
+    // The lock file too: it is created beside it and never renamed.
+    let lock_mode = std::fs::metadata(root.join("grants.json.lock"))
+        .expect("lock file")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(lock_mode, 0o600, "the lock file is the user's too");
+}
+
+// Verifies: gh #630 - **the temp file cannot be clobbered by another writer.**
+// The old write used a fixed `grants.json.tmp`, so two processes saving at once
+// wrote through one name: the second clobbered the first's half-written bytes,
+// and the rename published whatever survived. The name carries the process id
+// and a counter now, and `create_new` refuses to reuse one.
+#[test]
+fn a_second_save_in_one_process_writes_a_different_temp_file() {
+    let root = scratch("temp-names");
+    let project = project_dir(&root);
+    let path = root.join("grants.json");
+    let mut store = GrantStore::open(&path).expect("open");
+    store
+        .approve_pattern(&project, compile("read a.py", &project).expect("rule"))
+        .expect("save");
+    // A leftover temp file must not break the next save: the name is fresh.
+    let leftovers: Vec<_> = std::fs::read_dir(&root)
+        .expect("list")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "a successful save leaves no temp file behind: {leftovers:?}"
+    );
+    store
+        .approve_pattern(&project, compile("read b.py", &project).expect("rule"))
+        .expect("second save");
+    let reopened = GrantStore::open(&path).expect("reopen");
+    assert_eq!(reopened.approved_rules(&project).len(), 2);
+    // And the name shape is the one the docs claim, not a fixed `.tmp`.
+    let source = std::fs::read_to_string(repo_root().join("crates/lca-permissions/src/store.rs"))
+        .expect("store.rs");
+    let at = source
+        .find("fn temp_path")
+        .expect("the temp name's one home");
+    let body = &source[at..at + 700];
+    assert!(
+        body.contains("process::id()") && body.contains(".tmp"),
+        "the temp name carries the process id: {body}"
+    );
+    assert!(
+        !source.contains(r#".with_extension("json.tmp")"#),
+        "the fixed temp name is gone from the writer"
+    );
+}

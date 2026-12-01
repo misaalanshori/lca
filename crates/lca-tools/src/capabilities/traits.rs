@@ -79,23 +79,3 @@ impl lca_protocol::OauthCap for Capabilities {
         Capabilities::oauth_end(self, handle)
     }
 }
-
-#[cfg(all(windows, test))]
-mod windows_acl_tests {
-    // Verifies: NFR-14 on Windows - the credential path's ACL helper leaves
-    // the file with a protected, non-inheriting DACL.
-    #[test]
-    fn set_owner_only_protects_the_file() {
-        let dir = lca_testkit::scratch_path("lca-acl");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        let file = dir.join("cred.json");
-        std::fs::write(&file, b"{}").expect("write");
-        crate::capabilities::windows_acl::set_owner_only(&file).expect("set owner-only");
-        assert!(
-            crate::capabilities::windows_acl::dacl_is_protected(&file).expect("query DACL"),
-            "the DACL must be protected (inheritance off)"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}

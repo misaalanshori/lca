@@ -43,6 +43,15 @@ Dates are UTC.
   containment check ran at all. What is not modelled - PowerShell's `Invoke-Expression`,
   splatting, `for /f`, `call :label` - is listed in `docs/platform-notes.md`.
 
+- **Two LCA processes can share the grant store without losing each other's changes**
+  (gh #630). The file was written as "serialize my snapshot through one fixed
+  `grants.json.tmp`", so the second saver dropped the first's change (`lca ext disable`
+  while the TUI was running is the everyday case), could clobber the other's half-written
+  temp, and left the file readable by every local account. A save now locks a sibling file,
+  re-reads the store, applies its one change to what is there, writes a unique private temp
+  file and renames it - and a save that fails changes nothing, in the file or in memory.
+  A writer that cannot get the lock says so after two seconds instead of hanging.
+
 ### Changed
 - **A tool's status, a message's role, a UI region, a turn's status and a session
   record's kind are closed sets now, and the compiler checks them** (gh #149). They

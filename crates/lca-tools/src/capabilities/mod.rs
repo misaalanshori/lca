@@ -52,9 +52,6 @@ mod turn_feed_tests;
 
 pub use oauth_page::{decode_query_component, loopback_oauth_page, parse_callback_query};
 use tls::proxied_stack;
-#[cfg(windows)]
-#[allow(unsafe_code)]
-mod windows_acl;
 
 /// Replace a file's ACL with an owner-only DACL (NFR-14, Windows).
 ///
@@ -69,7 +66,10 @@ mod windows_acl;
 /// guarantee, so callers get a real result and decide what a failure means.
 #[cfg(windows)]
 pub fn set_owner_only(path: &std::path::Path) -> Result<(), String> {
-    windows_acl::set_owner_only(path)
+    // Gh #630 moved the implementation to `lca-permissions`, where the grant
+    // store needed the same ACE sequence; this re-export keeps one
+    // implementation and this crate's public path unchanged.
+    lca_permissions::set_owner_only(path)
 }
 
 pub use errors::{BrowserError, CompletionError};

@@ -78,7 +78,7 @@ impl Capabilities {
             // NFR-14 on Windows: the file would otherwise rely on the
             // user-profile directory's inherited ACL. Replace it with an
             // explicit owner-only DACL before the rename publishes the file.
-            windows_acl::set_owner_only(&temp).map_err(CapabilityError::Io)?;
+            lca_permissions::set_owner_only(&temp).map_err(CapabilityError::Io)?;
         }
         std::fs::rename(&temp, path)?;
         Ok(())

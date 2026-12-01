@@ -176,7 +176,7 @@ fn the_windows_owner_only_call_exists_behind_a_windows_cfg() {
     // function added for `lca-mcp` alone.
     let store = read("crates/lca-tools/src/capabilities/store.rs");
     assert!(
-        store.contains("windows_acl::set_owner_only"),
+        store.contains("set_owner_only(&temp)"),
         "the credential store is the other caller: {store}"
     );
 }

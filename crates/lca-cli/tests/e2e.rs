@@ -404,11 +404,14 @@ fn verbose_routes_store_warnings_to_stderr() {
         ))]));
         let box_ = sandbox(&format!("verbose-{verbose}"));
         // Untrusted: folder trust would auto-approve the workspace shell
-        // call with no store write to fail. The sabotage is a directory
-        // at the atomic-save temp path, so opens and session writes work
-        // while every grant persist fails.
+        // call with no store write to fail. The sabotage is a directory at
+        // the store's **lock** path, so opening the store and writing the
+        // session log work while every grant persist fails. (It used to be a
+        // directory at `grants.json.tmp`; gh #630 made the temp name unique per
+        // writer - deliberately, so two processes cannot clobber each other -
+        // which is exactly what stops a fixed path from being a sabotage point.)
         box_.approve_loopback_net(serde_json::json!({"trusted": false}));
-        std::fs::create_dir(box_.state_dir().join("grants.json.tmp")).expect("sabotage");
+        std::fs::create_dir(box_.state_dir().join("grants.json.lock")).expect("sabotage");
         let mut args = vec!["--yolo", "-p", "run it"];
         if verbose {
             args.push("--verbose");

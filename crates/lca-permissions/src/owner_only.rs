@@ -1,12 +1,17 @@
-//! NFR-14 on Windows: replace the credential file's inherited DACL with one
-//! explicit entry granting only the current user full control, so the file is
-//! owner-only regardless of the parent directory's permissions.
+//! NFR-14 on Windows: replace a file's inherited DACL with one explicit entry
+//! granting only the current user full control, so the file is owner-only
+//! regardless of the parent directory's permissions.
 //!
-//! `unsafe` is required because the Win32 security API is FFI. Every handle
-//! and buffer is released on every path, and the SID buffer outlives the ACE
-//! that points into it. This module is the credential path's documented
-//! exemption from the crate's `deny(unsafe_code)` (the pty module is the
-//! other).
+//! It lives in **this** crate (gh #630) because the grant store writes a file
+//! that carries the user's own decisions and had no such treatment: `lca-tools`
+//! owns the *capability* credential files, and it re-exports this one function
+//! so both writers use one ACE sequence rather than two that can drift. The
+//! crate root keeps `deny(unsafe_code)`; this module is the documented
+//! exemption (as `lca-tools`' pty module is for that crate).
+//!
+//! `unsafe` is required because the Win32 security API is FFI. Every handle and
+//! buffer is released on every path, and the SID buffer outlives the ACE that
+//! points into it.
 
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
@@ -96,42 +101,4 @@ pub fn set_owner_only(path: &std::path::Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Whether `path`'s DACL is protected (inheritance disabled). The write
-/// sets `PROTECTED_DACL_SECURITY_INFORMATION`, so this is the cheap,
-/// verifiable half of "the file no longer inherits the directory ACL".
-#[cfg(test)]
-pub fn dacl_is_protected(path: &std::path::Path) -> Result<bool, String> {
-    use windows_sys::Win32::Security::Authorization::GetNamedSecurityInfoW;
-    use windows_sys::Win32::Security::{SE_DACL_PROTECTED, SECURITY_DESCRIPTOR};
-
-    // SAFETY: `GetNamedSecurityInfoW` allocates the returned descriptor with
-    // `LocalAlloc`, so `LocalFree` below is the matching release for exactly this
-    // pointer; `sd` is a `*mut c_void` local, the `wide` path buffer outlives the
-    // call, and the field read happens before the free.
-    unsafe {
-        let wide: Vec<u16> = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let mut sd: *mut core::ffi::c_void = ptr::null_mut();
-        let result = GetNamedSecurityInfoW(
-            wide.as_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &mut sd,
-        );
-        if result != 0 {
-            return Err(format!("GetNamedSecurityInfoW failed: error {result}"));
-        }
-        let control = (*sd.cast::<SECURITY_DESCRIPTOR>()).Control;
-        LocalFree(sd.cast());
-        Ok(control & SE_DACL_PROTECTED != 0)
-    }
 }
