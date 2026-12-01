@@ -146,12 +146,21 @@ fn tool_statuses(sink: &Sink) -> Vec<ToolResultStatus> {
         .collect()
 }
 
+/// A rule about a *read*, which is what this file's fixture exercises. The verb
+/// is explicit (gh #630): an allowance with no verb is a version-1 rule and
+/// admits reads only, which would make the deny row below pass for a reason it
+/// does not claim.
 fn rule(fixture: &Fixture, decision: RuleDecision, pattern: &str) {
     fixture
         .grants
         .lock()
         .expect("lock")
-        .add_rule(&fixture.project, RuleScope::Project, decision, pattern)
+        .add_rule(
+            &fixture.project,
+            RuleScope::Project,
+            decision,
+            lca_permissions::ScopedRule::new(lca_permissions::rule_entry::RuleVerb::Read, pattern),
+        )
         .expect("rule");
 }
 

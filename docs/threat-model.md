@@ -359,7 +359,7 @@ These are accepted, not solved. Each needs a decision if it becomes real.
 
 Exfiltration to an approved host. A provider extension can send arbitrary data to the service it legitimately talks to. No allow list distinguishes intent. Mitigation would need content inspection, which is out of scope and probably ineffective.
 
-Broad pre-approved command patterns. The grant store lets a user approve a pattern wide enough to cover anything. Interface friction is the only current defense.
+Broad pre-approved command patterns. The grant store lets a user approve a pattern wide enough to cover anything. Interface friction is the only current defense. Gh #630 bounds the *kind*: a `read` approval no longer approves a write or a command (see [Security](security.md#a-rules-verb-bounds-its-action-kind-gh-630)), so a wide pattern is wide in one dimension the user named. A proposal set approved from a project file is still broad in every dimension, deliberately - the set is the decision, and its notes are what the user reads.
 
 Broad `net-local` range grants. A CIDR grant reaches every device in that range, not only the one the user had in mind, on whatever network the user happens to be connected to at the time, including a tailnet. Consent text names this; nothing narrows the grant below the range the user approved.
 

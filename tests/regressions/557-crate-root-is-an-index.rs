@@ -173,7 +173,11 @@ fn the_store_still_behaves_through_the_crate_root() {
             &project,
             lca_permissions::RuleScope::Project,
             lca_permissions::RuleDecision::Allow,
-            "cargo build",
+            // Gh #630: a command allowance says `shell`.
+            lca_permissions::ScopedRule::new(
+                lca_permissions::rule_entry::RuleVerb::Shell,
+                "cargo build",
+            ),
         )
         .expect("allow rule");
     assert!(store.lock().unwrap().is_allowed(&project, &action));

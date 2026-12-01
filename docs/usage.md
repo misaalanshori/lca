@@ -392,14 +392,22 @@ answer, not a failed run.
 The scope defaults to **project**; `global` is your default across every
 project, `session` vanishes when the interface exits.
 
-A rule is either **verb-qualified** — `read <path>` or `write <path>` — or a
-**bare glob** for anything else (`git push*` for shell commands, `example.com`
-for a host). The verb decides which kind of action the rule can match, and the
+A rule is either **verb-qualified** — `read <path>`, `write <path>` or
+`shell <glob>` — or a **bare glob**. The verb is the bound: `read` never approves
+a write or a command, `write` never approves a read, and `shell` never approves a
+file. An **allowance has to name one**: `/permissions allow git push*` is refused
+with the three kinds named, because an allowance with no verb is a read at most
+and would silently never match a command. A **refusal** may stay bare —
+`/permissions deny git push*` still refuses every kind whose value matches, and
+narrowing a refusal would be a security regression. See
+[Security](../docs/security.md#a-rules-verb-bounds-its-action-kind-gh-630) for
+why, and for what happens to a rule stored before the verbs existed. The
 confirmation line always states the pattern that will actually be compared, plus
 what you typed when the two differ:
 
 ```text
 deny rule `*muffin-recipe.txt` for read actions (from `read muffin-recipe.txt`)
+deny rule `git push*` for shell actions (from `shell git push*`)
 ```
 
 A relative path compiles to a pattern that spans directories (`*` + the path you

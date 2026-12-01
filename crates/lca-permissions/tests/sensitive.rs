@@ -157,7 +157,8 @@ fn deny_rules_win_allow_rules_permit() {
             &project,
             lca_permissions::RuleScope::Project,
             lca_permissions::RuleDecision::Allow,
-            "*.pem",
+            // Gh #630: a read allowance says `read`.
+            lca_permissions::ScopedRule::new(lca_permissions::rule_entry::RuleVerb::Read, "*.pem"),
         )
         .expect("allow rule");
     let outcome = lca_permissions::authorize(

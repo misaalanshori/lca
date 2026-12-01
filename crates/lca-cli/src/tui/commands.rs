@@ -498,6 +498,20 @@ impl Ui {
             // accepted forms named - storing a dead rule is how this bug happened.
             Err(rejection) => return CommandEffect::ShowWidget(rejection.to_string()),
         };
+        // Gh #630: an allowance names the kind it grants, because a rule with no
+        // verb is a read at most (and a version-1 store's are exactly that). A
+        // bare glob is still the right shape for a *refusal*, which stays broad;
+        // silently storing it as an allowance would be a rule that never matches
+        // a command - the silent no-op #261 removed, from the other side.
+        if decision == RuleDecision::Allow && compiled.verb.is_none() {
+            return CommandEffect::ShowWidget(
+                "`allow` needs an action kind - `read`, `write` or `shell`, e.g. \
+                 `/permissions allow shell git push*`. A bare glob keeps its broad \
+                 meaning for `deny`, which is why `/permissions deny git push*` \
+                 still works."
+                    .to_string(),
+            );
+        }
         let mut store = self.grants.lock().unwrap_or_else(|p| p.into_inner());
         // Gh #630: the whole compiled rule, verb included. Passing only
         // `compiled.pattern` was the erasure: `allow read *.py` became the bare
