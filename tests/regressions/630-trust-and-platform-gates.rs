@@ -809,10 +809,7 @@ fn a_save_whose_read_fails_changes_nothing_in_memory() {
 // one line there (`self.write(&fresh)?; self.data = fresh;`), and the row above
 // runs on every platform.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "no mode bits on Windows; the ordering is the same code on every platform (documented in the row)"
-)]
+#[cfg(unix)]
 fn a_save_that_cannot_be_written_changes_nothing_in_memory() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let root = scratch("save-write-fails");
@@ -903,10 +900,7 @@ fn a_held_lock_is_reported_not_waited_out_forever() {
 // written 0644: readable by every other account on the machine. The temp file is
 // created `0o600` and the rename keeps its mode.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "mode bits are a unix claim; Windows' owner-only DACL is lca_permissions::tests::owner_only_windows"
-)]
+#[cfg(unix)]
 fn the_store_file_is_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let root = scratch("owner-only");
@@ -998,21 +992,51 @@ fn an_empty_store_refuses_to_persist_an_always() {
             false
         }
     }
-    let project = std::path::Path::new("/work/proj");
+    // The store's path is empty, so anything the writer derived from it is
+    // relative: the row runs in its own directory and asserts that nothing was
+    // created there. (nextest gives each row its own process, so the cwd is
+    // this row's alone.)
+    let scratch = scratch("empty-store");
+    std::env::set_current_dir(&scratch).expect("own directory");
+    let project = scratch.join("proj");
+    std::fs::create_dir_all(&project).expect("mkdir");
     let store = Mutex::new(GrantStore::empty());
     let mut prompt = Always { asked: 0 };
     let action = Action::WritePath {
         path: project.join("out.txt"),
     };
-    let err = lca_permissions::authorize(&store, project, &action, None, &mut prompt, None)
+    let err = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
         .expect_err("there is no file to persist an always into");
     assert!(
         matches!(err, lca_permissions::Error::Save { .. }),
-        "the answer is the save's, naming the missing file: {err}"
+        "the answer is the save's: {err}"
+    );
+    // And it says *why*, in the user's terms. Without the guard the refusal
+    // still happens - `with_extension` on an empty path stays empty, so the lock
+    // open fails with "No such file or directory (os error 2)" - which tells a
+    // user nothing. The guard is the sentence, and it is also what keeps the
+    // writer from deriving a lock path from an empty path at all if that
+    // behaviour ever changes.
+    let text = err.to_string();
+    assert!(
+        text.contains("no grant store file"),
+        "the copy names the real reason: {text}"
     );
     assert!(prompt.asked == 1, "the human was still asked once");
     assert!(
-        !store.lock().unwrap().is_allowed(project, &action),
+        !store.lock().unwrap().is_allowed(&project, &action),
         "and nothing was granted in memory"
+    );
+    // Nothing was created in the directory either: a lock file derived from an
+    // empty path is the bug this guard exists for.
+    let created: Vec<String> = std::fs::read_dir(&scratch)
+        .expect("list")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "proj")
+        .collect();
+    assert!(
+        created.is_empty(),
+        "a run with no store file creates nothing: {created:?}"
     );
 }
