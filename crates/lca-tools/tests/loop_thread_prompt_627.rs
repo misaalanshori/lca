@@ -187,3 +187,73 @@ fn a_loop_thread_network_request_is_refused_without_asking() {
         "the refusal is recorded"
     );
 }
+
+// Verifies: gh #627 - **a host wait that starts after a cancel is not itself
+// cancelled.** This was the second half of the latch, and a live pane showed it:
+// cancel a turn, then run a slash command whose guest asks for a completion, and
+// the guest's `net` wait returned "request cancelled by the user" until the next
+// chat turn - the capability engine's own flag, latched by `interrupt()` and
+// cleared only by `turn_started()`.
+//
+// The claim is a generation comparison, so the row is too: a cancel *before* the
+// wait leaves it alone, and a cancel *during* it still ends it (the NFR-21 half,
+// which the hung-server rows own).
+#[test]
+fn a_host_wait_that_starts_after_a_cancel_is_not_cancelled() {
+    // `drive_cancellable` runs its future on the engine's runtime, so a plain
+    // `std::thread` test is enough - and keeps the row free of an async harness.
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let cap = engine("wait-after-cancel", asked);
+    let before = cap.cancel_generation();
+    cap.cancel();
+    assert_eq!(
+        cap.cancel_generation(),
+        before + 1,
+        "the cancel moved the generation a wait compares against"
+    );
+    // A wait that begins now must run to completion: nothing cancelled it.
+    let answered = cap.drive_cancellable_probe(async {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        42
+    });
+    assert_eq!(
+        answered.expect("the wait was not cancelled"),
+        42,
+        "a wait that starts after a cancel completes"
+    );
+    // The native latch is untouched by the generation rule: `is_cancelled` still
+    // answers true until the owner resets it (MCP's retry loop depends on it).
+    assert!(cap.is_cancelled(), "the latch itself is still set");
+    cap.reset_cancellation();
+    assert!(!cap.is_cancelled());
+}
+
+// Verifies: gh #627 - **a cancel that lands during a wait still ends it.** The
+// anti-regression half: generation scoping must not mean "nothing cancels a
+// wait". NFR-21's bound is a *running* wait returning promptly, which is what
+// this drives - a 5 s sleep, cancelled 20 ms in.
+#[test]
+fn a_cancel_during_a_host_wait_still_ends_it() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let cap = engine("wait-during-cancel", asked);
+    let cap2 = Arc::clone(&cap);
+    let canceller = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cap2.cancel();
+    });
+    let started = std::time::Instant::now();
+    let outcome = cap.drive_cancellable_probe(async {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    });
+    canceller.join().expect("canceller");
+    let error = outcome.expect_err("the wait was cancelled");
+    assert!(
+        error.to_string().contains("cancelled"),
+        "with the user's own words: {error}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "and promptly (NFR-21): {:?}",
+        started.elapsed()
+    );
+}

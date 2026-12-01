@@ -709,6 +709,22 @@ What the host no longer has: an `engine()` accessor that tests used to drive
 cancellation with. A bare epoch bump is not a cancel any more (the callback asks
 the call), so the rows that need a cancel call `interrupt()` — the product path.
 
+The **capability engine** had the same latch one layer down, and a live pane found
+it after the host half was fixed: `interrupt()` also sets
+`Capabilities::cancelled`, which every host `net`/OAuth wait consults, and only
+`turn_started()` cleared it. So a slash command whose guest asked for a
+completion — `/handoff.handoff` with the handoff extension installed locally —
+answered
+
+    the handoff could not be completed: Error::Io("completion failed:
+    extension call failed: openai-compatible: i/o error: request cancelled by the user")
+
+for the rest of the session. A wait is now cancelled by a cancel that lands
+**while it waits**: `Capabilities::cancel` bumps a generation, `drive_cancellable`
+captures the generation before it starts and returns early only when it moves.
+The latched flag stays for the native callers that poll `is_cancelled` and own
+their own reset (the MCP retry backoff).
+
 The kind is declared at the **call site**, not derived from the world: the
 `provider` world serves both a turn's `stream_completion` (`Turn`) and `/model`'s
 `list_models`, the identity operations and the login flow (`OutOfTurn`). The same

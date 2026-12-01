@@ -161,16 +161,29 @@ pub trait CompletionBackend: Send + Sync {
 /// exists (see [`Capabilities::drive`]).
 static SHARED_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
 
-/// Resolve once `flag` is set. `notify_one` stores a permit when no waiter
-/// is registered, and the flag is re-checked, so a cancel that lands before
-/// the wait registers still returns.
-async fn wait_cancelled(flag: &std::sync::atomic::AtomicBool, notify: &tokio::sync::Notify) {
+/// Resolve once `generation` has moved past `seen` (gh #627).
+///
+/// The capability engine's cancellation used to be a single latched flag, so a
+/// `net` wait that started *after* a cancel was cancelled too - the same
+/// extension-wide latch the host's call scopes replace, and the reason a
+/// post-turn hook's completion import failed with "request cancelled by the
+/// user" until the next chat turn. A wait is cancelled by a cancel that lands
+/// while it waits, which is what a generation compares.
+///
+/// `notify_one` stores a permit when no waiter is registered, and the
+/// generation is re-checked after registering, so a cancel is never missed and
+/// an old permit is consumed harmlessly by the loop.
+async fn wait_cancelled_since(
+    generation: &std::sync::atomic::AtomicU64,
+    notify: &tokio::sync::Notify,
+    seen: u64,
+) {
     loop {
-        if flag.load(std::sync::atomic::Ordering::SeqCst) {
+        if generation.load(std::sync::atomic::Ordering::SeqCst) != seen {
             return;
         }
         let notified = notify.notified();
-        if flag.load(std::sync::atomic::Ordering::SeqCst) {
+        if generation.load(std::sync::atomic::Ordering::SeqCst) != seen {
             return;
         }
         notified.await;
@@ -252,6 +265,9 @@ pub struct Capabilities {
     /// (gh #418 Phase F). `None` keeps the grant's value.
     oauth_timeout: Arc<Mutex<Option<u64>>>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
+    /// Bumped by [`Capabilities::cancel`] (gh #627): the number a
+    /// `drive_cancellable` wait compares against the one it saw when it started.
+    cancelled_generation: Arc<std::sync::atomic::AtomicU64>,
     /// Wakes a blocked `net` wait the moment [`Capabilities::cancel`] fires.
     /// A `Notify`, not a sleep timer: the wait runs on a caller-owned
     /// runtime that the caller may drop mid-request, and a timer on a
@@ -327,6 +343,7 @@ impl Capabilities {
             oauth_flow_hosts: Arc::new(Mutex::new(Vec::new())),
             oauth_timeout: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            cancelled_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             cancelled_notify: Arc::new(tokio::sync::Notify::new()),
             handles: Arc::new(Mutex::new(HandleTable::default())),
             last_drain: Arc::new(Mutex::new(None)),
@@ -397,17 +414,36 @@ impl Capabilities {
         &self,
         future: F,
     ) -> Result<F::Output, CapabilityError> {
-        let cancelled = self.cancelled.clone();
+        // Gh #627: **the cancel that matters is the one that lands while this
+        // wait runs.** The generation is read here, before the future is polled,
+        // so a cancel from an earlier call (a turn the user already stopped) does
+        // not cancel a request that starts afterwards. The condition reads the
+        // time the *extension* is cancelled, not the call site - and the latch
+        // (`self.cancelled`) is left alone for the native pollers.
+        let generation = self.cancelled_generation.clone();
+        let seen = generation.load(std::sync::atomic::Ordering::SeqCst);
         let notify = self.cancelled_notify.clone();
         Self::drive(async move {
             tokio::select! {
                 biased;
-                () = wait_cancelled(&cancelled, &notify) => {
+                () = wait_cancelled_since(&generation, &notify, seen) => {
                     Err(CapabilityError::Io("request cancelled by the user".into()))
                 }
                 output = future => Ok(output),
             }
         })
+    }
+
+    /// Drive one future through the engine's cancellation rule (gh #627).
+    ///
+    /// A thin public door onto `drive_cancellable`, which is crate-private: the
+    /// rule ("a wait is ended by a cancel that lands while it waits") is about the
+    /// engine, and the row that pins it lives outside this crate.
+    pub fn drive_cancellable_probe<F: std::future::Future>(
+        &self,
+        future: F,
+    ) -> Result<F::Output, CapabilityError> {
+        self.drive_cancellable(future)
     }
 
     /// The extension's identity.
@@ -624,11 +660,22 @@ impl Capabilities {
     pub fn cancel(&self) {
         self.cancelled
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        // Gh #627: the generation is what a *wait* is cancelled by; the flag
+        // stays for the native callers that poll `is_cancelled`.
+        self.cancelled_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Wake a `net` wait blocked on the notify (the flag alone is
         // polled only by waits that slice their own timeouts). `notify_one`
         // stores a permit when no waiter is registered yet, so a cancel
         // that lands just before the wait registers is not lost.
         self.cancelled_notify.notify_one();
+    }
+
+    /// The cancellation generation (gh #627): bumped by every `cancel()`, read
+    /// by a wait that wants to know whether a cancel landed *after* it started.
+    pub fn cancel_generation(&self) -> u64 {
+        self.cancelled_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Whether [`Capabilities::cancel`] fired for the current work.
