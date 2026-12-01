@@ -741,6 +741,18 @@ impl GrantStore {
     ///    before the attempt - a mutation the user was told failed must never
     ///    grant anything.
     fn mutate(&mut self, apply: impl FnOnce(&mut StoreData)) -> Result<(), Error> {
+        // A store that started without a file (`GrantStore::empty()`, the
+        // fail-closed path) has nothing to write to, and this is the one place
+        // that can say so *before* creating anything: a lock file derived from
+        // an empty path would land `.json.lock` in the current directory.
+        if self.path.as_os_str().is_empty() {
+            return Err(Error::Save {
+                path: self.path.clone(),
+                source: std::io::Error::other(
+                    "this run has no grant store file to write (it started without one)",
+                ),
+            });
+        }
         let _lock = self.lock_store()?;
         let mut fresh = self.read_disk()?;
         apply(&mut fresh);
@@ -818,14 +830,6 @@ impl GrantStore {
     /// file is created `create_new` and `0o600` on unix (owner-only DACL on
     /// Windows) before the rename publishes it.
     fn write(&self, data: &StoreData) -> Result<(), Error> {
-        if self.path.as_os_str().is_empty() {
-            return Err(Error::Save {
-                path: self.path.clone(),
-                source: std::io::Error::other(
-                    "this run has no grant store file to write (it started without one)",
-                ),
-            });
-        }
         let save_error = |path: PathBuf, source: std::io::Error| Error::Save { path, source };
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)

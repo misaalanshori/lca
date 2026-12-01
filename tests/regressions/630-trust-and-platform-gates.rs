@@ -977,3 +977,42 @@ fn a_second_save_in_one_process_writes_a_different_temp_file() {
         "the fixed temp name is gone from the writer"
     );
 }
+
+// Verifies: gh #630 - **a run with no store file cannot persist an approval.**
+// `GrantStore::empty()` is the fail-closed store a run falls back to when the
+// file cannot be read; an `Always` there used to write through an empty path -
+// which lands a temp file in the *current directory*, wherever the user happened
+// to start LCA. The refusal is the issue's `empty()` clause: the action is not
+// allowed, and the answer says why, before anything is created.
+#[test]
+fn an_empty_store_refuses_to_persist_an_always() {
+    struct Always {
+        asked: usize,
+    }
+    impl PermissionPrompt for Always {
+        fn ask(&mut self, _action: &Action) -> lca_permissions::Decision {
+            self.asked += 1;
+            lca_permissions::Decision::Always
+        }
+        fn review_proposals(&mut self, _diff: &lca_permissions::ProposalDiff) -> bool {
+            false
+        }
+    }
+    let project = std::path::Path::new("/work/proj");
+    let store = Mutex::new(GrantStore::empty());
+    let mut prompt = Always { asked: 0 };
+    let action = Action::WritePath {
+        path: project.join("out.txt"),
+    };
+    let err = lca_permissions::authorize(&store, project, &action, None, &mut prompt, None)
+        .expect_err("there is no file to persist an always into");
+    assert!(
+        matches!(err, lca_permissions::Error::Save { .. }),
+        "the answer is the save's, naming the missing file: {err}"
+    );
+    assert!(prompt.asked == 1, "the human was still asked once");
+    assert!(
+        !store.lock().unwrap().is_allowed(project, &action),
+        "and nothing was granted in memory"
+    );
+}
