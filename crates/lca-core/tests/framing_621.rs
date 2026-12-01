@@ -641,6 +641,66 @@ async fn a_steer_that_arrives_in_a_tool_less_round_is_delivered_before_the_turn_
     );
 }
 
+// Verifies: gh #621 §4 (the issue's fourth checklist item) - in
+// `one-at-a-time` mode with **two** steers queued during a tool-less round,
+// *every* steer drains before the turn stops: each settle point continues, the
+// drain takes one, and the turn only ends when the queue is empty. The old
+// behaviour ended the turn at the first settle and pushed both into turn two.
+#[tokio::test]
+async fn every_steer_drains_before_the_turn_stops_in_one_at_a_time_mode() {
+    let provider = FakeProvider::builder()
+        .turn(|t| t.text("first").usage(fake_usage(10, 5, 0, 0)))
+        .turn(|t| t.text("second").usage(fake_usage(10, 5, 0, 0)))
+        .turn(|t| t.text("third").usage(fake_usage(10, 5, 0, 0)))
+        .build();
+    let mut config = default_config();
+    config.steering_mode = QueueMode::OneAtATime;
+    let mut h = harness("frame-steer-settle-once", provider, config);
+    let steer = h.config.steer.clone();
+    let mut sink = SteeringSink {
+        inner: CollectingSink::default(),
+        steer,
+        texts: vec!["steer-A".to_string(), "steer-B".to_string()],
+        pushed: 0,
+    };
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+    let mut agent = lca_core::Agent::new(
+        &h.store,
+        &h.session,
+        h.provider.as_ref(),
+        &mut h.tools,
+        h.grants.clone(),
+        &mut prompt,
+        None,
+        h.config.clone(),
+    );
+    let outcome = agent.run_turn("go", &mut sink, &CancelFlag::new()).await;
+
+    assert_eq!(outcome.stop_reason, StopReason::Stop);
+    assert_eq!(
+        h.provider.call_count(),
+        3,
+        "one call per boundary: the round, then one per drained steer"
+    );
+    assert_eq!(
+        count(&sink.inner, |e| matches!(e, TurnEvent::UserInjected { .. })),
+        2,
+        "both steers were injected into this turn"
+    );
+    assert_eq!(
+        count(&sink.inner, |e| matches!(e, TurnEvent::TurnStarted)),
+        1,
+        "still one turn"
+    );
+    assert!(
+        h.config.steer.lock().expect("lock").is_empty(),
+        "and the queue is empty when the turn stops"
+    );
+}
+
 // Verifies: gh #621 §4's other half - a steer that arrives **after** the turn
 // ended is not lost: it is the next turn's, and the log says it was a steer
 // (ADR-0038's marker), so the transcript never reads as the user answering
