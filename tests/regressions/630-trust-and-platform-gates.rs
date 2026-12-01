@@ -41,7 +41,12 @@ fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("lca-test-630b-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch");
-    dir
+    // Resolved, because macOS's temp dir is reached through a symlink
+    // (`/var` -> `/private/var`) and the store compares canonical paths: an
+    // unresolved spelling here would make an in-workspace action look outside.
+    // Production never has that mismatch - `current_dir` is already resolved -
+    // so this row asks the question production asks.
+    std::fs::canonicalize(&dir).expect("resolve scratch")
 }
 
 fn project_dir(root: &Path) -> PathBuf {
@@ -197,13 +202,16 @@ fn a_version_one_store_keeps_its_persisted_trust() {
     let root = scratch("v1-trust");
     let project = project_dir(&root);
     let key = lca_permissions::canonical_key(&project);
-    let fixture = format!(
-        r#"{{
-  "version": 1,
-  "rules": {{ "allow": ["*.py"], "deny": ["rm -rf /"] }},
-  "projects": {{ "{key}": {{ "trusted": true }} }}
-}}"#
-    );
+    // Built as JSON rather than formatted into a string: a Windows canonical
+    // key carries backslashes (`C:\Users\…`), and interpolating one into a
+    // literal produces an invalid escape - the gh #415 fixture lesson, which
+    // this row learned the same way (the Windows leg).
+    let fixture = serde_json::json!({
+        "version": 1,
+        "rules": { "allow": ["*.py"], "deny": ["rm -rf /"] },
+        "projects": { key.clone(): { "trusted": true } },
+    });
+    let fixture = serde_json::to_string_pretty(&fixture).expect("json");
     let path = root.join("grants.json");
     std::fs::write(&path, &fixture).expect("write v1 store");
 
