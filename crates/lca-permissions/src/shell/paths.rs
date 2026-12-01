@@ -3,7 +3,7 @@
 //! This file holds **every containment decision** the analyzer makes - the one
 //! question a security reviewer asks of `lca-permissions`: "given a token, can
 //! this say it stays inside the folder?". The lexical answer
-//! ([`looks_like_path`], the redirection target) and the filesystem answer
+//! ([`looks_like_path_on`], the redirection target) and the filesystem answer
 //! ([`path_ok`], gh #346's symlink check) sit together on purpose, next to the
 //! one table that is safe to name anywhere ([`DEV_SAFE`]).
 //!
@@ -42,18 +42,16 @@ pub(super) fn redirection_target<'a>(token: &'a str, next: Option<&'a String>) -
     }
 }
 
-pub(super) fn looks_like_path(token: &str) -> bool {
-    looks_like_path_on(token, cfg!(windows))
-}
-
-/// [`looks_like_path`] with the platform rule as a parameter.
+/// Whether `token` is path-shaped on the platform the caller is analysing for.
 ///
 /// The Windows shape (`a\\b`, `c:x`) is a path only on Windows; keeping the
 /// rule behind `cfg!` inside the predicate would make every mutation of it
 /// unobservable on Linux, and a Windows-only test could not reach it from the
 /// job that runs the sweep. Same reason the shell ladder's WSL trap is tested
 /// through a `Probe` parameter rather than only on Windows (gh #612's family,
-/// `docs/testing-plan.md` section 16).
+/// `docs/testing-plan.md` section 16). The analyzer threads the flag from
+/// [`super::workspace_scoped_on`] (gh #630), so the whole decision - not only
+/// this predicate - can be asked about either platform.
 pub(super) fn looks_like_path_on(token: &str, windows: bool) -> bool {
     if token.is_empty() {
         return false;

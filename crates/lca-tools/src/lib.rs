@@ -328,7 +328,17 @@ impl ToolExecutor {
             "write" | "edit" => {
                 let path = args.get("path").and_then(|v| v.as_str())?;
                 let target = resolve_target(&self.cwd, Path::new(path));
-                if is_inside(&target, &self.workspace) {
+                // Gh #630: a credential filename asks even in-workspace. The
+                // workspace exemption is about the folder's own code, and a
+                // written `.envrc`/`.env` is not code the folder already had -
+                // `.envrc` is executed by the next shell that enters the
+                // directory, and `.env` is read by everything that starts
+                // there. `store::is_allowed` refuses the trust fast path for
+                // the same paths, so this Some is a real prompt and not a
+                // silently-granted action.
+                if is_inside(&target, &self.workspace)
+                    && !lca_permissions::sensitive::is_sensitive(&target)
+                {
                     None
                 } else {
                     Some(Action::WritePath { path: target })

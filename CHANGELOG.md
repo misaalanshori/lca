@@ -32,6 +32,16 @@ Dates are UTC.
   Both "no, just for this session" answers (the trust vote and `/trust`) recorded
   nothing and now record the refusal, so the answer suppresses the question it
   answered.
+- **The platform's own spellings reach the same gates** (gh #630). A credential name is
+  sensitive in any case (`.ENV`, `ID_RSA`), because on Windows and macOS those *are* `.env` and
+  `id_rsa`; writing one inside the workspace now asks, because a written `.envrc` is executed by
+  the next shell that enters the directory; and the shell analyzer learned the Windows shapes
+  that were auto-approved inside a trusted folder - `cmd /c`, `wsl`, `rundll32`, `mshta`,
+  `regsvr32`, `certutil`, `bitsadmin`, PowerShell's abbreviated `-enc`/`-co`, `%VAR%`/`%1`
+  expansion, and a backslash that is a path separator rather than an escape. That last one was a
+  false allow, not a prompt: `type ..\..\secret` tokenized to `type ....secret`, so no
+  containment check ran at all. What is not modelled - PowerShell's `Invoke-Expression`,
+  splatting, `for /f`, `call :label` - is listed in `docs/platform-notes.md`.
 
 ### Changed
 - **A tool's status, a message's role, a UI region, a turn's status and a session

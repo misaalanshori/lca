@@ -407,3 +407,23 @@ Guards: `tests/regressions/630-trust-and-platform-gates.rs` -
 `an_explicit_trust_clears_a_session_refusal`,
 `forced_untrusted_overrides_without_erasing_the_projects_own_state`,
 `a_version_one_store_keeps_its_persisted_trust`, and the two no-op rows.
+
+**The platform is an input to the analyzer, not an assumption.** `workspace_scoped_on` asks "does
+this stay inside the folder" for the shell that will actually run it, because the same text means
+different things there: a backslash is a separator on `cmd`/PowerShell and an escape on `bash`;
+`%NAME%`/`%1`/`%*`/`%~dp0` are substitutions on Windows and literal elsewhere; PowerShell binds
+any unambiguous prefix of a parameter name, so `-enc` is inline code exactly as `-Command` is; and
+`cmd`, `wsl`, `rundll32`, `mshta`, `regsvr32`, `certutil` and `bitsadmin` are execution sinks, on
+every platform, because the name is what a reviewer should see. The Windows reading of a path was
+the quietest defect of the three: with backslash-as-escape `type ..\..\secret` tokenized to
+`type ....secret`, which is not path-shaped, so **no containment decision ran at all** while `cmd`
+executed the outside path. What a lexical analyzer cannot read - PowerShell's `Invoke-Expression`
+on a built string, splatting, `for /f`, `call :label` - reviews;
+`docs/platform-notes.md` lists it.
+
+Guards: the platform-independent halves in
+`tests/regressions/630-trust-and-platform-gates.rs` (the sinks, the prefixes, the expansions on
+both platforms, the credential names in any case, the in-workspace `write .envrc` and its
+`Always`-is-a-write-rule companion), the lexical half in
+`shell::tests::a_backslash_is_literal_where_an_escape_is_not`, and the drive-absolute verdict in a
+`cfg(windows)` row that is skipped by name elsewhere.

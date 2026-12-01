@@ -414,6 +414,47 @@ The rule, and it is the durable half: **a bound finer than the platform's schedu
 
 The third row is the one that needed a different fix, because widening the bound could not work: the fix's reading and the defect's overlap once a quantum is the size of the tick (the fix is 5 ms of sleep plus a quantum, the defect is 50 ms plus a quantum). So the row stops asking "did this beat the tick" and starts asking "did this beat the deadline it was given" — a **1 s** deadline, so a wake-less wait sits out 1000 ms while a producer's wake lands at 5 ms plus at most one quantum, and a 250 ms bound separates the two on every platform. Its own comment records the two mutants: dropping `waker.wake()` reddens the ordering assertion (`Tick` instead of `Producer`) rather than the timing one, and a 300 ms producer sleep reddens the timing assertion at 300.8 ms, so the two assertions keep the two halves of the proof. The general lesson, beside gh #489's: a fixture's own phases are the test's to choose, and a row that compares itself to a *shared* production constant inherits that constant's platform-specific jitter.
 
+### The shell analyzer's Windows vocabulary, and what it does not model (gh #630)
+
+`workspace_scoped` decides *for a platform*: `workspace_scoped_on(command, cwd, workspace,
+windows)` takes the flag, and `workspace_scoped` is the `cfg!(windows)` form of it. The same
+command string genuinely means different things to `cmd`, PowerShell and `bash`, so the
+analyzer's answer differs in four places:
+
+| shape | Windows | POSIX |
+|---|---|---|
+| a backslash in a token | an ordinary character: `tools\build.js` is one path | an escape: `toolsbuild.js` |
+| `%NAME%`, `%1`, `%*`, `%~dp0` | substituted by `cmd` before the program runs → review | literal: `date +%Y%m%d` runs |
+| `-enc`, `-enco`, `-encoded`, `-co` | PowerShell binds any unambiguous prefix of a parameter name → review | the same rule (pwsh exists here too) |
+| `cmd`, `wsl`, `rundll32`, `mshta`, `regsvr32`, `certutil`, `bitsadmin` | execution sinks → review | the same list (a name that is absent or a different tool costs one prompt) |
+
+The first two were **false allows**, not false reviews: dropping the backslash deleted the
+separator out of every Windows path (`type ..\..\secret` became `type ....secret`, which is not
+path-shaped, so no containment check ran), and a `cmd` expansion was invisible to a lexical
+reader. Both are now refused where the platform performs them. The cost is one prompt for a
+harmless Windows format string (`date +%Y%m%d` carries a `%` pair); a false review is the
+direction this analyzer prefers.
+
+What is **not** modelled, and will not be by a lexical analyzer:
+
+- **PowerShell's grammar.** `$(...)` is caught by the existing `$` guard, but
+  `Invoke-Expression` on a string built from parts, splatting (`@args`), and `& $cmd`
+  indirection are not names in any table. Inline code is refused (`-c`, `-command`, their
+  abbreviations, `-EncodedCommand`); a script *file* in the workspace is trusted the way
+  `python3 script.py` is, because folder trust is trust in the folder's own code.
+- **`cmd`'s own parsing.** `for /f` over command output, `call :label`, and substring forms
+  (`%VAR:~0,3%`) are covered only in that they carry a `%`.
+- **Indirection a program performs on its own.** The analyzer polices the shell's substitutions,
+  not a program that reads `$env:SECRET` itself.
+- **The containment check resolves host paths.** On a Linux host a `C:\...` token is a relative
+  file name, so "is this inside the workspace" cannot be asked about a Windows path from a POSIX
+  job. `tests/regressions/630-trust-and-platform-gates.rs` pins every platform-independent half
+  everywhere (the token survives, the path reaches the check, the sinks and prefixes review) and
+  the drive-absolute verdict in a `cfg(windows)` row that is skipped by name elsewhere;
+  `shell::tests::a_backslash_is_literal_where_an_escape_is_not` pins the lexical half on every
+  platform.
+
+
 ## The installers: per-platform behavior
 
 `install.sh` and `install.ps1` (repository root; `docs/installation.md`) have three platform-specific behaviors worth knowing before editing either.

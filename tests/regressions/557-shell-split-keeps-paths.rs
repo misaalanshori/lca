@@ -69,7 +69,7 @@ fn every_containment_decision_lives_in_the_same_file() {
     for item in [
         "path_ok",
         "redirection_target",
-        "looks_like_path",
+        "looks_like_path_on",
         "canonical",
     ] {
         let files = defining_file(item);
@@ -84,7 +84,7 @@ fn every_containment_decision_lives_in_the_same_file() {
     let tokens = crate::module_text("crates/lca-permissions/src/shell/tokens.rs");
     for decision in [
         "path_ok",
-        "looks_like_path",
+        "looks_like_path_on",
         "redirection_target",
         "canonical",
     ] {

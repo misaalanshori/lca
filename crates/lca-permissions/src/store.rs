@@ -382,10 +382,13 @@ impl GrantStore {
                     // Gh #215: folder trust never covers credential
                     // filenames — a sensitive read falls through to the
                     // prompt (or yolo/log) below, even in-workspace.
-                    if inside(path)
-                        && !matches!(action, Action::ReadPath { .. }
-                            if sensitive::is_sensitive(path))
-                    {
+                    //
+                    // Gh #630 extended it to writes, because the asymmetry was
+                    // itself the hole: trusting a folder approved writing
+                    // `.env`/`.envrc`, and a written `.envrc` is *executed* by
+                    // the next shell that enters the directory. The direction
+                    // that leaks is the write, so both kinds ask.
+                    if inside(path) && !sensitive::is_sensitive(path) {
                         return true;
                     }
                 }

@@ -468,14 +468,17 @@ fn empty_and_assignments_only_review() {
 // The tokenizer must not be fooled by separators inside quotes.
 #[test]
 fn separators_inside_quotes_do_not_split() {
-    let toks = tokens(r#"echo 'a ; b | c' "d e""#);
+    let toks = tokens(r#"echo 'a ; b | c' "d e""#, false);
     assert_eq!(toks, vec!["echo", "a ; b | c", "d e"]);
 }
 
 #[test]
 fn segments_split_on_shell_separators() {
-    assert_eq!(segments("a && b | c ; d"), vec!["a ", " b ", " c ", " d"]);
-    assert!(segments("   ").is_empty());
+    assert_eq!(
+        segments("a && b | c ; d", false),
+        vec!["a ", " b ", " c ", " d"]
+    );
+    assert!(segments("   ", false).is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -496,12 +499,12 @@ fn segments_split_on_shell_separators() {
 // containment check.
 #[test]
 fn an_escaped_separator_does_not_split_a_segment() {
-    assert_eq!(segments(r"echo a\;b"), vec![r"echo a\;b"]);
-    assert_eq!(segments(r"echo a\|b"), vec![r"echo a\|b"]);
-    assert_eq!(segments(r"echo a\&b"), vec![r"echo a\&b"]);
+    assert_eq!(segments(r"echo a\;b", false), vec![r"echo a\;b"]);
+    assert_eq!(segments(r"echo a\|b", false), vec![r"echo a\|b"]);
+    assert_eq!(segments(r"echo a\&b", false), vec![r"echo a\&b"]);
     // The unescaped forms still split: this is not "never split".
-    assert_eq!(segments("echo a;b"), vec!["echo a", "b"]);
-    assert_eq!(segments("echo a|b"), vec!["echo a", "b"]);
+    assert_eq!(segments("echo a;b", false), vec!["echo a", "b"]);
+    assert_eq!(segments("echo a|b", false), vec!["echo a", "b"]);
 }
 
 // Verifies: gh #415 - `shell/tokens.rs` `delete match arm '\'' in segments` and
@@ -509,24 +512,48 @@ fn an_escaped_separator_does_not_split_a_segment() {
 // a separator. `echo 'a;b'` prints `a;b`; deleting either arm splits it.
 #[test]
 fn a_separator_inside_quotes_does_not_split_a_segment() {
-    assert_eq!(segments("echo 'a;b'"), vec!["echo 'a;b'"]);
-    assert_eq!(segments(r#"echo "a|b""#), vec![r#"echo "a|b""#]);
+    assert_eq!(segments("echo 'a;b'", false), vec!["echo 'a;b'"]);
+    assert_eq!(segments(r#"echo "a|b""#, false), vec![r#"echo "a|b""#]);
     // And the closing quote returns the scanner to the unquoted state, so a
     // separator after it does split (the mutant would swallow the rest).
-    assert_eq!(segments("echo 'a'; b"), vec!["echo 'a'", " b"]);
-    assert_eq!(segments(r#"echo "a"; b"#), vec![r#"echo "a""#, " b"]);
+    assert_eq!(segments("echo 'a'; b", false), vec!["echo 'a'", " b"]);
+    assert_eq!(segments(r#"echo "a"; b"#, false), vec![r#"echo "a""#, " b"]);
 }
 
 // Verifies: gh #415 - `shell/tokens.rs` `== with !=` in the `Quote::Single` and
 // `Quote::Double` arms, and `delete match arm '\\' in tokens`.
 // A quote closes on its own character and the tokens after it are unquoted; a
 // backslash escapes the next character inside a token instead of ending it.
+// Verifies: gh #630 - **a backslash escapes only where the shell says so.**
+// This was a false *allow*, not a false review: `tokens` dropped every
+// backslash, so `node tools\build.js` became `toolsbuild.js` (not path-shaped,
+// so no containment check ran) and `type ..\..\secret` became
+// `type ....secret`, which the analyzer auto-approved inside a trusted folder
+// while `cmd` ran it against the real, outside path.
+#[test]
+fn a_backslash_is_literal_where_an_escape_is_not() {
+    assert_eq!(tokens(r"tools\build.js", true), vec![r"tools\build.js"]);
+    assert_eq!(tokens(r"tools\build.js", false), vec!["toolsbuild.js"]);
+    assert_eq!(
+        tokens(r"a\ b", true),
+        vec![r"a\", "b"],
+        "no escaping, so no grouping"
+    );
+    assert_eq!(segments(r"echo a\&b", true), vec![r"echo a\", "b"]);
+    assert_eq!(segments(r"echo a\&b", false), vec![r"echo a\&b"]);
+    // A trailing backslash is the ordinary case for a cmd path (`C:\`), not an
+    // unterminated escape.
+    assert_eq!(tokens(r"dir C:\", true), vec!["dir", r"C:\"]);
+}
+
+// Verifies: gh #415 - the POSIX lexical rules the split carried over: quotes
+// group and are stripped, and a backslash escapes inside a token.
 #[test]
 fn quotes_close_and_backslashes_escape_inside_tokens() {
-    assert_eq!(tokens("'a b' c"), vec!["a b", "c"]);
-    assert_eq!(tokens(r#""a b" c"#), vec!["a b", "c"]);
-    assert_eq!(tokens(r#""a\"b""#), vec![r#"a"b"#]);
-    assert_eq!(tokens(r"a\ b"), vec!["a b"]);
+    assert_eq!(tokens("'a b' c", false), vec!["a b", "c"]);
+    assert_eq!(tokens(r#""a b" c"#, false), vec!["a b", "c"]);
+    assert_eq!(tokens(r#""a\"b""#, false), vec![r#"a"b"#]);
+    assert_eq!(tokens(r"a\ b", false), vec!["a b"]);
 }
 
 // Verifies: gh #415 - `shell/paths.rs` `looks_like_path -> bool with true`,
@@ -534,18 +561,23 @@ fn quotes_close_and_backslashes_escape_inside_tokens() {
 // clauses. The predicate answers "could this token be a path", and a *false*
 // answer for an ordinary word is what keeps `rg https://x` from being reviewed;
 // a *true* answer for `~x`/`..` is what keeps them checked.
+//
+// Gh #630 renamed the wrapper away: the whole decision takes the platform as a
+// parameter now, so the analyzer's `segment_ok` calls `looks_like_path_on`
+// directly and there is one spelling of the call.
 #[test]
 fn only_a_path_shape_is_treated_as_a_path() {
+    let posix = |token: &str| looks_like_path_on(token, false);
     for token in [".", "..", "a..b", "src/main.rs", "~user/x", "~/x"] {
-        assert!(looks_like_path(token), "path-shaped: {token}");
+        assert!(posix(token), "path-shaped: {token}");
     }
     for token in ["hi", "-rf", "a=b", "v1.2.3"] {
-        assert!(!looks_like_path(token), "not a path: {token}");
+        assert!(!posix(token), "not a path: {token}");
     }
     // A URL *looks* like a path (it carries `/`), and `path_ok` is what refuses
     // it: `://` is never a filesystem path (the `https://` row below pins the
     // verdict a user sees).
-    assert!(looks_like_path("https://example.com"));
+    assert!(posix("https://example.com"));
 }
 
 // Verifies: gh #415 - `shell/paths.rs` `|| with &&` in the `cfg!(windows)`

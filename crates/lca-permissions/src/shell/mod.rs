@@ -41,7 +41,7 @@ use grammar::{
     denied_program_behind_indirection, multi_call_applet, positional_program_text,
     program_valued_flag, sed_script_executes,
 };
-use paths::{canonical, looks_like_path, path_ok, redirection_target};
+use paths::{canonical, looks_like_path_on, path_ok, redirection_target};
 use tokens::{segments, tokens};
 
 /// The reviewable form of an invocation refused for carrying a program in a
@@ -127,7 +127,20 @@ const DENY_PROGRAMS: &[&str] = &[
     "socat",
     "telnet",
     "ftp",
-    "tftp",
+    "tftp", // Windows (gh #630): the same hazard reached through the platform's
+    // own names. `cmd` and `wsl` hide an arbitrary command behind themselves;
+    // `rundll32`, `mshta` and `regsvr32` run code out of a file or a URL;
+    // `certutil` and `bitsadmin` fetch and decode one. They are denied on every
+    // platform, not only on Windows: the names cost nothing where the program
+    // does not exist (or is a different tool), and a command that names one is
+    // exactly the command a reviewer should see.
+    "cmd",
+    "wsl",
+    "rundll32",
+    "mshta",
+    "regsvr32",
+    "certutil",
+    "bitsadmin",
 ];
 
 /// A `git` subcommand that reaches the network or moves history off-machine.
@@ -187,6 +200,19 @@ const INTERPRETER_EVAL_FLAGS: &[(&str, &[&str])] = &[
 
 /// Whether `command`, run with `cwd`, provably stays inside `workspace`.
 pub fn workspace_scoped(command: &str, cwd: &Path, workspace: &Path) -> bool {
+    workspace_scoped_on(command, cwd, workspace, cfg!(windows))
+}
+
+/// [`workspace_scoped`] with the platform rule as a parameter (gh #630).
+///
+/// On Windows a command reaches a `cmd` wrapper - the shell ladder writes a
+/// `.cmd` temp script rather than passing argv - so `%VAR%` is substituted
+/// before the program sees it, and a batch argument (`%1`, `%*`, `%~dp0`) is
+/// replaced outright. Neither is visible to a lexical analyzer, so both are
+/// refused there. The flag is a parameter for the same reason
+/// `looks_like_path_on` takes one: this is a security decision, and a
+/// Windows-only row could not reach it from the job that runs the sweep.
+pub fn workspace_scoped_on(command: &str, cwd: &Path, workspace: &Path, windows: bool) -> bool {
     if command.trim().is_empty() {
         return false;
     }
@@ -201,24 +227,67 @@ pub fn workspace_scoped(command: &str, cwd: &Path, workspace: &Path) -> bool {
     {
         return false;
     }
+    if windows && carries_cmd_expansion(command) {
+        return false;
+    }
     let workspace = canonical(workspace);
     let cwd = canonical(cwd);
     let mut any = false;
-    for segment in segments(command) {
+    for segment in segments(command, windows) {
         if segment.trim().is_empty() {
             continue;
         }
         any = true;
-        if !segment_ok(&segment, &cwd, &workspace) {
+        if !segment_ok(&segment, &cwd, &workspace, windows) {
             return false;
         }
     }
     any
 }
 
+/// Whether `command` carries a `cmd` expansion: `%NAME%`, `%1`/`%*`/`%~dp0`.
+///
+/// `cmd` substitutes these before the program runs, and the analyzer sees the
+/// text, not the result - so a path or a program can arrive through one. A
+/// literal `%` that cmd would not touch (`printf '%s'`, `%%`) is left alone: the
+/// pair is what makes it an expansion, and `%%` is the batch escape for a
+/// literal one.
+fn carries_cmd_expansion(command: &str) -> bool {
+    let bytes = command.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        if bytes.get(i + 1) == Some(&b'%') {
+            i += 2; // the escaped literal
+            continue;
+        }
+        let rest = &command[i + 1..];
+        if let Some(first) = rest.chars().next()
+            && (first == '*' || first == '~' || first.is_ascii_digit())
+        {
+            return true;
+        }
+        match rest.find('%') {
+            // `%NAME%`: a non-empty, whitespace-free body between two percent
+            // signs. `date +%Y%m%d` matches too; one prompt for a harmless
+            // format string is the price of not being able to see what a name
+            // becomes, and a false review is what this analyzer prefers over a
+            // false allow.
+            Some(len) if len > 0 && !rest[..len].chars().any(char::is_whitespace) => return true,
+            Some(_) => {}
+            None => return false,
+        }
+        i += 1;
+    }
+    false
+}
+
 /// One segment (a list/pipeline element) is workspace-scoped.
-fn segment_ok(segment: &str, cwd: &Path, workspace: &Path) -> bool {
-    let toks = tokens(segment);
+fn segment_ok(segment: &str, cwd: &Path, workspace: &Path, windows: bool) -> bool {
+    let toks = tokens(segment, windows);
     if toks.is_empty() {
         return true;
     }
@@ -332,7 +401,7 @@ fn segment_ok(segment: &str, cwd: &Path, workspace: &Path) -> bool {
         }
         // `--flag=/outside/path` carries its path after `=`.
         let candidate = token.rsplit_once('=').map(|(_, v)| v).unwrap_or(token);
-        if looks_like_path(candidate) && !path_ok(candidate, cwd, workspace) {
+        if looks_like_path_on(candidate, windows) && !path_ok(candidate, cwd, workspace) {
             return false;
         }
         j += 1;
@@ -403,14 +472,42 @@ fn git_subcommand(args: &[String]) -> Option<&str> {
 /// the program. A flag may follow other flags, so every token is scanned;
 /// `=`-attached forms (`--eval=code`) match on their base.
 fn interpreter_inline_eval(program: &str, args: &[String]) -> bool {
-    let Some((_, flags)) = INTERPRETER_EVAL_FLAGS
+    let Some((name, flags)) = INTERPRETER_EVAL_FLAGS
         .iter()
         .find(|(name, _)| interpreter_name_matches(program, name))
     else {
         return false;
     };
-    args.iter()
-        .any(|token| flags.iter().any(|flag| eval_flag_matches(token, flag)))
+    args.iter().any(|token| {
+        flags.iter().any(|flag| eval_flag_matches(token, flag))
+            // Gh #630: PowerShell binds an *unambiguous prefix* of a parameter
+            // name, so the long spellings in the table are not the only ones -
+            // `-enc`, `-enco`, `-encoded` all bind `-EncodedCommand`, and
+            // `-co*` binds `-Command`. `-e` and `-en`-versus-`-Ex` are left to
+            // the same rule: a three-character prefix of the flag is what is
+            // matched, and a shorter one is either in the table (`-c`) or
+            // ambiguous enough that PowerShell itself refuses it.
+            || (is_powershell(name) && powershell_binds_a_prefix(token))
+    })
+}
+
+/// Whether this table entry is one of the PowerShell hosts.
+fn is_powershell(name: &str) -> bool {
+    name == "pwsh" || name == "powershell"
+}
+
+/// Whether `token` abbreviates a PowerShell flag that carries inline code.
+///
+/// The dangerous spellings are prefixes, not typos: `pwsh -enc <base64>` runs a
+/// program the analyzer cannot read, while the table only matched
+/// `-EncodedCommand` spelled out. A three-character minimum keeps `-c` (already
+/// exact in the table) and a stray two-letter token out of it.
+fn powershell_binds_a_prefix(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    lower.len() >= 3
+        && ["-command", "-encodedcommand"]
+            .iter()
+            .any(|flag| flag.starts_with(&lower))
 }
 
 /// Whether a program name is `name` or `name` with a version suffix
