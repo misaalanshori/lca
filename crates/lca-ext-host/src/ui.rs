@@ -71,7 +71,7 @@ pub(super) fn render_work(
     // loop to answer itself, so the import refuses while this wraps the
     // guest call (worker threads never wrap, so tools and hooks ask).
     super::host_imports::without_dialogs(|| {
-        let (mut store, instance) = inner.checkout_ui()?;
+        let (mut store, instance) = inner.checkout_ui(CallKind::OutOfTurn)?;
         let tree = instance
             .lca_ext_render()
             .call_render(&mut store, to_wit_region(region))
@@ -92,7 +92,7 @@ pub(super) fn event_work(
     super::host_imports::without_dialogs(|| {
         use lca_protocol::UiEffect;
         use ui_exports::interaction::Input as WasmInput;
-        let (mut store, instance) = inner.checkout_ui()?;
+        let (mut store, instance) = inner.checkout_ui(CallKind::OutOfTurn)?;
         let wasm_input = match input {
             lca_protocol::UiInput::Key { key } => WasmInput::Key(key.clone()),
             lca_protocol::UiInput::Submit { text } => WasmInput::Submit(text.clone()),

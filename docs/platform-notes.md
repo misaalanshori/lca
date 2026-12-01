@@ -665,6 +665,56 @@ and after the change. A macOS-shaped master (drained yet permanently readable) c
 constructed here — which is exactly why the diagnostic is the deliverable and the bound waits for
 a number from it.
 
+## Cancellation is per call, not per extension (gh #627)
+
+A WASM extension hosts up to seventeen **worlds** — a turn's provider, tool,
+compaction and hook calls, plus everything that is *not* a turn: the interface's
+`render` (polled at 60 Hz), slash commands, `/model`'s model listing, the login
+flow, `on_post_turn_end`, `on_session_close`, and inbound `serve-http` requests.
+Until gh #627 they all shared one cancellation latch.
+
+The latch was extension-global: `interrupt()` set a flag, every `arm()` (i.e.
+every checkout, from every world) bumped the engine epoch while the flag stood,
+and only `turn_started()` — called by the *next* LLM turn — cleared it. So
+pressing `Esc` to cancel a turn made every non-turn world trap on its first
+instruction:
+
+* a UI panel stopped painting (its `render` trapped every frame, so the panel
+  froze or blanked until the user typed another message);
+* slash commands, `/model`, `/login`, `on_post_turn_end` and `on_session_close`
+  failed with `CallError::Cancelled`;
+* an inbound `serve-http` request answered **HTTP 500**, and the refusal was
+  written to the denial journal as if the extension had done something wrong.
+
+The fix is a **`CallScope` per call**: a checkout takes its own generation (the
+extension's monotonic call counter), records the engine epoch it armed against,
+declares its `CallKind` (`Turn` or `OutOfTurn`), and carries its own `cancelled`
+bit.
+
+* `interrupt()` marks **the turn-scoped scopes that are live at that instant**
+  and bumps the epoch once. Nothing is marked for a later call to inherit.
+* Each store's `epoch_deadline_callback` answers the bump for **its own scope**:
+  `Interrupt` when that call is cancelled, `Continue(1)` otherwise. That is also
+  what stops a bump from assassinating a sibling call on the same extension —
+  previously any bump trapped every store of that extension whose deadline was
+  armed.
+* A scope **finishes** when its call returns (success, error or trap), so the
+  next call starts clean.
+* A **turn-scoped** call that starts while the turn is already cancelled still
+  inherits the cancel at checkout — which keeps the 2026-10-01 Windows hang fixed
+  (a cancel that races call setup is not absorbed). An **out-of-turn** call in
+  the same window starts clean, because the cancel is a statement about the turn.
+
+What the host no longer has: an `engine()` accessor that tests used to drive
+cancellation with. A bare epoch bump is not a cancel any more (the callback asks
+the call), so the rows that need a cancel call `interrupt()` — the product path.
+
+The kind is declared at the **call site**, not derived from the world: the
+`provider` world serves both a turn's `stream_completion` (`Turn`) and `/model`'s
+`list_models`, the identity operations and the login flow (`OutOfTurn`). The same
+holds for the `tool` world (`execute` is a turn call; `schema`/`specs` are
+registration) and for `command` (a slash command is out-of-turn).
+
 ## Cross-cutting: what "works everywhere" actually means here
 
 A requirement stated as applying to all platforms, in the requirements and design document, means the behavior is identical from the perspective of the agent's own logic and the extension ABI; it does not mean the underlying mechanism is identical. The `fs` scope-escape check is one function with one contract everywhere and two different, platform-specific canonicalization implementations underneath it. The cancellation flow is one behavior, kill everything a turn started, with a process-group kill on POSIX and a Job Object kill on Windows underneath it. Extension authors and first-party contributors alike should write to the contract, not to a mechanism, and platform-specific tests, not just platform-specific code, are what keeps the two from drifting apart silently; the Windows CI job being non-optional, per the testing plan, is the concrete enforcement of that principle rather than a formality.

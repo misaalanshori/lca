@@ -213,7 +213,7 @@ fn epoch_interruption_traps_within_fifty_milliseconds() {
 /// every store's deadline of one is what the increment consumes).
 fn attempt_epoch_latency() -> Option<Duration> {
     let (extension, _host) = load();
-    let engine = extension.engine().clone();
+    let handle = extension.clone();
 
     let watch = extension.clone();
     let spinner = std::thread::spawn(move || {
@@ -237,7 +237,11 @@ fn attempt_epoch_latency() -> Option<Duration> {
     }
 
     let started = Instant::now();
-    engine.increment_epoch();
+    // Gh #627: the requirement is about a *cancel* reaching a running call, and
+    // the product's cancel is `interrupt()` (mark the live call's scope, then
+    // bump). A bare `engine.increment_epoch()` no longer traps an uncancelled
+    // scope, by design - the deadline callback asks the call, not the world.
+    handle.interrupt();
     // Bounded join: a runner that stops scheduling the spinner thread
     // is reported as a missed attempt rather than hanging the test
     // into the CI ceiling. The thread self-heals - its store's epoch

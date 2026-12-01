@@ -127,7 +127,7 @@ fn serve_work(
         headers: request.headers,
         body: request.body,
     };
-    let (mut store, instance) = inner.checkout_serve_http()?;
+    let (mut store, instance) = inner.checkout_serve_http(CallKind::OutOfTurn)?;
     let outcome = instance
         .lca_ext_handler()
         .call_handle(&mut store, base_url, &wasm_request)

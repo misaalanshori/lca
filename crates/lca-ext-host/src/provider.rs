@@ -16,7 +16,7 @@ pub(super) fn provider_models_work(
     inner: &Inner,
     settings: &[(String, String)],
 ) -> Result<Vec<ModelInfo>, CallError> {
-    let (mut store, instance) = inner.checkout_provider()?;
+    let (mut store, instance) = inner.checkout_provider(CallKind::OutOfTurn)?;
     // Gh #258: the guest-export crossing (setting names, never values).
     lca_debug::wasm::event(
         "export.models.list",
@@ -79,7 +79,7 @@ pub(super) fn provider_stream_work(
     request: CompletionRequest,
     bridge: Arc<dyn EventSink>,
 ) -> Result<(), CallError> {
-    let (mut store, instance) = inner.checkout_provider()?;
+    let (mut store, instance) = inner.checkout_provider(CallKind::Turn)?;
     let wit_request = to_wit_request(&request);
     let created = instance
         .lca_ext_provider_completion()
@@ -146,7 +146,7 @@ pub(super) fn identity_simple_work(
     inner: &Inner,
     op: IdentityOp,
 ) -> Result<IdentityOutcome, CallError> {
-    let (mut store, instance) = inner.checkout_provider()?;
+    let (mut store, instance) = inner.checkout_provider(CallKind::OutOfTurn)?;
     let outcome = match op {
         IdentityOp::Login => instance
             .lca_ext_provider_identity()
@@ -164,7 +164,7 @@ pub(super) fn identity_simple_work(
 pub(super) fn identity_usage_work(
     inner: &Inner,
 ) -> Result<Result<Usage, IdentityOutcome>, CallError> {
-    let (mut store, instance) = inner.checkout_provider()?;
+    let (mut store, instance) = inner.checkout_provider(CallKind::OutOfTurn)?;
     let outcome = instance
         .lca_ext_provider_identity()
         .call_usage(&mut store)
@@ -194,7 +194,7 @@ fn from_wit_identity_usage(usage: wit_identity::TokenUsage) -> Usage {
 pub(super) fn login_options_work(
     inner: &Inner,
 ) -> Result<Vec<lca_protocol::LoginOption>, CallError> {
-    let (mut store, instance) = inner.checkout_provider()?;
+    let (mut store, instance) = inner.checkout_provider(CallKind::OutOfTurn)?;
     let options = instance
         .lca_ext_provider_login()
         .call_login_options(&mut store)
@@ -223,7 +223,7 @@ pub(super) fn login_submit_work(
     inner: &Inner,
     answer: lca_protocol::LoginAnswer,
 ) -> Result<Vec<(String, String)>, CallError> {
-    let (mut store, instance) = inner.checkout_provider()?;
+    let (mut store, instance) = inner.checkout_provider(CallKind::OutOfTurn)?;
     let wit_answer = wit_login::LoginAnswer {
         choice: answer.choice.clone(),
         values: answer

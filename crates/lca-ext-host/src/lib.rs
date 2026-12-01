@@ -62,6 +62,7 @@ mod host_imports;
 mod instance_cache;
 mod manifest;
 mod provider;
+mod scope;
 mod serve_http;
 mod tool_hooks;
 mod transform;
@@ -82,6 +83,7 @@ use provider::{
     IdentityOp, identity_simple_work, identity_usage_work, login_options_work, login_submit_work,
     provider_models_work, provider_stream_work,
 };
+use scope::{CallKind, CallScope, LiveScopes};
 use tool_hooks::{
     DispatchCommandSpec, InFlightGuard, catalog_specs_work, command_specs_work,
     execute_catalog_work, execute_work, invoke_work, schema_work,
@@ -251,6 +253,10 @@ struct HostState {
     /// which world the call came from, which is exactly what "the
     /// model chose this" means.
     tool_world_call: bool,
+    /// This call's cancellation scope (gh #627). `None` only between the
+    /// store's creation and its first `arm`, which is a window no guest code
+    /// runs in; the epoch callback treats it as "not cancelled".
+    scope: Option<Arc<CallScope>>,
 }
 
 impl WasiView for HostState {
@@ -294,6 +300,16 @@ pub struct ExtHost {
     /// mutating the process-wide environment (which is unsafe across parallel
     /// tests and would make every row depend on every other row).
     env_vars: Option<BTreeMap<String, String>>,
+    /// A ceiling on each store's component resource table (gh #627), applied at
+    /// `build_store`. `None` keeps wasmtime's default (a million entries, i.e.
+    /// effectively unbounded).
+    ///
+    /// It exists because a leaked `ResourceAny` and a live one are
+    /// indistinguishable until the table fills: with a ceiling, "the host drops
+    /// what it creates" becomes a claim a row can make in a second instead of a
+    /// claim about `AllocationTooLarge` after thousands of turns. Product hosts
+    /// leave it unset.
+    max_resources: Option<usize>,
 }
 
 impl ExtHost {
@@ -303,7 +319,20 @@ impl ExtHost {
             limits,
             env,
             env_vars: None,
+            max_resources: None,
         }
+    }
+
+    /// Cap each store's component resource table (gh #627).
+    ///
+    /// A leaked `ResourceAny` and a live one look identical until the table
+    /// fills, so the ceiling is what makes "the host drops what it creates"
+    /// checkable: with a small cap, a leak fails the call that crosses it and a
+    /// correct host keeps running. Product hosts leave it unset (wasmtime's
+    /// default is a million entries).
+    pub fn with_max_resources(mut self, max: usize) -> ExtHost {
+        self.max_resources = Some(max);
+        self
     }
 
     /// Resolve the `env` capability against a supplied map instead of the
@@ -584,7 +613,10 @@ impl ExtHost {
                 in_flight: AtomicU64::new(0),
                 last_fuel: AtomicU64::new(NO_CALL_YET),
                 interrupt_traps: AtomicU64::new(0),
-                interrupted: AtomicBool::new(false),
+                turn_cancel: AtomicBool::new(false),
+                scopes: LiveScopes::default(),
+                max_resources: self.max_resources,
+                epoch: AtomicU64::new(0),
                 cache: Mutex::new(InstanceCache::default()),
                 driver: driver::Driver::new(),
                 logs: Arc::new(Mutex::new(Vec::new())),
@@ -688,14 +720,30 @@ struct Inner {
     /// arrived before the guest started, and the row that owns FR-CONC-1 has to
     /// tell those two apart to claim what it says it claims.
     interrupt_traps: AtomicU64,
-    /// Set when this extension is interrupted during a turn (FR-CONC-1).
-    /// A bump that lands while the next store is still being built is
-    /// absorbed by `set_epoch_deadline`, whose target is measured from
-    /// the epoch at set time, so `build_store` re-arms it; the flag then
-    /// holds for the rest of the turn and is cleared by
-    /// `turn_started`. Without it, a cancel that races call setup is
-    /// lost and the guest spins (the 2026-10-01 Windows CI hang).
-    interrupted: AtomicBool,
+    /// Whether **the current turn** is cancelled (gh #627): set by
+    /// `interrupt`, cleared by `turn_started`, inherited only by a
+    /// [`CallKind::Turn`] scope that starts while it stands.
+    ///
+    /// This is what keeps the 2026-10-01 Windows hang fixed without the old
+    /// extension-wide latch: a cancel that races a turn call's setup still
+    /// reaches that call, because the call is part of the turn. An out-of-turn
+    /// world that starts in the same window does not inherit it, which is the
+    /// brick gh #627 is about.
+    turn_cancel: AtomicBool,
+    /// The call scopes that are live now (gh #627). `interrupt` marks the
+    /// turn-scoped ones; a finished call removes its own entry.
+    scopes: LiveScopes,
+    /// A ceiling on the component resource table, when the host set one
+    /// (gh #627). `None` leaves wasmtime's own default.
+    max_resources: Option<usize>,
+    /// The engine's epoch as the host has driven it (gh #627).
+    ///
+    /// Wasmtime bumps an epoch but does not expose the current value, and a
+    /// scope has to record *which* epoch it armed against - that is the whole
+    /// reason a bump older than the scope cannot reach it. One counter, bumped
+    /// by [`Inner::bump_epoch`] at every site that bumps the engine, is that
+    /// record; `WasmExtension::epoch` and the scope rows read it.
+    epoch: AtomicU64,
     /// #103: one live guest per world (the store owning its linear
     /// memory plus the instance bound to it). See `instance_cache`.
     cache: Mutex<InstanceCache>,
@@ -730,40 +778,74 @@ impl Inner {
         InFlightGuard { inner: self }
     }
 
+    /// Advance the engine's epoch and the host's record of it, together.
+    ///
+    /// Every bump site goes through here (gh #627): a scope records the epoch
+    /// it armed against, and two counters that could disagree would make that
+    /// record a guess.
+    fn bump_epoch(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.engine.increment_epoch();
+    }
+
     fn disable(&self) {
         self.enabled.store(false, Ordering::SeqCst);
         // #103: a disabled extension never serves from a stale guest.
         lock(&self.cache).clear();
     }
 
-    /// Reset a store for another call: full fuel, a fresh epoch
-    /// deadline, no parent call, and the lost-interrupt re-arm.
-    /// `build_store` runs this same tail for a fresh store, so both
-    /// paths arm identically (#103: the per-guest epoch accounting).
-    fn arm(&self, store: &mut Store<HostState>) -> Result<(), CallError> {
+    /// Reset a store for another call: a fresh scope, full fuel, an epoch
+    /// deadline installed from the epoch the scope saw, and no parent call.
+    /// `build_store` runs this same tail for a fresh store, so both paths arm
+    /// identically (#103's per-guest epoch accounting).
+    ///
+    /// `kind` is the call site's declaration (gh #627): only a turn-scoped call
+    /// inherits a turn that is already cancelled, and only turn-scoped scopes are
+    /// marked by `interrupt`. The deadline is **always** `current + 1`, never
+    /// measured from a latch: a world that starts after a cancel starts clean.
+    fn arm(&self, store: &mut Store<HostState>, kind: CallKind) -> Result<(), CallError> {
         // One epoch tick of grace: with epoch interruption enabled a store
-        // starts already past its deadline, so give every store one tick
-        // and let cancellation consume it (ADR-0014: the host, not the
-        // guest, decides when the deadline passes).
+        // starts already past its deadline, so give every store one tick and
+        // let cancellation consume it (ADR-0014: the host, not the guest,
+        // decides when the deadline passes).
+        let turn_cancelled = self.turn_cancel.load(Ordering::SeqCst);
+        let scope = self
+            .scopes
+            .begin(kind, turn_cancelled, || self.epoch.load(Ordering::SeqCst));
+        let inherited = scope.is_cancelled();
+        // The epoch the scope armed against is recorded before the deadline is
+        // installed, so the two cannot disagree: `set_epoch_deadline(1)` means
+        // "one tick past the epoch I just read".
         store.set_epoch_deadline(1);
+        store.data_mut().scope = Some(scope);
         store
             .set_fuel(self.limits.fuel_per_call)
             .map_err(|err| CallError::InvalidArguments(err.to_string()))?;
-        // A cached store may carry the previous call's parent: the
-        // `tools` import must never parent across calls (gh #77).
+        // A cached store may carry the previous call's parent: the `tools`
+        // import must never parent across calls (gh #77).
         store.data_mut().executing_call = None;
-        // Re-arm an interrupt that landed while this store was waiting:
-        // its epoch bump was absorbed by the deadline set above
-        // (`current_epoch + 1` from now), so without this the call would
-        // never trap. The check after the set closes the race for any
-        // interleaving with `interrupt` (FR-CONC-1).
-        if self.interrupted.load(Ordering::SeqCst) {
-            self.engine.increment_epoch();
+        // A turn call that starts while its turn is already cancelled has
+        // inherited the cancel, and no bump is coming for it (the interrupt that
+        // cancelled the turn has already run). Bump once so the trap lands at
+        // the guest's first checkpoint - the 2026-10-01 hang, scoped to the turn
+        // that caused it.
+        if inherited {
+            self.bump_epoch();
         }
         Ok(())
     }
 
-    fn build_store(&self) -> Result<Store<HostState>, CallError> {
+    /// Finish the call's scope: its bit is cleared and its entry drops out of
+    /// the live list, so a cancel that arrives afterwards cannot mark a call that
+    /// is over (gh #627).
+    fn finish_scope(&self, store: &mut Store<HostState>) {
+        let scope = store.data_mut().scope.take();
+        if let Some(scope) = scope {
+            self.scopes.finish(&scope);
+        }
+    }
+
+    fn build_store(&self, kind: CallKind) -> Result<Store<HostState>, CallError> {
         if !self.enabled.load(Ordering::SeqCst) {
             return Err(CallError::Disabled);
         }
@@ -794,10 +876,25 @@ impl Inner {
                     .worlds
                     .iter()
                     .any(|world| lca_ext_abi::parse_world(world) == Some(lca_ext_abi::World::Tool)),
+                scope: None,
             },
         );
         store.limiter(|state| &mut state.limits);
-        self.arm(&mut store)?;
+        // Gh #627: a resource-table ceiling, when the host set one. The leak
+        // this bounds is real - an undropped `ResourceAny` keeps its entry for
+        // the life of the cached store - so the ceiling is what makes "kept" and
+        // "leaked" different answers instead of the same answer, later.
+        if let Some(max) = self.max_resources {
+            store.data_mut().table.set_max_capacity(max);
+        }
+        // Gh #627: **the scope decides**, not the extension. An epoch bump
+        // reaches this store wherever it runs; answering `Interrupt` only when
+        // this call's own scope says so is what keeps a cancel from trapping a
+        // sibling call, and what makes a cancel that landed before this call
+        // harmless (the epoch it armed against is already past that bump).
+        store
+            .epoch_deadline_callback(|ctx| Ok(scope::deadline_action(ctx.data().scope.as_deref())));
+        self.arm(&mut store, kind)?;
         Ok(store)
     }
 }
@@ -863,13 +960,11 @@ impl WasmExtension {
         &self.inner.name
     }
 
-    /// This extension's epoch scope (#150): its own engine, so an
-    /// epoch bump here traps only this extension's running calls and
-    /// never a sibling's. Tests use it to drive cancellation the way
-    /// `interrupt` does without the flag and capability halves.
-    pub fn engine(&self) -> &Engine {
-        &self.inner.engine
-    }
+    // (The `engine()` accessor is gone as of gh #627: a bare epoch bump is no
+    // longer a cancel - each store's deadline callback asks its own call's
+    // scope - so a test that reached for the engine was reaching for a
+    // mechanism the product no longer has. `interrupt()` is the cancel, and
+    // `epoch()` reports the counter it drives.)
 
     /// Whether it is still enabled for this session (FR-EXT-7's data, and
     /// the disable bit FR-EXT-3/5 set).
@@ -927,6 +1022,29 @@ impl WasmExtension {
             NO_CALL_YET => None,
             used => Some(used),
         }
+    }
+
+    /// The engine epoch the host has driven this extension to (gh #627).
+    ///
+    /// Wasmtime bumps an epoch but does not expose the current value, so the
+    /// host keeps its own record; every bump goes through `Inner::bump_epoch`,
+    /// which moves both. A row reads it to say "a cancel with nothing running
+    /// does not bump" and "a cancel with a live call bumps once" without timing
+    /// anything.
+    pub fn epoch(&self) -> u64 {
+        self.inner.epoch.load(Ordering::SeqCst)
+    }
+
+    /// The epoch the most recent checkout armed against (gh #627): the number a
+    /// call's deadline was installed from.
+    pub fn last_armed_epoch(&self) -> u64 {
+        self.inner.scopes.last_armed_epoch()
+    }
+
+    /// Cancellation scopes that are live right now - a call is between its
+    /// checkout and its checkin (gh #627).
+    pub fn live_scopes(&self) -> usize {
+        self.inner.scopes.live_count()
     }
 
     /// Guests that trapped on the epoch a cancel bumps, since this extension

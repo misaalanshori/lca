@@ -115,7 +115,7 @@ fn to_hooks_tool_result_status(
 }
 
 pub(super) fn schema_work(inner: &Inner) -> Result<ToolSpec, CallError> {
-    let (mut store, instance) = inner.checkout_tool()?;
+    let (mut store, instance) = inner.checkout_tool(CallKind::OutOfTurn)?;
     let schema = instance
         .lca_ext_tool_schema()
         .call_get_schema(&mut store)
@@ -242,7 +242,7 @@ pub(super) fn execute_work(
     inner: &Inner,
     call: ToolCall,
 ) -> Result<lca_protocol::ToolResult, CallError> {
-    let (mut store, instance) = inner.checkout_tool()?;
+    let (mut store, instance) = inner.checkout_tool(CallKind::Turn)?;
     // The `tools` import parents through this store: a nested call
     // made while this execute runs carries this call's id (gh #77).
     store.data_mut().executing_call = Some(call.call_id.clone());
@@ -307,7 +307,7 @@ pub(super) fn execute_work(
 }
 
 pub(super) fn command_specs_work(inner: &Inner) -> Result<Vec<DispatchCommandSpec>, CallError> {
-    let (mut store, instance) = inner.checkout_command()?;
+    let (mut store, instance) = inner.checkout_command(CallKind::OutOfTurn)?;
     let spec = instance
         .lca_ext_command_spec()
         .call_get_spec(&mut store)
@@ -332,7 +332,7 @@ pub(super) fn invoke_work(
 ) -> Result<Vec<CommandEffect>, CallError> {
     // Command dispatch runs on the loop thread (gh #124): no questions.
     super::host_imports::without_dialogs(|| {
-        let (mut store, instance) = inner.checkout_command()?;
+        let (mut store, instance) = inner.checkout_command(CallKind::OutOfTurn)?;
         let effect = instance
             .lca_ext_invoke()
             .call_run(&mut store, argument)
@@ -378,7 +378,7 @@ fn to_effect(
 }
 
 pub(super) fn pre_tool_work(inner: &Inner, call: ToolCall) -> Result<HookAction, CallError> {
-    let (mut store, instance) = inner.checkout_hooks()?;
+    let (mut store, instance) = inner.checkout_hooks(CallKind::Turn)?;
     let action = instance
         .lca_ext_hook_pre_tool_use()
         .call_on_pre_tool_use(
@@ -412,7 +412,7 @@ pub(super) fn observe_work(
     status: Option<lca_protocol::TurnStatus>,
     attention: Option<&str>,
 ) -> Result<(), CallError> {
-    let (mut store, instance) = inner.checkout_hooks()?;
+    let (mut store, instance) = inner.checkout_hooks(CallKind::Turn)?;
     if let Some(observation) = observation {
         instance
             .lca_ext_hook_post_tool_use()
@@ -455,7 +455,7 @@ pub(super) fn observe_work(
 }
 
 pub(super) fn session_close_work(inner: &Inner) -> Result<(), CallError> {
-    let (mut store, instance) = inner.checkout_hooks()?;
+    let (mut store, instance) = inner.checkout_hooks(CallKind::OutOfTurn)?;
     instance
         .lca_ext_hook_session_close()
         .call_on_session_close(&mut store)
@@ -508,7 +508,7 @@ fn parse_catalog_spec(
 }
 
 pub(super) fn catalog_specs_work(inner: &Inner) -> Result<Vec<ToolSpec>, CallError> {
-    let (mut store, instance) = inner.checkout_tool_catalog()?;
+    let (mut store, instance) = inner.checkout_tool_catalog(CallKind::OutOfTurn)?;
     let specs = instance
         .lca_ext_catalog()
         .call_get_tools(&mut store)
@@ -522,7 +522,7 @@ pub(super) fn execute_catalog_work(
     name: &str,
     call: ToolCall,
 ) -> Result<lca_protocol::ToolResult, CallError> {
-    let (mut store, instance) = inner.checkout_tool_catalog()?;
+    let (mut store, instance) = inner.checkout_tool_catalog(CallKind::Turn)?;
     store.data_mut().executing_call = Some(call.call_id.clone());
     let guest_call = lca_ext_abi::host::tool_catalog::lca::ext::types::ToolCall {
         call_id: call.call_id,
@@ -582,7 +582,7 @@ pub(super) fn message_end_work(
     if inner.hooks_message.is_none() {
         return Ok(None);
     }
-    let (mut store, instance) = inner.checkout_hooks_message()?;
+    let (mut store, instance) = inner.checkout_hooks_message(CallKind::Turn)?;
     let out = instance
         .lca_ext_hook_message_end()
         .call_on_message_end(&mut store, role, text)
@@ -598,7 +598,7 @@ pub(super) fn tool_call_work(
     if inner.hooks_tool_call.is_none() {
         return Ok(lca_protocol::ToolCallPatch::default());
     }
-    let (mut store, instance) = inner.checkout_hooks_tool_call()?;
+    let (mut store, instance) = inner.checkout_hooks_tool_call(CallKind::Turn)?;
     let guest = lca_ext_abi::host::hooks_tool_call::lca::ext::types::ToolCall {
         call_id: call.call_id,
         name: call.name,
@@ -625,7 +625,7 @@ pub(super) fn tool_result_work(
     if inner.hooks_tool_result.is_none() {
         return Ok(lca_protocol::ToolResultPatch::default());
     }
-    let (mut store, instance) = inner.checkout_hooks_tool_result()?;
+    let (mut store, instance) = inner.checkout_hooks_tool_result(CallKind::Turn)?;
     use lca_ext_abi::host::hooks_tool_result::lca::ext::types as wit;
     let guest_call = wit::ToolCall {
         call_id: call.call_id.clone(),
@@ -662,7 +662,7 @@ pub(super) fn stream_event_work(
     if inner.hooks_stream.is_none() {
         return Ok(());
     }
-    let (mut store, instance) = inner.checkout_hooks_stream()?;
+    let (mut store, instance) = inner.checkout_hooks_stream(CallKind::Turn)?;
     instance
         .lca_ext_hook_stream_event()
         .call_on_stream_event(&mut store, provider, model, kind, data)
@@ -689,7 +689,7 @@ pub(super) fn turn_end_work(
     if inner.hooks_settle.is_none() {
         return Ok(lca_protocol::SettleDecision::default());
     }
-    let (mut store, instance) = inner.checkout_hooks_settle()?;
+    let (mut store, instance) = inner.checkout_hooks_settle(CallKind::Turn)?;
     let summary =
         lca_ext_abi::host::hooks_settle::exports::lca::ext::hook_turn_end::SettleSummary {
             rounds,
@@ -713,7 +713,7 @@ pub(super) fn before_settle_work(
     if inner.hooks_settle.is_none() {
         return Ok(lca_protocol::SettleDecision::default());
     }
-    let (mut store, instance) = inner.checkout_hooks_settle()?;
+    let (mut store, instance) = inner.checkout_hooks_settle(CallKind::Turn)?;
     let summary =
         lca_ext_abi::host::hooks_settle::exports::lca::ext::hook_turn_end::SettleSummary {
             rounds,
@@ -735,7 +735,7 @@ pub(super) fn before_compact_work(
     if inner.hooks_compaction.is_none() {
         return Ok(lca_protocol::CompactVerdict::Allow);
     }
-    let (mut store, instance) = inner.checkout_hooks_compaction()?;
+    let (mut store, instance) = inner.checkout_hooks_compaction(CallKind::Turn)?;
     let out = instance
         .lca_ext_hook_session_before_compact()
         .call_on_session_before_compact(&mut store, reason)
@@ -756,7 +756,7 @@ pub(super) fn compact_failed_work(
     if inner.hooks_compaction.is_none() {
         return Ok(());
     }
-    let (mut store, instance) = inner.checkout_hooks_compaction()?;
+    let (mut store, instance) = inner.checkout_hooks_compaction(CallKind::Turn)?;
     instance
         .lca_ext_hook_session_compact_failed()
         .call_on_session_compact_failed(&mut store, reason, error)
@@ -773,7 +773,7 @@ pub(super) fn cache_decision_work(
     if inner.hooks_cache.is_none() {
         return Ok(true);
     }
-    let (mut store, instance) = inner.checkout_hooks_cache()?;
+    let (mut store, instance) = inner.checkout_hooks_cache(CallKind::Turn)?;
     let out = instance
         .lca_ext_hook_cache_warming()
         .call_on_cache_warming_decision(&mut store, provider, model)
@@ -789,7 +789,7 @@ pub(super) fn trust_work(
     if inner.hooks_trust.is_none() {
         return Ok((lca_protocol::TrustVote::Undecided, false));
     }
-    let (mut store, instance) = inner.checkout_hooks_trust()?;
+    let (mut store, instance) = inner.checkout_hooks_trust(CallKind::Turn)?;
     let out = instance
         .lca_ext_hook_project_trust()
         .call_on_project_trust(&mut store, cwd)

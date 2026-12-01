@@ -56,7 +56,7 @@ pub(super) fn compact_work(
     inner: &Inner,
     records: Vec<lca_protocol::Record>,
 ) -> Result<String, CallError> {
-    let (mut store, instance) = inner.checkout_compaction()?;
+    let (mut store, instance) = inner.checkout_compaction(CallKind::Turn)?;
     let wit_records: Vec<_> = records.iter().map(to_wit_session_record).collect();
     let summary = instance
         .lca_ext_compact()
@@ -213,7 +213,7 @@ pub(super) fn transform_work(
     inner: &Inner,
     messages: Vec<lca_protocol::ChatMessage>,
 ) -> Result<Result<Vec<lca_protocol::ChatMessage>, String>, CallError> {
-    let (mut store, instance) = inner.checkout_transform()?;
+    let (mut store, instance) = inner.checkout_transform(CallKind::Turn)?;
     let wit_messages = to_wit_messages(&messages);
     let outcome = instance
         .lca_ext_transform()

@@ -101,26 +101,33 @@ impl InstanceCache {
 /// instantiate).
 macro_rules! cached_world {
     ($slot:ident, $checkout:ident, $checkin:ident, $pre:ident, $instance:ty, $missing:expr) => {
-        pub(super) fn $checkout(&self) -> Result<(Store<HostState>, $instance), CallError> {
+        pub(super) fn $checkout(
+            &self,
+            kind: CallKind,
+        ) -> Result<(Store<HostState>, $instance), CallError> {
             if let Some((mut store, instance)) = lock(&self.cache).$slot.take() {
                 if !self.enabled.load(Ordering::SeqCst) {
                     return Err(CallError::Disabled);
                 }
-                self.arm(&mut store)?;
+                self.arm(&mut store, kind)?;
                 return Ok((store, instance));
             }
             let pre = self.$pre.as_ref().ok_or_else(|| $missing)?;
-            let mut store = self.build_store()?;
+            let mut store = self.build_store(kind)?;
             let instance = pre
                 .instantiate(&mut store)
                 .map_err(|err| self.classify(err))?;
             Ok((store, instance))
         }
 
-        pub(super) fn $checkin(&self, store: Store<HostState>, instance: $instance) {
+        pub(super) fn $checkin(&self, mut store: Store<HostState>, instance: $instance) {
             // Gh #614: the fuel read-out hangs off the one path every world's
             // call takes back into the cache, so no future world can forget it.
             self.record_fuel(&store);
+            // Gh #627: the call is over, so its scope is over: finishing here
+            // is what makes "a cancel acts on the calls it found running" true
+            // for the next checkout instead of only for the first one.
+            self.finish_scope(&mut store);
             lock(&self.cache).$slot.replace((store, instance));
         }
     };

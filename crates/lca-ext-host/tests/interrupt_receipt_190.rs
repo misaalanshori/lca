@@ -3,7 +3,8 @@
 //!
 //! The turn-level rows can only see a stop reason, and `Cancelled` is produced by
 //! two different paths: the guest trapped on the epoch, or the cancel landed
-//! before the guest started (where `arm` carries the flag into the next call). The
+//! before the guest started (where a turn-scoped call inherits the turn's cancel
+//! at checkout, gh #627). The
 //! row that owns FR-CONC-1 must assert the first, so the host counts it:
 //! `WasmExtension::interrupt_traps` is incremented in `classify`, the one place
 //! every failed call passes through, on `Trap::Interrupt` and nothing else.
@@ -167,10 +168,11 @@ fn a_call_that_completes_is_not_counted_as_an_interrupt_trap() {
 }
 
 // Verifies: gh #190 - **a cancel with no call running traps nothing, and the next
-// call still ends cancelled.** This is the path that made the old turn row
-// ambiguous: the flag is carried into the next call by `arm`'s re-arm, so the turn
-// ends `Cancelled` without any guest ever trapping. Counting it as a trap would
-// make the receipt meaningless; losing the flag would hang the next call.
+// turn call still ends cancelled.** This is the path that made the old turn row
+// ambiguous: the turn's cancel is inherited by a turn-scoped checkout (gh #627),
+// so the turn ends `Cancelled` without any guest trapping at the instant of the
+// cancel. Counting it as a trap would make the receipt meaningless; losing it
+// would let a cancel that races call setup hang the next call.
 #[test]
 fn a_cancel_with_no_call_running_traps_nothing_and_the_next_call_still_cancels() {
     let handle = load("idle-cancel");
@@ -181,9 +183,12 @@ fn a_cancel_with_no_call_running_traps_nothing_and_the_next_call_still_cancels()
         0,
         "nothing was running when the cancel arrived"
     );
-    // The armed flag must still reach a guest that starts afterwards: this is the
-    // `arm` re-arm (`interrupted` -> one more epoch bump after the deadline is
-    // set), and it is the half that keeps a cancel from being absorbed.
+    // The turn's cancel must still reach a guest that starts afterwards: gh #627's
+    // `arm` gives a turn-scoped call the turn's cancel at checkout (and bumps once,
+    // because the interrupt that set it has already run). This is the half that
+    // keeps a cancel racing call setup from being absorbed - the 2026-10-01 hang -
+    // and it is scoped to turn calls, which is why an out-of-turn world that starts
+    // in the same window still runs.
     let outcome = handle.execute(&call("loop"));
     assert!(
         outcome.is_err(),

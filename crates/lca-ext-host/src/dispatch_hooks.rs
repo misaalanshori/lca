@@ -161,9 +161,9 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
                     self.0.send(event).is_ok()
                 }
             }
-            let engine = self.inner.engine.clone();
             let work_inner = self.inner.clone();
             let fail_inner = self.inner.clone();
+            let bump_inner = self.inner.clone();
             let extension = self.inner.name.clone();
             let mut join = tokio::task::spawn_blocking(move || {
                 provider_stream_work(&work_inner, request, Arc::new(Bridge(stx)))
@@ -181,8 +181,11 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
                         None => break,
                         Some(event) => if !sink.push(event) {
                             // Receiver gone: trap the guest so the blocking
-                            // work ends promptly, then drain the bridge.
-                            engine.increment_epoch();
+                            // work ends promptly, then drain the bridge. Gh
+                            // #627: the bump only reaches a scope that is
+                            // cancelled, so this no longer assassinates a
+                            // sibling call on the same extension.
+                            bump_inner.bump_epoch();
                             while srx.recv().await.is_some() {}
                             break;
                         },
@@ -403,10 +406,19 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
 
     fn interrupt(&self) {
         // FR-CONC-1: epoch interruption, independent of the fuel budget.
-        // Flag first: a store built concurrently must see it, because its
-        // own deadline is measured from the epoch *after* this bump.
-        self.inner.interrupted.store(true, Ordering::SeqCst);
-        self.inner.engine.increment_epoch();
+        //
+        // Gh #627: a cancel is a statement about **the turn**, not about the
+        // extension. It is recorded as the turn's, and it marks the turn-scoped
+        // calls that are live *now* - never the extension, so a UI render, a
+        // slash command or an inbound `serve-http` request that starts after
+        // this line starts clean (the brick this issue is about), and one that
+        // is running right now is not the turn's work and is left alone.
+        self.inner.turn_cancel.store(true, Ordering::SeqCst);
+        if self.inner.scopes.cancel_turn_calls() > 0 {
+            // The bump is what reaches a guest mid-execution; each store's
+            // deadline callback answers it for its own scope only.
+            self.inner.bump_epoch();
+        }
         // An epoch bump only fires at a guest code point, so a host import
         // blocked in a long wait would never see it: flag the capability
         // engine too, and the wait polls its way out (FR-CONC-1, NFR-21).
@@ -432,10 +444,12 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
     }
 
     fn turn_started(&self) {
-        // The turn boundary clears both halves of the previous turn's
-        // cancellation, so this turn's first call starts clean
-        // (FR-CONC-1).
-        self.inner.interrupted.store(false, Ordering::SeqCst);
+        // Gh #627: the boundary owns **the turn's own** cancellation record and
+        // nothing else. A call's scope clears itself when the call ends, so
+        // there is no latch here to clear; what a new turn must not inherit is
+        // the previous turn's cancel, which is this flag. The capability engine
+        // reset stays for native handles, which have no scopes (gh #97).
+        self.inner.turn_cancel.store(false, Ordering::SeqCst);
         self.inner.cap.reset_cancellation();
     }
 

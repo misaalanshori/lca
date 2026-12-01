@@ -159,19 +159,25 @@ fn epoch_interrupt_cancels_a_running_call() {
     );
     let extension = host.load(fixture(), manifest()).expect("loads");
 
-    let engine = extension.engine().clone();
     let watcher = extension.clone();
     let stopper = std::thread::spawn(move || {
-        // Wait for the guest to be running before bumping: a bump that
-        // lands while the store is still being built is absorbed by its
-        // deadline set (`current_epoch + 1` measured from then), which
-        // is the race this test used to be exposed to on a loaded
+        // Wait for the guest to be running before cancelling: a cancel that
+        // lands while the store is still being built is inherited by the call
+        // it belongs to (gh #627: a turn call starts cancelled when its turn
+        // is), which is the race this test used to be exposed to on a loaded
         // machine.
         while watcher.in_flight() == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
-        engine.increment_epoch();
+        // Gh #627: **a bare epoch bump is not a cancel any more.** Each store's
+        // deadline callback answers the epoch for its own call's scope, so the
+        // trap the product produces comes from `interrupt()` - which marks the
+        // live turn scope and then bumps. Driving the product path here is what
+        // keeps the row a statement about the product (the old shape used the
+        // bump because `interrupt` also set the extension-wide latch and
+        // cancelled the capability engine, and this row wanted neither).
+        watcher.interrupt();
     });
     let started = std::time::Instant::now();
     let err = extension.execute(&call("loop")).expect_err("interrupted");
@@ -520,13 +526,15 @@ fn an_epoch_bump_traps_a_guest_on_the_driver() {
     // Warm the driver so this row measures cancellation, not thread creation.
     extension.execute(&call("ok")).expect("warm");
 
-    let engine = extension.engine().clone();
     let watcher = extension.clone();
     let stopper = std::thread::spawn(move || {
         while watcher.in_flight() == 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        engine.increment_epoch();
+        // The product's cancel, not a bare bump: gh #627's deadline callback
+        // traps a store only for a cancelled scope, so a raw
+        // `engine.increment_epoch()` no longer reaches an uncancelled call.
+        watcher.interrupt();
     });
     let started = std::time::Instant::now();
     let err = extension.execute(&call("loop")).expect_err("interrupted");
@@ -541,6 +549,10 @@ fn an_epoch_bump_traps_a_guest_on_the_driver() {
     );
     // The trapped guest was evicted: the next call must succeed on a fresh
     // instance rather than resume a poisoned one.
+    // The turn boundary, as the product draws it: the cancel was about the turn
+    // that just ended, so a call belonging to the *next* turn starts clean
+    // (gh #627).
+    extension.turn_started();
     let after = extension
         .execute(&call("ok"))
         .expect("a fresh instance runs");
