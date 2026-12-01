@@ -28,12 +28,10 @@ pub type Proposals = BTreeMap<String, String>;
 /// process, so these vanish when it exits.
 #[derive(Debug, Default)]
 pub(crate) struct SessionGrants {
-    /// Canonical project keys trusted for this session.
-    pub(crate) trust: BTreeSet<String>,
-    /// Canonical project keys refused for this session (gh #80): the
-    /// trust prompt does not fire here. Refusal never overrides trust;
-    /// it only suppresses the ask.
-    pub(crate) distrust: BTreeSet<String>,
+    /// Canonical project keys with a session trust answer, at most one state
+    /// each (gh #630: a trust and a refusal can no longer both stand, so the
+    /// later answer wins and a refusal outranks a trust given before it).
+    pub(crate) trust: std::collections::BTreeMap<String, crate::trust::ProjectTrust>,
     /// Rules attached for this session.
     rules: RuleSet,
     /// Ad hoc `net` grants for this process only (`--allow-host`), keyed by
@@ -206,6 +204,17 @@ impl GrantStore {
         })
     }
 
+    /// Whether the store records trust for this canonical project key (gh #630).
+    ///
+    /// The raw flag, for `trust.rs` to resolve into [`crate::ProjectTrust`];
+    /// callers ask for the resolved state, never this.
+    pub(crate) fn persisted_trusted(&self, key: &str) -> bool {
+        self.data
+            .projects
+            .get(key)
+            .is_some_and(|entry| entry.trusted)
+    }
+
     /// The rule decision for one action: deny first, then allow, across
     /// session, project, and global scopes (ADR-0039).
     pub(crate) fn rule_decision(&self, project_dir: &Path, action: &Action) -> RuleMatch {
@@ -348,23 +357,6 @@ impl GrantStore {
         self.session.rules = RuleSet::default();
     }
 
-    /// Trust the project folder for this session only (never persisted).
-    pub fn trust_for_session(&mut self, project_dir: &Path) {
-        self.session.trust.insert(canonical_key(project_dir));
-    }
-
-    /// Whether the folder is trusted for this session.
-    pub fn is_trusted_for_session(&self, project_dir: &Path) -> bool {
-        self.session.trust.contains(&canonical_key(project_dir))
-    }
-
-    /// Whether the folder is trusted at all (persisted or session).
-    /// Forced distrust (`-na`) denies both reads until lifted.
-    pub fn is_trusted_here(&self, project_dir: &Path) -> bool {
-        !self.force_untrusted
-            && (self.is_trusted(project_dir) || self.is_trusted_for_session(project_dir))
-    }
-
     /// Whether an action is already granted for this project: a rule, the
     /// folder's trust plus the workspace-scoped analyzer, or a stored pattern.
     pub fn is_allowed(&self, project_dir: &Path, action: &Action) -> bool {
@@ -456,25 +448,20 @@ impl GrantStore {
         self.commit(staged)
     }
 
-    /// Project trust state, stored here rather than in the project (FR-PERM-19).
-    /// Forced distrust (`-na`) reads back denied until lifted.
-    pub fn is_trusted(&self, project_dir: &Path) -> bool {
-        !self.force_untrusted
-            && self
-                .data
-                .projects
-                .get(&canonical_key(project_dir))
-                .is_some_and(|entry| entry.trusted)
-    }
-
     /// Record trust state for this project (FR-PERM-19).
+    ///
+    /// **Revoking revokes every layer** (gh #630): `trusted == false` also drops
+    /// the project's session answer, so no field still says "trusted" after the
+    /// user revoked it - which is exactly what the old two-set shape got wrong
+    /// (`set_trusted(dir, false)` left the session trust standing, and the
+    /// folder stayed trusted for the rest of the run). Trusting explicitly
+    /// likewise drops a session refusal, because the answer just given is newer
+    /// than the refusal.
     pub fn set_trusted(&mut self, project_dir: &Path, trusted: bool) -> Result<(), Error> {
+        let key = canonical_key(project_dir);
         let mut staged = self.data.clone();
-        staged
-            .projects
-            .entry(canonical_key(project_dir))
-            .or_default()
-            .trusted = trusted;
+        staged.projects.entry(key.clone()).or_default().trusted = trusted;
+        self.session.trust.remove(&key);
         self.commit(staged)
     }
 

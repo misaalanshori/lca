@@ -22,6 +22,16 @@ Dates are UTC.
   no longer deadlock the interface or a tool that reads the store; and a decision
   that cannot be written is no longer applied in memory (gh #630). The error says
   the file and that nothing was changed.
+- **A project has one trust state, and revoking trust revokes every layer**
+  (gh #630). `set_trusted(folder, false)` cleared the persisted flag and left the
+  session trust standing, so a folder you had just untrusted kept auto-approving
+  workspace-scoped actions for the rest of the run; a session refusal also lost
+  to a session trust, which is the reverse of what a deny rule does. A project
+  now resolves to `not trusted` / `not trusted (for this session)` / `trusted (for
+  this session)` / `trusted`, one answer per project, and `/grants` prints which.
+  Both "no, just for this session" answers (the trust vote and `/trust`) recorded
+  nothing and now record the refusal, so the answer suppresses the question it
+  answered.
 
 ### Changed
 - **A tool's status, a message's role, a UI region, a turn's status and a session

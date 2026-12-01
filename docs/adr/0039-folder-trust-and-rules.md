@@ -366,3 +366,44 @@ Guards: `tests/regressions/630-rule-verb-erasure.rs` - the exploit verbatim, the
 version-1 store's asymmetry, the typed round trip through the file, the
 three-phase prompt (a modal does not hold the store; a revocation during the
 prompt wins; a duplicate answer records nothing), and the save rollback.
+
+## Addendum (2026-12-01, gh #630) — a project has one trust state
+
+The Decision above describes trust as a per-project flag plus the `-na`
+override. It was four overlapping fields in practice — the persisted `trusted`
+flag, a session trust set, a session distrust set, and `force_untrusted` — where
+each resolver knew about some of them. Two defects came out of that shape, and
+both are the same mistake: a field can be right while the answer is wrong.
+
+- `set_trusted(folder, false)` cleared the persisted flag and left the session
+  trust standing, so the folder stayed trusted for the run.
+- A session trust and a session distrust could both stand, and the *allowance*
+  won. A refusal outranking an allowance is this ADR's own rule for rules
+  (deny first, at any scope); trust was not following it.
+
+So a project resolves to **one** state - `Untrusted`, `SessionDistrusted`,
+`SessionTrusted`, `PersistedTrusted` - and the session layer is a map with at
+most one entry per project, which makes "both stand" unrepresentable rather
+than merely resolved in the right order. Revoking trust (`set_trusted(dir,
+false)`) drops the session entry as well, so the invariant is "no field says
+trusted after a revocation", and an explicit persisted trust clears a session
+refusal for the same reason in reverse: the newer answer is the one that holds.
+
+**`-na`/`--no-approve` stays a resolution input, not a fifth state.** It is a
+statement about the configuration ("never trust a folder in this run"), not
+about this folder, so it is asked first and answers `Untrusted` whatever the
+project says. Folding it into the per-project map would lose exactly that
+distinction: the map records what the user decided about *this* folder, and that
+decision has to survive the flag being lifted.
+
+Two no-ops fell out of the same audit and are fixed with it: the project-trust
+vote's unremembered "no" and `/trust`'s "stays untrusted for this session"
+recorded nothing, so the answer did not suppress the question it answered
+(`is_refused_for_session` stayed false and the gate re-asked).
+
+Guards: `tests/regressions/630-trust-and-platform-gates.rs` -
+`revoking_trust_revokes_every_layer` (the issue's own line),
+`a_session_distrust_outranks_a_session_trust`,
+`an_explicit_trust_clears_a_session_refusal`,
+`forced_untrusted_overrides_without_erasing_the_projects_own_state`,
+`a_version_one_store_keeps_its_persisted_trust`, and the two no-op rows.

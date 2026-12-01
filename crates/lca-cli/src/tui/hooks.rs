@@ -447,6 +447,12 @@ impl Ui {
                                 let _ = store.set_trusted(&cwd, trusted);
                             } else if trusted {
                                 store.trust_for_session(&cwd);
+                            } else {
+                                // Gh #630: an unremembered "no" used to record
+                                // nothing, so the vote that answered the
+                                // question did not suppress the question and
+                                // the next check asked again.
+                                store.distrust_for_session(&cwd);
                             }
                             return false;
                         }
@@ -535,6 +541,7 @@ impl Ui {
                                 store.trust_for_session(&cwd);
                                 format!("trusted {} for this session", cwd.display())
                             } else {
+                                store.distrust_for_session(&cwd);
                                 format!("{} stays untrusted for this session", cwd.display())
                             }
                         }
@@ -713,10 +720,14 @@ impl Ui {
             out.push(lca_ui::state::GrantEntry {
                 install_consent: true,
                 subject: "trust".to_string(),
-                detail: if store.is_trusted_here(&cwd) {
-                    "trusted".to_string()
-                } else {
-                    "untrusted (run /trust)".to_string()
+                // Gh #630: the resolved state in the user's words, so
+                // "refused for this session" and "nobody has answered" are not
+                // the same line (both used to read "untrusted").
+                detail: match store.project_trust(&cwd) {
+                    lca_permissions::ProjectTrust::Untrusted => {
+                        "untrusted (run /trust)".to_string()
+                    }
+                    state => state.word().to_string(),
                 },
                 revocable: false,
             });

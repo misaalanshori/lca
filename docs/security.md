@@ -34,6 +34,46 @@ A first request to an undeclared host offers a one-time ad hoc
 grant (`allow` persists it for the project); headless runs exit 4
 naming the host instead (see [CLI integration](cli-integration.md)).
 
+## A project has one trust state (gh #630)
+
+Trust used to be four overlapping fields: the `trusted` flag in
+`~/.lca/grants.json`, a session trust set, a session distrust set, and the
+`-na`/`--no-approve` flag. Two functions resolved them, each knowing about some
+of them, and two defects followed — both reachable, both fixed here:
+
+- **A revocation did not revoke.** `set_trusted(folder, false)` cleared the
+  persisted flag and left the session trust standing, so a folder you had just
+  untrusted kept auto-approving workspace-scoped commands and paths for the rest
+  of the run.
+- **A refusal lost to an allowance.** A session trust and a session distrust
+  could both stand, and `is_trusted_here` OR-ed the trust in — the reverse of
+  the rule a deny rule follows (ADR-0039: a refusal outranks an allowance).
+- **"No, just for this session" recorded nothing.** Both places that offer that
+  answer (the project-trust vote's unremembered "no", and `/trust`'s session
+  "no") forgot it, so the answer did not suppress the question it answered.
+
+A project now resolves to one state:
+
+| state | stored where | survives the run |
+|---|---|---|
+| not trusted | nothing to store | — |
+| not trusted (for this session) | the process | no |
+| trusted (for this session) | the process | no |
+| trusted | `~/.lca/grants.json` | yes |
+
+The session state is a map with **at most one entry per project**, so a trust
+and a refusal cannot both stand: the later answer replaces the earlier one, and
+a refusal therefore outranks a trust given before it. Revoking trust drops
+**both** layers, so nothing still says "trusted" afterwards; an explicit
+`trusted: true` clears a session refusal, because the newer answer is the one
+that holds. `-na` is not a fifth state: it is a statement about the
+configuration, so it is asked first and answers "not trusted" whatever the
+project's own state is — lifting it restores exactly what the project said.
+
+`/trust` prints the state in those words, so "not trusted (for this session)" and
+"nobody has answered" are no longer the same line.
+
+
 ## A rule's verb bounds its action kind (gh #630)
 
 A rule is about **one kind of action**, and the verb is what says which:

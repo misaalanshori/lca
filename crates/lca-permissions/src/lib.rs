@@ -45,6 +45,9 @@ pub use prompt::{
     SharedDialogs, SharedPrompt,
 };
 pub use store::{Error, GrantStore, ProposalDiff, Proposals, canonical_key, proposal_hash};
+// The one per-project trust state (gh #630): a caller that needs *why* a folder
+// is trusted asks for this rather than combining the old booleans.
+pub use trust::ProjectTrust;
 
 // ---------------------------------------------------------------------------
 // Filesystem scopes (ADR-0005, capability catalog `fs`)

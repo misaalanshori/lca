@@ -40,6 +40,10 @@ mod mutation_sweep;
 // approving writes and commands), across the store's own round trip.
 #[path = "630-rule-verb-erasure.rs"]
 mod rule_verb_erasure;
+// Gh #630 slice 2: one trust state per project, the platform's own names and
+// shapes at the gates, and the cross-process save.
+#[path = "630-trust-and-platform-gates.rs"]
+mod trust_and_platform_gates;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;
