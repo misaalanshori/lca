@@ -123,13 +123,13 @@ fn through_slot(
     let root = scratch(tag);
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
     let slot = SharedPrompt::default();
     let (prompt, seen) = Fixed::new(decision);
     slot.set(Arc::new(Mutex::new(prompt)));
     let mut via_slot = slot.clone();
     let outcome = lca_permissions::authorize(
-        &mut store,
+        &store,
         &project,
         &outside_write(),
         None,
@@ -233,11 +233,11 @@ fn an_empty_slot_denies_with_or_without_hints() {
     let root = scratch("empty-slot");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
     for annotations in [None, Some(all_hints())] {
         let mut slot = SharedPrompt::default();
         let outcome = lca_permissions::authorize(
-            &mut store,
+            &store,
             &project,
             &outside_write(),
             None,

@@ -66,11 +66,10 @@ fn always_approval_persists_across_reloads() {
         cwd: project.clone(),
     };
 
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![Decision::Always]);
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
-            .expect("authorize");
+    let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
+        .expect("authorize");
     assert!(outcome.allowed());
     assert_eq!(prompt.asked.len(), 1);
 
@@ -81,7 +80,7 @@ fn always_approval_persists_across_reloads() {
     );
     assert!(
         lca_permissions::authorize(
-            &mut GrantStore::open(&store_path(&root)).expect("open"),
+            &std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open")),
             &project,
             &action,
             None,
@@ -106,9 +105,9 @@ fn approvals_are_never_written_inside_the_project() {
     };
 
     let before: Vec<_> = std::fs::read_dir(&project).expect("read").collect();
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![Decision::Always]);
-    lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
+    lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
         .expect("authorize");
     let after: Vec<_> = std::fs::read_dir(&project).expect("read").collect();
     assert_eq!(
@@ -133,14 +132,14 @@ fn keys_by_the_canonical_project_path() {
         cwd: project.clone(),
     };
 
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![Decision::Always]);
-    lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
+    lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
         .expect("authorize");
 
     // A different spelling of the same directory finds the same entry.
     let spelled_out = root.join(".").join("project");
-    assert!(store.is_allowed(&spelled_out, &action));
+    assert!(store.lock().unwrap().is_allowed(&spelled_out, &action));
 }
 
 #[test]
@@ -153,20 +152,22 @@ fn once_approvals_do_not_persist() {
         cwd: project.clone(),
     };
 
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![Decision::Once]);
     assert!(
-        lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
+        lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
             .expect("authorize")
             .allowed()
     );
 
-    let mut reloaded = GrantStore::open(&store_path(&root)).expect("reopen");
-    assert!(!reloaded.is_allowed(&project, &action), "once is once");
+    let reloaded = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("reopen"));
+    assert!(
+        !reloaded.lock().unwrap().is_allowed(&project, &action),
+        "once is once"
+    );
     let mut prompt = ScriptedPrompt::new(vec![Decision::Denied]);
-    let outcome =
-        lca_permissions::authorize(&mut reloaded, &project, &action, None, &mut prompt, None)
-            .expect("authorize");
+    let outcome = lca_permissions::authorize(&reloaded, &project, &action, None, &mut prompt, None)
+        .expect("authorize");
     assert!(outcome.denied());
     assert_eq!(prompt.asked.len(), 1, "it asks again");
 }
@@ -180,13 +181,12 @@ fn denials_store_nothing() {
         command: "rm -rf /".into(),
         cwd: project.clone(),
     };
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![Decision::Denied]);
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
-            .expect("authorize");
+    let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
+        .expect("authorize");
     assert!(outcome.denied());
-    assert!(!store.is_allowed(&project, &action));
+    assert!(!store.lock().unwrap().is_allowed(&project, &action));
     let saved = std::fs::read_to_string(store_path(&root)).unwrap_or_default();
     assert!(
         !saved.contains("rm -rf"),
@@ -208,20 +208,14 @@ fn proposals_alone_never_authorize() {
     };
     let props = proposals(&[("git status", "read-only git")]);
 
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     // The review prompt shows what the project file would add; the user has
-    // not approved this set, so nothing is copied into the user store.
+    // not approved this set, so nothing is copied into the user store.lock().unwrap().
     let mut prompt = ScriptedPrompt::new(vec![Decision::Denied]);
     prompt.review_answer = false;
-    let outcome = lca_permissions::authorize(
-        &mut store,
-        &project,
-        &action,
-        Some(&props),
-        &mut prompt,
-        None,
-    )
-    .expect("authorize");
+    let outcome =
+        lca_permissions::authorize(&store, &project, &action, Some(&props), &mut prompt, None)
+            .expect("authorize");
     assert!(outcome.denied(), "a proposal has no force until approved");
     assert_eq!(prompt.asked.len(), 1);
 }
@@ -235,18 +229,18 @@ fn changed_proposals_prompt_with_the_difference() {
     std::fs::create_dir_all(&project).expect("mkdir");
 
     let v1 = proposals(&[("git status", "read-only git"), ("cargo build", "build")]);
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![Decision::Always]);
     let action = Action::Shell {
         command: "cargo build".into(),
         cwd: project.clone(),
     };
-    lca_permissions::authorize(&mut store, &project, &action, Some(&v1), &mut prompt, None)
+    lca_permissions::authorize(&store, &project, &action, Some(&v1), &mut prompt, None)
         .expect("first review");
     assert_eq!(prompt.reviews.len(), 1, "the first set is reviewed");
     assert!(prompt.reviews[0].added.len() == 2 && prompt.reviews[0].removed.is_empty());
     assert!(
-        store.is_allowed(&project, &action),
+        store.lock().unwrap().is_allowed(&project, &action),
         "approved proposals are copied into the user store"
     );
 
@@ -256,15 +250,8 @@ fn changed_proposals_prompt_with_the_difference() {
         cwd: project.clone(),
     };
     let mut prompt2 = ScriptedPrompt::new(vec![Decision::Always]);
-    lca_permissions::authorize(
-        &mut store,
-        &project,
-        &action2,
-        Some(&v2),
-        &mut prompt2,
-        None,
-    )
-    .expect("second review");
+    lca_permissions::authorize(&store, &project, &action2, Some(&v2), &mut prompt2, None)
+        .expect("second review");
     assert_eq!(prompt2.reviews.len(), 1, "a changed set re-prompts");
     let diff = &prompt2.reviews[0];
     assert_eq!(diff.added.keys().collect::<Vec<_>>(), vec!["cargo clippy"]);
@@ -280,7 +267,7 @@ fn changed_proposals_prompt_with_the_difference() {
         cwd: project.clone(),
     };
     assert!(
-        !store.is_allowed(&project, &old),
+        !store.lock().unwrap().is_allowed(&project, &old),
         "removed proposals stop applying"
     );
 }
@@ -291,15 +278,15 @@ fn rejecting_a_proposal_diff_keeps_the_old_set() {
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
     let v1 = proposals(&[("git status", "read-only")]);
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![Decision::Denied]);
     let action = Action::Shell {
         command: "git status".into(),
         cwd: project.clone(),
     };
-    lca_permissions::authorize(&mut store, &project, &action, Some(&v1), &mut prompt, None)
+    lca_permissions::authorize(&store, &project, &action, Some(&v1), &mut prompt, None)
         .expect("review");
-    assert!(store.is_allowed(&project, &action));
+    assert!(store.lock().unwrap().is_allowed(&project, &action));
 
     let v2 = proposals(&[("git push", "pushes")]);
     let mut prompt2 = ScriptedPrompt::new(vec![Decision::Denied]);
@@ -309,15 +296,15 @@ fn rejecting_a_proposal_diff_keeps_the_old_set() {
         cwd: project.clone(),
     };
     let outcome =
-        lca_permissions::authorize(&mut store, &project, &push, Some(&v2), &mut prompt2, None)
+        lca_permissions::authorize(&store, &project, &push, Some(&v2), &mut prompt2, None)
             .expect("authorize");
     assert!(outcome.denied());
     assert!(
-        !store.is_allowed(&project, &push),
+        !store.lock().unwrap().is_allowed(&project, &push),
         "the rejected set never applies"
     );
     assert!(
-        store.is_allowed(&project, &action),
+        store.lock().unwrap().is_allowed(&project, &action),
         "the old approved set still holds"
     );
 }
@@ -329,9 +316,16 @@ fn trust_state_persists_per_canonical_path() {
     let root = scratch("trust");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
-    assert!(!store.is_trusted(&project), "distrust by default");
-    store.set_trusted(&project, true).expect("save");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
+    assert!(
+        !store.lock().unwrap().is_trusted(&project),
+        "distrust by default"
+    );
+    store
+        .lock()
+        .unwrap()
+        .set_trusted(&project, true)
+        .expect("save");
     let reloaded = GrantStore::open(&store_path(&root)).expect("reopen");
     assert!(reloaded.is_trusted(&project));
 }
@@ -343,14 +337,18 @@ fn shell_patterns_match_predictably() {
     let root = scratch("patterns");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     // Gh #630: a shell approval names `shell`. A bare pattern is a version-1
     // rule, which now admits reads only - see the legacy row in the gh #630
     // regression file.
     store
+        .lock()
+        .unwrap()
         .approve_pattern(&project, ScopedRule::new(RuleVerb::Shell, "git status"))
         .expect("save");
     store
+        .lock()
+        .unwrap()
         .approve_pattern(&project, ScopedRule::new(RuleVerb::Shell, "cargo test*"))
         .expect("save");
 
@@ -370,14 +368,14 @@ fn shell_patterns_match_predictably() {
         command: "cargo build".into(),
         cwd: project.clone(),
     };
-    assert!(store.is_allowed(&project, &status));
+    assert!(store.lock().unwrap().is_allowed(&project, &status));
     assert!(
-        !store.is_allowed(&project, &push),
+        !store.lock().unwrap().is_allowed(&project, &push),
         "exact patterns stay exact"
     );
-    assert!(store.is_allowed(&project, &test_one));
+    assert!(store.lock().unwrap().is_allowed(&project, &test_one));
     assert!(
-        !store.is_allowed(&project, &build),
+        !store.lock().unwrap().is_allowed(&project, &build),
         "wildcards are not prefixes"
     );
 }
@@ -412,9 +410,17 @@ fn extension_enablement_persists_per_project() {
     std::fs::create_dir_all(&project).expect("mkdir project");
     let path = dir.join("grants.json");
 
-    let mut store = GrantStore::open(&path).expect("store");
-    assert_eq!(store.extension_enabled(&project, "openai-compatible"), None);
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("store"));
+    assert_eq!(
+        store
+            .lock()
+            .unwrap()
+            .extension_enabled(&project, "openai-compatible"),
+        None
+    );
     store
+        .lock()
+        .unwrap()
         .set_extension_enabled(&project, "openai-compatible", false)
         .expect("disable");
     drop(store);
@@ -448,13 +454,19 @@ fn adhoc_net_grants_persist_per_project() {
     std::fs::create_dir_all(&other).expect("mkdir other");
     let path = dir.join("grants.json");
 
-    let mut store = GrantStore::open(&path).expect("store");
-    assert!(store.net_patterns(&project).is_empty());
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("store"));
+    assert!(store.lock().unwrap().net_patterns(&project).is_empty());
     store
+        .lock()
+        .unwrap()
         .approve_net_pattern(&project, "llm.example.com:8443")
         .expect("approve");
     assert!(
-        store.approve_net_pattern(&project, "workspace").is_err(),
+        store
+            .lock()
+            .unwrap()
+            .approve_net_pattern(&project, "workspace")
+            .is_err(),
         "fs vocabulary refused"
     );
     drop(store);
@@ -523,8 +535,10 @@ fn an_empty_store_grants_nothing() {
 #[test]
 fn approving_an_invalid_net_pattern_is_a_validation_error() {
     let root = scratch("bad-pattern");
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let err = store
+        .lock()
+        .unwrap()
         .approve_net_pattern(&root, "*")
         .expect_err("bare wildcard refused");
     assert!(
@@ -550,18 +564,17 @@ fn an_always_net_approval_persists_as_an_adhoc_grant() {
     let root = scratch("net-adhoc");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&store_path(&root)).expect("store");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("store"));
     let action = Action::Net {
         host: "llm.example.com".to_string(),
     };
 
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &action, None, &mut Always, None)
-            .expect("auth");
+    let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut Always, None)
+        .expect("auth");
     assert!(outcome.allowed);
     assert_eq!(outcome.stored_pattern.as_deref(), Some("llm.example.com"));
     assert_eq!(
-        store.net_patterns(&project),
+        store.lock().unwrap().net_patterns(&project),
         vec!["llm.example.com".to_string()],
         "stored in the net vocabulary"
     );
@@ -576,7 +589,7 @@ fn an_always_net_approval_persists_as_an_adhoc_grant() {
             false
         }
     }
-    let again = lca_permissions::authorize(&mut store, &project, &action, None, &mut Panic, None)
+    let again = lca_permissions::authorize(&store, &project, &action, None, &mut Panic, None)
         .expect("authorize");
     assert!(again.allowed);
     assert!(!again.prompted, "the stored grant already covers it");
@@ -595,12 +608,14 @@ fn yolo_approves_and_records_like_an_always_answer() {
         cwd: project.clone(),
     };
 
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
-    store.set_permission_mode(lca_permissions::PermissionMode::Yolo);
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
+    store
+        .lock()
+        .unwrap()
+        .set_permission_mode(lca_permissions::PermissionMode::Yolo);
     let mut prompt = ScriptedPrompt::new(vec![]);
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
-            .expect("authorize");
+    let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
+        .expect("authorize");
     assert!(outcome.allowed(), "yolo allows");
     assert!(!outcome.prompted, "without asking");
     assert!(outcome.yolo, "and flags the decision for the session log");
@@ -613,9 +628,8 @@ fn yolo_approves_and_records_like_an_always_answer() {
 
     // The pattern is a real grant: a second call is allowed through the
     // ordinary path, with no yolo flag needed.
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
-            .expect("authorize");
+    let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
+        .expect("authorize");
     assert!(outcome.allowed());
     assert!(!outcome.prompted);
     assert!(!outcome.yolo, "a stored pattern is not a yolo decision");
@@ -628,8 +642,10 @@ fn yolo_still_honours_a_deny_rule() {
     let root = scratch("yolo-deny");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             lca_permissions::RuleScope::Project,
@@ -637,16 +653,18 @@ fn yolo_still_honours_a_deny_rule() {
             "rm -rf *",
         )
         .expect("deny rule");
-    store.set_permission_mode(lca_permissions::PermissionMode::Yolo);
+    store
+        .lock()
+        .unwrap()
+        .set_permission_mode(lca_permissions::PermissionMode::Yolo);
 
     let action = Action::Shell {
         command: "rm -rf /tmp/x".into(),
         cwd: std::path::PathBuf::from("/tmp"),
     };
     let mut prompt = ScriptedPrompt::new(vec![]);
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
-            .expect("authorize");
+    let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
+        .expect("authorize");
     assert!(!outcome.allowed(), "the explicit deny rule wins");
     assert!(outcome.denied_by_rule);
     assert!(!outcome.yolo);
@@ -661,12 +679,12 @@ fn reads_outside_the_workspace_do_not_prompt() {
     let root = scratch("read-auto");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![]);
     let read = Action::ReadPath {
         path: PathBuf::from("/etc/hostname"),
     };
-    let outcome = lca_permissions::authorize(&mut store, &project, &read, None, &mut prompt, None)
+    let outcome = lca_permissions::authorize(&store, &project, &read, None, &mut prompt, None)
         .expect("authorize");
     assert!(outcome.allowed());
     assert!(!outcome.prompted, "no prompt for a read");
@@ -675,6 +693,8 @@ fn reads_outside_the_workspace_do_not_prompt() {
 
     // A deny rule still refuses it.
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             lca_permissions::RuleScope::Project,
@@ -682,7 +702,7 @@ fn reads_outside_the_workspace_do_not_prompt() {
             "/etc/*",
         )
         .expect("deny rule");
-    let outcome = lca_permissions::authorize(&mut store, &project, &read, None, &mut prompt, None)
+    let outcome = lca_permissions::authorize(&store, &project, &read, None, &mut prompt, None)
         .expect("authorize");
     assert!(!outcome.allowed(), "the deny rule beats the read cut");
     assert!(outcome.denied_by_rule);
@@ -696,12 +716,12 @@ fn writes_outside_the_workspace_still_prompt_in_ask_mode() {
     let root = scratch("write-ask");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&store_path(&root)).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     let mut prompt = ScriptedPrompt::new(vec![Decision::Denied]);
     let write = Action::WritePath {
         path: PathBuf::from("/etc/hosts"),
     };
-    let outcome = lca_permissions::authorize(&mut store, &project, &write, None, &mut prompt, None)
+    let outcome = lca_permissions::authorize(&store, &project, &write, None, &mut prompt, None)
         .expect("authorize");
     assert!(!outcome.allowed());
     assert!(outcome.prompted, "a write outside the workspace asks");
@@ -758,7 +778,8 @@ fn the_shared_prompt_slot_forwards_hints_to_the_installed_prompt() {
         let root = scratch(&format!("shared-prompt-hints-{tag}"));
         let project = root.join("project");
         std::fs::create_dir_all(&project).expect("mkdir");
-        let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+        let store =
+            std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
         let slot = lca_permissions::SharedPrompt::default();
         let recorder = std::sync::Arc::new(std::sync::Mutex::new(Recording {
             surfaces: Vec::new(),
@@ -766,7 +787,7 @@ fn the_shared_prompt_slot_forwards_hints_to_the_installed_prompt() {
         slot.set(recorder.clone());
         let mut via_slot = slot.clone();
         let outcome = lca_permissions::authorize(
-            &mut store,
+            &store,
             &project,
             &action,
             None,
@@ -852,17 +873,12 @@ fn annotated_prompts_show_hints_without_changing_decisions() {
         let root = scratch(&format!("annotated-prompt-{tag}"));
         let project = root.join("project");
         std::fs::create_dir_all(&project).expect("mkdir");
-        let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+        let store =
+            std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
         let mut prompt = Recording { asked: Vec::new() };
-        let outcome = lca_permissions::authorize(
-            &mut store,
-            &project,
-            &action,
-            None,
-            &mut prompt,
-            annotations,
-        )
-        .expect("authorize");
+        let outcome =
+            lca_permissions::authorize(&store, &project, &action, None, &mut prompt, annotations)
+                .expect("authorize");
         assert!(!outcome.allowed(), "the scripted prompt denies");
         assert!(outcome.prompted, "a shell command asks");
         assert_eq!(prompt.asked.len(), 1);
@@ -872,8 +888,11 @@ fn annotated_prompts_show_hints_without_changing_decisions() {
         let root = scratch(&format!("annotated-rule-{tag}"));
         let project = root.join("project");
         std::fs::create_dir_all(&project).expect("mkdir");
-        let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+        let store =
+            std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
         store
+            .lock()
+            .unwrap()
             .add_rule(
                 &project,
                 lca_permissions::RuleScope::Project,
@@ -886,15 +905,9 @@ fn annotated_prompts_show_hints_without_changing_decisions() {
             )
             .expect("rule");
         let mut prompt = Recording { asked: Vec::new() };
-        let outcome = lca_permissions::authorize(
-            &mut store,
-            &project,
-            &action,
-            None,
-            &mut prompt,
-            annotations,
-        )
-        .expect("authorize");
+        let outcome =
+            lca_permissions::authorize(&store, &project, &action, None, &mut prompt, annotations)
+                .expect("authorize");
         assert!(outcome.allowed(), "the allow rule allows");
         assert!(
             prompt.asked.is_empty(),

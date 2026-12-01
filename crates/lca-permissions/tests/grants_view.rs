@@ -2,7 +2,7 @@
 //! the public API and then reads the consequence back - after a reload where the
 //! promise is persistence - rather than comparing a field to itself.
 //!
-//! The mutation baseline left 31 survivors in `store.rs`, and almost all of them
+//! The mutation baseline left 31 survivors in `store.lock().unwrap().rs`, and almost all of them
 //! were accessors whose body was replaced by an empty value (`vec![]`,
 //! `Ok(())`, `None`, `true`, `false`): with no row asserting *content*, "returns
 //! nothing" is indistinguishable from "returns what was stored". A row that
@@ -45,17 +45,25 @@ fn the_grants_view_reads_back_what_was_approved() {
     std::fs::create_dir_all(&project).expect("mkdir");
     let path = root.join("grants.json");
 
-    let mut store = GrantStore::open(&path).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("open"));
     store
+        .lock()
+        .unwrap()
         .approve_pattern(&project, "shell: cargo build")
         .expect("approve");
     store
+        .lock()
+        .unwrap()
         .approve_pattern(&project, "shell: git status")
         .expect("approve second");
     store
+        .lock()
+        .unwrap()
         .set_extension_enabled(&project, "skills", false)
         .expect("disable skills");
     store
+        .lock()
+        .unwrap()
         .set_extension_enabled(&project, "formatter", true)
         .expect("enable formatter");
     drop(store);
@@ -103,31 +111,42 @@ fn a_revoked_pattern_stops_being_granted() {
     std::fs::create_dir_all(&project).expect("mkdir");
     let path = root.join("grants.json");
 
-    let mut store = GrantStore::open(&path).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("open"));
     store
+        .lock()
+        .unwrap()
         .approve_pattern(&project, "shell: make")
         .expect("approve");
     store
+        .lock()
+        .unwrap()
         .approve_net_pattern(&project, "api.example.com:443")
         .expect("net approve");
-    assert_eq!(store.patterns(&project), vec!["shell: make".to_string()]);
     assert_eq!(
-        store.net_patterns(&project),
+        store.lock().unwrap().patterns(&project),
+        vec!["shell: make".to_string()]
+    );
+    assert_eq!(
+        store.lock().unwrap().net_patterns(&project),
         vec!["api.example.com:443".to_string()]
     );
 
     store
+        .lock()
+        .unwrap()
         .revoke_pattern(&project, "shell: make")
         .expect("revoke");
     store
+        .lock()
+        .unwrap()
         .revoke_net_pattern(&project, "api.example.com:443")
         .expect("net revoke");
     assert!(
-        store.patterns(&project).is_empty(),
+        store.lock().unwrap().patterns(&project).is_empty(),
         "the revoked shell pattern is gone"
     );
     assert!(
-        store.net_patterns(&project).is_empty(),
+        store.lock().unwrap().net_patterns(&project).is_empty(),
         "the revoked net pattern is gone"
     );
     drop(store);
@@ -150,30 +169,40 @@ fn a_session_net_grant_reads_back_and_never_doubles_up() {
     std::fs::create_dir_all(&project).expect("mkdir");
     let path = root.join("grants.json");
 
-    let mut store = GrantStore::open(&path).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("open"));
     store
+        .lock()
+        .unwrap()
         .attach_session_net_pattern(&project, "one.example.com:443")
         .expect("attach");
     assert!(
-        store.session_net_pattern(&project, "one.example.com:443"),
+        store
+            .lock()
+            .unwrap()
+            .session_net_pattern(&project, "one.example.com:443"),
         "the attached grant is session-scoped"
     );
     assert!(
-        !store.session_net_pattern(&project, "two.example.com:443"),
+        !store
+            .lock()
+            .unwrap()
+            .session_net_pattern(&project, "two.example.com:443"),
         "and a pattern nobody attached is not"
     );
     assert_eq!(
-        store.net_patterns(&project),
+        store.lock().unwrap().net_patterns(&project),
         vec!["one.example.com:443".to_string()],
         "it joins the view the capability engine reads"
     );
 
     // The same pattern, now persisted too: one entry, not two.
     store
+        .lock()
+        .unwrap()
         .approve_net_pattern(&project, "one.example.com:443")
         .expect("persist");
     assert_eq!(
-        store.net_patterns(&project),
+        store.lock().unwrap().net_patterns(&project),
         vec!["one.example.com:443".to_string()],
         "a persisted grant of the same pattern is not listed twice"
     );
@@ -220,9 +249,9 @@ fn a_persisted_net_pattern_that_no_longer_parses_is_skipped() {
     .to_string();
     std::fs::write(&path, body).expect("write store");
 
-    let store = GrantStore::open(&path).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("open"));
     assert_eq!(
-        store.net_patterns(&project),
+        store.lock().unwrap().net_patterns(&project),
         vec!["api.example.com:443".to_string()],
         "the parseable pattern is kept and the fs-vocabulary one is skipped"
     );
@@ -240,8 +269,10 @@ fn removing_a_rule_reports_it_and_persists_the_removal() {
     std::fs::create_dir_all(&project).expect("mkdir");
     let path = root.join("grants.json");
 
-    let mut store = GrantStore::open(&path).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("open"));
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             lca_permissions::RuleScope::Project,
@@ -251,6 +282,8 @@ fn removing_a_rule_reports_it_and_persists_the_removal() {
         .expect("add");
     assert!(
         store
+            .lock()
+            .unwrap()
             .remove_rule(
                 &project,
                 lca_permissions::RuleScope::Project,
@@ -262,6 +295,8 @@ fn removing_a_rule_reports_it_and_persists_the_removal() {
     );
     assert!(
         !store
+            .lock()
+            .unwrap()
             .remove_rule(
                 &project,
                 lca_permissions::RuleScope::Project,
@@ -288,7 +323,7 @@ fn removing_a_rule_reports_it_and_persists_the_removal() {
 }
 
 // Verifies: gh #415 - opening a store path that exists but cannot be *read* is
-// an error, not an empty store. The `open` guard treated every error as
+// an error, not an empty store.lock().unwrap(). The `open` guard treated every error as
 // `NotFound`; a directory in the file's place is the portable way to reach that
 // branch (EISDIR), and swallowing it would silently discard every grant.
 #[test]
@@ -306,8 +341,14 @@ fn a_store_path_that_is_a_directory_is_an_error_not_an_empty_store() {
     );
     // A genuinely missing store is still created lazily, not an error.
     let missing = root.join("absent.json");
-    let store = GrantStore::open(&missing).expect("a missing store is fine");
-    assert!(store.patterns(&PathBuf::from(&root)).is_empty());
+    let store = std::sync::Mutex::new(GrantStore::open(&missing).expect("a missing store is fine"));
+    assert!(
+        store
+            .lock()
+            .unwrap()
+            .patterns(&PathBuf::from(&root))
+            .is_empty()
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -322,8 +363,10 @@ fn a_new_store_persists_the_current_version() {
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
     let path = root.join("grants.json");
-    let mut store = GrantStore::open(&path).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("open"));
     store
+        .lock()
+        .unwrap()
         .approve_pattern(&project, "shell: make")
         .expect("approve");
     let body = std::fs::read_to_string(&path).expect("the store was written");
@@ -368,12 +411,18 @@ fn forced_distrust_reads_back_through_its_getter() {
     let root = scratch("lca-415-force");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
-    assert!(!store.is_force_untrusted(), "off by default");
-    store.set_force_untrusted(true);
-    assert!(store.is_force_untrusted(), "on after the flag");
-    store.set_force_untrusted(false);
-    assert!(!store.is_force_untrusted(), "and off again");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
+    assert!(
+        !store.lock().unwrap().is_force_untrusted(),
+        "off by default"
+    );
+    store.lock().unwrap().set_force_untrusted(true);
+    assert!(
+        store.lock().unwrap().is_force_untrusted(),
+        "on after the flag"
+    );
+    store.lock().unwrap().set_force_untrusted(false);
+    assert!(!store.lock().unwrap().is_force_untrusted(), "and off again");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -389,16 +438,19 @@ fn trust_covers_a_subdirectory_write_and_not_an_outside_one() {
     let project = root.join("project");
     std::fs::create_dir_all(project.join("src")).expect("mkdir");
     std::fs::write(project.join("src/main.rs"), "fn main() {}\n").expect("seed");
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
-    store.set_trusted(&project, true).expect("trust");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
+    store
+        .lock()
+        .unwrap()
+        .set_trusted(&project, true)
+        .expect("trust");
     let mut prompt = Deny;
 
     let inside = Action::WritePath {
         path: project.join("src/main.rs"),
     };
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &inside, None, &mut prompt, None)
-            .expect("authorize inside");
+    let outcome = lca_permissions::authorize(&store, &project, &inside, None, &mut prompt, None)
+        .expect("authorize inside");
     assert!(
         outcome.allowed() && !outcome.prompted,
         "a write inside a trusted folder does not ask"
@@ -410,17 +462,15 @@ fn trust_covers_a_subdirectory_write_and_not_an_outside_one() {
     let at_root = Action::WritePath {
         path: project.clone(),
     };
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &at_root, None, &mut prompt, None)
-            .expect("authorize root");
+    let outcome = lca_permissions::authorize(&store, &project, &at_root, None, &mut prompt, None)
+        .expect("authorize root");
     assert!(outcome.allowed(), "the root itself is inside");
 
     let outside = Action::WritePath {
         path: PathBuf::from("/etc/hosts"),
     };
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &outside, None, &mut prompt, None)
-            .expect("authorize outside");
+    let outcome = lca_permissions::authorize(&store, &project, &outside, None, &mut prompt, None)
+        .expect("authorize outside");
     assert!(
         !outcome.allowed() && outcome.prompted,
         "a write outside a trusted folder still asks"
@@ -437,23 +487,25 @@ fn yolo_records_a_net_approval_in_the_net_group() {
     let root = scratch("lca-415-yolo-net");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
-    store.set_permission_mode(PermissionMode::Yolo);
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
+    store
+        .lock()
+        .unwrap()
+        .set_permission_mode(PermissionMode::Yolo);
     let mut prompt = Deny;
     let action = Action::Net {
         host: "api.example.com:443".to_string(),
     };
-    let outcome =
-        lca_permissions::authorize(&mut store, &project, &action, None, &mut prompt, None)
-            .expect("authorize");
+    let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
+        .expect("authorize");
     assert!(outcome.allowed(), "yolo approves");
     assert_eq!(
-        store.net_patterns(&project),
+        store.lock().unwrap().net_patterns(&project),
         vec!["api.example.com:443".to_string()],
         "the net grant is in the net group"
     );
     assert!(
-        store.patterns(&project).is_empty(),
+        store.lock().unwrap().patterns(&project).is_empty(),
         "and not in the shell-pattern group"
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -482,12 +534,12 @@ fn an_outcome_reads_as_denied_only_when_it_is() {
     let root = scratch("lca-415-outcome");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
     let mut prompt = Deny;
     let read = Action::ReadPath {
         path: PathBuf::from("/etc/hostname"),
     };
-    let allowed = lca_permissions::authorize(&mut store, &project, &read, None, &mut prompt, None)
+    let allowed = lca_permissions::authorize(&store, &project, &read, None, &mut prompt, None)
         .expect("authorize");
     assert!(allowed.allowed());
     assert!(!allowed.denied(), "an allowed outcome is not denied");
@@ -495,7 +547,7 @@ fn an_outcome_reads_as_denied_only_when_it_is() {
     let write = Action::WritePath {
         path: PathBuf::from("/etc/hosts"),
     };
-    let denied = lca_permissions::authorize(&mut store, &project, &write, None, &mut prompt, None)
+    let denied = lca_permissions::authorize(&store, &project, &write, None, &mut prompt, None)
         .expect("authorize");
     assert!(!denied.allowed());
     assert!(denied.denied());
@@ -512,7 +564,7 @@ fn the_approved_proposal_set_is_the_proposal_patterns_view() {
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
     let path = root.join("grants.json");
-    let mut store = GrantStore::open(&path).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("open"));
     let proposals = [
         ("shell: make".to_string(), "allow".to_string()),
         ("shell: ./build".to_string(), "allow".to_string()),
@@ -520,9 +572,11 @@ fn the_approved_proposal_set_is_the_proposal_patterns_view() {
     .into_iter()
     .collect();
     store
+        .lock()
+        .unwrap()
         .apply_proposals(&project, &proposals)
         .expect("approve the set");
-    let mut copied = store.proposal_patterns(&project);
+    let mut copied = store.lock().unwrap().proposal_patterns(&project);
     copied.sort();
     assert_eq!(
         copied,
@@ -530,7 +584,7 @@ fn the_approved_proposal_set_is_the_proposal_patterns_view() {
         "the proposal patterns are the approved set"
     );
     assert!(
-        store.patterns(&project).is_empty(),
+        store.lock().unwrap().patterns(&project).is_empty(),
         "and they are not in the directly-approved group"
     );
     let _ = std::fs::remove_dir_all(&root);

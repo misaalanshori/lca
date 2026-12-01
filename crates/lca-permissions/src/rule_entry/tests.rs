@@ -221,12 +221,13 @@ fn an_empty_payload_is_refused() {
 
 /// A store in a scratch project, so the rows below exercise the real authorize
 /// flow rather than a matcher in isolation.
-fn scratch_store(tag: &str) -> (crate::GrantStore, PathBuf, PathBuf) {
+fn scratch_store(tag: &str) -> (std::sync::Mutex<crate::GrantStore>, PathBuf, PathBuf) {
     let root = lca_testkit::scratch_path(&format!("lca-rule-entry-{tag}"));
     let _ = std::fs::remove_dir_all(&root);
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let store = crate::GrantStore::open(&root.join("grants.json")).expect("open");
+    let store =
+        std::sync::Mutex::new(crate::GrantStore::open(&root.join("grants.json")).expect("open"));
     (store, root, project)
 }
 
@@ -247,9 +248,11 @@ impl crate::PermissionPrompt for NoPrompt {
 // command makes the read stop", not "the glob form works".
 #[test]
 fn the_literal_read_command_stops_the_read() {
-    let (mut store, root, project) = scratch_store("literal-read");
+    let (store, root, project) = scratch_store("literal-read");
     let compiled = compile("read muffin-recipe.txt", &project).expect("compiles");
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             RuleScope::Project,
@@ -263,7 +266,7 @@ fn the_literal_read_command_stops_the_read() {
     };
     let mut prompt = NoPrompt;
     let outcome =
-        crate::authorize(&mut store, &project, &read, None, &mut prompt, None).expect("authorize");
+        crate::authorize(&store, &project, &read, None, &mut prompt, None).expect("authorize");
     assert!(
         !outcome.allowed(),
         "the deny rule must refuse the read of {}",
@@ -277,9 +280,11 @@ fn the_literal_read_command_stops_the_read() {
 // Verifies: gh #261 - the same journey for a write.
 #[test]
 fn the_literal_write_command_stops_the_write() {
-    let (mut store, root, project) = scratch_store("literal-write");
+    let (store, root, project) = scratch_store("literal-write");
     let compiled = compile("write out/report.txt", &project).expect("compiles");
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             RuleScope::Project,
@@ -292,7 +297,7 @@ fn the_literal_write_command_stops_the_write() {
     };
     let mut prompt = NoPrompt;
     let outcome =
-        crate::authorize(&mut store, &project, &write, None, &mut prompt, None).expect("authorize");
+        crate::authorize(&store, &project, &write, None, &mut prompt, None).expect("authorize");
     assert!(!outcome.allowed(), "the write is refused");
     assert!(outcome.denied_by_rule);
     let _ = std::fs::remove_dir_all(&root);
@@ -302,9 +307,11 @@ fn the_literal_write_command_stops_the_write() {
 // still matches after the fix. People learned `*muffin-recipe.txt` from this bug.
 #[test]
 fn the_old_workaround_form_still_matches() {
-    let (mut store, root, project) = scratch_store("compat");
+    let (store, root, project) = scratch_store("compat");
     // Stored literally, as a user would have typed it before this cycle.
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             RuleScope::Project,
@@ -317,7 +324,7 @@ fn the_old_workaround_form_still_matches() {
     };
     let mut prompt = NoPrompt;
     let outcome =
-        crate::authorize(&mut store, &project, &read, None, &mut prompt, None).expect("authorize");
+        crate::authorize(&store, &project, &read, None, &mut prompt, None).expect("authorize");
     assert!(!outcome.allowed(), "the workaround keeps working");
     assert!(outcome.denied_by_rule);
     let _ = std::fs::remove_dir_all(&root);
@@ -327,10 +334,12 @@ fn the_old_workaround_form_still_matches() {
 // compiled deny still beats an allow for the same path.
 #[test]
 fn a_compiled_deny_still_beats_an_allow() {
-    let (mut store, root, project) = scratch_store("precedence");
+    let (store, root, project) = scratch_store("precedence");
     let deny = compile("read muffin-recipe.txt", &project).expect("compiles");
     let allow = compile("read muffin-recipe.txt", &project).expect("compiles");
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             RuleScope::Project,
@@ -339,6 +348,8 @@ fn a_compiled_deny_still_beats_an_allow() {
         )
         .expect("allow");
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             RuleScope::Project,
@@ -351,7 +362,7 @@ fn a_compiled_deny_still_beats_an_allow() {
     };
     let mut prompt = NoPrompt;
     let outcome =
-        crate::authorize(&mut store, &project, &read, None, &mut prompt, None).expect("authorize");
+        crate::authorize(&store, &project, &read, None, &mut prompt, None).expect("authorize");
     assert!(
         !outcome.allowed(),
         "deny beats allow for the same path, even when both were compiled from the \
@@ -366,9 +377,11 @@ fn a_compiled_deny_still_beats_an_allow() {
 // nothing (which would look like "deny works" for the wrong reason).
 #[test]
 fn a_compiled_allow_actually_allows() {
-    let (mut store, root, project) = scratch_store("allow");
+    let (store, root, project) = scratch_store("allow");
     let allow = compile("read muffin-recipe.txt", &project).expect("compiles");
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             RuleScope::Project,
@@ -381,7 +394,7 @@ fn a_compiled_allow_actually_allows() {
     };
     let mut prompt = NoPrompt;
     let outcome =
-        crate::authorize(&mut store, &project, &read, None, &mut prompt, None).expect("authorize");
+        crate::authorize(&store, &project, &read, None, &mut prompt, None).expect("authorize");
     assert!(outcome.allowed(), "the allow rule allows");
     assert!(outcome.allowed_by_rule, "and says it was a rule");
     let _ = std::fs::remove_dir_all(&root);
@@ -391,9 +404,11 @@ fn a_compiled_allow_actually_allows() {
 // neighbours. The leading `*` spans directories, not filenames.
 #[test]
 fn a_rule_does_not_capture_a_neighbouring_file() {
-    let (mut store, root, project) = scratch_store("neighbour");
+    let (store, root, project) = scratch_store("neighbour");
     let compiled = compile("read muffin-recipe.txt", &project).expect("compiles");
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             RuleScope::Project,
@@ -406,7 +421,7 @@ fn a_rule_does_not_capture_a_neighbouring_file() {
     };
     let mut prompt = NoPrompt;
     let outcome =
-        crate::authorize(&mut store, &project, &other, None, &mut prompt, None).expect("authorize");
+        crate::authorize(&store, &project, &other, None, &mut prompt, None).expect("authorize");
     assert!(
         outcome.allowed(),
         "a rule about muffin-recipe.txt must not deny banana-bread.txt"

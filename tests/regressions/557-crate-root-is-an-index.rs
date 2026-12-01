@@ -1,4 +1,4 @@
-//! gh #557 target 2 - `lib.rs` split into `prompt.rs` + `store.rs` without
+//! gh #557 target 2 - `lib.rs` split into `prompt.rs` + `store.lock().unwrap().rs` without
 //! moving a crate-root path.
 //!
 //! The crate root used to hold the grant store, the prompt contracts, the
@@ -7,7 +7,7 @@
 //!
 //! - `prompt.rs` - `PermissionMode`, `Decision`, `PermissionPrompt`,
 //!   `SharedPrompt`, `DialogPrompt`, `SharedDialogs`, `Outcome`;
-//! - `store.rs` - `Proposals`, `ProposalDiff`, `GrantStore`, `SessionGrants`,
+//! - `store.lock().unwrap().rs` - `Proposals`, `ProposalDiff`, `GrantStore`, `SessionGrants`,
 //!   `canonical_key`, `proposal_hash`, `Error`.
 //!
 //! Two rows, because a line count cannot see either:
@@ -55,7 +55,7 @@ fn the_crate_root_is_an_index() {
     ] {
         assert!(
             !root.contains(item),
-            "lib.rs declares no `{item}`: it re-exports from store.rs/prompt.rs"
+            "lib.rs declares no `{item}`: it re-exports from store.lock().unwrap().rs/prompt.rs"
         );
     }
     // And it does re-export what the split moved, so the paths survive.
@@ -84,25 +84,36 @@ fn the_store_still_behaves_through_the_crate_root() {
     };
 
     let (project, store_path) = scratch("store");
-    let mut store = GrantStore::open(&store_path).expect("open a fresh store");
-    assert_eq!(store.permission_mode(), PermissionMode::Ask);
-    store.set_permission_mode(PermissionMode::Yolo);
-    assert_eq!(store.permission_mode(), PermissionMode::Yolo);
+    let store = std::sync::Mutex::new(GrantStore::open(&store_path).expect("open a fresh store"));
+    assert_eq!(store.lock().unwrap().permission_mode(), PermissionMode::Ask);
+    store
+        .lock()
+        .unwrap()
+        .set_permission_mode(PermissionMode::Yolo);
+    assert_eq!(
+        store.lock().unwrap().permission_mode(),
+        PermissionMode::Yolo
+    );
     // Back to Ask: the refusal row below is about a prompt answering, not
     // about yolo short-circuiting it (ADR-0042).
-    store.set_permission_mode(PermissionMode::Ask);
+    store
+        .lock()
+        .unwrap()
+        .set_permission_mode(PermissionMode::Ask);
 
     let action = Action::Shell {
         command: "cargo build".to_string(),
         cwd: project.clone(),
     };
     assert!(
-        !store.is_allowed(&project, &action),
+        !store.lock().unwrap().is_allowed(&project, &action),
         "a fresh store grants nothing"
     );
     // Gh #630: a command approval names `shell`; an untyped pattern is a
     // version-1 rule, which admits reads only.
     store
+        .lock()
+        .unwrap()
         .approve_pattern(
             &project,
             lca_permissions::ScopedRule::new(
@@ -112,23 +123,38 @@ fn the_store_still_behaves_through_the_crate_root() {
         )
         .expect("the pattern persists");
     assert!(
-        store.is_allowed(&project, &action),
+        store.lock().unwrap().is_allowed(&project, &action),
         "an approved pattern allows"
     );
-    assert_eq!(store.patterns(&project), vec!["cargo build".to_string()]);
+    assert_eq!(
+        store.lock().unwrap().patterns(&project),
+        vec!["cargo build".to_string()]
+    );
 
     let mut proposals = Proposals::default();
     proposals.insert("read:src/**".to_string(), "the source tree".to_string());
-    assert!(!store.proposal_diff(&project, &proposals).is_empty());
+    assert!(
+        !store
+            .lock()
+            .unwrap()
+            .proposal_diff(&project, &proposals)
+            .is_empty()
+    );
     store
+        .lock()
+        .unwrap()
         .apply_proposals(&project, &proposals)
         .expect("approve the set");
     assert!(
-        store.proposal_diff(&project, &proposals).is_empty(),
+        store
+            .lock()
+            .unwrap()
+            .proposal_diff(&project, &proposals)
+            .is_empty(),
         "an approved set does not re-prompt"
     );
     assert_eq!(
-        store.proposal_patterns(&project),
+        store.lock().unwrap().proposal_patterns(&project),
         vec!["read:src/**".to_string()]
     );
 
@@ -141,6 +167,8 @@ fn the_store_still_behaves_through_the_crate_root() {
 
     // Deny beats allow, and the authorize flow refuses when the prompt does.
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             lca_permissions::RuleScope::Project,
@@ -148,7 +176,7 @@ fn the_store_still_behaves_through_the_crate_root() {
             "cargo build",
         )
         .expect("allow rule");
-    assert!(store.is_allowed(&project, &action));
+    assert!(store.lock().unwrap().is_allowed(&project, &action));
 
     struct Refuse;
     impl PermissionPrompt for Refuse {
@@ -165,20 +193,23 @@ fn the_store_still_behaves_through_the_crate_root() {
     let outside = Action::WritePath {
         path: PathBuf::from("/etc/passwd"),
     };
-    let outcome = authorize(&mut store, &project, &outside, None, &mut Refuse, None)
+    let outcome = authorize(&store, &project, &outside, None, &mut Refuse, None)
         .expect("authorize does not fail on a refusal");
     assert!(!outcome.allowed, "the prompt's refusal is the answer");
     assert!(outcome.prompted, "and it was asked");
 
     // A session trust covers an in-workspace command (`is_trusted_here` is
     // the store's own read, so this is the round trip gh #557 moved).
-    store.trust_for_session(&project);
-    assert!(store.is_trusted_for_session(&project));
-    assert!(store.is_trusted_here(&project));
-    assert!(store.is_allowed(&project, &action));
+    store.lock().unwrap().trust_for_session(&project);
+    assert!(store.lock().unwrap().is_trusted_for_session(&project));
+    assert!(store.lock().unwrap().is_trusted_here(&project));
+    assert!(store.lock().unwrap().is_allowed(&project, &action));
 
     // `Error` is still the crate's error type, by that path.
-    let bad = store.approve_net_pattern(&project, "not a host");
+    let bad = store
+        .lock()
+        .unwrap()
+        .approve_net_pattern(&project, "not a host");
     assert!(
         matches!(bad, Err(Error::Pattern(_))),
         "invalid net pattern is a Pattern error"

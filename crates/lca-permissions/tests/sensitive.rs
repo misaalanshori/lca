@@ -84,12 +84,12 @@ fn decide(project: &std::path::Path, name: &str, answers: Vec<Decision>) -> (boo
         .nth(1)
         .expect("scratch layout")
         .to_path_buf();
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
     let mut prompt = ScriptedPrompt { answers, asked: 0 };
     let action = Action::ReadPath {
         path: project.join(name),
     };
-    let outcome = lca_permissions::authorize(&mut store, project, &action, None, &mut prompt, None)
+    let outcome = lca_permissions::authorize(&store, project, &action, None, &mut prompt, None)
         .expect("authorize");
     (outcome.allowed(), prompt.asked, outcome.prompted)
 }
@@ -119,8 +119,10 @@ fn sensitive_reads_prompt_ordinary_reads_stay_silent() {
 fn deny_rules_win_allow_rules_permit() {
     let project = scratch_project("sensitive-rules");
     let root = project.ancestors().nth(1).expect("layout").to_path_buf();
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             lca_permissions::RuleScope::Project,
@@ -133,7 +135,7 @@ fn deny_rules_win_allow_rules_permit() {
         asked: 0,
     };
     let outcome = lca_permissions::authorize(
-        &mut store,
+        &store,
         &project,
         &Action::ReadPath {
             path: project.join(".env"),
@@ -149,6 +151,8 @@ fn deny_rules_win_allow_rules_permit() {
     );
 
     store
+        .lock()
+        .unwrap()
         .add_rule(
             &project,
             lca_permissions::RuleScope::Project,
@@ -157,7 +161,7 @@ fn deny_rules_win_allow_rules_permit() {
         )
         .expect("allow rule");
     let outcome = lca_permissions::authorize(
-        &mut store,
+        &store,
         &project,
         &Action::ReadPath {
             path: project.join("server.pem"),
@@ -176,8 +180,12 @@ fn deny_rules_win_allow_rules_permit() {
 fn trust_does_not_cover_sensitive_reads() {
     let project = scratch_project("sensitive-trust");
     let root = project.ancestors().nth(1).expect("layout").to_path_buf();
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
-    store.set_trusted(&project, true).expect("trust");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
+    store
+        .lock()
+        .unwrap()
+        .set_trusted(&project, true)
+        .expect("trust");
     assert!(
         GrantStore::open(&root.join("grants.json"))
             .expect("reopen")

@@ -339,11 +339,12 @@ fn the_staged_path_is_consumable_without_an_extra_prompt() {
     let action = tools
         .required_permission(&call)
         .expect("a read asks for a decision");
-    let mut store = lca_permissions::GrantStore::empty();
+    // Gh #630: `authorize` takes the store by lock and releases it for the
+    // human, so the test holds the same shape production does.
+    let store = std::sync::Mutex::new(lca_permissions::GrantStore::empty());
     let mut prompt = DenyAll;
-    let outcome =
-        lca_permissions::authorize(&mut store, &workspace, &action, None, &mut prompt, None)
-            .expect("authorize runs");
+    let outcome = lca_permissions::authorize(&store, &workspace, &action, None, &mut prompt, None)
+        .expect("authorize runs");
     assert!(
         outcome.allowed && !outcome.prompted,
         "an out-of-workspace read is allowed without prompting (FR-PERM-27)"

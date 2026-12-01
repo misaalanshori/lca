@@ -381,10 +381,11 @@ impl Capabilities {
             host: self.consent_pattern(host, port),
         };
         let decision = {
-            let mut store = lock(&self.store);
+            // Gh #630: `authorize` takes the store's lock itself and releases it
+            // for the modal; the prompt's lock is what keeps one modal at a time.
             let mut prompt = lock(&self.prompt);
             authorize(
-                &mut store,
+                &self.store,
                 &self.project,
                 &action,
                 self.proposals.as_ref(),

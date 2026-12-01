@@ -35,14 +35,14 @@ fn sensitive_in_workspace_reads_prompt() {
     let root = lca_testkit::scratch_path("gh215-sensitive");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
-    let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+    let store = std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
 
     let mut prompt = ScriptedPrompt {
         answers: vec![Decision::Once],
         asked: 0,
     };
     let outcome = lca_permissions::authorize(
-        &mut store,
+        &store,
         &project,
         &Action::ReadPath {
             path: project.join(".env"),
@@ -56,7 +56,7 @@ fn sensitive_in_workspace_reads_prompt() {
     assert_eq!(prompt.asked, 1);
 
     let outcome = lca_permissions::authorize(
-        &mut store,
+        &store,
         &project,
         &Action::ReadPath {
             path: project.join("src/main.rs"),

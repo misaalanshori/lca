@@ -612,35 +612,26 @@ impl Agent<'_> {
             .and_then(|spec| spec.annotations)
     }
 
-    /// The permission check for a gated tool: lock the shared store for the
-    /// authorize call only, record the decision, and report a denial as a
-    /// denied result. `Ok(None)` means proceed; `Ok(Some(result))` is the
-    /// denial to return.
+    /// The permission check for a gated tool: let the authorize flow take the
+    /// shared store's lock for its own three phases, record the decision, and
+    /// report a denial as a denied result. `Ok(None)` means proceed;
+    /// `Ok(Some(result))` is the denial to return.
+    ///
+    /// Gh #630: the store is **not** locked here. `authorize` takes it to
+    /// decide, releases it for the human, and takes it again to record - so a
+    /// modal can never deadlock another thread's read of the store (the TUI's
+    /// grants view, an extension's own capability check).
     fn authorize(
         &mut self,
         call: &ToolCall,
         action: &lca_permissions::Action,
     ) -> TurnStep<Option<ToolResult>> {
-        // The grant store is shared with every capability engine and the
-        // login flow, so it is locked for the authorize call only, never
-        // for the whole turn: an extension's own permission check during
-        // this turn re-enters through the same Arc.
-        let grants = self.grants.clone();
-        let mut guard = match grants.lock() {
-            Ok(guard) => guard,
-            Err(_) => {
-                return TurnStep::End(self.fail(
-                    StopReason::Error,
-                    "permission store lock is poisoned".to_string(),
-                ));
-            }
-        };
         // #78: the called tool's hints ride to the prompt;
         // built-ins without specs read `None`. Computed before the
         // authorize call so the prompt borrow below never aliases it.
         let annotations = self.tool_annotations(&call.name);
         let outcome = match lca_permissions::authorize(
-            &mut guard,
+            &self.grants,
             self.tools.workspace(),
             action,
             self.proposals,

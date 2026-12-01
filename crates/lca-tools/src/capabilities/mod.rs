@@ -793,10 +793,12 @@ impl Capabilities {
             cwd: dir.clone(),
         };
         let decision = {
-            let mut store = lock(&self.store);
+            // Gh #630: the prompt's own lock keeps one modal on screen; the
+            // grant store is taken and released by `authorize` itself, so a
+            // human answer never blocks another thread's read of it.
             let mut prompt = lock(&self.prompt);
             authorize(
-                &mut store,
+                &self.store,
                 &self.project,
                 &action,
                 self.proposals.as_ref(),
@@ -950,10 +952,12 @@ impl Capabilities {
             cwd: dir.clone(),
         };
         let decision = {
-            let mut store = lock(&self.store);
+            // Gh #630: the prompt's own lock keeps one modal on screen; the
+            // grant store is taken and released by `authorize` itself, so a
+            // human answer never blocks another thread's read of it.
             let mut prompt = lock(&self.prompt);
             authorize(
-                &mut store,
+                &self.store,
                 &self.project,
                 &action,
                 self.proposals.as_ref(),

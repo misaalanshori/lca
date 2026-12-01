@@ -66,25 +66,29 @@ pub fn endpoint_consent(
     let action = Action::Net {
         host: host.to_string(),
     };
-    // The lock is taken for this check only, exactly as the turn loop
-    // takes it for its own authorize call.
-    let mut guard = crate::lock(grants);
-    // Rules first: a `deny` refuses without prompting and outranks a grant
-    // the store already holds (ADR-0039).
-    if guard.rule_denied(cwd, &action) {
-        record(store, session, &action, PermissionDecision::Denied, None);
-        return EndpointConsent::Denied;
-    }
-    // Covered already: a grant this project holds (including this run's
-    // `--allow-host`, which `net_patterns` reports with the persisted set).
-    if guard
-        .net_patterns(cwd)
-        .iter()
-        .any(|pattern| pattern == host)
+    // Two fast checks under one short lock, then the flow: gh #630 keeps the
+    // store's guard out of the human's way, so it is released before the prompt
+    // below (which `authorize` runs without it) and before the session write.
     {
-        return EndpointConsent::Granted;
+        let guard = crate::lock(grants);
+        // Rules first: a `deny` refuses without prompting and outranks a grant
+        // the store already holds (ADR-0039).
+        if guard.rule_denied(cwd, &action) {
+            drop(guard);
+            record(store, session, &action, PermissionDecision::Denied, None);
+            return EndpointConsent::Denied;
+        }
+        // Covered already: a grant this project holds (including this run's
+        // `--allow-host`, which `net_patterns` reports with the persisted set).
+        if guard
+            .net_patterns(cwd)
+            .iter()
+            .any(|pattern| pattern == host)
+        {
+            return EndpointConsent::Granted;
+        }
     }
-    match authorize(&mut guard, cwd, &action, None, prompt, None) {
+    match authorize(grants, cwd, &action, None, prompt, None) {
         Ok(outcome) => {
             // A prompted answer, a yolo answer, and a rule denial all
             // belong in the log (ADR-0042: approve everything must never
