@@ -48,11 +48,12 @@ fn evaluation_pipeline_emits_its_path() {
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
     let (log, wire) = capture("lca_permissions=trace", || {
-        let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
+        let store =
+            std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
         let mut prompt = QuietPrompt;
         // The fatigue cut.
         let _ = lca_permissions::authorize(
-            &mut store,
+            &store,
             &project,
             &read_action(&project, "src/main.rs"),
             None,
@@ -61,7 +62,7 @@ fn evaluation_pipeline_emits_its_path() {
         );
         // The sensitive escalation.
         let _ = lca_permissions::authorize(
-            &mut store,
+            &store,
             &project,
             &read_action(&project, ".env"),
             None,
@@ -70,6 +71,8 @@ fn evaluation_pipeline_emits_its_path() {
         );
         // A deny rule.
         store
+            .lock()
+            .unwrap()
             .add_rule(
                 &project,
                 lca_permissions::RuleScope::Project,
@@ -78,7 +81,7 @@ fn evaluation_pipeline_emits_its_path() {
             )
             .expect("deny");
         let _ = lca_permissions::authorize(
-            &mut store,
+            &store,
             &project,
             &read_action(&project, "server.pem"),
             None,
@@ -99,11 +102,15 @@ fn yolo_approvals_emit() {
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
     let (log, _) = capture("lca_permissions=trace", || {
-        let mut store = GrantStore::open(&root.join("grants.json")).expect("open");
-        store.set_permission_mode(lca_permissions::PermissionMode::Yolo);
+        let store =
+            std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
+        store
+            .lock()
+            .unwrap()
+            .set_permission_mode(lca_permissions::PermissionMode::Yolo);
         let mut prompt = QuietPrompt;
         let _ = lca_permissions::authorize(
-            &mut store,
+            &store,
             &project,
             &Action::Shell {
                 command: "cargo test".into(),
