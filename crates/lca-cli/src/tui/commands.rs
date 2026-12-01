@@ -450,7 +450,7 @@ impl Ui {
                     RuleDecision::Allow => "allow",
                     RuleDecision::Deny => "deny",
                 };
-                text.push_str(&format!("  [{scope}] {decision} {}\n", rule.pattern));
+                text.push_str(&format!("  [{scope}] {decision} {}\n", rule.label()));
             }
             return CommandEffect::ShowWidget(text);
         }
@@ -499,7 +499,10 @@ impl Ui {
             Err(rejection) => return CommandEffect::ShowWidget(rejection.to_string()),
         };
         let mut store = self.grants.lock().unwrap_or_else(|p| p.into_inner());
-        match store.add_rule(&self.cwd, rule_scope, decision, compiled.pattern.clone()) {
+        // Gh #630: the whole compiled rule, verb included. Passing only
+        // `compiled.pattern` was the erasure: `allow read *.py` became the bare
+        // glob `*.py`, which then approved writes and shell commands.
+        match store.add_rule(&self.cwd, rule_scope, decision, compiled.clone()) {
             Ok(()) => CommandEffect::ShowWidget(confirm_rule(decision_word, &compiled)),
             Err(err) => CommandEffect::ShowWidget(format!("could not add rule: {err}")),
         }
@@ -1005,11 +1008,7 @@ fn confirm_rule(
     let scope_note = match compiled.verb {
         None => String::new(),
         Some(verb) => {
-            let verb = match verb {
-                lca_permissions::rule_entry::RuleVerb::Read => "read",
-                lca_permissions::rule_entry::RuleVerb::Write => "write",
-            };
-            format!(" for {verb} actions")
+            format!(" for {} actions", verb.word())
         }
     };
     if compiled.pattern == compiled.typed {

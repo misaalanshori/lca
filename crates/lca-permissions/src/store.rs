@@ -87,19 +87,37 @@ impl Default for StoreData {
     }
 }
 
+/// The format this build writes.
+///
+/// Version 2 added the verb to a stored rule (gh #630): `{"verb": "read",
+/// "pattern": "*.py"}`. A **version-1** file's bare strings still parse - they
+/// load as rules with no verb, which is what they were - so nothing is dropped
+/// and nothing is rewritten behind the user's back. An *older* LCA reading a
+/// version-2 file cannot parse the objects and refuses the file (fail-closed:
+/// no grants), which is why the number moves with the shape.
 fn store_version() -> u32 {
-    1
+    2
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ProjectEntry {
     #[serde(default)]
     trusted: bool,
-    /// Patterns approved directly during sessions (decision: always).
+    /// Patterns approved directly during a session (decision: always), each
+    /// with the action kind it was approved for (gh #630). A pattern from a
+    /// version-1 store has no verb and admits only reads
+    /// ([`crate::rules::ScopedRule::admits`]).
     #[serde(default)]
-    patterns: BTreeSet<String>,
+    patterns: BTreeSet<crate::rules::ScopedRule>,
     /// Patterns copied in from an approved proposal set; replaced wholesale
     /// when the set changes and the user approves the difference.
+    ///
+    /// The one bucket with no verb, deliberately: the project file proposes
+    /// globs with a note each, the user approves the whole set after reading the
+    /// difference, and the set is the decision. Giving each proposed glob a kind
+    /// would need a syntax the project file does not have, and guessing one
+    /// would break every existing proposal set (`cargo *` is a command,
+    /// `data/*.csv` is a path, and nothing in the text says which).
     #[serde(default)]
     proposal_patterns: BTreeSet<String>,
     /// The proposal set the user approved, for differencing.
@@ -197,6 +215,7 @@ impl GrantStore {
             .get(&canonical_key(project_dir))
             .map(|entry| &entry.rules);
         crate::rules::decide(
+            action.kind(),
             &action.match_value(),
             &self.session.rules,
             project_rules,
@@ -211,10 +230,10 @@ impl GrantStore {
         project_dir: &Path,
         scope: RuleScope,
         decision: RuleDecision,
-        pattern: impl Into<String>,
+        rule: impl Into<crate::rules::ScopedRule>,
     ) -> Result<(), Error> {
-        let pattern = pattern.into();
-        if pattern.trim().is_empty() {
+        let rule = rule.into();
+        if rule.pattern.trim().is_empty() {
             return Err(Error::Pattern("empty rule".to_string()));
         }
         let set = match scope {
@@ -231,10 +250,10 @@ impl GrantStore {
         };
         match decision {
             RuleDecision::Allow => {
-                set.allow.insert(pattern);
+                set.allow.insert(rule);
             }
             RuleDecision::Deny => {
-                set.deny.insert(pattern);
+                set.deny.insert(rule);
             }
         }
         if scope == RuleScope::Session {
@@ -245,13 +264,19 @@ impl GrantStore {
     }
 
     /// Remove a rule at one scope. Returns whether it existed.
+    ///
+    /// The rule is matched **including its verb**: `remove read *.py` and
+    /// `remove write *.py` are different rules (gh #630). A bare string names
+    /// the verbless rule, which is what a version-1 store holds and what
+    /// `add_rule(…, "glob")` writes.
     pub fn remove_rule(
         &mut self,
         project_dir: &Path,
         scope: RuleScope,
         decision: RuleDecision,
-        pattern: &str,
+        rule: impl Into<crate::rules::ScopedRule>,
     ) -> Result<bool, Error> {
+        let rule = rule.into();
         let set = match scope {
             RuleScope::Session => &mut self.session.rules,
             RuleScope::Project => match self.data.projects.get_mut(&canonical_key(project_dir)) {
@@ -261,8 +286,8 @@ impl GrantStore {
             RuleScope::Global => &mut self.data.rules,
         };
         let removed = match decision {
-            RuleDecision::Allow => set.allow.remove(pattern),
-            RuleDecision::Deny => set.deny.remove(pattern),
+            RuleDecision::Allow => set.allow.remove(&rule),
+            RuleDecision::Deny => set.deny.remove(&rule),
         };
         if !removed {
             return Ok(false);
@@ -279,18 +304,20 @@ impl GrantStore {
     pub fn rules(&self, project_dir: &Path) -> Vec<RuleView> {
         let mut out = Vec::new();
         let mut push = |scope: RuleScope, set: &RuleSet| {
-            for pattern in &set.deny {
+            for rule in &set.deny {
                 out.push(RuleView {
                     scope,
                     decision: RuleDecision::Deny,
-                    pattern: pattern.clone(),
+                    pattern: rule.pattern.clone(),
+                    verb: rule.verb,
                 });
             }
-            for pattern in &set.allow {
+            for rule in &set.allow {
                 out.push(RuleView {
                     scope,
                     decision: RuleDecision::Allow,
-                    pattern: pattern.clone(),
+                    pattern: rule.pattern.clone(),
+                    verb: rule.verb,
                 });
             }
         };
@@ -372,11 +399,20 @@ impl GrantStore {
                 .any(|pattern| pattern.matches_host(host)),
             _ => {
                 let value = action.match_value();
-                entry
-                    .patterns
-                    .iter()
-                    .chain(entry.proposal_patterns.iter())
-                    .any(|pattern| wildcard_match(pattern, &value))
+                let kind = action.kind();
+                // gh #630: an approval is about the kind it was approved for.
+                // `Always` on a read stores a read rule, so the same path can no
+                // longer be written, and no command whose text ends in it runs.
+                let approved = entry.patterns.iter().any(|rule| {
+                    rule.admits(kind, RuleDecision::Allow) && wildcard_match(&rule.pattern, &value)
+                });
+                // A proposal set is approved as a set, notes and all: it keeps
+                // the broad meaning it has always had (see the field's docs).
+                approved
+                    || entry
+                        .proposal_patterns
+                        .iter()
+                        .any(|pattern| wildcard_match(pattern, &value))
             }
         }
     }
@@ -386,11 +422,15 @@ impl GrantStore {
         self.rule_decision(project_dir, action) == RuleMatch::Deny
     }
 
-    /// Persist a directly approved pattern for this project (FR-PERM-8).
+    /// Persist a directly approved rule for this project (FR-PERM-8).
+    ///
+    /// The rule carries the verb of the action the user approved it for
+    /// (gh #630): `Always` on a read stores `read <path>`, and that approval
+    /// never reaches a write or a command.
     pub fn approve_pattern(
         &mut self,
         project_dir: &Path,
-        pattern: impl Into<String>,
+        rule: impl Into<crate::rules::ScopedRule>,
     ) -> Result<(), Error> {
         let key = canonical_key(project_dir);
         self.data
@@ -398,7 +438,7 @@ impl GrantStore {
             .entry(key)
             .or_default()
             .patterns
-            .insert(pattern.into());
+            .insert(rule.into());
         self.save()
     }
 
@@ -544,6 +584,22 @@ impl GrantStore {
         self.data
             .projects
             .get(&canonical_key(project_dir))
+            .map(|entry| {
+                entry
+                    .patterns
+                    .iter()
+                    .map(|rule| rule.pattern.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The approved rules themselves, verb included (gh #630): the grants view
+    /// says which kind each approval is about.
+    pub fn approved_rules(&self, project_dir: &Path) -> Vec<crate::rules::ScopedRule> {
+        self.data
+            .projects
+            .get(&canonical_key(project_dir))
             .map(|entry| entry.patterns.iter().cloned().collect())
             .unwrap_or_default()
     }
@@ -575,13 +631,17 @@ impl GrantStore {
     }
 
     /// Remove one ad hoc pattern (the grants view's revoke path, S8).
+    ///
+    /// By pattern, whatever verb it carries: the view shows and revokes
+    /// patterns, and a stale verb must not leave a rule the user can no longer
+    /// see.
     pub fn revoke_pattern(&mut self, project_dir: &Path, pattern: &str) -> Result<(), Error> {
         self.data
             .projects
             .entry(canonical_key(project_dir))
             .or_default()
             .patterns
-            .remove(pattern);
+            .retain(|rule| rule.pattern != pattern);
         self.save()
     }
 

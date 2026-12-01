@@ -5,7 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::ActionKind;
+use crate::rule_entry::RuleVerb;
 
 /// An allow/deny rule's decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +32,148 @@ pub enum RuleScope {
     Global,
 }
 
+/// One stored rule: the glob **and the action kind it was written for**
+/// (gh #630).
+///
+/// `verb: None` is a rule written before verbs existed - a version-1 store's
+/// bare pattern. It keeps the meaning it had in the one direction that cannot
+/// escalate: see [`ScopedRule::admits`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ScopedRule {
+    /// The action kind named by the verb, or `None` for a rule stored before
+    /// verbs existed.
+    pub verb: Option<RuleVerb>,
+    /// The glob that will be matched, in the form the matcher compares.
+    pub pattern: String,
+}
+
+impl ScopedRule {
+    /// A rule about one action kind.
+    #[must_use]
+    pub fn new(verb: RuleVerb, pattern: impl Into<String>) -> ScopedRule {
+        ScopedRule {
+            verb: Some(verb),
+            pattern: pattern.into(),
+        }
+    }
+
+    /// A rule with no verb: every action kind, as rules meant before verbs
+    /// existed (see `docs/security.md`).
+    #[must_use]
+    pub fn untyped(pattern: impl Into<String>) -> ScopedRule {
+        ScopedRule {
+            verb: None,
+            pattern: pattern.into(),
+        }
+    }
+
+    /// Whether this rule is about actions of `kind`.
+    ///
+    /// A verb is a bound: `read` admits reads and nothing else, so a `read`
+    /// rule can no longer approve a write to the same path or a command whose
+    /// text happens to end in the same suffix.
+    ///
+    /// A rule with **no** verb is a version-1 rule. It is admitted where its
+    /// meaning cannot escalate and refused where it could have been an
+    /// accident:
+    ///
+    /// * **deny** stays as broad as it was. Every kind. Narrowing a refusal is
+    ///   a security regression, and a refusal that fires on something the user
+    ///   did not name costs a prompt, not a breach.
+    /// * **allow** is a read. The pattern recorded no kind, so the approval it
+    ///   came from could have been a read (harmless), a write (prompt again -
+    ///   the user learns the verb), or a command (prompt again). Never a
+    ///   write-through, never a command.
+    #[must_use]
+    pub fn admits(&self, kind: ActionKind, decision: RuleDecision) -> bool {
+        match self.verb {
+            Some(verb) => verb.admits(kind),
+            None => match decision {
+                RuleDecision::Deny => true,
+                RuleDecision::Allow => kind == ActionKind::ReadPath,
+            },
+        }
+    }
+
+    /// The rule as the interface shows it: `read *.py`, or the bare pattern with
+    /// the fact that it predates verbs.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self.verb {
+            Some(verb) => format!("{verb} {}", self.pattern),
+            None => format!("{} (legacy: reads only)", self.pattern),
+        }
+    }
+}
+
+impl From<&str> for ScopedRule {
+    /// A bare string is a rule with no verb - the documented shape of a shell
+    /// rule (`/permissions deny git push*`) and of every rule in a version-1
+    /// store.
+    fn from(pattern: &str) -> ScopedRule {
+        ScopedRule::untyped(pattern)
+    }
+}
+
+impl From<String> for ScopedRule {
+    fn from(pattern: String) -> ScopedRule {
+        ScopedRule::untyped(pattern)
+    }
+}
+
+impl From<crate::rule_entry::CompiledRule> for ScopedRule {
+    /// What `/permissions` and the prompt compiled, verb included. This is the
+    /// conversion whose absence was the defect: the command path used to take
+    /// `compiled.pattern` and leave the verb behind.
+    fn from(compiled: crate::rule_entry::CompiledRule) -> ScopedRule {
+        ScopedRule {
+            verb: compiled.verb,
+            pattern: compiled.pattern,
+        }
+    }
+}
+
+impl Serialize for ScopedRule {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.verb {
+            // A verbless rule is written exactly as it always was - a bare
+            // string - so a version-1 store round-trips unchanged and the file
+            // shows the shape it always had.
+            None => serializer.serialize_str(&self.pattern),
+            Some(verb) => {
+                use serde::ser::SerializeStruct as _;
+                let mut rule = serializer.serialize_struct("rule", 2)?;
+                rule.serialize_field("verb", &verb)?;
+                rule.serialize_field("pattern", &self.pattern)?;
+                rule.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ScopedRule {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ScopedRule, D::Error> {
+        /// A stored rule, old shape or new.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            /// Written before verbs existed (version-1 store).
+            Bare(String),
+            /// Written with a verb.
+            Typed {
+                /// The action kind.
+                verb: RuleVerb,
+                /// The glob.
+                pattern: String,
+            },
+        }
+        Ok(match Stored::deserialize(deserializer)? {
+            Stored::Bare(pattern) => ScopedRule::untyped(pattern),
+            Stored::Typed { verb, pattern } => ScopedRule::new(verb, pattern),
+        })
+    }
+}
+
 /// One rule as shown by the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleView {
@@ -38,17 +183,32 @@ pub struct RuleView {
     pub decision: RuleDecision,
     /// The glob it matches.
     pub pattern: String,
+    /// The action kind it is about; `None` for a rule that predates verbs.
+    pub verb: Option<RuleVerb>,
 }
 
-/// A set of allow/deny globs (global or per-project).
+impl RuleView {
+    /// The rule as the interface shows it (gh #630: the list says which kind
+    /// each rule is about, so a `read` rule cannot be mistaken for a broad one).
+    #[must_use]
+    pub fn label(&self) -> String {
+        ScopedRule {
+            verb: self.verb,
+            pattern: self.pattern.clone(),
+        }
+        .label()
+    }
+}
+
+/// A set of allow/deny rules (global or per-project).
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct RuleSet {
-    /// Patterns that auto-approve a matching action.
+    /// Rules that auto-approve a matching action.
     #[serde(default)]
-    pub allow: BTreeSet<String>,
-    /// Patterns that refuse a matching action.
+    pub allow: BTreeSet<ScopedRule>,
+    /// Rules that refuse a matching action.
     #[serde(default)]
-    pub deny: BTreeSet<String>,
+    pub deny: BTreeSet<ScopedRule>,
 }
 
 /// What a rule set says about one action.
@@ -66,21 +226,25 @@ pub(crate) enum RuleMatch {
 /// session, project, and global scopes (ADR-0039). A deny rule at any scope
 /// beats every allow rule.
 pub(crate) fn decide(
+    kind: ActionKind,
     value: &str,
     session: &RuleSet,
     project: Option<&RuleSet>,
     global: &RuleSet,
 ) -> RuleMatch {
-    let matches_any = |set: &BTreeSet<String>| set.iter().any(|rule| wildcard_match(rule, value));
-    if matches_any(&session.deny)
-        || project.is_some_and(|rules| matches_any(&rules.deny))
-        || matches_any(&global.deny)
+    let matches_any = |set: &BTreeSet<ScopedRule>, decision: RuleDecision| {
+        set.iter()
+            .any(|rule| rule.admits(kind, decision) && wildcard_match(&rule.pattern, value))
+    };
+    if matches_any(&session.deny, RuleDecision::Deny)
+        || project.is_some_and(|rules| matches_any(&rules.deny, RuleDecision::Deny))
+        || matches_any(&global.deny, RuleDecision::Deny)
     {
         return RuleMatch::Deny;
     }
-    if matches_any(&session.allow)
-        || project.is_some_and(|rules| matches_any(&rules.allow))
-        || matches_any(&global.allow)
+    if matches_any(&session.allow, RuleDecision::Allow)
+        || project.is_some_and(|rules| matches_any(&rules.allow, RuleDecision::Allow))
+        || matches_any(&global.allow, RuleDecision::Allow)
     {
         return RuleMatch::Allow;
     }

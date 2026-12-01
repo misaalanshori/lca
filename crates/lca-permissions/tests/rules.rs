@@ -2,7 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code
 
-use lca_permissions::{Action, GrantStore, RuleDecision, RuleScope};
+use lca_permissions::rule_entry::RuleVerb;
+use lca_permissions::{Action, GrantStore, RuleDecision, RuleScope, ScopedRule};
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -29,7 +30,12 @@ fn a_deny_rule_refuses_without_a_prompt_and_beats_allow() {
     let path = root.join("grants.json");
     let mut store = GrantStore::open(&path).unwrap();
     store
-        .add_rule(&project, RuleScope::Global, RuleDecision::Allow, "git *")
+        .add_rule(
+            &project,
+            RuleScope::Global,
+            RuleDecision::Allow,
+            ScopedRule::new(RuleVerb::Shell, "git *"),
+        )
         .unwrap();
     store
         .add_rule(&project, RuleScope::Global, RuleDecision::Deny, "git push*")
@@ -71,10 +77,20 @@ fn session_grants_do_not_persist() {
         let mut store = GrantStore::open(&path).unwrap();
         store.trust_for_session(&project);
         store
-            .add_rule(&project, RuleScope::Session, RuleDecision::Allow, "cat *")
+            .add_rule(
+                &project,
+                RuleScope::Session,
+                RuleDecision::Allow,
+                ScopedRule::new(RuleVerb::Shell, "cat *"),
+            )
             .unwrap();
         store
-            .add_rule(&project, RuleScope::Project, RuleDecision::Allow, "ls *")
+            .add_rule(
+                &project,
+                RuleScope::Project,
+                RuleDecision::Allow,
+                ScopedRule::new(RuleVerb::Shell, "ls *"),
+            )
             .unwrap();
         assert!(store.is_trusted_for_session(&project));
     }
@@ -97,7 +113,12 @@ fn rules_are_listed_by_scope() {
         .add_rule(&project, RuleScope::Global, RuleDecision::Deny, "rm -rf /")
         .unwrap();
     store
-        .add_rule(&project, RuleScope::Session, RuleDecision::Allow, "cargo *")
+        .add_rule(
+            &project,
+            RuleScope::Session,
+            RuleDecision::Allow,
+            ScopedRule::new(RuleVerb::Shell, "cargo *"),
+        )
         .unwrap();
     let rules = store.rules(&project);
     assert_eq!(rules.len(), 2);

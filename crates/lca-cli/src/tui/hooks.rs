@@ -733,7 +733,9 @@ impl Ui {
                 out.push(lca_ui::state::GrantEntry {
                     install_consent: false,
                     subject: format!("rule [{scope}]"),
-                    detail: format!("{decision} {}", rule.pattern),
+                    // Gh #630: the grants view says which kind each rule is
+                    // about, so a `read` rule cannot read as a broad one.
+                    detail: format!("{decision} {}", rule.label()),
                     revocable: false,
                 });
             }

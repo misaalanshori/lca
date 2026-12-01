@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "rules": {
+    "allow": [
+      "*.py",
+      "git push*"
+    ],
+    "deny": [
+      "rm -rf /"
+    ]
+  },
+  "projects": {}
+}

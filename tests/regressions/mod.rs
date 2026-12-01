@@ -36,6 +36,10 @@ mod mutation_gate;
 // and the workflow that wires the gate and the sweep.
 #[path = "416-mutation-sweep.rs"]
 mod mutation_sweep;
+// Gh #630: a rule's verb bounds the action kinds it admits (`read` stops
+// approving writes and commands), across the store's own round trip.
+#[path = "630-rule-verb-erasure.rs"]
+mod rule_verb_erasure;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;

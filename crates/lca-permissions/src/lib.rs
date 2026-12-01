@@ -27,10 +27,10 @@ pub mod shell;
 mod store;
 mod trust;
 
-pub use action::Action;
+pub use action::{Action, ActionKind};
 pub use authorize::authorize;
 use rules::RuleMatch;
-pub use rules::{RuleDecision, RuleScope, RuleSet, RuleView, wildcard_match};
+pub use rules::{RuleDecision, RuleScope, RuleSet, RuleView, ScopedRule, wildcard_match};
 // The `fs` vocabulary and its path resolution (ADR-0005), which is its own
 // file so this one stays under the workspace's 1,200-line ceiling.
 pub use scope::{

@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use lca_permissions::{Action, Decision, GrantStore, PermissionPrompt, ProposalDiff, Proposals};
+use lca_permissions::rule_entry::RuleVerb;
+use lca_permissions::{
+    Action, Decision, GrantStore, PermissionPrompt, ProposalDiff, Proposals, ScopedRule,
+};
 
 fn scratch(name: &str) -> PathBuf {
     lca_testkit::scratch_path(name)
@@ -341,9 +344,14 @@ fn shell_patterns_match_predictably() {
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
     let mut store = GrantStore::open(&store_path(&root)).expect("open");
-    store.approve_pattern(&project, "git status").expect("save");
+    // Gh #630: a shell approval names `shell`. A bare pattern is a version-1
+    // rule, which now admits reads only - see the legacy row in the gh #630
+    // regression file.
     store
-        .approve_pattern(&project, "cargo test*")
+        .approve_pattern(&project, ScopedRule::new(RuleVerb::Shell, "git status"))
+        .expect("save");
+    store
+        .approve_pattern(&project, ScopedRule::new(RuleVerb::Shell, "cargo test*"))
         .expect("save");
 
     let status = Action::Shell {
@@ -870,7 +878,11 @@ fn annotated_prompts_show_hints_without_changing_decisions() {
                 &project,
                 lca_permissions::RuleScope::Project,
                 lca_permissions::RuleDecision::Allow,
-                "rm *".to_string(),
+                // Gh #630: `rm *` is a command rule and says so.
+                lca_permissions::ScopedRule::new(
+                    lca_permissions::rule_entry::RuleVerb::Shell,
+                    "rm *",
+                ),
             )
             .expect("rule");
         let mut prompt = Recording { asked: Vec::new() };

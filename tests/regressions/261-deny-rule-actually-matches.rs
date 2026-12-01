@@ -46,10 +46,12 @@ fn the_command_compiles_before_storing() {
             .contains("Err(rejection) => return CommandEffect::ShowWidget(rejection.to_string())"),
         "and a rejected rule is refused with the accepted forms, never stored"
     );
-    // The stored value must be the *compiled* pattern, not the raw text.
+    // The stored value must be the *compiled* rule, not the raw text. Gh #630
+    // strengthened the claim: the whole compiled rule travels, so the verb is
+    // stored with the pattern instead of being dropped between the two calls.
     assert!(
-        commands.contains("compiled.pattern.clone()"),
-        "`add_rule` receives the compiled pattern"
+        commands.contains("add_rule(&self.cwd, rule_scope, decision, compiled.clone())"),
+        "`add_rule` receives the compiled rule, verb included"
     );
     assert!(
         !commands.contains("store.add_rule(&self.cwd, rule_scope, decision, pattern.clone())"),

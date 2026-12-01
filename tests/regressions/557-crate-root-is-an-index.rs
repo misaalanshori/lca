@@ -63,7 +63,8 @@ fn the_crate_root_is_an_index() {
         "pub use prompt::{",
         "pub use store::{",
         "pub use authorize::authorize;",
-        "pub use action::Action;",
+        // Gh #630: the kind an action is, next to the action itself.
+        "pub use action::{Action, ActionKind};",
     ] {
         assert!(
             root.contains(surface),
@@ -99,8 +100,16 @@ fn the_store_still_behaves_through_the_crate_root() {
         !store.is_allowed(&project, &action),
         "a fresh store grants nothing"
     );
+    // Gh #630: a command approval names `shell`; an untyped pattern is a
+    // version-1 rule, which admits reads only.
     store
-        .approve_pattern(&project, "cargo build")
+        .approve_pattern(
+            &project,
+            lca_permissions::ScopedRule::new(
+                lca_permissions::rule_entry::RuleVerb::Shell,
+                "cargo build",
+            ),
+        )
         .expect("the pattern persists");
     assert!(
         store.is_allowed(&project, &action),

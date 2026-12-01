@@ -311,11 +311,13 @@ fn a_store_path_that_is_a_directory_is_an_error_not_an_empty_store() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// Verifies: gh #415 - a fresh store persists `version: 1`. The version is the
-// migration key (`store_version`), and a body replaced by `0` would make every
-// store look like an older format.
+// Verifies: gh #415, gh #630 - a fresh store persists the current version. The
+// version is the migration key (`store_version`), and a body replaced by `0`
+// would make every store look like an older format. Gh #630 moved it to 2 when
+// a stored rule gained its verb; the row follows the key rather than pinning a
+// number, so a later format change renames it once instead of failing everywhere.
 #[test]
-fn a_new_store_persists_version_one() {
+fn a_new_store_persists_the_current_version() {
     let root = scratch("lca-415-version");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
@@ -327,8 +329,9 @@ fn a_new_store_persists_version_one() {
     let body = std::fs::read_to_string(&path).expect("the store was written");
     let value: serde_json::Value = serde_json::from_str(&body).expect("the store is JSON");
     assert_eq!(
-        value["version"], 1,
-        "the persisted format carries the current version: {body}"
+        value["version"], 2,
+        "the persisted format carries the current version (gh #630 moved it to \
+         2 when a rule gained its verb): {body}"
     );
     let _ = std::fs::remove_dir_all(&root);
 }

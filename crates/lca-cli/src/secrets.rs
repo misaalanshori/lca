@@ -552,10 +552,18 @@ mod tests {
         // The login flow writes the ad hoc net grant ...
         store_ad_hoc_grant(&store, &project, "llm.example.com").expect("net grant");
         // ... then the engine (or the turn loop) persists an `always`.
+        // Gh #630: an engine `always` on a command is a `shell` rule; a bare
+        // pattern is a version-1 rule and admits reads only.
         store
             .lock()
             .expect("store")
-            .approve_pattern(&project, "cargo test")
+            .approve_pattern(
+                &project,
+                lca_permissions::ScopedRule::new(
+                    lca_permissions::rule_entry::RuleVerb::Shell,
+                    "cargo test",
+                ),
+            )
             .expect("pattern");
         let reread = lca_permissions::GrantStore::open(&root.join("grants.json")).expect("open");
         assert_eq!(

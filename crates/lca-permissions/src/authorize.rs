@@ -4,9 +4,10 @@
 
 use std::path::Path;
 
+use crate::rule_entry::RuleVerb;
 use crate::{
     Action, Decision, Error, GrantStore, Outcome, PermissionMode, PermissionPrompt, Proposals,
-    RuleMatch, sensitive,
+    RuleMatch, ScopedRule, sensitive,
 };
 
 /// Run the authorize flow for one action: review a changed proposal set
@@ -109,9 +110,13 @@ pub fn authorize(
                 action.display()
             );
         }
-        match action {
-            Action::Net { .. } => store.approve_net_pattern(project_dir, &pattern)?,
-            _ => store.approve_pattern(project_dir, pattern.clone())?,
+        // Gh #630: the approval records the kind it was given for, so a yolo
+        // read approval cannot later approve a write or a command.
+        match RuleVerb::for_action(action.kind()) {
+            None => store.approve_net_pattern(project_dir, &pattern)?,
+            Some(verb) => {
+                store.approve_pattern(project_dir, ScopedRule::new(verb, pattern.clone()))?
+            }
         }
         lca_debug::permissions::event(
             "yolo.approve",
@@ -176,11 +181,16 @@ pub fn authorize(
         }
         Decision::Always => {
             let pattern = action.suggested_pattern();
-            // A `net` approval goes into the host vocabulary (ADR-0022),
-            // everything else into the shell/path patterns set.
-            match action {
-                Action::Net { .. } => store.approve_net_pattern(project_dir, &pattern)?,
-                _ => store.approve_pattern(project_dir, pattern.clone())?,
+            // A `net` approval goes into the host vocabulary (ADR-0022);
+            // everything else into the patterns set, **with the verb of the
+            // action that was approved** (gh #630). Without the verb, "always"
+            // on a read also approved a write to the same path and any command
+            // whose text ended in the same suffix.
+            match RuleVerb::for_action(action.kind()) {
+                None => store.approve_net_pattern(project_dir, &pattern)?,
+                Some(verb) => {
+                    store.approve_pattern(project_dir, ScopedRule::new(verb, pattern.clone()))?
+                }
             }
             Ok(Outcome {
                 allowed: true,
