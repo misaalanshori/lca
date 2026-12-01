@@ -52,6 +52,27 @@ Dates are UTC.
   file and renames it - and a save that fails changes nothing, in the file or in memory.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
+### Fixed
+- **A cancelled turn no longer disables the extension features that are not part of a
+  turn** (gh #627). Pressing `Esc`/`Ctrl+C` set a cancellation latch that only the *next*
+  chat turn cleared, so until you typed again every WASM UI panel stopped painting, slash
+  commands, `/model`, `/login`, `on_post_turn_end`, `on_session_close` and inbound
+  `serve-http` requests (HTTP 500) failed. Cancellation is now per **call**: a cancel
+  reaches the calls it finds running and nothing else, so a render, a command or a request
+  that starts afterwards runs normally - while a turn's own call that was already running
+  still stops at once.
+- **A WASM provider retires its stream instead of leaking it** (gh #627). Every streamed
+  completion left the guest's `completion-stream` handle alive in the cached store, so a
+  provider accumulated handles (and, when the consumer closed a stream early, a live HTTP
+  response) until Wasmtime refused it with `AllocationTooLarge` and the provider was
+  disabled for good. The handle is dropped on every exit path, before the store is reused.
+- **A permission prompt can no longer be asked on the interface's own thread** (gh #627).
+  The gate that already refused `ui-dialogs` questions from a `render` did not cover the
+  permission prompt a guest reaches through `process.spawn`/`pty.spawn`/`net.request`, so a
+  UI panel that spawned a program - or a `serve-http` loopback self-call - deadlocked the
+  TUI permanently. Both paths now pass one gate, and the answer is an immediate recorded
+  refusal.
+
 ### Changed
 - **A tool's status, a message's role, a UI region, a turn's status and a session
   record's kind are closed sets now, and the compiler checks them** (gh #149). They

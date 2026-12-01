@@ -5,51 +5,13 @@ use lca_permissions::DialogPrompt;
 
 use crate::HostState;
 
-thread_local! {
-    /// Whether this thread is inside loop-thread dispatch (gh #124):
-    /// `render`, `interaction`, and command `invoke` all run on the
-    /// TUI loop's own thread, so a dialog there would wait for the
-    /// loop to answer itself - a deadlock. Worker threads (tools,
-    /// hooks) never set it, so their questions reach the user.
-    static DIALOG_FORBIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Run `call` with dialogs forbidden on this thread (gh #124): the
-/// loop-thread dispatch entries (`render`, `interaction`, command
-/// `invoke`) wrap their guest call in this.
-pub fn without_dialogs<R>(call: impl FnOnce() -> R) -> R {
-    DIALOG_FORBIDDEN.with(|forbidden| {
-        let was = forbidden.get();
-        forbidden.set(true);
-        let out = call();
-        forbidden.set(was);
-        out
-    })
-}
-
-/// The denial text for a dialog asked on the loop thread.
-pub(crate) const LOOP_THREAD_DENIAL: &str =
-    "cannot ask a question while handling interface input; ask from a tool or hook instead.";
-
-/// Whether this thread is currently inside loop-thread dispatch.
-fn dialogs_forbidden() -> bool {
-    DIALOG_FORBIDDEN.with(|forbidden| forbidden.get())
-}
-
-/// The gate every `ui-dialogs` function passes first (gh #124): on the loop
-/// thread a dialog would wait for the loop to answer itself, so it is refused
-/// with a message the guest can carry back to the model.
-///
-/// One function rather than the same `if` four times, because `questionnaire`
-/// (gh #407) made it five: a gate restated per arm is a gate an arm eventually
-/// forgets, and the class is exactly what the unit row below pins.
-fn dialog_gate() -> Result<(), String> {
-    if dialogs_forbidden() {
-        Err(LOOP_THREAD_DENIAL.to_string())
-    } else {
-        Ok(())
-    }
-}
+// Gh #627: the loop-thread gate moved to `lca-tools` and now covers **both**
+// interactive paths - the `ui-dialogs` import below and the permission prompt a
+// guest reaches through `process.spawn`/`pty.spawn`/`net.request`. One predicate,
+// two paths: two copies would eventually disagree, and the copy that disagrees is
+// a deadlock again. The names are re-exported under the ones this module used.
+use lca_tools::dialog_gate as gate;
+pub use lca_tools::without_dialogs;
 
 use lca_ext_abi::host::tool::lca::host::ui_dialogs::{Answer, Question};
 
@@ -59,11 +21,11 @@ use lca_ext_abi::host::tool::lca::host::ui_dialogs::{Answer, Question};
 /// name, so the tool world's registration serves all four.
 impl lca_ext_abi::host::tool::lca::host::ui_dialogs::Host for HostState {
     fn confirm(&mut self, title: String, message: String) -> Result<bool, String> {
-        dialog_gate()?;
+        gate()?;
         Ok(self.dialogs.confirm(&title, &message))
     }
     fn select(&mut self, title: String, options: Vec<String>) -> Result<Option<String>, String> {
-        dialog_gate()?;
+        gate()?;
         Ok(self.dialogs.select(&title, &options))
     }
     fn input(
@@ -71,11 +33,11 @@ impl lca_ext_abi::host::tool::lca::host::ui_dialogs::Host for HostState {
         label: String,
         placeholder: Option<String>,
     ) -> Result<Option<String>, String> {
-        dialog_gate()?;
+        gate()?;
         Ok(self.dialogs.input(&label, placeholder.as_deref()))
     }
     fn notify(&mut self, message: String, level: String) {
-        if dialog_gate().is_err() {
+        if gate().is_err() {
             return;
         }
         self.dialogs.notify(&message, &level);
@@ -93,7 +55,7 @@ impl lca_ext_abi::host::tool::lca::host::ui_dialogs::Host for HostState {
         title: String,
         questions: Vec<Question>,
     ) -> Result<Option<Vec<Answer>>, String> {
-        dialog_gate()?;
+        gate()?;
         let asked: Vec<lca_permissions::Question> = questions
             .into_iter()
             .map(|question| lca_permissions::Question {
@@ -251,23 +213,20 @@ mod tests {
     // (an arm that forgets it does not compile with `?` dropped for a value).
     #[test]
     fn the_dialog_gate_refuses_on_the_loop_thread_and_allows_off_it() {
-        assert!(
-            dialog_gate().is_ok(),
-            "a worker thread (a tool, a hook) may ask"
-        );
-        let refused = without_dialogs(dialog_gate);
+        assert!(gate().is_ok(), "a worker thread (a tool, a hook) may ask");
+        let refused = without_dialogs(gate);
         assert_eq!(
             refused,
-            Err(LOOP_THREAD_DENIAL.to_string()),
+            Err(lca_tools::LOOP_THREAD_DENIAL.to_string()),
             "loop-thread dispatch refuses with the guest-readable reason"
         );
         // Nested and restored: the flag is saved and put back, so a tool
         // dispatched from inside an interaction still sees the refusal lifted
         // outside the nested call.
         without_dialogs(|| {
-            assert!(dialog_gate().is_err(), "inside dispatch");
-            without_dialogs(|| assert!(dialog_gate().is_err(), "nested"));
+            assert!(gate().is_err(), "inside dispatch");
+            without_dialogs(|| assert!(gate().is_err(), "nested"));
         });
-        assert!(dialog_gate().is_ok(), "restored after the outer call");
+        assert!(gate().is_ok(), "restored after the outer call");
     }
 }

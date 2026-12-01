@@ -380,6 +380,14 @@ impl Capabilities {
         let action = Action::Net {
             host: self.consent_pattern(host, port),
         };
+        // Gh #627: a guest on the TUI's own thread must not wait for a modal the
+        // TUI is waiting for - the same gate the `ui-dialogs` import passes, now
+        // covering the prompt. The answer is an immediate refusal, recorded like
+        // every other one.
+        if crate::dialogs::dialogs_forbidden() {
+            self.record("net", host, crate::dialogs::LOOP_THREAD_DENIAL);
+            return false;
+        }
         let decision = {
             // Gh #630: `authorize` takes the store's lock itself and releases it
             // for the modal; the prompt's lock is what keeps one modal at a time.

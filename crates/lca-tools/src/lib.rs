@@ -22,6 +22,7 @@
 mod bridge;
 mod cancel;
 mod capabilities;
+pub mod dialogs;
 mod diff;
 mod edit;
 mod image;
@@ -59,6 +60,7 @@ pub use capabilities::{
 pub use capabilities::{
     MAX_FEED_TEXT, MAX_TURN_TEXT, MAX_TURNS, SharedTurns, TurnMessage, TurnSource,
 };
+pub use dialogs::{LOOP_THREAD_DENIAL, dialog_gate, dialogs_forbidden, without_dialogs};
 pub use open::{UrlLauncher, open_url, url_launchers, windows_url_launcher};
 pub use ops::{Entry, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat, ToolOps};
 pub use paths::{

@@ -97,44 +97,61 @@ pub(super) fn provider_stream_work(
         }
     };
     let mut delivered_truncated = false;
-    loop {
-        let next = instance
-            .lca_ext_provider_completion()
-            .completion_stream()
-            .call_next(&mut store, stream)
-            .map_err(|err| inner.classify(err))?;
-        match next {
-            Some(event) => {
-                let event = from_wit_event(event);
-                // Gh #581: one fact, one event. A guest that names the cut twice -
-                // the typed case *and* the compat vendor event it used to emit - is
-                // not reporting two truncations, so the core sees it once. The turn's
-                // own flag would absorb a duplicate (it is a flag, not a counter, so
-                // the banner cannot double), but every `hooks-stream` observer is
-                // told about each event this loop delivers, and an observer that
-                // counts cuts would see two for one cut.
-                if event == lca_protocol::StreamEvent::Truncated {
-                    if delivered_truncated {
-                        continue;
+    let streamed = (|| -> Result<(), CallError> {
+        loop {
+            let next = instance
+                .lca_ext_provider_completion()
+                .completion_stream()
+                .call_next(&mut store, stream)
+                .map_err(|err| inner.classify(err))?;
+            match next {
+                Some(event) => {
+                    let event = from_wit_event(event);
+                    // Gh #581: one fact, one event. A guest that names the cut twice -
+                    // the typed case *and* the compat vendor event it used to emit - is
+                    // not reporting two truncations, so the core sees it once. The turn's
+                    // own flag would absorb a duplicate (it is a flag, not a counter, so
+                    // the banner cannot double), but every `hooks-stream` observer is
+                    // told about each event this loop delivers, and an observer that
+                    // counts cuts would see two for one cut.
+                    if event == lca_protocol::StreamEvent::Truncated {
+                        if delivered_truncated {
+                            continue;
+                        }
+                        delivered_truncated = true;
                     }
-                    delivered_truncated = true;
+                    if !bridge.push(event) {
+                        // The receiver is gone (FR-CONC-3): stop polling.
+                        break;
+                    }
                 }
-                if !bridge.push(event) {
-                    // The receiver is gone (FR-CONC-3): stop polling; the
-                    // stream resource is dropped with the store.
-                    break;
-                }
+                None => break,
             }
-            None => break,
         }
+        Ok(())
+    })();
+    // Gh #627: **retire the stream before the store is parked.** The store is
+    // cached, so a `ResourceAny` left alive keeps its entry in the host's
+    // resource table *and* the guest's own state for the life of the extension:
+    // every turn leaked a handle and the guest slab behind it, until
+    // `AllocationTooLarge` disabled the provider for good (and, on the early-exit
+    // path, a live HTTP response with it).
+    //
+    // Every exit path drops: the loop ending, the receiver closing, and an error
+    // inside the loop (where the store is dropped whole, taking the table with
+    // it, so the entry cannot outlive the call either). A drop that fails means
+    // the store is not in a state to be reused - `classify` clears the cache and
+    // the store is dropped, which is the same answer as a leak but honest about
+    // it.
+    let dropped = stream.resource_drop(&mut store);
+    match (streamed, dropped) {
+        (Ok(()), Ok(())) => {
+            inner.checkin_provider(store, instance);
+            Ok(())
+        }
+        (Ok(()), Err(err)) => Err(inner.classify(err)),
+        (Err(call_err), _) => Err(call_err),
     }
-    // The handle indexes the guest's own table inside this store's
-    // instance; a cached instance keeps serving it until the next
-    // checkout, and eviction drops both together, so nothing leaks
-    // even without an explicit delete (#103).
-    let _ = stream;
-    inner.checkin_provider(store, instance);
-    Ok(())
 }
 
 pub(super) enum IdentityOp {

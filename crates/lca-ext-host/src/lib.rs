@@ -300,16 +300,6 @@ pub struct ExtHost {
     /// mutating the process-wide environment (which is unsafe across parallel
     /// tests and would make every row depend on every other row).
     env_vars: Option<BTreeMap<String, String>>,
-    /// A ceiling on each store's component resource table (gh #627), applied at
-    /// `build_store`. `None` keeps wasmtime's default (a million entries, i.e.
-    /// effectively unbounded).
-    ///
-    /// It exists because a leaked `ResourceAny` and a live one are
-    /// indistinguishable until the table fills: with a ceiling, "the host drops
-    /// what it creates" becomes a claim a row can make in a second instead of a
-    /// claim about `AllocationTooLarge` after thousands of turns. Product hosts
-    /// leave it unset.
-    max_resources: Option<usize>,
 }
 
 impl ExtHost {
@@ -319,20 +309,7 @@ impl ExtHost {
             limits,
             env,
             env_vars: None,
-            max_resources: None,
         }
-    }
-
-    /// Cap each store's component resource table (gh #627).
-    ///
-    /// A leaked `ResourceAny` and a live one look identical until the table
-    /// fills, so the ceiling is what makes "the host drops what it creates"
-    /// checkable: with a small cap, a leak fails the call that crosses it and a
-    /// correct host keeps running. Product hosts leave it unset (wasmtime's
-    /// default is a million entries).
-    pub fn with_max_resources(mut self, max: usize) -> ExtHost {
-        self.max_resources = Some(max);
-        self
     }
 
     /// Resolve the `env` capability against a supplied map instead of the
@@ -615,7 +592,6 @@ impl ExtHost {
                 interrupt_traps: AtomicU64::new(0),
                 turn_cancel: AtomicBool::new(false),
                 scopes: LiveScopes::default(),
-                max_resources: self.max_resources,
                 epoch: AtomicU64::new(0),
                 cache: Mutex::new(InstanceCache::default()),
                 driver: driver::Driver::new(),
@@ -733,9 +709,6 @@ struct Inner {
     /// The call scopes that are live now (gh #627). `interrupt` marks the
     /// turn-scoped ones; a finished call removes its own entry.
     scopes: LiveScopes,
-    /// A ceiling on the component resource table, when the host set one
-    /// (gh #627). `None` leaves wasmtime's own default.
-    max_resources: Option<usize>,
     /// The engine's epoch as the host has driven it (gh #627).
     ///
     /// Wasmtime bumps an epoch but does not expose the current value, and a
@@ -880,13 +853,6 @@ impl Inner {
             },
         );
         store.limiter(|state| &mut state.limits);
-        // Gh #627: a resource-table ceiling, when the host set one. The leak
-        // this bounds is real - an undropped `ResourceAny` keeps its entry for
-        // the life of the cached store - so the ceiling is what makes "kept" and
-        // "leaked" different answers instead of the same answer, later.
-        if let Some(max) = self.max_resources {
-            store.data_mut().table.set_max_capacity(max);
-        }
         // Gh #627: **the scope decides**, not the extension. An epoch bump
         // reaches this store wherever it runs; answering `Interrupt` only when
         // this call's own scope says so is what keeps a cancel from trapping a

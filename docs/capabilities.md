@@ -429,6 +429,29 @@ returns it as an error result (a guest cannot distinguish a denied
 call from a failed one, by design); the refusal is recorded
 (FR-EXT-9) either way.
 
+## A prompt is never asked on the interface's own thread
+
+Some of what a guest runs is dispatched on the **TUI's thread**: a `ui` render, a
+`ui` interaction, a command's `invoke`. A modal opened from there waits for the
+loop to answer it, and the loop is the thread that is blocked — a deadlock the
+guest cannot see and the user cannot break with `Esc`.
+
+So the host marks those calls (`lca_tools::without_dialogs`, restored on every
+exit including an unwind) and **both** interactive paths check the same
+predicate:
+
+| path | what it is |
+|---|---|
+| `ui-dialogs` | `confirm`, `select`, `input`, `notify`, `questionnaire` — refused with "cannot ask a question while handling interface input; ask from a tool or hook instead" |
+| the permission prompt | reached through `process.spawn`, `pty.spawn`, `net.request` — refused with the same sentence |
+
+A refusal from either path is **recorded like any other** (it shows in
+`lca ext info`'s denial count), never an allow and never a hang. Turning one into
+an allow would be a privilege escalation dressed as a convenience; turning it into
+a wait is the deadlock. A guest that needs an answer asks from a tool or a hook,
+where no one is blocking the interface.
+
+
 ## Resource hints
 
 A manifest may also carry a `[limits]` table, which is **not** a

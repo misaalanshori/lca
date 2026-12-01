@@ -793,6 +793,19 @@ impl Capabilities {
             cwd: dir.clone(),
         };
         let decision = {
+            // Gh #627: **a prompt on the loop thread is refused, not waited on.**
+            // The interface dispatches `render`/interaction/command calls on its
+            // own thread; a modal opened from there waits for the loop that is
+            // waiting for the guest. The `ui-dialogs` import has had this gate
+            // since gh #124; the permission prompt reaches the same thread
+            // through this call, so it passes the same predicate.
+            if crate::dialogs::dialogs_forbidden() {
+                return Err(self.refused(
+                    "process",
+                    &display,
+                    CapabilityError::Permission(crate::dialogs::LOOP_THREAD_DENIAL.to_string()),
+                ));
+            }
             // Gh #630: the prompt's own lock keeps one modal on screen; the
             // grant store is taken and released by `authorize` itself, so a
             // human answer never blocks another thread's read of it.
@@ -952,6 +965,19 @@ impl Capabilities {
             cwd: dir.clone(),
         };
         let decision = {
+            // Gh #627: **a prompt on the loop thread is refused, not waited on.**
+            // The interface dispatches `render`/interaction/command calls on its
+            // own thread; a modal opened from there waits for the loop that is
+            // waiting for the guest. The `ui-dialogs` import has had this gate
+            // since gh #124; the permission prompt reaches the same thread
+            // through this call, so it passes the same predicate.
+            if crate::dialogs::dialogs_forbidden() {
+                return Err(self.refused(
+                    "pty",
+                    &display,
+                    CapabilityError::Permission(crate::dialogs::LOOP_THREAD_DENIAL.to_string()),
+                ));
+            }
             // Gh #630: the prompt's own lock keeps one modal on screen; the
             // grant store is taken and released by `authorize` itself, so a
             // human answer never blocks another thread's read of it.
