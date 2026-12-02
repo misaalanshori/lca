@@ -60,6 +60,20 @@ pub enum StreamEvent {
         /// The fragment.
         delta: String,
     },
+    /// Replaces a call's arguments with the provider's terminal payload (gh
+    /// #624).
+    ///
+    /// Some wires send argument fragments and then a *whole* argument object in
+    /// the terminal event (`response.function_call_arguments.done`). When the
+    /// two disagree, the terminal event is the provider's last word: the host
+    /// replaces rather than appends, so the call that runs carries what the
+    /// provider says it produced instead of a stale fragment prefix.
+    ToolCallArgsReplace {
+        /// Call this replaces arguments for.
+        call_id: String,
+        /// The complete argument string.
+        arguments: String,
+    },
     /// Closes a call; the accumulated argument string is complete.
     ToolCallEnd {
         /// The call identifier.
@@ -128,7 +142,9 @@ impl StreamEvent {
         match self {
             StreamEvent::TextDelta { .. } => "text",
             StreamEvent::ReasoningDelta { .. } => "reasoning",
-            StreamEvent::ToolCallStart { .. } | StreamEvent::ToolCallArgDelta { .. } => "tool-call",
+            StreamEvent::ToolCallStart { .. }
+            | StreamEvent::ToolCallArgDelta { .. }
+            | StreamEvent::ToolCallArgsReplace { .. } => "tool-call",
             StreamEvent::ToolCallEnd { .. } => "tool-call",
             StreamEvent::Usage { .. } => "usage",
             StreamEvent::Error { .. } => "error",

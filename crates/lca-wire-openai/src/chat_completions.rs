@@ -71,13 +71,16 @@ impl SseDecoder {
             }
         }
         if !self.finished {
+            // Gh #624: **a stream that ends with a call still open invented
+            // nothing.** This used to close every open call so the host's
+            // accumulator saw "a normal end" - which defeated that accumulator's
+            // own open-call guard and ran a JSON prefix as a tool call. The
+            // stream is still left with its calls open on purpose: the
+            // accumulator reports them as incomplete, and the turn ends as a
+            // truncation. What the provider's protocol *does* state ends a call
+            // (`finish_reason: "tool_calls"`, `[DONE]` for a completed
+            // generation) is handled where it arrives.
             self.finished = true;
-            // Close any call the server forgot to close with a finish_reason:
-            // the host's accumulator then sees a normal end, and a stream
-            // that truly ended open is reported there instead.
-            for (_, call_id, _) in std::mem::take(&mut self.open_calls) {
-                emit(StreamEvent::ToolCallEnd { call_id });
-            }
         }
         if !self.saw_data {
             // A 200 with a body that never spoke SSE is not an empty
@@ -101,9 +104,11 @@ impl SseDecoder {
             }
             if payload == "[DONE]" {
                 self.saw_data = true;
-                for (_, call_id, _) in std::mem::take(&mut self.open_calls) {
-                    emit(StreamEvent::ToolCallEnd { call_id });
-                }
+                // Gh #624: `[DONE]` ends the **stream**, not the calls. A call
+                // that has not ended here was cut: fabricating an end is what
+                // made a half-arrived argument string run. The end the protocol
+                // does state is `finish_reason: "tool_calls"`, handled in
+                // `handle_value`.
                 self.finished = true;
                 return;
             }

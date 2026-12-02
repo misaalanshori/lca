@@ -121,6 +121,12 @@ impl Agent<'_> {
                 StreamEvent::ToolCallArgDelta { call_id, delta } => {
                     ("tool-call-arg-delta", format!("{call_id} {delta}"))
                 }
+                // Gh #624: a terminal rewrite of a call's arguments is
+                // observable as itself, so an observer that reconstructs the
+                // call sees what the host will run.
+                StreamEvent::ToolCallArgsReplace { call_id, arguments } => {
+                    ("tool-call-args-replace", format!("{call_id} {arguments}"))
+                }
                 StreamEvent::ToolCallEnd { call_id } => ("tool-call-end", call_id.clone()),
                 StreamEvent::Usage { usage } => (
                     "usage",
@@ -341,7 +347,6 @@ impl Agent<'_> {
         // and replays them in order once the stream closes:
         // observation never steers or stalls a live stream.
         let mut stream_log: Vec<StreamEvent> = Vec::new();
-        let mut natural_end = false;
         // Gh #621 §2: set by the first event the consumer paints. From here a
         // retry cannot be honest, and `provider_call` says so.
         let mut committed = false;
@@ -394,6 +399,7 @@ impl Agent<'_> {
                     }
                     Some(event @ (StreamEvent::ToolCallStart { .. }
                     | StreamEvent::ToolCallArgDelta { .. }
+                    | StreamEvent::ToolCallArgsReplace { .. }
                     | StreamEvent::ToolCallEnd { .. })) => {
                         // A tool-call delta is a card the consumer paints, so it
                         // commits the attempt exactly as text does.
@@ -463,6 +469,7 @@ impl Agent<'_> {
                             }
                             event @ (StreamEvent::ToolCallStart { .. }
                             | StreamEvent::ToolCallArgDelta { .. }
+                            | StreamEvent::ToolCallArgsReplace { .. }
                             | StreamEvent::ToolCallEnd { .. }) => {
                                 committed = true;
                                 stream_log.push(event.clone());
@@ -489,7 +496,6 @@ impl Agent<'_> {
                             }
                         }
                     }
-                    natural_end = failure.is_none();
                     break;
                 }
             }
@@ -503,7 +509,17 @@ impl Agent<'_> {
                 accepted,
             };
         }
-        let (mut calls, protocol_errors) = acc.finish(natural_end);
+        // Gh #624: the accumulator reports what was still open as **incomplete**,
+        // never as a call. A response cut mid-call is a truncation (the same fact
+        // an output-limit stop is), so the turn ends before any tool runs; the
+        // decoders no longer invent the missing end, which is what used to make a
+        // half-arrived call look runnable.
+        let accumulated = acc.finish();
+        let mut calls = accumulated.calls;
+        let protocol_errors = accumulated.errors;
+        if !accumulated.incomplete.is_empty() {
+            truncated = true;
+        }
         // Pi-name aliases dispatch as their canonical tool (gh #119):
         // one seam, before records, permission, and dispatch see the name.
         for call in &mut calls {

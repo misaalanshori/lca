@@ -387,3 +387,52 @@ fn a_budgeted_length_finish_reports_the_cut_and_the_cap() {
         "and the cap that named it: {events:?}"
     );
 }
+
+// Gh #624 §1: the decoder must not invent a call's end.
+//
+// `SseDecoder::finish` used to emit `ToolCallEnd` for every open call so the
+// host's accumulator saw "a normal end" - which defeated that accumulator's own
+// open-call guard, and a proxy that dropped the connection mid-arguments made
+// the host run a JSON prefix. The stream's own end markers are the framing; an
+// absent one means the response was cut.
+// Verifies: gh #624 §1 (a decoder never fabricates a `ToolCallEnd`)
+#[test]
+fn a_stream_that_ends_mid_call_leaves_it_open() {
+    let mut decoder = SseDecoder::default();
+    let mut events = Vec::new();
+    decoder.feed(
+        b"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\",\\\"content\\\":\\\"hel\"}}]}}]}\n\n",
+        &mut |event| events.push(event),
+    );
+    decoder.finish(&mut |event| events.push(event));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallEnd { .. })),
+        "the cut call stays open for the host to report: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallArgDelta { .. })),
+        "the fragments that did arrive are delivered: {events:?}"
+    );
+}
+
+// Gh #624 §1: `[DONE]` ends the stream, not the calls. A server that sends it
+// with a call still open has not stated that the arguments are complete.
+// Verifies: gh #624 §1 (`[DONE]` is not a call's framing)
+#[test]
+fn done_does_not_close_a_call_the_stream_never_closed() {
+    let body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"pa\"}}]}}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let events = events_of(body);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallEnd { .. })),
+        "no fabricated end: {events:?}"
+    );
+}

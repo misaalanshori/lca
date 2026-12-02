@@ -898,3 +898,38 @@ fn the_two_event_usage_lifecycle_merges_through_the_decoder() {
         "the delta alone is the wipe: this is why assignment was wrong"
     );
 }
+
+// Gh #624 §1: the Anthropic decoder must not invent a call's end either.
+//
+// `message_stop` (and a `message_delta` stop reason) say the *message* is
+// ending; the per-call statement is `content_block_stop`. Closing an open block
+// at either is what let a half-arrived `input_json_delta` run as a tool call.
+// Verifies: gh #624 §1 (a decoder never fabricates a `ToolCallEnd`)
+#[test]
+fn a_message_that_stops_mid_call_leaves_it_open() {
+    let mut stream = AnthropicStream::new();
+    let mut events = Vec::new();
+    for value in [
+        serde_json::json!({"type":"content_block_start","index":0,
+            "content_block":{"type":"tool_use","id":"toolu_1","name":"write"}}),
+        serde_json::json!({"type":"content_block_delta","index":0,
+            "delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a.txt\",\"content\":\"hel"}}),
+        // The cut: the message ends without the block ever stopping.
+        serde_json::json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":3}}),
+        serde_json::json!({"type":"message_stop"}),
+    ] {
+        events.extend(stream.feed(&value));
+    }
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallEnd { .. })),
+        "the cut call stays open for the host to report: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallArgDelta { .. })),
+        "and its fragments were delivered: {events:?}"
+    );
+}

@@ -242,7 +242,8 @@ async fn orphan_deltas_become_protocol_errors() {
     for event in events {
         accumulator.handle(event);
     }
-    let (calls, errors) = accumulator.finish(true);
+    let done = accumulator.finish();
+    let (calls, errors) = (done.calls, done.errors);
     assert!(calls.is_empty(), "the orphan call never materializes");
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(

@@ -193,3 +193,133 @@ async fn a_truncated_responses_call_is_not_persisted() {
         "the text that did arrive is recorded"
     );
 }
+
+// ===========================================================================
+// Gh #624 §1: a stream cut mid-call is a truncation, and a broken batch is
+// refused whole. The accumulator used to be given a fabricated `ToolCallEnd`
+// by the decoders at EOF, so these shapes looked like clean streams.
+// ===========================================================================
+
+// Verifies: gh #624 §1 (**the row this family is about**) - **a stream that
+// ends with a tool call still open is a truncation, not a runnable batch.** The
+// decoders used to fabricate the missing end at EOF, which turned a JSON prefix
+// into a call the host would run; now nothing invents the end, the accumulator
+// reports the call incomplete, and the turn ends before any tool is dispatched.
+#[tokio::test]
+async fn a_stream_that_ends_mid_call_is_a_truncation_not_a_call() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.text("let me write")
+                .open_tool_call("write", "{\"path\": \"a.txt\", \"content\": \"hel")
+                .usage(fake_usage(10, 5, 0, 10))
+        })
+        .build();
+    let mut h = harness("cut-open-call", provider, default_config());
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+
+    let outcome = turn(&mut h, "write a file", &mut sink, &mut prompt).await;
+    assert_eq!(
+        outcome.stop_reason,
+        StopReason::Length,
+        "the cut is reported as a truncation: {:?}",
+        outcome.error
+    );
+    assert_eq!(
+        sink.count(|e| matches!(e, TurnEvent::ToolStarted(_))),
+        0,
+        "a call with no end never runs"
+    );
+    assert_eq!(h.provider.call_count(), 1, "and is not re-attempted");
+}
+
+// Verifies: gh #624 §1 - **a partial batch runs no call of the batch.** One
+// call closed cleanly and its sibling was cut; the closed one must not slip
+// through while the cut one is dropped, or the model's parallel calls are
+// silently half-executed.
+#[tokio::test]
+async fn a_partial_batch_runs_no_call_of_the_batch() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("read", "{\"path\":\"a.txt\"}")
+                .open_tool_call("write", "{\"path\": \"b.txt\", \"content\":")
+                .usage(fake_usage(10, 5, 0, 10))
+        })
+        .build();
+    let mut h = harness("cut-partial-batch", provider, default_config());
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+
+    let outcome = turn(&mut h, "do both", &mut sink, &mut prompt).await;
+    assert_eq!(outcome.stop_reason, StopReason::Length);
+    assert_eq!(
+        sink.count(|e| matches!(e, TurnEvent::ToolStarted(_))),
+        0,
+        "the complete sibling does not run either"
+    );
+}
+
+// Verifies: gh #624 §1 - a stream that breaks the tool-call protocol refuses
+// the batch **even when a call did close** (the issue's Trace C: the old guard
+// only looked at `calls.is_empty()`). Here `c1` closes cleanly, then reuses its
+// own id - a tombstone violation - so nothing from the response may run.
+#[tokio::test]
+async fn a_reused_call_id_refuses_the_whole_batch() {
+    use lca_protocol::StreamEvent;
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.event(StreamEvent::ToolCallStart {
+                call_id: "c1".into(),
+                name: "read".into(),
+            })
+            .event(StreamEvent::ToolCallArgDelta {
+                call_id: "c1".into(),
+                delta: "{\"path\":\"a.txt\"}".into(),
+            })
+            .event(StreamEvent::ToolCallEnd {
+                call_id: "c1".into(),
+            })
+            .event(StreamEvent::ToolCallStart {
+                call_id: "c1".into(),
+                name: "write".into(),
+            })
+            .event(StreamEvent::ToolCallArgDelta {
+                call_id: "c1".into(),
+                delta: "{\"path\":\"b.txt\"}".into(),
+            })
+            .event(StreamEvent::ToolCallEnd {
+                call_id: "c1".into(),
+            })
+            .usage(fake_usage(10, 5, 0, 10))
+        })
+        .build();
+    let mut h = harness("reused-call-id", provider, default_config());
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+
+    let outcome = turn(&mut h, "call it twice", &mut sink, &mut prompt).await;
+    assert_eq!(
+        outcome.stop_reason,
+        StopReason::Error,
+        "a broken protocol is a failure, not a quiet stop"
+    );
+    assert_eq!(
+        sink.count(|e| matches!(e, TurnEvent::ToolStarted(_))),
+        0,
+        "the closed sibling does not run either"
+    );
+    assert!(
+        sink.texts().is_empty(),
+        "and nothing was delivered as an answer: {:?}",
+        sink.texts()
+    );
+}

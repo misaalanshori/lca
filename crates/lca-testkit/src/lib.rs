@@ -218,6 +218,16 @@ impl TurnBuilder {
         self
     }
 
+    /// One raw stream event, for the protocol-violation shapes the named
+    /// builders cannot express (a duplicate start, a reused id, a rewritten
+    /// terminal payload). Gh #624's rows are the reason it exists: they are about
+    /// the *decoder's* output, so a helper that only emits well-formed turns
+    /// could not reach them.
+    pub fn event(mut self, event: StreamEvent) -> Self {
+        self.events.push(Step::Event(event));
+        self
+    }
+
     /// A tool call that never closes: the accumulator failure path
     /// (`docs/flows.md`).
     pub fn open_tool_call(mut self, name: &str, arguments_prefix: &str) -> Self {

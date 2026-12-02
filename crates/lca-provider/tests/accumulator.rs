@@ -27,8 +27,10 @@ fn joins_fragments_into_one_complete_call() {
     acc.handle(StreamEvent::ToolCallEnd {
         call_id: "c1".into(),
     });
-    let (calls, errors) = acc.finish(false);
-    assert!(errors.is_empty());
+    let done = acc.finish();
+    assert!(done.errors.is_empty());
+    assert!(done.incomplete.is_empty());
+    let calls = done.calls;
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].call_id, "c1");
     assert_eq!(calls[0].name, "read");
@@ -41,10 +43,12 @@ fn joins_fragments_into_one_complete_call() {
 fn discards_a_delta_with_no_open_start() {
     let mut acc = ToolCallAccumulator::default();
     acc.handle(delta("c1", "orphan"));
-    let (calls, errors) = acc.finish(false);
-    assert!(calls.is_empty(), "the fragment never becomes a call");
-    assert_eq!(errors.len(), 1);
-    assert!(matches!(&errors[0], ProtocolError::DeltaWithoutStart { call_id } if call_id == "c1"));
+    let done = acc.finish();
+    assert!(done.calls.is_empty(), "the fragment never becomes a call");
+    assert_eq!(done.errors.len(), 1);
+    assert!(
+        matches!(&done.errors[0], ProtocolError::DeltaWithoutStart { call_id } if call_id == "c1")
+    );
 }
 
 #[test]
@@ -53,9 +57,11 @@ fn end_without_a_start_is_a_protocol_error() {
     acc.handle(StreamEvent::ToolCallEnd {
         call_id: "c1".into(),
     });
-    let (calls, errors) = acc.finish(false);
-    assert!(calls.is_empty());
-    assert!(matches!(&errors[..], [ProtocolError::EndWithoutStart { call_id }] if call_id == "c1"));
+    let done = acc.finish();
+    assert!(done.calls.is_empty());
+    assert!(
+        matches!(&done.errors[..], [ProtocolError::EndWithoutStart { call_id }] if call_id == "c1")
+    );
 }
 
 #[test]
@@ -66,16 +72,18 @@ fn two_starts_for_one_id_record_an_error() {
     acc.handle(StreamEvent::ToolCallEnd {
         call_id: "c1".into(),
     });
-    let (calls, errors) = acc.finish(false);
-    assert_eq!(errors.len(), 1);
-    assert!(matches!(&errors[0], ProtocolError::DuplicateStart { call_id } if call_id == "c1"));
+    let done = acc.finish();
+    assert_eq!(done.errors.len(), 1);
+    assert!(
+        matches!(&done.errors[0], ProtocolError::DuplicateStart { call_id } if call_id == "c1")
+    );
     // SANCTIONED CHANGE (gh #305): this row used to assert one call survived
     // "with the last name" - which was the defect itself. Renaming the open
     // call and clearing its fragments made `ToolCallEnd` publish a call
     // stitched from fragments that belonged to the earlier start, and the
     // host ran it. A duplicated start now poisons the call.
     assert!(
-        calls.is_empty(),
+        done.calls.is_empty(),
         "a duplicated start poisons the call so truncated fragments never run"
     );
 }
@@ -88,11 +96,16 @@ fn stream_ending_with_an_open_call_discards_it() {
     let mut acc = ToolCallAccumulator::default();
     acc.handle(start("c1", "shell"));
     acc.handle(delta("c1", r#"{"command":"ech"#));
-    let (calls, errors) = acc.finish(true);
-    assert!(calls.is_empty(), "partial arguments never run");
-    assert!(errors.iter().any(
+    let done = acc.finish();
+    assert!(done.calls.is_empty(), "partial arguments never run");
+    assert!(done.errors.iter().any(
         |e| matches!(e, ProtocolError::StreamEndedWithOpenCall { call_id } if call_id == "c1")
     ));
+    assert_eq!(
+        done.incomplete,
+        vec!["c1".to_string()],
+        "and the stream is reported as cut, not as a completed call (gh #624)"
+    );
 }
 
 #[test]
@@ -108,9 +121,10 @@ fn one_stream_can_carry_several_calls() {
     acc.handle(StreamEvent::ToolCallEnd {
         call_id: "c2".into(),
     });
-    let (calls, errors) = acc.finish(false);
-    assert!(errors.is_empty());
-    let ids: Vec<&str> = calls.iter().map(|c| c.call_id.as_str()).collect();
+    let done = acc.finish();
+    assert!(done.errors.is_empty());
+    assert!(done.incomplete.is_empty());
+    let ids: Vec<&str> = done.calls.iter().map(|c| c.call_id.as_str()).collect();
     assert_eq!(ids, vec!["c1", "c2"], "order follows first start");
 }
 
@@ -122,10 +136,122 @@ fn fragments_that_are_not_json_are_reported_after_joining() {
     acc.handle(StreamEvent::ToolCallEnd {
         call_id: "c1".into(),
     });
-    let (calls, _) = acc.finish(false);
-    assert_eq!(calls.len(), 1);
+    let done = acc.finish();
+    assert_eq!(done.calls.len(), 1);
     assert!(
-        lca_provider::validate_arguments(&calls[0]).is_err(),
+        lca_provider::validate_arguments(&done.calls[0]).is_err(),
         "the host parses the joined string (ADR-0004)"
     );
+}
+
+// Gh #624 §1: a `Closed` id is a **tombstone**. Before the state table, a
+// closed call was simply removed from the open list, so a reused id re-opened
+// it and the response ended with the same call twice - which the host would
+// run twice.
+// Verifies: FR-PROV-8 (a reused call id cannot re-open a closed call)
+#[test]
+fn a_reused_call_id_cannot_reopen_a_closed_call() {
+    let mut acc = ToolCallAccumulator::default();
+    acc.handle(start("c1", "read"));
+    acc.handle(delta("c1", r#"{"path":"a"}"#));
+    acc.handle(StreamEvent::ToolCallEnd {
+        call_id: "c1".into(),
+    });
+    // The server reuses the id for a second call.
+    acc.handle(start("c1", "write"));
+    acc.handle(delta("c1", r#"{"path":"b"}"#));
+    acc.handle(StreamEvent::ToolCallEnd {
+        call_id: "c1".into(),
+    });
+
+    let done = acc.finish();
+    let ids: Vec<&str> = done.calls.iter().map(|c| c.call_id.as_str()).collect();
+    assert_eq!(ids, vec!["c1"], "exactly one call, not two: {ids:?}");
+    assert_eq!(
+        done.calls[0].arguments, r#"{"path":"a"}"#,
+        "and it is the call that actually closed, not a stitch of both"
+    );
+    assert!(
+        done.errors
+            .iter()
+            .any(|e| matches!(e, ProtocolError::ReopenedClosedCall { call_id } if call_id == "c1")),
+        "the reuse is reported: {:?}",
+        done.errors
+    );
+}
+
+// Gh #624 §1: a call cut mid-arguments is **incomplete**, never a call. The
+// decoders used to fabricate `ToolCallEnd` at EOF, so the accumulator reported
+// a clean stream and the host ran a JSON prefix.
+// Verifies: FR-PROV-8 (a premature end yields a truncation, not a call)
+#[test]
+fn a_premature_eof_yields_a_truncation_not_a_call() {
+    let mut acc = ToolCallAccumulator::default();
+    acc.handle(start("c1", "shell"));
+    acc.handle(delta("c1", r#"{"command":"rm -rf tm"#));
+
+    let done = acc.finish();
+    assert!(done.calls.is_empty(), "the half-arrived call never closes");
+    assert_eq!(done.incomplete, vec!["c1".to_string()]);
+    assert!(done.errors.iter().any(
+        |e| matches!(e, ProtocolError::StreamEndedWithOpenCall { call_id } if call_id == "c1")
+    ));
+}
+
+// Gh #624 §1: a batch is all-or-nothing once one of its calls is broken. The
+// host refuses the batch in `reject_incomplete`; this row pins the fact the
+// host decides on.
+// Verifies: FR-PROV-8 (a partial batch is reported as incomplete)
+#[test]
+fn a_partial_batch_reports_the_batch_incomplete() {
+    let mut acc = ToolCallAccumulator::default();
+    // Call 1 closes cleanly, call 2 is cut mid-arguments.
+    acc.handle(start("c1", "read"));
+    acc.handle(delta("c1", r#"{"path":"a"}"#));
+    acc.handle(StreamEvent::ToolCallEnd {
+        call_id: "c1".into(),
+    });
+    acc.handle(start("c2", "write"));
+    acc.handle(delta("c2", r#"{"path":"b""#));
+
+    let done = acc.finish();
+    assert_eq!(
+        done.calls.len(),
+        1,
+        "the closed sibling is still reported..."
+    );
+    assert_eq!(
+        done.incomplete,
+        vec!["c2".to_string()],
+        "...and the cut one is named, so the host can refuse the whole batch"
+    );
+}
+
+// Gh #624 §1: the anti-regression. A clean stream is unchanged: N calls in, N
+// calls out, same order, no errors, nothing incomplete.
+// Verifies: FR-PROV-8 (a clean stream is unchanged)
+#[test]
+fn a_clean_stream_is_unchanged() {
+    let mut acc = ToolCallAccumulator::default();
+    for (id, name) in [("c1", "read"), ("c2", "write"), ("c3", "shell")] {
+        acc.handle(start(id, name));
+        acc.handle(delta(id, r#"{"ok":true}"#));
+        acc.handle(StreamEvent::ToolCallEnd { call_id: id.into() });
+    }
+    let done = acc.finish();
+    let ids: Vec<(&str, &str)> = done
+        .calls
+        .iter()
+        .map(|c| (c.call_id.as_str(), c.arguments.as_str()))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            ("c1", r#"{"ok":true}"#),
+            ("c2", r#"{"ok":true}"#),
+            ("c3", r#"{"ok":true}"#)
+        ]
+    );
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    assert!(done.incomplete.is_empty());
 }

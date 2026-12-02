@@ -219,26 +219,17 @@ impl AnthropicStream {
                     if reason == "max_tokens" {
                         out.push(StreamEvent::Truncated);
                     }
-                    // A stopped message closes whatever is still open, the
-                    // same way the other kits close forgotten calls.
-                    for open in self.open.drain(..) {
-                        if !open.call_id.is_empty() {
-                            out.push(StreamEvent::ToolCallEnd {
-                                call_id: open.call_id,
-                            });
-                        }
-                    }
+                    // Gh #624: a stop reason says the **message** is ending,
+                    // not that a tool call's JSON arrived whole. Fabricating the
+                    // end here is what let a half-streamed call run; a block that
+                    // never reached `content_block_stop` stays open, and the
+                    // host reports the response as incomplete.
                 }
             }
-            "message_stop" => {
-                for open in self.open.drain(..) {
-                    if !open.call_id.is_empty() {
-                        out.push(StreamEvent::ToolCallEnd {
-                            call_id: open.call_id,
-                        });
-                    }
-                }
-            }
+            // Gh #624: `message_stop` is the stream's end marker, so an open
+            // block here is a cut stream - left open for the host to report as
+            // incomplete, never closed by invention.
+            "message_stop" => {}
             "error" => {
                 let message = value
                     .get("error")

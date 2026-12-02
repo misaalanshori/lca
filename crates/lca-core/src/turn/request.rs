@@ -20,7 +20,7 @@
 //! `crate::lock`. Everything else in the moved bodies is byte-identical.
 
 use lca_protocol::{ChatMessage, FORMAT_VERSION, MessageRole, Record, StopReason, TurnEvent};
-use lca_provider::{CompletionRequest, ProtocolError};
+use lca_provider::CompletionRequest;
 use lca_session::ViewMode;
 use lca_tools::ToolExecutor;
 
@@ -343,8 +343,17 @@ impl Agent<'_> {
         }
     }
 
-    /// A response that ended with an open tool call and no completed call is
-    /// a protocol failure, not an empty turn.
+    /// Refuse a response the provider's tool-call protocol rejected (gh #624).
+    ///
+    /// A cut stream no longer arrives here: the accumulator reports open calls
+    /// as **incomplete**, which makes the response a truncation, and the turn
+    /// ends before this runs (gh #390 gap 1). What is left is a stream that
+    /// broke the protocol while delivering calls - a duplicated start, an id
+    /// re-opened after it ended, a fragment with no start. **One broken call
+    /// refuses the batch**: running the sibling calls of a batch whose other
+    /// member was assembled from fragments across a reset boundary invokes a
+    /// tool the model may never have asked for, and the issue's Trace C showed
+    /// the old `calls.is_empty()` guard letting exactly that through.
     pub(super) fn reject_incomplete(
         &self,
         response: &CallResponse,
@@ -356,25 +365,19 @@ impl Agent<'_> {
         for error in &response.protocol_errors {
             tracing::warn!(%error, "provider protocol error");
         }
-        if response.calls.is_empty()
-            && response
-                .protocol_errors
-                .iter()
-                .any(|e| matches!(e, ProtocolError::StreamEndedWithOpenCall { .. }))
-        {
-            let message =
-                "the model response ended with an incomplete tool call; the call was discarded"
-                    .to_string();
-            sink.on_event(TurnEvent::Error {
-                message: message.clone(),
-                class: "protocol".to_string(),
-                retryable: false,
-            });
-            return TurnStep::End(crate::turn::frames::TurnEnd::failed(
-                StopReason::Error,
-                message,
-            ));
-        }
-        TurnStep::Continue(())
+        let first = &response.protocol_errors[0];
+        let message = format!(
+            "the model response broke the provider's tool-call protocol ({first}); \
+             none of its tool calls were run"
+        );
+        sink.on_event(TurnEvent::Error {
+            message: message.clone(),
+            class: "protocol".to_string(),
+            retryable: false,
+        });
+        TurnStep::End(crate::turn::frames::TurnEnd::failed(
+            StopReason::Error,
+            message,
+        ))
     }
 }

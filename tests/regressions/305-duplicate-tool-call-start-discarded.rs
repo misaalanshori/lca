@@ -53,7 +53,8 @@ fn the_issue_sequence_yields_no_runnable_call() {
     acc.handle(start("a", "read"));
     acc.handle(delta("a", r#"th":"x"}"#));
     acc.handle(end("a"));
-    let (calls, errors) = acc.finish(false);
+    let done = acc.finish();
+    let (calls, errors) = (done.calls, done.errors);
     assert!(
         calls.is_empty(),
         "a duplicated start discards the call: {} survived as {:?}",
@@ -77,7 +78,8 @@ fn a_duplicated_start_with_a_new_name_does_not_rename_the_call() {
     acc.handle(start("c1", "grep"));
     acc.handle(delta("c1", r#"{"path":"a"}"#));
     acc.handle(end("c1"));
-    let (calls, _) = acc.finish(false);
+    let done = acc.finish();
+    let calls = done.calls;
     assert!(
         calls.is_empty(),
         "neither `read` nor `grep` runs: {:?}",
@@ -94,7 +96,8 @@ fn a_duplicated_start_with_no_arguments_is_still_discarded() {
     acc.handle(start("c1", "read"));
     acc.handle(start("c1", "read"));
     acc.handle(end("c1"));
-    let (calls, errors) = acc.finish(false);
+    let done = acc.finish();
+    let (calls, errors) = (done.calls, done.errors);
     assert!(calls.is_empty());
     assert_eq!(
         errors
@@ -116,7 +119,8 @@ fn fragments_after_a_duplicate_start_do_not_add_a_second_error() {
     acc.handle(start("c1", "read"));
     acc.handle(delta("c1", r#"{"path":"a"}"#));
     acc.handle(end("c1"));
-    let (calls, errors) = acc.finish(false);
+    let done = acc.finish();
+    let (calls, errors) = (done.calls, done.errors);
     assert!(calls.is_empty());
     assert!(
         !errors
@@ -142,7 +146,8 @@ fn a_healthy_call_beside_a_poisoned_one_still_runs() {
     acc.handle(start("good", "read"));
     acc.handle(delta("good", r#"{"path":"a"}"#));
     acc.handle(end("good"));
-    let (calls, _) = acc.finish(false);
+    let done = acc.finish();
+    let calls = done.calls;
     assert_eq!(calls.len(), 1, "exactly the healthy call: {calls:?}");
     assert_eq!(calls[0].call_id, "good");
     assert_eq!(calls[0].arguments, r#"{"path":"a"}"#);
@@ -156,7 +161,8 @@ fn a_poisoned_call_left_open_at_eof_is_not_reported_twice() {
     let mut acc = ToolCallAccumulator::default();
     acc.handle(start("c1", "read"));
     acc.handle(start("c1", "read"));
-    let (calls, errors) = acc.finish(true);
+    let done = acc.finish();
+    let (calls, errors) = (done.calls, done.errors);
     assert!(calls.is_empty());
     assert_eq!(
         errors
@@ -183,7 +189,8 @@ fn a_healthy_call_left_open_at_eof_is_still_reported() {
     let mut acc = ToolCallAccumulator::default();
     acc.handle(start("c1", "shell"));
     acc.handle(delta("c1", r#"{"command":"ech"#));
-    let (calls, errors) = acc.finish(true);
+    let done = acc.finish();
+    let (calls, errors) = (done.calls, done.errors);
     assert!(calls.is_empty(), "partial arguments never run");
     assert!(
         errors.iter().any(
@@ -205,7 +212,8 @@ fn three_starts_for_one_id_are_all_poisoned() {
     acc.handle(start("c1", "read"));
     acc.handle(delta("c1", r#""x"}"#));
     acc.handle(end("c1"));
-    let (calls, errors) = acc.finish(false);
+    let done = acc.finish();
+    let (calls, errors) = (done.calls, done.errors);
     assert!(calls.is_empty(), "no stitched call: {calls:?}");
     assert_eq!(
         errors

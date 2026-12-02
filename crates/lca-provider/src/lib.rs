@@ -177,73 +177,160 @@ pub enum ProtocolError {
         /// The abandoned call identifier.
         call_id: String,
     },
+    /// A second start arrived for an id that had **already ended** (gh #624).
+    ///
+    /// Distinct from [`ProtocolError::DuplicateStart`], which is two starts
+    /// while the call was still open: this one is a reused identifier, and it is
+    /// the case that used to re-open a closed slot and publish the same call
+    /// twice.
+    #[error("tool call `{call_id}` started again after it had ended")]
+    ReopenedClosedCall {
+        /// The reused call identifier.
+        call_id: String,
+    },
 }
 
-#[derive(Debug, Clone)]
-struct OpenCall {
-    call_id: String,
-    name: String,
-    arguments: String,
-    /// A second `ToolCallStart` arrived for this id (gh #305). The call stays
-    /// in `open` so later fragments and the end are attributed to it rather
-    /// than reported as orphans, but it is never moved into `closed`: its
-    /// arguments would be fragments stitched across a reset boundary, and
-    /// running them invokes a tool the model never asked for.
-    poisoned: bool,
+/// One tool-call id's state for the whole response (gh #624, ADR-0004).
+///
+/// The old shape kept only the *open* calls in a `Vec`, so "never seen",
+/// "already ended" and "discarded" were all the same state: a reused call id
+/// re-opened a slot that had already been reported closed, and the response
+/// ended with the same call twice. A slot is never removed - a `Closed` or
+/// `Discarded` entry is a tombstone that keeps the id unusable for the rest of
+/// the response.
+#[derive(Debug)]
+enum Slot {
+    /// A start arrived and no end has.
+    Open {
+        /// The tool name the start declared.
+        name: String,
+        /// The fragments joined so far.
+        arguments: String,
+        /// A second start arrived for this id (gh #305): the fragments may be
+        /// stitched across a reset boundary, so the call never runs.
+        poisoned: bool,
+    },
+    /// Ended cleanly: its `ToolCall` is in `closed`, and the id is a tombstone.
+    Closed,
+    /// Ended while poisoned, or re-opened after an end: nothing here may run.
+    Discarded,
+}
+
+/// What one finished stream yielded (gh #624).
+#[derive(Debug, Default)]
+pub struct Accumulated {
+    /// The calls that opened and closed cleanly, in the order they closed.
+    pub calls: Vec<ToolCall>,
+    /// Every protocol violation the stream committed.
+    pub errors: Vec<ProtocolError>,
+    /// Calls still open when the stream ended, in start order. They are **not**
+    /// in `calls`, and a non-empty list means the response was cut mid-call: the
+    /// host must treat it as a truncation, never run the batch, and never let a
+    /// decoder invent the missing end.
+    pub incomplete: Vec<String>,
 }
 
 /// Accumulates streamed tool-call fragments keyed by call identifier
 /// (ADR-0004: argument accumulation belongs to the host).
 #[derive(Debug, Default)]
 pub struct ToolCallAccumulator {
-    open: Vec<OpenCall>,
+    /// Every id ever seen, in start order, with its state (gh #624).
+    slots: Vec<(String, Slot)>,
     closed: Vec<ToolCall>,
     errors: Vec<ProtocolError>,
 }
 
 impl ToolCallAccumulator {
-    /// Feed one stream event; only the three tool-call cases matter here.
+    fn slot_mut(&mut self, call_id: &str) -> Option<&mut Slot> {
+        self.slots
+            .iter_mut()
+            .find(|(id, _)| id == call_id)
+            .map(|(_, slot)| slot)
+    }
+
+    /// Feed one stream event; only the tool-call cases matter here.
     pub fn handle(&mut self, event: StreamEvent) {
         match event {
             StreamEvent::ToolCallStart { call_id, name } => {
-                if let Some(existing) = self.open.iter_mut().find(|c| c.call_id == call_id) {
-                    self.errors.push(ProtocolError::DuplicateStart {
-                        call_id: call_id.clone(),
-                    });
-                    // Poison rather than rebrand (gh #305). Overwriting the
-                    // name and clearing the fragments is what made the
-                    // truncated call look runnable: `ToolCallEnd` then moved
-                    // it into `closed` with arguments assembled from the
-                    // wrong start.
-                    existing.poisoned = true;
+                // Poison rather than rebrand (gh #305). Overwriting the name and
+                // clearing the fragments is what made the truncated call look
+                // runnable: `ToolCallEnd` then moved it into `closed` with
+                // arguments assembled from the wrong start.
+                let seen = match self.slot_mut(&call_id) {
+                    Some(Slot::Open { poisoned, .. }) => {
+                        *poisoned = true;
+                        Ok(())
+                    }
+                    // Gh #624: an id that already ended is a tombstone. A second
+                    // start is discarded and reported - re-opening it is what
+                    // published one call twice in `calls`.
+                    Some(Slot::Closed | Slot::Discarded) => Err(()),
+                    None => {
+                        self.slots.push((
+                            call_id.clone(),
+                            Slot::Open {
+                                name,
+                                arguments: String::new(),
+                                poisoned: false,
+                            },
+                        ));
+                        return;
+                    }
+                };
+                self.errors.push(if seen.is_ok() {
+                    ProtocolError::DuplicateStart { call_id }
                 } else {
-                    self.open.push(OpenCall {
-                        call_id,
-                        name,
-                        arguments: String::new(),
-                        poisoned: false,
-                    });
-                }
+                    ProtocolError::ReopenedClosedCall { call_id }
+                });
             }
             StreamEvent::ToolCallArgDelta { call_id, delta } => {
-                match self.open.iter_mut().find(|c| c.call_id == call_id) {
-                    Some(call) => call.arguments.push_str(&delta),
-                    None => self
+                match self.slot_mut(&call_id) {
+                    Some(Slot::Open { arguments, .. }) => arguments.push_str(&delta),
+                    // A fragment for an ended or discarded call is as orphaned
+                    // as one for an id never seen: it may not attach to
+                    // anything.
+                    Some(Slot::Closed | Slot::Discarded) | None => self
+                        .errors
+                        .push(ProtocolError::DeltaWithoutStart { call_id }),
+                }
+            }
+            StreamEvent::ToolCallArgsReplace { call_id, arguments } => {
+                match self.slot_mut(&call_id) {
+                    // Gh #624: the provider's terminal event is its last word on the
+                    // payload, so it **replaces** rather than appends - that is how a
+                    // rewritten `.done` reaches the call the host will run.
+                    Some(Slot::Open {
+                        arguments: held, ..
+                    }) => *held = arguments,
+                    Some(Slot::Closed | Slot::Discarded) | None => self
                         .errors
                         .push(ProtocolError::DeltaWithoutStart { call_id }),
                 }
             }
             StreamEvent::ToolCallEnd { call_id } => {
-                match self.open.iter().position(|c| c.call_id == call_id) {
-                    Some(index) => {
-                        let call = self.open.remove(index);
-                        if !call.poisoned {
-                            self.closed.push(ToolCall {
-                                call_id: call.call_id,
-                                name: call.name,
-                                arguments: call.arguments,
-                                parent_call_id: None,
-                            });
+                let taken = match self.slot_mut(&call_id) {
+                    Some(Slot::Open {
+                        name,
+                        arguments,
+                        poisoned,
+                    }) => Some((std::mem::take(name), std::mem::take(arguments), *poisoned)),
+                    _ => None,
+                };
+                match taken {
+                    Some((name, arguments, false)) => {
+                        self.closed.push(ToolCall {
+                            call_id: call_id.clone(),
+                            name,
+                            arguments,
+                            parent_call_id: None,
+                        });
+                        if let Some(slot) = self.slot_mut(&call_id) {
+                            *slot = Slot::Closed;
+                        }
+                    }
+                    Some((_, _, true)) => {
+                        if let Some(slot) = self.slot_mut(&call_id) {
+                            *slot = Slot::Discarded;
                         }
                     }
                     None => self.errors.push(ProtocolError::EndWithoutStart { call_id }),
@@ -253,24 +340,35 @@ impl ToolCallAccumulator {
         }
     }
 
-    /// Wrap up after the stream: `stream_ended` reports whether the stream
-    /// reached its natural end. Any call still open is discarded and
-    /// reported, never run with partial arguments.
-    pub fn finish(self, stream_ended: bool) -> (Vec<ToolCall>, Vec<ProtocolError>) {
-        let mut errors = self.errors;
-        if stream_ended {
-            for call in self.open {
-                // A poisoned call already produced `DuplicateStart`, which is
-                // the more specific report; adding `StreamEndedWithOpenCall`
-                // would count one defect twice.
-                if !call.poisoned {
-                    errors.push(ProtocolError::StreamEndedWithOpenCall {
-                        call_id: call.call_id,
-                    });
+    /// Wrap up after the stream: every call still open is **incomplete**, never
+    /// a call. The decoders do not invent the missing end (gh #624): a provider
+    /// whose protocol ends a call at EOF states that in its own framing, so an
+    /// end that never arrived means the response was cut.
+    ///
+    /// A poisoned call was already reported as [`ProtocolError::DuplicateStart`]
+    /// and is discarded without counting as a truncation - one defect, one
+    /// report.
+    pub fn finish(mut self) -> Accumulated {
+        let mut incomplete = Vec::new();
+        for (call_id, slot) in &mut self.slots {
+            if let Slot::Open { poisoned, .. } = slot {
+                if *poisoned {
+                    *slot = Slot::Discarded;
+                } else {
+                    incomplete.push(call_id.clone());
                 }
             }
         }
-        (self.closed, errors)
+        for call_id in &incomplete {
+            self.errors.push(ProtocolError::StreamEndedWithOpenCall {
+                call_id: call_id.clone(),
+            });
+        }
+        Accumulated {
+            calls: self.closed,
+            errors: self.errors,
+            incomplete,
+        }
     }
 
     /// Errors recorded so far, without consuming the accumulator.
