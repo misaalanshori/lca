@@ -171,10 +171,7 @@ fn to_wit_event(event: StreamEvent) -> WasmEvent {
         // Gh #624: a rewritten payload crosses as the **reserved hatch**, not a
         // new `stream-event` case - a case would change the component's type and
         // stop every committed guest from loading.
-        P::ToolCallArgsReplace {
-            call_id,
-            arguments,
-        } => WasmEvent::VendorEvent((
+        P::ToolCallArgsReplace { call_id, arguments } => WasmEvent::VendorEvent((
             lca_protocol::TOOL_CALL_ARGS_REPLACE_KIND.to_string(),
             serde_json::json!({"call_id": call_id, "arguments": arguments}).to_string(),
         )),
