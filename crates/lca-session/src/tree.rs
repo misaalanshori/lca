@@ -386,53 +386,63 @@ impl SessionStore {
         )
     }
 
-    /// Every live bookmark as `record id -> label` (gh #37): walks the
-    /// resolved history latest-wins, so a clear (`None`) erases an
-    /// earlier name and a fork sees its ancestors' marks (FR-SESS-10).
-    pub fn labels(&self, session: &Session) -> Result<std::collections::BTreeMap<String, String>> {
-        let resolved = self.resolved(session, ViewMode::Audit)?;
-        let mut marks = std::collections::BTreeMap::new();
-        for record in &resolved.records {
-            if let lca_protocol::Record::Label {
+    /// Every live bookmark as `name -> record id` (gh #37, FR-SESS-10; gh #625
+    /// §3): **the one source** `/labels`, `/jump`, the row marks and the resume
+    /// picker read.
+    ///
+    /// Read over the **resolved chain** (`resolved(Audit)`: forks followed into
+    /// their ancestors), not over the live path. A bookmark names a record, and
+    /// `/jump` exists to take the user **back** to a record on a branch they
+    /// left - the tree shows every branch, so the row it marks is on screen. A
+    /// path-filtered read would drop a label the moment the user navigated, which
+    /// is the flow `/label` then `/tree` is built for (pi keeps its label index
+    /// the same way, over the whole file).
+    ///
+    /// Two rules keep a name and a record one-to-one, which is what `/jump`
+    /// needs and what the two old maps disagreed about:
+    ///
+    /// * **one label per record** - a later `label` on the same target replaces
+    ///   the earlier name (FR-SESS-10's latest-wins, pi's `labelsById`);
+    /// * **one record per name** - naming a second record `wip` **moves** the
+    ///   name off the first, so `/jump wip` and the rows cannot disagree;
+    /// * a clear (`None`) drops every name pointing at its target.
+    pub fn label_targets(
+        &self,
+        session: &Session,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let mut by_name: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for record in self.resolved(session, ViewMode::Audit)?.records {
+            let lca_protocol::Record::Label {
                 target_id, label, ..
             } = record
-            {
-                match label {
-                    Some(name) => {
-                        marks.insert(target_id.clone(), name.clone());
-                    }
-                    None => {
-                        marks.remove(target_id);
-                    }
-                }
+            else {
+                continue;
+            };
+            // FR-SESS-10: the latest label per *record* wins, so the record's
+            // previous name goes whether it is being renamed or cleared.
+            by_name.retain(|_, held| held != &target_id);
+            if let Some(name) = label {
+                by_name.insert(name, target_id);
             }
         }
-        Ok(marks)
+        Ok(by_name)
     }
 
-    /// The record a bookmark name points at (gh #37): latest set wins
-    /// across the resolved history; `None` when no live bookmark
-    /// carries the name (FR-SESS-10).
+    /// Row marks as `record id -> label` (gh #37): the inverse of
+    /// [`Self::label_targets`], so a row's mark and `/jump`'s answer are the
+    /// same fact read two ways.
+    pub fn labels(&self, session: &Session) -> Result<std::collections::BTreeMap<String, String>> {
+        Ok(self
+            .label_targets(session)?
+            .into_iter()
+            .map(|(name, target)| (target, name))
+            .collect())
+    }
+
+    /// The record a bookmark name points at (gh #37): `None` when no live
+    /// bookmark carries the name (FR-SESS-10).
     pub fn resolve_label(&self, session: &Session, name: &str) -> Result<Option<String>> {
-        let resolved = self.resolved(session, ViewMode::Audit)?;
-        // Latest set wins per name; a clear erases only names pointing
-        // at its own target, so a sibling keeping the name resolves.
-        let mut by_name = std::collections::BTreeMap::new();
-        for record in &resolved.records {
-            if let lca_protocol::Record::Label {
-                target_id, label, ..
-            } = record
-            {
-                match label {
-                    Some(mark) => {
-                        by_name.insert(mark.clone(), target_id.clone());
-                    }
-                    None => {
-                        by_name.retain(|_, held| held != target_id);
-                    }
-                }
-            }
-        }
-        Ok(by_name.remove(name))
+        Ok(self.label_targets(session)?.remove(name))
     }
 }
