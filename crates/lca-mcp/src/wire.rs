@@ -6,34 +6,18 @@
 /// Split one SSE body into its JSON messages: `data:` lines form one
 /// message per blank-separated event, `:` comments never do.
 pub fn parse_sse_messages(body: &str) -> Vec<serde_json::Value> {
-    let mut messages = Vec::new();
-    let mut data = String::new();
-    for line in body.lines() {
-        if line.is_empty() {
-            if !data.is_empty()
-                && let Ok(message) = serde_json::from_str(&data)
-            {
-                messages.push(message);
-            }
-            data.clear();
-            continue;
-        }
-        if line.starts_with(':') {
-            continue;
-        }
-        if let Some(payload) = line.strip_prefix("data:") {
-            if !data.is_empty() {
-                data.push('\n');
-            }
-            data.push_str(payload.strip_prefix(' ').unwrap_or(payload));
-        }
+    // Gh #624 §2: the same parser the provider kits use, so an MCP server's
+    // CRLF or multi-line frame decodes exactly like a completion's.
+    let mut parser = lca_protocol::sse::SseParser::new();
+    let mut frames = Vec::new();
+    parser.feed(body.as_bytes(), &mut |frame| frames.push(frame));
+    if let lca_protocol::sse::Tail::Frame(frame) = parser.finish() {
+        frames.push(frame);
     }
-    if !data.is_empty()
-        && let Ok(message) = serde_json::from_str(&data)
-    {
-        messages.push(message);
-    }
-    messages
+    frames
+        .into_iter()
+        .filter_map(|frame| serde_json::from_str(&frame.data).ok())
+        .collect()
 }
 
 /// Pick our response out of one envelope: the message carrying our

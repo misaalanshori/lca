@@ -322,22 +322,25 @@ fn delta_usage(usage: &serde_json::Value) -> Option<Usage> {
 /// the values. `event:` lines carry no payload and are skipped.
 pub fn parse_sse(body: &[u8], emit: &mut dyn FnMut(StreamEvent)) {
     let mut stream = AnthropicStream::new();
-    let text = String::from_utf8_lossy(body);
-    for frame in text.split("\n\n") {
-        for line in frame.lines() {
-            let line = line.trim_end_matches('\r');
-            let Some(payload) = line.strip_prefix("data:").map(str::trim) else {
-                continue;
-            };
-            if payload.is_empty() || payload == "[DONE]" {
-                continue;
-            }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
-                continue;
-            };
-            for event in stream.feed(&value) {
-                emit(event);
-            }
+    // Gh #624 §2: one shared parser for every kit. This used to split on
+    // `\n\n` itself, so a CRLF body never split and a multi-line `data:` frame
+    // was parsed one line at a time and dropped.
+    let mut parser = lca_protocol::sse::SseParser::new();
+    let mut frames = Vec::new();
+    parser.feed(body, &mut |frame| frames.push(frame));
+    if let lca_protocol::sse::Tail::Frame(frame) = parser.finish() {
+        frames.push(frame);
+    }
+    for frame in frames {
+        let payload = frame.data.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+            continue;
+        };
+        for event in stream.feed(&value) {
+            emit(event);
         }
     }
 }

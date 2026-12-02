@@ -436,3 +436,53 @@ fn done_does_not_close_a_call_the_stream_never_closed() {
         "no fabricated end: {events:?}"
     );
 }
+
+// Gh #624 §2: the decoder runs on the shared parser, so a CRLF stream streams.
+//
+// The old framing split on `b"\n\n"` only, which a `\r\n\r\n` body never
+// matches: the whole completion buffered until EOF. Live streaming is the
+// product, so this is asserted on the decoder rather than only on the parser.
+// Verifies: gh #624 §2 (a CRLF completion streams)
+#[test]
+fn a_crlf_stream_streams_incrementally() {
+    let mut decoder = SseDecoder::default();
+    let mut first = Vec::new();
+    decoder.feed(
+        b"data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\r\n\r\n",
+        &mut |event| first.push(event),
+    );
+    assert!(
+        first
+            .iter()
+            .any(|event| matches!(event, StreamEvent::TextDelta { delta } if delta == "Hel")),
+        "the first frame is delivered before EOF: {first:?}"
+    );
+    let mut rest = Vec::new();
+    decoder.feed(
+        b"data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\r\n\r\ndata: [DONE]\r\n\r\n",
+        &mut |event| rest.push(event),
+    );
+    decoder.finish(&mut |event| rest.push(event));
+    assert!(
+        rest.iter()
+            .any(|event| matches!(event, StreamEvent::TextDelta { delta } if delta == "lo")),
+        "and so is the second: {rest:?}"
+    );
+}
+
+// Gh #624 §2: a `data:` frame split over several lines is one payload.
+// Verifies: gh #624 §2 (a multi-line frame decodes)
+#[test]
+fn a_multiline_data_frame_decodes() {
+    let body =
+        "data: {\"choices\":[{\"delta\":\ndata: {\"content\":\"joined\"}}]}\n\ndata: [DONE]\n\n";
+    let events = events_of(body);
+    let text: String = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::TextDelta { delta } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "joined", "the joined payload parsed: {events:?}");
+}

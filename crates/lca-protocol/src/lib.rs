@@ -17,6 +17,8 @@ pub mod record;
 /// The one owner of a host response handle (gh #577).
 pub mod response_guard;
 pub mod skills;
+/// One SSE frame parser, shared by every wire consumer (gh #624 §2).
+pub mod sse;
 pub mod stream;
 pub mod stream_failure;
 pub mod tool;

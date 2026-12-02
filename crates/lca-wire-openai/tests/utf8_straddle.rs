@@ -38,18 +38,19 @@ fn chat_completions_decode(chunks: &[&[u8]]) -> (String, Vec<String>) {
 /// `src/responses.rs` became `src/responses/` in gh #576's split; this note
 /// names the *test* file, which did not move.)
 fn responses_decode(chunks: &[&[u8]]) -> (String, Vec<String>) {
-    let mut buffer = lca_wire_openai::sse::FrameBuffer::new();
+    let mut buffer = lca_wire_openai::sse::SseParser::new();
     let mut frames = Vec::new();
     for chunk in chunks {
-        buffer.feed(chunk, &mut |frame| frames.push(frame.to_string()));
+        buffer.feed(chunk, &mut |frame| frames.push(frame));
     }
-    if let Some(tail) = buffer.take_tail() {
-        frames.push(tail);
+    if let lca_wire_openai::sse::Tail::Frame(frame) = buffer.finish() {
+        frames.push(frame);
     }
     let mut text = String::new();
     let mut errors = Vec::new();
     for frame in frames {
-        for payload in lca_wire_openai::sse::frame_payloads(&frame) {
+        {
+            let payload = frame.data.trim();
             if payload.is_empty() || payload == "[DONE]" {
                 continue;
             }

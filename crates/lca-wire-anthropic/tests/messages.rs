@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 use lca_protocol::{CompletionRequest, ContentBlock, MessageRole, StreamEvent, ToolSpec};
-use lca_wire_anthropic::messages::{AnthropicStream, build_messages_body};
+use lca_wire_anthropic::messages::{AnthropicStream, build_messages_body, parse_sse};
 
 fn user_request() -> CompletionRequest {
     CompletionRequest {
@@ -931,5 +931,38 @@ fn a_message_that_stops_mid_call_leaves_it_open() {
             .iter()
             .any(|event| matches!(event, StreamEvent::ToolCallArgDelta { .. })),
         "and its fragments were delivered: {events:?}"
+    );
+}
+
+// Gh #624 §2: the Anthropic one-shot decode runs on the shared parser, so a
+// CRLF body and a multi-line `data:` frame both parse. The copy this replaced
+// split on `\n\n` itself, so a CRLF completion decoded to nothing at all.
+// Verifies: gh #624 §2 (a CRLF Messages body parses)
+#[test]
+fn a_crlf_body_parses() {
+    let body = concat!(
+        "event: message_start\r\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":0}}}\r\n",
+        "\r\n",
+        "event: content_block_delta\r\n",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\r\n",
+        "data: \"text\":\"hi\"}}\r\n",
+        "\r\n",
+    );
+    let mut events = Vec::new();
+    parse_sse(body.as_bytes(), &mut |event| events.push(event));
+    let text: String = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::TextDelta { delta } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "hi", "the multi-line CRLF frame parsed: {events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::Usage { .. })),
+        "and the usage frame before it: {events:?}"
     );
 }

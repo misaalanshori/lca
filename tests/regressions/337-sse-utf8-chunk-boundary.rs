@@ -39,26 +39,27 @@ fn chat_text(chunks: &[&[u8]]) -> String {
 
 /// The same body through the Responses framing path.
 fn responses_text(chunks: &[&[u8]]) -> String {
-    let mut buffer = lca_wire_openai::sse::FrameBuffer::new();
+    // Gh #624 §2 moved the framing into `lca_protocol::sse`; the guarantee this
+    // file pins is unchanged - bytes stay bytes until a complete frame exists.
+    let mut buffer = lca_wire_openai::sse::SseParser::new();
     let mut frames = Vec::new();
     for chunk in chunks {
-        buffer.feed(chunk, &mut |frame| frames.push(frame.to_string()));
+        buffer.feed(chunk, &mut |frame| frames.push(frame));
     }
-    if let Some(tail) = buffer.take_tail() {
-        frames.push(tail);
+    if let lca_wire_openai::sse::Tail::Frame(frame) = buffer.finish() {
+        frames.push(frame);
     }
     let mut text = String::new();
     for frame in frames {
-        for payload in lca_wire_openai::sse::frame_payloads(&frame) {
-            if payload.is_empty() || payload == "[DONE]" {
-                continue;
-            }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
-                continue;
-            };
-            if let Some(delta) = value.get("delta").and_then(|d| d.as_str()) {
-                text.push_str(delta);
-            }
+        let payload = frame.data.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+            continue;
+        };
+        if let Some(delta) = value.get("delta").and_then(|d| d.as_str()) {
+            text.push_str(delta);
         }
     }
     text

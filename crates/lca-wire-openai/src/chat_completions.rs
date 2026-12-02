@@ -11,10 +11,10 @@ use lca_protocol::{ChatMessage, ContentBlock, MessageRole, StreamEvent, ToolSpec
 /// Streaming response decoder: feed it bytes, it emits typed events.
 #[derive(Default)]
 pub struct SseDecoder {
-    /// Raw bytes until a complete frame is available (gh #337). Never a
-    /// `String`: a codepoint may straddle a chunk boundary inside here, and
-    /// decoding per chunk would corrupt it.
-    buffer: crate::sse::FrameBuffer,
+    /// The one shared SSE parser (gh #624 §2): bytes until a complete frame
+    /// exists, so a codepoint straddling a chunk boundary cannot be corrupted
+    /// (gh #337) and a CRLF or multi-line frame parses like any other.
+    buffer: crate::sse::SseParser,
     open_calls: Vec<(usize, String, String)>, // (index, call_id, name)
     finished: bool,
     /// Whether any well-formed frame (or `[DONE]`) was seen: a body with
@@ -41,9 +41,8 @@ impl SseDecoder {
     /// decoded (gh #337): a multi-byte codepoint split across two network
     /// chunks stays intact because nothing decodes the partial buffer.
     pub fn feed(&mut self, chunk: &[u8], emit: &mut dyn FnMut(StreamEvent)) {
-        let mut frames: Vec<String> = Vec::new();
-        self.buffer
-            .feed(chunk, &mut |frame| frames.push(frame.to_string()));
+        let mut frames: Vec<crate::sse::Frame> = Vec::new();
+        self.buffer.feed(chunk, &mut |frame| frames.push(frame));
         for frame in frames {
             self.handle_event(&frame, emit);
         }
@@ -55,19 +54,16 @@ impl SseDecoder {
     /// discarded. The tail is parsed; if it yields no `data:` payload it is a
     /// truncated frame and surfaces as a transport error.
     pub fn finish(&mut self, emit: &mut dyn FnMut(StreamEvent)) {
-        if let Some(rest) = self.buffer.take_tail() {
-            // A tail carrying a `data:` line is a frame that lost its
-            // terminator (the parseable case); one without is a frame that
-            // never finished arriving, so it is reported rather than
-            // dropped (gh #359).
-            let parseable = rest.lines().any(|line| {
-                line.trim_end_matches('\r')
-                    .trim_start()
-                    .starts_with("data:")
-            });
-            self.handle_event(&rest, emit);
-            if !parseable && !rest.trim().is_empty() {
-                emit(crate::sse::truncated_tail_event(&rest));
+        // Gh #624 §2: the shared parser decides whether the tail is a frame
+        // that lost its terminator (parseable) or bytes that never finished
+        // arriving (reported, gh #359).
+        match self.buffer.finish() {
+            crate::sse::Tail::Empty => {}
+            crate::sse::Tail::Frame(frame) => self.handle_event(&frame, emit),
+            crate::sse::Tail::Truncated(rest) => {
+                if !rest.trim().is_empty() {
+                    emit(crate::sse::truncated_tail_event(&rest));
+                }
             }
         }
         if !self.finished {
@@ -92,32 +88,28 @@ impl SseDecoder {
         }
     }
 
-    fn handle_event(&mut self, raw: &str, emit: &mut dyn FnMut(StreamEvent)) {
-        for line in raw.lines() {
-            let line = line.trim_end_matches('\r');
-            let Some(payload) = line.strip_prefix("data:") else {
-                continue; // comments and keep-alives
-            };
-            let payload = payload.trim();
-            if payload.is_empty() {
-                continue;
-            }
-            if payload == "[DONE]" {
-                self.saw_data = true;
-                // Gh #624: `[DONE]` ends the **stream**, not the calls. A call
-                // that has not ended here was cut: fabricating an end is what
-                // made a half-arrived argument string run. The end the protocol
-                // does state is `finish_reason: "tool_calls"`, handled in
-                // `handle_value`.
-                self.finished = true;
-                return;
-            }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
-                continue; // a malformed frame drops; the stream continues
-            };
-            self.saw_data = true;
-            self.handle_value(&value, emit);
+    fn handle_event(&mut self, frame: &crate::sse::Frame, emit: &mut dyn FnMut(StreamEvent)) {
+        // One frame carries one payload already joined from its `data:` lines
+        // (gh #624 §2), so a multi-line JSON body parses instead of being
+        // dropped line by line.
+        let payload = frame.data.trim();
+        if payload.is_empty() {
+            return;
         }
+        if payload == "[DONE]" {
+            self.saw_data = true;
+            // Gh #624: `[DONE]` ends the **stream**, not the calls. A call that
+            // has not ended here was cut: fabricating an end is what made a
+            // half-arrived argument string run. The end the protocol does state
+            // is `finish_reason: "tool_calls"`, handled in `handle_value`.
+            self.finished = true;
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+            return; // a malformed frame drops; the stream continues
+        };
+        self.saw_data = true;
+        self.handle_value(&value, emit);
     }
 
     fn handle_value(&mut self, value: &serde_json::Value, emit: &mut dyn FnMut(StreamEvent)) {

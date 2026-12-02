@@ -30,10 +30,10 @@ pub struct ResponseStreamDriver<'a> {
     cap: &'a dyn lca_protocol::ProviderCap,
     /// Owns the host handle: `handle()` for reads, closed in `Drop` (gh #577).
     guard: ResponseGuard<'a>,
-    /// Raw bytes until a complete frame is available (gh #337): never a
-    /// `String`, or a codepoint straddling a chunk boundary would be
-    /// corrupted.
-    buffer: crate::sse::FrameBuffer,
+    /// The one shared SSE parser (gh #624 §2): bytes until a complete frame
+    /// exists, so a codepoint straddling a chunk boundary cannot be corrupted
+    /// (gh #337) and a CRLF or multi-line frame parses like any other.
+    buffer: crate::sse::SseParser,
     mapper: ResponsesStream,
     pending: std::collections::VecDeque<lca_protocol::StreamEvent>,
     finished: bool,
@@ -89,7 +89,7 @@ impl<'a> ResponseStreamDriver<'a> {
         Ok(ResponseStreamDriver {
             cap,
             guard,
-            buffer: crate::sse::FrameBuffer::new(),
+            buffer: crate::sse::SseParser::new(),
             mapper: ResponsesStream::new(),
             pending: std::collections::VecDeque::new(),
             finished: false,
@@ -114,9 +114,8 @@ impl<'a> ResponseStreamDriver<'a> {
                 Ok(Some(chunk)) => {
                     // Gh #337: bytes until a complete frame exists, then
                     // each *complete* frame decodes on its own.
-                    let mut frames: Vec<String> = Vec::new();
-                    self.buffer
-                        .feed(&chunk, &mut |frame| frames.push(frame.to_string()));
+                    let mut frames: Vec<crate::sse::Frame> = Vec::new();
+                    self.buffer.feed(&chunk, &mut |frame| frames.push(frame));
                     for frame in frames {
                         self.handle_frame(&frame);
                     }
@@ -133,22 +132,25 @@ impl<'a> ResponseStreamDriver<'a> {
         }
     }
 
-    /// One complete frame's `data:` payloads into events.
-    fn handle_frame(&mut self, frame: &str) {
-        for payload in crate::sse::frame_payloads(frame) {
-            if payload.is_empty() || payload == "[DONE]" {
-                continue;
-            }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
-                continue;
-            };
-            self.saw_frame = true;
-            if let Some(event) = single_error(&value) {
-                self.pending.push_back(event);
-                continue;
-            }
-            self.pending.extend(self.mapper.feed(&value));
+    /// One complete frame's payload into events.
+    ///
+    /// The payload is already every `data:` line of the frame joined with `\n`
+    /// (gh #624 §2), so a multi-line JSON body is one value rather than several
+    /// malformed lines.
+    fn handle_frame(&mut self, frame: &crate::sse::Frame) {
+        let payload = frame.data.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            return;
         }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+            return;
+        };
+        self.saw_frame = true;
+        if let Some(event) = single_error(&value) {
+            self.pending.push_back(event);
+            return;
+        }
+        self.pending.extend(self.mapper.feed(&value));
     }
 
     /// End of stream (gh #359).
@@ -160,20 +162,17 @@ impl<'a> ResponseStreamDriver<'a> {
     /// transport failure - an empty assistant message is indistinguishable
     /// from a model that said nothing, and it must never mean that.
     fn finish_stream(&mut self) {
-        if let Some(tail) = self.buffer.take_tail() {
-            let parseable = tail.lines().any(|line| {
-                line.trim_end_matches('\r')
-                    .trim_start()
-                    .starts_with("data:")
-            });
-            self.handle_frame(&tail);
-            // A tail with no `data:` line cannot have been part of a frame,
-            // so it is a truncated frame whether or not earlier frames
-            // arrived; report it either way (gh #359: no received byte
-            // disappears silently).
-            if !parseable && !tail.trim().is_empty() {
-                self.pending
-                    .push_back(crate::sse::truncated_tail_event(&tail));
+        match self.buffer.finish() {
+            crate::sse::Tail::Empty => {}
+            crate::sse::Tail::Frame(frame) => self.handle_frame(&frame),
+            // A tail with no `data:` line cannot have been part of a frame, so
+            // it is a truncated frame whether or not earlier frames arrived;
+            // report it (gh #359: no received byte disappears silently).
+            crate::sse::Tail::Truncated(tail) => {
+                if !tail.trim().is_empty() {
+                    self.pending
+                        .push_back(crate::sse::truncated_tail_event(&tail));
+                }
             }
         }
         if !self.saw_frame {

@@ -16,19 +16,19 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
-/// The framing half of the driver, driven directly: feed these chunks, get
-/// the payloads the driver would have parsed plus the tail it would report.
-fn frame_and_tail(chunks: &[&[u8]]) -> (Vec<String>, Option<String>) {
-    let mut buffer = lca_wire_openai::sse::FrameBuffer::new();
+/// The framing half of the driver, driven directly: feed these chunks, get the
+/// payloads the driver would have parsed plus the tail it would report.
+///
+/// Gh #624 §2 moved the framing into `lca_protocol::sse`; the guarantees this
+/// file pins are unchanged and the tail is now typed (`Frame` = a frame that
+/// lost its terminator, `Truncated` = bytes that never became one).
+fn frame_and_tail(chunks: &[&[u8]]) -> (Vec<String>, lca_wire_openai::sse::Tail) {
+    let mut buffer = lca_wire_openai::sse::SseParser::new();
     let mut payloads = Vec::new();
     for chunk in chunks {
-        buffer.feed(chunk, &mut |frame| {
-            for payload in lca_wire_openai::sse::frame_payloads(frame) {
-                payloads.push(payload.to_string());
-            }
-        });
+        buffer.feed(chunk, &mut |frame| payloads.push(frame.data));
     }
-    (payloads, buffer.take_tail())
+    (payloads, buffer.finish())
 }
 
 // Verifies: gh #359 acceptance 1 — a body whose final frame lost its
@@ -37,14 +37,15 @@ fn frame_and_tail(chunks: &[&[u8]]) -> (Vec<String>, Option<String>) {
 fn a_truncated_tail_is_returned_rather_than_dropped() {
     let complete = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n";
     let tail = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"b\"}";
-    let (payloads, rest) = frame_and_tail(&[complete.as_bytes(), tail.as_bytes()]);
+    let (payloads, tail_out) = frame_and_tail(&[complete.as_bytes(), tail.as_bytes()]);
     assert_eq!(payloads.len(), 1, "the complete frame parsed: {payloads:?}");
-    let rest = rest.expect("the tail is returned, not dropped");
-    assert!(rest.contains("\"delta\":\"b\""), "{rest:?}");
-    // And the tail is a real `data:` frame, so the driver parses it.
-    assert_eq!(
-        lca_wire_openai::sse::frame_payloads(&rest).count(),
-        1,
+    let lca_wire_openai::sse::Tail::Frame(rest) = tail_out else {
+        panic!("the tail is returned as a frame, not dropped: {tail_out:?}");
+    };
+    assert!(rest.data.contains("\"delta\":\"b\""), "{:?}", rest.data);
+    // And it is a real payload, so the driver parses it.
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&rest.data).is_ok(),
         "the tail carries one parseable payload"
     );
 }
@@ -54,12 +55,10 @@ fn a_truncated_tail_is_returned_rather_than_dropped() {
 #[test]
 fn an_unparseable_tail_is_reported() {
     let (_, rest) = frame_and_tail(&[b"<html>oops"]);
-    let rest = rest.expect("returned");
-    assert_eq!(
-        lca_wire_openai::sse::frame_payloads(&rest).count(),
-        0,
-        "it carries no data: line"
-    );
+    let lca_wire_openai::sse::Tail::Truncated(rest) = rest else {
+        panic!("a tail with no data line is truncation, got {rest:?}");
+    };
+    assert!(rest.contains("<html>"), "the bytes are returned: {rest:?}");
     // The event the driver emits for it names the truncation.
     match lca_wire_openai::sse::truncated_tail_event(&rest) {
         lca_protocol::StreamEvent::Error { message, retryable } => {
@@ -92,7 +91,10 @@ fn a_complete_frame_plus_a_partial_one_loses_neither() {
     let body = "data: {\"a\":1}\n\ndata: {\"b\":2}\n";
     let (payloads, rest) = frame_and_tail(&[body.as_bytes()]);
     assert_eq!(payloads, vec!["{\"a\":1}".to_string()]);
-    // The partial frame kept its bytes (the trailing newline is not a
+    // The last frame kept its payload (a terminated line is not a frame
     // terminator on its own).
-    assert_eq!(rest.as_deref(), Some("data: {\"b\":2}\n"));
+    let lca_wire_openai::sse::Tail::Frame(rest) = rest else {
+        panic!("the last frame is returned, got {rest:?}");
+    };
+    assert_eq!(rest.data, "{\"b\":2}");
 }

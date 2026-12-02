@@ -133,3 +133,28 @@ fn a_failed_response_naming_capacity_is_retryable() {
     );
     assert!(retryable, "capacity clears itself on retry");
 }
+
+// Gh #624 §2: the Responses driver runs on the same shared parser, so a CRLF
+// stream parses. The driver owns a socket, so this drives the parser the driver
+// uses through the mapper the driver owns - the pairing that was broken when
+// each kit carried its own split.
+// Verifies: gh #624 §2 (a CRLF Responses stream parses)
+#[test]
+fn a_crlf_responses_stream_parses() {
+    let mut parser = lca_wire_openai::sse::SseParser::new();
+    let mut frames = Vec::new();
+    parser.feed(
+        b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\r\n\r\n",
+        &mut |frame| frames.push(frame),
+    );
+    assert_eq!(frames.len(), 1, "the CRLF frame dispatched before EOF");
+    let mut mapper = lca_wire_openai::ResponsesStream::new();
+    let value: serde_json::Value = serde_json::from_str(&frames[0].data).expect("json");
+    let events = mapper.feed(&value);
+    assert!(
+        events.iter().any(
+            |event| matches!(event, lca_protocol::StreamEvent::TextDelta { delta } if delta == "hi")
+        ),
+        "the text delta survived the framing: {events:?}"
+    );
+}
