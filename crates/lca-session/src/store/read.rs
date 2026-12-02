@@ -278,6 +278,44 @@ impl SessionStore {
         Ok(None)
     }
 
+    /// A record by id from anywhere in `session`'s **ancestry** (gh #625 §3).
+    ///
+    /// A `fork-point` names a record in its parent's file, so a fork of a fork
+    /// names one in a grandparent's: "does this id exist" is a question about
+    /// the chain, not about one log. `fork` used to read the parent's own log
+    /// and answered `ForkPointMissing` for every inherited id.
+    ///
+    /// The walk is [`Self::ancestors`] - the chain walk the resolver already
+    /// uses - nearest first, cycle-checked, and bounded by its length. Each log
+    /// is read only until the id is found, so a hit in the own log costs one read.
+    pub(crate) fn record_in_chain(
+        &self,
+        session: &Session,
+        record_id: &str,
+    ) -> Result<Option<lca_protocol::Record>> {
+        for member in self.ancestors(session)? {
+            if !member.dir().is_dir() {
+                continue; // never materialized: contributes nothing
+            }
+            let own = self.read(&member)?;
+            if let Some(record) = own.records.into_iter().find(|r| r.id() == Some(record_id)) {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The chain's session ids, nearest first, joined for an error that names
+    /// what it searched (gh #625 §3).
+    pub(crate) fn chain_label(&self, session: &Session) -> Result<String> {
+        let ids: Vec<String> = self
+            .ancestors(session)?
+            .iter()
+            .map(|member| member.id().to_string())
+            .collect();
+        Ok(ids.join(" <- "))
+    }
+
     /// Read this session's records in the requested view.
     pub fn resolved(&self, session: &Session, mode: ViewMode) -> Result<ReadOutcome> {
         self.read_with(session, mode)

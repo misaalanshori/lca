@@ -140,12 +140,18 @@ impl SessionStore {
 
     /// Fork at `record_id`: a new session with `session-start` and
     /// `fork-point`; the parent's log is untouched (FR-SESS-3).
+    ///
+    /// `record_id` resolves through the parent's **ancestry** (gh #625 §3), so a
+    /// fork may name a record that lives in a grandparent: a child's `meta.json`
+    /// still names its immediate parent (the chain edge `ancestors` follows),
+    /// and the resolver splices in the ancestry that record's own chain already
+    /// carries.
     pub fn fork(&self, parent: &Session, record_id: &str) -> Result<Session> {
-        let outcome = self.read(parent)?;
-        if !outcome.records.iter().any(|r| r.id() == Some(record_id)) {
+        if self.record_in_chain(parent, record_id)?.is_none() {
             return Err(crate::Error::ForkPointMissing {
                 session: parent.id().to_string(),
                 record: record_id.to_string(),
+                searched: self.chain_label(parent)?,
             });
         }
         let now = ids::now_ms();
@@ -199,6 +205,7 @@ impl SessionStore {
             return Err(crate::Error::ForkPointMissing {
                 session: parent.id().to_string(),
                 record: "tip".to_string(),
+                searched: self.chain_label(parent)?,
             });
         };
         let tip = tip.to_string();

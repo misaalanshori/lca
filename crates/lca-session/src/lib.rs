@@ -84,13 +84,18 @@ pub enum Error {
     /// JSON failure while reading or writing a session file.
     #[error("invalid JSON in a session file: {0}")]
     Json(#[from] serde_json::Error),
-    /// The named fork point does not exist in the parent session.
-    #[error("fork point `{record}` not found in session {session}")]
+    /// The named fork point does not exist in the parent session or any of its
+    /// ancestors (gh #625 §3).
+    #[error("fork point `{record}` is not in {session} or its ancestors; searched {searched}")]
     ForkPointMissing {
         /// The session searched.
         session: String,
         /// The record identifier sought.
         record: String,
+        /// The chain searched, nearest first (`child <- parent <- root`): the
+        /// difference between "this log is broken" and "the record lives in a
+        /// parent that is gone".
+        searched: String,
     },
     /// A fork's parent directory is gone; the reader reports truncation.
     #[error("parent session {session} is missing; history is truncated")]

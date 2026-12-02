@@ -107,6 +107,7 @@ impl SessionStore {
                         return Err(crate::Error::ForkPointMissing {
                             session: handle.id().to_string(),
                             record: parent_record.to_string(),
+                            searched: format!("{} <- {}", handle.id(), parent_id),
                         });
                     }
                     // gh #37 (FR-SESS-11): the fork inherits the taken
