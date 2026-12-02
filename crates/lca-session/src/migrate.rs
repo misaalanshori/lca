@@ -125,6 +125,15 @@ impl SessionStore {
     /// its callees into every caller (NFR-1).
     #[inline(never)]
     pub fn migrate(&self, session: &Session) -> super::Result<MigrateReport> {
+        // Gh #625: a `meta.json` nobody can read is not "the metadata agrees".
+        // `version_state` reads it through `.ok()`, so a corrupt file mapped to
+        // `mismatched: false` and the migration proceeded with a version it never
+        // checked. Refuse instead, naming the file.
+        self.meta(session)
+            .map_err(|err| super::Error::CannotMigrate {
+                session: session.id().to_string(),
+                reason: format!("cannot read meta.json: {err}"),
+            })?;
         let state = self.version_state(session)?;
         if state.mismatched {
             return Err(super::Error::CannotMigrate {
@@ -169,31 +178,29 @@ impl SessionStore {
         let text = std::fs::read_to_string(session.log_path())?;
         let (out, stamped) = stamp_log(&text);
         // Gh #313: the log IS the session, and this is the one place it is
-        // rewritten in place. `std::fs::write` truncates then writes, so a
-        // crash or a full disk between those steps leaves a truncated log -
-        // the failure the backup exists to survive, caused by the code that
-        // takes the backup. Every other write in this crate publishes through
-        // `write_atomic` (temp file + rename); this one now does too.
-        super::store::write_atomic(&session.log_path(), out.as_bytes())?;
+        // rewritten in place. Every write publishes through a rename (temp file
+        // + rename), so a crash mid-write cannot leave a truncated log.
+        //
+        // Gh #625: **stage, swap, verify, and put it back if the check fails.**
+        // The write used to happen before the two comparisons below, and a failed
+        // comparison returned `CannotMigrate` *leaving the broken log on disk* -
+        // the backup existed, but nothing restored it. The staged file is what
+        // the swap publishes; the verification reads the published file through
+        // the real display and audit views (that is the only way to see what a
+        // reader will see), and every failure restores the backup before
+        // reporting.
+        let staged = session
+            .dir()
+            .join(format!(".log.jsonl.migrate-{}", std::process::id()));
+        super::store::write_atomic(&staged, out.as_bytes())?;
+        if let Err(err) = std::fs::rename(&staged, session.log_path()) {
+            let _ = std::fs::remove_file(&staged);
+            return Err(err.into());
+        }
 
         // Lossless verification: the same transcript, the same
         // contents modulo the stamped links.
-        let after_display = self.view_ids(session, ViewMode::Display)?;
-        let after_values = self.audit_values(session)?;
-        if before_display != after_display {
-            return Err(super::Error::CannotMigrate {
-                session: session.id().to_string(),
-                reason: "verification failed: transcript changed; the backup holds the original"
-                    .to_string(),
-            });
-        }
-        if before_values != after_values {
-            return Err(super::Error::CannotMigrate {
-                session: session.id().to_string(),
-                reason: "verification failed: contents changed; the backup holds the original"
-                    .to_string(),
-            });
-        }
+        self.verify_published(session, &backup, &before_display, &before_values)?;
 
         let mut warnings = self.read(session)?.warnings;
         if state.unknown_future > 0 {
@@ -209,6 +216,61 @@ impl SessionStore {
             already_current: false,
             backup: Some(backup),
             warnings,
+        })
+    }
+
+    /// Verify the log the swap just published, and **put the original back** if
+    /// it does not match (gh #625).
+    ///
+    /// The comparison has to read the published file: `before` is what a reader
+    /// saw, and the only way to see the same thing for `after` is to read it the
+    /// same way. That is why the check cannot run on the staged temp - the
+    /// display view needs the session directory (its `meta.json`, its fork
+    /// chain). A failure therefore happens after the swap, and every failure path
+    /// restores the backup before reporting, so the caller's log is byte-for-byte
+    /// what it was.
+    fn verify_published(
+        &self,
+        session: &Session,
+        backup: &std::path::Path,
+        before_display: &[String],
+        before_values: &[serde_json::Value],
+    ) -> super::Result<()> {
+        let verified: std::result::Result<(), String> = match (
+            self.view_ids(session, ViewMode::Display),
+            self.audit_values(session),
+        ) {
+            (Ok(after_display), Ok(after_values))
+                if before_display == after_display && before_values == after_values =>
+            {
+                Ok(())
+            }
+            (Ok(_), Ok(_)) => {
+                Err("verification failed: the transcript or its contents changed".to_string())
+            }
+            (Err(err), _) | (_, Err(err)) => Err(format!("verification failed: {err}")),
+        };
+        let Err(reason) = verified else {
+            return Ok(());
+        };
+        // Put the original back. `backup` is a byte copy taken before the swap,
+        // so this restores the file exactly - and says so, because a silent
+        // rollback would hide that a migration was refused.
+        let restored = std::fs::copy(backup, session.log_path())
+            .map(|_| ())
+            .map_err(|err| format!("(the log could not be restored: {err})"));
+        Err(super::Error::CannotMigrate {
+            session: session.id().to_string(),
+            reason: match restored {
+                Ok(()) => format!(
+                    "{reason}; the log was restored from the backup {}",
+                    backup.display()
+                ),
+                Err(note) => format!(
+                    "{reason}; the backup {} holds the original {note}",
+                    backup.display()
+                ),
+            },
         })
     }
 
@@ -327,9 +389,16 @@ fn stamp_log(text: &str) -> (String, usize) {
         if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(line) {
             let version = value.get("v").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
             let tag = value.get("t").and_then(|t| t.as_str()).unwrap_or("");
-            let linkable = version <= lca_protocol::FORMAT_VERSION
-                && value.get("parent").is_none()
-                && is_linkable_tag(tag);
+            // Gh #625: a record this reader does not understand is **not** a
+            // link target. A `v:2` (or unknown-tag) line used to advance
+            // `previous`, so the next record was stamped with a parent the
+            // reader skips - the chain then dangles, the display view changes,
+            // and verification failed *after* the non-atomic rewrite had already
+            // landed. Only a record `version_state` also counts can be a
+            // predecessor, and only one can be stamped.
+            let known = version <= lca_protocol::FORMAT_VERSION
+                && crate::store::known_record_types().contains(&tag);
+            let linkable = known && value.get("parent").is_none() && is_linkable_tag(tag);
             if linkable
                 && let Some(prev) = previous.clone()
                 && value.is_object()
@@ -338,7 +407,7 @@ fn stamp_log(text: &str) -> (String, usize) {
                 rewritten = serde_json::to_string(&value).unwrap_or_else(|_| line.to_string());
                 stamped += 1;
             }
-            if let Some(id) = value.get("id").and_then(|id| id.as_str()) {
+            if known && let Some(id) = value.get("id").and_then(|id| id.as_str()) {
                 previous = Some(id.to_string());
             }
         }
@@ -346,4 +415,59 @@ fn stamp_log(text: &str) -> (String, usize) {
         out.push('\n');
     }
     (out, stamped)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The migration's rollback branch (gh #625 §3), driven directly: a
+    //! well-formed log cannot fail verification any more (that is what the stamp
+    //! rule fixed), so the "put the original back" path needs its own row rather
+    //! than a contrived log.
+
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+    use super::*;
+
+    // Verifies: gh #625 §3 - **a failed verification restores the log byte for
+    // byte.** The check runs against the published file, so its failure is the
+    // one path that can leave a broken log behind; it must restore the backup
+    // before reporting.
+    #[test]
+    fn a_failed_migration_leaves_the_log_byte_identical() {
+        let root = lca_testkit::scratch_path("625-migrate-rollback");
+        let store = SessionStore::new(root.join("data"));
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let session = store.create_session(&project, "t").expect("session");
+        std::fs::write(
+            session.log_path(),
+            b"{\"v\":1,\"t\":\"user\",\"ts\":1,\"id\":\"u1\",\"content\":\"one\",\"attachments\":[]}\n",
+        )
+        .expect("write a log the swap will replace");
+        let before = std::fs::read(session.log_path()).expect("read");
+        let backup = store.backup_log(&session).expect("a backup");
+
+        // The swap has already happened (that is the shape of the branch): the
+        // file on disk is the migrated one, and `before_display` is what the
+        // caller recorded pre-swap. Passing a transcript the file cannot
+        // reproduce is exactly what a broken stamp produces.
+        std::fs::write(
+            session.log_path(),
+            b"{\"v\":1,\"t\":\"user\",\"ts\":2,\"id\":\"u2\"}\n",
+        )
+        .expect("swap in a different log");
+        let wrong = vec!["a-record-the-swapped-log-does-not-hold".to_string()];
+        let outcome = store.verify_published(&session, &backup, &wrong, &[]);
+        let err = outcome.expect_err("a mismatch is a refusal");
+        let text = err.to_string();
+        assert!(
+            text.contains("restored"),
+            "the copy says it was put back: {text}"
+        );
+        assert_eq!(
+            std::fs::read(session.log_path()).expect("read"),
+            before,
+            "the original bytes are back"
+        );
+    }
 }

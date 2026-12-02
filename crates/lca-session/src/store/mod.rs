@@ -51,7 +51,26 @@ pub struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(id: String, dir: PathBuf) -> Self {
+    /// The one constructor for an id that came from **outside** this crate:
+    /// an argument, a `meta.json`, a directory name.
+    ///
+    /// Gh #625: the id is a path segment, so an unvalidated one is a traversal
+    /// (`../other-proj/<id>` reads across projects, and `forks::trash` would
+    /// write outside `<root>/trash/`). Every seam that builds a handle from
+    /// outside data goes through here, so `valid_session_id` is consulted once
+    /// rather than at each caller - and a refusal names the rule instead of
+    /// pretending the session does not exist.
+    pub(crate) fn new(id: String, dir: PathBuf) -> Result<Self> {
+        if !crate::valid_session_id(&id) {
+            return Err(crate::Error::InvalidId { id });
+        }
+        Ok(Session { id, dir })
+    }
+
+    /// A handle for an id this store **generated** or already validated
+    /// (`new_pending`'s clock+entropy form, `create_session_with_id`'s checked
+    /// argument). The caller owns that proof; nothing else may use this.
+    pub(crate) fn trusted(id: String, dir: PathBuf) -> Self {
         Session { id, dir }
     }
 
@@ -120,11 +139,16 @@ impl SessionStore {
     /// Look one session up by id inside this project. Errors when the id is
     /// unknown (the CLI maps this to exit code 6, `docs/headless.md`).
     pub fn session(&self, project_dir: &Path, id: &str) -> Result<Session> {
+        // Gh #625: the id is a path segment. Refuse a traversal outright - the
+        // message names the rule, because "not found" would hide the attempt.
+        if !crate::valid_session_id(id) {
+            return Err(crate::Error::InvalidId { id: id.to_string() });
+        }
         let dir = self.project_dir(project_dir).join(id);
         if !dir.join("meta.json").is_file() {
             return Err(crate::Error::UnknownSession { id: id.to_string() });
         }
-        Ok(Session::new(id.to_string(), dir))
+        Session::new(id.to_string(), dir)
     }
 
     /// Open a session by id or by session-directory path (gh #110:
@@ -135,11 +159,21 @@ impl SessionStore {
         let path = PathBuf::from(reference);
         if path.is_absolute() || reference.contains('/') || reference.contains('\\') {
             if path.join("meta.json").is_file() {
+                // The *path* was named explicitly, but its last segment still
+                // becomes the id (and so a trash name, a log name). An id the
+                // rules refuse is refused here too.
                 let id = path
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .unwrap_or(reference);
-                return Ok(Session::new(id.to_string(), path));
+                    .unwrap_or("");
+                let id = if crate::valid_session_id(id) {
+                    id.to_string()
+                } else {
+                    // A directory whose name is not an id (a hand-made copy):
+                    // derive a stable, legal one from its path.
+                    crate::ids::project_key(reference)
+                };
+                return Ok(Session::trusted(id, path));
             }
             return Err(crate::Error::UnknownSession {
                 id: reference.to_string(),
@@ -174,11 +208,17 @@ impl SessionStore {
             .unwrap_or_else(|| std::path::Path::new(""))
             .to_path_buf();
         self.rebuild_index_from_key(&project)?;
-        Ok(Session::new(new_id.to_string(), target))
+        Ok(Session::trusted(new_id.to_string(), target))
     }
 
     /// Rename a session: `meta.json` atomically, then the index cache.
     pub fn rename(&self, session: &Session, title: &str) -> Result<()> {
+        // Gh #625: a rename **is** content - `docs/session-log-format.md` says the
+        // log carries it as an entry (gh #37), so it materializes a pending
+        // session like any other append. The empty-session rule the format states
+        // is about a *quit with nothing submitted*: `close` skips a session that
+        // never materialized, so launch-and-quit still leaves nothing (row
+        // `an_empty_session_leaves_nothing_behind`).
         // gh #37 (pi's `session_info` on this vocabulary): the log
         // carries the rename as an entry (audit trail + file shape),
         // `meta.json` keeps carrying the display title.

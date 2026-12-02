@@ -95,6 +95,13 @@ impl Ui {
     /// the next submission, and the placeholder renders at once.
     pub(super) fn command_attach(&self, argument: &str) -> CommandEffect {
         let session = self.session();
+        // Gh #625: staging is content, and content lives in a real session
+        // directory. Without this the store created `<session>/attachments/`
+        // with no `meta.json` and no log - a state every reader then read as a
+        // session and got `ENOENT` from, and no exit path ever cleaned up.
+        if let Err(err) = self.store.ensure_materialized(&session) {
+            return CommandEffect::ShowWidget(format!("attach failed: {err}"));
+        }
         let path = std::path::Path::new(argument.trim());
         match lca_core::stage_image(&session, path) {
             Ok(staged) => {
@@ -183,6 +190,11 @@ impl Ui {
             Ok(png) => png,
             Err(err) => return CommandEffect::ShowWidget(format!("paste failed: {err}")),
         };
+        // Gh #625: the same rule as `/attach` - a pasted image is content, and
+        // content materializes the session before it lands in it.
+        if let Err(err) = self.store.ensure_materialized(&session) {
+            return CommandEffect::ShowWidget(format!("paste failed: {err}"));
+        }
         let hash = match lca_core::store_image_bytes(&session, &png) {
             Ok(hash) => hash,
             Err(err) => return CommandEffect::ShowWidget(format!("paste failed: {err}")),

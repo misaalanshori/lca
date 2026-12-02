@@ -67,6 +67,19 @@ impl SessionStore {
                 current = None;
                 continue;
             }
+            // Gh #625: a directory with no `meta.json` is **not a session** - an
+            // older build's `/attach` left `<session>/attachments/` behind with
+            // no meta and no log. Reading it as one raised `ENOENT` on every
+            // attempt; skipping it (and naming it) is the belt for those
+            // directories, and it makes the state harmless rather than fatal.
+            if !handle.meta_path().is_file() {
+                outcome.warnings.push(format!(
+                    "session directory {} has no meta.json; skipping it (it is not a session this store created)",
+                    handle.dir().display()
+                ));
+                current = None;
+                continue;
+            }
             let meta = self.meta(&handle)?;
             let own = self.read(&handle)?;
             outcome.truncated |= own.truncated;
@@ -127,7 +140,7 @@ impl SessionStore {
                 session: parent_id.to_string(),
             });
         }
-        Ok(Session::new(parent_id.to_string(), dir))
+        Session::new(parent_id.to_string(), dir)
     }
 }
 

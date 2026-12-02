@@ -45,7 +45,7 @@ impl SessionStore {
                     queue.push(summary.id.clone());
                 }
             }
-            tree.push(Session::new(id, dir));
+            tree.push(Session::new(id, dir)?);
         }
         Ok(tree)
     }
@@ -140,10 +140,12 @@ impl SessionStore {
         meta.parent_record = Some(record_id.to_string());
         write_atomic(&dir.join("meta.json"), &serde_json::to_vec_pretty(&meta)?)?;
 
-        let session = Session::new(id, dir);
-        self.append(
+        let session = Session::new(id, dir)?;
+        // The header is ours on a directory we just made: the line path, so the
+        // pending/header belt does not add a second `session-start` (gh #625).
+        self.append_line(
             &session,
-            lca_protocol::Record::SessionStart {
+            &lca_protocol::Record::SessionStart {
                 v: lca_protocol::FORMAT_VERSION,
                 ts: now,
                 agent_version: env!("CARGO_PKG_VERSION").to_string(),

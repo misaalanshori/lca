@@ -12,7 +12,7 @@ use std::path::Path;
 use crate::ids;
 use crate::{ABI_VERSION, Result};
 
-use super::lines::write_atomic;
+use super::lines::{last_byte, last_line_start, read_range, write_atomic};
 use super::rows::{SessionMeta, display_path};
 use super::{Session, SessionStore};
 
@@ -63,10 +63,14 @@ impl SessionStore {
         };
         write_atomic(&dir.join("meta.json"), &serde_json::to_vec_pretty(&meta)?)?;
 
-        let session = Session::new(id, dir);
-        self.append(
+        // The id was validated at the top of this function.
+        let session = Session::trusted(id, dir);
+        // The header is this function's own record on a brand-new directory, so
+        // it goes through the line path: `append` would run the pending/header
+        // belt first and write a second `session-start` (gh #625).
+        self.append_line(
             &session,
-            lca_protocol::Record::SessionStart {
+            &lca_protocol::Record::SessionStart {
                 v: lca_protocol::FORMAT_VERSION,
                 ts: now,
                 agent_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -78,9 +82,17 @@ impl SessionStore {
         Ok(session)
     }
 
-    /// Append one record: a single write of the full line, then flush.
+    /// Append one record: **one** write of the full line, then flush.
     /// A pending session materializes first (gh #122): the directory,
     /// meta, and session-start land ahead of the record.
+    ///
+    /// Gh #625: the file is made to end on a newline **first**. `append` used to
+    /// `write_all(line)` then `write_all(b"\n")` - two syscalls, with the
+    /// half-written window between them - and it wrote straight onto whatever
+    /// bytes a crashed writer left, so a resumed turn glued its record onto a
+    /// torn line. `read` then stopped at that line, which hid every later turn of
+    /// the session, permanently: the corruption is at line k and the log is
+    /// append-only. A crash now costs the record in flight, and nothing after it.
     pub fn append(&self, session: &Session, mut record: lca_protocol::Record) -> Result<()> {
         self.materialize(session)?;
         // gh #37 (FR-SESS-11): stamp the ancestry link from the log tip
@@ -93,17 +105,106 @@ impl SessionStore {
         {
             record.set_parent(&tip);
         }
-        let line = serde_json::to_string(&record)?;
+        self.append_line(session, &record)
+    }
+
+    /// The log write alone (gh #625): heal the tail, serialise, one write.
+    ///
+    /// Split from [`Self::append`] so materialization can write the session's
+    /// header while it still holds the pending entry - `append` would call
+    /// `materialize` again, and the store's single pending lock is not
+    /// re-entrant.
+    pub(crate) fn append_line(
+        &self,
+        session: &Session,
+        record: &lca_protocol::Record,
+    ) -> Result<()> {
+        let mut line = serde_json::to_string(record)?;
+        line.push('\n');
         let mut file = std::fs::OpenOptions::new()
-            .create(true)
+            .read(true)
             .append(true)
+            .create(true)
             .open(session.log_path())?;
-        file.write_all(line.as_bytes())?;
-        file.write_all(b"\n")?;
+        let mut buffer = Vec::with_capacity(line.len() + 256);
+        match self.heal_tail(session, &mut file)? {
+            Tail::Complete => {}
+            Tail::MissingNewline => buffer.push(b'\n'),
+            Tail::Torn { dropped, offset } => {
+                file.set_len(offset)?;
+                // The repair is part of the log, not a silent truncation: a
+                // reader sees one `extension-event` naming the bytes, and the
+                // turn that was in flight is the only thing lost.
+                let repair = lca_protocol::Record::ExtensionEvent {
+                    v: lca_protocol::FORMAT_VERSION,
+                    ts: ids::now_ms(),
+                    id: ids::record_id(ids::now_ms()),
+                    parent: record.parent().map(str::to_string),
+                    extension: "host".to_string(),
+                    event: "log-tail-repaired".to_string(),
+                    detail: format!(
+                        "dropped {dropped} byte{} of a torn record from the end of the log \
+                         (a crash mid-write); the log is appendable again",
+                        if dropped == 1 { "" } else { "s" }
+                    ),
+                };
+                buffer.extend_from_slice(serde_json::to_string(&repair)?.as_bytes());
+                buffer.push(b'\n');
+            }
+        }
+        buffer.extend_from_slice(line.as_bytes());
+        file.write_all(&buffer)?;
         file.flush()?;
         // Gh #258: the write (type + id + bytes, never content).
-        crate::debug::trace_append(&record, line.len());
+        crate::debug::trace_append(record, line.len());
         Ok(())
+    }
+
+    /// What the end of the log looks like to the writer (gh #625).
+    ///
+    /// `Complete` is the everyday case: the last byte is a newline, so the next
+    /// record starts on its own line. `MissingNewline` is a complete record whose
+    /// terminator never landed - additive, nothing is lost. `Torn` is a partial
+    /// record: the caller truncates to `offset` (the byte after the last complete
+    /// line) and says so in the log.
+    fn heal_tail(&self, session: &Session, file: &mut std::fs::File) -> Result<Tail> {
+        let len = file.metadata()?.len();
+        if len == 0 {
+            return Ok(Tail::Complete);
+        }
+        if last_byte(file, len)? == Some(b'\n') {
+            return Ok(Tail::Complete);
+        }
+        // A file that does not end on a newline may still hold a complete record
+        // whose terminator was lost (a single short write that never flushed the
+        // newline). Parse the tail before deciding to drop it.
+        let boundary = last_line_start(file, len)?.unwrap_or(0);
+        let tail_len = len - boundary;
+        let parsed = tail_len <= MAX_TAIL_PARSE
+            && read_range(file, boundary, tail_len).is_ok_and(|bytes| {
+                std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                    .is_some()
+            });
+        if parsed {
+            return Ok(Tail::MissingNewline);
+        }
+        // Torn: keep the bytes (a backup beside the log) and truncate to the
+        // boundary, so the next record starts on a clean line.
+        let dropped = tail_len;
+        if let Ok(bytes) = read_range(file, boundary, tail_len) {
+            let backup = session.dir().join("backups");
+            let _ = std::fs::create_dir_all(&backup);
+            let _ = std::fs::write(
+                backup.join(format!("truncated-{}-{boundary}.bin", ids::now_ms())),
+                &bytes,
+            );
+        }
+        Ok(Tail::Torn {
+            dropped,
+            offset: boundary,
+        })
     }
 
     /// Write the clean-exit `session-end` marker (`docs/session-log-format.md`:
@@ -225,3 +326,18 @@ impl SessionStore {
         Ok(record)
     }
 }
+
+/// What the end of the log looks like to [`SessionStore::append`] (gh #625).
+enum Tail {
+    /// The last byte is a newline.
+    Complete,
+    /// A complete record whose newline never landed: add the newline.
+    MissingNewline,
+    /// A partial record: truncate to `offset` and record the repair.
+    Torn { dropped: u64, offset: u64 },
+}
+
+/// The largest torn tail this writer parses before calling it torn. A record
+/// larger than this is not a record this store wrote (spilled tool output lives
+/// in attachments), so treating it as garbage is the safe reading.
+const MAX_TAIL_PARSE: u64 = 4 * 1024 * 1024;

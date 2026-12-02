@@ -77,33 +77,48 @@ fn the_store_module_reaches_its_read_write_and_fork_siblings() {
     );
 }
 
-// Verifies: gh #564 + `docs/session-log-format.md`'s Durability section - an
-// append is one line, then a flush, in that order, in one function. This is the
-// row that survives the mutation the behavioural suite cannot see (`File::flush`
-// is a no-op on Unix, so dropping it changes nothing observable there).
+// Verifies: gh #564 + `docs/session-log-format.md`'s Durability section + gh #625 -
+// an append is **one write of one line**, then a flush, in that order, in one
+// function. This is the row that survives the mutation the behavioural suite
+// cannot see (`File::flush` is a no-op on Unix, so dropping it changes nothing
+// observable there).
+//
+// Gh #625 replaced the two writes (`line`, then `"\n"`) this row used to pin:
+// between them a record is half on disk, and a crash there is what glued the next
+// record onto a torn line. The terminator is now part of the buffer, so the row
+// asserts the *one* write and that the newline is in it.
 #[test]
 fn an_append_writes_one_line_then_flushes() {
     let module = store_module();
     let write = source_of(&module, "store/write.rs");
     let append = write
-        .split("pub fn append(")
+        .split("pub(crate) fn append_line(")
         .nth(1)
-        .expect("`append` is in the writer's file");
+        .expect("`append_line` is the writer's one write");
     let body = &append[..append.find("\n    }\n").unwrap_or(append.len())];
+    assert_eq!(
+        body.matches("write_all(").count(),
+        1,
+        "one write per record (gh #625: two writes leave a half-record window): {body}"
+    );
     let line_write = body
-        .find("write_all(line.as_bytes())")
-        .expect("append writes the record's line");
-    let newline = body
-        .find("write_all(b\"\\n\")")
-        .expect("append terminates the line");
+        .find("write_all(&buffer)")
+        .expect("append writes the buffered line");
     let flush = body.find("flush()").expect(
         "append flushes: docs/session-log-format.md says the write is flushed, and a \
          document that promises a flush which the code no longer performs is drift",
     );
     assert!(
-        line_write < newline && newline < flush,
-        "the order is write, newline, flush (found at {line_write}, {newline}, {flush}): \
-         a flush before the newline would report a half-written record as durable"
+        line_write < flush,
+        "the order is write, then flush (found at {line_write}, {flush})"
+    );
+    // The terminator rides the same buffer: `line.push('\n')` before the write.
+    let newline = body
+        .find("line.push('\\n')")
+        .expect("the record's newline joins its bytes before the write");
+    assert!(
+        newline < line_write,
+        "the newline is part of the one write, not a second syscall"
     );
     // And no fsync crept in: the doc is explicit that a crash may lose the tail.
     assert!(

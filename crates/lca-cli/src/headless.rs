@@ -761,7 +761,7 @@ pub async fn headless(
         // in the user message so a provider without vision still sees
         // that the image exists.
         let (turn_text, attach_hashes) = if index == 0 {
-            match stage_attachments(&session, attachments, message) {
+            match stage_attachments(&store, &session, attachments, message) {
                 Ok(staged) => staged,
                 Err(code) => return code,
             }
@@ -850,10 +850,21 @@ pub async fn headless(
 /// Stage `--attach` images onto the turn: the message text plus the
 /// attachment hashes the user record carries (ADR-0029).
 fn stage_attachments(
+    store: &lca_session::SessionStore,
     session: &lca_session::Session,
     attachments: &[std::path::PathBuf],
     prompt: &str,
 ) -> Result<(String, Vec<String>), i32> {
+    // Gh #625: staging is content, so it materializes the session first - the
+    // same rule the TUI's `/attach` follows. Without it a pending session that
+    // failed before its first turn left `<session>/attachments/` with no
+    // `meta.json`.
+    if !attachments.is_empty()
+        && let Err(err) = store.ensure_materialized(session)
+    {
+        eprintln!("error: cannot create the session for the attachments: {err}");
+        return Err(exit::USAGE);
+    }
     let mut turn_text = prompt.to_string();
     let mut attach_hashes = Vec::new();
     for path in attachments {

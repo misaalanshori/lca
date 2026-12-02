@@ -197,6 +197,20 @@ and never in the session log. If a key appears in a transcript
 (pasted by you, echoed by a tool), rotate it: the log is
 append-only and redaction is not retroactive.
 
+## A session id is a path segment (gh #625)
+
+`<data>/sessions/<project>/<id>/` is the whole layout, so an id that is not
+validated is a path traversal: `lca delete "../other-proj/<id>"` read across
+projects, and a `..\`-shaped id could put a trash entry outside `<root>/trash/`.
+Every handle built from an id that came from outside the store - an argument, a
+`meta.json`, a directory name - goes through one constructor that applies
+`valid_session_id` once (letters, numbers, `.`, `_`, `-`, starting and ending
+alphanumeric). A refused id is `InvalidId`, whose message names the rule; it is
+never reported as "no such session", because hiding the attempt is worse than
+refusing it. The same predicate guards the parent lookup a fork walks, which is
+where a hand-edited `meta.json` could otherwise point the reader outside the
+store.
+
 ## Sessions and exports
 
 The session log holds your prompts, tool arguments, command output,

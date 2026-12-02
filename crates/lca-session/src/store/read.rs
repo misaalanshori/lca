@@ -117,20 +117,27 @@ impl SessionStore {
         let file = std::fs::File::open(&path)?;
         let reader = BufReader::new(file);
         let mut outcome = ReadOutcome::default();
-        for line in reader.split(b'\n') {
+        for (index, line) in reader.split(b'\n').enumerate() {
             let line = line?;
             if line.is_empty() {
                 continue;
             }
+            // Gh #625: the warning names **where**. A reader that stops at a
+            // corrupt line without a position leaves the user with "something is
+            // wrong in a 4000-line file"; the position is what makes the report
+            // actionable (and what tells a torn tail from a foreign record).
+            let at = index + 1;
             match parse_line(&line) {
                 Line::Record(record) => outcome.records.push(record),
                 Line::Skipped { reason } => {
                     outcome.skipped_unknown += 1;
-                    outcome.warnings.push(reason);
+                    outcome.warnings.push(format!("line {at}: {reason}"));
                 }
                 Line::Corrupt { reason } => {
                     outcome.truncated = true;
-                    outcome.warnings.push(reason);
+                    outcome
+                        .warnings
+                        .push(format!("line {at}: {reason}; the reader stops here"));
                     break;
                 }
             }
@@ -161,7 +168,7 @@ impl SessionStore {
             if !dir.is_dir() {
                 break;
             }
-            let parent = Session::new(parent_id, dir);
+            let parent = Session::new(parent_id, dir)?;
             chain.push(parent.clone());
             current = parent;
         }
@@ -232,7 +239,7 @@ impl SessionStore {
                     continue;
                 }
                 let id = entry.file_name().to_string_lossy().into_owned();
-                let handle = Session::new(id, dir);
+                let handle = Session::new(id, dir)?;
                 let Ok(meta) = self.meta(&handle) else {
                     continue;
                 };

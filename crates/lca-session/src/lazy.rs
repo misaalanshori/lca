@@ -87,25 +87,46 @@ impl SessionStore {
                 provider: None,
             },
         );
-        Session::new(id.to_string(), self.project_dir(project_dir).join(id))
+        // `register_pending`'s two callers guarantee a legal id: one generated
+        // it, the other checked it (`new_pending_with_id`).
+        Session::trusted(id.to_string(), self.project_dir(project_dir).join(id))
     }
 
     /// Materialize a pending session for an append (gh #122): the
     /// directory, meta, and session-start land first, in that order.
     /// `Ok(false)` when already real; the record follows.
     pub(crate) fn materialize(&self, session: &Session) -> Result<bool> {
-        let spec = match self
+        // Gh #625: **the pending entry is held until the header exists.** It
+        // used to be removed first, so a failure between the removal and the
+        // header left a session that no retry could materialize: the retry saw
+        // no spec, wrote its record at line 1, and the log began with a `user`
+        // (or a racing thread's `model-change`) instead of `session-start`.
+        //
+        // The lock is the store's one pending map, held across three small
+        // writes. That serialises materialization for every session, which is
+        // the price of not needing a per-id lock for a path that runs once per
+        // session; the critical section is a directory create, a `meta.json` and
+        // one line.
+        // ponytail: one map lock; a per-id lock if materialization ever grows a
+        // slow step (an fsync, a network call).
+        let mut pending = self
             .pending
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(session.id())
-        {
-            Some(spec) => spec,
-            None => return Ok(false),
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(spec) = pending.get(session.id()).cloned() else {
+            // Not pending: a real session (or a directory an older build left
+            // behind). The belt below still guarantees the header.
+            drop(pending);
+            self.ensure_header(session)?;
+            return Ok(false);
         };
-        // A present meta wins over a stale spec, so two creators
-        // never clobber each other.
         if session.meta_path().is_file() {
+            // A present meta wins over a stale spec, so two creators never
+            // clobber each other - but the log may still lack its header if the
+            // previous attempt failed between the two writes (gh #625).
+            pending.remove(session.id());
+            drop(pending);
+            self.ensure_header(session)?;
             return Ok(false);
         }
         let now = ids::now_ms();
@@ -126,9 +147,11 @@ impl SessionStore {
             parent_record: None,
         };
         super::store::write_atomic(&session.meta_path(), &serde_json::to_vec_pretty(&meta)?)?;
-        self.append(
+        // The header is written through the line path, not `append`: `append`
+        // takes this same lock.
+        self.append_line(
             session,
-            lca_protocol::Record::SessionStart {
+            &lca_protocol::Record::SessionStart {
                 v: lca_protocol::FORMAT_VERSION,
                 ts: now,
                 agent_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -136,7 +159,46 @@ impl SessionStore {
                 working_dir: spec.display_dir,
             },
         )?;
+        // Only now is the session real: the spec leaves and the lock releases.
+        pending.remove(session.id());
         Ok(true)
+    }
+
+    /// A log that exists begins with its header (gh #625).
+    ///
+    /// Two states need this: a retry that failed between `meta.json` and the
+    /// header (the meta is there, the log is not), and a directory an older
+    /// build left behind. The first is repaired from the meta the store itself
+    /// wrote; the second is refused, because the store cannot invent a working
+    /// directory for a session it never created - and writing a record there is
+    /// how a headerless log happens.
+    fn ensure_header(&self, session: &Session) -> Result<()> {
+        if !session.dir().is_dir() {
+            return Ok(());
+        }
+        let has_header =
+            session.log_path().is_file() && std::fs::metadata(session.log_path())?.len() > 0;
+        if has_header {
+            return Ok(());
+        }
+        if !session.meta_path().is_file() {
+            return Err(crate::Error::Io(std::io::Error::other(format!(
+                "session directory {} has no meta.json, so it is not a session this store \
+                 created; refusing to write a record into it",
+                session.dir().display()
+            ))));
+        }
+        let meta = self.meta(session)?;
+        self.append_line(
+            session,
+            &lca_protocol::Record::SessionStart {
+                v: lca_protocol::FORMAT_VERSION,
+                ts: meta.created_ms,
+                agent_version: meta.agent_version.clone(),
+                abi_version: super::ABI_VERSION.to_string(),
+                working_dir: meta.working_dir,
+            },
+        )
     }
 
     /// Open a session that may never have materialized (gh #122): an
@@ -159,7 +221,7 @@ impl SessionStore {
                     return Err(crate::Error::UnknownSession { id: id.to_string() });
                 }
                 drop(pending);
-                Ok(Session::new(
+                Ok(Session::trusted(
                     id.to_string(),
                     self.project_dir(project_dir).join(id),
                 ))

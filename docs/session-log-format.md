@@ -27,7 +27,11 @@ Sessions live under the user data directory, grouped by project.
 
 `meta.json` holds session metadata: format version, creation time, the model and provider last used, the working directory, a title, and the fork origin when there is one.
 
-A fresh session is lazy (gh #122): resolving one yields a handle plus creation intent, and no directory exists until the first record lands (an attachment stage counts as content). The pending title, rename, and model choice apply at materialize; reads over an unmaterialized session are empty, never errors; closing one writes nothing. Forks and clones always write records at creation, so they stay eager.
+A fresh session is lazy (gh #122): resolving one yields a handle plus creation intent, and no directory exists until the first record lands (an attachment stage counts as content). The pending title, rename, and model choice apply at materialize; reads over an unmaterialized session are empty, never errors; closing one writes nothing, so **a launch-and-quit leaves nothing behind**. Forks and clones always write records at creation, so they stay eager.
+
+Materialization has one order and holds its claim while it runs (gh #625): `meta.json`, then the `session-start` record, then the pending entry is released, then everything else. The entry used to be released first, so a failure between the two writes left a session no retry could finish - the retry wrote its record at line 1 with no header. Two belts back that up: a session directory whose log is missing or empty gets its header written from the `meta.json` before any record lands, and a directory with **no** `meta.json` is not a session at all - readers skip it with a warning naming the path (an older build's `/attach` could leave one) and writing into it is refused.
+
+A rename **is** content: the log carries it as an entry, so renaming a pending session materializes it. What must leave nothing is a session with nothing submitted.
 
 `log.jsonl` is the record log. It is the authority for everything.
 
@@ -134,11 +138,13 @@ A parent that is deleted leaves the child with a broken chain. The reader report
 
 ## Durability
 
-Appends are written with a single write call per record where the record fits, then flushed. The file is opened in append mode, so concurrent appends from two processes do not interleave partially on the platforms LCA targets.
+Appends are written with **one** write call per record - the record and its terminating newline in the same buffer - then flushed. The file is opened in append mode, so concurrent appends from two processes do not interleave partially on the platforms LCA targets. (Gh #625: the line and the newline used to be two writes, and the window between them is exactly the half-record a crash can leave.)
 
 `meta.json` and `index.json` are written atomically: write to a temporary file in the same directory, then rename over the target. Neither is ever appended to.
 
-A crash mid-write leaves a partial final line. The reader discards it. That is the whole recovery story for the common case, and it is why the framing is one record per line.
+A crash mid-write leaves a partial final line. **The writer repairs it before the next append** (gh #625): if the file does not end on a newline, the tail is inspected - a complete record whose terminator was lost gets the newline it needs and stays, a partial one is dropped back to the last complete line, its bytes are kept in `<session>/backups/truncated-<ms>-<offset>.bin`, and the log gains one `extension-event` (`host` / `log-tail-repaired`) naming how many bytes went. A crash therefore costs the record in flight and nothing after it.
+
+That repair is not cosmetic. Before it, the next record was written straight onto the torn line; the reader then stopped at that line, and because the log is append-only every later turn of the session was hidden behind it - permanently. The reader below is unchanged: it still stops at what it cannot parse, which is why the writer must never produce it.
 
 The agent does not call fsync on every record. A crash can lose the last few records. The alternative is a synchronous write per token, which is not a reasonable cost for the failure it prevents.
 
@@ -148,7 +154,7 @@ The agent does not call fsync on every record. A crash can lose the last few rec
 
 ## Reading and error handling
 
-A reader loads records until it hits one it cannot parse. It keeps everything before the failure, stops, and reports a truncated session. It does not attempt to skip the bad record and continue, because a corrupt record usually means corruption from that point on.
+A reader loads records until it hits one it cannot parse. It keeps everything before the failure, stops, and reports a truncated session - **naming the line and the reason** (gh #625: "line 3: unparseable record: ...; the reader stops here"), because a position is what turns "something is wrong in this file" into something a user can act on. It does not attempt to skip the bad record and continue, because a corrupt record usually means corruption from that point on; a line the writer cannot have produced is a foreign file, not a torn tail, so the writer's repair does not apply to it either.
 
 This matches the requirement already in the design: IF a session log contains a record that fails to parse, THEN the agent SHALL load the records before the failure and report a truncated session.
 
@@ -180,7 +186,7 @@ The format version is recorded in `meta.json` and in the `session-start` record.
 
 `lca migrate <id>` (gh #98) is the one rewrite this format ships: linkage backfill. Pre-linkage records (no `parent`, written before gh #37) chain to their log predecessor - exactly what `append` would have stamped - so the entry tree and the ancestry walk see old logs. The rules:
 
-- One log per run. The original survives in `<session>/backups/migrate-<unix-millis>/log.jsonl` until the user removes it. Millisecond resolution (gh #313) replaced seconds, which collided for any two migrations inside one second and silently overwrote the earlier backup; a `-<n>` suffix claims a distinct directory on the remaining same-millisecond case. The rewrite of the log itself goes through the same atomic temp-file-and-rename path as every other write, so an interrupted migration cannot leave a truncated `log.jsonl`.
+- One log per run. The original survives in `<session>/backups/migrate-<unix-millis>/log.jsonl` until the user removes it. Millisecond resolution (gh #313) replaced seconds, which collided for any two migrations inside one second and silently overwrote the earlier backup; a `-<n>` suffix claims a distinct directory on the remaining same-millisecond case. The rewrite of the log itself goes through the same atomic temp-and-rename path as every other write, so an interrupted migration cannot leave a truncated `log.jsonl`. Gh #625: the migrated log is staged to a sibling temp file, swapped in with a rename, and then verified against the pre-migration transcript and audit contents; **every failure restores the backup before reporting**, so a refused migration leaves `log.jsonl` byte-identical to what it was (the message says so). Only records this reader understands can be a link target, so a future record never becomes a parent the walk skips. A `meta.json` that cannot be parsed refuses the migration; it used to read as "the metadata agrees" (the version check took `.ok()`), which let a migration run against a version it never checked.
 - Only stamped lines change, by value surgery (unknown fields survive); everything else - unknown-future lines, junction records, linked records - rides through byte-identical.
 - Verified, not trusted: the Display and Audit id-sequences and the contents modulo `parent` must read identical before and after, or the rewrite is refused and the backup named.
 - Refused with a message, never rewritten blind: a meta/header version mismatch (pick the true version by hand first) and a truncated log (repair it first). Unknown-future records migrate along verbatim with a warning, the same warn-and-skip the reader applies.

@@ -53,6 +53,30 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- A crash mid-write no longer strands a session's later turns (gh #625). A
+  partial final line used to be kept, and the next record was written onto it,
+  so the reader stopped at that line and every turn after it was hidden -
+  permanently, because the log is append-only. The writer now repairs the tail
+  before appending (keeping the torn bytes in `backups/` and recording the repair
+  in the log), and a record and its newline are one write instead of two. A
+  corrupt line in the middle of a log is still refused - but the warning now
+  names the line and the reason.
+- A session id can no longer climb out of the store (gh #625): every id that
+  comes from outside - an argument, a `meta.json`, a directory name - is
+  validated once, so `lca delete "../other-proj/<id>"` is refused with the id
+  rule instead of reading across projects.
+- `lca migrate` no longer overwrites a log it cannot verify (gh #625). It stages
+  the migrated log, swaps it in, verifies the transcript and contents, and
+  restores the backup on any failure - so a refused migration leaves the log
+  byte-identical. A `meta.json` that cannot be parsed refuses the migration
+  instead of reading as "the metadata agrees", and a record the reader does not
+  understand can never become an ancestry link target.
+- Attaching or pasting an image on a fresh session materializes it first
+  (gh #625): the old order left a session directory with attachments but no
+  `meta.json` and no log, which every reader then treated as a session and failed
+  on. A session directory without `meta.json` is now skipped with a warning named
+  for its path, a half-finished materialization is repaired on the next append,
+  and quitting with nothing submitted still leaves nothing behind.
 - Compaction can no longer summarize an assistant step while keeping its tool
   calls and results (gh #623). That cut left a `role: tool` message with no
   declaring assistant in every later request - a permanent HTTP 400, because the
