@@ -543,6 +543,32 @@ async fn a_turns_cost_breakdown_sums_its_rounds() {
     );
 }
 
+/// Queues a steer and cancels on the round's first delta: both facts happen
+/// while the stream is live, with no clock involved.
+struct CancelOnFirstDelta {
+    inner: CollectingSink,
+    steer: lca_protocol::SteerQueue,
+    cancel: CancelFlag,
+    fired: bool,
+}
+
+impl lca_core::TurnSink for CancelOnFirstDelta {
+    fn on_event(&mut self, event: TurnEvent) {
+        if !self.fired && matches!(event, TurnEvent::TextDelta(_)) {
+            self.fired = true;
+            self.steer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(lca_protocol::QueuedMessage {
+                    text: "steer before cancel".to_string(),
+                    mode: SubmitMode::Steer,
+                });
+            self.cancel.cancel();
+        }
+        self.inner.on_event(event);
+    }
+}
+
 /// What the steer rows push, and when: a sink that queues a message the moment
 /// the round's assistant text lands, which is the tool-less round's own point.
 struct SteeringSink {
@@ -775,28 +801,22 @@ async fn a_cancelled_turn_leaves_a_pending_steer_for_the_next_turn() {
         })
         .build();
     let mut h = harness("frame-steer-cancel", provider, default_config());
-    let mut sink = CollectingSink::default();
     let mut prompt = Prompt {
         answers: vec![],
         asked: vec![],
     };
-    // Queued **while the round streams** (mid-flight, so no boundary can drain
-    // it), then the turn is cancelled before the next boundary.
-    let steer = h.config.steer.clone();
+    // Queued **while the round streams**, and the cancel fires from the sink on
+    // the first delta - not from a timer thread. A timer raced the stream on a
+    // slow runner: if the pause elapsed first, the settle point drained the
+    // steer into the same turn and a second provider call had no script to
+    // answer it (the row then saw `Error`, not `Cancelled`).
     let cancel = CancelFlag::new();
-    let flag = cancel.clone();
-    let canceller = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(60));
-        steer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(lca_protocol::QueuedMessage {
-                text: "steer before cancel".to_string(),
-                mode: SubmitMode::Steer,
-            });
-        std::thread::sleep(Duration::from_millis(60));
-        flag.cancel();
-    });
+    let mut sink = CancelOnFirstDelta {
+        inner: CollectingSink::default(),
+        steer: h.config.steer.clone(),
+        cancel: cancel.clone(),
+        fired: false,
+    };
     let mut agent = lca_core::Agent::new(
         &h.store,
         &h.session,
@@ -808,7 +828,6 @@ async fn a_cancelled_turn_leaves_a_pending_steer_for_the_next_turn() {
         h.config.clone(),
     );
     let outcome = agent.run_turn("go", &mut sink, &cancel).await;
-    canceller.join().expect("canceller");
 
     assert_eq!(outcome.stop_reason, StopReason::Cancelled);
     assert_eq!(
@@ -816,7 +835,7 @@ async fn a_cancelled_turn_leaves_a_pending_steer_for_the_next_turn() {
         1,
         "the steer is still queued: the cancelled turn neither delivered nor dropped it"
     );
-    assert_eq!(pairing_violations(&events(&sink)), Vec::<String>::new());
+    assert_eq!(pairing_violations(&sink.inner.events), Vec::<String>::new());
 }
 
 // Verifies: gh #621 §1 - **the pairing invariant over the whole table.** Each
