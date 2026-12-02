@@ -53,6 +53,11 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+
+- `lca fork` accepts a record the session inherited: a fork of a fork can be made at any message in its history, not only at one its parent wrote itself (#625).
+- A post-fork turn no longer renders as a disconnected root in `/tree`; it hangs from the record the session was forked at (#625).
+- Moving a bookmark to another message no longer leaves the old message marked while `/jump` goes to the new one, and clearing it removes the name from both (#625).
+- A bookmark now paints before the row's text, where pi's tree puts it, so marks line up in a column (#625).
 - `lca session gc` no longer deletes an attachment a live turn references
   (gh #625). A compaction on a path the user branched away from used to suppress
   its records for everyone, so sweeping after branching back removed the image the

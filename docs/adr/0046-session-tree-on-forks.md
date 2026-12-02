@@ -123,3 +123,31 @@ Phase 2 landed three decided details worth pinning:
 - A tree-phase prototype shows the leaf pointer cannot live alongside
   fork directories without dual readers everywhere. Then the migration
   gets priced, not assumed.
+
+## Addendum, 2026-12-03 (gh #625 slice 3)
+
+Two things this record left implicit were settled by use, and the second one
+changes a consequence stated above.
+
+**A record id is resolvable through the ancestry.** "A label names a record,
+never a session" was read as "any session in the chain may name it", but `fork`
+checked only the parent's own log, so a fork of a fork could not be made at any
+message its parent had inherited - most of the history a `/tree` user is looking
+at. `record_in_chain` walks the chain the resolver already walks. `meta.json`
+still names the immediate parent: that is the chain edge, and a record two files
+up is not a parent session.
+
+**A name means one record.** "Latest wins per target" (this ADR, FR-SESS-10) is
+pi's rule and stays. LCA adds a name-to-record direction that pi does not have
+(`/labels`, `/jump <name>`), and with only a per-target map the two directions
+disagreed: moving `wip` from `r1` to `r2` left `r1` marked while `/jump wip` went
+to `r2`, and clearing `r2` left `/labels` listing a name `/jump` answered `None`
+for. The map is now name-keyed (`label_targets`) with the per-target rule applied
+inside it, and `labels()` - the row marks - is its inverse. `/labels`, `/jump`
+and `/tree`'s marks are therefore one read, which is what "a bookmark survives
+whatever the tree phase decides" was meant to buy.
+
+The read stays over the resolved chain rather than the live path: a bookmark is
+metadata about a record, `/tree` shows every branch, and `/jump` is how a user
+returns to one. A path-filtered read would drop a bookmark the moment the user
+navigated.

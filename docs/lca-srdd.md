@@ -318,6 +318,8 @@ FR-SESS-7. WHEN the user runs the export command, the agent SHALL produce the ex
 
 FR-SESS-10. WHEN the user names a bookmark on a session record, the agent SHALL persist a `label` record naming the record; the latest label per record wins, an absent label clears it, and the label SHALL be readable in the session export (gh #37 phase 1).
 
+Annotation, 2026-12-03 (gh #625): a bookmark **name** now names one record, and every surface reads the same map. "Latest-wins per record" is unchanged; on top of it, naming a second record with a name already in use moves the name off the first, and a clear removes the name from the record it clears. Before this, `/labels` (record-keyed) and `/jump` (name-keyed) could disagree: a moved name left the old row marked, and clearing the new target left `/labels` showing a name `/jump` could not find. The read stays over the resolved chain, not the live path, because `/tree` shows every branch and `/jump` exists to go back to one.
+
 FR-SESS-11. WHEN the user navigates to an earlier record and continues, the agent SHALL append a `branch-point` naming that record and continue in the same log without copying history; reads for display and model context SHALL follow the tip ancestry through `parent` links (falling back to log order where links are absent), and a recorded navigation MAY carry a `branch-summary` (abandoned leaf plus summary) that the assembly injects as context (gh #37 phase 2).
 
 ### Compaction and context transformation
