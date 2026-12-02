@@ -356,6 +356,8 @@ FR-TOOL-1. The agent SHALL provide built-in tools for read, write, edit, list, g
 
 FR-TOOL-2. IF an edit call targets a file that changed after the last read in this session, THEN the agent SHALL reject the call and return an error to the model.
 
+Annotation, 2026-12-03 (gh #628): "an edit call" now covers `write` as well, when the target already exists — a whole-file clobber destroys more than an edit and used to bypass the rule entirely. The read it demands is **one session-scoped record** shared by the built-in tools, an extension's `fs_read`/`fs_write`, and a post-`tool_result` hook's rewrite (a formatter's subprocess write is recorded by the host), so a read through one path authorises a write through another and two sessions never share. "Read" means the file's contents were **presented to the model**: an extension's or a formatter's own read does not count, which is why `read` records only after its offset and line-cap checks (a `read(offset: 99999)` shows nothing and leaves the file unread).
+
 FR-TOOL-3. WHEN a tool call writes or edits a path outside the workspace root, the agent SHALL ask the user for approval before it runs the call. A read, list, glob, or grep outside the workspace does not prompt (ADR-0042's fatigue cut); a deny rule refuses either kind without prompting.
 
 FR-TOOL-4. WHILE a shell command runs, the agent SHALL stream its output to the interface.

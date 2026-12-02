@@ -500,6 +500,13 @@ impl Ui {
         // because `/settings` renders on the input thread while the turn
         // worker holds `tools` for the whole turn - locking it there froze
         // the interface and queued Ctrl+C behind a running turn.
+        // Gh #628: the session's freshness record, handed to the extension host
+        // below so an extension's `fs_read`/`fs_write` and the built-in
+        // `edit`/`write` consult one table.
+        let tools_freshness = {
+            let guard = tools.lock().unwrap_or_else(|p| p.into_inner());
+            guard.freshness()
+        };
         let (resolved_shell, resolved_shell_error) = {
             let guard = tools.lock().unwrap_or_else(|p| p.into_inner());
             (
@@ -546,6 +553,7 @@ impl Ui {
             &current_session,
             &temp_dir,
             flags,
+            Some(tools_freshness),
         );
         // gh #53: MCP load warnings ride the startup head with the
         // rest (invalid entries never block the valid ones).

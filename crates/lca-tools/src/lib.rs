@@ -25,6 +25,7 @@ mod capabilities;
 pub mod dialogs;
 mod diff;
 mod edit;
+mod freshness;
 mod image;
 mod open;
 mod ops;
@@ -32,7 +33,6 @@ mod paths;
 mod process;
 pub mod prompts;
 mod pty;
-mod reads;
 pub mod shell;
 pub mod skills;
 mod specs;
@@ -61,6 +61,7 @@ pub use capabilities::{
     MAX_FEED_TEXT, MAX_TURN_TEXT, MAX_TURNS, SharedTurns, TurnMessage, TurnSource,
 };
 pub use dialogs::{LOOP_THREAD_DENIAL, dialog_gate, dialogs_forbidden, without_dialogs};
+pub use freshness::{FileFreshnessTracker, StaleRead, stale_read_refusal};
 pub use open::{UrlLauncher, open_url, url_launchers, windows_url_launcher};
 pub use ops::{Entry, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat, ToolOps};
 pub use paths::{
@@ -68,13 +69,8 @@ pub use paths::{
 };
 pub use process::{TreeChild, read_buffered, read_up_to, spawn_direct, spawn_inherited, write_all};
 pub use pty::{DrainDiagnostic, PtyChild};
-pub use reads::{
-    edit_requires_read, has_fresh_read, note_read, reset_read_registry, set_edit_requires_read,
-    stale_read_refusal,
-};
 pub use shell::{Kind as ShellKind, Os as ShellOs, Probe as ShellProbe, Shell, Transport};
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -92,32 +88,6 @@ pub use image::{
 /// read, alongside the byte budget, whichever hits first (#39).
 pub const READ_MAX_LINES: usize = 2000;
 
-/// Fingerprint of a file the session has read, for FR-TOOL-2 staleness.
-#[derive(Debug, Default)]
-struct ReadTracker {
-    fingerprints: HashMap<PathBuf, u64>,
-}
-
-impl ReadTracker {
-    fn record(&mut self, path: &Path, bytes: &[u8]) {
-        self.fingerprints
-            .insert(path.to_path_buf(), fingerprint(bytes));
-    }
-
-    fn fresh_read(&self, path: &Path, current: &[u8]) -> bool {
-        self.fingerprints
-            .get(path)
-            .is_some_and(|known| *known == fingerprint(current))
-    }
-}
-
-pub(crate) fn fingerprint(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
-}
-
 /// The built-in tool executor.
 pub struct ToolExecutor {
     ops: Arc<dyn ToolOps>,
@@ -129,15 +99,20 @@ pub struct ToolExecutor {
     /// default); `Some` keeps a backstop where nobody can cancel.
     default_timeout: Option<Duration>,
     image_policy: ImagePolicy,
-    /// Whether `edit` demands a prior fresh `read` (gh #117): on keeps
-    /// the historical staleness guard, off is pi parity (blind edits
-    /// allowed). The host sets it from `tool.edit_requires_read`.
-    edit_requires_read: bool,
+    /// Whether `edit`/`write` demand a prior fresh `read` (gh #117), and the
+    /// session's record of what it has seen. **One object** (gh #628): the gate
+    /// value lives inside the tracker, so the flag and the table cannot
+    /// disagree, and the same instance is handed to the extension host so
+    /// `fs_read`/`fs_write` consult it too.
+    freshness: Arc<FileFreshnessTracker>,
+    /// The session this executor is driving (gh #628). The interface shares one
+    /// executor across its tabs, so a change of id clears the observations: a
+    /// read in one session must not authorise a write in the next.
+    session_id: String,
     /// Whether image reads downscale before sending (gh #82, pi's
     /// `images.autoResize`): off passes the original bytes through.
     /// The host sets it from the config.
     auto_resize_images: bool,
-    tracker: ReadTracker,
     /// Where over-limit output is spilled, content-addressed, when a
     /// session is attached (`<session>/attachments`); `None` keeps
     /// today's truncate-and-drop behavior (tests, one-shot use).
@@ -182,9 +157,9 @@ impl ToolExecutor {
             result_limit_bytes,
             default_timeout,
             image_policy: ImagePolicy::unknown(),
-            edit_requires_read: true,
+            freshness: Arc::new(FileFreshnessTracker::new(true)),
+            session_id: String::new(),
             auto_resize_images: true,
-            tracker: ReadTracker::default(),
             spill_dir: None,
             skills_roots: None,
             session_env: None,
@@ -224,9 +199,67 @@ impl ToolExecutor {
     /// the product default is off (pi parity) and arrives here through
     /// the host's config.
     pub fn set_edit_requires_read(&mut self, required: bool) {
-        self.edit_requires_read = required;
-        // gh #436: extension-backed writers read the same rule.
-        crate::set_edit_requires_read(required);
+        // Gh #628: the setting lives **in the session's tracker**, which the
+        // extension host shares - one object, so extension-backed writers read
+        // the same rule and one session's setting cannot reach another's.
+        self.freshness.set_require_read(required);
+    }
+
+    /// The session's freshness record, for a caller that must hand the **same**
+    /// instance to another surface (the extension host's `fs` capability).
+    pub fn freshness(&self) -> Arc<FileFreshnessTracker> {
+        self.freshness.clone()
+    }
+
+    /// Share a session's tracker with this executor (gh #628).
+    ///
+    /// The executor builds its own with the gate on, which is what every caller
+    /// wants; this is for the surfaces that already hold one - the interface
+    /// hands the same instance to the extension host, and a row that wants to
+    /// watch the record from outside needs the same object.
+    pub fn set_freshness(&mut self, freshness: Arc<FileFreshnessTracker>) {
+        self.freshness = freshness;
+    }
+
+    /// Point the executor at the session it is driving (gh #628).
+    ///
+    /// One interface run keeps one executor across `/new`, `/resume`, `/fork`
+    /// and `/tree` jumps. When the session id changes, the observations are
+    /// cleared - reads belong to the session that made them - while the gate
+    /// value stays, because that is the operator's setting rather than session
+    /// state.
+    pub fn enter_session(&mut self, session_id: &str) {
+        if self.session_id != session_id {
+            self.freshness.clear();
+            self.session_id = session_id.to_string();
+        }
+    }
+
+    /// Re-observe a file a **post-tool hook** rewrote (gh #628).
+    ///
+    /// The formatter extension runs `rustfmt` as a subprocess, so the rewrite
+    /// never passes through a tool: without this the tracker still holds the
+    /// pre-format bytes, and the model's next `edit` is refused as stale for a
+    /// file *the session itself* just changed. `on_tool_result` hooks run after
+    /// the tool, so the host re-reads the path the call named: the observation
+    /// becomes the content that is now on disk.
+    ///
+    /// Only `edit` and `write` name a file this way, and only when the target
+    /// still exists.
+    pub fn reobserve_after_hooks(&mut self, call: &ToolCall) {
+        if !matches!(call.name.as_str(), "edit" | "write") {
+            return;
+        }
+        let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments) else {
+            return;
+        };
+        let Some(path) = args.get("path").and_then(|value| value.as_str()) else {
+            return;
+        };
+        let target = resolve_target(&self.cwd, Path::new(path));
+        if let Ok(bytes) = std::fs::read(&target) {
+            self.freshness.observe(&target, &bytes);
+        }
     }
 
     /// Set image downscaling (gh #82). `ToolExecutor::new` resizes
@@ -490,15 +523,20 @@ impl ToolExecutor {
                 );
             }
         };
-        self.tracker.record(&target, &bytes);
-        // gh #436: the same read is visible to extension-backed writers, which
-        // consult the shared registry rather than this executor's private map.
-        note_read(&target, &bytes);
+        // Gh #628: **only a read that shows the model bytes counts.** The
+        // observation used to be recorded here, before the offset and line-cap
+        // checks, so `read(offset: 99999)` - which answers "beyond end of file"
+        // and shows nothing - left the file marked fresh and authorised an edit
+        // of content the model never saw. The image branch below and the window
+        // at the end of this function record instead; every early return here is
+        // a read that delivered no content.
+        //
         // R5: an image file comes back as image content, not lossy UTF-8; the
         // interface renders it through the terminal's graphics ladder.
         // (#39: per-model vision and resize ride the executor's image
         // policy; unknown models behave exactly as before.)
         if let Some(media_type) = lca_protocol::sniff_image_media_type(&bytes) {
+            self.freshness.observe(&target, &bytes);
             return crate::image::read_image_result(
                 &self.image_policy,
                 self.auto_resize_images,
@@ -587,6 +625,10 @@ impl ToolExecutor {
                 end + 1
             ));
         }
+        // The window is the model's view of the file, so this is the observation
+        // (gh #628). A caller that asked for an in-range window has now seen the
+        // bytes it will edit.
+        self.freshness.observe(&target, &bytes);
         self.spilled(
             &call.call_id,
             &numbered_window(&lines, offset, wanted_end),
@@ -605,10 +647,18 @@ impl ToolExecutor {
             return ToolResult::error(call.call_id.clone(), "path and content are required");
         };
         let target = resolve_target(&self.cwd, Path::new(path));
+        // Gh #628: **`write` asks the gate too.** It clobbered whatever was on
+        // disk with no check at all, so a model could overwrite a file it had
+        // never read - the one hole the gate could not see, in the tool that
+        // destroys the most. A new file is nothing to be stale against, so only
+        // an existing target is gated.
+        let existing = self.ops.read(&target).ok();
+        if self.freshness.check(&target, existing.as_deref()).is_err() {
+            return ToolResult::error(call.call_id.clone(), stale_read_refusal(path));
+        }
         match self.ops.write(&target, content.as_bytes()) {
             Ok(()) => {
-                self.tracker.record(&target, content.as_bytes());
-                note_read(&target, content.as_bytes());
+                self.freshness.observe(&target, content.as_bytes());
                 ToolResult::ok(
                     call.call_id.clone(),
                     format!("Wrote {} to {path}.", format_bytes(content.len())),

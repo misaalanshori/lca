@@ -362,9 +362,13 @@ impl<'a> Agent<'a> {
         // gh #43: the `skill` tool loads through the same roots the
         // merge reads.
         tools.set_skills_roots(Some(config.skills_roots.clone()));
-        // gh #117: the product default is off (pi parity); the config
+        // Gh #117: the product default is off (pi parity); the config
         // carries the operator's choice.
         tools.set_edit_requires_read(config.edit_requires_read);
+        // Gh #628: freshness is session-scoped. The interface drives every tab
+        // through one executor, so entering a different session forgets what the
+        // previous one read - a read there must never authorise a write here.
+        tools.enter_session(session.id());
         tools.set_auto_resize_images(config.auto_resize_images);
         // gh #129: shell children see the session context as `LCA_*`
         // (identifiers and names only, never secrets).

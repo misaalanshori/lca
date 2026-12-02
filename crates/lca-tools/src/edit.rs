@@ -59,16 +59,15 @@ impl crate::ToolExecutor {
                 );
             }
         };
-        // FR-TOOL-2: reject when the file changed since this session last
-        // read it (or was never read at all) - unless the host turned
-        // the gate off for pi parity (gh #117).
-        if self.edit_requires_read && !self.tracker.fresh_read(&target, &original) {
+        // FR-TOOL-2: reject when the file changed since this session last read
+        // it (or was never read at all) - unless the host turned the gate off
+        // for pi parity (gh #117). Gh #628: the rule lives in the session's one
+        // tracker, which the extension host shares, so a read through `fs_read`
+        // satisfies it and a read in another session does not.
+        if self.freshness.check(&target, Some(&original)).is_err() {
             return ToolResult::error(
                 call.call_id.clone(),
-                format!(
-                    "The file {path} changed since it was last read (or was never read this session). \
-                     Read it again before editing."
-                ),
+                crate::freshness::stale_read_refusal(path),
             );
         }
         // #116: strict decode at the entry. Lossy decoding here would
@@ -120,10 +119,9 @@ impl crate::ToolExecutor {
         }
         match self.ops.write(&target, out.as_bytes()) {
             Ok(()) => {
-                self.tracker.record(&target, out.as_bytes());
-                // gh #436: keep the shared registry in step, so an extension
-                // edit that follows a built-in edit sees a fresh read.
-                crate::note_read(&target, out.as_bytes());
+                // The bytes this session just wrote are the observation the
+                // next edit is checked against (gh #628).
+                self.freshness.observe(&target, out.as_bytes());
                 let mut result = ToolResult::ok(
                     call.call_id.clone(),
                     format!("Successfully replaced {} block(s) in {path}.", pairs.len()),

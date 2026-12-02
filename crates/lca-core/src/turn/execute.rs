@@ -216,6 +216,17 @@ impl Agent<'_> {
         // Gh #45's composition runs over the executed result: the
         // composed text is what the log keeps and the model sees.
         let result = registry.compose_tool_result(&effective, result).await;
+        // Gh #628: a post-`tool_result` hook can rewrite the file on disk - the
+        // formatter runs `rustfmt` as a subprocess, so its write never passes
+        // through a tool - and the session's freshness record would still hold
+        // the pre-format bytes, making the model's next `edit` fail as stale for
+        // a file this very session just changed. The host re-observes the path
+        // the call named, so the record is the content that is now there.
+        //
+        // Unconditional for `edit`/`write` (one re-read of a file this call
+        // already touched), not conditional on the result text changing: a hook
+        // that rewrites the file and says nothing would otherwise slip past.
+        self.tools.reobserve_after_hooks(&effective);
         // Gh #258: timing and status (never the result text).
         lca_debug::core::event(
             "tool.done",

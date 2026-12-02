@@ -11,7 +11,12 @@ impl Capabilities {
             return Err(self.undeclared("fs"));
         }
         let resolved = self.resolve(scope, path, false)?;
-        Ok(std::fs::read(resolved)?)
+        let bytes = std::fs::read(&resolved)?;
+        // Gh #628: an extension's read is an observation like any other. It was
+        // recorded in **neither** table before, so `fs_read` then `fs_write` on
+        // the same file always failed as "never read".
+        self.inner_freshness().observe(&resolved, &bytes);
+        Ok(bytes)
     }
 
     /// Write a file inside a granted scope, creating its parent.
@@ -28,23 +33,20 @@ impl Capabilities {
         let resolved = self.resolve(scope, path, true)?;
         // A new file has nothing to be stale against, so only an overwrite is
         // gated; reading the target first also gives the check the bytes it
-        // compares.
-        if crate::edit_requires_read()
-            && let Ok(existing) = std::fs::read(&resolved)
-            && !crate::has_fresh_read(&resolved, &existing)
-        {
-            return Err(CapabilityError::Permission(format!(
-                "The file {path} changed since it was last read (or was never read this session). \
-                 Read it again before editing."
-            )));
-        }
+        // compares. Gh #628: the rule is the session tracker's, shared with the
+        // built-in tools - this used to consult a process-global table the
+        // built-in `edit` never wrote.
+        let existing = std::fs::read(&resolved).ok();
+        self.inner_freshness()
+            .check(&resolved, existing.as_deref())
+            .map_err(|_| CapabilityError::Permission(crate::freshness::stale_read_refusal(path)))?;
         if let Some(parent) = resolved.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&resolved, bytes)?;
-        // The write is itself a read of the new contents, so a following edit
-        // (built-in or extension) sees a fresh record.
-        crate::note_read(&resolved, bytes);
+        // The write is itself an observation of the new contents, so a following
+        // edit (built-in or extension) sees a fresh record (gh #628).
+        self.inner_freshness().observe(&resolved, bytes);
         Ok(())
     }
 

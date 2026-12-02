@@ -72,6 +72,7 @@ pub fn load_installed(
     prompt: lca_permissions::SharedPrompt,
     dialogs: lca_permissions::SharedDialogs,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
+    freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
 ) {
     let tree = install_tree();
     let entries = match tree.list() {
@@ -93,6 +94,9 @@ pub fn load_installed(
         },
         env,
     );
+    if let Some(freshness) = freshness {
+        host = host.with_freshness(freshness);
+    }
     for (name, entry) in entries {
         // A data-only package (ADR-0030) carries no component: the host
         // reads its `resources/` directly (skills), so there is nothing to
@@ -119,6 +123,7 @@ pub fn load_installed(
 /// host, same consent). Directories are data-only packages (their
 /// skills ride `--skill`, resolved in `run`); anything else refuses
 /// out loud - remote references belong to `lca ext install`.
+#[allow(clippy::too_many_arguments)] // the same shape as `assemble`: one explicit list, each arg used once at one call site.
 pub fn load_extra(
     registry: &mut lca_core::ExtensionRegistry,
     cwd: &std::path::Path,
@@ -127,11 +132,13 @@ pub fn load_extra(
     dialogs: lca_permissions::SharedDialogs,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
     paths: &[std::path::PathBuf],
+    freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
 ) {
     if paths.is_empty() {
         return;
     }
-    let mut host = crate::project_ext::guest_host(cwd, log_limit_bytes, prompt, dialogs, grants);
+    let mut host =
+        crate::project_ext::guest_host(cwd, log_limit_bytes, prompt, dialogs, grants, freshness);
     for path in paths {
         // Resolve from the working directory, like `@file` does.
         let full = if path.is_absolute() {

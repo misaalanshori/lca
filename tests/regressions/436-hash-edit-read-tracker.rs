@@ -127,11 +127,12 @@ fn an_unread_file_is_refused_with_the_built_in_edits_message() {
     let path = dir.join("never_read.txt");
     std::fs::write(&path, "alpha\n    let x = 1;\n").unwrap();
 
+    let tracker = lca_tools::FileFreshnessTracker::new(true);
     let refused = hash_edit::checked_edit(
         &dir,
         "never_read.txt",
         &[anchored("    let x = 1;", "    let x = 2;")],
-        true,
+        &tracker,
     )
     .expect_err("gate on, nothing read: refused");
     assert_eq!(
@@ -158,11 +159,12 @@ fn a_blind_edit_lands_when_the_gate_is_off() {
     let path = dir.join("unread.txt");
     std::fs::write(&path, "alpha\n    let x = 1;\n").unwrap();
 
+    let tracker = lca_tools::FileFreshnessTracker::new(false);
     hash_edit::checked_edit(
         &dir,
         "unread.txt",
         &[anchored("    let x = 1;", "    let x = 5;")],
-        false,
+        &tracker,
     )
     .expect("gate off: a blind anchored edit is allowed");
     assert_eq!(

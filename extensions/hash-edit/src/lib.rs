@@ -799,9 +799,10 @@ mod wasm_hook {
 /// `tool.edit_requires_read` rule.
 ///
 /// This is [`run_hash_edit`] plus the FR-TOOL-2 check the built-in `edit`
-/// makes, using the **same** shared read registry (`lca_tools::has_fresh_read`)
-/// and the **same** refusal text (`lca_tools::stale_read_refusal`) — two
-/// editors answering differently for one rule is the defect this fixes.
+/// makes, using the **same** freshness record the session's tools hold
+/// (`lca_tools::FileFreshnessTracker`, gh #628) and the **same** refusal text
+/// (`lca_tools::stale_read_refusal`) — two editors answering differently for one
+/// rule is the defect this fixes.
 ///
 /// Anchors alone are not the guarantee (gh #436): a 3-character hash of the
 /// trimmed line carries no file identity, so an anchor read from one file
@@ -813,19 +814,17 @@ pub fn checked_edit(
     root: &std::path::Path,
     path: &str,
     edits: &[Edit],
-    requires_read: bool,
+    freshness: &lca_tools::FileFreshnessTracker,
 ) -> Result<String, String> {
     let target = if std::path::Path::new(path).is_absolute() {
         std::path::PathBuf::from(path)
     } else {
         root.join(path)
     };
-    if requires_read
-        && let Ok(existing) = std::fs::read(&target)
-        && !lca_tools::has_fresh_read(&target, &existing)
-    {
-        return Err(lca_tools::stale_read_refusal(path));
-    }
+    let existing = std::fs::read(&target).ok();
+    freshness
+        .check(&target, existing.as_deref())
+        .map_err(|_| lca_tools::stale_read_refusal(path))?;
     // Read → check → apply → write, in the same order the built-in `edit`
     // uses, so a refusal never touches the file.
     let original = std::fs::read(&target).map_err(|err| format!("{path}: {err}"))?;

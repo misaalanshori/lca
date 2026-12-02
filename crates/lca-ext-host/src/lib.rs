@@ -300,6 +300,9 @@ pub struct ExtHost {
     /// mutating the process-wide environment (which is unsafe across parallel
     /// tests and would make every row depend on every other row).
     env_vars: Option<BTreeMap<String, String>>,
+    /// The session's freshness record every engine this host builds shares
+    /// (gh #628). `None` keeps each engine's own.
+    freshness: Option<Arc<lca_tools::FileFreshnessTracker>>,
 }
 
 impl ExtHost {
@@ -309,7 +312,21 @@ impl ExtHost {
             limits,
             env,
             env_vars: None,
+            freshness: None,
         }
+    }
+
+    /// Share the session's file-freshness record with every engine this host
+    /// builds (gh #628).
+    ///
+    /// The `fs` capability and the built-in `edit` must consult **one** table:
+    /// with two, a read through `fs_read` was invisible to `edit` and a session's
+    /// reads leaked into the next session's. `None` (the default) leaves each
+    /// engine with its own instance and the gate off, which is what an
+    /// extension-only host without a session should do.
+    pub fn with_freshness(mut self, freshness: Arc<lca_tools::FileFreshnessTracker>) -> ExtHost {
+        self.freshness = Some(freshness);
+        self
     }
 
     /// Resolve the `env` capability against a supplied map instead of the
@@ -387,6 +404,11 @@ impl ExtHost {
             .join("resources");
         if resource_dir.is_dir() {
             cap.set_resources(ResourceSource::Dir(resource_dir));
+        }
+        // Gh #628: the session's freshness record, so `fs_read`/`fs_write` obey
+        // the same rule as the built-in tools.
+        if let Some(freshness) = &self.freshness {
+            cap.set_freshness(freshness.clone());
         }
         let cap = Arc::new(cap);
 

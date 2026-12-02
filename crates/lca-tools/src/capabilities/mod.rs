@@ -290,6 +290,12 @@ pub struct Capabilities {
     /// only gate is the numeric one - [`MAX_TURNS`] and [`MAX_TURN_TEXT`].
     /// Empty until installed, which is honest for a host with no session.
     turns: Arc<Mutex<Option<Arc<dyn TurnSource>>>>,
+    /// The session's file-freshness record (gh #628). A bare engine starts with
+    /// its **own** tracker and the gate off (what an extension write did before
+    /// the gate existed, gh #436); the host injects the session's instance with
+    /// [`Self::set_freshness`], so `fs_read` and `fs_write` obey the same rule
+    /// as the built-in `edit`.
+    freshness: Arc<crate::freshness::FileFreshnessTracker>,
 }
 
 /// A completion backend behind a type-free boundary (#49): the
@@ -353,7 +359,29 @@ impl Capabilities {
             next_flow: std::sync::atomic::AtomicU32::new(1),
             resources: ResourceSource::None,
             turns: Arc::new(Mutex::new(None)),
+            freshness: Arc::new(crate::freshness::FileFreshnessTracker::new(false)),
         }
+    }
+
+    /// Share the session's freshness record (gh #628).
+    ///
+    /// Called by the extension host's `load`, which the front end gives the
+    /// tracker of the session it is driving: the built-in tools and every
+    /// extension-backed writer must consult **one** table, or a read through one
+    /// is invisible to a write through the other - the defect this replaces.
+    pub fn set_freshness(&mut self, freshness: Arc<crate::freshness::FileFreshnessTracker>) {
+        self.freshness = freshness;
+    }
+
+    /// This engine's freshness record (the extension host reads it in tests).
+    pub fn freshness(&self) -> Arc<crate::freshness::FileFreshnessTracker> {
+        self.freshness.clone()
+    }
+
+    /// The field [`Self::freshness`] exposes, for the `fs` half of this module
+    /// (a method of the same name would shadow it there).
+    pub(crate) fn inner_freshness(&self) -> Arc<crate::freshness::FileFreshnessTracker> {
+        self.freshness.clone()
     }
 
     /// Drive a future to completion from a host call. Capability calls

@@ -29,6 +29,7 @@ pub(crate) fn assemble(
     stats: StatsSource,
     temp: &Path,
     flags: &crate::CliFlags,
+    freshness: Option<Arc<lca_tools::FileFreshnessTracker>>,
 ) -> (
     ExtensionRegistry,
     Arc<lca_mcp::manager::McpManager>,
@@ -47,6 +48,7 @@ pub(crate) fn assemble(
             shared_prompt.clone(),
             shared_dialogs.clone(),
             grants,
+            freshness.clone(),
         );
         crate::ext::load_installed(
             &mut registry,
@@ -55,6 +57,7 @@ pub(crate) fn assemble(
             shared_prompt.clone(),
             shared_dialogs.clone(),
             grants,
+            freshness.clone(),
         );
         for handle in lca_ext_native::default_native_extensions(stats) {
             registry.register(handle);
@@ -70,6 +73,7 @@ pub(crate) fn assemble(
         shared_dialogs,
         grants,
         &flags.extension,
+        freshness,
     );
     // gh #53: the MCP session manager (files, bridge, actions).
     // Empty entries connect nothing; the registry still owns the
@@ -350,6 +354,7 @@ mod tests {
             std::sync::Arc::new(|| String::new()),
             &root.join("tmp"),
             &crate::CliFlags::default(),
+            None,
         );
         assert!(
             registry.provider("openai-compatible").is_none(),

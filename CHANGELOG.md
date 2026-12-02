@@ -54,6 +54,11 @@ Dates are UTC.
 
 ### Fixed
 
+- A read through an extension's `fs_read` (or a `hash_edit`) now satisfies the read-before-edit gate for the built-in `edit`/`write`, and the other direction too: one session-scoped record replaced two unsynchronized tables and a process-global flag (#628).
+- `write` no longer overwrites an existing file the session has not read when `tool.edit_requires_read` is on (it used to skip the gate entirely, while still creating new files freely) (#628).
+- A file a formatter rewrites after a write is recorded as the session's observation, so the model's next `edit` is not refused as stale for a change the session itself made (#628).
+- One session's reads and its `edit_requires_read` setting no longer leak into another session in the same process, and `read(offset:)` past the end of a file (or an unshowable first line) no longer marks that file as read (#628).
+
 - A stream cut mid-tool-call no longer runs the partial call: the decoders stop inventing a `tool-call-end`, the call is reported as incomplete, and the turn says the stream ended before the model finished (#624).
 - A CRLF (`\r\n`) or multi-line `data:` SSE stream now parses and streams, on every kit and on MCP. Layout: one shared parser replaced three partial ones, and a CRLF completion used to buffer to EOF with an invisible answer (#624).
 - Anthropic requests with parallel tool calls, a compaction, a skill injection or a steer no longer fail with `roles must alternate`: adjacent same-role messages coalesce into one turn, with tool results first (#624).

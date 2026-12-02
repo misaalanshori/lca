@@ -750,6 +750,7 @@ pub(super) fn list_models_command(
         stats,
         &std::env::temp_dir(),
         cli,
+        None,
     );
     // Gh #456: the same allowance the interactive paths make - a host inside
     // the provider manifest's own `net-local` range is covered at load, so a

@@ -242,6 +242,7 @@ pub(super) fn run(cmd: &AuthCmd, allow_host: &[String]) -> i32 {
         stats,
         &std::env::temp_dir(),
         &flags,
+        None,
     );
     match cmd {
         AuthCmd::Check {

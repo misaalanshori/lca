@@ -21,8 +21,11 @@ impl lca_permissions::PermissionPrompt for Allow {
     }
 }
 
-/// An engine with workspace write access, in a scratch root.
-fn engine(tag: &str) -> (std::path::PathBuf, Arc<lca_tools::Capabilities>) {
+/// An engine with workspace write access, in a scratch root, sharing `freshness`.
+fn engine(
+    tag: &str,
+    freshness: &Arc<lca_tools::FileFreshnessTracker>,
+) -> (std::path::PathBuf, Arc<lca_tools::Capabilities>) {
     let root = std::env::temp_dir().join(format!("lca-436-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     for dir in ["workspace", "private", "config", "data", "tmp"] {
@@ -54,7 +57,9 @@ fn engine(tag: &str) -> (std::path::PathBuf, Arc<lca_tools::Capabilities>) {
         root.join("workspace"),
         None,
     );
-    let _ = &mut cap;
+    // Gh #628: the session's tracker, not a process-global table - so each row
+    // is isolated and two sessions cannot see each other's reads.
+    cap.set_freshness(freshness.clone());
     (root, Arc::new(cap))
 }
 
@@ -62,9 +67,8 @@ fn engine(tag: &str) -> (std::path::PathBuf, Arc<lca_tools::Capabilities>) {
 // session never read is refused, using the built-in edit's sentence verbatim.
 #[test]
 fn an_extension_write_is_refused_without_a_read_when_the_gate_is_on() {
-    lca_tools::reset_read_registry();
-    lca_tools::set_edit_requires_read(true);
-    let (root, cap) = engine("unread");
+    let tracker = Arc::new(lca_tools::FileFreshnessTracker::new(true));
+    let (root, cap) = engine("unread", &tracker);
     std::fs::write(root.join("workspace/target.txt"), "alpha\n").unwrap();
 
     let err = cap
@@ -88,15 +92,14 @@ fn an_extension_write_is_refused_without_a_read_when_the_gate_is_on() {
 // other.
 #[test]
 fn a_write_after_the_built_in_read_is_allowed() {
-    lca_tools::reset_read_registry();
-    lca_tools::set_edit_requires_read(true);
-    let (root, cap) = engine("after-read");
+    let tracker = Arc::new(lca_tools::FileFreshnessTracker::new(true));
+    let (root, cap) = engine("after-read", &tracker);
     let path = root.join("workspace/target.txt");
     std::fs::write(&path, "alpha\n").unwrap();
 
     // Stand in for the built-in `read` tool's recording step.
     let bytes = std::fs::read(&path).unwrap();
-    lca_tools::note_read(&path, &bytes);
+    tracker.observe(&path, &bytes);
 
     cap.fs_write("workspace", "target.txt", b"beta\n")
         .expect("a fresh read unlocks the write");
@@ -108,13 +111,12 @@ fn a_write_after_the_built_in_read_is_allowed() {
 // refused: the registry compares fingerprints, not just presence.
 #[test]
 fn a_write_after_the_file_changed_is_refused() {
-    lca_tools::reset_read_registry();
-    lca_tools::set_edit_requires_read(true);
-    let (root, cap) = engine("changed");
+    let tracker = Arc::new(lca_tools::FileFreshnessTracker::new(true));
+    let (root, cap) = engine("changed", &tracker);
     let path = root.join("workspace/target.txt");
     std::fs::write(&path, "alpha\n").unwrap();
     let bytes = std::fs::read(&path).unwrap();
-    lca_tools::note_read(&path, &bytes);
+    tracker.observe(&path, &bytes);
 
     // Someone else edits it after our read.
     std::fs::write(&path, "changed underneath\n").unwrap();
@@ -137,9 +139,8 @@ fn a_write_after_the_file_changed_is_refused() {
 // (pi parity, the product default): a blind extension write lands.
 #[test]
 fn a_blind_extension_write_lands_when_the_gate_is_off() {
-    lca_tools::reset_read_registry();
-    lca_tools::set_edit_requires_read(false);
-    let (root, cap) = engine("off");
+    let tracker = Arc::new(lca_tools::FileFreshnessTracker::new(false));
+    let (root, cap) = engine("off", &tracker);
     std::fs::write(root.join("workspace/target.txt"), "alpha\n").unwrap();
 
     cap.fs_write("workspace", "target.txt", b"beta\n")
@@ -156,9 +157,8 @@ fn a_blind_extension_write_lands_when_the_gate_is_off() {
 // creates files.
 #[test]
 fn creating_a_new_file_is_never_gated() {
-    lca_tools::reset_read_registry();
-    lca_tools::set_edit_requires_read(true);
-    let (root, cap) = engine("new-file");
+    let tracker = Arc::new(lca_tools::FileFreshnessTracker::new(true));
+    let (root, cap) = engine("new-file", &tracker);
 
     cap.fs_write("workspace", "brand-new.txt", b"fresh\n")
         .expect("a new file has no prior contents to be stale against");
@@ -180,9 +180,8 @@ fn creating_a_new_file_is_never_gated() {
 // shape of bug this row exists to keep out.
 #[test]
 fn the_same_file_reached_by_two_spellings_is_one_record() {
-    lca_tools::reset_read_registry();
-    lca_tools::set_edit_requires_read(true);
-    let (root, cap) = engine("spellings");
+    let tracker = Arc::new(lca_tools::FileFreshnessTracker::new(true));
+    let (root, cap) = engine("spellings", &tracker);
     let direct = root.join("workspace/target.txt");
     std::fs::write(&direct, "alpha\n").unwrap();
 
@@ -190,9 +189,9 @@ fn the_same_file_reached_by_two_spellings_is_one_record() {
     // parent, a redundant `.`, and a symlink where the platform allows one.
     let roundabout = root.join("workspace/./target.txt");
     let bytes = std::fs::read(&roundabout).unwrap();
-    lca_tools::note_read(&roundabout, &bytes);
+    tracker.observe(&roundabout, &bytes);
     assert!(
-        lca_tools::has_fresh_read(&direct, &bytes),
+        tracker.is_fresh(&direct, &bytes),
         "a read recorded through one spelling must satisfy a check through another"
     );
 
@@ -206,16 +205,15 @@ fn the_same_file_reached_by_two_spellings_is_one_record() {
 // its own record: canonicalization unifies spellings, never distinct files.
 #[test]
 fn two_different_files_with_identical_bytes_are_separate_records() {
-    lca_tools::reset_read_registry();
-    lca_tools::set_edit_requires_read(true);
-    let (root, cap) = engine("distinct");
+    let tracker = Arc::new(lca_tools::FileFreshnessTracker::new(true));
+    let (root, cap) = engine("distinct", &tracker);
     let read_file = root.join("workspace/read.txt");
     let other = root.join("workspace/other.txt");
     std::fs::write(&read_file, "same contents\n").unwrap();
     std::fs::write(&other, "same contents\n").unwrap();
 
     let bytes = std::fs::read(&read_file).unwrap();
-    lca_tools::note_read(&read_file, &bytes);
+    tracker.observe(&read_file, &bytes);
 
     let err = cap
         .fs_write("workspace", "other.txt", b"changed\n")

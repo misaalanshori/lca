@@ -628,6 +628,7 @@ pub(crate) async fn setup(
         Arc::new(move || crate::tui::session_stats(&stats_store, &stats_session)),
         &temp_dir,
         flags,
+        Some(tools.freshness()),
     );
     // gh #53: MCP load warnings surface like the tool-selection
     // ones (invalid entries never block the valid ones, silently or

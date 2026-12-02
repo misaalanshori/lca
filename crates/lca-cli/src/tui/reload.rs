@@ -51,6 +51,9 @@ impl Ui {
             &self.current_session,
             &self.temp_dir,
             &self.flags,
+            // Gh #628: a reload keeps the session's freshness record, so the
+            // freshly loaded engines share the table the tools already use.
+            Some(crate::lock(&self.tools).freshness()),
         );
         // Gh #53: `/reload` re-reads `mcp.json` too (files stay
         // hand-editable); its warnings join the report.

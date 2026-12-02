@@ -436,6 +436,7 @@ pub(super) fn load_registry(
     session_cell: &Arc<Mutex<Session>>,
     temp: &Path,
     flags: &crate::CliFlags,
+    freshness: Option<Arc<lca_tools::FileFreshnessTracker>>,
 ) -> (
     ExtensionRegistry,
     Arc<lca_mcp::manager::McpManager>,
@@ -461,6 +462,7 @@ pub(super) fn load_registry(
         }),
         temp,
         flags,
+        freshness,
     );
     (registry, manager, warnings)
 }

@@ -135,6 +135,7 @@ fn scan_project_extensions(
 /// prompt (which the directory itself triggers) is the UX, not a
 /// per-run complaint. A `Some(false)` enablement flag skips, like
 /// everywhere else.
+#[allow(clippy::too_many_arguments)] // the same shape as `assemble`: one explicit list, each arg used once at one call site.
 pub fn load_project_local(
     registry: &mut lca_core::ExtensionRegistry,
     cwd: &std::path::Path,
@@ -143,6 +144,7 @@ pub fn load_project_local(
     prompt: lca_permissions::SharedPrompt,
     dialogs: lca_permissions::SharedDialogs,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
+    freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
 ) {
     let (found, warnings) = scan_project_extensions(cwd, data_dir);
     if found.is_empty() && warnings.is_empty() {
@@ -158,7 +160,7 @@ pub fn load_project_local(
     for warning in &warnings {
         eprintln!("warning: {warning}");
     }
-    let mut host = guest_host(cwd, log_limit_bytes, prompt, dialogs, grants);
+    let mut host = guest_host(cwd, log_limit_bytes, prompt, dialogs, grants, freshness);
     // Enablement is the registry's job (`apply_enablement` prunes
     // `Some(false)` after every load); the loader only gates trust.
     for candidate in found {
@@ -181,16 +183,24 @@ pub(crate) fn guest_host(
     prompt: lca_permissions::SharedPrompt,
     dialogs: lca_permissions::SharedDialogs,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
+    freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
 ) -> lca_ext_host::ExtHost {
     let env = crate::ext::installed_environment(cwd, prompt, dialogs, grants);
-    lca_ext_host::ExtHost::new(
+    let host = lca_ext_host::ExtHost::new(
         lca_ext_host::ExtensionLimits {
             memory_bytes: 64 * 1024 * 1024,
             fuel_per_call: lca_ext_host::DEFAULT_FUEL_PER_CALL,
             log_limit_bytes,
         },
         env,
-    )
+    );
+    // Gh #628: the session's freshness record, so an extension's `fs_read`
+    // satisfies the built-in `edit`'s gate and vice versa. `None` for the
+    // callers with no session (extension install, `--list-models`, auth).
+    match freshness {
+        Some(freshness) => host.with_freshness(freshness),
+        None => host,
+    }
 }
 
 #[cfg(test)]
