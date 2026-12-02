@@ -46,6 +46,18 @@ fn call(id: &str, call_id: &str) -> Record {
     }
 }
 
+fn permission(id: &str) -> Record {
+    Record::Permission {
+        v: FORMAT_VERSION,
+        ts: 1,
+        id: id.to_string(),
+        parent: None,
+        action: "write a.txt".to_string(),
+        decision: lca_protocol::PermissionDecision::Once,
+        pattern: None,
+    }
+}
+
 fn result(id: &str, call_id: &str) -> Record {
     Record::ToolResult {
         v: FORMAT_VERSION,
@@ -168,40 +180,94 @@ fn the_previous_summary_is_found_or_absent() {
     );
 }
 
-// Verifies: gh #36 phase 2 - a span straddling the cut splits at
-// the documented point: the span head and prefix summarize, the
-// tail stays verbatim, and no tool pair splits across the cut.
+// Verifies: gh #623 - **a cut that lands inside a tool span moves to the
+// span's boundary.** This replaces the gh #36 row that asserted the opposite
+// ("the span head and prefix summarize, the tail stays verbatim"): that cut
+// summarized the assistant and kept its calls and results, which is the request
+// every provider rejects with HTTP 400 for the rest of the session.
 #[test]
-fn a_straddling_span_splits_at_the_documented_point() {
-    // One span [u1..a2] exceeding the budget; the walk stops mid-span.
+fn a_cut_that_lands_inside_a_tool_span_moves_to_its_boundary() {
+    // One assistant step with two calls, two permissions and two results: the
+    // shape where a per-record retreat loop stops on a `Permission`.
     let records = vec![
         user("u1"),
         assistant("a1", 30_000),
         call("c1", "k1"),
+        permission("p1"),
+        result("r1", "k1"),
+        call("c2", "k2"),
+        permission("p2"),
+        result("r2", "k2"),
+        assistant("a2", 100_000),
+    ];
+    let units = crate::compact::crate_units(&records);
+    assert_eq!(units.len(), 3, "u1, the span a1..r2, a2: {units:?}");
+    assert_eq!((units[1].start, units[1].end), (1, 8), "the span is 1..8");
+
+    // Every index inside the span snaps to one of its own boundaries and never
+    // to a boundary of another unit.
+    for index in units[1].start..units[1].end {
+        let snapped = crate::assemble::units::snap(&units, index);
+        assert!(
+            snapped == units[1].start || snapped == units[1].end,
+            "index {index} snapped to {snapped}, which is inside the span"
+        );
+    }
+    assert_eq!(
+        crate::assemble::units::snap(&units, 3),
+        1,
+        "a permission near the head keeps the span"
+    );
+    assert_eq!(
+        crate::assemble::units::snap(&units, 7),
+        8,
+        "a result near the tail summarizes it whole"
+    );
+
+    // And the planner agrees: sweep the budget so the head lands all over the
+    // span, and check every plan splits whole units only.
+    for keep in (0..=100_000).step_by(2_500) {
+        let plan = plan_cut(&records, 8, keep, 100_000);
+        for unit in &units {
+            let inside = unit.start >= plan.kept_start;
+            let outside = unit.end <= plan.kept_start;
+            assert!(
+                inside || outside,
+                "keep={keep}: the plan splits {unit:?} at kept_start={}",
+                plan.kept_start
+            );
+        }
+    }
+}
+
+// Verifies: gh #623 (the second named bug) - a `Permission` between a call and
+// its result rides **inside** the span. The old retreat loop moved one step
+// onto the permission, found it was not a result, and stopped there, leaving a
+// call summarized and its result kept.
+#[test]
+fn a_permission_record_inside_a_span_is_part_of_it() {
+    let records = vec![
+        user("u1"),
+        assistant("a1", 30_000),
+        call("c1", "k1"),
+        permission("p1"),
         result("r1", "k1"),
         assistant("a2", 100_000),
     ];
-    let plan = plan_cut(&records, 5, 20_000, 100_000);
-    assert_eq!(plan.start, 0, "no previous compaction");
-    assert_eq!(plan.kept_start, 2, "the tail stays verbatim");
-    let summarized: Vec<&str> = records[plan.start..plan.kept_start]
+    let units = crate::compact::crate_units(&records);
+    let span = units
         .iter()
-        .filter_map(Record::id)
-        .collect();
-    assert_eq!(
-        summarized,
-        vec!["u1", "a1"],
-        "the span head and prefix summarize"
-    );
-    let kept: Vec<&str> = records[plan.kept_start..5]
-        .iter()
-        .filter_map(Record::id)
-        .collect();
+        .find(|unit| unit.start == 1)
+        .expect("the span starts at the assistant");
+    assert_eq!(span.end, 5, "the span covers c1, the permission and r1");
+    // A head landing on the permission keeps the whole span.
+    assert_eq!(crate::assemble::units::snap(&units, 3), 1);
+    let plan = plan_cut(&records, 5, 1, 100_000);
     assert!(
-        kept.contains(&"c1") == kept.contains(&"r1"),
-        "no orphan: {kept:?}"
+        plan.kept_start == 1 || plan.kept_start == 5,
+        "the plan never lands on the permission: {}",
+        plan.kept_start
     );
-    assert_eq!(plan.first_kept_id, "c1");
 }
 
 // Verifies: gh #36 phase 1 - the next compaction starts at the

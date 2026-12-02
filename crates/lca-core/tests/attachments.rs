@@ -120,6 +120,33 @@ fn assembly_emits_image_blocks_for_tool_result_images() {
             abi_version: "0.5".to_string(),
             working_dir: "/tmp".to_string(),
         },
+        // Gh #623: a tool result only assembles inside its own unit (an
+        // assistant that declared the call), so the fixture names one. Before
+        // the guard this row used a bare result, which no turn can produce -
+        // and which every provider rejects.
+        Record::Assistant {
+            v: FORMAT_VERSION,
+            ts: 2,
+            id: "a1".to_string(),
+            parent: None,
+            content: Vec::new(),
+            reasoning: None,
+            reasoning_signature: None,
+            provider_thinking_level: None,
+            model: None,
+            provider: None,
+            usage: None,
+        },
+        Record::ToolCall {
+            v: FORMAT_VERSION,
+            ts: 2,
+            id: "c1".to_string(),
+            parent: None,
+            call_id: "call-1".to_string(),
+            name: "read".to_string(),
+            arguments: "{}".to_string(),
+            source: lca_protocol::ToolSource::Builtin,
+        },
         Record::ToolResult {
             v: FORMAT_VERSION,
             ts: 2,

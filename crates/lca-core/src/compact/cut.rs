@@ -1,11 +1,20 @@
 //! Where the cut lands (FR-SESS-4, docs/compaction.md's cut rules): the kept
 //! window, the stable boundary the next compaction starts from, and the rule
-//! that a tool call is never separated from its result.
+//! that a tool call is never separated from its assistant or its result.
 //!
 //! Every function here reads records and returns indices or a plan; nothing
 //! writes, and nothing awaits.
+//!
+//! Gh #623: the boundary rule is **not** a retreat loop any more. A cut index
+//! is snapped to the nearest boundary of
+//! [`crate::assemble::transcript_units`]'s partition, so a cut cannot land
+//! inside an assistant step at all - whatever records sit between its calls and
+//! their results (a `Permission` did, and the old loops stopped there). One
+//! function decides membership, and the assembly reads the same one.
 
 use lca_protocol::Record;
+
+use crate::assemble::units as transcript;
 
 /// One cut decision (gh #36 phase 1): where the summarized range
 /// starts, where the kept window starts, and the kept boundary's id.
@@ -21,8 +30,8 @@ pub(crate) struct CutPlan {
 
 /// Plan the cut (gh #36 phase 1): the summarized range runs from the
 /// previous compaction's kept boundary (or the session start) to the
-/// keep-recent window's head; the head snaps back past tool-pair
-/// interiors, so a call and its results never split across the cut.
+/// keep-recent window's head; the head then snaps to a **unit** boundary
+/// (gh #623), so an assistant step never splits from its calls or results.
 pub(crate) fn plan_cut(
     records: &[Record],
     cut: usize,
@@ -49,18 +58,28 @@ pub(crate) fn plan_cut(
         head
     };
     let end = cut.min(records.len());
-    // Never cut inside a tool-call/result pair: retreat past a kept
-    // result whose call summarized, and past a summarized call whose
-    // result is kept (both reunite the pair on the kept side).
-    while kept_start > start && kept_start < end && is_tool_result(&records[kept_start]) {
-        kept_start -= 1;
+    // Gh #623: **never cut inside an indivisible unit.** The kept head lands on
+    // a unit boundary, so an assistant step is either summarized whole (with
+    // every call and result it declared) or kept whole. The old code retreated
+    // one record at a time and knew only `ToolCall`/`ToolResult`, which is how
+    // it could leave an assistant summarized and its results kept.
+    let units = transcript::transcript_units(records);
+    let snapped = transcript::snap(&units, kept_start);
+    // The nearer boundary can be the span's *end*, which is past this cut: the
+    // summarized range may not grow into records the caller did not offer, so
+    // the span's start wins there (the span is kept whole instead).
+    kept_start = if snapped > end {
+        transcript::unit_at(&units, kept_start).map_or(kept_start, |unit| unit.start)
+    } else {
+        snapped
+    };
+    // A unit straddling the previous compaction's kept boundary (only reachable
+    // on a log a previous plan did not produce) is summarized whole rather than
+    // kept half: the summary outranks the window there.
+    if kept_start < start {
+        kept_start = start;
     }
-    while kept_start > start
-        && is_tool_call(&records[kept_start - 1])
-        && tool_result_in(&records[kept_start - 1], &records[kept_start..end])
-    {
-        kept_start -= 1;
-    }
+    kept_start = kept_start.min(end);
     // The anchor is the first record past the summarized range that
     // stays - the kept window's head, or the current turn itself when
     // the window keeps nothing - so the next plan starts here.
@@ -112,24 +131,4 @@ fn record_usage(record: &Record) -> Option<u64> {
         } => Some(crate::assemble::usage_prompt_tokens(usage)),
         _ => None,
     }
-}
-
-fn is_tool_result(record: &Record) -> bool {
-    matches!(record, Record::ToolResult { .. })
-}
-
-fn is_tool_call(record: &Record) -> bool {
-    matches!(record, Record::ToolCall { .. })
-}
-
-fn tool_result_in(call: &Record, kept: &[Record]) -> bool {
-    let Record::ToolCall { call_id, .. } = call else {
-        return false;
-    };
-    kept.iter().any(|record| match record {
-        Record::ToolResult {
-            call_id: answer, ..
-        } => answer == call_id,
-        _ => false,
-    })
 }

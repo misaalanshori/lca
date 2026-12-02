@@ -15,10 +15,14 @@ pub use self::attachments::{
 };
 
 mod attachments;
+pub(crate) mod units;
 
 #[cfg(test)]
 #[path = "healing_tests.rs"]
 mod healing_tests;
+#[cfg(test)]
+#[path = "units_tests.rs"]
+mod units_tests;
 #[cfg(test)]
 #[path = "vocabulary_tests.rs"]
 mod vocabulary_tests;
@@ -33,6 +37,15 @@ pub struct Assembled {
     pub stable_prefix: usize,
     /// Whether a compaction record appeared (FR-CACHE-5's anchor).
     pub compaction_seen: bool,
+    /// Tool results the assembly **refused** because no assistant in their own
+    /// unit declared their `call_id` (gh #623).
+    ///
+    /// Non-zero means the log holds a tool result whose assistant step is gone
+    /// (a cut from before #623, a hand-edited log, a context edit that removed
+    /// an assistant). The request is still valid - that is the point of refusing
+    /// rather than emitting - and the caller records the count so the
+    /// corruption is visible instead of silent.
+    pub orphaned_tool_results: usize,
 }
 
 /// Build the outbound message list from a session's resolved (display-view)
@@ -64,6 +77,33 @@ pub fn assemble_with(
     let mut messages = vec![ChatMessage::text(MessageRole::System, system_prompt)];
     let mut stable_prefix = 0usize;
     let mut compaction_seen = false;
+    // Gh #623: the log is walked **by unit**, and a unit's own records are the
+    // only place its calls and results may land. Two maps: which unit a record
+    // belongs to, and which message (if any) that unit's assistant produced.
+    let transcript = units::transcript_units(records);
+    let mut unit_of = vec![usize::MAX; records.len()];
+    for (ordinal, unit) in transcript.iter().enumerate() {
+        for slot in &mut unit_of[unit.start..unit.end] {
+            *slot = ordinal;
+        }
+    }
+    let mut unit_message: Vec<Option<usize>> = vec![None; transcript.len()];
+    // The call ids each unit's assistant declared. A result is emitted only
+    // when its own unit declared it; a result whose declaring assistant was
+    // summarized, omitted or never written is refused.
+    let declared: Vec<std::collections::HashSet<String>> = transcript
+        .iter()
+        .map(|unit| {
+            records[unit.start..unit.end]
+                .iter()
+                .filter_map(|record| match record {
+                    Record::ToolCall { call_id, .. } => Some(call_id.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    let mut orphaned_tool_results = 0usize;
     // The latest edit per target wins (pi's `context_edit` rule); the
     // scan runs first so emission only ever consults this map.
     let mut edits: std::collections::HashMap<&str, Option<&str>> = std::collections::HashMap::new();
@@ -77,7 +117,8 @@ pub fn assemble_with(
             edits.insert(target_id.as_str(), replacement.as_deref());
         }
     }
-    for record in records {
+    for (index, record) in records.iter().enumerate() {
+        let ordinal = unit_of[index];
         match record {
             Record::SessionStart { .. }
             | Record::SessionEnd { .. }
@@ -172,20 +213,31 @@ pub fn assemble_with(
                 if matches!(edits.get(id.as_str()), Some(None)) {
                     continue;
                 }
+                // Gh #623: `persist_response` stores a `ContentBlock::ToolCall`
+                // in the assistant's content **and** writes a `Record::ToolCall`
+                // per call. Both used to reach the wire, so every transform
+                // extension saw each call twice and the provider received two
+                // blocks for one id. The records are the source of truth (they
+                // are what a cut and a context edit name), so the content's
+                // copies are dropped here and re-added from the records.
+                let without_calls = |blocks: &[ContentBlock], keep_text: bool| -> Vec<ContentBlock> {
+                    blocks
+                        .iter()
+                        .filter(|block| !matches!(block, ContentBlock::ToolCall { .. }))
+                        .filter(|block| keep_text || !matches!(block, ContentBlock::Text { .. }))
+                        .cloned()
+                        .collect()
+                };
                 let body: Vec<ContentBlock> = match edits.get(id.as_str()) {
                     // A replacement swaps the text the model sees for one
                     // block; reasoning and tool linkage stay untouched.
-                    Some(Some(replacement)) => content
-                        .iter()
-                        .filter_map(|block| match block {
-                            ContentBlock::Text { .. } => None,
-                            other => Some(other.clone()),
-                        })
+                    Some(Some(replacement)) => without_calls(content, false)
+                        .into_iter()
                         .chain(std::iter::once(ContentBlock::Text {
                             text: (*replacement).to_string(),
                         }))
                         .collect(),
-                    _ => content.clone(),
+                    _ => without_calls(content, true),
                 };
                 let mut message = ChatMessage {
                     role: MessageRole::Assistant,
@@ -215,6 +267,7 @@ pub fn assemble_with(
                     );
                 }
                 messages.push(message);
+                unit_message[ordinal] = Some(messages.len() - 1);
             }
             Record::ToolCall {
                 call_id,
@@ -222,13 +275,13 @@ pub fn assemble_with(
                 arguments,
                 ..
             } => {
-                // Tool calls belong to the assistant message that requested
-                // them; the log keeps them as their own records.
-                if let Some(assistant) = messages
-                    .iter_mut()
-                    .rev()
-                    .find(|m| m.role == MessageRole::Assistant)
-                {
+                // Tool calls belong to **the assistant of their own unit** (gh
+                // #623): "the most recent assistant message anywhere" grafted a
+                // call onto an unrelated earlier turn whenever its own assistant
+                // was summarized or omitted, which is the HTTP-400 shape from
+                // the other direction.
+                if let Some(slot) = unit_message[ordinal] {
+                    let assistant = &mut messages[slot];
                     assistant.content.push(ContentBlock::ToolCall {
                         call_id: call_id.clone(),
                         name: name.clone(),
@@ -252,6 +305,21 @@ pub fn assemble_with(
                 ..
             } => {
                 if matches!(edits.get(id.as_str()), Some(None)) {
+                    continue;
+                }
+                // Gh #623's guard: a `role: tool` message must be preceded by
+                // its declaring assistant, or every provider rejects the whole
+                // request (HTTP 400) for the rest of the session. The unit walk
+                // is what makes that checkable - the declaring assistant is this
+                // unit's, not "some earlier one".
+                if !unit_message[ordinal].is_some_and(|slot| {
+                    messages[slot]
+                        .tool_calls
+                        .iter()
+                        .any(|call| call.call_id == *call_id)
+                        || declared[ordinal].contains(call_id)
+                }) {
+                    orphaned_tool_results += 1;
                     continue;
                 }
                 let mut text = match edits.get(id.as_str()) {
@@ -311,6 +379,7 @@ pub fn assemble_with(
         messages,
         stable_prefix,
         compaction_seen,
+        orphaned_tool_results,
     }
 }
 

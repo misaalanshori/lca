@@ -35,6 +35,13 @@ pub(crate) use self::summary::{previous_summary_marker, previous_summary_text};
 use self::summary::is_previous_summary_marker;
 
 mod cut;
+
+/// The transcript partition, re-exported for this module's own rows (`gh #623`'s
+/// cut rows assert boundaries against the same scanner the planner uses).
+#[cfg(test)]
+pub(crate) fn crate_units(records: &[Record]) -> Vec<crate::assemble::units::Unit> {
+    crate::assemble::units::transcript_units(records)
+}
 mod files;
 mod summary;
 
