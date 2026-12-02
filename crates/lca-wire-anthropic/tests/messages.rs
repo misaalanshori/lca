@@ -966,3 +966,163 @@ fn a_crlf_body_parses() {
         "and the usage frame before it: {events:?}"
     );
 }
+
+// ===========================================================================
+// Gh #624 §3: the body carries one message per role run.
+// ===========================================================================
+
+/// A message with `text` and, when `call` names one, a tool call.
+fn msg(
+    role: MessageRole,
+    text: &str,
+    call: Option<(&str, &str)>,
+    tool_call_id: Option<&str>,
+) -> lca_protocol::ChatMessage {
+    lca_protocol::ChatMessage {
+        role,
+        content: if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![ContentBlock::Text {
+                text: text.to_string(),
+            }]
+        },
+        tool_calls: call
+            .map(|(id, name)| lca_protocol::ToolCall {
+                call_id: id.to_string(),
+                name: name.to_string(),
+                arguments: "{}".to_string(),
+                parent_call_id: None,
+            })
+            .into_iter()
+            .collect(),
+        tool_call_id: tool_call_id.map(str::to_string),
+        usage: None,
+        extras: Default::default(),
+    }
+}
+
+fn body_of(messages: Vec<lca_protocol::ChatMessage>) -> serde_json::Value {
+    let mut request = user_request();
+    request.messages = messages;
+    build_messages_body(&request, "sys", "m", 4096, false)
+}
+
+/// The wire's rule, asserted directly: no two adjacent messages share a role.
+fn assert_roles_alternate(body: &serde_json::Value) {
+    let messages = body["messages"].as_array().expect("messages");
+    for pair in messages.windows(2) {
+        assert_ne!(
+            pair[0]["role"], pair[1]["role"],
+            "two `{}` messages in a row: {messages:#?}",
+            pair[0]["role"]
+        );
+    }
+}
+
+// Verifies: gh #624 §3 (adjacent user messages coalesce)
+#[test]
+fn adjacent_user_messages_coalesce_into_one() {
+    let body = body_of(vec![
+        msg(MessageRole::User, "first", None, None),
+        msg(MessageRole::User, "second", None, None),
+    ]);
+    let messages = body["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 1, "one user turn: {messages:#?}");
+    let blocks = messages[0]["content"].as_array().expect("blocks");
+    assert_eq!(blocks.len(), 2, "both texts survive: {blocks:#?}");
+    assert_eq!(blocks[0]["text"], "first");
+    assert_eq!(blocks[1]["text"], "second");
+    assert_roles_alternate(&body);
+}
+
+// Verifies: gh #624 §3 (parallel tool results share one user message, tool
+// results first) - the issue's guaranteed-400 shape.
+#[test]
+fn parallel_tool_results_share_one_user_message() {
+    let body = body_of(vec![
+        msg(MessageRole::User, "do both", None, None),
+        msg(MessageRole::Assistant, "", Some(("c1", "read")), None),
+        msg(MessageRole::Assistant, "", Some(("c2", "read")), None),
+        msg(MessageRole::Tool, "one", None, Some("c1")),
+        msg(MessageRole::Tool, "two", None, Some("c2")),
+    ]);
+    let messages = body["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 3, "user, assistant, user: {messages:#?}");
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(
+        messages[1]["content"].as_array().map(|b| b.len()),
+        Some(2),
+        "both tool_use blocks on one assistant message: {messages:#?}"
+    );
+    let results = messages[2]["content"].as_array().expect("blocks");
+    assert_eq!(results.len(), 2, "both results on one user message");
+    assert!(
+        results.iter().all(|b| b["type"] == "tool_result"),
+        "and they are the tool results: {results:#?}"
+    );
+    assert_roles_alternate(&body);
+}
+
+// Verifies: gh #624 §3 (a compaction request builds a valid body) - the
+// summary and the next prompt are two `user` messages, and the body must still
+// alternate.
+#[test]
+fn a_compaction_request_builds_a_valid_body() {
+    let body = body_of(vec![
+        msg(
+            MessageRole::User,
+            "The conversation history before this point was compacted into the following summary:",
+            None,
+            None,
+        ),
+        msg(MessageRole::User, "and now continue", None, None),
+        msg(MessageRole::Assistant, "continuing", None, None),
+        // A skill injection and an instruction diff are user messages too.
+        msg(MessageRole::User, "[skill: rust]", None, None),
+        msg(MessageRole::User, "[instructions changed]", None, None),
+    ]);
+    let messages = body["messages"].as_array().expect("messages");
+    assert_eq!(
+        messages.len(),
+        3,
+        "user (summary + prompt), assistant, user (skill + instructions): {messages:#?}"
+    );
+    assert_roles_alternate(&body);
+    assert_eq!(
+        messages[0]["content"].as_array().map(|b| b.len()),
+        Some(2),
+        "the compaction summary and the prompt are one user turn: {messages:#?}"
+    );
+    assert_eq!(
+        messages[2]["content"].as_array().map(|b| b.len()),
+        Some(2),
+        "the skill and the instruction diff are the next one: {messages:#?}"
+    );
+}
+
+// Verifies: gh #624 §3 (a single user message is untouched)
+#[test]
+fn a_single_user_message_is_untouched() {
+    let body = body_of(vec![msg(MessageRole::User, "hi", None, None)]);
+    assert_eq!(body["messages"].as_array().map(|m| m.len()), Some(1));
+    assert_eq!(body["messages"][0]["content"][0]["text"], "hi");
+}
+
+// Verifies: gh #624 §3 (a steer between a tool result and the next prompt is
+// one user turn, with the tool result still first)
+#[test]
+fn a_steer_merges_into_the_tool_result_turn() {
+    let body = body_of(vec![
+        msg(MessageRole::User, "do it", None, None),
+        msg(MessageRole::Assistant, "", Some(("c1", "shell")), None),
+        msg(MessageRole::Tool, "output", None, Some("c1")),
+        msg(MessageRole::User, "actually, stop after that", None, None),
+    ]);
+    let messages = body["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 3, "user, assistant, user: {messages:#?}");
+    let blocks = messages[2]["content"].as_array().expect("blocks");
+    assert_eq!(blocks[0]["type"], "tool_result", "the result leads");
+    assert_eq!(blocks[1]["text"], "actually, stop after that");
+    assert_roles_alternate(&body);
+}

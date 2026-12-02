@@ -12,5 +12,11 @@ publish = false
 lca-protocol = { path = "../lca-protocol" }
 serde_json.workspace = true
 
+[dev-dependencies]
+# The host's accumulator, for the two rows that assert a mapper's event reaches
+# the call the host will run (gh #624 §3): the defect was precisely that the
+# mapper and the accumulator disagreed. Test-only; no runtime edge.
+lca-provider = { path = "../lca-provider" }
+
 [lints]
 workspace = true

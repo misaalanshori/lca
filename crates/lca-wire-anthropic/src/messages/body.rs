@@ -24,10 +24,30 @@ fn breakpoint() -> serde_json::Value {
     serde_json::json!({"type": "ephemeral"})
 }
 
-/// Build the `/v1/messages` request body: the model, the token budget,
-/// the system prompt, the mapped messages, and the tool declarations.
-/// `cache_breakpoints` plants pi's ephemeral markers (system, last
-/// message block, last tool); without it the body carries none.
+/// The wire's grammar for `/v1/messages`: **one message per role run** (gh #624).
+///
+/// Anthropic rejects two messages of the same role in a row, and the adjacent
+/// shape is not exotic - it is the normal shape of four things:
+///
+/// * an assistant with **parallel** tool calls: `assemble_with` produces one
+///   `Tool` message per result, so the wire would carry `user`, `user`;
+/// * a **compaction**: the summary is a `user` message, and the next turn's prompt
+///   is another;
+/// * a **skill** injection and an instruction diff, both `user`;
+/// * a **steer**, which lands between the model's tool result and the next user
+///   message.
+///
+/// Each of those was a guaranteed HTTP 400 (`roles must alternate`). The builder
+/// therefore holds one pending turn and merges a run of the same role into it,
+/// with the one ordering rule the API also states: **`tool_result` blocks lead
+/// the user message they join** (they must follow their `tool_use` immediately),
+/// and thinking blocks lead an assistant message (gh #335).
+///
+/// A `System` message that is not the request's leading one is dropped: the system
+/// prompt travels in the body's `system` field, Anthropic has no mid-conversation
+/// system role, and every in-tree producer that needs to say something mid-turn
+/// (instructions, skills, compaction, steers) appends a `User` message instead
+/// (`lca_core::instructions`, the skill tool, `lca_core::assemble`).
 pub fn build_messages_body(
     request: &CompletionRequest,
     system: &str,
@@ -42,7 +62,7 @@ pub fn build_messages_body(
     } else {
         serde_json::json!(system)
     };
-    let mut messages = Vec::new();
+    let mut turns = Turns::default();
     for message in &request.messages {
         match message.role {
             MessageRole::System => {}
@@ -54,7 +74,7 @@ pub fn build_messages_body(
                 // No breakpoint here: see the single post-loop anchor below.
                 // gh #334: planting one per user message grew the count
                 // linearly with history and broke Anthropic's 4-cap.
-                messages.push(serde_json::json!({"role": "user", "content": blocks}));
+                turns.push(Role::User, blocks);
             }
             MessageRole::Assistant => {
                 let mut blocks = content_blocks(&message.content);
@@ -71,7 +91,7 @@ pub fn build_messages_body(
                 if blocks.is_empty() {
                     continue;
                 }
-                messages.push(serde_json::json!({"role": "assistant", "content": blocks}));
+                turns.push(Role::Assistant, blocks);
             }
             MessageRole::Tool => {
                 let text: String = message
@@ -110,17 +130,18 @@ pub fn build_messages_body(
                 } else {
                     serde_json::Value::String(text)
                 };
-                messages.push(serde_json::json!({
-                    "role": "user",
-                    "content": [{
+                turns.push(
+                    Role::User,
+                    vec![serde_json::json!({
                         "type": "tool_result",
                         "tool_use_id": message.tool_call_id.as_deref().unwrap_or(""),
                         "content": content,
-                    }],
-                }));
+                    })],
+                );
             }
         }
     }
+    let mut messages = turns.finish();
     // gh #334: pi's THIRD cache anchor — the final block of the LAST
     // serialized message — attached once, here, rather than inside the
     // loop. This is deliberately outside the role match so a request whose
@@ -171,6 +192,82 @@ pub fn build_messages_body(
         });
     }
     body
+}
+
+/// Which wire role a run of messages belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// Runs of `user` and `tool` messages.
+    User,
+    /// Runs of assistant messages (text, thinking, and tool_use blocks).
+    Assistant,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        }
+    }
+}
+
+/// The pending-turn state machine `build_messages_body` writes through (gh #624).
+///
+/// Holding one turn is what makes "one message per role run" a property of the
+/// builder rather than a rule every producer has to remember.
+#[derive(Default)]
+struct Turns {
+    messages: Vec<serde_json::Value>,
+    pending: Option<(Role, Vec<serde_json::Value>)>,
+}
+
+impl Turns {
+    /// Add blocks to the current turn, starting a new one when the role changes.
+    fn push(&mut self, role: Role, blocks: Vec<serde_json::Value>) {
+        if blocks.is_empty() {
+            return;
+        }
+        match &mut self.pending {
+            Some((held, held_blocks)) if *held == role => held_blocks.extend(blocks),
+            _ => {
+                self.flush();
+                self.pending = Some((role, blocks));
+            }
+        }
+    }
+
+    /// Serialize the pending turn, ordering its blocks the way the API requires.
+    fn flush(&mut self) {
+        let Some((role, mut blocks)) = self.pending.take() else {
+            return;
+        };
+        // Stable, so relative order survives inside each class.
+        match role {
+            // `tool_result` blocks must come first in the user message they
+            // follow (Anthropic's rule); everything else keeps its order.
+            Role::User => blocks.sort_by_key(|block| {
+                block.get("type").and_then(|t| t.as_str()) != Some("tool_result")
+            }),
+            // Thinking blocks must precede all other assistant content (gh #335).
+            Role::Assistant => blocks.sort_by_key(|block| {
+                !matches!(
+                    block.get("type").and_then(|t| t.as_str()),
+                    Some("thinking" | "redacted_thinking")
+                )
+            }),
+        }
+        self.messages.push(serde_json::json!({
+            "role": role.as_str(),
+            "content": blocks,
+        }));
+    }
+
+    /// Finish the run and hand back the wire's message list.
+    fn finish(mut self) -> Vec<serde_json::Value> {
+        self.flush();
+        self.messages
+    }
 }
 
 /// One message's content blocks in the Messages shape.

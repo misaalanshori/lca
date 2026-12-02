@@ -1971,6 +1971,7 @@ name = "lca-wire-openai"
 version = "0.6.0"
 dependencies = [
  "lca-protocol",
+ "lca-provider",
  "serde_json",
 ]
 

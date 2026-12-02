@@ -508,6 +508,13 @@ fn stream_event_tags_match_the_typed_cases() {
             "tool-call-arg-delta",
         ),
         (
+            StreamEvent::ToolCallArgsReplace {
+                call_id: "c".into(),
+                arguments: "{}".into(),
+            },
+            "tool-call-args-replace",
+        ),
+        (
             StreamEvent::ToolCallEnd {
                 call_id: "c".into(),
             },

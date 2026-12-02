@@ -103,11 +103,21 @@ impl ResponsesStream {
                 if let (Some(index), Some(arguments)) = (index, arguments)
                     && let Some(call) = self.open.iter_mut().find(|call| call.index == index)
                 {
-                    // The whole replaces streaming fragments only when
-                    // the fragments are not its prefix (fx's rule).
+                    // Gh #624: the terminal event is the provider's **last word
+                    // on the payload**. When its arguments merely extend the
+                    // fragments that arrived, the extension is a delta like any
+                    // other; when they disagree (a rewritten or normalized
+                    // object), the host is told to **replace** rather than
+                    // append - otherwise the accumulator runs the stale prefix
+                    // the deltas spelled, which is what this mapper used to do
+                    // silently.
                     if !arguments.starts_with(&call.args) {
                         call.args.clear();
                         call.args.push_str(arguments);
+                        out.push(StreamEvent::ToolCallArgsReplace {
+                            call_id: call.id.clone(),
+                            arguments: arguments.to_string(),
+                        });
                     } else if arguments.len() > call.args.len() {
                         let suffix = arguments[call.args.len()..].to_string();
                         call.args.push_str(&suffix);
@@ -146,10 +156,20 @@ impl ResponsesStream {
                 }
             }
             "response.completed" | "response.done" | "response.incomplete" => {
+                // Gh #624 §3: the terminal event is honoured - its usage is the
+                // provider's own accounting and wins over anything the deltas
+                // estimated (`Usage::absorb` keeps the later non-zero fields).
                 if let Some(response) = value.get("response")
                     && let Some(usage) = responses_usage(response)
                 {
                     out.push(StreamEvent::Usage { usage });
+                }
+                // An **incomplete** response is a cut, not a clean stop: the
+                // issue's row asked for the host to hear it, and the host's
+                // typed `Truncated` fact is what makes the turn end as `Length`
+                // instead of reporting a complete answer.
+                if event_type == "response.incomplete" {
+                    out.push(StreamEvent::Truncated);
                 }
             }
             "response.failed" | "error" => {

@@ -181,6 +181,31 @@ pub(crate) fn from_wit_event(event: wit_completion::StreamEvent) -> lca_protocol
         {
             P::Truncated
         }
+        // Gh #624: a rewritten tool-call payload rides the **reserved hatch**, not
+        // a new WIT case. `vendor-event` exists so a new concept does not force an
+        // ABI break on every guest, and adding a case to `stream-event` would have
+        // done exactly that: a committed component built against the old variant is
+        // a different type, so every shipped guest stops loading (measured: 21 of
+        // 23 host rows failed until this moved onto the hatch). A guest that
+        // rewrites a call's payload sends this kind and a JSON object.
+        wit_completion::StreamEvent::VendorEvent((kind, payload))
+            if kind == lca_protocol::TOOL_CALL_ARGS_REPLACE_KIND =>
+        {
+            let value: serde_json::Value =
+                serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
+            P::ToolCallArgsReplace {
+                call_id: value
+                    .get("call_id")
+                    .and_then(|id| id.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                arguments: value
+                    .get("arguments")
+                    .and_then(|a| a.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            }
+        }
         wit_completion::StreamEvent::VendorEvent((kind, payload)) => P::VendorEvent {
             kind,
             payload: serde_json::from_str(&payload).unwrap_or(serde_json::Value::String(payload)),

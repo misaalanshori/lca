@@ -26,7 +26,7 @@
 //! * other fields (`id:`, `retry:`) are ignored, as the spec allows a consumer
 //!   that does not need them.
 //!
-//! Nothing here invents an end-of-stream frame: [`SseParser::finish`] reports
+//! Nothing here invents an end-of-stream frame: `SseParser::finish` reports
 //! what was left, and the caller decides whether a frame that lost its blank
 //! line is parseable or truncated (gh #359's rule: received bytes are never
 //! silently discarded).

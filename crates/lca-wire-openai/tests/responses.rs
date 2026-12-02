@@ -158,3 +158,124 @@ fn a_crlf_responses_stream_parses() {
         "the text delta survived the framing: {events:?}"
     );
 }
+
+// Gh #624 §3: the terminal `.done` event is the provider's last word on the
+// arguments. When it disagrees with the fragments, the host is **told** to
+// replace them - before this, the mapper updated its own copy silently and the
+// accumulator ran the stale prefix.
+// Verifies: gh #624 §3 (a rewritten `.done` reaches the host)
+#[test]
+fn a_non_prefix_done_replaces_the_arguments() {
+    let mut mapper = lca_wire_openai::ResponsesStream::new();
+    let mut events = Vec::new();
+    for value in [
+        serde_json::json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"function_call","call_id":"c1","name":"read"}}),
+        serde_json::json!({"type":"response.function_call_arguments.delta","output_index":0,
+            "delta":"{\"a\":1"}),
+        serde_json::json!({"type":"response.function_call_arguments.done","output_index":0,
+            "arguments":"{\"a\": 1, \"b\": 2}"}),
+    ] {
+        events.extend(mapper.feed(&value));
+    }
+    let replace = events.iter().find_map(|event| match event {
+        lca_protocol::StreamEvent::ToolCallArgsReplace { call_id, arguments } => {
+            Some((call_id.as_str(), arguments.as_str()))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        replace,
+        Some(("c1", "{\"a\": 1, \"b\": 2}")),
+        "the terminal payload is delivered whole: {events:?}"
+    );
+
+    // And the host ends up with it, not with the fragments.
+    let mut acc = lca_provider::ToolCallAccumulator::default();
+    for event in events {
+        acc.handle(event);
+    }
+    let done = acc.finish();
+    assert_eq!(done.calls.len(), 1);
+    assert_eq!(
+        done.calls[0].arguments, "{\"a\": 1, \"b\": 2}",
+        "the call carries the terminal payload"
+    );
+}
+
+// Gh #624 §3: a terminal event that merely extends the fragments stays a delta
+// (no replacement, no duplicate payload).
+// Verifies: gh #624 §3 (an extending `.done` appends its suffix once)
+#[test]
+fn a_prefix_done_appends_only_its_suffix() {
+    let mut mapper = lca_wire_openai::ResponsesStream::new();
+    let mut events = Vec::new();
+    for value in [
+        serde_json::json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"function_call","call_id":"c1","name":"read"}}),
+        serde_json::json!({"type":"response.function_call_arguments.delta","output_index":0,
+            "delta":"{\"a\":1"}),
+        serde_json::json!({"type":"response.function_call_arguments.done","output_index":0,
+            "arguments":"{\"a\":1}"}),
+    ] {
+        events.extend(mapper.feed(&value));
+    }
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, lca_protocol::StreamEvent::ToolCallArgsReplace { .. })),
+        "no replacement when the fragments are the payload's prefix: {events:?}"
+    );
+    let mut acc = lca_provider::ToolCallAccumulator::default();
+    for event in events {
+        acc.handle(event);
+    }
+    assert_eq!(acc.finish().calls[0].arguments, "{\"a\":1}");
+}
+
+// Gh #624 §3: `response.incomplete` is a cut, not a clean stop - the host's
+// typed `Truncated` fact is what makes the turn end as `Length`.
+// Verifies: gh #624 §3 (`response.incomplete` reports a truncation)
+#[test]
+fn an_incomplete_response_is_a_truncation() {
+    let mut mapper = lca_wire_openai::ResponsesStream::new();
+    let events = mapper.feed(&serde_json::json!({
+        "type":"response.incomplete",
+        "response":{"usage":{"input_tokens":5,"output_tokens":2},
+                    "incomplete_details":{"reason":"max_output_tokens"}}
+    }));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, lca_protocol::StreamEvent::Truncated)),
+        "the cut reaches the host: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, lca_protocol::StreamEvent::Usage { .. })),
+        "and so does the terminal event's usage: {events:?}"
+    );
+}
+
+// Gh #624 §3: the terminal event's usage wins over an earlier estimate.
+// Verifies: gh #624 §3 (the terminal usage is honoured)
+#[test]
+fn the_terminal_usage_wins() {
+    let mut mapper = lca_wire_openai::ResponsesStream::new();
+    let mut usage = lca_protocol::Usage::default();
+    for value in [
+        serde_json::json!({"type":"response.completed",
+            "response":{"usage":{"input_tokens":11,"output_tokens":1}}}),
+        serde_json::json!({"type":"response.done",
+            "response":{"usage":{"input_tokens":40,"output_tokens":9}}}),
+    ] {
+        for event in mapper.feed(&value) {
+            if let lca_protocol::StreamEvent::Usage { usage: reported } = event {
+                usage.absorb(&reported);
+            }
+        }
+    }
+    assert_eq!(usage.input, 40, "the last word wins");
+    assert_eq!(usage.output, 9);
+}

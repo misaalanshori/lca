@@ -4,6 +4,12 @@
 //! (ADR-0004, `wit/world-provider.wit` is normative for the wire shape).
 //! `VendorEvent` is the reserved case that keeps new vendor concepts from
 //! forcing an ABI break.
+//!
+//! Two cases are **native-only**, reachable from a guest through that reserved
+//! hatch rather than as `stream-event` cases: a rewritten tool-call payload (gh
+//! #624, [`TOOL_CALL_ARGS_REPLACE_KIND`]) and - for one minor line after the
+//! typed case landed - the truncation fact ([`TRUNCATED_KIND`]). Both are produced
+//! by native kits today; a guest that needs one sends the kind.
 
 use std::collections::BTreeMap;
 
@@ -18,6 +24,17 @@ use crate::usage::Usage;
 /// lives here (not in the kit) so the host matches it without
 /// depending on any wire crate.
 pub const THINKING_SIGNATURE_KIND: &str = "thinking-signature";
+
+/// The vendor-event kind a guest uses to replace a tool call's arguments (gh
+/// #624) with `{"call_id": ..., "arguments": ...}`.
+///
+/// A **reserved hatch**, not a `stream-event` case: adding a case to that variant
+/// changes the component's type, so every committed guest built against the old
+/// variant stops loading (measured on this change: 21 of 23 host rows failed).
+/// The hatch is what the enum documents it is for. The host reads the kind into
+/// [`StreamEvent::ToolCallArgsReplace`], the same way it reads
+/// [`TRUNCATED_KIND`] into [`StreamEvent::Truncated`].
+pub const TOOL_CALL_ARGS_REPLACE_KIND: &str = "tool-call-args-replace";
 
 /// The vendor-event kind that carried an output-token truncation across the WASM
 /// boundary before 0.7 gave it a typed case (gh #390 gap 1, retired by gh #581).
