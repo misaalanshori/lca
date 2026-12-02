@@ -492,3 +492,28 @@ async fn a_queued_send_does_not_steal_the_running_turns_cancel_flag() {
         "the queued turn runs to completion once the gate frees: {second_outcome:?}"
     );
 }
+
+// Verifies: gh #628 - two SDK sessions in one process do **not** share a
+// freshness record: each session's executor owns one, and `Session::freshness`
+// is the handle an embedder hands its extension host.
+#[tokio::test]
+async fn two_sessions_have_their_own_freshness_records() {
+    let root = scratch("sdk-freshness");
+    let one = Session::create(project_of(&root), root.join("data-a"), fake(), "faux-1").unwrap();
+    let two = Session::create(project_of(&root), root.join("data-b"), fake(), "faux-1").unwrap();
+    let first = one.freshness().await;
+    let second = two.freshness().await;
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &second),
+        "each session's tracker is its own"
+    );
+    // And an observation in one is invisible in the other.
+    let path = project_of(&root).join("a.txt");
+    std::fs::write(&path, "alpha\n").unwrap();
+    first.observe(&path, b"alpha\n");
+    assert!(first.is_fresh(&path, b"alpha\n"));
+    assert!(
+        !second.is_fresh(&path, b"alpha\n"),
+        "the other session has read nothing"
+    );
+}

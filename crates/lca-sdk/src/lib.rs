@@ -312,6 +312,22 @@ impl Session {
         self.session.id()
     }
 
+    /// This session's file-freshness record (gh #628).
+    ///
+    /// The executor owns it, and the built-in `read`/`edit`/`write` share it
+    /// with every extension the session's host loads. An embedder that builds
+    /// its own `lca_ext_host::ExtHost` hands it this value
+    /// (`ExtHost::with_freshness`) so an extension's `fs_read`/`fs_write` obey
+    /// the same read-before-edit rule as the built-in tools; without it an
+    /// extension-only host keeps a private record and the two sides cannot see
+    /// each other (the defect gh #628 fixed in the CLI).
+    pub async fn freshness(&self) -> std::sync::Arc<lca_tools::FileFreshnessTracker> {
+        // The turn mutex is tokio's, and a host that reads this outside a turn
+        // waits at most for the turn in flight - the same wait every tool call
+        // makes.
+        self.turn.lock().await.freshness()
+    }
+
     /// Subscribe to this session's event stream: text as it arrives,
     /// tool lifecycle, usage, and the turn's end (FR-CORE-4's shape at
     /// the embedding surface). Subscribe before `send`.
