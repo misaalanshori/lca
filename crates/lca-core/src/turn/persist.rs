@@ -58,13 +58,24 @@ impl Agent<'_> {
         }
         let ts = lca_session::now_ms();
         let assistant_id = lca_session::new_record_id();
+        let mut parent = match self.own_parent() {
+            Ok(parent) => parent,
+            Err(err) => {
+                return TurnStep::End(self.fail(
+                    StopReason::Error,
+                    format!("cannot read the session log: {err}"),
+                ));
+            }
+        };
         if let Err(err) = self.store.append(
             self.session,
             Record::Assistant {
                 v: FORMAT_VERSION,
                 ts,
                 id: assistant_id.clone(),
-                parent: None,
+                // Gh #625 §2: the turn's own predecessor (or a compaction that
+                // continued it), not a detached summary's tail.
+                parent: parent.clone(),
                 content: blocks,
                 reasoning: response.reasoning.clone(),
                 // gh #41: the signature the model issued (if any) and
@@ -82,6 +93,18 @@ impl Agent<'_> {
                 format!("cannot write to the session log: {err}"),
             ));
         }
+        self.note_own(&assistant_id);
+        // The calls chain after the assistant that declared them, not after its
+        // own parent (the bug the first version of this row found).
+        parent = match self.own_parent() {
+            Ok(parent) => parent,
+            Err(err) => {
+                return TurnStep::End(self.fail(
+                    StopReason::Error,
+                    format!("cannot read the session log: {err}"),
+                ));
+            }
+        };
         // Gh #45's `message_end` fires for the finalized assistant
         // message; a replacement lands as an append-only edit (never
         // a rewrite), keeping role and tool linkage.
@@ -144,7 +167,7 @@ impl Agent<'_> {
                     v: FORMAT_VERSION,
                     ts,
                     id: format!("{assistant_id}-call{index}"),
-                    parent: None,
+                    parent: parent.clone(),
                     call_id: call.call_id.clone(),
                     name: call.name.clone(),
                     arguments: call.arguments.clone(),
@@ -156,6 +179,7 @@ impl Agent<'_> {
                     format!("cannot write to the session log: {err}"),
                 ));
             }
+            self.note_own(&format!("{assistant_id}-call{index}"));
         }
         if !response.text.is_empty() {
             sink.on_event(TurnEvent::AssistantText(response.text.clone()));

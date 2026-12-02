@@ -87,12 +87,17 @@ impl SessionStore {
         let tree = self.fork_tree(session)?;
         let mut reachable = BTreeSet::new();
         for member in &tree {
-            // The full file minus compacted-away records (gh #37): an
-            // abandoned branch's attachments are still in the log and
-            // must survive, while a compaction orphan is truly gone.
-            let outcome = self.read_with(member, ViewMode::Audit)?;
+            // Gh #625 §2: **reachability is the displayed path, not file order.**
+            // The sweep used to suppress `start..=end` over raw audit indices for
+            // every compaction in the file, which deleted an attachment a live
+            // turn still referenced (compact, branch back, `gc`) and let one
+            // branch's compaction suppress another branch's records. The file's
+            // records minus the ranges a *displayed* compaction replaced is what
+            // survives; `surviving_records` is the one place that decides.
+            let own = self.read(member)?.records;
+            let displayed = self.live_records(member)?;
             crate::attachments::referenced_attachments(
-                &crate::view::reachable_records(outcome.records),
+                &crate::view::surviving_records(&own, &displayed),
                 &mut reachable,
             );
         }
@@ -108,10 +113,25 @@ impl SessionStore {
                     continue;
                 }
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !reachable.contains(&name) {
-                    std::fs::remove_file(entry.path())?;
-                    deleted.push(name);
+                // Gh #625 §2: **a staged attachment is never garbage.** Content
+                // staged for the next message is written here before any record
+                // references it, so "nothing references this" is true of the
+                // user's pending paste as well. Staging leaves a marker
+                // (`attachments/.staged/<hash>`): a marker whose hash a surviving
+                // record now references is stale and goes, and a marker whose hash
+                // nothing references keeps its file.
+                let marker = member.dir().join(STAGED_MARKERS).join(&name);
+                if marker.is_file() {
+                    if reachable.contains(&name) {
+                        let _ = std::fs::remove_file(&marker);
+                    }
+                    continue;
                 }
+                if reachable.contains(&name) {
+                    continue;
+                }
+                std::fs::remove_file(entry.path())?;
+                deleted.push(name);
             }
         }
         deleted.sort();
@@ -228,12 +248,33 @@ impl SessionStore {
                 record: record_id.to_string(),
             });
         }
-        let from = resolved.records.iter().rev().find_map(|r| r.id());
+        // Gh #625 §2: the abandoned tip is what the reader was looking at - the
+        // **display** tip - not the file's last record. After an earlier branch,
+        // or with a detached summary in the file, the two differ, and the
+        // summary would then claim to come from a path the user had already
+        // left.
+        let displayed = self.resolved(session, ViewMode::Display)?;
+        let from = displayed
+            .records
+            .iter()
+            .rev()
+            .find_map(|r| r.id().map(str::to_string));
         self.branch_at(session, record_id)?;
         let now = ids::now_ms();
-        let record =
-            lca_protocol::branch_summary_record(now, ids::record_id(now), record_id, from, summary);
+        let record = lca_protocol::branch_summary_record(
+            now,
+            ids::record_id(now),
+            record_id,
+            from.as_deref(),
+            summary,
+        );
         self.append(session, record.clone())?;
         Ok(record)
     }
 }
+
+/// The session-relative directory staging leaves its markers in (gh #625 §2): a
+/// file here names an attachment written for the next message, not yet referenced
+/// by any record. Beside `log.jsonl`, never inside `attachments/`, which stays
+/// pure content.
+pub(crate) const STAGED_MARKERS: &str = ".staged";

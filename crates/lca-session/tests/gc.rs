@@ -17,7 +17,7 @@ use lca_session::ExportOptions;
 fn image_result_record(id: &str, images: &[&str]) -> Record {
     Record::ToolResult {
         v: FORMAT_VERSION,
-        ts: 2,
+        ts: lca_session::now_ms(),
         id: id.to_string(),
         parent: None,
         call_id: format!("{id}-call"),
@@ -37,7 +37,7 @@ fn image_result_record(id: &str, images: &[&str]) -> Record {
 fn attachment_record(id: &str, hash: &str) -> Record {
     Record::ToolResult {
         v: FORMAT_VERSION,
-        ts: 2,
+        ts: lca_session::now_ms(),
         id: id.to_string(),
         parent: None,
         call_id: format!("{id}-call"),
@@ -97,7 +97,7 @@ fn gc_keeps_tool_result_images_and_still_sweeps_orphans() {
             &session,
             Record::User {
                 v: FORMAT_VERSION,
-                ts: 2,
+                ts: lca_session::now_ms(),
                 id: "r3".into(),
                 parent: None,
                 content: "look".into(),
@@ -162,7 +162,7 @@ fn gc_and_export_reach_the_same_attachment_set() {
             &session,
             Record::User {
                 v: FORMAT_VERSION,
-                ts: 2,
+                ts: lca_session::now_ms(),
                 id: "r3".into(),
                 parent: None,
                 content: "look".into(),

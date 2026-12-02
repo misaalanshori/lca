@@ -37,6 +37,35 @@ impl Record {
     /// carries one (gh #37, ADR-0046). `None` on records written
     /// before linkage and on junction types (`ForkPoint`,
     /// `BranchPoint`) the walk treats specially.
+    /// The record's wall-clock stamp in milliseconds (gh #625 §2: the sweep asks
+    /// whether an attachment file is newer than the last record - a staged image
+    /// is, an orphan from a compacted turn is not).
+    pub fn ts(&self) -> u64 {
+        match self {
+            Record::SessionStart { ts, .. }
+            | Record::SessionEnd { ts, .. }
+            | Record::User { ts, .. }
+            | Record::Assistant { ts, .. }
+            | Record::ToolCall { ts, .. }
+            | Record::ToolResult { ts, .. }
+            | Record::Permission { ts, .. }
+            | Record::ExtensionEvent { ts, .. }
+            | Record::Compaction { ts, .. }
+            | Record::ModelChange { ts, .. }
+            | Record::ThinkingLevelChange { ts, .. }
+            | Record::Usage { ts, .. }
+            | Record::Label { ts, .. }
+            | Record::SessionInfo { ts, .. }
+            | Record::ForkPoint { ts, .. }
+            | Record::BranchPoint { ts, .. }
+            | Record::BranchSummary { ts, .. }
+            | Record::Custom { ts, .. }
+            | Record::CustomMessage { ts, .. }
+            | Record::ContextEdit { ts, .. } => *ts,
+        }
+    }
+
+    /// The record this one links to, when the writer stamped one (gh #37).
     pub fn parent(&self) -> Option<&str> {
         match self {
             Record::User { parent, .. }
@@ -65,6 +94,39 @@ impl Record {
     /// Stamp the ancestry link (gh #37): the store fills this on
     /// append when the writer left it empty. Junction types ignore
     /// the stamp (the walk never follows their parent).
+    /// Clear the ancestry link (gh #625 §3: an export that strips a record
+    /// relinks its children, and a child with no surviving ancestor before it
+    /// becomes a root).
+    pub fn clear_parent(&mut self) {
+        let slot = match self {
+            Record::User { parent, .. }
+            | Record::Assistant { parent, .. }
+            | Record::ToolCall { parent, .. }
+            | Record::ToolResult { parent, .. }
+            | Record::Permission { parent, .. }
+            | Record::ExtensionEvent { parent, .. }
+            | Record::Compaction { parent, .. }
+            | Record::ModelChange { parent, .. }
+            | Record::ThinkingLevelChange { parent, .. }
+            | Record::Usage { parent, .. }
+            | Record::Label { parent, .. }
+            | Record::SessionInfo { parent, .. }
+            | Record::BranchSummary { parent, .. }
+            | Record::Custom { parent, .. }
+            | Record::CustomMessage { parent, .. }
+            | Record::ContextEdit { parent, .. }
+            | Record::SessionEnd { parent, .. } => parent,
+            // Junction and opener records carry no link
+            // (`is_linkable_tag`'s list).
+            Record::SessionStart { .. } | Record::ForkPoint { .. } | Record::BranchPoint { .. } => {
+                return;
+            }
+        };
+        *slot = None;
+    }
+
+    /// Stamp the ancestry link (gh #37): the store does this on append when the
+    /// writer left it empty.
     pub fn set_parent(&mut self, parent: &str) {
         let slot = match self {
             Record::User { parent, .. }

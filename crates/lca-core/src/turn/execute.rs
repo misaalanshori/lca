@@ -361,6 +361,15 @@ impl Agent<'_> {
         // this record, not the call. The bounded nested record
         // attaches here, so the event and the log share it (gh #77).
         let result_id = lca_session::new_record_id();
+        let parent = match self.own_parent() {
+            Ok(parent) => parent,
+            Err(err) => {
+                return TurnStep::End(self.fail(
+                    StopReason::Error,
+                    format!("cannot read the session log: {err}"),
+                ));
+            }
+        };
         result.nested = std::mem::take(server.records.entry(result.call_id.clone()).or_default())
             .into_iter()
             .map(|summary| lca_protocol::NestedCallRecord {
@@ -392,7 +401,9 @@ impl Agent<'_> {
                 v: FORMAT_VERSION,
                 ts: lca_session::now_ms(),
                 id: result_id.clone(),
-                parent: None,
+                // Gh #625 §2: the turn's own predecessor (the tool call that
+                // asked for this result), not whatever the log's tail holds.
+                parent,
                 call_id: result.call_id.clone(),
                 status: result.status,
                 content: Some(result.content.clone()),

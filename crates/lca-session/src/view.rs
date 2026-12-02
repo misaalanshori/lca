@@ -28,18 +28,24 @@ impl SessionStore {
     pub fn read_with(&self, session: &Session, mode: ViewMode) -> Result<ReadOutcome> {
         let mut outcome = self.chain(session)?;
         if matches!(mode, ViewMode::Display) {
-            // gh #37 (FR-SESS-11): the live view follows the tip
-            // ancestry, so an abandoned branch leaves the transcript
-            // and the model context. Audit walks everything.
-            let tip = outcome.records.iter().rev().find_map(|r| r.id());
-            if let Some(tip) = tip {
-                let (chain, warnings) = ancestry(&outcome.records, tip);
-                outcome.records = chain;
-                outcome.warnings.extend(warnings);
-            }
-            outcome.records = suppress_compacted(outcome.records);
+            let (live, warnings) = live_path(outcome.records);
+            outcome.records = suppress_compacted(live);
+            outcome.warnings.extend(warnings);
         }
         Ok(outcome)
+    }
+
+    /// The **live path before suppression** (gh #625 §2): the ancestry walk from
+    /// the tip, with branch jumps followed, and *without* hiding what a
+    /// compaction replaced.
+    ///
+    /// The sweep needs this shape rather than the display list: a compaction's
+    /// range can only be located while the replaced records are still in the
+    /// list, and "is this compaction on the displayed path?" is a question about
+    /// the walk, not about the view after suppression.
+    pub(crate) fn live_records(&self, session: &Session) -> Result<Vec<Record>> {
+        let outcome = self.chain(session)?;
+        Ok(live_path(outcome.records).0)
     }
 
     /// All raw records of this session and its ancestors, forks followed:
@@ -202,12 +208,70 @@ pub(crate) fn ancestry(records: &[Record], start: &str) -> (Vec<Record>, Vec<Str
     (out, warnings)
 }
 
-/// The reachability view for the sweep (gh #37): everything except
-/// compaction-suppressed records. Abandoned branches still hold their
-/// attachments, so this walks Audit, not the live chain - while a
-/// compacted-away record's bytes are truly orphaned.
-pub(crate) fn reachable_records(records: Vec<Record>) -> Vec<Record> {
-    suppress_compacted(records)
+/// The ancestry walk from the tip, unsuppressed (gh #37, gh #625 §2).
+fn live_path(records: Vec<Record>) -> (Vec<Record>, Vec<String>) {
+    let tip = records
+        .iter()
+        .rev()
+        .find_map(|r| r.id())
+        .map(str::to_string);
+    let Some(tip) = tip else {
+        return (records, Vec::new());
+    };
+    ancestry(&records, &tip)
+}
+
+/// The records the sweep must treat as live for one session's **own** log
+/// (gh #625 §2).
+///
+/// `own` is the file's every record; `displayed` is what a reader sees for this
+/// session (the live ancestry, forks and branch jumps followed, compactions
+/// resolved). A compaction suppresses a range **only when it is on the displayed
+/// path** - so:
+///
+/// * a compaction the user branched away from is not "live", and the records it
+///   had replaced are still reachable through the branch point (which is exactly
+///   the shape that used to delete a live attachment);
+/// * a compaction on a sibling branch never suppresses this branch's records;
+/// * a compaction on the displayed path suppresses what it replaced **on that
+///   path**, by id and in path order - never by position in the file, where
+///   sibling branches are interleaved.
+///
+/// The old rule walked the *audit* list and suppressed `start..=end` by index,
+/// for every `Compaction` in the file. That is the defect this function replaces.
+pub(crate) fn surviving_records(own: &[Record], displayed: &[Record]) -> Vec<Record> {
+    let mut replaced: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for record in displayed {
+        let Record::Compaction {
+            replaced_from,
+            replaced_to,
+            ..
+        } = record
+        else {
+            continue;
+        };
+        let (Some(start), Some(end)) = (
+            displayed
+                .iter()
+                .position(|r| r.id() == Some(replaced_from.as_str())),
+            displayed
+                .iter()
+                .position(|r| r.id() == Some(replaced_to.as_str())),
+        ) else {
+            continue; // unknown range: hide nothing (the reader warns)
+        };
+        if start <= end {
+            for record in &displayed[start..=end] {
+                if let Some(id) = record.id() {
+                    replaced.insert(id);
+                }
+            }
+        }
+    }
+    own.iter()
+        .filter(|record| record.id().is_none_or(|id| !replaced.contains(id)))
+        .cloned()
+        .collect()
 }
 
 /// Hide every record inside any `compaction` record's replaced range; a

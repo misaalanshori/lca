@@ -148,9 +148,53 @@ That repair is not cosmetic. Before it, the next record was written straight ont
 
 The agent does not call fsync on every record. A crash can lose the last few records. The alternative is a synchronous write per token, which is not a reasonable cost for the failure it prevents.
 
+## Reachability and the sweep (gh #625)
+
+`lca session gc` deletes an attachment only when **no record that survives the
+suppression references it**. "Survives" is the displayed path, not the file:
+`view::surviving_records` takes the session's own records and the live ancestry
+(forks and branch jumps followed, unsuppressed) and drops exactly the ranges a
+compaction **on that path** replaced.
+
+Three consequences, each a rule:
+
+- a compaction the user branched away from is no longer live, so the records it
+  had replaced are reachable again through the branch point and their
+  attachments stay (the old rule suppressed `start..=end` over raw file indices
+  for every compaction, which deleted them);
+- a compaction on one branch never suppresses another branch's records - ranges
+  are resolved in path order by id, never by position in the file, where sibling
+  branches interleave;
+- a record that is simply off the live path (an abandoned branch) is *kept*: it
+  is still in the log and branching back makes it live again.
+
+**Staged content is never garbage.** An image staged for the next message is
+written into `attachments/` before any record references it, so "nothing
+references this" is true of it too; staging therefore leaves a marker in the
+session's `.staged/` directory (beside `log.jsonl`, never inside `attachments/`,
+which stays pure content). The sweep keeps a marked file whose hash no surviving
+record mentions, removes the marker once one does, and deletes only unmarked,
+unreferenced files.
+
 ## Trash
 
 `SessionStore::trash` (gh #75) moves a session directory under a timestamped `<data>/trash/` directory: recoverable by moving it back, never `rm`. Trashed sessions list no more. `lca delete <id>` does this from the shell; `/resume` Ctrl+D does it from the picker after an inline `y` confirm (never the live session - switch away first).
+
+## Folds: what a compaction looks like in display order (gh #625)
+
+A compaction record is **content**: the display view shows it where it sits, and
+the records it replaced are hidden. A compaction that lands *while a turn is
+running* therefore sits between the turn's own records, and the turn's next
+record must link through it - its summary replaced records the model needs to see
+summarized. A `/tree` navigation is different: `branch-point` + `branch-summary`
+start their **own chain**, and the running turn must not link through them, or the
+answer is grafted onto a summary it does not belong to and the user's message is
+orphaned.
+
+The turn keeps its own tail and links each record to it
+(`SessionStore::continuing_tip`): the log's tip is used only when its chain
+reaches that tail within a bounded number of links. That is what tells "a
+compaction continued my chain" from "a summary navigated away".
 
 ## Reading and error handling
 

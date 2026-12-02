@@ -103,8 +103,29 @@ pub fn store_image_bytes(session: &Session, bytes: &[u8]) -> Result<String, Atta
     // and it is atomic with the create (gh #547). A pre-existing file for
     // this hash already holds these bytes, so it is left exactly as found.
     write_attachment(&target, bytes)?;
+    mark_staged(session, &hash);
     Ok(hash)
 }
+
+/// Leave the "written for a message that has not landed yet" marker gc reads
+/// (gh #625 §2). Content-addressed staging cannot tell a pending paste from an
+/// orphan by content, so it says which it is. The marker lives in the session's
+/// own `.staged/` directory - **not** inside `attachments/`, which stays pure
+/// content (rows count its entries, and the hash namespace is the attachments
+/// directory's). gc removes the marker once a surviving record references the
+/// hash, and keeps the file while none does.
+fn mark_staged(session: &Session, hash: &str) {
+    let markers = session.dir().join(STAGED_MARKERS);
+    // Best effort: a marker that cannot be written must not fail the attach - the
+    // worst case is a sweep the user asked for collecting a file they had already
+    // staged, which `gc`'s own doc warns about.
+    if std::fs::create_dir_all(&markers).is_ok() {
+        let _ = std::fs::write(markers.join(hash), b"");
+    }
+}
+
+/// The marker directory's name, shared with the sweep.
+pub(crate) const STAGED_MARKERS: &str = ".staged";
 
 /// [`store_image_bytes`] for async callers (gh #153): the same write
 /// through `tokio::fs`, so tool-result persistence never blocks a
@@ -160,6 +181,7 @@ pub async fn store_image_bytes_async(
             }
         }
     }
+    mark_staged(session, &hash);
     Ok(hash)
 }
 

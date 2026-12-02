@@ -114,6 +114,16 @@ nearer boundary instead. (Divergence, documented: pi splits inside one
 turn with a dedicated prefix prompt and a merged second summary; LCA's
 single summary covers prefix and history together.)
 
+## A summary that lands mid-turn (gh #625)
+
+A `/compact` runs between two of a turn's model calls, so its record lands *inside*
+the running turn's log. The turn links each record to its own predecessor; it
+follows the log's tip only when that tip's chain reaches it, which is exactly the
+compaction case (the summary replaced records the model needs to see summarized).
+A `/tree` branch summary is the other shape: `branch-point` + `branch-summary` open
+a new chain, and the turn does not follow it - the answer keeps its own parent, so
+the summary reads as a fold beside the turn instead of capturing it.
+
 ## Iterative summaries (phase 2)
 
 The latest summary rides in-band as the candidate's first record — a

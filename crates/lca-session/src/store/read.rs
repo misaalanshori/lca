@@ -207,6 +207,77 @@ impl SessionStore {
         Ok(last_id_in(&full))
     }
 
+    /// The record a turn should link to (gh #625 §2): the log's tip when it is a
+    /// **continuation** of `anchor` (a compaction that landed mid-turn), or
+    /// `None` when the tip belongs to a detached chain (a `/tree` branch summary,
+    /// which navigated away before appending).
+    ///
+    /// The turn keeps its own tail (`Agent::own_tail`) so its records stay
+    /// contiguous; a compaction that lands during the turn must nevertheless stay
+    /// on the path, because it replaced records the model needs to see summarized.
+    /// A detached summary must not pull the turn after it. Walking back from the
+    /// tip a bounded number of links tells the two apart with the log alone.
+    pub fn continuing_tip(
+        &self,
+        session: &Session,
+        anchor: &str,
+        max_steps: usize,
+    ) -> Result<Option<String>> {
+        use std::io::{Read, Seek, SeekFrom};
+        const TAIL: u64 = 262_144;
+        let path = session.log_path();
+        let mut file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(crate::Error::Io(source)),
+        };
+        let len = file.metadata()?.len();
+        let start = len.saturating_sub(TAIL);
+        file.seek(SeekFrom::Start(start))?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)?;
+        // id -> parent for the tail's complete lines, newest last.
+        let mut links: Vec<(String, Option<String>)> = Vec::new();
+        for line in String::from_utf8_lossy(&buf).lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+                continue;
+            };
+            let Some(id) = value.get("id").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let parent = value
+                .get("parent")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            links.push((id.to_string(), parent));
+        }
+        let Some((tip, _)) = links.last() else {
+            return Ok(None);
+        };
+        let tip = tip.clone();
+        let mut current = Some(tip.clone());
+        let mut steps = 0;
+        while let Some(id) = current {
+            if id == anchor {
+                return Ok(Some(tip));
+            }
+            if steps >= max_steps {
+                break;
+            }
+            steps += 1;
+            current = links
+                .iter()
+                .rev()
+                .find(|(record_id, _)| *record_id == id)
+                .and_then(|(_, parent)| parent.clone());
+        }
+        Ok(None)
+    }
+
     /// Read this session's records in the requested view.
     pub fn resolved(&self, session: &Session, mode: ViewMode) -> Result<ReadOutcome> {
         self.read_with(session, mode)

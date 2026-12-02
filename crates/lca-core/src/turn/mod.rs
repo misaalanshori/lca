@@ -167,6 +167,10 @@ impl Agent<'_> {
             };
         }
 
+        // Gh #625 §2: the turn's own tail starts at its user record, so the
+        // first record it appends links to that record rather than to whatever a
+        // detached summarizer may have appended in the meantime.
+        self.note_own(&turn_record_id);
         // The run boundaries headless `--mode json` and `--mode rpc`
         // reconstruct from (pi's agent/turn/message taxonomy, our names). The
         // frame owns the turn's own pair from here; the user message is opened
@@ -471,6 +475,26 @@ impl Agent<'_> {
     /// interrupted round had already been billed for).
     fn cancelled(&self) -> TurnEnd {
         TurnEnd::ok(StopReason::Cancelled)
+    }
+
+    /// The parent the turn's next record should name (gh #625 §2): the last
+    /// record **this turn** wrote, or `None` for the very first one (the store
+    /// stamps from the log's tip, which is the same record when nothing has
+    /// landed in between).
+    pub(super) fn own_parent(&self) -> lca_session::Result<Option<String>> {
+        let Some(anchor) = super::lock(&self.own_tail).clone() else {
+            return Ok(None);
+        };
+        // A compaction that landed during this turn continues the chain and must
+        // stay on it (its summary replaces records the model needs); a branch
+        // summary navigated away and must not.
+        let continuing = self.store.continuing_tip(self.session, &anchor, 16)?;
+        Ok(Some(continuing.unwrap_or(anchor)))
+    }
+
+    /// Remember a record the turn just wrote, so the next one links to it.
+    pub(super) fn note_own(&self, id: &str) {
+        *super::lock(&self.own_tail) = Some(id.to_string());
     }
 
     /// Whether a queued steer is waiting (gh #621 §4): the settle point asks

@@ -282,23 +282,21 @@ impl SessionStore {
     /// `usage`, and `custom` records are stripped unless `audit` is set
     /// (FR-SESS-7).
     pub fn export(&self, session: &Session, options: ExportOptions) -> Result<PathBuf> {
-        let resolved = self.read_with(session, ViewMode::Audit)?;
-        let records: Vec<_> = if options.audit {
+        // Gh #625 §3: the exporter writes the view the importer builds from. A
+        // user export is the **transcript** (Display: forks followed, compaction
+        // resolved); `--audit` keeps the raw walk. It used to write Audit for
+        // both, so an import of a compacted session replayed records the model
+        // never saw.
+        let mode = if options.audit {
+            ViewMode::Audit
+        } else {
+            ViewMode::Display
+        };
+        let resolved = self.read_with(session, mode)?;
+        let records = if options.audit {
             resolved.records
         } else {
-            resolved
-                .records
-                .into_iter()
-                .filter(|r| {
-                    !matches!(
-                        r,
-                        lca_protocol::Record::Permission { .. }
-                            | lca_protocol::Record::ExtensionEvent { .. }
-                            | lca_protocol::Record::Usage { .. }
-                            | lca_protocol::Record::Custom { .. }
-                    )
-                })
-                .collect()
+            strip_for_export(resolved.records)
         };
         let meta = self.meta(session)?;
         let attachments = self.attachment_map(session, &records);
@@ -321,23 +319,16 @@ impl SessionStore {
     /// attachments inlined as data URLs. Missing files resolve to
     /// their stub text, never an error.
     pub fn export_html(&self, session: &Session, options: ExportOptions) -> Result<PathBuf> {
-        let resolved = self.read_with(session, ViewMode::Audit)?;
-        let records: Vec<_> = if options.audit {
+        let mode = if options.audit {
+            ViewMode::Audit
+        } else {
+            ViewMode::Display
+        };
+        let resolved = self.read_with(session, mode)?;
+        let records = if options.audit {
             resolved.records
         } else {
-            resolved
-                .records
-                .into_iter()
-                .filter(|r| {
-                    !matches!(
-                        r,
-                        lca_protocol::Record::Permission { .. }
-                            | lca_protocol::Record::ExtensionEvent { .. }
-                            | lca_protocol::Record::Usage { .. }
-                            | lca_protocol::Record::Custom { .. }
-                    )
-                })
-                .collect()
+            strip_for_export(resolved.records)
         };
         let mut images = std::collections::BTreeMap::new();
         // gh #311: the same walker as gc and the JSON export map. A
@@ -371,4 +362,70 @@ impl SessionStore {
         write_atomic(&out, html.as_bytes())?;
         Ok(out)
     }
+}
+
+/// The user-export record set (gh #625 §3): audit-only records removed, and every
+/// surviving record's `parent` relinked to the nearest survivor.
+///
+/// Stripping used to leave a dangling `parent` - a `tool-result` whose parent was
+/// a stripped `permission` - and `ancestry` stops at a link it cannot resolve, so
+/// importing the export **silently dropped every earlier turn**. Two ways out:
+/// keep the stripped records (they carry permission answers and usage, which the
+/// export's own doc promises to leave out) or relink. Relinking keeps the
+/// promise and the chain: a survivor whose parent was stripped points at the last
+/// record that survived before it, and one with nothing before it becomes a root
+/// (which `ancestry` treats as "everything earlier is history", so nothing is
+/// lost there either).
+fn strip_for_export(records: Vec<lca_protocol::Record>) -> Vec<lca_protocol::Record> {
+    use std::collections::HashMap;
+    // id -> the nearest surviving ancestor's id (`None`: nothing survived before
+    // it, so the child becomes a root).
+    let mut redirect: HashMap<String, Option<String>> = HashMap::new();
+    let mut last_survived: Option<String> = None;
+    let mut kept = Vec::with_capacity(records.len());
+    for mut record in records {
+        if matches!(
+            record,
+            lca_protocol::Record::Permission { .. }
+                | lca_protocol::Record::ExtensionEvent { .. }
+                | lca_protocol::Record::Usage { .. }
+                | lca_protocol::Record::Custom { .. }
+        ) {
+            if let Some(id) = record.id() {
+                redirect.insert(id.to_string(), last_survived.clone());
+            }
+            continue;
+        }
+        if let Some(parent) = record.parent().map(str::to_string) {
+            let mut target = Some(parent);
+            // Follow the redirect chain, bounded: a cycle cannot exist in an
+            // append-only log, but the guard keeps a corrupt one finite.
+            for _ in 0..records_len_hint() {
+                let Some(current) = target.clone() else {
+                    break;
+                };
+                match redirect.get(&current) {
+                    Some(next) => target = next.clone(),
+                    None => break,
+                }
+            }
+            if target.as_deref() != record.parent() {
+                match target.as_deref() {
+                    Some(parent) => record.set_parent(parent),
+                    None => record.clear_parent(),
+                }
+            }
+        }
+        if let Some(id) = record.id().map(str::to_string) {
+            last_survived = Some(id);
+        }
+        kept.push(record);
+    }
+    kept
+}
+
+/// The redirect walk's bound: an append-only log's chains are finite, so this is
+/// only a guard against a corrupt file.
+fn records_len_hint() -> usize {
+    8
 }

@@ -53,6 +53,23 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- `lca session gc` no longer deletes an attachment a live turn references
+  (gh #625). A compaction on a path the user branched away from used to suppress
+  its records for everyone, so sweeping after branching back removed the image the
+  transcript was still showing. Reachability is now the displayed path: a
+  compaction suppresses only what it replaced *on that path*, a branch's
+  compaction never touches a sibling branch, and an image staged for the next
+  message (marked in the session's `.staged/` directory) is never collected.
+- An export round-trips into the same transcript (gh #625). A user export now
+  writes the view an import reads (the display view, not the audit file) and
+  relinks every surviving record whose parent was stripped, so importing an
+  exported session keeps all of its turns instead of losing everything before the
+  first stripped permission or usage row.
+- A summary that lands while a turn runs no longer captures the answer (gh #625).
+  The turn links its records to its own predecessors, so a `/tree` branch summary
+  reads as a fold beside the exchange instead of grafting the answer onto the
+  abandoned branch, while a mid-turn compaction - whose summary replaces records
+  the model must still see - stays on the turn's path.
 - A crash mid-write no longer strands a session's later turns (gh #625). A
   partial final line used to be kept, and the next record was written onto it,
   so the reader stopped at that line and every turn after it was hidden -

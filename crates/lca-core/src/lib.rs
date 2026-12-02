@@ -316,6 +316,16 @@ pub struct Agent<'a> {
     /// prefix had been sent - and the next request then narrowed its own
     /// boundary against a lie (FR-CACHE-5).
     staged_stable: std::sync::Mutex<Option<Vec<String>>>,
+    /// The last record **this turn** wrote (gh #625 §2), so every record the turn
+    /// appends names its own predecessor instead of "whatever the log's tail is
+    /// now".
+    ///
+    /// A detached summarizer (`/compact` or a `/tree` branch summary) can append
+    /// mid-turn. Stamping from the log's tail then made the turn's next record
+    /// point at the summary: the answer was grafted onto the old turn and the new
+    /// user message was orphaned. The turn's records stay contiguous because they
+    /// link to each other.
+    own_tail: std::sync::Mutex<Option<String>>,
 }
 
 impl<'a> Agent<'a> {
@@ -377,6 +387,7 @@ impl<'a> Agent<'a> {
             config,
             nested_backend: None,
             staged_stable: std::sync::Mutex::new(None),
+            own_tail: std::sync::Mutex::new(None),
         }
     }
 
