@@ -131,7 +131,16 @@ impl SessionStore {
             Tail::Complete => {}
             Tail::MissingNewline => buffer.push(b'\n'),
             Tail::Torn { dropped, offset } => {
-                file.set_len(offset)?;
+                // Windows: a handle opened for **append** holds append access
+                // only, and `SetEndOfFile` is refused on it (`Access is denied`,
+                // measured on the windows-latest runner). Truncation therefore
+                // goes through its own handle, opened for write; the append
+                // handle keeps the atomic end-of-file semantics the doc relies
+                // on for concurrent writers.
+                let truncating = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(session.log_path())?;
+                truncating.set_len(offset)?;
                 // The repair is part of the log, not a silent truncation: a
                 // reader sees one `extension-event` naming the bytes, and the
                 // turn that was in flight is the only thing lost.

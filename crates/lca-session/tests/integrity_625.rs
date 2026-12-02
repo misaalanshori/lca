@@ -356,7 +356,7 @@ fn an_append_does_not_split_a_record_across_two_writes() {
         "the record joins the buffer rather than a second write: {append}"
     );
     assert!(
-        source.contains("file.set_len(offset)"),
+        source.contains("truncating.set_len(offset)"),
         "the repair truncates the torn tail"
     );
 }
