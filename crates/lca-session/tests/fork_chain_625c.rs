@@ -121,3 +121,56 @@ fn a_siblings_record_is_not_part_of_this_chain() {
         "the chain names the parents it walked, not the sibling: {err}"
     );
 }
+
+/// A forked session's first turn hangs from the record it forked at, not from
+/// nothing (gh #625 §3).
+///
+/// The child's own log starts with a `fork-point`, so its first message's parent
+/// is that framing record. The tree's arm list skipped `fork-point`, the walk
+/// stopped at its missing parent link, and the post-fork turn rendered as a
+/// **second depth-0 root** beside the inherited history - in `/tree` the fork
+/// looked like two unrelated conversations sharing a picker.
+// Verifies: FR-UI-16 (a post-fork turn is a child of its fork point)
+#[test]
+fn a_post_fork_turn_hangs_from_its_fork_point_not_depth_zero() {
+    let store = store("fork-tree-depth");
+    let project = scratch("fork-tree-depth-project");
+    let root = store.create_session(&project, "root").expect("create");
+    store
+        .append(&root, user_record("u-a", "the message I fork at"))
+        .expect("u-a");
+    store
+        .append(&root, user_record("u-b", "a later message"))
+        .expect("u-b");
+
+    let child = store.fork(&root, "u-a").expect("fork at u-a");
+    store
+        .append(&child, user_record("u-c", "the fork continues"))
+        .expect("u-c");
+
+    let rows = store.entry_tree(&child).expect("tree");
+    let by_id: std::collections::HashMap<&str, usize> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.depth))
+        .collect();
+    assert_eq!(by_id["u-a"], 0, "the inherited message roots the tree");
+    assert_eq!(
+        by_id["u-c"],
+        1,
+        "the post-fork turn hangs from the fork point: {:?}",
+        rows.iter()
+            .map(|row| (row.id.as_str(), row.depth))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        rows.iter().filter(|row| row.depth == 0).count(),
+        1,
+        "one root, not two disconnected histories"
+    );
+    let order: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(
+        order,
+        vec!["u-a", "u-c"],
+        "the fork's child follows its parent, oldest first"
+    );
+}

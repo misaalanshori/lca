@@ -216,6 +216,15 @@ fn entry_rows(
                 lca_protocol::Record::BranchPoint { target_id, .. } => {
                     next = Some(target_id);
                 }
+                // Gh #625 §3: a fork's own records begin after a `fork-point`,
+                // which names the record they fork at. That record lives in the
+                // parent's file and is already spliced into this list, so
+                // continuing there hangs a post-fork turn from the point it was
+                // forked at - instead of rooting it at depth 0 as a second
+                // untethered message.
+                lca_protocol::Record::ForkPoint { record_id, .. } => {
+                    next = Some(record_id);
+                }
                 _ if row_text(parent).is_some() => return Some(id),
                 _ => next = parent.parent(),
             }
