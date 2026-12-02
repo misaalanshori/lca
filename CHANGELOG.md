@@ -54,6 +54,12 @@ Dates are UTC.
 
 ### Fixed
 
+- A stream cut mid-tool-call no longer runs the partial call: the decoders stop inventing a `tool-call-end`, the call is reported as incomplete, and the turn says the stream ended before the model finished (#624).
+- A CRLF (`\r\n`) or multi-line `data:` SSE stream now parses and streams, on every kit and on MCP. Layout: one shared parser replaced three partial ones, and a CRLF completion used to buffer to EOF with an invisible answer (#624).
+- Anthropic requests with parallel tool calls, a compaction, a skill injection or a steer no longer fail with `roles must alternate`: adjacent same-role messages coalesce into one turn, with tool results first (#624).
+- A rewritten `function_call_arguments.done` now reaches the call the host runs instead of being dropped, and `response.incomplete` reports the truncation rather than a clean stop (#624).
+- A reused tool-call id can no longer re-open a finished call and produce the same call twice (#624).
+
 - `lca fork` accepts a record the session inherited: a fork of a fork can be made at any message in its history, not only at one its parent wrote itself (#625).
 - A post-fork turn no longer renders as a disconnected root in `/tree`; it hangs from the record the session was forked at (#625).
 - Moving a bookmark to another message no longer leaves the old message marked while `/jump` goes to the new one, and clearing it removes the name from both (#625).

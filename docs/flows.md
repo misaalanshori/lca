@@ -330,11 +330,20 @@ sequenceDiagram
 Two rules hold at the byte level, and both are the same class: a stream must never
 lose bytes and must never lie about what it received.
 
+- **One parser, and it is incremental** (gh #624 §2). `lca_protocol::sse` is the only
+  SSE reader in the tree: the chat-completions decoder, the Responses driver, the
+  Anthropic one-shot decoder and the MCP envelope all drive it. Three copies existed and
+  each was right about something the others were wrong about - the OpenAI pair split on
+  `b"\n\n"` (so a CRLF stream buffered to EOF and a multi-line `data:` payload was
+  parsed line by line), and the MCP copy worked only on complete bodies. The parser
+  recognises `\r\n`, `\n` and `\r` line endings in any mix, joins several `data:`
+  lines into one payload with `\n`, skips `:` comments, keeps `event:` out of the
+  payload, and reassembles a boundary split across two reads.
 - **Frames are split on bytes, never on decoded text** (gh #337). HTTP byte streams do
-  not align with UTF-8 character boundaries, so buffers stay `Vec<u8>` until a complete
-  `\n\n`-terminated frame exists; only the complete frame is decoded. A codepoint may
-  straddle two network chunks inside the buffer, which is harmless - decoding per chunk
-  instead corrupts it into replacement characters.
+  not align with UTF-8 character boundaries, so the parser keeps bytes until a line ends;
+  only a complete line is decoded. A codepoint may straddle two network chunks inside the
+  buffer, which is harmless - decoding per chunk instead corrupts it into replacement
+  characters.
 - **End of stream flushes and reports** (gh #359). At EOF the trailing buffer is parsed:
   a tail carrying a `data:` line is a frame that lost its terminator, and anything else
   is surfaced as a transport error rather than dropped. A response whose body carried no
@@ -356,7 +365,9 @@ An unknown `vendor-event` kind is recorded and ignored. This is the case that ex
 
 An `error` event ends the stream. The core decides whether the error is retryable and either retries with backoff or surfaces it, keeping the session open either way. Capacity names retry even when the provider flagged the failure non-retryable (gh #202): the shared `is_capacity_error` predicate (transient overload wording, HTTP 529) drives both the wire kits' mid-stream classification and the turn loop's retry override.
 
-A stream that ends with a tool call still open is a protocol error. The accumulator reports it, the call is discarded, and the turn ends rather than calling a tool with partial arguments.
+A stream that ends with a tool call still open is a **cut**, not a finished call (gh #624 §1). The decoders do not invent the missing `tool-call-end` - only the provider's own framing states that a call is complete (`finish_reason: "tool_calls"`, `content_block_stop`, `function_call_arguments.done`) - so the accumulator reports the call as **incomplete**, nothing of that batch runs, and the turn says so. The partial text is still persisted: it is the user's. The turn's reason is `error` with a message that names the cut, not `length` with the output-limit banner: a dropped connection and an exhausted budget need different words, because only one of them is fixed by raising `max_tokens`.
+
+**A tool call id is a slot, not a list membership** (gh #624 §1). Each id keeps a state for the whole response - `open`, `closed`, or `discarded` - so a reused id cannot re-open a call that already ended, and a second start while open poisons the call (gh #305). Any recorded protocol violation refuses the whole batch: running the sibling calls of a batch whose other member was assembled across a reset boundary invokes a tool the model may never have asked for.
 
 ## Cancellation reaching a running extension call
 
