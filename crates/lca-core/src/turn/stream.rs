@@ -341,6 +341,9 @@ impl Agent<'_> {
         // Carried out on `CallResponse` so the turn can end as `Length` rather
         // than as a normal stop that merely happened to have a half-streamed call.
         let mut truncated = false;
+        // Gh #624: the stream was cut mid-call (the truncation the length banner
+        // would mis-describe).
+        let mut cut_call = false;
         let mut usage = Usage::default();
         let mut failure: Option<(String, &'static str, bool)> = None;
         // Gh #45's stream observation buffers the normalized events
@@ -519,6 +522,7 @@ impl Agent<'_> {
         let protocol_errors = accumulated.errors;
         if !accumulated.incomplete.is_empty() {
             truncated = true;
+            cut_call = true;
         }
         // Pi-name aliases dispatch as their canonical tool (gh #119):
         // one seam, before records, permission, and dispatch see the name.
@@ -555,6 +559,7 @@ impl Agent<'_> {
                 protocol_errors,
                 usage,
                 truncated,
+                cut_call,
             }),
             committed,
             accepted,

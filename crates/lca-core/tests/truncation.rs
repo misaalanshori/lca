@@ -222,11 +222,25 @@ async fn a_stream_that_ends_mid_call_is_a_truncation_not_a_call() {
     };
 
     let outcome = turn(&mut h, "write a file", &mut sink, &mut prompt).await;
+    // Gh #624: the response is marked truncated (the partial text is persisted),
+    // but the turn reports the **cut**, not the output limit: the length banner's
+    // remedy ("raise max_tokens") cannot fix a stream that broke, and the call the
+    // model was writing never ran. A dropped connection is an error the user can
+    // retry.
     assert_eq!(
         outcome.stop_reason,
-        StopReason::Length,
-        "the cut is reported as a truncation: {:?}",
+        StopReason::Error,
+        "the cut is a failure, not a budget limit: {:?}",
         outcome.error
+    );
+    assert!(
+        sink.events.iter().any(|e| matches!(
+            e,
+            TurnEvent::Error { message, retryable: true, .. }
+                if message.contains("before the model finished a tool call")
+        )),
+        "and the interface is told why, with a remedy that fits: {:?}",
+        sink.events
     );
     assert_eq!(
         sink.count(|e| matches!(e, TurnEvent::ToolStarted(_))),
@@ -234,6 +248,11 @@ async fn a_stream_that_ends_mid_call_is_a_truncation_not_a_call() {
         "a call with no end never runs"
     );
     assert_eq!(h.provider.call_count(), 1, "and is not re-attempted");
+    assert!(
+        sink.texts().contains("let me write"),
+        "the partial answer is still the user's: {:?}",
+        sink.texts()
+    );
 }
 
 // Verifies: gh #624 §1 - **a partial batch runs no call of the batch.** One
@@ -257,7 +276,7 @@ async fn a_partial_batch_runs_no_call_of_the_batch() {
     };
 
     let outcome = turn(&mut h, "do both", &mut sink, &mut prompt).await;
-    assert_eq!(outcome.stop_reason, StopReason::Length);
+    assert_eq!(outcome.stop_reason, StopReason::Error);
     assert_eq!(
         sink.count(|e| matches!(e, TurnEvent::ToolStarted(_))),
         0,

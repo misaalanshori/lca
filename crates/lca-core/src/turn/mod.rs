@@ -62,6 +62,14 @@ pub(super) struct CallResponse {
     /// The provider reported that it hit its output-token limit (gh #390 gap 1),
     /// so this response is a prefix of what the model was producing.
     pub(super) truncated: bool,
+    /// The stream was cut with a tool call still open (gh #624), so this response
+    /// is a prefix too - but by a broken transport, not by the model's budget.
+    ///
+    /// Kept apart from `truncated` because the two need different words: an
+    /// output-limit cut is worth `raise max_tokens`, and a dropped connection is
+    /// worth "retry" - telling a user to raise a token budget for a socket that
+    /// closed is the kind of copy AGENTS.md's error rule forbids.
+    pub(super) cut_call: bool,
 }
 
 /// What a turn step did: carry on, or end the turn with its outcome (gh
@@ -364,8 +372,25 @@ impl Agent<'_> {
             // error is a *consequence* of the cut, not an independent fault, and
             // reporting both would be the double-report this issue warns about.
             if response.truncated {
+                // The partial answer is the user's either way, so it is persisted
+                // before the turn ends (gh #390 gap 1).
                 if let TurnStep::End(outcome) = self.persist_response(&response, sink).await {
                     return outcome;
+                }
+                // Gh #624: **a cut call is not an output limit.** The response is a
+                // prefix because the stream broke, so the turn says that - the
+                // length banner's remedy (`raise max_tokens`) cannot fix a dropped
+                // connection, and the call the model was writing never ran.
+                if response.cut_call {
+                    let message = "the stream ended before the model finished a tool call; \
+                                   the call was not run. Retrying the turn usually works"
+                        .to_string();
+                    sink.on_event(TurnEvent::Error {
+                        message: message.clone(),
+                        class: "protocol".to_string(),
+                        retryable: true,
+                    });
+                    return TurnEnd::failed(StopReason::Error, message);
                 }
                 return TurnEnd::ok(StopReason::Length);
             }
