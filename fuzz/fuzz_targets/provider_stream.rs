@@ -35,7 +35,8 @@ fuzz_target!(|data: &[u8]| {
     }
     // A stream that ends mid-call discards the open call: it is
     // reported, never returned runnable (FR-PROV-8).
-    let (closed, _errors) = accumulator.finish(true);
+    let accumulated = accumulator.finish();
+    let closed = accumulated.calls;
     let mut total_arguments = 0usize;
     for call in &closed {
         total_arguments += call.arguments.len();

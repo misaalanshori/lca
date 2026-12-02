@@ -269,6 +269,16 @@ macro_rules! subscription_wasm_dispatcher {
                 P::ToolCallArgDelta { call_id, delta } => {
                     WasmEvent::ToolCallArgDelta((call_id, delta))
                 }
+                // Gh #624: a rewritten payload crosses as the **reserved hatch**,
+                // not a new `stream-event` case - a case would change the
+                // component's type and stop every committed guest from loading.
+                P::ToolCallArgsReplace {
+                    call_id,
+                    arguments,
+                } => WasmEvent::VendorEvent((
+                    lca_protocol::TOOL_CALL_ARGS_REPLACE_KIND.to_string(),
+                    serde_json::json!({"call_id": call_id, "arguments": arguments}).to_string(),
+                )),
                 P::ToolCallEnd { call_id } => WasmEvent::ToolCallEnd(call_id),
                 P::Usage { usage } => WasmEvent::Usage(to_wit_usage(&usage)),
                 P::Error { message, retryable } => WasmEvent::Error((message, retryable)),
