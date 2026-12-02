@@ -42,8 +42,21 @@ async fn changes_produce_unified_diffs() {
         text.contains("+Do not modify schema.rs directly."),
         "{text}"
     );
-    let quiet = check_instructions(std::slice::from_ref(&rules), &base).await;
-    assert!(quiet.is_empty(), "the baseline moved; no repeat");
+    // Gh #623: the baseline is the snapshot `messages[0]` was built from, so it
+    // does not move. The same delta is carried by **every** request that still
+    // disagrees with the disk - that is what makes the edit survive past the
+    // round that noticed it.
+    let again = check_instructions(std::slice::from_ref(&rules), &base).await;
+    assert_eq!(
+        again.len(),
+        1,
+        "the edit is still carried, not announced once"
+    );
+    assert!(
+        format!("{:?}", again[0]).contains("+Do not modify schema.rs directly."),
+        "{:?}",
+        again[0]
+    );
 }
 
 // Verifies: gh #217 (unchanged files inject nothing; a deleted file
@@ -68,15 +81,23 @@ async fn unchanged_is_silent_and_removal_reports_once() {
     std::fs::remove_file(&rules).expect("remove");
     let deltas = check_instructions(std::slice::from_ref(&rules), &base).await;
     assert_eq!(deltas.len(), 1);
+    let text = format!("{:?}", deltas[0]);
+    assert!(text.contains("no longer apply"), "{text}");
+    // Gh #623: the removal names the file. It used to send a literal `{}`
+    // placeholder, which reached the model as punctuation and identified
+    // nothing.
     assert!(
-        format!("{:?}", deltas[0]).contains("no longer apply"),
-        "{:?}",
-        deltas[0]
+        text.contains("AGENTS.md"),
+        "the removal names the path: {text}"
     );
-    assert!(
+    assert!(!text.contains("from {}"), "no placeholder survives: {text}");
+    // And it keeps reporting while the request's system prompt still carries
+    // the old text.
+    assert_eq!(
         check_instructions(std::slice::from_ref(&rules), &base)
             .await
-            .is_empty()
+            .len(),
+        1
     );
     let _ = HashMap::<String, String>::new();
 }
@@ -405,4 +426,196 @@ async fn an_instruction_delta_never_reaches_the_hoisted_root() {
         "the delta carries a legible wrapper: {text}"
     );
     assert!(text.contains("Always run tests."), "{text}");
+}
+
+// ---- gh #623: the delta is a function of the round, not of a moved baseline ----
+
+/// A harness whose provider is scripted per call, so a turn can have several
+/// rounds: the instruction rows below need a request *after* the file changed.
+struct Rounds {
+    store: lca_session::SessionStore,
+    session: lca_session::Session,
+    project: PathBuf,
+    grants: Arc<Mutex<GrantStore>>,
+}
+impl Rounds {
+    fn new(name: &str) -> (Rounds, PathBuf) {
+        let root = scratch(name);
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let store = lca_session::SessionStore::new(root.join("data"));
+        let session = store.create_session(&project, "test").expect("session");
+        let grants = Arc::new(Mutex::new(
+            GrantStore::open(&root.join("grants.json")).expect("grants"),
+        ));
+        (
+            Rounds {
+                store,
+                session,
+                project,
+                grants,
+            },
+            root,
+        )
+    }
+
+    /// Run one turn against `provider`, with `AGENTS.md` as the instruction
+    /// source, returning the requests it made.
+    async fn turn(
+        &mut self,
+        provider: &lca_testkit::FakeProvider,
+        baseline: &Arc<Mutex<InstructionBaseline>>,
+        input: &str,
+    ) -> Vec<CompletionRequest> {
+        let before = provider.requests().len();
+        let rules = self.project.join("AGENTS.md");
+        let config = AgentConfig {
+            provider: "fake".to_string(),
+            model: "faux-1".to_string(),
+            retry_base_delay: std::time::Duration::ZERO,
+            system_prompt: "You are LCA, a coding agent.".to_string(),
+            instruction_sources: vec![rules],
+            instruction_baseline: baseline.clone(),
+            ..AgentConfig::default()
+        };
+        let mut tools = lca_tools::ToolExecutor::new(
+            Arc::new(lca_tools::NativeOps::default()),
+            self.project.clone(),
+            self.project.clone(),
+            65536,
+            Some(std::time::Duration::from_secs(30)),
+        );
+        let mut prompt = Allow;
+        let mut agent = Agent::new(
+            &self.store,
+            &self.session,
+            provider,
+            &mut tools,
+            self.grants.clone(),
+            &mut prompt,
+            None,
+            config,
+        );
+        let cancel = lca_tools::CancelFlag::new();
+        let mut sink = Sink;
+        let outcome = agent.run_turn(input, &mut sink, &cancel).await;
+        assert_eq!(outcome.status, TurnStatus::Ok, "{outcome:?}");
+        provider.requests()[before..].to_vec()
+    }
+}
+
+/// Every message's text in a request, joined (the delta lands as a message).
+fn request_text(request: &CompletionRequest) -> String {
+    request
+        .messages
+        .iter()
+        .map(|message| format!("{message:?}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The **instruction delta** messages a request carries.
+///
+/// Not `request_text`: a tool call that writes `AGENTS.md` carries the new file
+/// body in its own arguments, so a substring search over the whole request finds
+/// the text whether or not the delta was emitted. The first version of these
+/// rows passed for exactly that reason, and the mutants caught it.
+fn instruction_deltas(request: &CompletionRequest) -> Vec<String> {
+    request
+        .messages
+        .iter()
+        .flat_map(|message| message.content.iter())
+        .filter_map(|block| match block {
+            lca_protocol::ContentBlock::Text { text } => Some(text.clone()),
+            _ => None,
+        })
+        .filter(|text| text.starts_with("[instructions changed]"))
+        .collect()
+}
+
+// Verifies: gh #623 §2 - **an instruction edit reaches the round in which it
+// happened, and every round after it.** The model edits `AGENTS.md` with the
+// `write` tool during round 1; round 2's request must carry the change. The old
+// baseline advanced on the first-round-only check, so a mid-turn edit was
+// invisible to the very round that followed it.
+#[tokio::test]
+async fn an_instruction_edit_in_round_three_reaches_round_three() {
+    let (mut rounds, _root) = Rounds::new("instr-round-three");
+    let rules = rounds.project.join("AGENTS.md");
+    std::fs::write(&rules, "Be brief.\n").expect("write");
+    let baseline = Arc::new(Mutex::new(InstructionBaseline::default()));
+    let provider = lca_testkit::FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call(
+                "write",
+                "{\"path\":\"AGENTS.md\",\"content\":\"Be brief.\\nAlways run the tests.\\n\"}",
+            )
+            .usage(lca_testkit::fake_usage(10, 5, 0, 0))
+        })
+        .turn(|t| t.text("done").usage(lca_testkit::fake_usage(10, 5, 0, 0)))
+        .turn(|t| t.text("later").usage(lca_testkit::fake_usage(10, 5, 0, 0)))
+        .build();
+    let requests = rounds
+        .turn(&provider, &baseline, "edit your instructions")
+        .await;
+    assert_eq!(requests.len(), 2, "the tool round, then the answer");
+    assert_eq!(
+        std::fs::read_to_string(&rules).expect("read"),
+        "Be brief.\nAlways run the tests.\n",
+        "the tool wrote the file"
+    );
+    assert!(
+        instruction_deltas(&requests[0]).is_empty(),
+        "round one predates the edit: {:?}",
+        instruction_deltas(&requests[0])
+    );
+    let second = instruction_deltas(&requests[1]);
+    assert_eq!(second.len(), 1, "round two carries one delta: {second:?}");
+    assert!(
+        second[0].contains("Always run the tests."),
+        "and it is the edit the round just made: {second:?}"
+    );
+
+    // And a later turn still carries it: the system prompt never changed, so
+    // the delta must keep arriving rather than being announced once.
+    let later = rounds.turn(&provider, &baseline, "and now?").await;
+    assert_eq!(later.len(), 1);
+    let carried = instruction_deltas(&later[0]);
+    assert_eq!(
+        carried.len(),
+        1,
+        "the next turn still carries the delta, rather than announcing it once: {carried:?}"
+    );
+    assert!(carried[0].contains("Always run the tests."), "{carried:?}");
+}
+
+// Verifies: gh #623 §2 - a **deleted** instruction file is a removal that names
+// the path. The old wording was the literal string "The instructions from {}
+// no longer apply." - the `{}` of a missing `format!` - so the model was told a
+// placeholder had expired.
+#[tokio::test]
+async fn a_deleted_instruction_file_is_a_removal_not_an_empty_object() {
+    let (mut rounds, _root) = Rounds::new("instr-deleted");
+    let rules = rounds.project.join("AGENTS.md");
+    std::fs::write(&rules, "Be brief.\n").expect("write");
+    let baseline = Arc::new(Mutex::new(InstructionBaseline::default()));
+    let provider = lca_testkit::FakeProvider::builder()
+        .turn(|t| t.text("first").usage(lca_testkit::fake_usage(10, 5, 0, 0)))
+        .turn(|t| t.text("second").usage(lca_testkit::fake_usage(10, 5, 0, 0)))
+        .build();
+    let first = rounds.turn(&provider, &baseline, "hello").await;
+    assert_eq!(first.len(), 1);
+    assert!(!request_text(&first[0]).contains("no longer apply"));
+
+    std::fs::remove_file(&rules).expect("remove");
+    let second = rounds.turn(&provider, &baseline, "again").await;
+    let deltas = instruction_deltas(&second[0]);
+    assert_eq!(deltas.len(), 1, "the removal is stated: {deltas:?}");
+    let text = &deltas[0];
+    assert!(text.contains("no longer apply"), "{text}");
+    assert!(text.contains("AGENTS.md"), "and it names the file: {text}");
+    assert!(
+        !text.contains("{}"),
+        "no empty object or placeholder reaches the model: {text}"
+    );
 }

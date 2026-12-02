@@ -59,6 +59,11 @@ pub(super) struct Attempt {
     /// consumer holds text from this attempt and a second one would be painted
     /// over it.
     pub(super) committed: bool,
+    /// Whether the request **reached the provider** (gh #623): the stream
+    /// produced any event, or the producer returned without an error. A
+    /// transport failure before the first byte means the request was never
+    /// accepted, so the cache claim it staged must not be committed.
+    pub(super) accepted: bool,
 }
 
 /// Why one attempt did not produce a response, and what it billed first.
@@ -87,6 +92,21 @@ impl AttemptFail {
 }
 
 impl Agent<'_> {
+    /// Commit the cache claim staged for the request the provider just accepted
+    /// (gh #623, FR-CACHE-5).
+    fn commit_staged_stable(&self) {
+        let staged = crate::lock(&self.staged_stable).take();
+        if let Some(fingerprints) = staged {
+            *crate::lock(&self.config.sent_stable) = Some(fingerprints);
+        }
+    }
+
+    /// Drop the staged claim: the request never reached the provider, so the
+    /// next one must not believe it was sent.
+    fn discard_staged_stable(&self) {
+        *crate::lock(&self.staged_stable) = None;
+    }
+
     /// Replay one closed stream to `hooks-stream` observers (gh #45),
     /// in arrival order, labeled with the producing provider+model.
     /// Observation only: nothing here steers the turn.
@@ -145,6 +165,9 @@ impl Agent<'_> {
         // Gh #621 §3: every attempt that reported usage before failing adds to
         // this, and every exit carries it - a failed call is billed.
         let mut billed = Usage::default();
+        // Gh #623: whether *any* attempt got a response. The staged cache claim
+        // is committed only if one did; every other exit discards it.
+        let mut reached_provider = false;
         // Gh #621 §2: **one assistant message per call**, opened here rather
         // than per attempt. The retry that used to open a second one was how
         // two attempts' text ended up concatenated in every consumer that
@@ -159,14 +182,26 @@ impl Agent<'_> {
                     if attempt > 0 {
                         sink.on_event(TurnEvent::RetryFinished { success: true });
                     }
+                    // Gh #623: the provider answered, so the prefix this
+                    // request staged is genuinely sent.
+                    self.commit_staged_stable();
                     return Ok(response);
                 }
                 Attempt {
                     response: Err(failure),
                     committed,
+                    accepted,
                 } => {
                     super::accumulate_usage(&mut billed, &failure.billed);
+                    if accepted {
+                        reached_provider = true;
+                    }
                     if failure.cancelled {
+                        if reached_provider {
+                            self.commit_staged_stable();
+                        } else {
+                            self.discard_staged_stable();
+                        }
                         return Err(CallFail::Cancelled {
                             billed: Box::new(billed),
                         });
@@ -254,6 +289,14 @@ impl Agent<'_> {
                     } else {
                         message
                     };
+                    // Gh #623: a failure *after* the provider answered still
+                    // means the prompt was read, so the claim stands; a failure
+                    // before it (a 429, a refused connection) discards it.
+                    if reached_provider {
+                        self.commit_staged_stable();
+                    } else {
+                        self.discard_staged_stable();
+                    }
                     return Err(CallFail::Provider {
                         message,
                         class,
@@ -302,6 +345,10 @@ impl Agent<'_> {
         // Gh #621 §2: set by the first event the consumer paints. From here a
         // retry cannot be honest, and `provider_call` says so.
         let mut committed = false;
+        // Gh #623: set by the first event of any kind (or a clean producer
+        // return): the request reached the provider, so its staged cache claim
+        // may be committed.
+        let mut accepted = false;
         // Gh #464: the generation span, stamped here - where the events are
         // consumed - rather than in whatever thread renders the footer.
         let mut span = Span::default();
@@ -325,10 +372,12 @@ impl Agent<'_> {
                             billed: usage,
                         }),
                         committed,
+                        accepted,
                     };
                 }
                 item = rx.recv() => match item {
                     Some(StreamEvent::TextDelta { delta }) => {
+                        accepted = true;
                         committed = true;
                         stream_log.push(StreamEvent::TextDelta { delta: delta.clone() });
                         text.push_str(&delta);
@@ -336,6 +385,7 @@ impl Agent<'_> {
                         sink.on_event(TurnEvent::TextDelta(delta));
                     }
                     Some(StreamEvent::ReasoningDelta { delta }) => {
+                        accepted = true;
                         committed = true;
                         stream_log.push(StreamEvent::ReasoningDelta { delta: delta.clone() });
                         reasoning.push_str(&delta);
@@ -347,6 +397,7 @@ impl Agent<'_> {
                     | StreamEvent::ToolCallEnd { .. })) => {
                         // A tool-call delta is a card the consumer paints, so it
                         // commits the attempt exactly as text does.
+                        accepted = true;
                         committed = true;
                         stream_log.push(event.clone());
                         acc.handle(event)
@@ -361,10 +412,14 @@ impl Agent<'_> {
                         note_signature(&mut signature, &payload);
                     }
                     Some(StreamEvent::Usage { usage: reported }) => {
+                        accepted = true;
                         stream_log.push(StreamEvent::Usage { usage: reported.clone() });
                         usage.absorb(&reported);
                     }
                     Some(StreamEvent::Error { message, retryable }) => {
+                        // An error *frame* means the provider answered: the
+                        // request was accepted and the prompt was read.
+                        accepted = true;
                         stream_log.push(StreamEvent::Error { message: message.clone(), retryable });
                         failure = Some((message, "transport", retryable));
                         break;
@@ -383,9 +438,12 @@ impl Agent<'_> {
                     None => break,
                 },
                 produced = &mut producer => {
-                    // The producer finished; drain whatever it buffered.
-                    if let Err(err) = produced {
-                        failure = Some((err.message, err.class, err.retryable));
+                    // The producer finished; drain whatever it buffered. A
+                    // producer that returned `Ok` (even with no events) got a
+                    // response from the provider.
+                    match produced {
+                        Ok(()) => accepted = true,
+                        Err(err) => failure = Some((err.message, err.class, err.retryable)),
                     }
                     while let Some(item) = rx.recv().await {
                         match item {
@@ -442,6 +500,7 @@ impl Agent<'_> {
             return Attempt {
                 response: Err(AttemptFail::provider(message, class, retryable, usage)),
                 committed,
+                accepted,
             };
         }
         let (mut calls, protocol_errors) = acc.finish(natural_end);
@@ -482,6 +541,7 @@ impl Agent<'_> {
                 truncated,
             }),
             committed,
+            accepted,
         }
     }
 }

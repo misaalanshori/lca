@@ -305,6 +305,17 @@ pub struct Agent<'a> {
     /// the turn totals). `None` keeps the old shape - tool guests
     /// cannot complete, exactly as before.
     nested_backend: Option<Arc<dyn lca_tools::CompletionBackend>>,
+    /// Gh #623: the cache claim for the request being assembled, held until the
+    /// provider **accepts** it.
+    ///
+    /// `narrow_stable_prefix` stages the fingerprints it computed; the provider
+    /// call commits them (into `AgentConfig::sent_stable`) when the request
+    /// reached the provider and discards them when it did not. The claim used to
+    /// be written at assembly time, so a request that failed before any byte
+    /// arrived (a 429, a connection refused) told the next request that its
+    /// prefix had been sent - and the next request then narrowed its own
+    /// boundary against a lie (FR-CACHE-5).
+    staged_stable: std::sync::Mutex<Option<Vec<String>>>,
 }
 
 impl<'a> Agent<'a> {
@@ -365,6 +376,7 @@ impl<'a> Agent<'a> {
             proposals,
             config,
             nested_backend: None,
+            staged_stable: std::sync::Mutex::new(None),
         }
     }
 

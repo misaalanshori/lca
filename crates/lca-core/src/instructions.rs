@@ -1,13 +1,22 @@
 //! Mid-session instruction updates (gh #217, OpenCode's
 //! `InstructionDiscovery.renderUpdate` shape): the host snapshots
-//! instruction sources at startup; each turn re-scans them, and a
-//! change appends a unified diff as a trailing system message while
-//! `messages[0]` stays byte-identical (FR-CACHE-5, ADR-0017).
+//! instruction sources at startup; a change appends a unified diff as a
+//! trailing message while `messages[0]` stays byte-identical (FR-CACHE-5,
+//! ADR-0017).
+//!
+//! Gh #623 made the baseline a **snapshot**, not an accumulator. It used to
+//! advance to the newly seen bodies on every scan, which meant that an edit was
+//! announced once - in the round that happened to run the check - and never
+//! again: `messages[0]` still carried the *startup* text, so round 3 of the same
+//! turn, and every later turn, received the old instructions with no diff. The
+//! baseline is now what the request's system prompt was built from and it never
+//! moves, so the delta is a function of the round: every request that needs it
+//! carries it, and the check is no longer first-round-only.
 //!
 //! The baseline lives behind an `Arc<Mutex<..>>` in
 //! [`crate::AgentConfig`],
 //! so hosts that rebuild the config per generation keep one session
-//! baseline without extra state.
+//! snapshot without extra state.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,23 +24,28 @@ use std::sync::{Arc, Mutex};
 
 use lca_protocol::{ChatMessage, MessageRole};
 
-/// The session's instruction baseline: last-seen bodies by path, plus
-/// whether the startup scan already adopted them (the first scan is
-/// always silent - adoption, not a change).
+/// The session's instruction baseline: the bodies the request's system prompt
+/// was built from (the first scan), or `None` before that scan.
+///
+/// It is a snapshot on purpose (gh #623): the diff a request carries is measured
+/// against what `messages[0]` says, so it must not advance as the files change.
 #[derive(Debug, Default)]
 pub struct InstructionBaseline {
-    primed: bool,
-    bodies: HashMap<PathBuf, String>,
+    snapshot: Option<HashMap<PathBuf, String>>,
 }
 
 /// The shareable baseline handle [`crate::AgentConfig`] carries.
 pub type SharedBaseline = Arc<Mutex<InstructionBaseline>>;
 
-/// Re-scan `sources` against the baseline, returning one trailing
-/// system message per change: unified diffs for edits (the full text
-/// when shorter than its diff), the full text for new files, and a
-/// retirement note for deletions. Unchanged files and the priming
-/// scan produce nothing. The baseline updates in place.
+/// Re-scan `sources` against the snapshot, returning one trailing message per
+/// difference: a unified diff for an edit (the full text when shorter than its
+/// diff), the full text for a file that did not exist at startup, and a
+/// retirement note naming the path for one that is gone.
+///
+/// The first scan adopts the files silently and never changes again, so a
+/// caller may run this on **every** round: unchanged files produce nothing, and
+/// a change keeps producing the same cumulative delta for as long as the
+/// request's system prompt disagrees with the disk (gh #623).
 pub async fn check_instructions(
     sources: &[PathBuf],
     baseline: &SharedBaseline,
@@ -44,26 +58,30 @@ pub async fn check_instructions(
     }
     let mut guard = lock(baseline);
     let mut deltas = Vec::new();
-    if !guard.primed {
-        guard.primed = true;
-        guard.bodies = seen;
+    let Some(snapshot) = guard.snapshot.as_ref() else {
+        // The priming scan adopts what `messages[0]` is built from. It says
+        // nothing: the request already carries the text.
+        guard.snapshot = Some(seen);
         return deltas;
-    }
+    };
     for (path, body) in &seen {
-        match guard.bodies.get(path) {
+        match snapshot.get(path) {
             None => deltas.push(new_instructions(path, body)),
             Some(before) if before != body => deltas.push(changed_instructions(path, before, body)),
             _ => {}
         }
     }
-    for path in guard.bodies.keys() {
+    for path in snapshot.keys() {
         if !seen.contains_key(path) {
-            deltas.push(wrapped(
-                "The instructions from {} no longer apply.".to_string(),
-            ));
+            // Gh #623: name the file. This used to send the literal text "The
+            // instructions from {} no longer apply." - a `{}` placeholder that
+            // reached the model as punctuation.
+            deltas.push(wrapped(format!(
+                "The instructions from {} no longer apply.",
+                path.display()
+            )));
         }
     }
-    guard.bodies = seen;
     deltas
 }
 

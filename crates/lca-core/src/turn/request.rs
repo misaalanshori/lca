@@ -143,7 +143,7 @@ impl Agent<'_> {
             lca_tools::skills::transform(messages, &skills, self.config.skills_inject_matched)
         };
         let mut messages = messages;
-        messages.extend(self.instruction_deltas(first_round).await);
+        messages.extend(self.instruction_deltas().await);
         // Gh #275: the cap is computed on the POST-transform list. A
         // transform that inserts a message before the current turn's user
         // message shifts every index after it, so a cap computed on the
@@ -161,13 +161,18 @@ impl Agent<'_> {
         TurnStep::Continue(self.build_request(messages, stable_prefix))
     }
 
-    /// Gh #217's turn-boundary instruction check: re-scan the
-    /// startup snapshotted sources on the first round and append any
-    /// deltas as trailing system messages (the skills-merge position),
-    /// so `messages[0]` stays byte-identical and the stable prefix
-    /// advances naturally instead of collapsing.
-    pub(super) async fn instruction_deltas(&self, first_round: bool) -> Vec<ChatMessage> {
-        if !first_round || self.config.instruction_sources.is_empty() {
+    /// Gh #217's instruction check: re-scan the startup-snapshotted sources and
+    /// append the difference as trailing messages (the skills-merge position),
+    /// so `messages[0]` stays byte-identical and the stable prefix advances
+    /// naturally instead of collapsing.
+    ///
+    /// Gh #623: this runs on **every** round, not only the first. The baseline
+    /// is the snapshot `messages[0]` was built from and never advances, so an
+    /// edit that lands between round 2 and round 3 reaches round 3 (and every
+    /// later turn) instead of being announced once into a request that the next
+    /// round rebuilt without it.
+    pub(super) async fn instruction_deltas(&self) -> Vec<ChatMessage> {
+        if self.config.instruction_sources.is_empty() {
             return Vec::new();
         }
         crate::instructions::check_instructions(
@@ -280,10 +285,12 @@ impl Agent<'_> {
                 stable_prefix = previously_sent;
             }
         }
-        // Store the FULL list actually sent (the divergence basis is content,
-        // not the previous claim).
-        *crate::lock(&self.config.sent_stable) =
-            Some(messages.iter().map(stable_fingerprint).collect());
+        // Stage the FULL list actually sent (the divergence basis is content,
+        // not the previous claim). Gh #623: **staged, not committed** - the
+        // provider call commits it when the request was accepted, and discards
+        // it when the request never reached the provider. Writing it here made a
+        // failed call claim a prefix that was never sent (FR-CACHE-5).
+        *crate::lock(&self.staged_stable) = Some(messages.iter().map(stable_fingerprint).collect());
         stable_prefix
     }
 
