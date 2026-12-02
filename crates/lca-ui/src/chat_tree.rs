@@ -369,6 +369,14 @@ impl TreePicker {
             prefix.push((Role::Accent, "\u{2022} ".to_string()));
         }
         let mut body: Vec<Segment> = Vec::new();
+        // pi paints the bookmark **before** the row's own text
+        // (`prefixPart + label + content`, warning role, trailing space), so
+        // every mark lands in the same column and a scan down the list finds
+        // them. Gh #625 §3: it used to trail the row, which read as part of the
+        // message.
+        if let Some(label) = &row.label {
+            body.push((Role::Warning, format!("[{label}] ")));
+        }
         let text = |segment: &str| (Role::Text, segment.to_string());
         match row.kind {
             TreeRowKind::User => {
@@ -402,9 +410,6 @@ impl TreePicker {
                 body.push((Role::CustomMessageLabel, "message: ".to_string()));
                 body.push(text(&row.text));
             }
-        }
-        if let Some(label) = &row.label {
-            body.push((Role::Warning, format!(" [{label}]")));
         }
         if row.live {
             body.push(text(" \u{25c0}"));

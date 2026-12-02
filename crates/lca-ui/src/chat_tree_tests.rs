@@ -1066,3 +1066,40 @@ fn a_tool_result_row_paints_the_resolved_call_label() {
         "the opaque head gives way to the resolved call:\n{painted:#?}"
     );
 }
+
+// Verifies: gh #394 / gh #625 §3 - a bookmark paints **before** the row's text,
+// the way pi's tree-selector assembles `prefixPart + label + content`: a marked
+// row reads `[wip] user: the question`, never `user: the question [wip]`.
+// Measured against pi 1.3.0 side by side (its label is `warning` with a trailing
+// space, which is what puts every mark in one column).
+#[test]
+fn a_bookmark_paints_before_the_row_text_like_pi() {
+    use crate::chat_pickers::{TreeFilter, TreePicker};
+    use crate::state::{TreeRow, TreeRowKind};
+    let row = |id: &str, text: &str, label: Option<&str>| TreeRow {
+        id: id.to_string(),
+        depth: 0,
+        kind: TreeRowKind::User,
+        text: text.to_string(),
+        call: None,
+        label: label.map(str::to_string),
+        live: false,
+        live_leaf: false,
+    };
+    let painted = strip(
+        &TreePicker::new(
+            vec![row("u1", "the question", Some("wip"))],
+            TreeFilter::Default,
+        )
+        .paint_rows(&crate::theme::Theme::plain(), usize::MAX),
+    )
+    .join("\n");
+    assert!(
+        painted.contains("[wip] user: the question"),
+        "the mark leads the row, pi's order: {painted:?}"
+    );
+    assert!(
+        !painted.contains("the question [wip]"),
+        "and does not trail it: {painted:?}"
+    );
+}
