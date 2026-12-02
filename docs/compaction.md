@@ -78,20 +78,41 @@ from the log, or the session start) to the keep-recent window's head.
 The window walks back from the turn accumulating eras — an assistant
 call's context size, other records inheriting the following call's —
 and keeps everything within `keep_recent_tokens` of the latest call
-(`0` keeps nothing: the whole range summarizes). The head then snaps
-back past tool-pair interiors: a kept tool result rejoins its call, a
-summarized call rejoins its kept result. A call and its results never
-split across the cut. The record anchors the boundary in `first_kept_id`,
-so the next compaction starts there.
+(`0` keeps nothing: the whole range summarizes). The head then **snaps
+to a unit boundary** (gh #623): the log is partitioned into indivisible
+units — an assistant step with every tool call, permission and result it
+declared, or one standalone record — and a head that lands inside a unit
+moves to the nearer of that unit's two ends. A call and its results never
+split across the cut, and neither does a call and the assistant that
+declared it. The record anchors the boundary in `first_kept_id`, so the
+next compaction starts there.
 
-## Split spans (phase 2)
+**What enforces it.** `assemble::units::transcript_units` is the one
+partition, and three consumers read it rather than re-deciding:
+`plan_cut` (the snap above), `assemble_with` (a tool call attaches to its
+own unit's assistant; a tool result whose unit declared no such `call_id`
+is *refused* and counted, so a log that a pre-#623 cut already bricked
+still assembles into a request providers accept), and the `ContextEdit`
+omission path (omitting a unit's assistant hides its calls and results
+with it instead of grafting them onto an earlier turn). The rule used to
+live in two retreat loops that knew only `ToolCall`/`ToolResult`, which
+is how a `Permission` between a call and its result could become a cut
+point.
 
-Records are atomic, so a span straddling the cut splits at record
-granularity: the span head and prefix summarize with the range, the
-tail stays verbatim from the window head, and the tool-pair rule
-still holds across the split. (Divergence, documented: pi splits
-inside one turn with a dedicated prefix prompt and a merged second
-summary; LCA's single summary covers prefix and history together.)
+## Split spans (phase 2; corrected by gh #623)
+
+Records are atomic, so a turn that straddles the cut splits at record
+granularity between units: the units before the head summarize with the
+range, the units after it stay verbatim. A **tool-calling step is one
+unit** and does not split at all — the earlier text here said the span
+head summarized while its tail stayed, which is precisely the cut that
+left an assistant summarized with its calls and results kept. The wire
+rejects such a request (`role: tool` must follow the assistant that
+declared its `call_id`), and because the log is append-only the session
+stayed broken. A head that lands inside a step now moves to the step's
+nearer boundary instead. (Divergence, documented: pi splits inside one
+turn with a dedicated prefix prompt and a merged second summary; LCA's
+single summary covers prefix and history together.)
 
 ## Iterative summaries (phase 2)
 

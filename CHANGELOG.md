@@ -53,6 +53,17 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- Compaction can no longer summarize an assistant step while keeping its tool
+  calls and results (gh #623). That cut left a `role: tool` message with no
+  declaring assistant in every later request - a permanent HTTP 400, because the
+  session log is append-only. The cut now moves to the nearest boundary of an
+  indivisible unit (an assistant step and everything it declared), the assembly
+  refuses a tool result whose declaring assistant is gone, and a `context-edit`
+  omission hides a step whole instead of grafting its calls onto an earlier
+  turn. Two smaller fixes ride with it: a tool call reaches the wire once rather
+  than twice, and an instruction edit now survives the round it happened in
+  (and every later turn) instead of being announced once, while a deleted
+  instruction file says which file instead of `{}`.
 - A turn's framing events now pair on **every** exit (gh #621): a turn that
   fails to start, fails mid-round or is cancelled emits its `turn-end`, and an
   assistant message or tool card that was opened closes with its own end. A

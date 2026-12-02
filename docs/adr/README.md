@@ -74,6 +74,7 @@ Status is one of: proposed, accepted, superseded by ADR-NNNN, or deprecated.
 | 0053 | Tools declare their output schema, and the host refuses a payload that disagrees | Accepted | ABI 0.7 (gh #353) |
 | 0054 | The closed vocabularies that cross the ABI are enums | Accepted | ABI 0.7 (gh #149) |
 | 0055 | The turn's framing is a guard, and a committed stream is not retried | Accepted | gh #621 |
+| 0056 | The transcript partitions into indivisible units | Accepted | gh #623 |
 
 ADR-0001 is proposed rather than accepted because Phase 0 measures the numbers that justify it. Every other record can be accepted on reasoning alone.
 
