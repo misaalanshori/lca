@@ -448,3 +448,178 @@ fn the_handle_declares_the_worlds_the_turn_boundary_needs() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---------------------------------------------------------------------------
+// Gh #634: scan before trim, every match per chunk, and stated anchoring.
+//
+// The shipped matcher trimmed its 4,096-byte window *before* running the rules,
+// so a delta larger than the window had its leading bytes dropped un-scanned -
+// a secret at byte 100 of a 6 KB chunk was invisible. It also took one `find()`
+// per rule per feed, so a second occurrence in the same chunk was skipped, and
+// it sliced `&window[from..]`, which made `^` match at the cursor (mid-line).
+// ---------------------------------------------------------------------------
+
+/// One rule that fires on a marker.
+fn one_rule(pattern: &str) -> Vec<Rule> {
+    parse_rules_toml(&format!(
+        "[[rule]]\nid = \"marker\"\npattern = '{pattern}'\nreminder = \"seen\"\n"
+    ))
+    .expect("parse")
+}
+
+// Verifies: gh #634 - **a match in the trimmed head is seen.** One 6 KB chunk
+// with the secret near its start: the pre-fix order dropped everything before
+// the last 4,096 bytes without scanning it, so the guard reported nothing.
+#[test]
+fn a_match_in_the_trimmed_head_is_seen() {
+    let mut scanner = Scanner::new(one_rule("AKIA[0-9A-Z]{16}"));
+    let mut chunk = String::from("prefix ");
+    chunk.push_str("AKIAIOSFODNN7EXAMPLE");
+    chunk.push_str(&"x".repeat(6_000));
+    let matches = scanner.feed("text-delta", &chunk);
+    assert_eq!(
+        matches.len(),
+        1,
+        "the secret at byte 7 of a 6 KB chunk must be scanned before the trim"
+    );
+    assert_eq!(matches[0].rule, "marker");
+    // And the window is still bounded after the scan.
+    assert!(
+        scanner.buffered() <= stream_guard::WINDOW_CHARS,
+        "the scan does not unbound the window: {}",
+        scanner.buffered()
+    );
+}
+
+// Verifies: gh #634 - **two matches in one chunk are both seen.** The shipped
+// `find` reported the first and advanced the cursor past the whole span, so the
+// second occurrence in the same delta was never examined.
+#[test]
+fn two_matches_in_one_chunk_are_both_seen() {
+    let mut scanner = Scanner::new(one_rule("opt\\.unwrap\\(\\)"));
+    let matches = scanner.feed("text-delta", "a opt.unwrap() b opt.unwrap() c");
+    assert_eq!(
+        matches.len(),
+        2,
+        "both occurrences in one delta are reported: {matches:?}"
+    );
+    // The next delta does not re-report either of them.
+    assert!(
+        scanner.feed("text-delta", " still going").is_empty(),
+        "the cursor advanced past the last reported span"
+    );
+}
+
+// Verifies: gh #634 - **`^` does not match mid-line.** A `^`-anchored rule fires
+// at the stream's start and nowhere else.
+//
+// The defect needs the cursor to have advanced: the shipped matcher sliced
+// `&window[from..]`, so after the rule's first match the next slice began at the
+// cursor and `^` matched *there* - mid-line. The first occurrence is the control
+// (the anchor really does fire at the stream's start).
+#[test]
+fn a_caret_does_not_match_mid_line() {
+    let mut scanner = Scanner::new(one_rule("^SECRET"));
+    // The stream's real start: the anchor holds.
+    let at_start = scanner.feed("text-delta", "SECRET");
+    assert_eq!(at_start.len(), 1, "the stream's own start still matches");
+    // The cursor now sits at the end of that span, so the next delta starts
+    // exactly there - which is where a sliced haystack (`&window[from..]`) made
+    // `^` look like a start, mid-text.
+    let mid_line = scanner.feed("text-delta", "SECRET");
+    assert!(
+        mid_line.is_empty(),
+        "`^` is the stream's start, never the scan cursor: {mid_line:?}"
+    );
+}
+
+// Verifies: gh #634 - the multi-line form keeps working, which is what makes the
+// convention usable: `(?m)^` matches at a line start because the retained window
+// still holds the `\n` that makes it one.
+#[test]
+fn a_multiline_caret_still_matches_at_a_line_start() {
+    let mut scanner = Scanner::new(one_rule("(?m)^SECRET"));
+    assert!(scanner.feed("text-delta", "harmless line\n").is_empty());
+    let hit = scanner.feed("text-delta", "SECRET starts this line");
+    assert_eq!(hit.len(), 1, "a real line start still matches: {hit:?}");
+}
+
+// Verifies: gh #634 - after a trim, the window's offset 0 is not the stream's
+// start, so a `\A`-anchored rule cannot fire there either. This is the case the
+// `dropped` counter exists for.
+#[test]
+fn an_anchor_does_not_fire_at_a_trimmed_windows_start() {
+    let mut scanner = Scanner::new(one_rule("\\ASECRET"));
+    // Fill past the window so the front is trimmed away.
+    scanner.feed("text-delta", &"x".repeat(stream_guard::WINDOW_CHARS + 512));
+    let after_trim = scanner.feed("text-delta", "SECRET right after the trim");
+    assert!(
+        after_trim.is_empty(),
+        "`\\A` is the stream's start, not the window's: {after_trim:?}"
+    );
+}
+
+// Verifies: gh #634 - **the status line's badge is per turn.** The shipped reset
+// cleared the window and left `last_match` set, so the rule that fired on turn N
+// stayed on the status line for the rest of the session.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_status_badge_clears_at_the_next_turn() {
+    use lca_ext_abi::ExtensionDispatch;
+    let root = std::env::temp_dir().join(format!("lca-sg-badge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["project", "private", "config", "data", "tmp"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    // `private` is per extension: `<private root>/<name>/`.
+    let private = root.join("private").join("stream-guard");
+    std::fs::create_dir_all(&private).expect("mkdir private");
+    std::fs::write(
+        private.join("rules.toml"),
+        "[[rule]]\nid = \"no-unwrap\"\npattern = 'unwrap'\nreminder = \"avoid unwrap\"\n",
+    )
+    .expect("write the global rules");
+    let prompt: std::sync::Arc<std::sync::Mutex<dyn lca_permissions::PermissionPrompt>> =
+        std::sync::Arc::new(std::sync::Mutex::new(DenyPrompt));
+    let store = std::sync::Arc::new(std::sync::Mutex::new(
+        lca_permissions::GrantStore::open(&root.join("grants.json")).expect("grants"),
+    ));
+    let cap = std::sync::Arc::new(lca_tools::Capabilities::new(
+        "stream-guard",
+        stream_guard::manifest_grants(),
+        lca_permissions::ScopeRoots {
+            workspace: root.join("project"),
+            private: root.join("private"),
+            home_config: root.join("config"),
+            temp: root.join("tmp"),
+            state_dir: root.join("data"),
+        },
+        prompt,
+        store,
+        root.join("project"),
+        None,
+    ));
+    let handle = stream_guard::StreamGuard::new(cap, true);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        handle
+            .on_stream_event("p", "m", "text-delta", "let x = opt.unwrap();")
+            .await
+            .expect("stream event");
+    });
+    assert!(
+        handle.render("status-line").expect("render").is_some(),
+        "the badge reports the rule that fired"
+    );
+    runtime.block_on(async {
+        handle.on_pre_turn().await.expect("pre-turn");
+    });
+    assert!(
+        handle.render("status-line").expect("render").is_none(),
+        "the next turn starts with a clean status line"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

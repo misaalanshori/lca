@@ -69,6 +69,28 @@ Dates are UTC.
 
 ### Fixed
 
+- **`hash_edit` no longer glues a multi-line edit onto one line when the file has
+  no trailing newline** (gh #634). The write path inferred the line ending from
+  the replaced range's last line, and for an unterminated file that ending is
+  empty - so every emitted line got no separator. The reconstruction now carries
+  the file's own separator and whether the file ends with one as two separate
+  facts: a no-trailing-newline file stays unterminated with its internal newlines
+  intact, a terminated file keeps its final newline, and an insert after an
+  unterminated last line terminates that line instead of running into it. Also,
+  the `read` gutter is parsed by its delimiter rather than at a fixed offset, so a
+  line number past 1,000,000 (wider than the six-column padding) keeps its hash
+  instead of being passed through unanchorable.
+- **`stream-guard` now scans before it trims, reports every match, and anchors
+  `^`/`\A` to the stream rather than to its own window** (gh #634). The shipped
+  matcher trimmed its 4,096-byte window first, so a delta larger than the window
+  had its leading bytes dropped un-scanned - a leaked secret near the start of a
+  6 KB chunk was invisible. It also took one `find()` per rule per delta, so a
+  second occurrence in the same chunk was skipped, and it sliced the window at the
+  scan cursor, which made `^` fire mid-line. The scan now runs first (the window
+  still bounds memory), every match in the new text is reported, `^`/`\A` match
+  only the stream's own start (a `(?m)^` still matches any line start whose newline
+  is inside the retained window), and the status-line badge clears at the next
+  turn instead of showing the previous turn's rule for the rest of the session.
 - A right click behind a secret prompt no longer pastes clipboard content into the composer, and a click behind any modal no longer toggles tool cards or moves the caret behind it: a modal owns the pointer, with only its own controls answering (#636).
 - A click inside the `/mcp` sign-in screen, the `/extensions` hub, the `/ext` manager, the install-consent step or a settings wizard no longer cancels or closes it - those five panels now have a hit-box instead of falling through to the dismiss path (#636).
 - Switching tabs runs each overlay's own cleanup: a staged `/bug` bundle is discarded, an MCP OAuth listener is cancelled, a login's URL no longer hijacks `Ctrl+X` in another tab, a previewed theme is restored, and a waiting permission prompt is answered rather than dropped (#636).

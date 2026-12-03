@@ -221,10 +221,20 @@ pub fn annotate_read_result(tool: &str, content: &str) -> Option<String> {
 /// digits or the padding space, then a tab. A `read` result always looks like
 /// that; anything else did not come from the built-in `read` and is left alone.
 fn split_read_gutter(body: &str) -> Option<(&str, &str)> {
-    let (number, rest) = body.split_at_checked(READ_NUMBER_WIDTH)?;
-    if !number
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || byte == b' ')
+    // Gh #634: the field is parsed **by its delimiter**, not by a fixed offset.
+    // `split_at(READ_NUMBER_WIDTH)` assumed the number always fits the six-wide
+    // padding `read` writes; a seven-digit line number (a file past 1,000,000
+    // lines) overflows it, so the tab was not where the offset expected and every
+    // such line was passed through *without a hash* - unanchorable, and silently
+    // mixed in with the hashed ones.
+    let (number, text) = body.split_once('\t')?;
+    // The field is `format!("{:6}")`: exactly the padding width for a small
+    // number, or all digits when the number itself is wider. Anything else did
+    // not come from `read`, so it passes through untouched.
+    if number.len() < READ_NUMBER_WIDTH
+        || !number
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b' ')
     {
         return None;
     }
@@ -233,7 +243,12 @@ fn split_read_gutter(body: &str) -> Option<(&str, &str)> {
     if !number.bytes().any(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    rest.strip_prefix('\t').map(|text| (number, text))
+    // Wider than the padding means the number outgrew it: digits only, no
+    // padding (gh #634 - a seven-digit line number).
+    if number.len() > READ_NUMBER_WIDTH && !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some((number, text))
 }
 
 /// Resolve one anchor: the unique line index carrying it within
@@ -291,6 +306,10 @@ pub fn apply_edits(original: &[u8], edits: &[Edit]) -> Result<Vec<u8>, EditError
         }
     }
     let bodies: Vec<&str> = lines.iter().map(|(body, _)| *body).collect();
+    // Gh #634: the two facts the shipped inference conflated. The separator is
+    // the file's own; `terminated` is whether the file ends with one at all.
+    let separator = dominant_ending(&lines);
+    let terminated = text.ends_with('\n');
 
     // Resolve every range against the original first. Each
     // footprint is a half-open line span: replace [s..=e] touches
@@ -361,18 +380,21 @@ pub fn apply_edits(original: &[u8], edits: &[Edit]) -> Result<Vec<u8>, EditError
             cursor += 1;
         }
         if edit.end_hash.is_empty() {
-            // Insert after the anchor line: emit it, then the new lines.
+            // Insert after the anchor line: emit it, then the new lines. The
+            // anchor is terminated with its own ending when it has one, and with
+            // the separator when it was the file's unterminated last line - the
+            // inserted lines now follow it, so it must end.
             if start < lines.len() {
                 let (body, ending) = lines[start];
                 out.push_str(body);
-                out.push_str(ending);
+                out.push_str(if ending.is_empty() { separator } else { ending });
                 cursor = start + 1;
             }
-            let ending = lines.get(start).map(|(_, e)| *e).unwrap_or("\n");
-            emit_new(&mut out, &edit.new_text, ending);
+            let terminate_last = start + 1 < lines.len() || terminated;
+            emit_new(&mut out, &edit.new_text, separator, terminate_last);
         } else {
-            let ending = lines.get(start).map(|(_, e)| *e).unwrap_or("\n");
-            emit_new(&mut out, &edit.new_text, ending);
+            let terminate_last = end + 1 < lines.len() || terminated;
+            emit_new(&mut out, &edit.new_text, separator, terminate_last);
             cursor = end + 1;
         }
     }
@@ -385,18 +407,47 @@ pub fn apply_edits(original: &[u8], edits: &[Edit]) -> Result<Vec<u8>, EditError
     Ok(out.into_bytes())
 }
 
-/// Emit replacement lines with the range's ending (the range's first
-/// line sets the style; an empty replacement deletes). One trailing
-/// newline is the model's natural terminator, not a blank line, so
-/// it is stripped before splitting.
-fn emit_new(out: &mut String, new_text: &str, ending: &str) {
+/// The file's own line separator (gh #634): the first ending any line actually
+/// carries, or `\n` for a file with no newline at all.
+///
+/// A *separator*, not "the replaced range's first ending": the two agree for an
+/// ordinary file, and the separator is what an inserted line needs when the range
+/// it lands in is the unterminated last line.
+fn dominant_ending(lines: &[(&str, &str)]) -> &'static str {
+    for (_, ending) in lines {
+        if *ending == "\r\n" {
+            return "\r\n";
+        }
+        if *ending == "\n" {
+            return "\n";
+        }
+    }
+    "\n"
+}
+
+/// Emit replacement lines with the file's separator, terminating the last one
+/// only when the text after it needs it (gh #634).
+///
+/// `terminate_last` is false exactly when the emitted lines become the file's
+/// end and the original file did not end with a newline. The shipped version took
+/// the *replaced range's first ending* and appended it to every emitted line,
+/// including the last - and for a file without a trailing newline that ending is
+/// `""`, so a multi-line replacement was glued onto one line. That is the
+/// corruption this signature makes unrepresentable: the separator and the
+/// file's termination are two facts, and neither is inferred from a line that
+/// happens to be last.
+fn emit_new(out: &mut String, new_text: &str, separator: &str, terminate_last: bool) {
     if new_text.is_empty() {
         return;
     }
+    // One trailing newline is the model's natural terminator, not a blank line.
     let trimmed = new_text.strip_suffix('\n').unwrap_or(new_text);
-    for line in trimmed.split('\n') {
+    let lines: Vec<&str> = trimmed.split('\n').collect();
+    for (index, line) in lines.iter().enumerate() {
         out.push_str(line);
-        out.push_str(ending);
+        if index + 1 < lines.len() || terminate_last {
+            out.push_str(separator);
+        }
     }
 }
 

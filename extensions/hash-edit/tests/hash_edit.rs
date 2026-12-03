@@ -447,3 +447,96 @@ fn the_handle_declares_the_tool_result_world() {
     assert!(worlds.contains(&World::Tool), "and it is still a tool");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---------------------------------------------------------------------------
+// Gh #634: two corruptions on the write path.
+//
+// 1. A file with no trailing newline: the last line's ending is `""`, and the
+//    shipped `emit_new` used the *replaced range's* ending as the separator for
+//    every emitted line - so a multi-line edit came out glued onto one line.
+// 2. `split_at(6)` on the read gutter: a seven-digit line number overflows the
+//    six-wide padding, the tab is not where the offset expects it, and every line
+//    past 1,000,000 was passed through without a hash.
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #634 - **editing a file without a trailing newline keeps its
+// lines.** The replacement's own newlines survive, and the file still has no
+// trailing newline (the fact the shipped code inferred wrongly).
+#[test]
+fn editing_a_file_without_a_trailing_newline_keeps_its_lines() {
+    let original = b"alpha\nbeta";
+    let out = apply_edits(
+        original,
+        &[edit(
+            &line_hash("beta"),
+            &line_hash("beta"),
+            "one\ntwo\nthree",
+        )],
+    )
+    .expect("apply");
+    assert_eq!(
+        String::from_utf8(out).expect("utf8"),
+        "alpha\none\ntwo\nthree",
+        "internal newlines survive and the file stays unterminated"
+    );
+}
+
+// Verifies: gh #634 - the insert-after shape of the same defect: the anchor is
+// the unterminated last line, so the shipped code glued the inserted lines onto
+// it.
+#[test]
+fn inserting_after_an_unterminated_last_line_keeps_its_lines() {
+    let original = b"alpha\nbeta";
+    let out = apply_edits(original, &[edit(&line_hash("beta"), "", "one\ntwo")]).expect("apply");
+    assert_eq!(
+        String::from_utf8(out).expect("utf8"),
+        "alpha\nbeta\none\ntwo",
+        "the anchor is terminated and the new lines are separate"
+    );
+}
+
+// Verifies: gh #634 - the anti-regression control: a **terminated** file keeps
+// its trailing newline across a last-line replacement. The fix must not turn
+// every edit into "strip the final newline".
+#[test]
+fn replacing_the_last_line_of_a_terminated_file_keeps_its_newline() {
+    let original = b"alpha\nbeta\n";
+    let out = apply_edits(
+        original,
+        &[edit(&line_hash("beta"), &line_hash("beta"), "one\ntwo")],
+    )
+    .expect("apply");
+    assert_eq!(String::from_utf8(out).expect("utf8"), "alpha\none\ntwo\n");
+}
+
+// Verifies: gh #634 - **a line number past a million keeps its prefix.** The
+// gutter is parsed by its delimiter, so a seven-digit number annotates like any
+// other and the anchor it yields is usable.
+//
+// The resolution half is pinned on a small file carrying the same line: a
+// 12-bit hash collides by birthday long before a million lines (which is why the
+// tool refuses an ambiguous anchor rather than guessing), so a real million-line
+// fixture would be testing the collision rule, not the gutter.
+#[test]
+fn a_line_number_past_a_million_keeps_its_prefix() {
+    let body = "the millionth and first line";
+    let read = format!("1000001\t{body}\n");
+    let annotated = hash_edit::annotate_read_result("read", &read)
+        .expect("a seven-digit gutter still annotates");
+    let hash = hash_edit::line_hash(body);
+    assert!(
+        annotated.starts_with(&format!("{hash}\t1000001\t{body}")),
+        "the hash and the number both survive: {annotated:?}"
+    );
+    // The anchor the model reads out of that gutter resolves.
+    let original = format!("first\n{body}\nlast\n");
+    let out = apply_edits(
+        original.as_bytes(),
+        &[edit(&hash, &hash, "rewritten millionth line")],
+    )
+    .expect("the anchor resolves");
+    assert_eq!(
+        String::from_utf8(out).expect("utf8"),
+        "first\nrewritten millionth line\nlast\n"
+    );
+}

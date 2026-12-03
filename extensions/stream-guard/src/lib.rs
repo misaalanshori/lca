@@ -161,12 +161,45 @@ pub fn load_rules(fs: &dyn FsView, project_trusted: bool) -> (Vec<Rule>, Vec<Str
 /// The bookkeeping is a per-rule cursor, not a suppression window: new
 /// text is always examined, so a rule that legitimately matches again
 /// fires again. Only the span already reported is skipped.
+///
+/// # Scan before trim (gh #634)
+///
+/// The window is trimmed **after** the rules have seen the new text. The
+/// shipped order trimmed first, so a delta larger than [`WINDOW_CHARS`] had its
+/// leading bytes dropped *un-scanned* — a leaked secret at byte 100 of a 6 KB
+/// chunk was invisible to every rule, which is the one failure a guard cannot
+/// have.
+///
+/// # Anchoring, stated once (gh #634)
+///
+/// `^` and `\A` mean **the start of the stream**, never the start of the
+/// region being scanned. The shipped code sliced `&window[from..]`, so `^`
+/// matched at the cursor — mid-line — and a rule anchored at a line start fired
+/// in the middle of a sentence. The matcher now searches the whole window with
+/// `find_at`, which keeps the anchors' context, and [`Scanner::dropped`] records
+/// how much of the stream's front has been trimmed away:
+///
+/// * nothing dropped yet: position 0 **is** the stream's start, so `^`/`\A` can
+///   match there;
+/// * anything dropped: position 0 is an arbitrary point in the middle of the
+///   text, so the search starts at 1 and `^`/`\A` cannot match there. A
+///   multi-line `(?m)^` still matches at any line start whose `\n` is inside the
+///   window — the retained history is exactly what supplies that context.
+///
+/// # Every match, not the first (gh #634)
+///
+/// A single delta can carry more than one occurrence; the shipped `find` stopped
+/// at the first, so the second was never reported and the cursor skipped past it.
 pub struct Scanner {
     rules: Vec<Rule>,
     window: String,
     /// Per rule, in `rules` order: the window offset its last report
     /// covered. Text before it was already examined and reported.
     scanned: Vec<usize>,
+    /// How many bytes have been trimmed off the front of the window over this
+    /// turn (gh #634). Non-zero means window offset 0 is no longer the stream's
+    /// start, which is what disables `^`/`\A` there.
+    dropped: usize,
 }
 
 impl Scanner {
@@ -178,43 +211,57 @@ impl Scanner {
             rules,
             window: String::new(),
             scanned,
+            dropped: 0,
         }
     }
 
-    /// Feed one stream event; the matches firing in the window after
-    /// this delta. `kind` is the host's stream vocabulary.
+    /// Feed one stream event; every match firing in the new text, in order.
+    ///
+    /// Scans first and trims afterwards (gh #634): a chunk larger than the window
+    /// must not lose its head un-examined.
     pub fn feed(&mut self, kind: &str, data: &str) -> Vec<Match> {
         if !matches!(kind, "text-delta" | "reasoning-delta") {
             return Vec::new();
         }
         self.window.push_str(data);
-        let trimmed = self.trim_window();
-        // Every cursor moves back by what the window dropped, so an
-        // offset keeps meaning "this far into the text I have read".
-        for cursor in &mut self.scanned {
-            *cursor = cursor.saturating_sub(trimmed);
-        }
         let mut matches = Vec::new();
         for (index, rule) in self.rules.iter().enumerate() {
-            let from = self.scanned[index];
-            // A cursor past the end can happen only if a previous trim
-            // left it there; clamping keeps the slice sound.
-            let from = from.min(self.window.len());
-            let region = &self.window[from..];
-            // `find`, not `is_match`: the end of the reported span is
-            // what advances the cursor, and only a located match has
-            // one.
-            let Some(found) = rule.pattern.find(region) else {
-                continue;
-            };
-            // Advance past the span that was just reported. Two rules
-            // matching the same span keep independent cursors, so each
-            // reports once (dedup is per rule, not global).
-            self.scanned[index] = from + found.end();
-            matches.push(Match {
-                rule: rule.id.clone(),
-                reminder: rule.reminder.clone(),
-            });
+            let mut from = self.scanned[index].min(self.window.len());
+            // Gh #634: after any trim, offset 0 is not the stream's start, so the
+            // search starts past it and `^`/`\A` cannot match there. The whole
+            // window is the haystack (never a slice), so a line-start anchor keeps
+            // the `\n` that makes it one.
+            if self.dropped > 0 {
+                from = from.max(1);
+            }
+            // Every match in the new text, not just the first (gh #634).
+            while let Some(found) = rule.pattern.find_at(&self.window, from) {
+                matches.push(Match {
+                    rule: rule.id.clone(),
+                    reminder: rule.reminder.clone(),
+                });
+                // A zero-width match must still advance, or the loop cannot end.
+                let next = found.end().max(found.start() + 1);
+                if next <= from {
+                    break;
+                }
+                from = next;
+                if from > self.window.len() {
+                    break;
+                }
+            }
+            // The cursor is the end of the last reported span; the text before it
+            // has been examined and must not report again (gh #300).
+            self.scanned[index] = from.min(self.window.len());
+        }
+        let dropped = self.trim_window();
+        if dropped > 0 {
+            self.dropped += dropped;
+            // Every cursor moves back by what the window dropped, so an offset
+            // keeps meaning "this far into the text I have read".
+            for cursor in &mut self.scanned {
+                *cursor = cursor.saturating_sub(dropped);
+            }
         }
         matches
     }
@@ -240,6 +287,9 @@ impl Scanner {
     pub fn reset(&mut self) {
         self.window.clear();
         self.scanned.fill(0);
+        // Gh #634: the front has not been trimmed in the new turn, so offset 0 is
+        // the stream's start again.
+        self.dropped = 0;
     }
 
     /// Buffered chars, for the bounded-window test.
@@ -477,6 +527,13 @@ mod native {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
                 .reset();
+            // Gh #634: the status line's badge is about *this* turn. The shipped
+            // reset cleared the window and left `last_match` set, so turn N's rule
+            // stayed on the status line for the rest of the session.
+            *self
+                .last_match
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = None;
             Box::pin(std::future::ready(Ok(())))
         }
 
