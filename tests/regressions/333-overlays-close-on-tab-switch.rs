@@ -163,23 +163,6 @@ fn overlay_shaped(text: &str, struct_name: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// The names a `close_overlays!` invocation clears, for the `$owner` given.
-fn macro_names(text: &str, owner: &str) -> BTreeSet<String> {
-    let marker = format!("close_overlays!(\n        {owner};");
-    let start = text
-        .find(&marker)
-        .unwrap_or_else(|| panic!("a `close_overlays!` invocation for `{owner}` exists:\n{text}"));
-    let body = &text[start + marker.len()..];
-    let end = body
-        .find(')')
-        .unwrap_or_else(|| panic!("the invocation terminates"));
-    body[..end]
-        .split(',')
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .collect()
-}
-
 // Verifies: gh #333 design point 2 - **every overlay field on `Chat` is in the registry.**
 //
 // This is the row the brief asks for: driven by the set, not by three names. A fifth
