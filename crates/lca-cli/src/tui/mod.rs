@@ -213,7 +213,17 @@ pub(crate) struct Ui {
     provider_backend: Option<Arc<lca_core::ext_provider::ProviderBackend>>,
 
     /// Images staged for the next turn (`/attach`).
-    pending_attachments: Arc<Mutex<Vec<lca_core::StagedAttachment>>>,
+    /// Whether the interface is going away (gh #635): the same flag the
+    /// interface's teardown cancels, so this host's blocking seams (the turn's
+    /// prompt, a host dialog) answer `Denied` instead of waiting forever on a
+    /// loop that has stopped.
+    shutdown: lca_tools::CancelFlag,
+    /// Images staged for the next turn, **keyed by session id** (gh #635): an
+    /// attachment belongs to the conversation it was staged in, so a turn in
+    /// another tab cannot collect it. A flat `Vec` here delivered Tab 0's image
+    /// hash into Tab 1's turn.
+    pending_attachments:
+        Arc<Mutex<std::collections::HashMap<String, Vec<lca_core::StagedAttachment>>>>,
     /// Held for a volatile run: dropping it removes the temp store.
     _volatile: Option<crate::invoke::VolatileStore>,
     /// The `/login` flow state.
@@ -535,9 +545,14 @@ impl Ui {
         // turns too (a command asking), so this is not per-turn.
         let dialog_slot: Arc<Mutex<Option<std::sync::mpsc::SyncSender<lca_ui::DialogExchange>>>> =
             Arc::new(Mutex::new(None));
+        // Gh #635: the teardown flag. The interface cancels it before it joins
+        // the turn worker; every blocking seam this host installs polls it, so
+        // "nobody is going to answer" is observable instead of a hang.
+        let shutdown_flag = lca_tools::CancelFlag::new();
         let shared_dialogs = lca_permissions::SharedDialogs::default();
         shared_dialogs.set(Arc::new(Mutex::new(SessionDialogs {
             slot: dialog_slot.clone(),
+            shutdown: shutdown_flag.clone(),
         })));
 
         // Gh #160: this session's temp dir resolves here, from this
@@ -775,7 +790,16 @@ impl Ui {
             thinking_cell: cells.thinking,
             theme_cell: Arc::new(Mutex::new(theme_setting)),
             provider_backend,
-            pending_attachments: Arc::new(Mutex::new(staged_attachments)),
+            shutdown: shutdown_flag.clone(),
+            pending_attachments: Arc::new(Mutex::new(
+                staged_attachments
+                    .into_iter()
+                    .map(|attachment| (session_id.clone(), attachment))
+                    .fold(std::collections::HashMap::new(), |mut map, (id, item)| {
+                        map.entry(id).or_default().push(item);
+                        map
+                    }),
+            )),
             _volatile: volatile,
             flow,
             login_answer: Arc::new(Mutex::new(None)),

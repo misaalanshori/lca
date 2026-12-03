@@ -47,10 +47,12 @@ fn turn_worker(
     let turn_prompt: Arc<std::sync::Mutex<dyn PermissionPrompt>> =
         Arc::new(std::sync::Mutex::new(UiPrompt {
             tx: channels.prompt.clone(),
+            cancel: cancel.clone(),
         }));
     ui.shared_prompt.set(turn_prompt);
     let mut prompt = UiPrompt {
         tx: channels.prompt,
+        cancel: cancel.clone(),
     };
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -67,20 +69,6 @@ fn turn_worker(
         }
     };
     let mut tools = ui.tools.lock().unwrap_or_else(|p| p.into_inner());
-    // Drain anything `/attach` staged: append each stub to the message text
-    // and pass the hashes as the user record's attachments.
-    let staged = ui
-        .pending_attachments
-        .lock()
-        .map(|mut guard| std::mem::take(&mut *guard))
-        .unwrap_or_default();
-    let mut turn_text = text;
-    let mut turn_attachments = Vec::new();
-    for attachment in &staged {
-        turn_text.push('\n');
-        turn_text.push_str(&attachment.stub);
-        turn_attachments.push(attachment.hash.clone());
-    }
     runtime.block_on(async {
         // The session's model is whatever /model last set: the status line
         // and the compaction backend follow the same cell, so every consumer
@@ -117,6 +105,22 @@ fn turn_worker(
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
+        // Gh #635: drain the attachments staged for **this** session, now that
+        // the session is known. A turn collects only what was attached in the
+        // conversation it is about to run in; before this, a flat queue handed
+        // Tab 0's image hash to Tab 1's turn.
+        let staged = ui
+            .pending_attachments
+            .lock()
+            .map(|mut guard| guard.remove(session.id()).unwrap_or_default())
+            .unwrap_or_default();
+        let mut turn_text = text.clone();
+        let mut turn_attachments = Vec::new();
+        for attachment in &staged {
+            turn_text.push('\n');
+            turn_text.push_str(&attachment.stub);
+            turn_attachments.push(attachment.hash.clone());
+        }
         // gh #29 (QA-004): an endpoint host outside the manifest's fixed
         // hosts is consented to here, on the request path, through the
         // same prompt the model's tool commands ask through - before the
@@ -206,6 +210,9 @@ impl TurnSink for ChannelSink {
 /// input path).
 struct UiPrompt {
     tx: std::sync::mpsc::SyncSender<PromptRequest>,
+    /// The turn's cancellation (gh #635), so a teardown or a cancel releases a
+    /// wait whose answer will never come instead of blocking the join.
+    cancel: lca_tools::CancelFlag,
 }
 
 impl PermissionPrompt for UiPrompt {
@@ -231,7 +238,9 @@ impl PermissionPrompt for UiPrompt {
         {
             return Decision::Denied;
         }
-        response.recv().unwrap_or(Decision::Denied)
+        // Gh #635: a cancel or a teardown answers this wait, so the worker can
+        // never be left blocked on a modal the interface will not show.
+        super::prompt_dialogs::wait_for_answer(&response, &self.cancel).unwrap_or(Decision::Denied)
     }
 
     fn review_proposals(&mut self, diff: &ProposalDiff) -> bool {
@@ -255,7 +264,8 @@ impl PermissionPrompt for UiPrompt {
             return false;
         }
         !matches!(
-            response.recv().unwrap_or(Decision::Denied),
+            super::prompt_dialogs::wait_for_answer(&response, &self.cancel)
+                .unwrap_or(Decision::Denied),
             Decision::Denied
         )
     }

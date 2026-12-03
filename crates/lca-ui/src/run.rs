@@ -1031,7 +1031,7 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         }
     };
 
-    turns.shutdown();
+    turns.shutdown(&mut chat);
     // Gh #403 gap 4: **dispose before touching the terminal.** The writes below are
     // gated at `raw_write`, so this is about not *trying*: a dead fd must not be left
     // to `drain_input` (which would spin on `POLLHUP` for its full window) and the

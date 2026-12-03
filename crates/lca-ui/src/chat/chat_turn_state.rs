@@ -144,8 +144,8 @@ impl Chat {
 
     /// Mark a turn as started, with the queue it drains at each boundary.
     ///
-    /// The owner is [`Chat::live_tab`], not `active_tab` (gh #635): inside
-    /// [`Chat::with_tab_state`] they differ, and that window is exactly how a
+    /// The owner is the live tab, not the active one (gh #635): inside the
+    /// tab-state swap they differ, and that window is exactly how a
     /// background tab's follow-up starts its own turn while another tab is on
     /// screen. Outside the window the two are equal, so the ordinary case reads
     /// the same as it always did.
@@ -169,6 +169,19 @@ impl Chat {
             text: "running...".into(),
         });
         self.transcript.begin_assistant();
+    }
+
+    /// Point the host at the **live** tab's session before a session-scoped
+    /// command runs (gh #635).
+    ///
+    /// Idempotent by design: the alternative is a cached "which session is
+    /// bound" field that a `/resume`, a fork, or a turn start can silently
+    /// invalidate. Asking the host to re-bind is one map lookup and cannot
+    /// drift. Without it, a command typed in Tab 1 after Tab 0's follow-up
+    /// started would compact, `!cmd`, or `/attach` against Session A.
+    pub(crate) fn bind_live_session(&mut self) {
+        let live = self.live_tab;
+        self.bind_session_for(live);
     }
 
     /// Take the submitted prompt the loop should run, if any, with its owner.

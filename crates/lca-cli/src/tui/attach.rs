@@ -109,9 +109,13 @@ impl Ui {
                     "attached {} - it goes with your next message",
                     &staged.hash[..8]
                 );
+                // Gh #635: staged against the session it was attached in, so a
+                // turn in another tab never collects it.
                 self.pending_attachments
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
+                    .entry(session.id().to_string())
+                    .or_default()
                     .push(staged);
                 // Show the image placeholder at once (FR-UI-13); fall back to
                 // the note when the bytes are gone.
@@ -206,6 +210,8 @@ impl Ui {
         self.pending_attachments
             .lock()
             .unwrap_or_else(|p| p.into_inner())
+            .entry(session.id().to_string())
+            .or_default()
             .push(lca_core::StagedAttachment {
                 hash,
                 stub: format!(

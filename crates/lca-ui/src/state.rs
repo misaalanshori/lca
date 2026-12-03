@@ -604,6 +604,15 @@ pub struct UiHooks {
     /// replaying (gh #635): the **write target** a turn is bound to when it
     /// starts, so a turn always writes to the tab that owns it.
     pub bind_session: Option<BindSession>,
+    /// Whether the interface is going away (gh #635): cancelled by
+    /// `TurnState::shutdown` before it joins the turn worker, so a blocking
+    /// modal wait (`UiPrompt::ask`, `SessionDialogs::ask`) can answer `Denied`
+    /// and let the join finish instead of wedging the process.
+    ///
+    /// A `CancelFlag` rather than a bool because the seams already poll one, and
+    /// because "cancelled" is exactly the fact they need: nobody will answer.
+    pub shutdown: lca_tools::CancelFlag,
+
     /// Resolve an attachment hash to media type and bytes, so a replayed
     /// message shows its image (FR-UI-13).
     pub load_attachment: Option<LoadAttachment>,

@@ -70,6 +70,10 @@ impl Ui {
     /// close a session and forget the hint - the same "one seam" rule the
     /// fullscreen notice and #403 gap 1's selection reset follow.
     pub(super) fn close(&self) {
+        // Gh #635: nothing is listening any more, so a seam that starts waiting
+        // during the close-out must answer itself. Set before the hooks below,
+        // which may ask.
+        self.shutdown.cancel();
         crate::lock(&self.session_http).stop();
         let registry = self.registry();
         lca_core::drive_blocking(async move {

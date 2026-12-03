@@ -79,6 +79,8 @@ impl PermissionPrompt for SessionPrompt {
 /// [`SessionPrompt`] denies a dead prompt.
 pub(super) struct SessionDialogs {
     pub(super) slot: Arc<Mutex<Option<std::sync::mpsc::SyncSender<lca_ui::DialogExchange>>>>,
+    /// Cancelled by the interface's teardown (gh #635).
+    pub(super) shutdown: lca_tools::CancelFlag,
 }
 
 impl SessionDialogs {
@@ -102,7 +104,30 @@ impl SessionDialogs {
         {
             return denied;
         }
-        response.recv().unwrap_or(denied)
+        wait_for_answer(&response, &self.shutdown).unwrap_or(denied)
+    }
+}
+
+/// Wait for a modal answer, giving up when the interface is going away
+/// (gh #635).
+///
+/// The shipped wait was a bare `recv()`. A teardown that joins a worker blocked
+/// here deadlocks: the only thread that could answer is the one joining. The
+/// poll is 50 ms - imperceptible to a human deciding, and short enough that a
+/// `SIGHUP` with a modal open exits at once. `None` means "cancelled".
+pub(super) fn wait_for_answer<T>(
+    response: &std::sync::mpsc::Receiver<T>,
+    shutdown: &lca_tools::CancelFlag,
+) -> Option<T> {
+    loop {
+        if shutdown.is_cancelled() {
+            return None;
+        }
+        match response.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(answer) => return Some(answer),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+        }
     }
 }
 

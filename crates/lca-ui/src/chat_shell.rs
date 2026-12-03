@@ -59,6 +59,10 @@ impl Chat {
             self.say("shell mode is not available in this host".to_string());
             return Action::Continue;
         };
+        // Gh #635: `!` appends its record to the session of the tab it was typed
+        // in. The host writes through its current-session cell, which a
+        // background turn may have pointed elsewhere.
+        self.bind_live_session();
         // The command card is visible either way; the host records the
         // command for the model's context only when it is not `!!`.
         // The editor's own run, so the card takes pi's `bashMode` title
@@ -95,6 +99,9 @@ impl Chat {
             cancel,
             command: command.to_string(),
             excluded,
+            // Gh #635: the card just opened in the live tab, so that tab owns
+            // the run and its output.
+            tab: self.live_tab,
         });
         self.say(if excluded {
             format!("running `{command}` (excluded from context)")
@@ -129,6 +136,20 @@ impl Chat {
     /// Drain the running `!`/`!!` command's output into its card (R4).
     /// Returns whether the transcript changed.
     pub fn poll_shell(&mut self) -> bool {
+        // Gh #635: the run belongs to the tab that started it. On that tab this
+        // is a plain call; anywhere else the owner's live state is swapped in so
+        // the output continues the card it was opened in.
+        let Some(tab) = self.shell.as_ref().map(|run| run.tab) else {
+            return false;
+        };
+        if tab == self.active_tab {
+            return self.poll_shell_here();
+        }
+        self.with_tab_state(tab, |chat| chat.poll_shell_here())
+    }
+
+    /// Drain the running shell into the **live** state (gh #635 split).
+    fn poll_shell_here(&mut self) -> bool {
         let Some(shell) = self.shell.as_ref() else {
             return false;
         };

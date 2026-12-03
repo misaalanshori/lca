@@ -50,6 +50,22 @@ pub fn drain_dialog(chat: &mut Chat, dialog_rx: &Receiver<DialogExchange>) -> bo
     false
 }
 
+/// The answer a dialog gets when nobody is there to give one (gh #635).
+///
+/// A confirm refuses, a select picks nothing, an input is empty, a notification
+/// is acknowledged. Escape's answer, in the vocabulary the worker waits on - so
+/// a teardown can release a blocked `ask` without inventing a second shape.
+pub fn denied_answer(dialog: &lca_protocol::UiDialog) -> lca_protocol::DialogAnswer {
+    use lca_protocol::{DialogAnswer, UiDialog};
+    match dialog {
+        UiDialog::Confirm { .. } => DialogAnswer::Confirm(false),
+        UiDialog::Select { .. } => DialogAnswer::Select(None),
+        UiDialog::Input { .. } => DialogAnswer::Input(None),
+        UiDialog::Notify { .. } => DialogAnswer::Notify,
+        UiDialog::Questionnaire { .. } => DialogAnswer::Questionnaire(None),
+    }
+}
+
 /// Re-filter a dialog select after the query changed: a case-folded
 /// substring over the options, keeping the highlight in range (the
 /// pickers' rule, gh #124). Split into field borrows so the caller can

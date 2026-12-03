@@ -262,8 +262,48 @@ impl TurnState {
         changed
     }
 
-    /// Cancel and join the running turn on shutdown.
-    pub(crate) fn shutdown(&mut self) {
+    /// Cancel and join the running turn on shutdown (gh #635: **ordered**).
+    ///
+    /// The shipped order was cancel-then-join, which deadlocks whenever the
+    /// worker is blocked in a modal: `UiPrompt::ask` waits on a `recv()` only
+    /// this thread can answer, and this thread is inside `join`. `SIGHUP` (or
+    /// `/exit`) with a permission or dialog modal open therefore hung the
+    /// process forever.
+    ///
+    /// The order now:
+    ///
+    /// 1. **Tell every blocking seam nobody is coming** - cancel the shutdown
+    ///    flag, so a wait that has not started yet answers `Denied` at its next
+    ///    poll instead of blocking.
+    /// 2. **Answer what is already waiting** - the open modal, and any request
+    ///    that reached a channel but was never shown. `Denied` is a decision the
+    ///    worker records (a `permission` record in the session log), so the
+    ///    refusal is evidence rather than a silent drop.
+    /// 3. **Then** cancel the turn and join. The worker sees the denial, writes
+    ///    the record, and stops at its next cancellation check.
+    pub(crate) fn shutdown(&mut self, chat: &mut Chat) {
+        chat.world.options.hooks.shutdown.cancel();
+        if let Some(mut modal) = chat.world.permission.take()
+            && let Some(respond) = modal.respond.take()
+        {
+            let _ = respond.send(lca_permissions::Decision::Denied);
+        }
+        if let Some(modal) = chat.world.dialog.take() {
+            let _ = modal
+                .exchange
+                .respond
+                .send(crate::dialogs::denied_answer(&modal.exchange.dialog));
+        }
+        // Requests that arrived but were never shown: the worker is blocked on
+        // each one's response, and the loop that would have shown them is gone.
+        while let Ok(request) = self.prompt_rx.try_recv() {
+            let _ = request.respond.send(lca_permissions::Decision::Denied);
+        }
+        while let Ok(exchange) = self.dialog_rx.try_recv() {
+            let _ = exchange
+                .respond
+                .send(crate::dialogs::denied_answer(&exchange.dialog));
+        }
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();
         }

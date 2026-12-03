@@ -154,6 +154,12 @@ impl Chat {
 
     /// Dispatch a slash command line.
     pub(crate) fn dispatch_command(&mut self, line: &str) -> Action {
+        // Gh #635: every command acts on the conversation the reader is in.
+        // `/compact`, `/attach`, and an extension command all reach the host
+        // through its current-session cell, which a background turn may have
+        // pointed elsewhere; re-asserting here is the one place that cannot be
+        // forgotten by a new command.
+        self.bind_live_session();
         let command_line = line.strip_prefix('/').unwrap_or(line);
         let mut parts = command_line.splitn(2, ' ');
         let name = parts.next().unwrap_or("").to_string();
@@ -646,53 +652,78 @@ impl Chat {
         };
         match poll() {
             crate::state::CompactState::Idle => {
-                if self.compacting {
-                    self.compacting = false;
-                    self.separator.idle();
-                    // Gh #401: a compaction that ended without a `Done`
-                    // handoff (a host that only raises/lowers the state)
-                    // still owes the queue its flush.
-                    self.flush_compaction_queue();
-                    true
-                } else {
-                    false
+                if !self.compacting {
+                    return false;
                 }
+                let owner = self.compacting_owner();
+                self.compacting = false;
+                self.compacting_tab = None;
+                // Gh #401: a compaction that ended without a `Done` handoff (a
+                // host that only raises/lowers the state) still owes the queue
+                // its flush - on the tab that owns it (gh #635).
+                self.with_tab_state(owner, |chat| {
+                    chat.separator.idle();
+                    chat.flush_compaction_queue();
+                });
+                true
             }
             crate::state::CompactState::Running(reason) => {
                 if self.compacting {
-                    false
-                } else {
-                    self.compacting = true;
-                    // Gh #388 gap 2: a compaction is a first-class separator
-                    // state, not "working with a notice elsewhere". The
-                    // reason rides through from the host so a threshold cut
-                    // the user did not ask for says so.
-                    self.separator.compacting(reason);
-                    true
+                    return false;
                 }
+                self.compacting = true;
+                // Gh #635: the tab that asked for it owns the result. Recorded
+                // once, when the run starts, because the reader may move before
+                // it finishes.
+                self.compacting_tab = Some(self.live_tab);
+                // Gh #388 gap 2: a compaction is a first-class separator state,
+                // not "working with a notice elsewhere". The reason rides
+                // through from the host so a threshold cut the user did not ask
+                // for says so.
+                self.separator.compacting(reason);
+                true
             }
             crate::state::CompactState::Done(outcome) => {
+                let owner = self.compacting_owner();
                 self.compacting = false;
-                self.separator.idle();
-                match outcome {
-                    // Gh #393: the summary is a meta event, so it is painted as the
-                    // folded card every other meta event gets - the manual path used
-                    // to dump it into the dock, which is the wall this issue was
-                    // filed about, one channel over. pi paints the same card here.
-                    crate::state::CompactOutcome::Summary(summary) => {
-                        self.transcript
-                            .push_meta_card(MetaCard::compaction(&Compacted::manual(&summary)));
-                    }
-                    // A failure is a refusal to act, not history: the dock says it
-                    // once, where the reader is looking.
-                    crate::state::CompactOutcome::Failed(notice) => self.say(notice),
-                }
-                // Gh #401 (pi's `flushCompactionQueue`): what the user
-                // typed while it ran now goes where it belongs.
-                self.flush_compaction_queue();
+                self.compacting_tab = None;
+                // Gh #635: the summary card, the refusal, and the queue flush
+                // all land on the tab that started the compaction. Session 0's
+                // summary used to be painted into Tab 1's transcript.
+                self.with_tab_state(owner, |chat| {
+                    chat.separator.idle();
+                    chat.paint_compaction_outcome(outcome);
+                });
                 true
             }
         }
+    }
+
+    /// The tab that owns the running compaction (gh #635).
+    fn compacting_owner(&self) -> usize {
+        self.compacting_tab
+            .filter(|tab| *tab < self.tabs.len())
+            .unwrap_or(self.active_tab)
+    }
+
+    /// Paint one compaction outcome into the **live** transcript (gh #635).
+    fn paint_compaction_outcome(&mut self, outcome: crate::state::CompactOutcome) {
+        match outcome {
+            // Gh #393: the summary is a meta event, so it is painted as the
+            // folded card every other meta event gets - the manual path used to
+            // dump it into the dock, which is the wall this issue was filed
+            // about, one channel over. pi paints the same card here.
+            crate::state::CompactOutcome::Summary(summary) => {
+                self.transcript
+                    .push_meta_card(MetaCard::compaction(&Compacted::manual(&summary)));
+            }
+            // A failure is a refusal to act, not history: the dock says it once,
+            // where the reader is looking.
+            crate::state::CompactOutcome::Failed(notice) => self.say(notice),
+        }
+        // Gh #401 (pi's `flushCompactionQueue`): what the user typed while it
+        // ran now goes where it belongs.
+        self.flush_compaction_queue();
     }
 
     /// Route an informational multi-line output to the transcript (gh

@@ -16,13 +16,13 @@ use super::tests::{chat, test_waker};
 use crate::run::TurnState;
 use lca_protocol::{QueueMode, SubmitMode};
 
-/// The parent's fixture plus the two tab hooks a second tab needs. The hooks are
-/// read when a tab opens or a session switches, not at construction, so setting
-/// them on the built `Chat` is the same thing `tabbed_options()` does.
+/// The parent's fixture plus the tab hooks a second tab needs, set **before**
+/// construction: the seed tab's session id is captured by `Chat::new`.
 fn tabbed_chat() -> crate::chat::Chat {
-    let mut chat = chat();
-    chat.world.options.hooks.new_session = Some(Arc::new(|| Some("s3".to_string())));
-    chat.world.options.hooks.switch_session = Some(Arc::new(|id: &str| {
+    let mut opts = super::tests::options();
+    opts.hooks.current_session_id = Some(Arc::new(|| "s1".to_string()));
+    opts.hooks.new_session = Some(Arc::new(|| Some("s3".to_string())));
+    opts.hooks.switch_session = Some(Arc::new(|id: &str| {
         Some(vec![lca_protocol::Record::User {
             v: lca_protocol::FORMAT_VERSION,
             ts: 1,
@@ -33,7 +33,10 @@ fn tabbed_chat() -> crate::chat::Chat {
             queue: None,
         }])
     }));
-    chat
+    crate::chat::Chat::new(
+        opts,
+        Arc::new(lca_tui::engine::keybindings::KeybindingsManager::new()),
+    )
 }
 
 /// A `TurnState` holding a finished turn handle, so `reap` runs for real.
@@ -187,5 +190,227 @@ fn a_background_turn_does_not_touch_an_inactive_editor() {
     assert_eq!(
         chat.active_tab, 1,
         "and the reader is still on the tab they chose"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Gh #635: the tab-blind commands.
+//
+// `/compact`, `!cmd`, and `/attach` all reach the host through its
+// current-session cell, and all three used to act on whatever that cell named -
+// which a background turn could have pointed at another session. Two halves:
+// the **binding** is re-asserted before any command or shell run, and the
+// **result** (a summary card, a shell card's output) lands on the tab that
+// started it.
+// ---------------------------------------------------------------------------
+
+/// Two idle tabs with Tab 0 visible, plus a `poll_compact` hook the test drives.
+fn two_idle_tabs_with_compaction(
+    state: std::sync::Arc<std::sync::Mutex<crate::state::CompactState>>,
+) -> crate::chat::Chat {
+    let mut chat = tabbed_chat();
+    chat.world.options.hooks.poll_compact = Some(std::sync::Arc::new(move || {
+        state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }));
+    chat.handle_key("\x14"); // two tabs, active = 1
+    chat.select_tab(0);
+    chat
+}
+
+// Verifies: gh #635 - **`/compact` follows the tab that asked for it.** Start a
+// compaction in Tab 0, move to Tab 1 while it runs, and its summary card lands on
+// Tab 0 - never in the transcript the reader is looking at.
+//
+// Pre-fix the `Done` arm painted into the live transcript unconditionally, so
+// Session 0's summary appeared in Tab 1 (and vanished from Tab 0).
+#[test]
+fn a_compaction_summary_lands_on_the_tab_that_started_it() {
+    use crate::state::{CompactOutcome, CompactState};
+    use std::sync::{Arc, Mutex};
+    let state = Arc::new(Mutex::new(CompactState::Idle));
+    let mut chat = two_idle_tabs_with_compaction(state.clone());
+    *state.lock().unwrap() = CompactState::Running(lca_ui_reason());
+    assert!(chat.poll_compact(), "the run starts");
+    chat.select_tab(1); // the reader moves away mid-run
+    // The refusal arm rather than the summary arm: both go through the same
+    // owner-scoped paint (`paint_compaction_outcome`), and a refusal's text is
+    // the dock line a frame can be asserted on, where a summary is a folded
+    // card's hidden body.
+    *state.lock().unwrap() =
+        CompactState::Done(CompactOutcome::Failed("COMPACTION-REFUSED-IN-TAB-0".into()));
+    assert!(chat.poll_compact(), "the run finishes");
+    let visible = chat.rendered_frame();
+    assert!(
+        !visible.contains("COMPACTION-REFUSED-IN-TAB-0"),
+        "Tab 1 must not carry Tab 0's compaction result:\n{visible}"
+    );
+    chat.select_tab(0);
+    let owner = chat.rendered_frame();
+    assert!(
+        owner.contains("COMPACTION-REFUSED-IN-TAB-0"),
+        "Tab 0's own transcript carries it:\n{owner}"
+    );
+}
+
+/// The reason a manual compaction reports (the vocabulary is the host's).
+fn lca_ui_reason() -> crate::CompactionReason {
+    crate::CompactionReason::Manual
+}
+
+// Verifies: gh #635 - **`!cmd` output follows the tab that ran it.** A shell
+// card opened in Tab 0 finishes there after the reader switches away: its chunk
+// and its completion line land on Tab 0, and Tab 1 never shows them.
+//
+// Pre-fix `poll_shell` appended to the live transcript, so a chunk arriving after
+// a switch continued the card in Tab 1 - "entry k of the wrong transcript".
+#[test]
+fn a_shell_runs_output_lands_on_the_tab_that_started_it() {
+    let mut chat = tabbed_chat();
+    chat.handle_key("\x14"); // two tabs, active = 1
+    chat.select_tab(0);
+    // The card the real path opens before the run starts (`run_shell_mode`).
+    chat.transcript
+        .start_manual_tool_excluding("bash", "echo hi", false);
+    let (tx, rx) = std::sync::mpsc::channel();
+    chat.shell = Some(crate::chat_pickers::ShellRun {
+        output: rx,
+        cancel: std::sync::Arc::new(|| {}),
+        command: "echo hi".to_string(),
+        excluded: false,
+        tab: 0,
+    });
+    chat.select_tab(1); // the reader moves away mid-run
+    tx.send(crate::state::ShellEvent::Chunk(
+        "OUTPUT-ONLY-IN-TAB-0".into(),
+    ))
+    .unwrap();
+    tx.send(crate::state::ShellEvent::Done(Some(0))).unwrap();
+    assert!(chat.poll_shell(), "the run drained");
+    // The completion line is the run's visible receipt (`say`), so a frame can
+    // be asserted on it; the card's own output folds, as every tool card's does.
+    let visible = chat.rendered_frame();
+    assert!(
+        !visible.contains("ran `echo hi`"),
+        "Tab 1 must not carry Tab 0's shell result:\n{visible}"
+    );
+    chat.select_tab(0);
+    let owner = chat.rendered_frame();
+    assert!(
+        owner.contains("ran `echo hi`"),
+        "Tab 0's own transcript carries it:\n{owner}"
+    );
+}
+
+// Verifies: gh #635 - **every command re-asserts the host's write target.**
+// This is the half `/attach` and `/compact` depend on: the host stages the
+// image, or summarizes the log, of the session its cell names, and a background
+// turn may have moved that cell.
+#[test]
+fn a_command_rebinds_the_host_to_the_visible_tabs_session() {
+    use std::sync::{Arc, Mutex};
+    let binds: Arc<Mutex<Vec<String>>> = Default::default();
+    let seen = binds.clone();
+    let mut chat = tabbed_chat();
+    chat.world.options.hooks.bind_session = Some(Arc::new(move |id: &str| {
+        seen.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(id.to_string());
+        true
+    }));
+    chat.handle_key("\x14"); // two tabs, active = 1
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue()); // tab 0 runs, binding stays s1
+    chat.select_tab(1); // mid-turn switch: binding is put back on the owner
+    assert_eq!(
+        binds.lock().unwrap().last().map(String::as_str),
+        Some("s1"),
+        "the running turn's binding is untouched by the switch"
+    );
+    // Any command now names the visible tab.
+    chat.dispatch_command("/help");
+    assert_eq!(
+        binds.lock().unwrap().last().map(String::as_str),
+        Some("s3"),
+        "the command targets the conversation the reader is in"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Gh #635: the exit deadlock.
+//
+// `TurnState::shutdown` used to cancel and join while the worker was blocked in
+// a modal whose answer only the joining thread could give. The order is now
+// answer-first: refuse the modal (`Denied`, which the worker records), release
+// anything waiting that the loop never showed, then cancel and join.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Gh #635: the exit deadlock.
+//
+// `TurnState::shutdown` used to cancel and join while the worker was blocked in
+// a modal whose answer only the joining thread could give. The order is now
+// answer-first: refuse the modal (`Denied`, which the worker records), release
+// anything waiting that the loop never showed, then cancel and join.
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #635 - **an open permission modal is answered before the join.**
+// A worker blocked on the modal's response gets `Denied` and the teardown
+// returns; the shipped order hung here forever.
+#[test]
+fn a_teardown_answers_an_open_permission_modal_before_joining() {
+    use crate::state::{PermissionModal, PromptRequest};
+    use std::sync::mpsc::sync_channel;
+    let (prompt_tx, prompt_rx) = sync_channel(4);
+    let (_dialog_tx, dialog_rx) = sync_channel(4);
+    let mut turns = TurnState::new(prompt_tx, prompt_rx, dialog_rx, test_waker());
+    let mut chat = chat();
+    // The modal the loop would be showing, with its responder.
+    let (respond, response) = sync_channel(1);
+    chat.world.permission = Some(PermissionModal {
+        action: "run `cat /etc/hostname`".to_string(),
+        respond: Some(respond),
+        deadline: None,
+    });
+    // The worker, blocked exactly as `UiPrompt::ask` blocks.
+    let worker = std::thread::spawn(move || response.recv());
+
+    let started = std::time::Instant::now();
+    turns.shutdown(&mut chat);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "the teardown must not wait on a modal it could answer"
+    );
+    assert_eq!(
+        worker.join().expect("the worker finished"),
+        Ok(lca_permissions::Decision::Denied),
+        "the modal's waiter is answered `Denied`, the decision the worker records"
+    );
+    // And the loop owns no modal afterwards.
+    assert!(chat.world.permission.is_none(), "the modal is dismissed");
+
+    // The same for a request that reached the channel and was never shown: the
+    // worker is blocked on *its* response, and no loop is left to show it.
+    let (respond, response) = sync_channel(1);
+    let tx = {
+        // A second `TurnState` whose sender the test keeps.
+        let (tx, rx) = sync_channel(4);
+        let (_dtx, drx) = sync_channel(4);
+        turns = TurnState::new(tx.clone(), rx, drx, test_waker());
+        tx
+    };
+    tx.send(PromptRequest {
+        action: "run `cat /etc/hostname`".to_string(),
+        respond,
+    })
+    .expect("the request is queued");
+    let worker = std::thread::spawn(move || response.recv());
+    turns.shutdown(&mut chat);
+    assert_eq!(
+        worker.join().expect("the worker finished"),
+        Ok(lca_permissions::Decision::Denied),
+        "a queued request the loop never showed is answered too"
     );
 }

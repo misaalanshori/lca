@@ -550,6 +550,9 @@ impl Ui {
             },
             session_list: Some(self.session_list()),
             switch_session: Some(self.switch_session()),
+            // Gh #635: the teardown flag, shared with this host's blocking
+            // seams (the prompt and dialog installers above).
+            shutdown: self.shutdown.clone(),
             // Gh #635: the turn's write target, distinct from the display
             // switch above - see `BindSession`'s doc comment.
             bind_session: Some(self.bind_session()),

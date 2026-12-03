@@ -902,6 +902,7 @@ fn a_shell_run_badges_working() {
         cancel: std::sync::Arc::new(|| {}),
         command: "echo hi".to_string(),
         excluded: false,
+        tab: 0,
     });
     assert!(chat.shell_running());
     turns.sync_program_status(&chat, &mut term);
@@ -964,6 +965,7 @@ fn progress_arms_for_compaction_and_shell_runs() {
         cancel: std::sync::Arc::new(|| {}),
         command: "echo hi".to_string(),
         excluded: false,
+        tab: 0,
     });
     turns.sync_program_status(&chat, &mut term);
     assert!(term.progress(), "a shell run arms the spinner");

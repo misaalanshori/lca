@@ -20,6 +20,10 @@ pub struct ShellRun {
     pub command: String,
     /// Whether the command is excluded from the model's context (`!!`).
     pub excluded: bool,
+    /// The tab that ran it (gh #635). Its output appends to **that** tab's
+    /// transcript: the card was opened there, and a switch mid-run must not
+    /// continue it in the tab the reader moved to.
+    pub tab: usize,
 }
 
 /// The `/tree` filter vocabulary (gh #231): pi's `treeFilterMode`

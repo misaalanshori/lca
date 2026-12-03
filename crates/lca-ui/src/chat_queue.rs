@@ -12,7 +12,7 @@ impl Chat {
     /// Gh #635: that qualifier is the fix. This used to push into whatever
     /// queue `current_steer` held, so a submit in Tab 1 while Tab 0's turn ran
     /// delivered Tab 1's prompt into Session A's live conversation *and* queued
-    /// it here, running it a second time later. [`Chat::owned_turn`] answers
+    /// it here, running it a second time later. `Chat::owned_turn` answers
     /// `None` for a turn this tab does not own, and there is no other way to
     /// reach a queue - so the injection has no expression left.
     pub fn queue_submit(&mut self, text: String, mode: lca_protocol::SubmitMode) {

@@ -199,6 +199,10 @@ pub struct Chat {
     /// Whether a background `/compact` is summarizing (the interface stays
     /// responsive while it does; the separator says `Working`).
     pub compacting: bool,
+    /// The tab that started the compaction (gh #635). Its summary card and its
+    /// queue flush land on that tab: Session 0's summary used to be painted into
+    /// whichever transcript the reader was looking at.
+    pub(crate) compacting_tab: Option<usize>,
     /// Gh #601: whether a branch summary is running. Its own flag rather than
     /// reusing `compacting`, because the separator paints a different state for
     /// each (and the queue flush a compaction owes is not a summary's).
@@ -596,6 +600,7 @@ impl Chat {
             turn_tab: None,
             deferred_host_session: None,
             compacting: false,
+            compacting_tab: None,
             summarizing_branch: false,
             branch_summary_target: None,
             compaction_marked: false,
