@@ -93,6 +93,9 @@ fn fixture_tree(name: &str) -> PathBuf {
     // Gh #340's checks read these too: the SRDD's crate/ADR prose, the ADR
     // index, the crate tree itself, and every shipped manifest.
     link("docs/lca-srdd.md");
+    // The 2026-12-03 ABI-line check pins this policy's one current-state
+    // paragraph, and the README does not link it, so the fixture must.
+    link("docs/abi-versioning.md");
     for entry in std::fs::read_dir(repo.join("docs/adr")).expect("read the ADR directory") {
         let entry = entry.expect("ADR entry");
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -433,5 +436,113 @@ fn a_shipped_manifest_the_schema_refuses_fails_the_net() {
         !output.status.success(),
         "a shipped manifest the normative schema refuses must fail the net"
     );
+    let _ = std::fs::remove_dir_all(&tree);
+}
+
+// ---------------------------------------------------------------------------
+// The 2026-12-03 finding: the README's ABI line and ADR count. Each row
+// drifts the *current* text back to the stale text it carried, and asserts the
+// net fails **naming that check** - a red from an unrelated check would prove
+// nothing about the row being tested.
+//
+// Neither `from` value is spelled in this file: the count and range are read
+// from `docs/adr/`, and the line from `lca_ext_abi::ABI_VERSION`. A self-test
+// about drift may not itself carry a moving value (the gh #352 lesson in
+// `a_stale_adr_range_in_the_srdd_fails_the_net` above).
+// ---------------------------------------------------------------------------
+
+/// Assert the net failed and that its output names `needle`, so the row proves
+/// *which* check fired rather than only that something was red.
+#[cfg(unix)]
+fn assert_net_failed_saying(output: &std::process::Output, needle: &str) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !output.status.success(),
+        "the net must fail; stdout was:\n{stdout}"
+    );
+    assert!(
+        stdout.contains(needle),
+        "the net failed but not on {needle:?}; stdout was:\n{stdout}"
+    );
+}
+
+/// The README's current ADR sentence, and a stale one it could regress to.
+#[cfg(unix)]
+fn adr_sentence() -> (String, String) {
+    let mut numbers: Vec<u16> = std::fs::read_dir(root().join("docs/adr"))
+        .expect("docs/adr")
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .get(..4)
+                .and_then(|prefix| prefix.parse().ok())
+        })
+        .collect();
+    numbers.sort_unstable();
+    let highest = *numbers.last().expect("at least one numbered ADR");
+    (
+        format!("{} decision records, 0001–{highest:04}", numbers.len()),
+        format!("{} decision records, 0001–0001", numbers.len() - 3),
+    )
+}
+
+/// The current ABI line, and the line before it (the stale value to drift to).
+#[cfg(unix)]
+fn abi_lines() -> (String, String) {
+    let current = lca_ext_abi::ABI_VERSION.to_string();
+    let stale = {
+        let (major, minor) = current.split_once('.').expect("major.minor");
+        let minor: u32 = minor.parse().expect("a numeric minor");
+        assert!(minor > 0, "the previous line exists: {current}");
+        format!("{major}.{}", minor - 1)
+    };
+    (current, stale)
+}
+
+#[test]
+#[cfg(unix)]
+fn a_stale_adr_count_in_the_readme_fails_the_net() {
+    let tree = fixture_tree("lca-drift-readme-adr");
+    let (current, stale) = adr_sentence();
+    drift_file(&tree, "README.md", &current, &stale);
+    let output = run_net(&tree);
+    assert_net_failed_saying(&output, "README says");
+    let _ = std::fs::remove_dir_all(&tree);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_stale_abi_line_beside_the_token_fails_the_net() {
+    let tree = fixture_tree("lca-drift-readme-abi");
+    let (current, stale) = abi_lines();
+    drift_file(
+        &tree,
+        "README.md",
+        &format!("extension ABI **{current}**"),
+        &format!("extension ABI **{stale}**"),
+    );
+    let output = run_net(&tree);
+    assert_net_failed_saying(&output, "states the ABI line as");
+    let _ = std::fs::remove_dir_all(&tree);
+}
+
+/// The shape a general scan cannot see: the number stands alone in the
+/// sentence, with no "ABI" token beside it. This is the drift that survived a
+/// prose sweep, so it gets its own row.
+#[test]
+#[cfg(unix)]
+fn a_stale_abi_line_with_no_token_beside_it_fails_the_net() {
+    let tree = fixture_tree("lca-drift-readme-abi-bare");
+    let (current, stale) = abi_lines();
+    drift_file(
+        &tree,
+        "README.md",
+        &format!("versioned as the ABI line (currently `{current}`)"),
+        &format!("versioned as the ABI line (currently `{stale}`)"),
+    );
+    let output = run_net(&tree);
+    assert_net_failed_saying(&output, "versioned as the ABI line");
     let _ = std::fs::remove_dir_all(&tree);
 }

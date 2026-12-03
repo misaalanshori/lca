@@ -1098,7 +1098,7 @@ Option A does nothing automatic and tells the user to reinstall. Option B record
 
 Option C is wrong for a product with a capability model. An automatic update can change what an extension asks for, and a capability change that nobody approved defeats the consent flow. Any update that widens the capability set has to prompt, which makes it not automatic.
 
-Decision: option B, with the registry tag scheme doing most of the work. Publish each release under an immutable version tag, and also under a moving tag for its ABI line, such as `abi-0.1`. The resolver then has one job: resolve the moving tag to a digest. The digest goes in the lockfile and every later load goes by digest, which preserves FR-DIST-6 and keeps a mutable tag from becoming a supply chain hole.
+Decision: option B, with the registry tag scheme doing most of the work. Publish each release under an immutable version tag, and also under a moving tag for its ABI line, such as `abi-0.7`. The resolver then has one job: resolve the moving tag to a digest. The digest goes in the lockfile and every later load goes by digest, which preserves FR-DIST-6 and keeps a mutable tag from becoming a supply chain hole.
 
 The failure path needs to be specific, because this is where a user gets stuck. When the host loads an extension whose ABI version it no longer supports, it refuses the load, disables that extension for the session, and reports whether a compatible version exists in the registry. The message names the command that fixes it. The session continues without the extension rather than failing to start, because a broken extension should not cost the user their agent.
 

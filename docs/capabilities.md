@@ -1,6 +1,6 @@
 # Capability catalog
 
-Version 0.1, 2026-09-20. Targets the current ABI line (0.x development window per ADR-0028; the declared line follows each release).
+Version 0.1, 2026-09-20. Targets the current ABI line (0.x development window per ADR-0028; since the 2026-10-05 owner annotation the line moves only on a real interface change).
 
 This is the reference for every capability an extension can hold. It covers what each one grants, how a manifest declares it, what the host imports look like, what the user sees at install time, and what happens on denial.
 

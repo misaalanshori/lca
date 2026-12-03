@@ -215,13 +215,135 @@ for dir in crates/*/; do
   fi
 done
 
-# ADR count and index coverage (gh #340): the SRDD's prose named a stale range,
-# and two records had no index row. Both are mechanical.
-adr_hi=$(ls docs/adr | grep -oE '^[0-9]{4}' | sort -n | tail -1)
+# ADR inventory (gh #340; the README's stale count, 2026-12-03): derive the
+# count, the highest number, and the gaps from the directory, then require
+# every doc that restates the inventory to agree. The gh #340 check read only
+# the SRDD's range and the index, so the README's "42 decision records,
+# 0001–0043" stayed stale through thirteen records and this net stayed green.
+adr_numbers=$(ls docs/adr | grep -oE '^[0-9]{4}' | sort -n)
+adr_hi=$(printf '%s\n' "$adr_numbers" | tail -1)
+adr_count=$(printf '%s\n' "$adr_numbers" | wc -l | tr -d ' ')
+adr_gaps=""
+for n in $(seq 1 $((10#$adr_hi))); do
+  printf -v number '%04d' "$n"
+  if ! printf '%s\n' "$adr_numbers" | grep -qx "$number"; then
+    adr_gaps="${adr_gaps:+$adr_gaps, }$number"
+  fi
+done
+
+# The spelled form of a count (0..99), so a doc that says "Fifty-five decisions"
+# is checked against the directory rather than trusted. The README states the
+# count in digits; the SRDD spells it.
+spell_count() {
+  local n=$1
+  local units=(zero one two three four five six seven eight nine ten eleven
+               twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen)
+  local tens=("" "" twenty thirty forty fifty sixty seventy eighty ninety)
+  if [ "$n" -lt 20 ]; then printf '%s' "${units[$n]}"
+  elif [ $((n % 10)) -eq 0 ]; then printf '%s' "${tens[$((n / 10))]}"
+  else printf '%s-%s' "${tens[$((n / 10))]}" "${units[$((n % 10))]}"; fi
+}
+
 if ! grep -qF "0001 through $adr_hi" docs/lca-srdd.md; then
   echo "docs-consistency: docs/lca-srdd.md does not name the ADR range as 0001 through $adr_hi"
   fail=1
 fi
+if ! grep -qiF "$(spell_count "$adr_count") decisions" docs/lca-srdd.md; then
+  echo "docs-consistency: docs/lca-srdd.md does not name the ADR count as $(spell_count "$adr_count")"
+  fail=1
+fi
+if [ -n "$adr_gaps" ] && ! grep -qF "($adr_gaps is unused)" docs/lca-srdd.md; then
+  echo "docs-consistency: docs/lca-srdd.md does not name the unused ADR numbers as ($adr_gaps is unused)"
+  fail=1
+fi
+
+# The README's documentation-table row: the one a new reader meets first, and
+# the one that drifted. Parsed as a shape rather than a sentence, so a rewrite
+# fails loudly here instead of passing silently.
+readme_adr=$(grep -oE '^\| \[`docs/adr/`\]\(docs/adr/README\.md\) \| [0-9]+ decision records, 0001[–-][0-9]{4} \([0-9]{4}(, [0-9]{4})* unused\)' README.md | head -1)
+if [ -z "$readme_adr" ]; then
+  echo "docs-consistency: README.md no longer states the ADR inventory in the checked shape (\"| [docs/adr/](docs/adr/README.md) | N decision records, 0001–NNNN (NNNN unused)\")"
+  fail=1
+else
+  readme_adr_count=$(printf '%s' "$readme_adr" | grep -oE '\| [0-9]+ decision' | grep -oE '[0-9]+')
+  readme_adr_hi=$(printf '%s' "$readme_adr" | grep -oE '0001[–-][0-9]{4}' | grep -oE '[0-9]{4}$')
+  readme_adr_gaps=$(printf '%s' "$readme_adr" | grep -oE '\([0-9]{4}(, [0-9]{4})* unused\)' | sed 's/^(//; s/ unused)$//')
+  if [ "$readme_adr_count" != "$adr_count" ]; then
+    echo "docs-consistency: README says $readme_adr_count ADRs, the tree has $adr_count"
+    fail=1
+  fi
+  if [ "$readme_adr_hi" != "$adr_hi" ]; then
+    echo "docs-consistency: README's ADR range ends at $readme_adr_hi, the tree's highest is $adr_hi"
+    fail=1
+  fi
+  if [ "$readme_adr_gaps" != "$adr_gaps" ]; then
+    echo "docs-consistency: README names unused ADRs as ($readme_adr_gaps), the tree's gaps are ($adr_gaps)"
+    fail=1
+  fi
+fi
+
+# The current ABI line (the README's stale one, 2026-12-03): the constant that
+# decides what loads is the source, and every current-state sentence that
+# restates it is checked against that constant. Two layers, because prose
+# resists one:
+#
+# 1. **Shape pins.** Each doc has canonical sentences that name the line; each
+#    must exist (a deleted sentence is drift too) and name the constant. This is
+#    the only way to check "currently `0.7`", where the number stands alone
+#    with no "ABI" token beside it, and it is why a general scan alone was not
+#    enough: the two sentences that drifted hardest had no such token.
+# 2. **A general net** over the three current-state documents for any other
+#    `abi 0.N` / `abi-0.N` / `@0.N.x` token. Two exemptions, both mechanical: a
+#    line naming a product release (`lca 0.6.x`) is talking about the product
+#    line, and a dated annotation is a historical record by construction.
+#    Anything else is drift until a human teaches this script - the same rule
+#    the gate-table shape check above uses. `docs/abi-versioning.md` is not in
+#    the net: it is the dated record, and its annotations legitimately name old
+#    lines. Its one current-state paragraph is pinned instead.
+abi_line=$(grep -oE '^pub const ABI_VERSION: &str = "[0-9]+\.[0-9]+"' crates/lca-ext-abi/src/lib.rs | grep -oE '[0-9]+\.[0-9]+')
+if [ -z "$abi_line" ]; then
+  echo "docs-consistency: cannot read ABI_VERSION from crates/lca-ext-abi/src/lib.rs"
+  fail=1
+fi
+
+# pin_line <file> <the sentence as a reader sees it> <extended regex>
+# The regex must capture the line and nothing else numeric.
+pin_line() {
+  local file=$1 label=$2 pattern=$3 found
+  found=$(grep -oE "$pattern" "$file" | grep -oE '[0-9]+\.[0-9]+' | sort -u)
+  if [ -z "$found" ]; then
+    echo "docs-consistency: $file no longer states the ABI line as \"$label\""
+    fail=1
+  elif [ "$found" != "$abi_line" ]; then
+    echo "docs-consistency: $file states the ABI line as \"$label\" = $found, the host's ABI_VERSION is $abi_line"
+    fail=1
+  fi
+}
+pin_line README.md 'versioned as the ABI line (currently `X`)' 'versioned as the ABI line \(currently `[0-9]+\.[0-9]+`\)'
+pin_line README.md 'extension ABI **X**' 'extension ABI \*\*[0-9]+\.[0-9]+\*\*'
+pin_line README.md 'WIT ABI `X`' 'WIT ABI `[0-9]+\.[0-9]+`'
+pin_line README.md 'ABI-line tag (`abi-X`)' 'ABI-line tag \(`abi-[0-9]+\.[0-9]+`\)'
+pin_line docs/lca-srdd.md 'abi = "X" in the manifest examples' '^abi = "[0-9]+\.[0-9]+"'
+pin_line docs/release-policy.md 'ships `abi X`' 'ships `abi [0-9]+\.[0-9]+`'
+pin_line docs/abi-versioning.md 'the live train (`X` at this release)' 'the live train \(`[0-9]+\.[0-9]+` at this release\)'
+pin_line docs/abi-versioning.md 'the registry tag for this line is `abi-X`' 'registry tag for this line is `abi-[0-9]+\.[0-9]+`'
+pin_line docs/abi-versioning.md 'prints `abi X`' 'prints `abi [0-9]+\.[0-9]+`'
+
+for f in README.md docs/lca-srdd.md docs/release-policy.md; do
+  stale=$(grep -nE '(abi|ABI) ?-?\**0\.[0-9]+|@0\.[0-9]+\.[0-9]+' "$f" \
+    | grep -vE 'lca 0\.[0-9]+' \
+    | grep -vE '(Annotated|Amended|Frozen|Recorded) ' \
+    | while IFS= read -r hit; do
+        wrong=$(printf '%s\n' "$hit" | grep -oE '(abi|ABI) ?-?\**0\.[0-9]+|@0\.[0-9]+\.[0-9]+' \
+          | grep -oE '[0-9]+\.[0-9]+' | grep -vx "$abi_line" || true)
+        [ -n "$wrong" ] && printf '%s\n' "$hit"
+      done)
+  if [ -n "$stale" ]; then
+    echo "docs-consistency: $f names an ABI line other than $abi_line:"
+    echo "$stale"
+    fail=1
+  fi
+done
 # The index keys on the record's NUMBER ("| 0049 |"), not its whole filename,
 # so compare the number part only.
 for f in docs/adr/*.md; do
@@ -371,5 +493,6 @@ if [ "$fail" = 0 ]; then
   echo "docs-consistency: README doc links resolve"
   echo "docs-consistency: no doc table is split, no line repeats as a paste artefact"
   echo "docs-consistency: every shipped manifest validates, and the crate/ADR counts match the tree"
+  echo "docs-consistency: the ABI line and the ADR inventory match the tree"
 fi
 exit "$fail"

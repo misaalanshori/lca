@@ -287,7 +287,7 @@ widget tree. Everything below is one workspace member:
 | `lca-wire-openai` | the shared OpenAI-family wire kit: Chat Completions and Responses |
 
 The extension contract itself lives in [`wit/`](wit/), a WIT package
-versioned as the ABI line (currently `0.6`); the crates are internal
+versioned as the ABI line (currently `0.7`); the crates are internal
 structure, not a public API.
 
 ---
@@ -369,7 +369,7 @@ are in [`docs/release-policy.md`](docs/release-policy.md).
 
 ## Status and scope
 
-Implemented, gated, and released — currently **0.6.0**, extension ABI **0.6**
+Implemented, gated, and released — currently **0.6.0**, extension ABI **0.7**
 — with phase-by-phase receipts in [`docs/phase-log.md`](docs/phase-log.md):
 
 | Area | Status |
@@ -377,7 +377,7 @@ Implemented, gated, and released — currently **0.6.0**, extension ABI **0.6**
 | Interactive TUI, tested on real terminals (tmux / ConPTY) | shipped |
 | Sessions: resume, fork, export, attach, compaction | shipped |
 | Permissions: pattern store, folder trust, read-only tools, `--yolo` | shipped |
-| Extensions: WIT ABI `0.6`, installed from OCI/HTTPS/local or linked in natively | shipped |
+| Extensions: WIT ABI `0.7`, installed from OCI/HTTPS/local or linked in natively | shipped |
 | Providers: 21 presets (19 keyed endpoints plus Ollama and LM Studio) + any OpenAI-compatible endpoint, login/usage, Codex + Grok subscription extensions | shipped |
 | Built-in tools: `read` `write` `edit` `list` `glob` `grep` `shell` | shipped |
 | Windows: first-class, real CI runners and dedicated tests | shipped |
@@ -399,7 +399,7 @@ document and the index for everything else. From there:
 
 | Document | What it answers |
 |---|---|
-| [`docs/adr/`](docs/adr/README.md) | 42 decision records, 0001–0043 (0020 unused): why, what was rejected, when to revisit |
+| [`docs/adr/`](docs/adr/README.md) | 55 decision records, 0001–0056 (0020 unused): why, what was rejected, when to revisit |
 | [`docs/capabilities.md`](docs/capabilities.md) | every capability an extension can hold, normatively |
 | [`docs/extension-authoring.md`](docs/extension-authoring.md) | writing and publishing an extension |
 | [`docs/mcp.md`](docs/mcp.md) | MCP servers: `mcp.json`, stdio and HTTP transports, OAuth, tool exposures, the `/mcp` manager |
