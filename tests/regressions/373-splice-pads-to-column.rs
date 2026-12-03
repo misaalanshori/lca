@@ -400,17 +400,19 @@ fn the_ownership_predicates_are_derived_from_one_stack() {
         derive.contains("LayerStack::new()"),
         "the stack is built per ask, not held: {derive}"
     );
-    for layer in [
-        "Layer::Search",
-        "Layer::Panel",
-        "Layer::Picker",
-        "Layer::Modal",
-    ] {
-        assert!(
-            derive.contains(layer),
-            "every rung is present in the derivation: {layer}"
-        );
-    }
+    // Gh #636: the rungs are no longer listed here - the derivation walks the
+    // **one** ordered table (`overlays::OVERLAYS`) and raises each present kind's
+    // rung, so the coarse order cannot contradict the fine one. The claim this row
+    // has always made ("every rung present, in the table's order") is now a property
+    // of the table, asserted by `overlays::tests::the_layer_table_is_ordered_and_complete`.
+    assert!(
+        derive.contains("crate::overlays::OVERLAYS") && derive.contains("kind.layer()"),
+        "the derivation walks the one table: {derive}"
+    );
+    assert!(
+        !derive.contains("picker_raised_by_fields"),
+        "and no longer has its own predicate pair: {derive}"
+    );
 }
 
 // Verifies: gh #373 gap 5 - **all four consumers ask the same question.**
@@ -428,9 +430,11 @@ fn every_consumer_routes_through_the_stack() {
     );
     // The pointer path.
     let mouse = read("crates/lca-ui/src/run_mouse.rs");
+    // Gh #636: the pointer asks the **kind** table, which is the finer answer the
+    // rung could not give (a modal swallows the pointer, a picker is hit-tested).
     assert!(
-        mouse.contains("chat.top_layer()"),
-        "the pointer path asks the stack"
+        mouse.contains("chat.top_overlay()"),
+        "the pointer path asks the one table"
     );
     assert!(
         !mouse.contains("if chat.picker_open() {"),
@@ -458,18 +462,27 @@ fn every_consumer_routes_through_the_stack() {
 // order of the rungs is the property that must not be reordered.
 #[test]
 fn the_modal_rung_sits_above_the_picker_rung() {
-    let panel = read("crates/lca-ui/src/chat_panel.rs");
-    let derive = function_body(&panel, "pub(crate) fn layers(");
-    let picker = derive
-        .find("Layer::Picker")
-        .expect("the picker rung is listed");
-    let modal = derive
-        .find("Layer::Modal")
-        .expect("the modal rung is listed");
-    assert!(
-        picker < modal,
-        "a question is raised above a list, matching `handle_modal_key`'s precedence"
-    );
+    // Gh #636: one table, so the order is asserted on the table itself rather than on
+    // a literal sequence in the derivation. Every modal kind must come after every
+    // picker kind, and the mapping to the rung must agree.
+    use lca_ui::layer_stack::Layer;
+    use lca_ui::overlays::{OVERLAYS, OverlayKind};
+    let rung = |kind: OverlayKind| match kind.layer() {
+        Layer::Search => 0,
+        Layer::Panel => 1,
+        Layer::Picker => 2,
+        Layer::Modal => 3,
+    };
+    let mut last = 0;
+    for kind in OVERLAYS {
+        assert!(
+            rung(*kind) >= last,
+            "{kind:?} sits below a lower rung in the one table"
+        );
+        last = rung(*kind);
+    }
+    assert_eq!(rung(OverlayKind::Permission), 3);
+    assert_eq!(rung(OverlayKind::Model), 2);
 }
 
 // Verifies: gh #373 gap 5 - **the panel is composited but never takes the keyboard.**

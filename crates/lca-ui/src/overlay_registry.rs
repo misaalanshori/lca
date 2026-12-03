@@ -102,52 +102,23 @@ macro_rules! close_overlays {
 /// Called from `Chat::close_pickers`, which every tab switch, tab open, and tab close
 /// goes through.
 pub(crate) fn close_tab_overlays(chat: &mut Chat) {
-    // Generated from `CHAT_OVERLAYS`'s members, spelled out because Rust macros cannot
-    // iterate a `const` slice's *identifiers*. The regression row is what keeps this
-    // list and `CHAT_OVERLAYS` equal; `CHAT_OVERLAYS` is what the row derives "did you
-    // remember?" from, so the pair cannot silently disagree.
+    // Gh #636 §3: **closing goes through the handler, not an assignment.** The
+    // generated `= None` block this replaced skipped five callbacks - the `/bug`
+    // bundle's `resolve(false)`, MCP sign-in's canceller, `cancel_login` +
+    // `end_login` (which clears `world.auth_url`), a previewed theme's restore, and
+    // a waiting permission worker's answer. Highest first, so a surface that
+    // covered another is dismissed before the one underneath it.
+    for kind in crate::overlays::OVERLAYS.iter().rev() {
+        crate::overlays::dismiss(chat, *kind);
+    }
+    // The fields an overlay leaves beside it rather than in it - the search's
+    // selection state (gh #376) and the panel/modal flags - are named here, so a
+    // name that stops existing is still a compile error.
     close_overlays!(
         chat;
-        model_picker,
-        tree_picker,
-        resume_picker,
-        fork_picker,
-        scoped_models_picker,
-        grants_picker,
-        trust_picker,
-        settings_picker,
-        thinking_picker,
-        theme_picker,
-        extension_hub,
-        extension_manager,
-        mcp_manager,
-        install_consent,
-        search,
         search_anchor,
         search_selected,
         search_scroll,
         search_frame,
     );
-    clear_world_overlays(&mut chat.world);
-}
-
-/// Clear the `UiState` half. Split out because `UiState` has its own row and its own
-/// owner; `/reload` does **not** call this (see the module docs on the report).
-fn clear_world_overlays(world: &mut crate::ui_state::UiState) {
-    close_overlays!(
-        world;
-        permission,
-        secret,
-        picker,
-        grant,
-        switch_confirm,
-        command_confirm,
-        bug_review,
-        login_waiting,
-        wizard,
-    );
-    // The flags that carry the same meaning but are not `Option`s. Set rather than
-    // cleared-to-None, so they are named here rather than generated.
-    world.panel_open = false;
-    world.modal_open = false;
 }

@@ -402,6 +402,21 @@ fn handle_input(
         // behind the chrome with it.
         if let Some((col, row)) = screen.take_clicked_cell() {
             let (width, height) = chat.world.size;
+            // Gh #636 §2: **a modal owns the click.** Its own controls answer
+            // through `click_extension` (an extension modal's buttons, a host
+            // dialog's chrome); anything the modal does not claim stops here,
+            // rather than falling through to the drawer, the composer caret or a
+            // tool card *behind* the question. Before this a left click behind a
+            // permission prompt toggled the card under it.
+            if chat
+                .top_overlay()
+                .is_some_and(crate::overlays::OverlayKind::blocks_the_pointer)
+            {
+                let _ = chat.click_extension(col, row, width, height);
+                let _ = screen.take_clicked_link();
+                input_helpers::finish_mouse_event(chat, screen, terminal, data);
+                return InputResult::Continue;
+            }
             // Gh #207: the drawer tab is chrome - it toggles before
             // any region or row behind it answers.
             if chat.click_drawer(col, row, width, height) {

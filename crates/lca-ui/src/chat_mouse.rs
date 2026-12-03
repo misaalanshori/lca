@@ -595,7 +595,20 @@ impl Chat {
             }
             map
         } else {
-            return None;
+            // Gh #636 §2: the five panel-shaped pickers. Before this they had no
+            // hit-box at all, so **any** click inside the box fell through to
+            // `handle_picker_key("", "escape")` - cancelling MCP OAuth sign-in,
+            // closing the `/extensions` hub, or dropping the install consent - and
+            // then leaked on to the transcript. `items` names the row that a click
+            // acts on; the rest of the box is chrome.
+            let hit_box = self.panel_hit_box()?;
+            let mut map = vec![None; hit_box.len];
+            for (row, item) in hit_box.items {
+                if let Some(slot) = map.get_mut(row) {
+                    *slot = Some(item);
+                }
+            }
+            map
         };
         // The same options `overlay_box_picker` paints with, so the
         // hit box and the painted box are one rule.

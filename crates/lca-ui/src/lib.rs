@@ -52,6 +52,7 @@ mod chat_mouse;
 mod chat_notices;
 mod chat_overlays;
 mod chat_panel;
+mod chat_panel_hits;
 pub mod chat_persona;
 mod chat_pickers;
 mod chat_poll;
@@ -81,6 +82,8 @@ mod login_trail;
 pub mod logo;
 mod mcp_types;
 pub mod overlay_registry;
+/// One ordered table of every overlay surface (gh #636).
+pub mod overlays;
 mod prompt_marker;
 pub mod render;
 pub mod resume;

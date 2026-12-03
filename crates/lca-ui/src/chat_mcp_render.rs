@@ -277,7 +277,7 @@ fn signin_screen(
 /// A hand-rolled wrapper rather than the transcript's: these lines are overlay
 /// body text with a fixed small indent, and reusing the markdown engine here
 /// would paint styling the picker box does not strip.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {

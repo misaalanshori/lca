@@ -242,26 +242,32 @@ fn every_overlay_field_on_the_world_is_in_the_registry() {
 // spellings that must agree is a drift risk, and this row is what makes it safe.
 #[test]
 fn the_generated_clearing_matches_the_registry_lists() {
-    let registry = source("crates/lca-ui/src/overlay_registry.rs");
-    let cleared_chat = macro_names(&registry, "chat");
-    let listed_chat: BTreeSet<String> = lca_ui::overlay_registry::CHAT_OVERLAYS
-        .iter()
-        .map(|name| (*name).to_string())
-        .collect();
-    assert_eq!(
-        cleared_chat, listed_chat,
-        "the `close_overlays!(chat; …)` invocation and `CHAT_OVERLAYS` must name the same fields"
+    // Gh #636: closing is no longer a generated `= None` block - it is the one
+    // `dismiss` dispatcher, because a plain assignment skipped five callbacks (the
+    // `/bug` bundle's resolve, MCP sign-in's canceller, `cancel_login` +
+    // `end_login`, a previewed theme, a waiting permission worker). The claim this
+    // row has always made is unchanged: **every name in the lists is closed**. It is
+    // now checked against the dispatcher.
+    let dispatch = format!(
+        "{}{}",
+        source("crates/lca-ui/src/overlays.rs"),
+        source("crates/lca-ui/src/overlay_registry.rs")
     );
-
-    let cleared_world = macro_names(&registry, "world");
-    let listed_world: BTreeSet<String> = lca_ui::overlay_registry::WORLD_OVERLAYS
+    for name in lca_ui::overlay_registry::CHAT_OVERLAYS
         .iter()
-        .map(|name| (*name).to_string())
-        .collect();
-    assert_eq!(
-        cleared_world, listed_world,
-        "the `close_overlays!(world; …)` invocation and `WORLD_OVERLAYS` must name the same fields"
-    );
+        .chain(lca_ui::overlay_registry::WORLD_OVERLAYS.iter())
+    {
+        // A picker's close is `chat.<field> = None`; the field name is the proof.
+        let field = name.trim();
+        assert!(
+            dispatch.contains(&format!("chat.{field}"))
+                || dispatch.contains(&format!("chat.world.{field}"))
+                // The search's selection state is cleared through the
+                // identifier-naming macro, so the bare name is its spelling.
+                || dispatch.contains(&format!("        {field},")),
+            "`{field}` is in the registry lists but nothing in `overlays::dismiss` closes it"
+        );
+    }
 }
 
 // Verifies: gh #333 - the **flags** that carry overlay meaning without being `Option`s
@@ -272,10 +278,15 @@ fn the_generated_clearing_matches_the_registry_lists() {
 // that stops being cleared is exactly as invisible as the modal it represents.
 #[test]
 fn the_overlay_flags_are_cleared_with_the_options() {
-    let registry = source("crates/lca-ui/src/overlay_registry.rs");
-    for flag in ["world.panel_open = false;", "world.modal_open = false;"] {
+    // Gh #636: the flags are cleared by the `dismiss` dispatcher now (the assignment
+    // moved with the rest of the close).
+    let dispatch = source("crates/lca-ui/src/overlays.rs");
+    for flag in [
+        "chat.world.panel_open = false",
+        "chat.world.modal_open = false",
+    ] {
         assert!(
-            registry.contains(flag),
+            dispatch.contains(flag),
             "the {flag:?} flag is cleared with the overlays"
         );
     }

@@ -1,0 +1,356 @@
+//! **One** ordered table of every overlay surface, and the two questions every
+//! consumer asks it (gh #636).
+//!
+//! # Why one table
+//!
+//! The paint path, the key path and the mouse path each had their own order. They
+//! disagreed, and the disagreements were reachable:
+//!
+//! * the paint table put `resume` (3) above `trust` (8) while the key table put
+//!   `trust` (4) above `resume` (8) — so `lca -r` in an untrusted folder **painted
+//!   the session list and routed `Enter` to the trust picker**, silently trusting a
+//!   repository the user had never been asked about;
+//! * the modal table put `modal_open` (10) above `permission` (9) in one order and
+//!   below it in the other, so a permission prompt could be answered or hidden by a
+//!   surface that was not on top of it;
+//! * `Search` was a sibling of the pickers with inverted polarity in the mouse path,
+//!   so a click in the composer during a search moved the caret without leaving it.
+//!
+//! This module states the order **once**, highest last, and derives everything else
+//! from it: which surface is on top ([`Chat::top_overlay`]), which `Layer` rung that
+//! surface belongs to (`OverlayKind::layer`, which `Chat::layers` feeds to the
+//! keyboard owner), and what a tab switch must dismiss
+//! (`crate::overlay_registry::close_tab_overlays`).
+//!
+//! # The order, and why
+//!
+//! Bottom to top:
+//!
+//! 1. **`Search`** — a readout of the transcript. It takes keys, but anything the
+//!    user does to the composer means "I am done searching", so it sits *below* the
+//!    editor's own affordances (the mouse path exits it before typing lands).
+//! 2. **The list pickers** — choosers: `trust` first, because it is the one that
+//!    guards a security decision and must outrank any list that was opened over it;
+//!    then `resume`, `tree`, `grants`, `theme`, `thinking`, `settings`, `model`,
+//!    `fork`, `scoped_models`. These are all "pick a row, press Enter".
+//! 3. **The panel-shaped pickers** — `wizard`, `install_consent`, `extension_hub`,
+//!    `mcp_manager`, `extension_manager`. A task, not a list: it is opened *over* a
+//!    chooser and must outrank it.
+//! 4. **The modals** — `dialog`, `extension_modal`, `modal_open`, `login_waiting`,
+//!    `grant`, `bug_review`, `command_confirm`, `switch_confirm`, then **`secret`**
+//!    and **`permission` last**.
+//!
+//! The top two are the argument the brief asks for: a secret prompt and a permission
+//! prompt are the two surfaces a stray keystroke or click must never reach past, so
+//! nothing — least of all a flag like `modal_open` — outranks them. `permission` is
+//! last because it is the only surface that can *run something* (`Decision::Once`),
+//! and `secret` above it would let a masked field steal a keystroke mid-decision.
+//!
+//! # What this slice does not do
+//!
+//! The 25 `Option` fields stay where they are (the issue's own §1–§2 asks for the
+//! full decomposition into an `OverlayStack`, which is its own change). What is
+//! unified here is the **order**, which is the part three consumers disagreed about;
+//! a field-based `raises` per kind is the seam that a later `OverlayStack` replaces
+//! without touching a single caller.
+
+use crate::chat::Chat;
+use crate::layer_stack::Layer;
+
+/// One overlay surface that can sit above the transcript.
+///
+/// Finer than [`Layer`] on purpose: the rung answers "does this own the keyboard",
+/// and the kind answers "which surface, and is it above that one".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OverlayKind {
+    /// The transcript search readout (FR-UI-12).
+    Search,
+    /// `/trust` — the folder-trust picker (ADR-0039).
+    Trust,
+    /// The `/resume` session picker.
+    Resume,
+    /// The `/tree` branch navigator (FR-UI-16).
+    Tree,
+    /// The `/grants` view.
+    Grants,
+    /// The `/theme` picker with live preview.
+    Theme,
+    /// The `/thinking` level picker.
+    Thinking,
+    /// The `/settings` selector.
+    Settings,
+    /// The `/model` picker.
+    Model,
+    /// The `/fork` message picker.
+    Fork,
+    /// The `/scoped-models` checklist.
+    ScopedModels,
+    /// The stepped settings wizard (gh #397).
+    Wizard,
+    /// The install-consent step (gh #227).
+    InstallConsent,
+    /// The `/extensions` hub.
+    ExtensionHub,
+    /// The `/mcp` manager, including its sign-in screen.
+    McpManager,
+    /// The `/ext` manager.
+    ExtensionManager,
+    /// A host-rendered dialog (gh #124).
+    Dialog,
+    /// An extension's own modal (capability catalog `ui`).
+    ExtensionModal,
+    /// The side panel (gh #207). Takes no keys; it is a layer, not a surface.
+    Panel,
+    /// A login step is running (R4).
+    LoginWaiting,
+    /// The login ad hoc-grant confirm.
+    Grant,
+    /// The `/bug` bundle review (gh #411 gap 2).
+    BugReview,
+    /// A command's `confirm` gate (gh #123).
+    CommandConfirm,
+    /// The provider-switch confirm (gh #177).
+    SwitchConfirm,
+    /// The masked secret prompt (`/login`).
+    Secret,
+    /// The permission prompt. **The top**: see the module docs.
+    Permission,
+}
+
+impl OverlayKind {
+    /// The rung this surface belongs to.
+    ///
+    /// Derived, never second-guessed: `Chat::layers` builds the `LayerStack` by
+    /// raising every present kind in table order, so the coarse rungs cannot
+    /// contradict the fine ones.
+    pub fn layer(self) -> Layer {
+        match self {
+            OverlayKind::Search => Layer::Search,
+            OverlayKind::Panel => Layer::Panel,
+            OverlayKind::Dialog
+            | OverlayKind::ExtensionModal
+            | OverlayKind::LoginWaiting
+            | OverlayKind::Grant
+            | OverlayKind::BugReview
+            | OverlayKind::CommandConfirm
+            | OverlayKind::SwitchConfirm
+            | OverlayKind::Secret
+            | OverlayKind::Permission => Layer::Modal,
+            _ => Layer::Picker,
+        }
+    }
+
+    /// Whether a pointer event must be **consumed** by this surface, never passed
+    /// to the transcript, the composer, a tool card or the tab bar (gh #636 §2).
+    ///
+    /// Every modal consumes: a click, a right-click (a paste) or a scroll behind a
+    /// question is exactly what must not happen. A picker does not need this flag -
+    /// its own hit-box decides, and a click outside it is a deliberate dismiss.
+    pub fn blocks_the_pointer(self) -> bool {
+        self.layer() == Layer::Modal
+    }
+
+    /// Whether the surface is a picker-shaped one (a chooser or a task).
+    ///
+    /// The mouse path needs the distinction: a picker gets hit-tested, a modal is
+    /// swallowed whole.
+    pub fn is_picker(self) -> bool {
+        self.layer() == Layer::Picker
+    }
+}
+
+/// Every overlay kind, **bottom first**: the index in this table *is* the priority.
+///
+/// One table, and the only place an order is stated (gh #636 §1). Adding a surface
+/// means adding a variant here and a line in `raises`; a row
+/// (`every_overlay_kind_is_in_the_table`) fails if the table and the variants
+/// disagree.
+pub const OVERLAYS: &[OverlayKind] = &[
+    OverlayKind::Search,
+    OverlayKind::Panel,
+    OverlayKind::Trust,
+    OverlayKind::Resume,
+    OverlayKind::Tree,
+    OverlayKind::Grants,
+    OverlayKind::Theme,
+    OverlayKind::Thinking,
+    OverlayKind::Settings,
+    OverlayKind::Model,
+    OverlayKind::Fork,
+    OverlayKind::ScopedModels,
+    OverlayKind::Wizard,
+    OverlayKind::InstallConsent,
+    OverlayKind::ExtensionHub,
+    OverlayKind::McpManager,
+    OverlayKind::ExtensionManager,
+    OverlayKind::Dialog,
+    OverlayKind::ExtensionModal,
+    OverlayKind::LoginWaiting,
+    OverlayKind::Grant,
+    OverlayKind::BugReview,
+    OverlayKind::CommandConfirm,
+    OverlayKind::SwitchConfirm,
+    OverlayKind::Secret,
+    OverlayKind::Permission,
+];
+
+/// Whether `kind`'s field is set on this chat.
+///
+/// The one place the field names meet the table. Every consumer asks this (through
+/// [`Chat::top_overlay`]) rather than testing a field itself, which is what makes
+/// "paint, keys and pointer agree" a property of the design instead of a habit.
+pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
+    match kind {
+        OverlayKind::Search => chat.search.is_some(),
+        OverlayKind::Panel => chat.world.panel_open,
+        OverlayKind::Trust => chat.trust_picker.is_some(),
+        OverlayKind::Resume => chat.resume_picker.is_some(),
+        OverlayKind::Tree => chat.tree_picker.is_some(),
+        OverlayKind::Grants => chat.grants_picker.is_some(),
+        OverlayKind::Theme => chat.theme_picker.is_some(),
+        OverlayKind::Thinking => chat.thinking_picker.is_some(),
+        OverlayKind::Settings => chat.settings_picker.is_some(),
+        OverlayKind::Model => chat.model_picker.is_some(),
+        OverlayKind::Fork => chat.fork_picker.is_some(),
+        OverlayKind::ScopedModels => chat.scoped_models_picker.is_some(),
+        OverlayKind::Wizard => chat.world.wizard.is_some(),
+        OverlayKind::InstallConsent => chat.install_consent.is_some(),
+        OverlayKind::ExtensionHub => chat.extension_hub.is_some(),
+        OverlayKind::McpManager => chat.mcp_manager.is_some(),
+        OverlayKind::ExtensionManager => chat.extension_manager.is_some(),
+        OverlayKind::Dialog => chat.world.dialog.is_some(),
+        OverlayKind::ExtensionModal => chat.world.modal_open,
+        OverlayKind::LoginWaiting => chat.world.login_waiting.is_some(),
+        OverlayKind::Grant => chat.world.grant.is_some(),
+        OverlayKind::BugReview => chat.world.bug_review.is_some(),
+        OverlayKind::CommandConfirm => chat.world.command_confirm.is_some(),
+        OverlayKind::SwitchConfirm => chat.world.switch_confirm.is_some(),
+        OverlayKind::Secret => chat.world.secret.is_some(),
+        OverlayKind::Permission => chat.world.permission.is_some(),
+    }
+}
+
+/// Dismiss one overlay **through its own handler** (gh #636 §3).
+///
+/// Clearing a field with `= None` is not closing a surface: the three leaks the
+/// issue names were all a skipped callback behind an assignment —
+///
+/// * `bug_review = None` skipped `(review.resolve)(false)`, leaving the staged
+///   `/bug` bundle in the temp directory;
+/// * `mcp_manager = None` skipped `mcp_cancel_sign_in`, orphaning an OAuth listener
+///   so the next sign-in answered into the old channel;
+/// * `login_waiting/picker/secret/grant = None` skipped `cancel_login` and
+///   `end_login`, leaving `world.auth_url` set - which hijacks `Ctrl+X` copy in
+///   **every other tab**;
+///
+/// and two more found in the same place: a previewed theme stayed applied, and a
+/// permission prompt was dropped without answering its waiting worker.
+///
+/// One function, dispatched by kind, so a tab switch runs the same cleanup the
+/// user's own dismiss would. It is idempotent: dismissing a surface that is not up
+/// is a no-op.
+pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
+    match kind {
+        OverlayKind::BugReview => {
+            if let Some(review) = chat.world.bug_review.take() {
+                // `false` is "the user did not approve": the host removes the
+                // staging directory. A silent `None` is the leak.
+                let _ = (review.resolve)(false);
+            }
+        }
+        OverlayKind::McpManager => {
+            // A sign-in screen mid-flow owns a listener; leaving it running makes
+            // the next sign-in answer into this one's channel.
+            let signing_in = chat
+                .mcp_manager
+                .as_ref()
+                .and_then(|manager| match &manager.screen {
+                    crate::chat_mcp::McpScreen::SignIn { server, .. } => Some(server.clone()),
+                    _ => None,
+                });
+            if let Some(server) = signing_in
+                && let Some(cancel) = chat.world.options.hooks.mcp_cancel_sign_in.clone()
+            {
+                cancel(&server);
+            }
+            chat.mcp_manager = None;
+        }
+        OverlayKind::Secret
+        | OverlayKind::Grant
+        | OverlayKind::LoginWaiting
+        | OverlayKind::SwitchConfirm => {
+            end_login(chat);
+        }
+        OverlayKind::Theme => {
+            // A preview is not a choice: closing the picker puts the previous
+            // theme back, exactly as `escape` does.
+            if let Some(picker) = chat.theme_picker.take() {
+                chat.set_theme(&picker.original);
+            }
+        }
+        OverlayKind::Permission => {
+            // A background tab's tool call is waiting on this answer. Dropping the
+            // modal without one left the worker blocked until its timeout; a deny is
+            // the safe answer and the one the modal's own `escape` gives.
+            if let Some(mut modal) = chat.world.permission.take()
+                && let Some(respond) = modal.respond.take()
+            {
+                let _ = respond.send(lca_permissions::Decision::Denied);
+            }
+        }
+        OverlayKind::Dialog => chat.world.dialog = None,
+        OverlayKind::ExtensionModal => chat.world.modal_open = false,
+        OverlayKind::CommandConfirm => chat.world.command_confirm = None,
+        OverlayKind::Search => chat.close_search(),
+        OverlayKind::Panel => chat.world.panel_open = false,
+        OverlayKind::Trust => chat.trust_picker = None,
+        OverlayKind::Resume => chat.resume_picker = None,
+        OverlayKind::Tree => chat.tree_picker = None,
+        OverlayKind::Grants => chat.grants_picker = None,
+        OverlayKind::Thinking => chat.thinking_picker = None,
+        OverlayKind::Settings => chat.settings_picker = None,
+        OverlayKind::Model => chat.model_picker = None,
+        OverlayKind::Fork => chat.fork_picker = None,
+        OverlayKind::ScopedModels => chat.scoped_models_picker = None,
+        OverlayKind::Wizard => chat.world.wizard = None,
+        OverlayKind::InstallConsent => chat.install_consent = None,
+        OverlayKind::ExtensionHub => chat.extension_hub = None,
+        OverlayKind::ExtensionManager => chat.extension_manager = None,
+    }
+}
+
+/// End a login flow the way its own `escape` does (gh #636 §3): the host's
+/// `cancel_login`, then `login_step::end_login` (which spills the trail and, the
+/// important half, clears `world.auth_url`).
+fn end_login(chat: &mut Chat) {
+    if let Some(cancel) = chat.world.options.hooks.cancel_login.clone() {
+        cancel();
+    }
+    if let Some(trail) = crate::state::end_login(&mut chat.world) {
+        chat.say(trail);
+    }
+    chat.world.secret = None;
+    chat.world.grant = None;
+    chat.world.switch_confirm = None;
+    chat.world.picker = None;
+}
+
+impl Chat {
+    /// The surface the user is looking at: the highest raised kind, or `None` when
+    /// the editor has the keyboard.
+    ///
+    /// **The** accessor the key path, the mouse path and the paint order consult
+    /// (gh #636 §1). `Layer::Panel` is skipped: it is composited but owns no
+    /// keyboard, so a panel never answers "who is on top".
+    pub fn top_overlay(&self) -> Option<OverlayKind> {
+        OVERLAYS
+            .iter()
+            .rev()
+            .copied()
+            .find(|kind| kind.layer().owns_keyboard() && raises(self, *kind))
+    }
+}
+
+#[cfg(test)]
+#[path = "overlays_tests.rs"]
+mod tests;

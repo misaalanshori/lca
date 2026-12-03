@@ -123,15 +123,57 @@ pub(crate) fn handle_mouse_event(event: MouseEvent, chat: &mut Chat, screen: &mu
     chat.scrollbar_hover = false;
     screen.set_scrollbar_hover(false);
     chat.drawer_hover = false;
-    let top = chat.top_layer();
-    let picker_on_top =
-        top == Some(crate::layer_stack::Layer::Picker) || (top.is_none() && chat.picker_raised());
-    if picker_on_top {
+    // Gh #636 §1: the **kind**, not the rung. The pointer and the keyboard now ask
+    // the same table, so "the picker is on top" and "a modal is on top" are one
+    // answer read twice.
+    let top = chat.top_overlay();
+    if top.is_some_and(crate::overlays::OverlayKind::is_picker)
+        || (top.is_none() && chat.picker_raised())
+    {
         return handle_picker_mouse(event, chat, screen);
     }
-    if top.is_some() {
-        // A layer above the picker owns the pointer, and it has no hittable region.
-        return false;
+    if let Some(top) = top {
+        // Gh #636 §2: **a modal consumes the pointer.** This used to return `false`
+        // ("unhandled"), which fell through to the transcript and composer paths:
+        // a right-click behind a secret prompt pasted the clipboard into the
+        // composer, a click toggled tool cards behind a permission prompt, and a
+        // wheel scrolled the transcript behind a question. `true` is the whole fix:
+        // the modal owns every gesture, and its own controls are keys.
+        if top.blocks_the_pointer() {
+            chat.dismiss_tooltip();
+            // A **left press** is the one gesture that may reach further: the
+            // modal's own controls (an extension modal's buttons, a host dialog's
+            // chrome) are hit by the clicked-cell path, which asks
+            // `click_extension` and then *stops* for a modal (see `handle_input`).
+            // Everything else - a right press (a paste), a motion, a release - is
+            // the modal's, and consuming it here is what stops a clipboard paste
+            // landing in the composer behind a secret prompt (gh #636 §2).
+            // …and its **release**, because a single left click is completed on
+            // the release: the screen reports the cell then, and `run.rs` answers
+            // it for a modal by asking the modal's own controls and stopping.
+            // Consuming the release would make every button in an extension modal
+            // dead (measured: the `a_click_on_an_extension_button` row).
+            return !matches!(
+                event,
+                MouseEvent::Down {
+                    button: MouseButton::Left,
+                    ..
+                } | MouseEvent::Up { .. }
+            );
+        }
+        // A search readout is a *layer* above the editor but below any modal: a
+        // click or a right-click means "I am done searching", so the search closes
+        // first and the gesture stops there rather than moving the caret behind a
+        // readout the reader can still see (gh #636 §2).
+        if top == crate::overlays::OverlayKind::Search {
+            chat.close_search();
+            return true;
+        }
+        // Any other surface produced no hit-box (`top` is only a kind whose
+        // `picker_layout` arm exists, and those returned above). Consume rather
+        // than leak: an unhandled gesture here is what let a click reach the
+        // transcript behind a panel.
+        return true;
     }
     let (width, height) = chat.world.size;
     // gh #209: the tab bar owns row 0 (its gestures never reach

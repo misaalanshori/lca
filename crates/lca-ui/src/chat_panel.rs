@@ -90,21 +90,15 @@ impl Chat {
     /// 4. `Picker` — a searchable list.
     /// 5. `Modal` — a question: permission, login step, host dialog, extension modal.
     pub(crate) fn layers(&self) -> crate::layer_stack::LayerStack {
+        // Gh #636: **derived from the one ordered table**, not from four
+        // independent predicates. Raising each present kind in table order means
+        // the coarse rungs cannot contradict the fine order - a modal is always
+        // above every picker because every modal kind sits above every picker kind
+        // in `OVERLAYS`, not because this function happened to test it second.
         let mut stack = crate::layer_stack::LayerStack::new();
-        for (present, layer) in [
-            (self.search.is_some(), crate::layer_stack::Layer::Search),
-            (self.world.panel_open, crate::layer_stack::Layer::Panel),
-            (
-                self.picker_raised_by_fields(),
-                crate::layer_stack::Layer::Picker,
-            ),
-            (
-                self.modal_raised_by_fields(),
-                crate::layer_stack::Layer::Modal,
-            ),
-        ] {
-            if present {
-                stack.raise(layer);
+        for kind in crate::overlays::OVERLAYS {
+            if crate::overlays::raises(self, *kind) {
+                stack.raise(kind.layer());
             }
         }
         stack
@@ -128,27 +122,6 @@ impl Chat {
     /// raised and covered, in which case it is not painted and not in charge.
     pub(crate) fn picker_covered(&self) -> bool {
         self.layers().is_covered(crate::layer_stack::Layer::Picker)
-    }
-
-    /// Whether any picker's field is set, covered or not.
-    fn picker_raised_by_fields(&self) -> bool {
-        self.theme_picker.is_some()
-            || self.thinking_picker.is_some()
-            || self.model_picker.is_some()
-            || self.tree_picker.is_some()
-            || self.trust_picker.is_some()
-            || self.resume_picker.is_some()
-            || self.grants_picker.is_some()
-            || self.fork_picker.is_some()
-            || self.scoped_models_picker.is_some()
-            || self.extension_hub.is_some()
-            || self.extension_manager.is_some()
-            || self.mcp_manager.is_some()
-            || self.install_consent.is_some()
-            || self.settings_picker.is_some()
-            // The stepped wizard paints through `compose_pickers` and takes keys
-            // through `handle_picker_key`, so it is a picker-rung layer.
-            || self.world.wizard.is_some()
     }
 
     /// Whether any modal-shaped surface is up.
