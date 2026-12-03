@@ -2,12 +2,46 @@
 
 ## 0.7 line
 
-Seven interface changes on this line: gh #581 and gh #352 add cases to exported
+Eight interface changes on this line: gh #581 and gh #352 add cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
 `run` into an ordered plan, gh #354 (below) gives commands a read of the session
 they run in, gh #353 (below) declares a tool's output schema, gh #149 (below) types
-six closed vocabularies, and gh #407 (below) opened the line with a host-import
-addition.
+six closed vocabularies, gh #634 (below) gives a context transform the host's trust
+answer, and gh #407 (below) opened the line with a host-import addition.
+
+### gh #634: `context-transform` can ask whether the workspace is trusted
+
+The line's eighth change: a new always-granted host interface, imported by the
+`context-transform` world.
+
+```wit
+interface trust {
+  project-trusted: func() -> bool;
+  notify-once: func(key: string, message: string);
+}
+```
+
+**Why it exists.** `project-memory` and `rules-compat` prepend workspace files
+(`MEMORY.md`, `.cursorrules`) into `messages[0]`, and the WASM guest had no way to
+ask whether that workspace was trusted - the guest's own comment said so
+("the guest has no project-trust import"). The `learn` write path checked trust;
+the *load* never did, so an untrusted clone's files reached the system prompt on
+turn one. `project-trusted` is the missing question, answered by the host from its
+grant store **at the moment the text is built**, so a `/trust` mid-session is
+honoured on the next request.
+
+`notify-once` is the other half: a transform has no UI region to draw in (ADR-0003),
+and a withheld contribution must not be silent. The host deduplicates by key and
+caps the number of distinct keys per extension per session, so the channel cannot
+become a wall of text.
+
+**Cost.** An **import**, so a component built before the line keeps loading and
+running - the host satisfies an import whether or not the guest uses it. Every
+`context-transform` guest that maps its imports in `wit_bindgen::generate!` gains
+one `with:` line (four in-tree: `project-memory`, `rules-compat`, `skills`,
+`conformance`), and the committed `conformance` and `skills` components are rebuilt.
+Nothing a guest *exports* moved, so no label changes and no window changes:
+`lca 0.6.x` still ships `abi 0.7` for this line.
 
 ### gh #149: the closed vocabularies are enums
 

@@ -26,6 +26,24 @@ impl lca_ext_abi::host::tool::lca::host::log::Host for HostState {
     }
 }
 
+impl lca_ext_abi::host::context_transform::lca::host::trust::Host for HostState {
+    /// Gh #634: the host's own trust answer, asked live. A context transform
+    /// gates untrusted workspace content (memory files, IDE rulebooks) on this
+    /// at the moment it builds the text, so a `/trust` mid-session is honoured
+    /// on the next request.
+    fn project_trusted(&mut self) -> bool {
+        (self.trusted)()
+    }
+
+    /// Gh #634: one line, once per session per key, capped per extension.
+    fn notify_once(&mut self, key: String, message: String) {
+        let admitted = crate::lock(&self.notices).admit(&key);
+        if admitted {
+            lca_permissions::DialogPrompt::notify(&mut self.dialogs, &message, "info");
+        }
+    }
+}
+
 impl lca_ext_abi::host::tool::lca::host::resources::Host for HostState {
     fn list_resources(
         &mut self,

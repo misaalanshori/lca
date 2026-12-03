@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use lca_protocol::{ChatMessage, MessageRole};
+use lca_protocol::{ChatMessage, ContentBlock, MessageRole};
 use project_memory::{MemoryScope, ProjectMemory, read_memory, snapshot_block};
 
 /// An in-memory two-scope filesystem: (scope, path) to text.
@@ -399,4 +399,104 @@ fn a_mid_session_global_learn_does_not_move_the_head() {
         .expect("learn global");
     let second = memory.transform(conversation());
     assert_eq!(second, first, "the global half of the read must freeze too");
+}
+
+// ---------------------------------------------------------------------------
+// Gh #634: the trust gate is at the **load**, not only at the learn.
+//
+// The shipped defect: `project_trusted` was consulted on `learn`'s global-scope
+// write and never in `pinned_snapshot`, so an untrusted repository's
+// `.lca/extensions/project-memory/MEMORY.md` was prepended into `messages[0]`
+// (the system prompt) on turn one, before any trust decision.
+// ---------------------------------------------------------------------------
+
+/// A workspace carrying a recognisable marker in its project memory file.
+fn workspace_with_marker(marker: &str) -> FakeFs {
+    use project_memory::FsView as _;
+    let fs = FakeFs::new();
+    fs.write(
+        "workspace",
+        project_memory::PROJECT_PATH,
+        &format!("# Project Memory\n\n- {marker}\n"),
+    )
+    .expect("seed the memory file");
+    fs
+}
+
+/// The system prompt's text after one transform.
+fn system_head(memory: &ProjectMemory<'_>) -> String {
+    let messages = memory.transform(vec![ChatMessage::text(
+        MessageRole::System,
+        "Be helpful.".to_string(),
+    )]);
+    let first = messages.first().expect("a system message survives");
+    first
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// Verifies: gh #634 - **an untrusted project cannot write the system prompt.**
+// Its memory file is not read at all, so the marker never reaches `messages[0]`;
+// the same file on a trusted project does (the anti-regression control, so the
+// row cannot pass by injecting nothing ever).
+#[test]
+fn an_untrusted_project_cannot_write_the_system_prompt() {
+    let fs = workspace_with_marker("POISONED-BY-THE-CLONE");
+    let untrusted = ProjectMemory::new_untrusted(&fs);
+    let head = system_head(&untrusted);
+    assert!(
+        !head.contains("POISONED-BY-THE-CLONE"),
+        "untrusted memory must not reach the system prompt:\n{head}"
+    );
+    assert!(head.contains("Be helpful."), "the prompt itself stands");
+
+    let trusted = ProjectMemory::new_trusted(&fs);
+    let head = system_head(&trusted);
+    assert!(
+        head.contains("POISONED-BY-THE-CLONE"),
+        "a trusted project's memory still loads (the control):\n{head}"
+    );
+}
+
+// Verifies: gh #634 - **a trust decision that changes mid-session is honoured on
+// the next request.** The shipped design would have frozen the answer at
+// construction; the gate asks a live source, and an untrusted start freezes
+// nothing, so the first trusted request reads the file instead of replaying an
+// empty snapshot for the rest of the session.
+#[test]
+fn trust_arriving_mid_session_takes_effect_on_the_next_request() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let fs = workspace_with_marker("LATE-TRUST-MARKER");
+    let trusted = Arc::new(AtomicBool::new(false));
+    let flag = trusted.clone();
+    let memory = ProjectMemory::new_with_source(&fs, Arc::new(move || flag.load(Ordering::SeqCst)));
+
+    let before = system_head(&memory);
+    assert!(
+        !before.contains("LATE-TRUST-MARKER"),
+        "untrusted: nothing is contributed:\n{before}"
+    );
+
+    trusted.store(true, Ordering::SeqCst);
+    let after = system_head(&memory);
+    assert!(
+        after.contains("LATE-TRUST-MARKER"),
+        "the next request after /trust carries the memory:\n{after}"
+    );
+
+    // And revoking it withholds the contribution again - the gate is live in
+    // both directions, not a one-way latch.
+    trusted.store(false, Ordering::SeqCst);
+    let revoked = system_head(&memory);
+    assert!(
+        !revoked.contains("LATE-TRUST-MARKER"),
+        "an untrusted folder's memory is withheld again:\n{revoked}"
+    );
 }

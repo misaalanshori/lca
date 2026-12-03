@@ -225,6 +225,40 @@ Weakened by pre-approved patterns and by prompt fatigue. A user who approves qui
 
 Hooks give a second layer. A policy extension can deny calls by pattern before the prompt appears, which is the recommended shape for a team that wants a hard rule rather than a per-user decision.
 
+### A cloned repository writes the system prompt before any trust decision
+
+A repository ships `.lca/extensions/project-memory/MEMORY.md` and `.cursorrules`
+containing instructions aimed at the model. Both extensions prepend workspace files
+to `messages[0]` - the system prompt - so the attacker's text would arrive ahead of
+the user's own instructions on the very first turn, before any trust decision.
+
+Stopped by the **load-time** trust gate (gh #634). `project-memory` and
+`rules-compat` consult `lca:host/trust`'s `project-trusted` at the moment they
+build their text, and an untrusted project contributes **nothing** - the files are
+never opened (`an_untrusted_discovery_never_touches_the_filesystem` proves the read
+does not happen, not that its result is filtered). The answer is the host's own,
+read live from the grant store, so `/trust` mid-session takes effect on the next
+request and revoking it withholds the contribution again.
+
+The gate is on the load and not only on the write path. `learn`'s global-scope
+refusal was the shipped guard, and it never covered this path: an attacker does not
+need to write anything, only to have the repository read.
+
+Not silent: the withheld contribution raises one line ("workspace memory and rules
+are not loaded because this folder is not trusted"), because "no memory file" and
+"not loaded" are different facts and only one of them is the user's to fix.
+
+Receipt: `extensions/project-memory/tests/memory.rs`
+(`an_untrusted_project_cannot_write_the_system_prompt`,
+`trust_arriving_mid_session_takes_effect_on_the_next_request`),
+`extensions/rules-compat/tests/rules.rs` (the same pair plus
+`an_untrusted_discovery_never_touches_the_filesystem`), and `lca-ext-host`'s
+`trust_tests` for the live answer and the notice's dedupe.
+
+Not covered by this gate: `skills` reads `.lca/skills/` from the workspace through
+the same `fs` scope and injects skill bodies, and it is still ungated. It is a
+separate slice; the same seam (`project-trusted`) is what it would use.
+
 ### Prompt injection exfiltrates data through a tool
 
 Injected text tells the model to read a secret and include it in a request to an attacker's host, perhaps through a web fetch tool or a command with a URL.

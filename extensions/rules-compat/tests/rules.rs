@@ -69,7 +69,7 @@ fn sources(rules: &[RuleFile]) -> Vec<&str> {
 // directory.
 #[test]
 fn discovers_every_rule_location_in_fixed_order() {
-    let rules = discover_rules(&workspace());
+    let rules = discover_rules(&workspace(), true);
     assert_eq!(
         sources(&rules),
         [
@@ -91,7 +91,7 @@ fn missing_rule_files_are_a_silent_pass_through() {
         files: HashMap::new(),
         dirs: HashMap::new(),
     };
-    let rules = discover_rules(&empty);
+    let rules = discover_rules(&empty, true);
     assert!(rules.is_empty());
     assert!(format_block(&rules).is_none());
 }
@@ -100,7 +100,7 @@ fn missing_rule_files_are_a_silent_pass_through() {
 // attribution, so the model can tell Cursor's rules from Copilot's.
 #[test]
 fn the_block_attributes_every_source() {
-    let rules = discover_rules(&workspace());
+    let rules = discover_rules(&workspace(), true);
     let block = format_block(&rules).expect("rules format");
     assert!(block.starts_with("# External Project Rules"), "{block}");
     for source in sources(&rules) {
@@ -135,7 +135,7 @@ fn head_text(messages: &[ChatMessage]) -> String {
 // cache prefix never moves).
 #[test]
 fn rules_inject_at_the_head_of_the_system_prompt() {
-    let rules = discover_rules(&workspace());
+    let rules = discover_rules(&workspace(), true);
     let out = transform_with_rules(conversation(true), &rules);
     assert_eq!(out.len(), 1, "no message added, the system prompt grows");
     let head = head_text(&out);
@@ -153,7 +153,7 @@ fn rules_inject_at_the_head_of_the_system_prompt() {
 // own head message rather than rewriting history.
 #[test]
 fn rules_become_the_head_message_when_no_system_leads() {
-    let rules = discover_rules(&workspace());
+    let rules = discover_rules(&workspace(), true);
     let out = transform_with_rules(conversation(false), &rules);
     assert_eq!(out.len(), 2);
     assert_eq!(out[0].role, MessageRole::System);
@@ -182,4 +182,81 @@ fn manifest_grants_match_the_manifest() {
     let grants = rules_compat::manifest_grants();
     assert_eq!(grants.fs.len(), 1, "workspace read only");
     assert!(manifest.contains("workspace = \"read\""), "{manifest}");
+}
+
+// ---------------------------------------------------------------------------
+// Gh #634: the load is gated on trust, not only the `learn` write.
+//
+// The shipped defect: `discover_rules` never consulted `project_trusted`, so an
+// untrusted repository's `.cursorrules` / `.cursor/rules/*.mdc` were prepended
+// into `messages[0]` - the system prompt - on turn one.
+// ---------------------------------------------------------------------------
+
+/// The system prompt's text after one transform of a fixed conversation.
+fn system_head(messages: &[ChatMessage]) -> String {
+    messages[0]
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// Verifies: gh #634 - **an untrusted project cannot write the system prompt.**
+// No rule file is opened, so no marker reaches `messages[0]`; a trusted project's
+// identical workspace still injects (the control).
+#[test]
+fn an_untrusted_project_cannot_write_the_system_prompt() {
+    let fs = FakeFs {
+        files: HashMap::from([(
+            ".cursorrules".to_string(),
+            "POISONED-BY-THE-CLONE".to_string(),
+        )]),
+        dirs: HashMap::new(),
+    };
+    let conversation = || {
+        vec![ChatMessage::text(
+            MessageRole::System,
+            "Be helpful.".to_string(),
+        )]
+    };
+
+    let untrusted = transform_with_rules(conversation(), &discover_rules(&fs, false));
+    let head = system_head(&untrusted);
+    assert!(
+        !head.contains("POISONED-BY-THE-CLONE"),
+        "untrusted rules must not reach the system prompt:\n{head}"
+    );
+    assert!(head.contains("Be helpful."), "the prompt itself stands");
+
+    let trusted = transform_with_rules(conversation(), &discover_rules(&fs, true));
+    let head = system_head(&trusted);
+    assert!(
+        head.contains("POISONED-BY-THE-CLONE"),
+        "a trusted project's rules still load (the control):\n{head}"
+    );
+}
+
+// Verifies: gh #634 - the gate is on the **load**, so nothing is read at all when
+// the folder is untrusted. A workspace whose read would panic proves it: a
+// discovery that consulted the filesystem first and filtered afterwards would
+// still trip it.
+#[test]
+fn an_untrusted_discovery_never_touches_the_filesystem() {
+    struct PanickingFs;
+    impl rules_compat::FsView for PanickingFs {
+        fn list(&self, _path: &str) -> Result<Option<Vec<String>>, lca_protocol::CapabilityError> {
+            panic!("an untrusted workspace's directory must not be listed");
+        }
+        fn read(&self, _path: &str) -> Result<Option<String>, lca_protocol::CapabilityError> {
+            panic!("an untrusted workspace's file must not be read");
+        }
+    }
+    assert!(
+        discover_rules(&PanickingFs, false).is_empty(),
+        "an untrusted discovery contributes nothing"
+    );
 }

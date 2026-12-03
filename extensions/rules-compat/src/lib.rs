@@ -42,6 +42,20 @@ pub struct RuleFile {
     pub text: String,
 }
 
+/// What an untrusted workspace's transform says, once per session (gh #634).
+///
+/// The same line project-memory raises, because it is the same fact and the two
+/// extensions are enabled together: a reader must not get two slightly different
+/// explanations of one withheld contribution.
+pub const UNTRUSTED_NOTICE: &str = "workspace memory and rules are not loaded because this folder is not trusted (run /trust to allow them)";
+
+/// The notice's dedupe key (the host keeps one line per key per session).
+pub const UNTRUSTED_NOTICE_KEY: &str = "untrusted";
+
+/// Where a live trust answer comes from (gh #634): asked when the block is
+/// built, so a `/trust` mid-session is honoured on the next request.
+pub type TrustSource = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// The discovery order, fixed so the injected block is byte-stable
 /// across turns (ADR-0017): the Cursor rules directory first, then
 /// the single-file rulebooks.
@@ -68,7 +82,15 @@ pub trait FsView: Send + Sync {
 /// Discover every rule file through the fs view, in fixed order. A
 /// missing directory or file is skipped silently: absence is the
 /// common case and must cost nothing, not even a warning.
-pub fn discover_rules(fs: &dyn FsView) -> Vec<RuleFile> {
+///
+/// Gh #634: an **untrusted workspace contributes nothing**, and this is the load
+/// seam every read goes through - the files are never opened, so nothing a
+/// hostile clone ships can reach `messages[0]`. `project_trusted` was consulted
+/// on the `learn` write path and never here, which is the injection this closes.
+pub fn discover_rules(fs: &dyn FsView, trusted: bool) -> Vec<RuleFile> {
+    if !trusted {
+        return Vec::new();
+    }
     let mut rules = Vec::new();
     if let Ok(Some(mut entries)) = fs.list(CURSOR_RULES_DIR) {
         entries.sort();
@@ -189,12 +211,19 @@ mod native {
     /// capability (declared `read` on the workspace only).
     pub struct RulesCompat {
         cap: Arc<lca_tools::Capabilities>,
+        trust: TrustSource,
     }
 
     impl RulesCompat {
-        /// Build from the engine whose manifest grants carry `fs`.
-        pub fn new(cap: Arc<lca_tools::Capabilities>) -> RulesCompat {
-            RulesCompat { cap }
+        /// Build from the engine whose manifest grants carry `fs`, and a **live**
+        /// trust source (gh #634).
+        pub fn new(cap: Arc<lca_tools::Capabilities>, trust: TrustSource) -> RulesCompat {
+            RulesCompat { cap, trust }
+        }
+
+        /// Build with a fixed answer: for an embedder that never revises it.
+        pub fn new_fixed(cap: Arc<lca_tools::Capabilities>, trusted: bool) -> RulesCompat {
+            RulesCompat::new(cap, Arc::new(move || trusted))
         }
     }
 
@@ -253,9 +282,10 @@ mod native {
             Result<Result<Vec<lca_protocol::ChatMessage>, String>, DispatchError>,
         > {
             let cap = self.cap.clone();
+            let trusted = (self.trust)();
             Box::pin(async move {
                 tokio::task::spawn_blocking(move || {
-                    let rules = discover_rules(cap.as_ref());
+                    let rules = discover_rules(cap.as_ref(), trusted);
                     transform_with_rules(messages, &rules)
                 })
                 .await
@@ -288,6 +318,7 @@ mod wasm_mode {
             // ADR-0030's bags: every world imports them.
             "lca:host/resources@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
+            "lca:host/trust@0.7.0": generate,
         },
     });
 
@@ -416,7 +447,13 @@ mod wasm_mode {
     impl TransformGuest for RulesCompatWasm {
         fn transform(messages: Vec<WasmMessage>) -> Result<Vec<WasmMessage>, String> {
             let protocol: Vec<lca_protocol::ChatMessage> = messages.iter().map(from_wasm).collect();
-            let rules = discover_rules(&GuestFs);
+            // Gh #634: the host's own trust answer, asked at the load, and the
+            // reason said once when it withholds the rulebook.
+            let trusted = lca::host::trust::project_trusted();
+            if !trusted {
+                lca::host::trust::notify_once(super::UNTRUSTED_NOTICE_KEY, super::UNTRUSTED_NOTICE);
+            }
+            let rules = discover_rules(&GuestFs, trusted);
             Ok(transform_with_rules(protocol, &rules)
                 .iter()
                 .map(to_wasm)

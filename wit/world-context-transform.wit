@@ -10,6 +10,13 @@ world context-transform {
   /// declared `fs` scope; a transform that needs no files imports only
   /// the log.
   import lca:host/fs@0.7.0;
+  /// Gh #634: the host's trust answer, and the one line a transform may raise
+  /// when trust is what keeps its contribution out of the prompt. Always
+  /// granted (nothing to declare): a transform that reads untrusted workspace
+  /// content must be able to ask, and a withheld contribution must not be
+  /// silent. Additive for old guests - an import is host-satisfied whether or
+  /// not the guest calls it.
+  import lca:host/trust@0.7.0;
   export transform;
 }
 

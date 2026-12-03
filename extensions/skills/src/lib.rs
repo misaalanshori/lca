@@ -302,6 +302,9 @@ mod wasm_mode {
             // ADR-0030's bags: every world imports them.
             "lca:host/resources@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
+            // Gh #634: the world imports it, so the mapping is required; this
+            // guest does not gate on trust (its skills are its own).
+            "lca:host/trust@0.7.0": generate,
         },
     });
 

@@ -84,6 +84,23 @@ pub const MEMORY_HEADER: &str = "# Project Memory & Learnings\n";
 /// excerpt rather than the whole file.
 pub const MEMORY_TOKEN_BUDGET: usize = 1024;
 
+/// What an untrusted workspace's transform says, once per session (gh #634).
+///
+/// Silence would be indistinguishable from "no memory file", and only one of
+/// those is the reader's to fix.
+pub const UNTRUSTED_NOTICE: &str = "workspace memory and rules are not loaded because this folder is not trusted (run /trust to allow them)";
+
+/// The notice's dedupe key (the host keeps one line per key per session).
+pub const UNTRUSTED_NOTICE_KEY: &str = "untrusted";
+
+/// Where a live trust answer comes from.
+///
+/// A closure, not a `bool`: the gate must be asked **when the text is built**, so
+/// a `/trust` decision mid-session reaches the next request (gh #634). A frozen
+/// bit would keep an untrusted repo's files out for the rest of the session, and
+/// a newly trusted one's in never.
+pub type TrustSource = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// The filesystem view the memory needs: read plus append-write
 /// through the `fs` capability, so neither mode reaches around it.
 pub trait FsView: Send + Sync {
@@ -216,7 +233,16 @@ pub type SnapshotPin = Mutex<Option<Option<String>>>;
 /// session sees one block under one heading. Global comes first: a
 /// project rule is the more specific instruction when the two disagree,
 /// and the model reads later text as the nearer context.
-pub fn pinned_snapshot(fs: &dyn FsView, pin: &SnapshotPin) -> Option<String> {
+pub fn pinned_snapshot(fs: &dyn FsView, pin: &SnapshotPin, trusted: bool) -> Option<String> {
+    // Gh #634: an untrusted workspace contributes **nothing** to the system
+    // prompt, and nothing is frozen either - the pin stays unset so the first
+    // trusted request reads the files instead of replaying an empty snapshot for
+    // the rest of the session. The check is here, at the load, because this is
+    // the one seam every read goes through; `learn`'s global-scope refusal is a
+    // write-side guard and never covered this path.
+    if !trusted {
+        return None;
+    }
     let mut guard = pin.lock().unwrap_or_else(|poison| poison.into_inner());
     if guard.is_none() {
         let global = read_memory(fs, MemoryScope::Global).unwrap_or_default();
@@ -299,35 +325,39 @@ pub fn learn_tool_spec() -> lca_protocol::ToolSpec {
 }
 
 /// Convenience over the free functions for tests and the WASM guest:
-/// one memory bound to one filesystem view and one trust bit.
+/// one memory bound to one filesystem view and one trust answer.
 pub struct ProjectMemory<'a> {
     fs: &'a dyn FsView,
-    project_trusted: bool,
+    trust: TrustSource,
     pin: SnapshotPin,
 }
 
 impl<'a> ProjectMemory<'a> {
     /// Bind to a view of a trusted workspace.
     pub fn new_trusted(fs: &'a dyn FsView) -> ProjectMemory<'a> {
-        ProjectMemory {
-            fs,
-            project_trusted: true,
-            pin: Mutex::new(None),
-        }
+        ProjectMemory::new_with_source(fs, std::sync::Arc::new(|| true))
     }
 
-    /// Bind to a view of an untrusted workspace (global refuses).
+    /// Bind to a view of an untrusted workspace (global refuses, and the
+    /// transform contributes nothing - gh #634).
     pub fn new_untrusted(fs: &'a dyn FsView) -> ProjectMemory<'a> {
+        ProjectMemory::new_with_source(fs, std::sync::Arc::new(|| false))
+    }
+
+    /// Bind to a workspace whose trust is answered **live** (gh #634): the
+    /// source is asked on every call, so a `/trust` mid-session is honoured on
+    /// the next request instead of being frozen at construction.
+    pub fn new_with_source(fs: &'a dyn FsView, trust: TrustSource) -> ProjectMemory<'a> {
         ProjectMemory {
             fs,
-            project_trusted: false,
+            trust,
             pin: Mutex::new(None),
         }
     }
 
     /// Learn one fact; the confirmation the tool returns.
     pub fn learn(&self, fact: &str, scope: MemoryScope) -> Result<String, String> {
-        learn_fact(self.fs, self.project_trusted, fact, scope)
+        learn_fact(self.fs, (self.trust)(), fact, scope)
     }
 
     /// Transform one turn's messages through the pinned snapshot.
@@ -335,7 +365,7 @@ impl<'a> ProjectMemory<'a> {
         &self,
         messages: Vec<lca_protocol::ChatMessage>,
     ) -> Vec<lca_protocol::ChatMessage> {
-        let snapshot = pinned_snapshot(self.fs, &self.pin);
+        let snapshot = pinned_snapshot(self.fs, &self.pin, (self.trust)());
         transform_with_memory(messages, snapshot.as_deref())
     }
 }
@@ -381,21 +411,27 @@ mod native {
     /// model-controlled argument (which prompt injection could set).
     pub struct ProjectMemoryNative {
         cap: Arc<lca_tools::Capabilities>,
-        project_trusted: bool,
+        trust: TrustSource,
         pin: SnapshotPin,
     }
 
     impl ProjectMemoryNative {
-        /// Build from the engine and the workspace's trust bit.
-        pub fn new(
-            cap: Arc<lca_tools::Capabilities>,
-            project_trusted: bool,
-        ) -> ProjectMemoryNative {
+        /// Build from the engine and a **live** trust source (gh #634).
+        ///
+        /// The source is asked on every transform, so a trust decision that
+        /// changes mid-session is honoured on the next request.
+        pub fn new(cap: Arc<lca_tools::Capabilities>, trust: TrustSource) -> ProjectMemoryNative {
             ProjectMemoryNative {
                 cap,
-                project_trusted,
+                trust,
                 pin: Mutex::new(None),
             }
+        }
+
+        /// Build with a fixed answer: for an embedder that owns the trust
+        /// decision and never revises it within a session.
+        pub fn new_fixed(cap: Arc<lca_tools::Capabilities>, trusted: bool) -> ProjectMemoryNative {
+            ProjectMemoryNative::new(cap, Arc::new(move || trusted))
         }
     }
 
@@ -421,7 +457,7 @@ mod native {
             call: &'a lca_protocol::ToolCall,
         ) -> DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
             let cap = self.cap.clone();
-            let trusted = self.project_trusted;
+            let trusted = (self.trust)();
             let arguments = call.arguments.clone();
             let call_id = call.call_id.clone();
             Box::pin(async move {
@@ -483,7 +519,12 @@ mod native {
             // workspace (the engine's roots fix it at build): same
             // workspace shares the freeze, another workspace builds
             // another handle with its own pin.
-            let snapshot = pinned_snapshot(cap.as_ref(), &self.pin);
+            let trusted = (self.trust)();
+            let snapshot = pinned_snapshot(cap.as_ref(), &self.pin, trusted);
+            // Gh #634: the native delivery mode has no interface seam a
+            // transform can notify through (no `Dialogs` handle reaches one), so
+            // it gates silently; the WASM half - the mode the shipped binary
+            // runs - raises [`UNTRUSTED_NOTICE`] once through `lca:host/trust`.
             Box::pin(std::future::ready(Ok(Ok(transform_with_memory(
                 messages,
                 snapshot.as_deref(),
@@ -630,6 +671,7 @@ mod wasm_mode {
                 "lca:host/fs@0.7.0": generate,
                 "lca:host/resources@0.7.0": generate,
                 "lca:host/state@0.7.0": generate,
+                "lca:host/trust@0.7.0": generate,
             },
         });
 
@@ -740,7 +782,17 @@ mod wasm_mode {
             fn transform(messages: Vec<WasmMessage>) -> Result<Vec<WasmMessage>, String> {
                 let protocol: Vec<lca_protocol::ChatMessage> =
                     messages.iter().map(from_wasm).collect();
-                let snapshot = super::super::pinned_snapshot(&super::GuestFs, &super::PIN);
+                // Gh #634: the host's own trust answer, asked at the load. An
+                // untrusted workspace contributes nothing, and the reason is
+                // said once rather than left as silence.
+                let trusted = lca::host::trust::project_trusted();
+                if !trusted {
+                    lca::host::trust::notify_once(
+                        super::super::UNTRUSTED_NOTICE_KEY,
+                        super::super::UNTRUSTED_NOTICE,
+                    );
+                }
+                let snapshot = super::super::pinned_snapshot(&super::GuestFs, &super::PIN, trusted);
                 Ok(
                     super::super::transform_with_memory(protocol, snapshot.as_deref())
                         .iter()

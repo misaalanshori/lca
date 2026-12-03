@@ -1,0 +1,32 @@
+package lca:host@0.7.0;
+
+/// The host's own trust answer, and the one line a transform may raise when
+/// trust is what keeps its contribution out of the prompt (gh #634).
+///
+/// Always granted, never declared in a manifest: asking whether the workspace
+/// is trusted is not a consent-gated act, and the notice rides the same
+/// notification seam `ui-dialogs.notify` uses. A `context-transform` has no UI
+/// region to draw in (ADR-0003), so the alternative to this notice is silence -
+/// and a withheld system-prompt contribution must never be silent: "no memory
+/// file" and "not loaded because this folder is not trusted" are different
+/// facts, and only one of them is the user's to fix.
+interface trust {
+  /// Whether this workspace is trusted (ADR-0039, FR-PERM-9).
+  ///
+  /// The host's own answer, asked **at the moment a transform builds its
+  /// text**, so a trust decision that changes mid-session (`/trust`) is honoured
+  /// on the next request rather than frozen at instantiation. Never a
+  /// model-controlled argument: a guest cannot set it, which is what makes it
+  /// usable as a gate on untrusted workspace content.
+  project-trusted: func() -> bool;
+
+  /// Surface one line to the user, **at most once per session for `key`**.
+  ///
+  /// `key` is the extension's own label for "the same notice" (e.g.
+  /// `untrusted`), so a transform that runs on every turn says its piece once
+  /// instead of on every request. The host drops a repeat, and caps how many
+  /// distinct keys one extension may use per session, so this cannot become a
+  /// channel for a guest to flood the interface. Headless drops it silently,
+  /// like every other notification (nobody is watching).
+  notify-once: func(key: string, message: string);
+}

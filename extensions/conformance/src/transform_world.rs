@@ -7,6 +7,10 @@ wit_bindgen::generate!({
         "lca:host/fs@0.7.0": generate,
         "lca:host/resources@0.7.0": generate,
         "lca:host/state@0.7.0": generate,
+        // Gh #634: the world imports it, so the mapping is required. The probe
+        // *calls* it - that is the point of a conformance component - so a host
+        // that forgot to wire the interface fails this guest's own load.
+        "lca:host/trust@0.7.0": generate,
     },
 });
 
@@ -64,6 +68,12 @@ impl TransformGuest for TransformWasm {
                 extras: Default::default(),
             })
             .collect();
+        // Gh #634: exercise the `trust` import. The answer does not change this
+        // probe's output (a conformance transform must stay deterministic), but
+        // calling it proves the host wired the interface: a component that names
+        // an import the linker lacks fails at instantiation, and this line is
+        // what makes that true for `lca:host/trust`.
+        let _trusted = lca::host::trust::project_trusted();
         let transformed = crate::transform_script(protocol)?;
         Ok(transformed
             .into_iter()
