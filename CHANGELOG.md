@@ -54,6 +54,11 @@ Dates are UTC.
 
 ### Fixed
 
+- A right click behind a secret prompt no longer pastes clipboard content into the composer, and a click behind any modal no longer toggles tool cards or moves the caret behind it: a modal owns the pointer, with only its own controls answering (#636).
+- A click inside the `/mcp` sign-in screen, the `/extensions` hub, the `/ext` manager, the install-consent step or a settings wizard no longer cancels or closes it - those five panels now have a hit-box instead of falling through to the dismiss path (#636).
+- Switching tabs runs each overlay's own cleanup: a staged `/bug` bundle is discarded, an MCP OAuth listener is cancelled, a login's URL no longer hijacks `Ctrl+X` in another tab, a previewed theme is restored, and a waiting permission prompt is answered rather than dropped (#636).
+- One ordered overlay table decides which surface is on top for painting, keys and clicks, so a picker and the question raised over it can no longer disagree about which one the user is answering (#636).
+
 - An MCP server that reconnects no longer gets stuck on `connecting` forever: a worker that finishes while a `/mcp reconnect` is in flight is no longer destroyed, and the placeholder it should have filled is gone (#632).
 - A worker started before a `/mcp logout` or exposure change can no longer resurrect the session it was built for; a landing is installed only by the reconnect that spawned it, and a stale one has its child process killed (#632).
 - An MCP server whose handshake fails no longer leaks its child process (#632).

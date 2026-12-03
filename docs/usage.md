@@ -174,6 +174,14 @@ You can type while the model works. `Enter` steers the current task
 once the turn's tool calls finish; `Alt+Enter` queues a follow-up
 that runs after the task. `Esc` stops the turn. `Esc Esc` with an
 empty editor opens the branch tree (or fork picker, or nothing —
+
+**A click while a question is open belongs to the question.** A modal - a permission
+prompt, a masked secret field, a confirm - swallows the pointer: a right click never
+pastes into the field behind it, and a click never toggles a card or moves the caret
+underneath. Its own buttons still answer. A picker is hit-tested instead, so a click on
+a row chooses it and a click outside closes the picker deliberately; the five
+panel-shaped ones (`/mcp` sign-in, the extension hub and manager, the install-consent
+step, a settings wizard) take the click rather than treating it as a cancel.
 `/settings` decides under `ui.double_escape_action`).
 
 Queued messages sit above the editor as `Steering:` and `Follow-up:`
