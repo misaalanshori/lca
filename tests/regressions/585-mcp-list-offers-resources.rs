@@ -61,6 +61,11 @@ fn read(rel: &str) -> String {
 
 const CLI: &str = "crates/lca-mcp/src/cli.rs";
 const NATIVE: &str = "crates/lca-mcp/src/native.rs";
+/// Where the row state lives (gh #632 split it out of `native.rs` at gate 11's
+/// ceiling). `ManagedServer::status` is the one place a live fact becomes a
+/// reported one, and this row reads **that** file - a row that named the old
+/// filename would pass on a source that no longer defines the function.
+const STATE: &str = "crates/lca-mcp/src/native/state.rs";
 
 /// The source lines of one `fn` body, sliced from its signature to the first
 /// line that starts at column zero after it (the next item).
@@ -124,7 +129,8 @@ fn transport_of_returns_a_description_and_nothing_else() {
 #[test]
 fn offers_resources_is_computed_from_the_live_connection() {
     let source = read(NATIVE);
-    let body = item(&source, "fn status(&self) -> ServerStatus", NATIVE);
+    let state = read(STATE);
+    let body = item(&state, "pub(crate) fn status(&self) -> ServerStatus", STATE);
     let squeezed: String = body.chars().filter(|c| !c.is_whitespace()).collect();
     let flag = squeezed
         .split("offers_resources:")
