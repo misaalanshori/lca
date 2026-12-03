@@ -83,14 +83,14 @@ impl Chat {
                     let submitted = self.editor.submit();
                     self.transcript.push_user(submitted.clone());
                     self.submitted_queue = None;
-                    self.submitted = Some(submitted);
+                    self.submit_live(submitted);
                     return Action::Submit;
                 }
                 CommandEffect::SendMessage(text) => {
                     let text = crate::state::sanitize_block(&text);
                     self.transcript.push_user(text.clone());
                     self.submitted_queue = None;
-                    self.submitted = Some(text);
+                    self.submit_live(text);
                     return Action::Submit;
                 }
                 // Reuse the session switch every other surface uses (`/resume`,

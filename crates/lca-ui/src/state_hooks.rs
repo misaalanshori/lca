@@ -295,6 +295,17 @@ pub type SessionList = Arc<dyn Fn() -> Vec<crate::resume::SessionEntry> + Send +
 /// plain-text dump.
 pub type SwitchSession = Arc<dyn Fn(&str) -> Option<Vec<lca_protocol::Record>> + Send + Sync>;
 
+/// Points the host's **current-session cell** at `id` without reading or
+/// replaying anything (gh #635), reporting whether it landed.
+///
+/// Distinct from [`SwitchSession`], which is the *display* operation (switch,
+/// replay, bind). This one is the **write target**: it exists so a turn can be
+/// bound to the tab that owns it at the moment it starts, rather than to
+/// whichever tab the reader happens to be looking at. A host that omits it
+/// keeps the old lazy behaviour - the turn writes wherever the cell points -
+/// which is why every host that supports tabs must set it.
+pub type BindSession = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Creates a fresh session in the working directory and returns its
 /// id (gh #209); `None` when the host cannot (a tab reports it,
 /// never invents an id).

@@ -184,6 +184,7 @@ impl Chat {
         });
         self.prev_tab = self.active_tab;
         self.active_tab = self.tabs.len() - 1;
+        self.live_tab = self.active_tab;
         self.enter_tab_session(&id);
     }
 
@@ -204,23 +205,28 @@ impl Chat {
         self.live_into(self.active_tab);
         self.prev_tab = self.active_tab;
         self.active_tab = index;
+        self.live_tab = index;
         // Focusing a tab clears its unread marker (gh #462).
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.unread = false;
         }
         let id = self.tabs[index].session_id.clone();
-        if self.turn_running {
-            // Gh #462: the display moves, the host's binding does not. The
-            // turn worker reads the host's current-session cell lazily on its
-            // own thread; rewriting it here would land the running turn's
-            // records in the other session's log. `enter_tab_session` is
-            // deferred with it (its only job is the host replay), so the
-            // incoming tab's own `TabStream` is what paints.
-            self.deferred_host_session = Some(id);
-            self.live_from(index);
-            return;
-        }
+        // Gh #635: the incoming tab is entered **now**, always. The shipped
+        // mid-turn branch returned early here, which is why a switch away from a
+        // running turn showed a blank transcript and kept the left tab's draft.
         self.enter_tab_session(&id);
+        if self.turn_running {
+            // Gh #462 still holds: the running turn's worker reads the host's
+            // current-session cell, so the binding must end this switch where it
+            // started. `enter_tab_session` had to move it to replay the incoming
+            // session, so it is put back at once; the deferred switch re-applies
+            // it at settle, and `TurnState::start` binds the *owner* again before
+            // any follow-up turn spawns.
+            if let Some(owner) = self.turn_tab {
+                self.deferred_host_session = Some(id);
+                self.bind_session_for(owner);
+            }
+        }
         self.live_from(index);
     }
 
@@ -308,7 +314,14 @@ impl Chat {
         // Park the visible tab, load the owner, run, then reverse exactly.
         self.live_into(self.active_tab);
         self.live_from(index);
+        // Gh #635: the window in which the live state is not the visible tab's.
+        // Every per-turn object that needs an owner reads `live_tab`, so a drain
+        // or a submit running in here attributes itself to `index` without a
+        // parameter to forget to pass.
+        let visible = self.live_tab;
+        self.live_tab = index;
         let out = f(self);
+        self.live_tab = visible;
         self.live_into(index);
         self.live_from(self.active_tab);
         out
@@ -351,6 +364,7 @@ impl Chat {
         self.tabs.remove(self.active_tab);
         let landed = self.prev_tab.min(self.tabs.len() - 1);
         self.active_tab = landed;
+        self.live_tab = landed;
         self.prev_tab = landed;
         let id = self.tabs[landed].session_id.clone();
         self.enter_tab_session(&id);
@@ -518,6 +532,9 @@ impl Chat {
                         if index < self.active_tab {
                             self.active_tab -= 1;
                         }
+                        // The live state is the visible tab's outside
+                        // `with_tab_state`; keep the two in step (gh #635).
+                        self.live_tab = self.active_tab;
                         // The removed row shifts every index after it; the
                         // turn's owner index must move with it or a later
                         // routed event lands on the wrong tab (gh #462).
@@ -654,6 +671,7 @@ impl Chat {
             stream: None,
         }];
         self.active_tab = 0;
+        self.live_tab = 0;
         self.prev_tab = 0;
     }
 }
@@ -692,7 +710,21 @@ impl Chat {
             return;
         };
         if !self.turn_running {
-            self.enter_tab_session(&id);
+            self.rebind_host_session(&id);
+        }
+    }
+
+    /// Point the host's current-session cell at `id` and nothing else (gh #635).
+    ///
+    /// The quiet half of [`Chat::enter_tab_session`]: no replay, no draft
+    /// restore, no toast clearing, no divider. It is what the deferred switch
+    /// uses at settle, where the display already moved at switch time and only
+    /// the host's write target is left to catch up - and replaying there would
+    /// wipe the visible tab's queued messages and whatever the user has typed
+    /// since.
+    fn rebind_host_session(&mut self, id: &str) {
+        if let Some(bind) = self.world.options.hooks.bind_session.clone() {
+            bind(id);
         }
     }
 
@@ -787,6 +819,31 @@ impl Chat {
             .join("\n")
     }
 
+    /// How many messages the **visible** tab's queue holds (gh #635).
+    #[doc(hidden)]
+    pub fn visible_pending_len(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// The text of the visible tab's queued messages, in order (gh #635).
+    #[doc(hidden)]
+    pub fn visible_pending_texts(&self) -> Vec<String> {
+        self.pending
+            .iter()
+            .map(|entry| entry.text.clone())
+            .collect()
+    }
+
+    /// A tab's saved draft (gh #635): `tabs[index].editor` for a background
+    /// tab, the live editor for the visible one.
+    #[doc(hidden)]
+    pub fn tab_draft(&self, index: usize) -> Option<String> {
+        if index == self.active_tab {
+            return Some(self.editor.text());
+        }
+        self.tabs.get(index).map(|tab| tab.editor.clone())
+    }
+
     /// The visible tab's session cost (gh #462).
     #[doc(hidden)]
     pub fn session_cost_for_visible_tab(&self) -> f64 {
@@ -799,6 +856,12 @@ impl Chat {
     pub fn fold_owned_turn_for_test(&mut self, usage: &lca_protocol::Usage) {
         let owner = self.turn_tab.unwrap_or(self.active_tab);
         self.with_tab_state(owner, |chat| chat.fold_turn_usage(usage));
+    }
+
+    /// Land a deferred host switch, as `reap` does (gh #635).
+    #[doc(hidden)]
+    pub fn apply_deferred_host_switch_for_test(&mut self) {
+        self.apply_deferred_host_switch();
     }
 
     /// Record that the running turn stopped (gh #462), as `reap` does.

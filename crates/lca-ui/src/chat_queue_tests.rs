@@ -270,7 +270,9 @@ fn the_compaction_queue_flushes_in_order_when_compaction_ends() {
     assert!(chat.flush_compaction_queue(), "the flush moved the queue");
     assert!(chat.compaction_queued.is_empty());
     assert_eq!(
-        chat.take_submitted().as_deref(),
+        chat.take_submitted()
+            .map(|submitted| submitted.text)
+            .as_deref(),
         Some("first"),
         "the first message starts the turn"
     );
@@ -300,7 +302,12 @@ fn a_queued_command_in_the_compaction_queue_runs_before_the_turn() {
     let seen = called.lock().unwrap().clone();
     assert_eq!(seen.len(), 1, "the command dispatched: {seen:?}");
     assert_eq!(seen[0].0, "inspect");
-    assert_eq!(chat.take_submitted().as_deref(), Some("then work"));
+    assert_eq!(
+        chat.take_submitted()
+            .map(|submitted| submitted.text)
+            .as_deref(),
+        Some("then work")
+    );
 }
 
 // Verifies: gh #401 item 2 (pi's `restoreQueue`) - a flush that cannot

@@ -321,7 +321,10 @@ impl Chat {
         }
         self.transcript.push_user(text.clone());
         self.submitted_queue = None;
-        self.submitted = Some(text);
+        // Gh #635: the tab is recorded with the prompt, so the loop starts this
+        // turn for the tab the user is looking at - never for a tab whose turn
+        // happens to be running.
+        self.submit_live(text);
         Action::Submit
     }
 }

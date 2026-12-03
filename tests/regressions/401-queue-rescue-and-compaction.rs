@@ -184,7 +184,7 @@ fn the_abort_rescue_merges_the_draft_behind_the_queue() {
         "the rescue announces itself"
     );
     // Nothing was auto-sent: the user decides, with everything in the editor.
-    assert_eq!(chat.take_submitted(), None);
+    assert_eq!(chat.submitted_for_test(), None);
 }
 
 // Verifies: gh #401 item 2 - typing during a compaction parks instead of
@@ -200,11 +200,15 @@ fn a_message_typed_during_compaction_survives_and_flushes() {
         "the park says when it will run"
     );
     assert!(frame(&chat).contains("Steering: after compaction please"));
-    assert_eq!(chat.take_submitted(), None, "no turn under a compaction");
+    assert_eq!(
+        chat.submitted_for_test(),
+        None,
+        "no turn under a compaction"
+    );
     chat.compacting = false;
     assert!(chat.flush_compaction_queue(), "the flush ran");
     assert_eq!(
-        chat.take_submitted().as_deref(),
+        chat.submitted_for_test().map(|(text, _)| text).as_deref(),
         Some("after compaction please"),
         "the parked message now starts its turn"
     );
@@ -227,7 +231,7 @@ fn a_flush_that_cannot_start_a_turn_keeps_the_queue() {
     assert!(chat.flush_compaction_queue());
     assert_eq!(chat.compaction_queued.len(), 1, "still parked");
     assert_eq!(chat.compaction_queued[0].text, "keep this");
-    assert_eq!(chat.take_submitted(), None);
+    assert_eq!(chat.submitted_for_test(), None);
     let text = frame(&chat);
     assert!(
         text.contains("Steering: keep this"),

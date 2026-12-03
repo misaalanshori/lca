@@ -25,7 +25,12 @@ fn typing_edits_and_enter_submits() {
     }
     assert_eq!(chat.editor.text(), "hello");
     assert_eq!(chat.handle_key("\r"), Action::Submit);
-    assert_eq!(chat.take_submitted().as_deref(), Some("hello"));
+    assert_eq!(
+        chat.take_submitted()
+            .map(|submitted| submitted.text)
+            .as_deref(),
+        Some("hello")
+    );
     assert_eq!(chat.editor.text(), "");
 }
 

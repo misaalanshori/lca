@@ -11,10 +11,63 @@
 
 use lca_protocol::{TurnEvent, Usage};
 
-use super::Chat;
+use super::{Chat, OwnedTurn, Submitted};
 use crate::state::TurnStatusLine;
 
 impl Chat {
+    /// The running turn, **only when the live tab owns it** (gh #635).
+    ///
+    /// The sole constructor of [`OwnedTurn`], and therefore the only way any
+    /// caller can reach a steer queue. `None` covers both "no turn is running"
+    /// and "a different tab's turn is running": in either case the visible tab's
+    /// message may only wait in its own queue.
+    pub(crate) fn owned_turn(&self) -> Option<OwnedTurn> {
+        if !self.turn_running || self.turn_tab != Some(self.live_tab) {
+            return None;
+        }
+        self.current_steer.clone().map(|steer| OwnedTurn { steer })
+    }
+
+    /// Drop the running turn's steer queue (the turn has settled).
+    pub(crate) fn clear_steer(&mut self) {
+        self.current_steer = None;
+    }
+
+    /// Hand a prompt to the loop for the **live** tab (gh #635).
+    ///
+    /// The ordinary submit path: `live_tab` is `active_tab` outside
+    /// [`Chat::with_tab_state`], so a typed prompt belongs to the tab the user is
+    /// looking at, and a queue drain running inside that window belongs to the
+    /// tab whose queue it drained.
+    pub(crate) fn submit_live(&mut self, text: String) {
+        self.submitted = Some(Submitted {
+            text,
+            tab: self.live_tab,
+        });
+    }
+
+    /// Hand a prompt to the loop for an explicit tab (gh #635): what `reap`
+    /// uses after draining a *background* tab's queue.
+    pub(crate) fn submit_for(&mut self, tab: usize, text: String) {
+        self.submitted = Some(Submitted { text, tab });
+    }
+
+    /// Point the host's current-session cell at a tab's session (gh #635).
+    ///
+    /// The turn's **write target**, set where the turn's owner is known - at
+    /// turn start and before a session-scoped command - rather than wherever
+    /// the reader happens to be. Absent hook (a test, an embedder that drives
+    /// one session) is not an error: there is nothing to point.
+    pub(crate) fn bind_session_for(&mut self, tab: usize) -> bool {
+        let Some(id) = self.tabs.get(tab).map(|tab| tab.session_id.clone()) else {
+            return false;
+        };
+        match self.world.options.hooks.bind_session.clone() {
+            Some(bind) => bind(&id),
+            None => true,
+        }
+    }
+
     /// Start a turn's usage view (gh #327): called at the turn boundary so
     /// a later turn's stream never inherits a previous one's numbers.
     pub fn begin_turn_usage(&mut self) {
@@ -90,13 +143,19 @@ impl Chat {
     }
 
     /// Mark a turn as started, with the queue it drains at each boundary.
+    ///
+    /// The owner is [`Chat::live_tab`], not `active_tab` (gh #635): inside
+    /// [`Chat::with_tab_state`] they differ, and that window is exactly how a
+    /// background tab's follow-up starts its own turn while another tab is on
+    /// screen. Outside the window the two are equal, so the ordinary case reads
+    /// the same as it always did.
     pub fn begin_turn(&mut self, steer: lca_protocol::SteerQueue) {
         self.turn_running = true;
         // Gh #462: the turn belongs to the tab that submitted it, for the rest
         // of its life. This single line is what every later event is routed
         // by, and what `Ctrl+C` consults.
-        self.turn_tab = Some(self.active_tab);
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+        self.turn_tab = Some(self.live_tab);
+        if let Some(tab) = self.tabs.get_mut(self.live_tab) {
             tab.running = true;
             tab.unread = false;
         }
@@ -112,9 +171,41 @@ impl Chat {
         self.transcript.begin_assistant();
     }
 
-    /// Take the submitted prompt the loop should run, if any.
-    pub fn take_submitted(&mut self) -> Option<String> {
+    /// Take the submitted prompt the loop should run, if any, with its owner.
+    pub(crate) fn take_submitted(&mut self) -> Option<Submitted> {
         self.submitted.take()
+    }
+
+    /// Whether a prompt is waiting for the loop (a queued command stops
+    /// flushing when one of them submitted its own).
+    pub(crate) fn has_submitted(&self) -> bool {
+        self.submitted.is_some()
+    }
+
+    /// How many messages the running turn's boundary queue holds (gh #635).
+    ///
+    /// The injection row's whole assertion: with Tab 0's turn running and Tab 1
+    /// visible, a submit in Tab 1 must leave this at zero. A read-only accessor,
+    /// so it cannot become a second way to push.
+    #[doc(hidden)]
+    pub fn steer_queue_len(&self) -> usize {
+        self.current_steer
+            .as_ref()
+            .map(|queue| {
+                queue
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .len()
+            })
+            .unwrap_or(0)
+    }
+
+    /// The prompt the loop has been handed, and the tab that owns it (gh #635).
+    #[doc(hidden)]
+    pub fn submitted_for_test(&self) -> Option<(String, usize)> {
+        self.submitted
+            .as_ref()
+            .map(|submitted| (submitted.text.clone(), submitted.tab))
     }
 
     /// Take the queue marker the submitted prompt was handed in, after

@@ -24,7 +24,7 @@ pub use crate::state_modals::{
 };
 
 pub use crate::state_hooks::{
-    BranchHere, BranchSummaryPoll, BranchSummaryStart, BugResolve, CacheMissNotice,
+    BindSession, BranchHere, BranchSummaryPoll, BranchSummaryStart, BugResolve, CacheMissNotice,
     ClipboardFilesReader, ClipboardReader, ClipboardWriter, CloneSession, CommandInvoker,
     CompactPoll, CurrentSessionId, DeleteSession, DisplayTuningHook, DoubleEscapeAction,
     ExternalEditor, ForkAt, ForkAtRecord, GrantList, GrantRevoke, InteractiveShell, ListLabels,
@@ -600,6 +600,10 @@ pub struct UiHooks {
     pub session_list: Option<SessionList>,
     /// Switch the live session in place, returning its records (R3).
     pub switch_session: Option<SwitchSession>,
+    /// Point the host's current-session cell at a tab's session without
+    /// replaying (gh #635): the **write target** a turn is bound to when it
+    /// starts, so a turn always writes to the tab that owns it.
+    pub bind_session: Option<BindSession>,
     /// Resolve an attachment hash to media type and bytes, so a replayed
     /// message shows its image (FR-UI-13).
     pub load_attachment: Option<LoadAttachment>,

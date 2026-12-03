@@ -514,21 +514,23 @@ fn a_background_turns_cost_stays_off_the_visible_tabs_footer() {
     );
 }
 
-// Verifies: gh #462 - a mid-turn tab switch must not move the host's session
-// binding under the running turn. The turn worker reads the host's
-// "current session" cell on its own thread, lazily; `switch_session` rewrites
-// that same cell. So a switch in the window between `begin_turn` and the
-// worker's first write would append THIS turn's records to the OTHER session's
-// log - silent cross-session corruption, worse than a corrupted display.
+// Verifies: gh #462 + gh #635 - a mid-turn tab switch **enters** the incoming
+// tab and leaves the host's binding on the turn's owner.
 //
-// The fix is deferral: a switch mid-turn swaps the visible state (each tab
-// already carries its own transcript) but does not call the host until the
+// The shipped rule was deferral of the whole entry: `select_tab` returned before
+// `enter_tab_session`, so Tab 1 rendered blank, kept Tab 0's draft, and the
+// deferred replay at settle wiped whatever the user had typed since (gh #635).
+// What #462 actually needs is narrower: the *binding* must end where the running
+// turn can still write, not that the display must wait. So the switch replays
+// the incoming session now, then puts the binding back on the owner until the
 // turn settles.
 #[test]
-fn a_mid_turn_switch_does_not_move_the_hosts_session_binding() {
+fn a_mid_turn_switch_enters_the_tab_and_leaves_the_binding_on_the_owner() {
     use std::sync::Mutex;
     let switched: std::sync::Arc<Mutex<Vec<String>>> = Default::default();
+    let bound: std::sync::Arc<Mutex<Vec<String>>> = Default::default();
     let seen = switched.clone();
+    let bound_seen = bound.clone();
     let minted = std::sync::Arc::new(Mutex::new(3u32));
     let next = minted.clone();
     let mut opts = tabbed_options();
@@ -536,7 +538,22 @@ fn a_mid_turn_switch_does_not_move_the_hosts_session_binding() {
         seen.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(id.to_string());
-        Some(Vec::new())
+        Some(vec![lca_protocol::Record::User {
+            v: lca_protocol::FORMAT_VERSION,
+            ts: 1,
+            id: format!("{id}-u"),
+            parent: None,
+            content: format!("history of {id}"),
+            attachments: Vec::new(),
+            queue: None,
+        }])
+    }));
+    opts.hooks.bind_session = Some(std::sync::Arc::new(move |id: &str| {
+        bound_seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(id.to_string());
+        true
     }));
     opts.hooks.new_session = Some(std::sync::Arc::new(move || {
         let mut n = next.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -551,36 +568,54 @@ fn a_mid_turn_switch_does_not_move_the_hosts_session_binding() {
     // Two tabs while idle (this switch legitimately reaches the host).
     chat.handle_key("\x14");
     chat.select_tab(0);
-    // Snapshot once the reader is settled on tab 0 and the turn is starting.
-    let before = switched
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .len();
     chat.begin_turn(lca_protocol::steer_queue());
-    // Now switch while the turn runs.
+    // Switch while the turn runs.
     chat.select_tab(1);
-    let during = switched
+    // 1. The incoming tab was entered: its history is on screen, not a blank.
+    let frame = chat.rendered_frame();
+    assert!(
+        frame.contains("history of s3"),
+        "the incoming tab replays its own records:\n{frame}"
+    );
+    // 2. The binding ends the switch on the turn's owner, so the running turn
+    //    still writes to its own session.
+    let last = bound
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .last()
+        .cloned();
+    assert_eq!(
+        last.as_deref(),
+        Some("s1"),
+        "the binding is back on the owner after the mid-turn switch"
+    );
+    // 3. At settle the deferred switch lands - as a bind, not a replay, so the
+    //    visible tab's queue and draft survive.
+    let replays = switched
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .len();
-    assert_eq!(
-        during,
-        before,
-        "the host's session binding must not move under a running turn: {:?}",
-        switched.lock().unwrap_or_else(|p| p.into_inner())
-    );
-    // But the display did switch.
-    assert_eq!(chat.active_tab, 1);
-    // And it lands once the turn settles - in `reap`'s order: settle the tab,
-    // clear the running flag, then hand the host the deferred switch.
     chat.settle_turn_tab();
     chat.turn_running = false;
     chat.apply_deferred_host_switch();
-    let after = switched
+    let last = bound
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .len();
-    assert_eq!(after, before + 1, "the deferred switch lands at settle");
+        .last()
+        .cloned();
+    assert_eq!(
+        last.as_deref(),
+        Some("s3"),
+        "the deferred switch lands at settle, on the visible tab's session"
+    );
+    assert_eq!(
+        switched
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len(),
+        replays,
+        "and it does not replay: a settle must not rewrite the visible tab"
+    );
 }
 
 // Verifies: gh #462 - opening a tab mid-turn is refused, because minting a
@@ -599,5 +634,90 @@ fn opening_a_tab_mid_turn_is_refused() {
             .is_some_and(|notice| notice.contains("switch tabs") || notice.contains("opening")),
         "it says why: {:?}",
         chat.last_notice()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Gh #635: every per-turn object names its owner.
+//
+// The shipped defect: `submit_text` read the global `turn_running`, so a submit
+// in Tab 1 while Tab 0's turn ran pushed Tab 1's text into **Session A's steer
+// queue** and into Tab 1's pending queue - delivered once to a conversation the
+// user was not looking at, and once more later to the one they were.
+// ---------------------------------------------------------------------------
+
+/// Two tabs with Tab 0 owning a running turn and Tab 1 visible.
+fn tab_zero_running_tab_one_visible() -> Chat {
+    let mut chat = two_tab_chat();
+    chat.handle_key("\x14"); // two tabs, active = 1
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    assert_eq!(chat.turn_tab, Some(0), "tab 0 owns the turn");
+    chat.select_tab(1);
+    assert_eq!(chat.active_tab, 1);
+    chat
+}
+
+// Verifies: gh #635 - **the injection row.** With Tab 0's turn running, a submit
+// in Tab 1 leaves Tab 0's steer queue empty and lands in Tab 1's own queue.
+//
+// The pre-fix failure is the first assertion: `steer_queue_len()` was 1, because
+// `queue_submit` pushed into whatever queue `current_steer` held.
+#[test]
+fn submitting_in_one_tab_never_steers_another_tab() {
+    let mut chat = tab_zero_running_tab_one_visible();
+    chat.editor.set_text("text for tab one");
+    chat.handle_key("\r");
+    assert_eq!(
+        chat.steer_queue_len(),
+        0,
+        "Session A's running turn received nothing"
+    );
+    assert_eq!(
+        chat.visible_pending_texts(),
+        vec!["text for tab one".to_string()],
+        "it waits in the submitting tab's own queue"
+    );
+    assert_eq!(chat.turn_tab, Some(0), "and the turn is still Tab 0's");
+}
+
+// Verifies: gh #635 - the positive direction, so the row above cannot pass by
+// steering nothing at all: a submit in the tab that **owns** the turn still
+// reaches its boundary queue.
+#[test]
+fn submitting_in_the_owning_tab_still_steers_its_turn() {
+    let mut chat = two_tab_chat();
+    chat.handle_key("\x14");
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    chat.editor.set_text("steer tab zero");
+    chat.handle_key("\r");
+    assert_eq!(chat.steer_queue_len(), 1, "the owner's queue takes it");
+    assert_eq!(
+        chat.visible_pending_texts(),
+        vec!["steer tab zero".to_string()],
+        "and it also waits in the dock, as ADR-0038 describes"
+    );
+}
+
+// Verifies: gh #635 - a compaction queue flushing while another tab's turn runs
+// steers nothing either. Same defect shape, second path: `/compact` in Tab 1
+// with Tab 0 running used to push its parked message into Tab 0's boundary.
+#[test]
+fn flushing_a_compaction_queue_never_steers_another_tabs_turn() {
+    let mut chat = tab_zero_running_tab_one_visible();
+    chat.compacting = true;
+    chat.queue_for_compaction("after compaction".into(), lca_protocol::SubmitMode::Steer);
+    chat.compacting = false;
+    chat.flush_compaction_queue();
+    assert_eq!(
+        chat.steer_queue_len(),
+        0,
+        "Tab 0's turn received nothing from Tab 1's compaction queue"
+    );
+    assert_eq!(
+        chat.visible_pending_texts(),
+        vec!["after compaction".to_string()],
+        "it parks in Tab 1's own queue"
     );
 }

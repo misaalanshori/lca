@@ -7,18 +7,19 @@ use super::chat::{Chat, PendingMessage};
 
 impl Chat {
     /// Queue a message submitted while a turn runs (ADR-0038). `Steer`
-    /// entries also go to the running turn's boundary queue.
+    /// entries also go to the boundary queue of the turn the **live tab owns**.
+    ///
+    /// Gh #635: that qualifier is the fix. This used to push into whatever
+    /// queue `current_steer` held, so a submit in Tab 1 while Tab 0's turn ran
+    /// delivered Tab 1's prompt into Session A's live conversation *and* queued
+    /// it here, running it a second time later. [`Chat::owned_turn`] answers
+    /// `None` for a turn this tab does not own, and there is no other way to
+    /// reach a queue - so the injection has no expression left.
     pub fn queue_submit(&mut self, text: String, mode: lca_protocol::SubmitMode) {
         if mode == lca_protocol::SubmitMode::Steer
-            && let Some(steer) = &self.current_steer
+            && let Some(turn) = self.owned_turn()
         {
-            steer
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(lca_protocol::QueuedMessage {
-                    text: text.clone(),
-                    mode,
-                });
+            turn.steer(text.clone(), mode);
         }
         self.pending.push(PendingMessage {
             text,
@@ -53,7 +54,7 @@ impl Chat {
         while self.pending.first().is_some_and(|next| next.is_command) {
             let command = self.pending.remove(0);
             let _ = self.dispatch_command(&command.text);
-            if self.submitted.is_some() {
+            if self.has_submitted() {
                 return None;
             }
         }
@@ -143,7 +144,7 @@ impl Chat {
         for message in queued {
             if first_prompt.is_none() && message.is_command {
                 let _ = self.dispatch_command(&message.text);
-                if self.submitted.is_some() {
+                if self.has_submitted() {
                     rest.push(message);
                     break;
                 }
@@ -164,16 +165,13 @@ impl Chat {
         // message the way any mid-turn submit does, rather than starting a
         // second turn: pi's `willRetry` branch, same destination.
         if self.turn_running {
+            // Gh #635: a steer joins only the turn this tab owns; otherwise the
+            // message waits in this tab's own queue like any other mid-turn
+            // submit.
             if first.mode == lca_protocol::SubmitMode::Steer
-                && let Some(steer) = &self.current_steer
+                && let Some(turn) = self.owned_turn()
             {
-                steer
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .push(lca_protocol::QueuedMessage {
-                        text: first.text.clone(),
-                        mode: first.mode,
-                    });
+                turn.steer(first.text.clone(), first.mode);
             }
             self.pending.push(first);
             self.pending.extend(rest);
@@ -192,7 +190,7 @@ impl Chat {
         }
         self.transcript.push_user(first.text.clone());
         self.submitted_queue = Some(first.mode);
-        self.submitted = Some(first.text);
+        self.submit_live(first.text);
         self.pending.extend(rest);
         true
     }
@@ -205,16 +203,32 @@ impl Chat {
     /// queue is older than what the user typed while waiting; and the
     /// notice names how many came back. Returns that count.
     pub fn restore_pending(&mut self) -> usize {
+        let draft = self.editor.text();
+        let Some((restored, merged)) = self.take_queued_text(&draft) else {
+            return 0;
+        };
+        // `set_text` parks the caret at the end, which is where the next
+        // keystroke should land (pi does the same).
+        self.editor.set_text(&merged);
+        restored
+    }
+
+    /// Take the queued messages out of the **live** tab's state and return the
+    /// count plus the text they make together with its draft (gh #635).
+    ///
+    /// The editor is deliberately not touched: `editor` is the *visible* tab's
+    /// buffer, while the queue may belong to a background tab. The caller writes
+    /// the returned text into the right buffer - the live editor for the visible
+    /// tab, `tabs[tab].editor` for any other.
+    pub(crate) fn take_queued_text(&mut self, draft: &str) -> Option<(usize, String)> {
         let parked: Vec<PendingMessage> = std::mem::take(&mut self.compaction_queued);
         if self.pending.is_empty() && parked.is_empty() {
-            return 0;
+            return None;
         }
-        // A restored message must not also be injected at the next boundary.
-        if let Some(steer) = &self.current_steer {
-            steer
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clear();
+        // A restored message must not also be injected at the next boundary -
+        // and only the queue this tab owns is this tab's to clear.
+        if let Some(turn) = self.owned_turn() {
+            turn.clear();
         }
         let queued: Vec<PendingMessage> = self.pending.drain(..).chain(parked).collect();
         let restored = queued.len();
@@ -225,21 +239,46 @@ impl Chat {
             }
             text.push_str(&pending.text);
         }
-        let draft = self.editor.text();
         let merged = if draft.trim().is_empty() {
             text
         } else if text.is_empty() {
-            draft
+            draft.to_string()
         } else {
             format!("{text}\n\n{draft}")
         };
-        // `set_text` parks the caret at the end, which is where the next
-        // keystroke should land (pi does the same).
-        self.editor.set_text(&merged);
         self.say(format!(
             "Restored {restored} queued message{} to editor",
             if restored == 1 { "" } else { "s" }
         ));
+        Some((restored, merged))
+    }
+
+    /// Restore tab `tab`'s queued messages into **that tab's** draft (gh #635).
+    ///
+    /// The editor is not part of the live-state swap (`live_into`/`live_from`
+    /// move the transcript, the queues, the separator, and the meters), so a
+    /// background tab's draft is `tabs[tab].editor` - and a settle must never
+    /// write into the visible tab's buffer.
+    pub fn restore_pending_for(&mut self, tab: usize) -> usize {
+        let tab = tab.min(self.tabs.len().saturating_sub(1));
+        let draft = if tab == self.active_tab {
+            self.editor.text()
+        } else {
+            self.tabs
+                .get(tab)
+                .map(|entry| entry.editor.clone())
+                .unwrap_or_default()
+        };
+        let Some((restored, merged)) =
+            self.with_tab_state(tab, |chat| chat.take_queued_text(&draft))
+        else {
+            return 0;
+        };
+        if tab == self.active_tab {
+            self.editor.set_text(&merged);
+        } else if let Some(entry) = self.tabs.get_mut(tab) {
+            entry.editor = merged;
+        }
         restored
     }
 }

@@ -47,6 +47,10 @@ mod trust_and_platform_gates;
 // A shared test double, kept at the crate root so every part can `crate::mid_turn_slash_dispatches_as_command`.
 #[path = "mid-turn-slash-dispatches-as-command.rs"]
 mod mid_turn_slash_dispatches_as_command;
+// Gh #635 slice 1: every per-turn thing names its owner (cross-session prompt
+// injection, the settle path's queue, and the host's write target).
+#[path = "635-tab-ownership.rs"]
+mod tab_ownership;
 // The README's ABI line and ADR count drifted while the docs gate stayed green
 // (2026-12-03, no issue): the rows that pin the current-state facts a reader
 // meets first, read against the constant and the directory rather than a

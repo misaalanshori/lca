@@ -697,7 +697,7 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
     if !initial_messages.is_empty() {
         let first = initial_messages.remove(0);
         chat.transcript.push_user(first.clone());
-        chat.submitted = Some(first);
+        chat.submit_live(first);
         for message in initial_messages {
             chat.queue_submit(message, lca_protocol::SubmitMode::FollowUp);
         }
@@ -1077,6 +1077,11 @@ mod theme_query_tests;
 #[cfg(test)]
 #[path = "run_590_tests.rs"]
 mod turn_error_paint;
+
+// Gh #635: the settle path's per-turn ownership rows.
+#[cfg(test)]
+#[path = "run_635_tests.rs"]
+mod run_635_tests;
 
 // Gh #575: `run` is infallible - the signature is the assertion.
 #[cfg(test)]

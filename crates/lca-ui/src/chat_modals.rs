@@ -242,7 +242,7 @@ impl Chat {
             }
             UiEffect::SubmitPrompt(text) => {
                 self.submitted_queue = None;
-                self.submitted = Some(text);
+                self.submit_live(text);
                 Action::Submit
             }
         }

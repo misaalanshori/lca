@@ -95,7 +95,10 @@ fn the_error_event_sets_the_flag_and_a_new_turn_clears_it() {
         .expect("begin_turn still exists");
     let begin_end = begin
         + lifecycle[begin..]
-            .find("pub fn take_submitted(")
+            // Gh #635 narrowed `take_submitted` to `pub(crate)`: it now carries
+            // the prompt's owner, which is not a public surface. The boundary
+            // this row needs is the *next* function, whatever its visibility.
+            .find("fn take_submitted(")
             .expect("begin_turn still ends where the takers start");
     assert!(
         lifecycle[begin..begin_end].contains("self.turn_error_painted = false"),

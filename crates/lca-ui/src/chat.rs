@@ -53,6 +53,56 @@ pub struct PendingMessage {
     pub is_command: bool,
 }
 
+/// A prompt waiting for the loop to start its turn (gh #635).
+///
+/// The **tab** is not decoration: the loop starts turns from `TurnState::start`
+/// a tick after the submit, and a follow-up drained for a background tab has to
+/// start that tab's turn while a different tab is visible. Carrying the owner
+/// with the text is what makes the two impossible to confuse - there is no
+/// second field to forget to set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Submitted {
+    /// The prompt text.
+    pub(crate) text: String,
+    /// The tab whose session this turn belongs to.
+    pub(crate) tab: usize,
+}
+
+/// The running turn, as the tab that owns it may name it (gh #635).
+///
+/// The *only* way to reach a turn's steer queue. It exists so that "queue this
+/// text into the running turn" cannot be written by a tab that does not own
+/// that turn: [`Chat::owned_turn`] is the sole constructor and it refuses on
+/// ownership, and the queue field itself is private to this module.
+///
+/// This is the difference between checking a rule and not being able to express
+/// the violation. The shipped defect (`submit_text` reading the global
+/// `turn_running`) was a check that was simply missing at one of five call
+/// sites; the type removes the choice.
+pub(crate) struct OwnedTurn {
+    /// The queue the turn drains at each model-call boundary.
+    steer: lca_protocol::SteerQueue,
+}
+
+impl OwnedTurn {
+    /// Queue one message for the turn's next boundary.
+    pub(crate) fn steer(&self, text: String, mode: lca_protocol::SubmitMode) {
+        self.steer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(lca_protocol::QueuedMessage { text, mode });
+    }
+
+    /// Drop every message queued for the next boundary (a restore hands them
+    /// back to the editor, so they must not also arrive as a steer).
+    pub(crate) fn clear(&self) {
+        self.steer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+}
+
 /// The startup key-hint line (gh #23): pi prints
 /// `escape interrupt · ctrl+c/ctrl+d clear/exit · / commands …` at
 /// startup; this is our wording on pi's shape. One dim line on the
@@ -131,8 +181,10 @@ pub struct Chat {
     /// Whether a turn is running.
     pub turn_running: bool,
     /// Which tab the running turn belongs to (gh #462). A turn is started by
-    /// the visible tab, so this is set in `begin_turn`; it is what routes the
-    /// stream into the right transcript once the reader has switched away.
+    /// the tab that submitted it, so this is set in `begin_turn` from
+    /// [`Self::live_tab`]; it is what routes the stream into the right
+    /// transcript once the reader has switched away, and what every per-turn
+    /// object is keyed by (gh #635).
     pub(crate) turn_tab: Option<usize>,
     /// A session id the host must be switched to once the running turn settles
     /// (gh #462).
@@ -199,9 +251,22 @@ pub struct Chat {
     /// follow-up as one joined submission. Set from `queue.follow_up_mode`.
     pub follow_up_mode: lca_protocol::QueueMode,
     /// The shared queue the running turn drains at each boundary.
-    pub current_steer: Option<lca_protocol::SteerQueue>,
-    /// A submitted prompt awaiting the loop's handoff.
-    pub submitted: Option<String>,
+    ///
+    /// **Private since gh #635**, and that is the fix: it used to be a `pub`
+    /// field any call site could push into, so a submit in a tab that owned no
+    /// turn still reached the *running* turn's queue - Tab 1's prompt delivered
+    /// into Session A's conversation. The only way to obtain it now is
+    /// [`Chat::owned_turn`], which answers `None` unless the live tab owns the
+    /// turn; "steer another tab's turn" is not an operation this crate can
+    /// express.
+    current_steer: Option<lca_protocol::SteerQueue>,
+    /// A submitted prompt awaiting the loop's handoff, and the tab whose
+    /// session it belongs to (gh #635).
+    ///
+    /// The tab rides with the text because the loop starts the turn *later*
+    /// than the submit, and by then the reader may have moved: a follow-up
+    /// drained for Tab 0 must start Tab 0's turn even while Tab 1 is visible.
+    submitted: Option<Submitted>,
     /// How that prompt was queued (ADR-0038): `None` for an ordinary
     /// submit, `steer`/`follow-up` when it was queued while a turn ran and
     /// is now flushing as this turn - the record carries the marker
@@ -276,6 +341,16 @@ pub struct Chat {
     pub(crate) tabs: Vec<crate::chat_tabs::SessionTab>,
     /// The active tab's index.
     pub(crate) active_tab: usize,
+    /// The tab whose **live state** is on this struct right now (gh #635).
+    ///
+    /// `active_tab` is whose state the reader sees; `live_tab` is whose state
+    /// the live fields (transcript, pending queue, separator, ...) actually
+    /// hold. Outside [`Chat::with_tab_state`] the two are equal, and that is an
+    /// invariant: a background operation is exactly the window in which they
+    /// differ. Every per-turn object that needs an owner asks this field, so a
+    /// queue drain running for a background tab attributes its result to that
+    /// tab without being told which one it is.
+    pub(crate) live_tab: usize,
     /// The previously active tab (a close lands here).
     pub(crate) prev_tab: usize,
     /// The open transcript search query (FR-UI-12), when any.
@@ -554,6 +629,7 @@ impl Chat {
             last_scroll: 0,
             tabs: Vec::new(),
             active_tab: 0,
+            live_tab: 0,
             prev_tab: 0,
             search: None,
             search_matches: Vec::new(),

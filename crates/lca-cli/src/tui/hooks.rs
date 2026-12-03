@@ -550,6 +550,9 @@ impl Ui {
             },
             session_list: Some(self.session_list()),
             switch_session: Some(self.switch_session()),
+            // Gh #635: the turn's write target, distinct from the display
+            // switch above - see `BindSession`'s doc comment.
+            bind_session: Some(self.bind_session()),
             load_attachment: Some(self.load_attachment()),
             copy_to_clipboard: Some(Arc::new(|text: &str| native_clipboard(text))),
             read_clipboard: Some(super::attach::read_clipboard_hook()),

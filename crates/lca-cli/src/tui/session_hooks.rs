@@ -80,6 +80,36 @@ impl Ui {
         })
     }
 
+    /// The turn's **write target** (gh #635): point the shared current-session
+    /// cell at a tab's session without replaying anything.
+    ///
+    /// The same bookkeeping as [`Ui::switch_session`] minus the read: the cell
+    /// and the opened-session list move, the transcript does not. It exists
+    /// because a turn is started by the tab that queued it, which is not always
+    /// the tab the reader is looking at - and the worker reads this cell once,
+    /// when it starts.
+    pub(super) fn bind_session(&self) -> lca_ui::state::BindSession {
+        let store = self.store.clone();
+        let cwd = self.cwd.clone();
+        let data = self.data.clone();
+        let session_cell = self.current_session.clone();
+        let opened = self.opened_sessions.clone();
+        Arc::new(move |id: &str| -> bool {
+            let Ok(session) = store.open_or_pending(&cwd, id) else {
+                return false;
+            };
+            if crate::ensure_session_temp(&data, session.id()).is_err() {
+                return false;
+            }
+            *session_cell.lock().unwrap_or_else(|p| p.into_inner()) = session;
+            let mut opened = opened.lock().unwrap_or_else(|p| p.into_inner());
+            if !opened.iter().any(|open| open == id) {
+                opened.push(id.to_string());
+            }
+            true
+        })
+    }
+
     pub(super) fn fork_at(&self) -> lca_ui::state::ForkAt {
         use lca_ui::state::ForkReport;
         let store = self.store.clone();

@@ -147,24 +147,39 @@ impl TurnState {
         chat.settle_turn_tab();
         chat.turn_running = false;
         // Gh #462: a tab switch that arrived mid-turn reaches the host here,
-        // once the worker has stopped writing. Before this point the host's
-        // current-session binding still names the session the turn ran in,
-        // which is what kept its records in the right log.
+        // once the worker has stopped writing.
         chat.apply_deferred_host_switch();
-        chat.current_steer = None;
+        chat.clear_steer();
         // Gh #369: the taskbar spinner is now driven by the unified
         // `sync_program_status` (turn, compaction, and shell all count), so
         // the hand-maintained arm/disarm here is gone - one owner, one edge.
         // Steering lifecycle (ADR-0038): an aborted turn returns its queue
         // to the editor; a completed turn runs the queued messages in order.
+        //
+        // Gh #635: **on the tab that owned the turn**, not on whatever tab is
+        // visible. `owner` is read before `settle_turn_tab` clears it. Draining
+        // the visible tab's queue here is how Tab 0's `Alt+Enter` follow-ups
+        // were stranded while Tab 1 was on screen, and how Tab 1's injected text
+        // ran a second time in Session B.
         // Gh #213: the resting badge follows the outcome (an abort
         // rests idle, like startup).
         if self.aborted {
             self.last_ok = None;
-            chat.restore_pending();
+            chat.restore_pending_for(owner);
             self.aborted = false;
-        } else if let Some(next) = chat.take_next_pending() {
-            chat.submitted = Some(next);
+        } else if let Some(next) = chat.with_tab_state(owner, |chat| chat.take_next_pending()) {
+            // The owner's own queue starts its own next turn, even when another
+            // tab is visible: `start` binds the host to that tab's session.
+            chat.submit_for(owner, next);
+        } else if owner != chat.active_tab {
+            // Nothing left for the owner. The visible tab may have queued text
+            // of its own while the worker was busy (a submit in Tab 1 while Tab
+            // 0 ran); with the worker now free it starts *its* turn, which is
+            // what "queued until the turn ends" promised it.
+            let visible = chat.active_tab;
+            if let Some(next) = chat.with_tab_state(visible, |chat| chat.take_next_pending()) {
+                chat.submit_for(visible, next);
+            }
         }
         true
     }
@@ -174,9 +189,22 @@ impl TurnState {
         if chat.turn_running {
             return false;
         }
-        let Some(text) = chat.take_submitted() else {
+        let Some(submitted) = chat.take_submitted() else {
             return false;
         };
+        let text = submitted.text;
+        // Gh #635: the turn is bound to **its tab's** session before the worker
+        // exists. The worker reads the host's current-session cell once, at
+        // start; that cell follows the visible tab for the reader's benefit, so
+        // without this line a follow-up drained for a background tab would write
+        // its records into the visible tab's log.
+        let owner = submitted.tab.min(chat.tabs_len().saturating_sub(1));
+        if !chat.bind_session_for(owner) {
+            chat.say(format!(
+                "cannot open the session for that tab; the prompt stays queued ({text})"
+            ));
+            return false;
+        }
         let queue = chat.take_submitted_queue();
         // Gh #370 flaw 1: a streamed event wakes the loop; the forwarder keeps the
         // bounded sender (and its backpressure) and wakes after each enqueue.
@@ -191,7 +219,9 @@ impl TurnState {
             steer: steer.clone(),
             queue,
         };
-        chat.begin_turn(steer);
+        // Gh #635: the turn's live state is the **owner's**, so a background
+        // tab's turn paints its own separator and transcript.
+        chat.with_tab_state(owner, |chat| chat.begin_turn(steer));
         // Gh #369: arming happens in `sync_program_status`, from the same
         // `WorkKind` the badge uses; nothing to do here.
         self.turn_rx = Some(event_rx);

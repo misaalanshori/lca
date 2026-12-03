@@ -565,7 +565,12 @@ fn a_flushed_queue_message_keeps_its_marker() {
 
     // An ordinary submit carries none (the queued flag is cleared with it).
     assert_eq!(chat.on_submit("plain prompt".to_string()), Action::Submit);
-    assert_eq!(chat.take_submitted().as_deref(), Some("plain prompt"));
+    assert_eq!(
+        chat.take_submitted()
+            .map(|submitted| submitted.text)
+            .as_deref(),
+        Some("plain prompt")
+    );
     assert_eq!(chat.take_submitted_queue(), None);
 }
 

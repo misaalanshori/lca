@@ -141,7 +141,7 @@ fn a_queued_command_runs_at_turn_end_and_never_reaches_the_model() {
         vec![("compact".to_string(), String::new())],
         "the command ran through host dispatch"
     );
-    assert_eq!(chat.take_submitted(), None, "nothing awaits the loop");
+    assert_eq!(chat.submitted_for_test(), None, "nothing awaits the loop");
     assert!(
         !frame(&chat).contains("/compact"),
         "the transcript never shows it as a user message"

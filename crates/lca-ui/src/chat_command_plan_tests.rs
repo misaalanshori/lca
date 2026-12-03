@@ -43,7 +43,7 @@ fn notices(chat: &Chat) -> Vec<String> {
 
 /// The text the chat is ready to submit, if any.
 fn submitted(chat: &mut Chat) -> Option<String> {
-    chat.take_submitted()
+    chat.take_submitted().map(|submitted| submitted.text)
 }
 
 // Verifies: gh #123 - **two effects apply, in order.** The order is observable
