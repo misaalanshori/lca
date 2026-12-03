@@ -54,6 +54,11 @@ Dates are UTC.
 
 ### Fixed
 
+- An MCP server that reconnects no longer gets stuck on `connecting` forever: a worker that finishes while a `/mcp reconnect` is in flight is no longer destroyed, and the placeholder it should have filled is gone (#632).
+- A worker started before a `/mcp logout` or exposure change can no longer resurrect the session it was built for; a landing is installed only by the reconnect that spawned it, and a stale one has its child process killed (#632).
+- An MCP server whose handshake fails no longer leaks its child process (#632).
+- `/mcp` can no longer report a server as `connected (0 tools)` while its session is being replaced: the session lives inside the `connected` state, so the pair cannot be written down (#632).
+
 - A read through an extension's `fs_read` (or a `hash_edit`) now satisfies the read-before-edit gate for the built-in `edit`/`write`, and the other direction too: one session-scoped record replaced two unsynchronized tables and a process-global flag (#628).
 - `write` no longer overwrites an existing file the session has not read when `tool.edit_requires_read` is on (it used to skip the gate entirely, while still creating new files freely) (#628).
 - A file a formatter rewrites after a write is recorded as the session's observation, so the model's next `edit` is not refused as stale for a change the session itself made (#628).

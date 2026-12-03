@@ -4,9 +4,31 @@
 Phase-1 fixture only: `initialize`, `tools/list` (one `echo` tool), and
 `tools/call`. Unknown methods answer a JSON-RPC error; anything
 unparseable is ignored, the way a tolerant server treats line noise.
+
+Knobs for the lifecycle rows (gh #632), all optional:
+  `--delay <seconds>`  wait before answering `initialize` (a slow handshake).
+  `--tag <word>`       name the listed tool `<word>` (which generation landed).
+  `--pidfile <path>`   write this process's pid first (a kill receipt).
+  `--fail-initialize`  answer `initialize` with a JSON-RPC error, then keep
+                       running (the handshake-failure leak receipt: the child
+                       must be killed, so the pid must be gone).
 """
 import json
+import os
 import sys
+import time
+
+ARGS = sys.argv[1:]
+DELAY = 0.0
+TAG = "echo"
+if "--delay" in ARGS:
+    DELAY = float(ARGS[ARGS.index("--delay") + 1])
+if "--tag" in ARGS:
+    TAG = ARGS[ARGS.index("--tag") + 1]
+FAIL_INIT = "--fail-initialize" in ARGS
+if "--pidfile" in ARGS:
+    with open(ARGS[ARGS.index("--pidfile") + 1], "w", encoding="utf-8") as handle:
+        handle.write(str(os.getpid()))
 
 
 def send(message):
@@ -26,6 +48,18 @@ def main():
         method = request.get("method")
         request_id = request.get("id")
         if method == "initialize":
+            if DELAY:
+                time.sleep(DELAY)
+            if FAIL_INIT and request_id is not None:
+                send({
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32603, "message": "handshake refused"},
+                })
+                # Stay alive: a server that dies on its own proves nothing about
+                # whether the host killed it.
+                time.sleep(60)
+                return
             send({
                 "jsonrpc": "2.0",
                 "id": request_id,
@@ -42,7 +76,7 @@ def main():
                 "result": {
                     "tools": [
                         {
-                            "name": "echo",
+                            "name": TAG,
                             "description": "Echoes its text argument back.",
                             "inputSchema": {
                                 "type": "object",

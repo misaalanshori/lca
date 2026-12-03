@@ -100,9 +100,12 @@ fn method_body<'a>(source: &'a str, signature: &str) -> &'a str {
 fn every_mutation_of_the_row_set_bumps_the_specs_version() {
     let source = read(NATIVE);
     for (label, signature) in [
+        // Gh #632: a landing carries the generation it was started for, so the
+        // signature grew a parameter; what this row pins is unchanged - every
+        // mutation of the row set goes through the version bump.
         (
             "land",
-            "pub(crate) fn land(&self, row: ManagedServer) -> bool {",
+            "pub(crate) fn land(&self, generation: u64, row: ManagedServer) -> bool {",
         ),
         (
             "rebuild",
@@ -116,7 +119,13 @@ fn every_mutation_of_the_row_set_bumps_the_specs_version() {
             "take_servers",
             "fn take_servers(self) -> Vec<ManagedServer> {",
         ),
-        ("drop", "fn drop(&mut self) {"),
+        // The bridge's own `Drop`, spelled with its first body line: gh #632
+        // added a second `fn drop` (the handshake's kill guard), and this row
+        // means the one that empties the row set.
+        (
+            "drop",
+            "fn drop(&mut self) {\n        // Gh #584: the teardown empties the tool set",
+        ),
     ] {
         let body = method_body(&source, signature);
         assert!(

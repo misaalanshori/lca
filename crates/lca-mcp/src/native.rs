@@ -277,6 +277,11 @@ fn stage_blob(
     Err(last)
 }
 
+/// One worker's report: the generation it was started for, and the row it
+/// produced (gh #632 §2). The generation travels **with** the row so a stale
+/// worker cannot land into a newer table.
+pub(crate) type Landed = (u64, ManagedServer);
+
 /// What one managed server is doing (the `/mcp` rows read these).
 #[derive(Debug, Clone)]
 pub struct ServerStatus {
@@ -322,16 +327,71 @@ pub enum ServerStateKind {
     NeedsSignIn(String),
 }
 
-/// One managed server: its entry, its live session when connected,
-/// and its state for the manager.
+/// What one managed server *is* (gh #632): the live handle lives **inside**
+/// `Connected`, so "connected with nothing live" cannot be written down.
+///
+/// The old shape kept `state: ServerStateKind` and `live: Option<LiveServer>` as
+/// two independent fields, and a reader could observe the pair
+/// `(Connected, None)` - "connected (0 tools)" - in the window
+/// `rebuild_connecting` opened between shutting a session down and installing
+/// its replacement. Encoding the handle in the variant removes the window rather
+/// than narrowing it: there is no `live` field to be out of step with a state.
+pub(crate) enum ServerState {
+    /// Kept without connecting.
+    Disabled,
+    /// A background worker of this **generation** is connecting it (gh #418
+    /// Phase E: a slow server must not hold up the interface).
+    Connecting {
+        /// The rebuild that spawned the worker. A landing is accepted only by
+        /// the placeholder of its own generation (gh #632 §2), so a worker from
+        /// before a `/mcp logout` cannot resurrect the session it was built for.
+        generation: u64,
+    },
+    /// Handshook and listed. The live handle is the state.
+    Connected {
+        /// The session, owned by the row.
+        live: LiveServer,
+    },
+    /// The handshake failed; the string names the cause.
+    Failed(String),
+    /// The server wants OAuth; the string says which scopes.
+    NeedsSignIn(String),
+}
+
+impl ServerState {
+    /// The public view of this state (no handle: [`ServerStatus`] is what
+    /// surfaces render).
+    fn kind(&self) -> ServerStateKind {
+        match self {
+            ServerState::Disabled => ServerStateKind::Disabled,
+            ServerState::Connecting { .. } => ServerStateKind::Connecting,
+            ServerState::Connected { .. } => ServerStateKind::Connected,
+            ServerState::Failed(err) => ServerStateKind::Failed(err.clone()),
+            ServerState::NeedsSignIn(detail) => ServerStateKind::NeedsSignIn(detail.clone()),
+        }
+    }
+
+    /// The live session, when this row has one.
+    pub(crate) fn live(&self) -> Option<&LiveServer> {
+        match self {
+            ServerState::Connected { live } => Some(live),
+            _ => None,
+        }
+    }
+
+    fn is_connecting(&self) -> bool {
+        matches!(self, ServerState::Connecting { .. })
+    }
+}
+
+/// One managed server: its entry and what it is doing.
 ///
 /// Crate-visible because a background worker hands its finished row back to
 /// the manager through a channel (gh #418 Phase E); the type never leaves the
 /// crate, and [`McpBridge::statuses`] is the public view.
 pub(crate) struct ManagedServer {
     pub(crate) entry: crate::config::ServerEntry,
-    pub(crate) live: Option<LiveServer>,
-    state: ServerStateKind,
+    pub(crate) state: ServerState,
 }
 
 impl ManagedServer {
@@ -341,18 +401,25 @@ impl ManagedServer {
             exposure: self.entry.exposure,
             source: self.entry.source,
             enabled: self.entry.enabled,
-            state: self.state.clone(),
+            state: self.state.kind(),
             tools: self
-                .live
-                .as_ref()
+                .state
+                .live()
                 .map(|live| live.listing().len())
                 .unwrap_or(0),
-            offers_resources: self.live.as_ref().is_some_and(LiveServer::offers_resources),
+            offers_resources: self.state.live().is_some_and(LiveServer::offers_resources),
         }
     }
 
+    /// Close this row's session, if it has one.
+    ///
+    /// The row becomes `Disabled` because it no longer is anything: every caller
+    /// replaces or clears it on the next line, and leaving it `Connected` with
+    /// no session was exactly the state gh #632 removed.
     fn shutdown(&mut self) {
-        if let Some(live) = self.live.take() {
+        if let ServerState::Connected { live } =
+            std::mem::replace(&mut self.state, ServerState::Disabled)
+        {
             live.shutdown();
         }
     }
@@ -378,6 +445,10 @@ pub struct McpBridge {
     /// owner-only instead of a raw write into a shared world-writable
     /// directory.
     pub(crate) caps: Arc<lca_tools::Capabilities>,
+    /// The generation each rebuild mints (gh #632 §2). A worker carries the
+    /// value it started under, and only the placeholder of that same value
+    /// accepts its landing.
+    generation: std::sync::atomic::AtomicU64,
 }
 
 /// Qualify one server's listed tools and build its call routing.
@@ -430,6 +501,24 @@ fn qualify_listed(
 
 /// Connect one stdio entry: spawn (the permission layer asks),
 /// handshake, list, qualify with the entry's exposure.
+/// Kills a spawned MCP child unless it was defused (gh #632 §3).
+///
+/// Every handshake failure path - `initialize`, `tools/list`, the schema
+/// qualification pass, a timeout - used to return the error and **leak the OS
+/// process**: `process_kill` was only ever called on a successful session's
+/// shutdown. A guard makes the kill a property of the function's exit rather
+/// than of each `return`, so a new failure path cannot forget it.
+struct ChildGuard<'a> {
+    caps: &'a lca_tools::Capabilities,
+    handle: u32,
+}
+
+impl Drop for ChildGuard<'_> {
+    fn drop(&mut self) {
+        let _ = self.caps.process_kill(self.handle);
+    }
+}
+
 fn connect_one_stdio(
     caps: &Arc<lca_tools::Capabilities>,
     entry: &crate::config::ServerEntry,
@@ -444,6 +533,7 @@ fn connect_one_stdio(
             &config.env,
         )
         .map_err(|err| format!("MCP server {:?} did not start: {err}", entry.name))?;
+    let guard = ChildGuard { caps, handle };
     let outcome = (|| -> Result<LiveServer, String> {
         let mut session = crate::Session::new(ChildPipe {
             caps: caps.clone(),
@@ -464,12 +554,21 @@ fn connect_one_stdio(
         })
     })();
     match outcome {
-        Ok(live) => Ok(live),
-        Err(err) => Err(format!(
-            "MCP server {:?} failed: {err}{}",
-            entry.name,
-            crate::stdio_tail::stderr_tail(caps, handle)
-        )),
+        Ok(live) => {
+            // The live session owns the handle from here; the guard must not
+            // kill what it just handed over.
+            std::mem::forget(guard);
+            Ok(live)
+        }
+        Err(err) => {
+            // Read the child's tail **before** the guard drops (the kill ends
+            // the process the tail came from), then let `Drop` kill it: a
+            // handshake that failed halfway left a child with pipes nobody
+            // reads, which outlived the error forever.
+            let tail = crate::stdio_tail::stderr_tail(caps, handle);
+            drop(guard);
+            Err(format!("MCP server {:?} failed: {err}{tail}", entry.name))
+        }
     }
 }
 
@@ -568,6 +667,7 @@ impl McpBridge {
         McpBridge {
             servers: Mutex::new(servers),
             servers_version: std::sync::atomic::AtomicU64::new(0),
+            generation: std::sync::atomic::AtomicU64::new(1),
             caps,
         }
     }
@@ -580,8 +680,7 @@ impl McpBridge {
         if !entry.enabled {
             return ManagedServer {
                 entry,
-                live: None,
-                state: ServerStateKind::Disabled,
+                state: ServerState::Disabled,
             };
         }
         match &entry.kind {
@@ -589,20 +688,17 @@ impl McpBridge {
                 let Some(config) = entry.stdio_config() else {
                     return ManagedServer {
                         entry,
-                        live: None,
-                        state: ServerStateKind::Failed("no stdio config".to_string()),
+                        state: ServerState::Failed("no stdio config".to_string()),
                     };
                 };
                 match connect_one_stdio(caps, &entry, &config) {
                     Ok(live) => ManagedServer {
                         entry,
-                        live: Some(live),
-                        state: ServerStateKind::Connected,
+                        state: ServerState::Connected { live },
                     },
                     Err(err) => ManagedServer {
                         entry,
-                        live: None,
-                        state: ServerStateKind::Failed(err),
+                        state: ServerState::Failed(err),
                     },
                 }
             }
@@ -610,20 +706,25 @@ impl McpBridge {
                 let Some(config) = entry.http_config() else {
                     return ManagedServer {
                         entry,
-                        live: None,
-                        state: ServerStateKind::Failed("no http config".to_string()),
+                        state: ServerState::Failed("no http config".to_string()),
                     };
                 };
                 match connect_one_http(caps, &entry, &config) {
                     Ok(live) => ManagedServer {
                         entry,
-                        live: Some(live),
-                        state: ServerStateKind::Connected,
+                        state: ServerState::Connected { live },
                     },
-                    Err(state) => ManagedServer {
+                    Err(kind) => ManagedServer {
                         entry,
-                        live: None,
-                        state,
+                        state: match kind {
+                            ServerStateKind::NeedsSignIn(detail) => {
+                                ServerState::NeedsSignIn(detail)
+                            }
+                            other => ServerState::Failed(match other {
+                                ServerStateKind::Failed(err) => err,
+                                _ => "the server did not connect".to_string(),
+                            }),
+                        },
                     },
                 }
             }
@@ -645,24 +746,59 @@ impl McpBridge {
     pub(crate) fn spawn_connections(
         caps: Arc<lca_tools::Capabilities>,
         entries: Vec<crate::config::ServerEntry>,
-        done: std::sync::mpsc::Sender<ManagedServer>,
+        done: std::sync::mpsc::Sender<Landed>,
     ) -> McpBridge {
+        // A fresh bridge is generation 1: the placeholders and the workers that
+        // will land into them carry the same number, and every rebuild mints the
+        // next one (gh #632 §2).
+        let generation = 1;
+        let (servers, work) = McpBridge::placeholders(entries, generation);
+        McpBridge {
+            servers: Mutex::new(servers),
+            servers_version: std::sync::atomic::AtomicU64::new(0),
+            generation: std::sync::atomic::AtomicU64::new(generation),
+            caps: caps.clone(),
+        }
+        .starting(caps, work, done)
+    }
+
+    /// The rows one generation starts from, and the entries that need a worker.
+    ///
+    /// Pure: it builds placeholders and never spawns. [`Self::rebuild_connecting`]
+    /// installs these **before** any worker exists, which is the ordering gh #632
+    /// §1 is about - a worker cannot land into a table that does not match its
+    /// generation yet.
+    fn placeholders(
+        entries: Vec<crate::config::ServerEntry>,
+        generation: u64,
+    ) -> (Vec<ManagedServer>, Vec<(u64, crate::config::ServerEntry)>) {
         let mut servers = Vec::with_capacity(entries.len());
-        for (index, entry) in entries.into_iter().enumerate() {
+        let mut work = Vec::new();
+        for entry in entries {
             if !entry.enabled {
                 servers.push(ManagedServer {
                     entry,
-                    live: None,
-                    state: ServerStateKind::Disabled,
+                    state: ServerState::Disabled,
                 });
                 continue;
             }
-            let placeholder = ManagedServer {
+            servers.push(ManagedServer {
                 entry: entry.clone(),
-                live: None,
-                state: ServerStateKind::Connecting,
-            };
-            servers.push(placeholder);
+                state: ServerState::Connecting { generation },
+            });
+            work.push((generation, entry));
+        }
+        (servers, work)
+    }
+
+    /// Start one worker per entry in `work`; each reports `(generation, row)`.
+    fn starting(
+        self,
+        caps: Arc<lca_tools::Capabilities>,
+        work: Vec<(u64, crate::config::ServerEntry)>,
+        done: std::sync::mpsc::Sender<Landed>,
+    ) -> McpBridge {
+        for (index, (generation, entry)) in work.into_iter().enumerate() {
             let caps_for_worker = caps.clone();
             let done_for_worker = done.clone();
             // A named thread per server: a hung handshake must not consume a
@@ -672,45 +808,53 @@ impl McpBridge {
                 .name(format!("mcp-connect-{index}"))
                 .spawn(move || {
                     let row = McpBridge::connect_entry(&caps_for_worker, entry);
-                    let _ = done_for_worker.send(row);
+                    let _ = done_for_worker.send((generation, row));
                 });
-            if let Err(err) = spawned
-                && let Some(last) = servers.last_mut()
-            {
+            if let Err(err) = spawned {
                 // The thread could not start: say so rather than leave the row
                 // "connecting" forever, which would look like a slow server.
-                last.state = ServerStateKind::Failed(format!("cannot start a worker: {err}"));
+                let mut servers = self.locked_mut();
+                if let Some(slot) = servers.iter_mut().find(|server| {
+                    matches!(
+                        &server.state,
+                        ServerState::Connecting { generation: g } if *g == generation
+                    )
+                }) {
+                    slot.state = ServerState::Failed(format!("cannot start a worker: {err}"));
+                }
             }
         }
-        McpBridge {
-            servers: Mutex::new(servers),
-            servers_version: std::sync::atomic::AtomicU64::new(0),
-            caps,
-        }
+        self
     }
 
-    /// Land one finished row: replace the matching entry's state.
+    /// Land one finished row: install it iff the placeholder waiting for it is
+    /// **this generation's** (gh #632 §2).
     ///
-    /// Matched by name, because the table may have been rebuilt while the
-    /// worker ran; a row for a server that is no longer configured (or that
-    /// has since been reconnected) is dropped instead of resurrected.
-    pub(crate) fn land(&self, row: ManagedServer) -> bool {
+    /// Matched by name *and* generation. Name alone was the unversioned shape:
+    /// a worker started before `/mcp logout` or `/mcp exposure … hidden` landed
+    /// into the *new* generation's plain `Connecting` slot, resurrecting a
+    /// session the user had just ended - and the correct worker, arriving
+    /// second, found `Connected` and was discarded. A landing from another
+    /// generation is dropped and its session is shut down (which kills the
+    /// child), so a stale worker can neither win nor leak.
+    pub(crate) fn land(&self, generation: u64, row: ManagedServer) -> bool {
         // Gh #584: a row landing adds (or frees) the tools this bridge
         // declares, so the registry has to see a new version.
         let mut servers = self.locked_mut();
         let Some(slot) = servers.iter_mut().find(|server| {
             server.entry.name == row.entry.name
-                && matches!(server.state, ServerStateKind::Connecting)
+                && matches!(
+                    &server.state,
+                    ServerState::Connecting { generation: g } if *g == generation
+                )
         }) else {
-            // Dropped: the table moved on. Kill whatever the worker opened so
-            // it does not outlive its row.
+            // Dropped: the table moved on (or this is a stale generation). Kill
+            // whatever the worker opened so it does not outlive its row.
             let mut row = row;
             row.shutdown();
             return false;
         };
-        let previous = std::mem::replace(slot, row);
-        // The placeholder held no session; dropping it is enough.
-        drop(previous);
+        *slot = row;
         true
     }
 
@@ -718,14 +862,14 @@ impl McpBridge {
     pub fn has_connecting(&self) -> bool {
         self.locked()
             .iter()
-            .any(|server| matches!(server.state, ServerStateKind::Connecting))
+            .any(|server| server.state.is_connecting())
     }
 
     /// The names of servers still connecting, in entry order.
     pub fn connecting_names(&self) -> Vec<String> {
         self.locked()
             .iter()
-            .filter(|server| matches!(server.state, ServerStateKind::Connecting))
+            .filter(|server| server.state.is_connecting())
             .map(|server| server.entry.name.clone())
             .collect()
     }
@@ -749,29 +893,67 @@ impl McpBridge {
         *servers = McpBridge::connect_managed(caps, entries).take_servers();
     }
 
-    /// [`McpBridge::rebuild`] without blocking: shut the old sessions down,
-    /// swap in `Connecting` rows, and let the workers report back.
+    /// [`McpBridge::rebuild`] without blocking: replace the rows with this
+    /// generation's `Connecting` placeholders, then let the workers report back.
+    ///
+    /// **The ordering is the fix** (gh #632 §1). The old body shut the sessions
+    /// down, *dropped the lock*, started the workers (which could already land),
+    /// then re-locked and shut **everything** down again - destroying a fast
+    /// worker's landing - and installed placeholders whose worker had already
+    /// exited: a permanent `Connecting` zombie. It also left a window in which a
+    /// reader saw `(Connected, live: None)`.
+    ///
+    /// Now the new placeholders are built first, and the old sessions' shutdown
+    /// and the row swap happen under **one** lock hold, so a reader sees either
+    /// the old row or `Connecting { this generation }` - never a row whose
+    /// session is gone, and never a table a worker could land into early. The
+    /// workers start only after the swap is published.
     pub(crate) fn rebuild_connecting(
         &self,
         caps: Arc<lca_tools::Capabilities>,
         entries: Vec<crate::config::ServerEntry>,
-        done: std::sync::mpsc::Sender<ManagedServer>,
+        done: std::sync::mpsc::Sender<Landed>,
     ) {
-        let mut servers = self.locked_mut();
-        for server in servers.iter_mut() {
-            server.shutdown();
+        let generation = self
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let (fresh, work) = McpBridge::placeholders(entries, generation);
+        {
+            let mut servers = self.locked_mut();
+            for server in servers.iter_mut() {
+                server.shutdown();
+            }
+            *servers = fresh;
         }
-        // The lock is held across the swap only; the workers start outside it
-        // (they would otherwise deadlock on `land` for a fast server).
-        drop(servers);
-        let fresh = McpBridge::spawn_connections(caps, entries, done);
-        let mut fresh_servers = fresh.take_servers();
-        let mut servers = self.locked_mut();
-        for server in servers.iter_mut() {
-            server.shutdown();
+        // Published: every enabled row now waits for `generation`, so a worker
+        // from an older one is dropped by `land` instead of resurrecting it.
+        McpBridge::start_workers(&caps, work, done);
+    }
+
+    /// Start the workers for `work` (the free-function half of [`Self::starting`],
+    /// used by a rebuild that already published its placeholders).
+    fn start_workers(
+        caps: &Arc<lca_tools::Capabilities>,
+        work: Vec<(u64, crate::config::ServerEntry)>,
+        done: std::sync::mpsc::Sender<Landed>,
+    ) {
+        for (index, (generation, entry)) in work.into_iter().enumerate() {
+            let caps_for_worker = caps.clone();
+            let done_for_worker = done.clone();
+            let spawned = std::thread::Builder::new()
+                .name(format!("mcp-reconnect-{index}"))
+                .spawn(move || {
+                    let row = McpBridge::connect_entry(&caps_for_worker, entry);
+                    let _ = done_for_worker.send((generation, row));
+                });
+            if let Err(err) = spawned {
+                // A thread that cannot start leaves its placeholder waiting
+                // forever; say so instead (the row is this generation's, so the
+                // caller cannot mistake it for an older one).
+                eprintln!("warning: cannot start an MCP reconnect worker: {err}");
+            }
         }
-        servers.clear();
-        servers.append(&mut fresh_servers);
     }
 
     /// Take the rows out (rebuild plumbing only).
@@ -792,7 +974,7 @@ impl McpBridge {
         let entries = servers.into_iter().map(inline_stdio).collect::<Vec<_>>();
         let bridge = McpBridge::connect_managed(caps, entries);
         for server in bridge.locked().iter() {
-            if let ServerStateKind::Failed(err) = &server.state {
+            if let ServerState::Failed(err) = &server.state {
                 return Err(err.clone());
             }
         }
@@ -811,15 +993,15 @@ impl McpBridge {
         let bridge = McpBridge::connect_managed(caps, entries);
         for server in bridge.locked().iter() {
             match &server.state {
-                ServerStateKind::Failed(err) | ServerStateKind::NeedsSignIn(err) => {
+                ServerState::Failed(err) | ServerState::NeedsSignIn(err) => {
                     return Err(err.clone());
                 }
                 // The standalone constructors are synchronous, so a
                 // `Connecting` row cannot occur here; listing it keeps the
                 // match exhaustive as the state set grows.
-                ServerStateKind::Connected
-                | ServerStateKind::Disabled
-                | ServerStateKind::Connecting => {}
+                ServerState::Connected { .. }
+                | ServerState::Disabled
+                | ServerState::Connecting { .. } => {}
             }
         }
         Ok(bridge)
@@ -867,7 +1049,7 @@ impl McpBridge {
         servers
             .iter()
             .filter_map(|server| {
-                server.live.as_ref().and_then(|live| {
+                server.state.live().and_then(|live| {
                     (live.offers_resources()
                         && live.exposure() != lca_protocol::ToolExposure::Hidden)
                         .then(|| (server.entry.name.clone(), live))
@@ -886,7 +1068,7 @@ impl McpBridge {
         self.locked()
             .iter()
             .find(|row| row.entry.name == server)
-            .and_then(|row| row.live.as_ref())
+            .and_then(|row| row.state.live())
             .map(|live| live.listing().to_vec())
             .unwrap_or_default()
     }
@@ -897,7 +1079,7 @@ impl McpBridge {
     pub fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, lca_protocol::DispatchError> {
         let mut specs = Vec::new();
         for server in self.locked().iter() {
-            if let Some(live) = &server.live {
+            if let Some(live) = server.state.live() {
                 specs.extend(live.specs().iter().cloned());
             }
         }
@@ -1024,3 +1206,7 @@ impl lca_ext_abi::ExtensionDispatch for McpBridge {
         Box::pin(std::future::ready(Ok(())))
     }
 }
+
+#[cfg(test)]
+#[path = "native/lifecycle_tests.rs"]
+mod lifecycle_tests;

@@ -1,0 +1,184 @@
+//! The lifecycle rows' internal half (gh #632 §4): the generations, the landing
+//! filter, and the state a closed row reports.
+//!
+//! These live in the crate because the transition they pin is `pub(crate)`:
+//! `land` takes a whole `ManagedServer`, and a `ManagedServer` is never built
+//! outside. The integration rows (`tests/lifecycle_632.rs`) drive the same
+//! machinery through `/mcp reconnect`, which is what a user does.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+use super::*;
+use std::sync::Arc;
+
+/// A capability engine over a scratch workspace with `process` granted (the
+/// handshake rows spawn the python fixture) and a private state directory.
+fn capabilities(tag: &str) -> Arc<lca_tools::Capabilities> {
+    struct Allow;
+    impl lca_permissions::PermissionPrompt for Allow {
+        fn ask(&mut self, _action: &lca_permissions::Action) -> lca_permissions::Decision {
+            lca_permissions::Decision::Always
+        }
+        fn review_proposals(&mut self, _diff: &lca_permissions::ProposalDiff) -> bool {
+            true
+        }
+    }
+    let root = lca_testkit::scratch_path(tag);
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["project", "private", "config", "data/tmp/session", "data"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    let mut grants = crate::manifest_grants();
+    grants.process = true;
+    grants.fs_declared = true;
+    let prompt: Arc<std::sync::Mutex<dyn lca_permissions::PermissionPrompt>> =
+        Arc::new(std::sync::Mutex::new(Allow));
+    let store = Arc::new(std::sync::Mutex::new(
+        lca_permissions::GrantStore::open(&root.join("grants.json")).expect("grants"),
+    ));
+    Arc::new(lca_tools::Capabilities::new(
+        "mcp-lifecycle",
+        grants,
+        lca_permissions::ScopeRoots {
+            workspace: root.join("project"),
+            private: root.join("private"),
+            home_config: root.join("config"),
+            temp: root.join("data/tmp/session"),
+            state_dir: root.join("data"),
+        },
+        prompt,
+        store,
+        root.join("project"),
+        None,
+    ))
+}
+
+/// One entry, enabled, with a name.
+fn entry(name: &str) -> crate::config::ServerEntry {
+    crate::config::ServerEntry {
+        name: name.to_string(),
+        kind: crate::config::EntryKind::Stdio {
+            command: "python3".to_string(),
+            args: vec![fixture()],
+            cwd: None,
+            env: Default::default(),
+        },
+        enabled: true,
+        exposure: crate::config::McpExposure::Direct,
+        tool_exposure: Vec::new(),
+        description: String::new(),
+        source: crate::config::ServerSource::User,
+    }
+}
+
+fn fixture() -> String {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures/echo-mcp-server.py")
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn python3_available() -> bool {
+    std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false)
+}
+
+/// A bridge over `entries`' placeholders for `generation`, with no workers: the
+/// table a landing races against.
+fn placeholders_bridge(entries: Vec<crate::config::ServerEntry>, generation: u64) -> McpBridge {
+    let (rows, _work) = McpBridge::placeholders(entries, generation);
+    McpBridge {
+        servers: Mutex::new(rows),
+        servers_version: std::sync::atomic::AtomicU64::new(0),
+        generation: std::sync::atomic::AtomicU64::new(generation),
+        caps: capabilities("native-lifecycle"),
+    }
+}
+
+// Verifies: gh #632 §2 (**the row this family is about**) - a landing from a
+// previous generation is dropped, so a worker started before `/mcp logout` or an
+// exposure change cannot resurrect the session it was built for; the current
+// generation's landing is the one that installs.
+#[test]
+fn a_stale_generation_cannot_land() {
+    let bridge = placeholders_bridge(vec![entry("srv")], 2);
+    // Generation 1's worker finishes late.
+    let stale = ManagedServer {
+        entry: entry("srv"),
+        state: ServerState::Failed("stale worker".to_string()),
+    };
+    assert!(
+        !bridge.land(1, stale),
+        "a generation-1 landing must not install into a generation-2 table"
+    );
+    let states: Vec<_> = bridge.statuses().into_iter().map(|s| s.state).collect();
+    assert!(
+        matches!(states[0], ServerStateKind::Connecting),
+        "the current generation's placeholder still waits: {states:?}"
+    );
+
+    // The current worker lands.
+    let current = ManagedServer {
+        entry: entry("srv"),
+        state: ServerState::Failed("current worker".to_string()),
+    };
+    assert!(bridge.land(2, current), "its own generation lands");
+    let states: Vec<_> = bridge.statuses().into_iter().map(|s| s.state).collect();
+    assert!(
+        matches!(&states[0], ServerStateKind::Failed(err) if err == "current worker"),
+        "and the row is the one that landed: {states:?}"
+    );
+    assert!(!bridge.has_connecting());
+}
+
+// Verifies: gh #632 §1 - **a row whose session was closed is not reported
+// connected.** This is the deterministic half of the observer row: the old
+// `shutdown()` took the live handle out and left `state = Connected`, which is
+// exactly the `(Connected, live: None)` pair a reader could see.
+#[test]
+fn a_closed_row_is_not_reported_connected() {
+    if !python3_available() {
+        eprintln!("skip: python3 is not installed");
+        return;
+    }
+    let caps = capabilities("native-lifecycle-close");
+    let entry = entry("srv");
+    let config = entry.stdio_config().expect("stdio config");
+    let live = connect_one_stdio(&caps, &entry, &config).expect("the fixture connects");
+    let mut row = ManagedServer {
+        entry,
+        state: ServerState::Connected { live },
+    };
+    assert_eq!(
+        row.status().state.kind_name(),
+        "connected",
+        "the fixture is connected first"
+    );
+    row.shutdown();
+    assert_eq!(
+        row.status().state.kind_name(),
+        "disabled",
+        "a closed row says so instead of claiming a connection it no longer has"
+    );
+    assert_eq!(row.status().tools, 0);
+}
+
+/// The name of a kind, for row messages.
+trait KindName {
+    fn kind_name(&self) -> &'static str;
+}
+
+impl KindName for ServerStateKind {
+    fn kind_name(&self) -> &'static str {
+        match self {
+            ServerStateKind::Connected => "connected",
+            ServerStateKind::Disabled => "disabled",
+            ServerStateKind::Connecting => "connecting",
+            ServerStateKind::Failed(_) => "failed",
+            ServerStateKind::NeedsSignIn(_) => "needs-sign-in",
+        }
+    }
+}

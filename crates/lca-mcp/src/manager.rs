@@ -125,9 +125,9 @@ pub struct McpManager {
     /// Behind a mutex because `McpManager` is shared across threads
     /// (`Receiver` is `Send` but not `Sync`), and only the draining methods
     /// touch it.
-    landed: Mutex<std::sync::mpsc::Receiver<crate::native::ManagedServer>>,
+    landed: Mutex<std::sync::mpsc::Receiver<crate::native::Landed>>,
     /// A sender for the same channel, so a rebuild can start a new round.
-    landed_tx: std::sync::mpsc::Sender<crate::native::ManagedServer>,
+    landed_tx: std::sync::mpsc::Sender<crate::native::Landed>,
     /// Whether a turn has already waited for the startup connections since the
     /// session started (pi's `waitedForStartup`). Reset by every rebuild.
     waited_for_startup: std::sync::atomic::AtomicBool,
@@ -207,8 +207,8 @@ impl McpManager {
                 rows.push(row);
             }
         }
-        for row in rows {
-            self.bridge.land(row);
+        for (generation, row) in rows {
+            self.bridge.land(generation, row);
         }
     }
 
@@ -343,7 +343,7 @@ impl McpManager {
     /// The channel is owned by the manager (one receiver), so a rebuild needs
     /// a second sender rather than a new channel - a new channel would orphan
     /// the workers the previous one still has.
-    fn landed_tx(&self) -> std::sync::mpsc::Sender<crate::native::ManagedServer> {
+    fn landed_tx(&self) -> std::sync::mpsc::Sender<crate::native::Landed> {
         self.landed_tx.clone()
     }
 

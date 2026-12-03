@@ -588,6 +588,20 @@ While a server is still connecting, `/mcp` says `connecting` rather than guessin
 reporting "failed" for a server that simply has not answered yet would be a lie
 that costs a debugging session.
 
+**A row's state carries its session, and a reconnect has a generation** (gh #632).
+The state is one value - `disabled`, `connecting`, `connected`, `failed`,
+`needs-auth` - and "connected" holds the live session *inside* it, so a row cannot
+be connected and session-less at the same time. A `reconnect` mints a generation;
+each background worker carries the one it started under, and a landing is installed
+only when its generation is the row's current one. A worker from before a `/mcp
+logout` or an exposure change is therefore dropped - with its child process killed -
+instead of resurrecting the session it was built for, and the correct worker arriving
+second is not mistaken for a duplicate. The old row set's sessions are shut down and
+the new placeholders installed under one lock, so a reader sees either the old row or
+the new `connecting` one, never a row whose session is gone. A handshake that fails
+at any step (`initialize`, `tools/list`, the qualification pass) kills the child it
+spawned, so a server that refuses the handshake leaves no process behind.
+
 **A server that lands after the first request is still declared** (gh #584). The
 bridge is registered before any connection exists, and a server may connect long
 after that — on a slow machine, or after a `/mcp` reconnect or exposure change. The

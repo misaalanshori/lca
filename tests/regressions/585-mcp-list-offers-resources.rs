@@ -45,7 +45,7 @@
 //!
 //! 1. `transport_of` returns a description only. A bool in that signature is the
 //!    defect re-entering by the same door.
-//! 2. `ServerStatus::offers_resources` is computed from `self.live`, not from
+//! 2. `ServerStatus::offers_resources` is computed from the live session, not from
 //!    `self.entry` - so a server with no connection cannot report anything but
 //!    `false`, and `false` there stays "not asked".
 //! 3. `list` copies that field; it does not recompute it from anything else.
@@ -131,8 +131,11 @@ fn offers_resources_is_computed_from_the_live_connection() {
         .nth(1)
         .unwrap_or_else(|| panic!("`status` sets `offers_resources`: {body}"));
     assert!(
-        flag.contains("self.live") && flag.contains("LiveServer::offers_resources"),
-        "the flag comes from `self.live` and the handshake's own predicate: {body}"
+        // Gh #632 moved the handle inside the state: the live connection is
+        // `self.state.live()` now, and the assertion's point is unchanged - the
+        // flag comes from the connection, never from the config entry.
+        flag.contains("self.state.live()") && flag.contains("LiveServer::offers_resources"),
+        "the flag comes from the live connection and the handshake's own predicate: {body}"
     );
     assert!(
         !flag.contains("self.entry"),

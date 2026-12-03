@@ -149,7 +149,7 @@ impl McpBridge {
             let servers = self.locked();
             let server = servers
                 .iter()
-                .filter_map(|server| server.live.as_ref())
+                .filter_map(|server| server.state.live())
                 .find(|live| live.calls().contains_key(&call.name))
                 .ok_or_else(|| {
                     lca_protocol::DispatchError::Failed(format!("unknown MCP tool {:?}", call.name))
@@ -300,7 +300,7 @@ impl McpBridge {
         servers
             .iter()
             .filter_map(|server| {
-                let live = server.live.as_ref()?;
+                let live = server.state.live()?;
                 (live.offers_resources() && live.exposure() != lca_protocol::ToolExposure::Hidden)
                     .then(|| ResourceTarget {
                         name: server.entry.name.clone(),
