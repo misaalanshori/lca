@@ -294,6 +294,22 @@ const PROBES: &[Probe] = &[
         fuel: 1964767,
     },
     Probe {
+        // Gh #634: the trust gate, at the component. The probe's store is
+        // untrusted and the seed plants a memory file, so the canonical call must
+        // render the conversation **unchanged**; a component that skipped the gate
+        // would prepend the marker and move this digest.
+        extension: "project-memory",
+        fixture: "component.wasm",
+        world: "context-transform",
+        call: "transform a fixed conversation in an untrusted workspace (the seeded memory must not appear)",
+        settings: &[],
+        digest: "22ea909d2232d4487ca94c23b4ff2ad40bc075bce14cb1ae7c6ca71cfd0569e7",
+        // Measured 2026-12-04 on this 4-core x86_64 box, first pin: the
+        // transform reads nothing (the gate refuses before the filesystem), so
+        // this is the world-crossing cost alone.
+        fuel: 16521,
+    },
+    Probe {
         extension: "skills",
         fixture: "component.wasm",
         world: "context-transform",
@@ -503,6 +519,16 @@ fn seed(probe: &Probe, root: &std::path::Path, api_base: Option<&str>) {
                 std::fs::copy(entry.path(), dest.join(entry.file_name())).expect("bag copy");
             }
         }
+    }
+    if probe.extension == "project-memory" {
+        // Gh #634: the probe seeds a memory file so the gate is observable. The
+        // probe's store is untrusted, so the canonical call must come back
+        // **unchanged** - a component that ignored the gate would inject the
+        // marker and move the digest.
+        let memory = root.join("workspace/.lca/extensions/project-memory/MEMORY.md");
+        std::fs::create_dir_all(memory.parent().expect("dir")).expect("mkdir");
+        std::fs::write(&memory, "# Project Memory\n\n- PROBE-MEMORY-MARKER\n")
+            .expect("memory file");
     }
     if probe.extension == "skills" {
         let skill = root.join("workspace/.lca/skills/commit/SKILL.md");
@@ -796,7 +822,6 @@ fn the_probe_table_covers_every_committed_component() {
         "llama",
         "meta",
         "openrouter",
-        "project-memory",
         "question",
         "rules-compat",
         "stream-guard",
