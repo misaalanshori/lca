@@ -119,6 +119,10 @@ const NON_OVERLAY_EXEMPTIONS: &[&str] = &[
     "picker_press",
     "turn_tab",
     "deferred_host_session",
+    // Gh #635: which tab started the running compaction - the same class as
+    // `turn_tab`. A tab switch must not clear it, or the summary card and its
+    // queue flush land on whatever tab the reader happens to be looking at.
+    "compacting_tab",
     // Gh #601: the record the branch summary will replay to when its poll settles.
     // **Exempt, and it is the same class as `turn_tab`**: it is a deferred *navigation*
     // destination, not a modal. A tab switch mid-summary must not drop it, or the
