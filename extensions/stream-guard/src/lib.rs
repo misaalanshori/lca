@@ -176,7 +176,7 @@ pub fn load_rules(fs: &dyn FsView, project_trusted: bool) -> (Vec<Rule>, Vec<Str
 /// region being scanned. The shipped code sliced `&window[from..]`, so `^`
 /// matched at the cursor — mid-line — and a rule anchored at a line start fired
 /// in the middle of a sentence. The matcher now searches the whole window with
-/// `find_at`, which keeps the anchors' context, and [`Scanner::dropped`] records
+/// `find_at`, which keeps the anchors' context, and the scanner's `dropped` counter records
 /// how much of the stream's front has been trimmed away:
 ///
 /// * nothing dropped yet: position 0 **is** the stream's start, so `^`/`\A` can
