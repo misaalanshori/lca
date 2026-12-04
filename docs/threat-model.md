@@ -158,6 +158,43 @@ Not stopped: **an extension's handler may be reached by a request the host could
 
 Not covered in this phase, and named rather than implied: there is no rate limiting on the port, so a hostile local process can hammer it (each request is still bounded by the extension's own fuel budget, and a request body is capped at 8 MB); there is no TLS, which is honest for `http://` on loopback; and WebSocket upgrades are refused rather than bridged, so there is no long-lived channel to reason about yet.
 
+### Something that is not the callback reaches the OAuth loopback port
+
+An extension's sign-in binds a loopback listener for its authorization
+callback. Anything that can reach `127.0.0.1` can send it a request: a browser
+asking for `/favicon.ico`, a page the user already has open, another tab, a
+stale flow's redirect fired late, or a local process. The shapes that matter are
+a request that **completes** the flow with a code the user did not authorize
+(fixing the account the extension then talks to), and a request that
+**consumes** it so the real callback is lost - a denial of service on the
+sign-in, reached without any credential.
+
+Stopped by identity, and the identity is data the request cannot guess (gh
+#629). A flow registers its exact `redirect_path` and the CSRF `state` it puts
+in the authorization URL; the listener answers a request only when the path
+matches that flow's own **and** the query carries that state, and everything else
+- `/favicon.ico?v=1`, another flow's path, a wrong or missing state - is `404`
+with a short body that never echoes the request target. A refused request does
+not end, complete or consume the flow, so the real callback still arrives. The
+flow completes once: a replay on the same path is `409` and its code is
+discarded. The manual-paste fallback uses the same identity - a pasted redirect
+is delivered to the flow that bound that port, not to whichever flow is newest -
+so ending one flow cannot hand a later paste to a dead one.
+
+The point of registering the state is that the host, not the extension, decides
+which request is a callback. An extension validating `state` after the host has
+already handed it the parameters cannot undo the denial of service, because the
+flow is spent by then.
+
+Not stopped: **a local process that can reach the port and replay the exact
+path and state**. It has to learn both, which means reading the authorization URL
+the browser was given - the same residual as a stolen session cookie, and bounded
+by what the extension's other grants can do with the resulting token. Also not
+stopped: a request that reaches the port *before* the extension has registered
+its flow is simply refused, and a flow whose authorization server echoes no
+`state` at all (OpenRouter) is identified by its path alone - which is why that
+provider binds an unguessable one, the same choice pi makes.
+
 ### One extension reads another's tokens
 
 Stopped by namespace isolation. A credential namespace must equal the extension name, enforced at manifest validation. There is no cross-namespace read at any level, and the `fs` capability cannot reach the credential store because the store lives in the agent's own state directory, which the host excludes from every `fs` resolution.

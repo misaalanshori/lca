@@ -91,6 +91,32 @@ Dates are UTC.
 
 ### Fixed
 
+- **A response body read can no longer wedge its handle, and a request has a
+  header deadline** (gh #629). `net_read_body` took the streaming body out of the
+  handle table and relied on reaching the end of the function to put it back; the
+  early `return Err` on a timeout, a cancel or a stream error skipped that, so the
+  handle stayed `Busy` for the rest of the session and every later read of that
+  body failed with "handle N is being read already". The body now lives in a
+  guard whose `Drop` always restores a state: a timeout or a cancellation leaves
+  it **readable** (the next read continues, and every chunk already delivered is
+  the caller's), a stream error is kept as a named failure the next read reports.
+  Separately, `http_exchange` had no header deadline at all, so a peer that
+  accepted the connection and never answered blocked the extension's thread
+  forever; it now fails after 60 seconds naming that clock, with the 300-second
+  body read left as the separate, longer budget.
+- **A stray request can no longer complete or kill an OAuth sign-in** (gh #629).
+  The loopback listener answered *any* HTTP request whose target contained a `?`
+  with `200 OK` and a bogus authorization code, so a browser asking for
+  `/favicon.ico?v=1` ended the sign-in; and `oauth_end` never removed a finished
+  flow, so the manual-paste fallback ("deliver to the newest flow") could hand a
+  code to a dead flow while the live one waited forever. A flow now registers its
+  exact `redirect_path` and its CSRF `state` at `begin`, the listener answers only
+  a request that carries both (everything else is `404`, and the flow keeps
+  waiting), completion happens exactly once (a replay is `409`), and a pasted
+  redirect is delivered to the flow that bound that loopback port. OpenRouter,
+  whose IdP echoes no `state`, now binds pi's unguessable callback path instead
+  of a fixed one.
+
 - **`anthropic` no longer drops a whole completion on a CRLF stream** (gh #633).
   Its stream driver framed on `b"\n\n"` only, so a proxy or gateway that sends
   `\r\n\r\n` never produced a frame: the body buffered to EOF, every `data:`
@@ -127,6 +153,13 @@ Dates are UTC.
   because the previous refresh token is already dead server-side.
 
 ### Changed
+- **`lca:host/oauth`'s `begin` takes the flow's `state`** (gh #629,
+  interface/breaking). The host can only refuse a foreign callback if it knows
+  the state the extension will send, and the extension builds that state before
+  the flow exists - so it is a parameter, not something inferred from the
+  authorization URL. A flow registering an empty state is identified by its path
+  alone. Every first-party component was rebuilt; the interface line stays `0.7`
+  (unfrozen), and the change is recorded in `wit/CHANGELOG.md`.
 - **Every provider parses SSE through the one shared parser** (gh #633).
   `lca_protocol::sse::SseParser` (gh #624) is now the only framer in the tree:
   `anthropic` and `antigravity` lost the hand-rolled drivers the "Fixed" entry

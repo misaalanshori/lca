@@ -177,8 +177,11 @@ impl provider_host::oauth::Host for HostState {
     fn begin(
         &mut self,
         redirect_path: String,
+        state: String,
     ) -> Result<(String, u32), provider_host::oauth::Error> {
-        self.cap.oauth_begin(&redirect_path).map_err(oauth_error)
+        self.cap
+            .oauth_begin(&redirect_path, &state)
+            .map_err(oauth_error)
     }
 
     fn open(&mut self, url: String) -> Result<(), provider_host::oauth::Error> {

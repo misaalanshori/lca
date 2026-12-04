@@ -2,12 +2,39 @@
 
 ## 0.7 line
 
-Eight interface changes on this line: gh #581 and gh #352 add cases to exported
+Nine interface changes on this line: gh #581 and gh #352 add cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
 `run` into an ordered plan, gh #354 (below) gives commands a read of the session
 they run in, gh #353 (below) declares a tool's output schema, gh #149 (below) types
 six closed vocabularies, gh #634 (below) gives a context transform the host's trust
-answer, and gh #407 (below) opened the line with a host-import addition.
+answer, gh #629 (below) adds a parameter to the `oauth` import, and gh #407
+(below) opened the line with a host-import addition.
+
+### gh #629: `oauth.begin` takes the flow's `state`
+
+`begin(redirect-path: string)` becomes
+`begin(redirect-path: string, state: string)`. The host answers a loopback request
+only when it arrives on that flow's own path **and** carries that flow's `state`,
+so a stray request (a browser's `/favicon.ico?v=1`, a second tab, another flow's
+callback, a wrong state) is `404` and leaves the flow waiting instead of
+completing or consuming the sign-in.
+
+```wit
+begin: func(redirect-path: string, state: string) -> result<tuple<string, u32>, error>;
+```
+
+**Why it is a parameter and not a host inference.** The state is the extension's
+own CSRF token, built before the flow exists, and the host must know it before any
+request can arrive. Reading it out of the authorization URL the extension later
+passes to `open` would leave a window in which a request on the guessed path is
+unvalidated - and `open` is best-effort, so a machine where it fails would never
+have a state at all. An empty `state` means the authorization server does not echo
+one (OpenRouter's shape); such a flow is identified by its path alone, which is why
+that provider binds an unguessable one.
+
+A guest built against the previous `begin` does not link against this host. The
+line is unfrozen (`docs/abi-versioning.md`), every first-party component was
+rebuilt, and the fix is what stops a stray request from killing a sign-in.
 
 ### gh #634: `context-transform` can ask whether the workspace is trusted
 

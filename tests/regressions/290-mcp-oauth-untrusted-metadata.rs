@@ -6,7 +6,7 @@
 //! - the cross-host journey, the scheme refusal, and the flow-scope discipline in
 //!   `crates/lca-mcp/tests/oauth_multihost.rs`;
 //! - the challenge parser in `crates/lca-mcp/src/lib.rs`'s own tests;
-//! - the flow host bound in `crates/lca-tools/src/capabilities/net.rs`.
+//! - the flow host bound in the `capabilities::net` module.
 //!
 //! This file is the NFR-24 named guard. Its job is to pin the four decisions a
 //! green suite could otherwise lose without any test going red:
@@ -144,7 +144,10 @@ fn a_wildcard_issuer_is_refused_by_validation() {
 // to learn it. The pin is what makes the pair safe.
 #[test]
 fn the_flow_host_bound_is_enforced_and_mirrored() {
-    let net = source("crates/lca-tools/src/capabilities/net.rs");
+    // Gh #629 split `net.rs` into `net/{mod,body,oauth}.rs`; the module walk
+    // reads the barrel and its children, so the split changed no path this row
+    // depends on.
+    let net = crate::module_text("crates/lca-tools/src/capabilities/net/mod.rs");
     let body = function_body(&net, "pub fn oauth_flow_attach(");
     assert!(
         body.contains("merged.len() > MAX_OAUTH_FLOW_HOSTS"),

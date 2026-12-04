@@ -86,8 +86,12 @@ impl crate::IdentityCap for GuestIdentityCap {
     fn credentials_delete(&self, key: &str) -> Result<(), crate::CapabilityError> {
         credentials::delete(key).map_err(map_credentials)
     }
-    fn oauth_begin(&self, redirect_path: &str) -> Result<(String, u32), crate::CapabilityError> {
-        oauth::begin(redirect_path).map_err(map_oauth)
+    fn oauth_begin(
+        &self,
+        redirect_path: &str,
+        state: &str,
+    ) -> Result<(String, u32), crate::CapabilityError> {
+        oauth::begin(redirect_path, state).map_err(map_oauth)
     }
     fn oauth_open(&self, url: &str) -> Result<(), crate::CapabilityError> {
         oauth::open(url).map_err(map_oauth)

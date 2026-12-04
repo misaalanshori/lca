@@ -115,7 +115,10 @@ impl McpManager {
         if params.is_empty() {
             return "the pasted URL carried no parameters".to_string();
         }
-        match self.caps().oauth_deliver_manual(params) {
+        // The paste carries its origin, which is how the host picks the flow
+        // that bound that port (gh #629 §2).
+        let origin = redirect_origin(redirect);
+        match self.caps().oauth_deliver_manual(params, origin.as_deref()) {
             Ok(()) => "redirect delivered; finishing the exchange".to_string(),
             Err(err) => format!("could not deliver the redirect: {err}"),
         }
@@ -188,3 +191,13 @@ impl McpManager {
 
 /// The manager's flow slot type, for the struct field.
 pub(super) type SharedFlow = Mutex<Option<SignInFlow>>;
+
+/// The `scheme://host:port` of a pasted redirect URL, when it is one.
+///
+/// A `code#state` paste (a provider with no loopback) has no origin, and the
+/// host then matches the flow by its registered `state` instead.
+fn redirect_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    (!authority.is_empty()).then(|| format!("{scheme}://{authority}"))
+}

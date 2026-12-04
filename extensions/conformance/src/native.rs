@@ -251,8 +251,12 @@ impl crate::IdentityCap for NativeCap {
     fn credentials_delete(&self, key: &str) -> Result<(), CapabilityError> {
         self.cap.credentials_delete(key)
     }
-    fn oauth_begin(&self, redirect_path: &str) -> Result<(String, u32), CapabilityError> {
-        self.cap.oauth_begin(redirect_path)
+    fn oauth_begin(
+        &self,
+        redirect_path: &str,
+        state: &str,
+    ) -> Result<(String, u32), CapabilityError> {
+        self.cap.oauth_begin(redirect_path, state)
     }
     fn oauth_open(&self, url: &str) -> Result<(), CapabilityError> {
         self.cap.oauth_open(url)

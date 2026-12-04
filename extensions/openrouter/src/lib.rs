@@ -66,19 +66,25 @@ pub fn login_options() -> Vec<lca_protocol::LoginOption> {
     Vec::new()
 }
 
-/// `login`: pi's `loginOpenRouter` — PKCE, the authorize URL (no
-/// client id, no scope, no state: OpenRouter's shape), the
-/// loopback-or-paste wait, then the JSON key exchange. pi binds a
-/// random callback path since no state crosses; we take the fixed
-/// `/callback` every other provider uses (single-flight login, the
-/// flow handle still gates delivery — noted, not silently dropped).
+/// `login`: pi's `loginOpenRouter` — PKCE, the authorize URL (no client id,
+/// no scope, no state: OpenRouter's shape), the loopback-or-paste wait, then
+/// the JSON key exchange.
+///
+/// pi binds a **random callback path** because no `state` crosses from this
+/// IdP, and that random path is the flow's identity: the host refuses a
+/// request whose path is not the flow's own, so a stray request on a guessable
+/// `/callback` cannot complete the sign-in (gh #629 §2). The path is derived
+/// from the PKCE verifier, so it is as unguessable as the challenge.
 pub fn run_login(
     cap: &dyn ProviderCap,
     oauth: &dyn OauthCap,
 ) -> Result<lca_protocol::IdentityOutcome, IdentityFailure> {
     let (verifier, challenge) = pkce_pair()?;
+    // Pi's random path: 16 base64url characters of the verifier, which no
+    // other flow and no stray page can guess.
+    let path = format!("/callback/{}", verifier.get(..16).unwrap_or(&verifier));
     let (redirect, flow) = oauth
-        .oauth_begin("/callback")
+        .oauth_begin(&path, "")
         .map_err(|err| IdentityFailure(format!("cannot start the loopback flow: {err}")))?;
     let url = format!(
         "{}?callback_url={}&code_challenge={}&code_challenge_method=S256",

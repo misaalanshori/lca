@@ -408,12 +408,29 @@ pub fn sign_in(
     ]);
     // A server that answered 401 names what it needs; without a
     // challenge the configured (plus stored) scopes are the request.
+    // Gh #629 §2: the flow registers its CSRF `state` with the host, so the
+    // listener can refuse a callback that is not this flow's. The pair is
+    // therefore minted before the flow exists.
+    let (verifier, code_challenge) = pkce_pair().map_err(|err| format!("PKCE failed: {err}"))?;
+    // pi sends the verifier as the state; the equality check then covers both
+    // values at once.
+    let state = verifier.clone();
     let (redirect_uri, flow) = caps
-        .oauth_begin("/callback")
+        .oauth_begin("/callback", &state)
         .map_err(|err| format!("cannot start the loopback flow: {err}"))?;
     // The flow-scoped hosts are cleared on the way out, whatever happened:
     // a discovered host must not outlive the flow that needed it.
-    let outcome = sign_in_flow(caps.clone(), server, challenge, scope, redirect_uri, flow);
+    let outcome = sign_in_flow(
+        caps.clone(),
+        server,
+        challenge,
+        scope,
+        redirect_uri,
+        flow,
+        verifier,
+        code_challenge,
+        state,
+    );
     caps.oauth_flow_clear();
     // And the **persisted challenge is consumed here, on every path** (gh #290's
     // lifecycle). `exchange` already clears it after a successful token
@@ -438,6 +455,7 @@ pub fn sign_in(
 
 /// The body of [`sign_in`] once the loopback flow is bound, split out so the
 /// flow-scoped host set is always cleared exactly once.
+#[allow(clippy::too_many_arguments)] // one flow's whole context; a struct here would be a struct for one call site.
 fn sign_in_flow(
     caps: Arc<lca_tools::Capabilities>,
     server: &HttpServerConfig,
@@ -445,6 +463,9 @@ fn sign_in_flow(
     scope: Option<String>,
     redirect_uri: String,
     flow: u32,
+    verifier: String,
+    code_challenge: String,
+    state: String,
 ) -> Result<(), String> {
     // Discovery itself has to reach a host the static grants do not name (the
     // configured metadata document, or the one the 401 challenge pointed at),
@@ -490,10 +511,6 @@ fn sign_in_flow(
         let _ = err;
     }
 
-    let (verifier, challenge) = pkce_pair().map_err(|err| format!("PKCE failed: {err}"))?;
-    // pi sends the verifier as the state; the equality check then
-    // covers both values at once.
-    let state = verifier.clone();
     let (client_id, client_secret) = match server
         .oauth
         .as_ref()
@@ -521,7 +538,7 @@ fn sign_in_flow(
         meta.authorization_endpoint,
         encode(&client_id),
         encode(&redirect_uri),
-        encode(&challenge),
+        encode(&code_challenge),
         encode(&state),
     );
     if let Some(scope) = &scope {

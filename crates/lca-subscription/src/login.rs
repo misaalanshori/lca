@@ -28,7 +28,7 @@ pub fn run_login(
     };
     let state = base64url(&random_bytes(32)?);
     let (redirect, flow) = oauth
-        .oauth_begin("/callback")
+        .oauth_begin("/callback", &state)
         .map_err(|err| IdentityFailure(format!("cannot start the loopback flow: {err}")))?;
     let mut url = format!(
         "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&code_challenge={}&\

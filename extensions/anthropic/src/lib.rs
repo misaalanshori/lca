@@ -208,7 +208,7 @@ fn run_browser_login(cap: &dyn ProviderCap, oauth: &dyn OauthCap) -> Result<(), 
     // then covers both values at once.
     let state = verifier.clone();
     let (redirect, flow) = oauth
-        .oauth_begin("/callback")
+        .oauth_begin("/callback", &state)
         .map_err(|err| IdentityFailure(format!("cannot start the loopback flow: {err}")))?;
     let url = authorize_url(
         &endpoint(cap, "auth_endpoint", AUTHORIZE_URL),
@@ -252,7 +252,7 @@ fn run_copy_code_login(cap: &dyn ProviderCap, oauth: &dyn OauthCap) -> Result<()
     // the paste fallback delivers through — the browser method's own
     // shape, minus the bind anyone waits on.
     let (_, flow) = oauth
-        .oauth_begin("/callback")
+        .oauth_begin("/callback", &state)
         .map_err(|err| IdentityFailure(format!("cannot start the login flow: {err}")))?;
     let url = authorize_url(
         &endpoint(cap, "auth_endpoint", AUTHORIZE_URL),

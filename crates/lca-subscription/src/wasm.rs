@@ -221,8 +221,9 @@ macro_rules! subscription_wasm_dispatcher {
             fn oauth_begin(
                 &self,
                 redirect_path: &str,
+                state: &str,
             ) -> Result<(String, u32), lca_protocol::CapabilityError> {
-                oauth::begin(redirect_path).map_err(map_oauth)
+                oauth::begin(redirect_path, state).map_err(map_oauth)
             }
 
             fn oauth_open(&self, url: &str) -> Result<(), lca_protocol::CapabilityError> {

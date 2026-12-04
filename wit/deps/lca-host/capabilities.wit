@@ -132,7 +132,14 @@ interface oauth {
 
   /// Pick a port, bind the loopback listener, and return the redirect
   /// URL plus a flow handle (FR-PROV-3).
-  begin: func(redirect-path: string) -> result<tuple<string, u32>, error>;
+  ///
+  /// `state` is the CSRF token the extension puts in the authorization
+  /// URL (RFC 6749 §10.12). The host accepts a callback only when it
+  /// arrives on this flow's `redirect-path` **and** carries this `state`;
+  /// anything else is answered `404` and leaves the flow waiting, so a
+  /// stray request (a browser's `/favicon.ico`, another tab, another
+  /// page) cannot complete or consume a sign-in (gh #629).
+  begin: func(redirect-path: string, state: string) -> result<tuple<string, u32>, error>;
   /// Open a URL in the user's browser (best effort).
   open: func(url: string) -> result<_, error>;
   /// Block until the callback arrives; returns its parsed query

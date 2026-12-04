@@ -446,10 +446,14 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         self.inner.cap.reset_cancellation();
     }
 
-    fn oauth_manual_callback(&self, params: Vec<(String, String)>) -> Result<(), DispatchError> {
+    fn oauth_manual_callback(
+        &self,
+        params: Vec<(String, String)>,
+        origin: Option<&str>,
+    ) -> Result<(), DispatchError> {
         self.inner
             .cap
-            .oauth_deliver_manual(params)
+            .oauth_deliver_manual(params, origin)
             .map_err(|err| DispatchError::Failed(err.to_string()))
     }
 

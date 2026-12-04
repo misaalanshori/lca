@@ -454,7 +454,7 @@ pub fn run_login(
     }
     let pkce = pkce()?;
     let (redirect, flow) = oauth
-        .oauth_begin("/callback")
+        .oauth_begin("/callback", &pkce.state)
         .map_err(|err| IdentityFailure(format!("cannot start the loopback flow: {err}")))?;
     let auth_url = {
         let mut url = format!(

@@ -77,7 +77,9 @@ const CAPS_TIMEOUT_SECS: u64 = 30;
 fn cancelling_a_blocked_oauth_wait_returns_within_the_budget() {
     let sandbox = Sandbox::new("cancel");
     let caps = Arc::new(sandbox.caps());
-    let (_url, handle) = caps.oauth_begin("/callback").expect("begin");
+    let (_url, handle) = caps
+        .oauth_begin("/callback", "cancel-state")
+        .expect("begin");
     let waiter = caps.clone();
     let join = std::thread::spawn(move || waiter.oauth_await(handle));
     // Let the wait actually block in the receive, then cancel from here.

@@ -136,7 +136,11 @@ pub trait IdentityCap {
     /// Delete a key.
     fn credentials_delete(&self, key: &str) -> Result<(), CapabilityError>;
     /// Bind the loopback listener; returns `(redirect_url, handle)`.
-    fn oauth_begin(&self, redirect_path: &str) -> Result<(String, u32), CapabilityError>;
+    fn oauth_begin(
+        &self,
+        redirect_path: &str,
+        state: &str,
+    ) -> Result<(String, u32), CapabilityError>;
     /// Ask the host to open a URL in the browser (best effort).
     fn oauth_open(&self, url: &str) -> Result<(), CapabilityError>;
     /// Block for the callback's parsed query parameters.
@@ -216,6 +220,11 @@ pub const CALLBACK_PATH: &str = "/callback";
 /// this exact value, so the outcome is deterministic across modes (no port
 /// or URL leaks into the parity comparison).
 pub const FIXTURE_CODE: &str = "fixture-code";
+
+/// The CSRF `state` the conformance flow registers and the injected callback
+/// carries (gh #629: the host refuses a callback whose state is not the
+/// flow's own, so the fixture must send the one it registered).
+pub const FIXTURE_STATE: &str = "fixture-state";
 
 /// The authorization URL the probe asks the host to open. It is never
 /// fetched; a test replaces the browser launcher with a recorder.

@@ -105,8 +105,11 @@ fn every_block_on_is_a_named_path_in_one_place() {
         "every `block_on` sits in `drive`/`shared_drive` - the multi-threaded \
          branch, the current-thread branch, and the no-runtime path: {calls:#?}"
     );
-    // And `net.rs` — the file with the most capability I/O — has none of its own.
-    let net = read("crates/lca-tools/src/capabilities/net.rs");
+    // And the **net module** — the code with the most capability I/O — has none
+    // of its own. Gh #629 split it into `net/{mod,body,oauth}.rs`; the module
+    // walk follows the barrel's own `mod` declarations, so a future split is
+    // read too (gh #574's rule: the module, never a filename).
+    let net = crate::module_text("crates/lca-tools/src/capabilities/net/mod.rs");
     assert!(
         !net.lines()
             .filter(|l| !l.trim_start().starts_with("//"))

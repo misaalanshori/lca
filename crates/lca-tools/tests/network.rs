@@ -10,6 +10,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lca_permissions::{GrantStore, OAuthSettings, ScopeRoots};
 use lca_protocol::CapabilityError;
@@ -20,6 +21,13 @@ use lca_tools::{Capabilities, CapabilityGrants};
 #[path = "network/harness.rs"]
 mod harness;
 use harness::*;
+
+// Gh #629 §1's rows, split out when this file reached gate 11's ceiling. An
+// integration-test root is a crate root, so the sibling needs `#[path]` and its
+// rows gain a module segment (`network::body::<row>`); the normalised comparison
+// is in the commit.
+#[path = "network/body.rs"]
+mod body;
 
 // Verifies: FR-PERM-4 (the host compares the target against the granted
 // patterns) and FR-PERM-5 (a mismatch is denied and recorded). A
@@ -225,7 +233,8 @@ fn oauth_begin_binds_loopback_and_the_callback_delivers_parameters() {
         ..CapabilityGrants::default()
     });
 
-    let (redirect, flow) = caps.oauth_begin("/callback").expect("begin");
+    // The flow registers the state the "browser" will echo back (gh #629 §2).
+    let (redirect, flow) = caps.oauth_begin("/callback", "xyz").expect("begin");
     assert!(
         redirect.starts_with("http://127.0.0.1:"),
         "loopback only (FR-PROV-4): {redirect}"
@@ -280,16 +289,19 @@ fn a_manually_delivered_callback_wakes_a_blocked_oauth_wait() {
         ..CapabilityGrants::default()
     });
 
-    let (_redirect, flow) = caps.oauth_begin("/callback").expect("begin");
+    let (_redirect, flow) = caps.oauth_begin("/callback", "s-1").expect("begin");
     let engine = std::sync::Arc::new(caps);
     let waiter = engine.clone();
     let join = std::thread::spawn(move || waiter.oauth_await(flow));
     std::thread::sleep(std::time::Duration::from_millis(150));
     engine
-        .oauth_deliver_manual(vec![
-            ("code".to_string(), "manual-code".to_string()),
-            ("state".to_string(), "s-1".to_string()),
-        ])
+        .oauth_deliver_manual(
+            vec![
+                ("code".to_string(), "manual-code".to_string()),
+                ("state".to_string(), "s-1".to_string()),
+            ],
+            None,
+        )
         .expect("the manual callback delivers");
     let params = join.join().expect("the waiter joins").expect("arrives");
     assert!(
@@ -299,7 +311,7 @@ fn a_manually_delivered_callback_wakes_a_blocked_oauth_wait() {
     engine.oauth_end(flow).expect("end");
 
     // A delivery with nothing waiting is a legible error, not a panic.
-    let result = engine.oauth_deliver_manual(vec![("code".into(), "x".into())]);
+    let result = engine.oauth_deliver_manual(vec![("code".into(), "x".into())], None);
     assert!(result.is_err(), "no live waiter: {result:?}");
 }
 
@@ -320,7 +332,7 @@ fn oauth_callback_survives_a_client_that_connects_before_it_writes() {
         ..CapabilityGrants::default()
     });
 
-    let (redirect, flow) = caps.oauth_begin("/callback").expect("begin");
+    let (redirect, flow) = caps.oauth_begin("/callback", "slow").expect("begin");
     let rest = redirect.trim_start_matches("http://").to_string();
     let (hostport, path) = rest.split_once('/').expect("redirect has a path");
     let hostport = hostport.to_string();
@@ -356,7 +368,9 @@ fn oauth_callback_survives_a_client_that_connects_before_it_writes() {
 fn oauth_without_a_grant_never_binds() {
     let sandbox = Sandbox::new("oauth-denied");
     let caps = sandbox.caps(CapabilityGrants::default());
-    let err = caps.oauth_begin("/callback").expect_err("denied");
+    let err = caps
+        .oauth_begin("/callback", "denied-state")
+        .expect_err("denied");
     assert!(
         matches!(
             err,
@@ -823,4 +837,225 @@ fn a_capability_request_from_a_plain_thread_still_works() {
     let status = caps.net_response_status(handle).expect("status");
     let _ = caps.net_close_response(handle);
     assert_eq!(status, 401, "the refusing server answered");
+}
+
+// ---------------------------------------------------------------------------
+// Gh #629 §2: one flow per path, and a stray request cannot complete it
+// ---------------------------------------------------------------------------
+
+/// The `host:port` and path a bound flow listens on.
+fn bound_parts(redirect: &str) -> (String, String) {
+    let rest = redirect.trim_start_matches("http://").to_string();
+    rest.split_once('/')
+        .map(|(hostport, path)| (hostport.to_string(), format!("/{path}")))
+        .expect("a bound redirect URL")
+}
+
+/// One loopback request to the flow's port; returns the status line and body.
+fn hit(hostport: &str, target: &str) -> (String, String) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(hostport).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    let request = format!("GET {target} HTTP/1.1\r\nHost: {hostport}\r\n\r\n");
+    stream.write_all(request.as_bytes()).expect("write");
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    let status = response.lines().next().unwrap_or_default().to_string();
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_string())
+        .unwrap_or_default();
+    (status, body)
+}
+
+/// A sandbox with an `oauth` grant and a short callback window.
+fn oauth_caps(name: &str) -> Arc<Capabilities> {
+    let sandbox = Sandbox::new(name);
+    Arc::new(sandbox.caps(CapabilityGrants {
+        oauth: Some(OAuthSettings {
+            redirect_path: "/callback".to_string(),
+            timeout_seconds: 10,
+        }),
+        ..CapabilityGrants::default()
+    }))
+}
+
+// Verifies: gh #629 §2 - THE defect. A browser asks for `/favicon.ico?v=1`
+// while the flow waits; the old listener answered `200 OK` with a bogus code
+// and closed itself, killing the sign-in. Now the request is `404`, the flow is
+// still awaiting, and the real callback still completes.
+#[test]
+fn a_request_for_another_path_does_not_complete_the_flow() {
+    let caps = oauth_caps("oauth-stray");
+    let (redirect, flow) = caps.oauth_begin("/callback", "state-1").expect("begin");
+    let (hostport, _path) = bound_parts(&redirect);
+
+    // A favicon probe carries no state, and no request on a foreign path is
+    // this flow's callback even when it guesses the state.
+    let (status, body) = hit(&hostport, "/favicon.ico?v=1");
+    assert!(status.contains("404"), "a stray path is refused: {status}");
+    assert!(
+        !body.contains("code"),
+        "the reply carries no authorization code: {body:?}"
+    );
+    let (status, _) = hit(&hostport, "/favicon.ico?state=state-1");
+    assert!(
+        status.contains("404"),
+        "the path is the identity, not the state alone: {status}"
+    );
+
+    // The flow is untouched: the real callback still completes it.
+    let waiter = {
+        let caps = caps.clone();
+        std::thread::spawn(move || caps.oauth_await(flow))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let (status, _) = hit(&hostport, "/callback?code=real-code&state=state-1");
+    assert!(status.contains("200"), "the real callback: {status}");
+    let params = waiter
+        .join()
+        .expect("waiter")
+        .expect("the callback arrives");
+    assert!(params.contains(&("code".to_string(), "real-code".to_string())));
+    caps.oauth_end(flow).expect("end");
+}
+
+// Verifies: gh #629 §2 - a wrong `state` is refused without ending the flow.
+#[test]
+fn a_wrong_state_is_refused_without_ending_the_flow() {
+    let caps = oauth_caps("oauth-wrong-state");
+    let (redirect, flow) = caps.oauth_begin("/callback", "state-2").expect("begin");
+    let (hostport, _) = bound_parts(&redirect);
+
+    let (status, body) = hit(&hostport, "/callback?code=attacker&state=wrong");
+    assert!(
+        status.contains("404"),
+        "a foreign state is refused: {status}"
+    );
+    assert!(
+        !body.contains("attacker"),
+        "and nothing is echoed: {body:?}"
+    );
+
+    let waiter = {
+        let caps = caps.clone();
+        std::thread::spawn(move || caps.oauth_await(flow))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    let (status, _) = hit(&hostport, "/callback?code=right&state=state-2");
+    assert!(status.contains("200"), "{status}");
+    let params = waiter
+        .join()
+        .expect("waiter")
+        .expect("the callback arrives");
+    assert!(params.contains(&("code".to_string(), "right".to_string())));
+    caps.oauth_end(flow).expect("end");
+}
+
+// Verifies: gh #629 §2 - a second tab (or a refresh) on the same path does not
+// double-complete: the transition happens once, and the replay is `409`.
+#[test]
+fn a_replayed_callback_completes_once() {
+    let caps = oauth_caps("oauth-replay");
+    let (redirect, flow) = caps.oauth_begin("/callback", "state-3").expect("begin");
+    let (hostport, _) = bound_parts(&redirect);
+    let waiter = {
+        let caps = caps.clone();
+        std::thread::spawn(move || caps.oauth_await(flow))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+
+    let (first, _) = hit(&hostport, "/callback?code=one&state=state-3");
+    assert!(first.contains("200"), "{first}");
+    let params = waiter.join().expect("waiter").expect("the first callback");
+    assert!(params.contains(&("code".to_string(), "one".to_string())));
+
+    let (second, body) = hit(&hostport, "/callback?code=two&state=state-3");
+    assert!(
+        second.contains("409"),
+        "a replay is not a second completion: {second}"
+    );
+    assert!(
+        !body.contains("two"),
+        "and the replayed code is never taken: {body:?}"
+    );
+    caps.oauth_end(flow).expect("end");
+}
+
+// Verifies: gh #629 §2 - `oauth_end(2)` ends flow 2 and **only** flow 2. The
+// old code left every ended flow in the map, and manual delivery picked the
+// highest id, so a pasted callback landed in a dead flow while the live one
+// waited forever.
+#[test]
+fn ending_a_second_flow_leaves_the_first_awaiting() {
+    let caps = oauth_caps("oauth-two-flows");
+    let (first_url, first) = caps.oauth_begin("/callback", "state-a").expect("begin 1");
+    let (_second_url, second) = caps
+        .oauth_begin("/callback/other", "state-b")
+        .expect("begin 2");
+    let (hostport, _) = bound_parts(&first_url);
+
+    let waiter = {
+        let caps = caps.clone();
+        std::thread::spawn(move || caps.oauth_await(first))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    caps.oauth_end(second).expect("end the second flow");
+
+    // The first flow is still awaiting: its listener answers its callback.
+    let (status, _) = hit(&hostport, "/callback?code=still-alive&state=state-a");
+    assert!(status.contains("200"), "{status}");
+    let params = waiter.join().expect("waiter").expect("flow 1 completes");
+    assert!(params.contains(&("code".to_string(), "still-alive".to_string())));
+    caps.oauth_end(first).expect("end");
+}
+
+// Verifies: gh #629 §2 - the manual fallback routes by identity too: a pasted
+// redirect URL is delivered to the flow that bound **that** port, and a paste
+// whose state does not match is refused rather than swallowing the code.
+#[test]
+fn a_pasted_callback_goes_to_the_flow_that_bound_its_port() {
+    let caps = oauth_caps("oauth-manual-route");
+    let (first_url, first) = caps.oauth_begin("/callback", "state-p1").expect("begin 1");
+    // A second flow with its own path, so the route is proven on both facts.
+    let (second_url, second) = caps
+        .oauth_begin("/callback/other", "state-p2")
+        .expect("begin 2");
+
+    let waiter = {
+        let caps = caps.clone();
+        std::thread::spawn(move || caps.oauth_await(first))
+    };
+    std::thread::sleep(Duration::from_millis(100));
+
+    // A paste from flow 2's port, with flow 1's state: identity wins, and the
+    // state check then refuses it.
+    let (second_origin, _second_path) = bound_parts(&second_url);
+    let err = caps
+        .oauth_deliver_manual(
+            vec![
+                ("code".to_string(), "wrong-flow".to_string()),
+                ("state".to_string(), "state-p1".to_string()),
+            ],
+            Some(&format!("http://{second_origin}/callback/other")),
+        )
+        .expect_err("flow 2 does not carry flow 1's state");
+    assert!(err.to_string().contains("state"), "{err}");
+
+    // The right paste (flow 1's own port and path) reaches flow 1.
+    let (first_origin, _) = bound_parts(&first_url);
+    caps.oauth_deliver_manual(
+        vec![
+            ("code".to_string(), "pasted-code".to_string()),
+            ("state".to_string(), "state-p1".to_string()),
+        ],
+        Some(&format!("http://{first_origin}/callback")),
+    )
+    .expect("delivers to the flow that bound that port");
+    let params = waiter.join().expect("waiter").expect("flow 1 completes");
+    assert!(params.contains(&("code".to_string(), "pasted-code".to_string())));
+    let _ = caps.oauth_end(first);
+    let _ = caps.oauth_end(second);
 }

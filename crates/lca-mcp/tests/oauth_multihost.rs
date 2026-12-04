@@ -282,10 +282,13 @@ fn answer_callback(caps: Arc<lca_tools::Capabilities>) {
                 };
                 let state = field("state").to_string();
                 if !state.is_empty() {
-                    let _ = caps.oauth_deliver_manual(vec![
-                        ("code".to_string(), "d-code".to_string()),
-                        ("state".to_string(), state),
-                    ]);
+                    let _ = caps.oauth_deliver_manual(
+                        vec![
+                            ("code".to_string(), "d-code".to_string()),
+                            ("state".to_string(), state),
+                        ],
+                        None,
+                    );
                     return;
                 }
             }
@@ -466,10 +469,13 @@ fn an_oauth_flow_host_does_not_survive_into_tool_traffic() {
         };
         let state = field("state").to_string();
         if !state.is_empty() {
-            let _ = opener_caps.oauth_deliver_manual(vec![
-                ("code".to_string(), "d-code".to_string()),
-                ("state".to_string(), state),
-            ]);
+            let _ = opener_caps.oauth_deliver_manual(
+                vec![
+                    ("code".to_string(), "d-code".to_string()),
+                    ("state".to_string(), state),
+                ],
+                None,
+            );
         }
         Ok(())
     })));

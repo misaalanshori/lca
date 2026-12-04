@@ -520,7 +520,10 @@ fn oauth_headless_login(
                     None => print(
                         "that is not a callback URL — paste the whole redirect (…/callback?code=…).",
                     ),
-                    Some(params) => match handle.oauth_manual_callback(params) {
+                    Some(params) => match handle.oauth_manual_callback(
+                        params,
+                        crate::login::callback_origin(&value).as_deref(),
+                    ) {
                         Ok(()) => print("callback delivered — finishing sign-in…"),
                         Err(err) => print(&format!("could not use that callback: {err}")),
                     },
@@ -822,6 +825,7 @@ mod tests {
         fn oauth_manual_callback(
             &self,
             params: Vec<(String, String)>,
+            _origin: Option<&str>,
         ) -> Result<(), DispatchError> {
             self.delivered
                 .send(params)

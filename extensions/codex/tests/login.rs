@@ -83,7 +83,7 @@ fn drive_login_paste(
 
     // The user opens the URL elsewhere and pastes the redirect back.
     let paste = format!("http://127.0.0.1:9/auth/callback?code=mock-code&state={state}");
-    cap.oauth_deliver_manual(parse_paste(&paste))
+    cap.oauth_deliver_manual(parse_paste(&paste), None)
         .map_err(|err| err.to_string())?;
 
     let deadline = Instant::now() + Duration::from_secs(60);

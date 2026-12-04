@@ -1,7 +1,18 @@
-//! Split from `capabilities.rs` (cycle 7, P3). Behaviour unchanged.
+//! The net capability's routing, consent and exchange (gh #629 split this
+//! file by subject when it reached gate 11's ceiling: `body.rs` owns the
+//! streaming read and its checkout guard, `oauth.rs` owns the loopback flow).
+//!
+//! Behaviour unchanged by the split: every public path is
+//! `lca_tools::Capabilities::<name>` as before, and the module is the same
+//! module a file named `net.rs` was.
 
 use super::MAX_OAUTH_FLOW_HOSTS;
 use super::*;
+
+mod body;
+mod oauth;
+pub(crate) use body::{DEFAULT_BODY_READ_TIMEOUT, DEFAULT_HEADER_TIMEOUT};
+pub(crate) use oauth::OAuthFlow;
 
 impl Capabilities {
     // ------------------------------------------------------------------
@@ -471,9 +482,22 @@ impl Capabilities {
                 body.unwrap_or(&[]),
             )))
             .map_err(|err| CapabilityError::Invalid(format!("bad request: {err}")))?;
-        let response = match self.drive_cancellable(self.client.request(request)) {
-            Ok(Ok(response)) => response,
-            Ok(Err(err)) => {
+        // Gh #629 §1: the head is bounded. A peer that accepts the connection
+        // and never answers used to block this thread forever (the request
+        // future has no deadline of its own), which is a capability an
+        // extension can be wedged on. The body keeps its own, longer clock.
+        let deadline = self.http_header_timeout();
+        let response = match self.drive_cancellable(async {
+            tokio::time::timeout(deadline, self.client.request(request)).await
+        }) {
+            Ok(Ok(Ok(response))) => response,
+            Ok(Err(_elapsed)) => {
+                return Err(CapabilityError::Timeout(format!(
+                    "no response headers within {}s",
+                    deadline.as_secs()
+                )));
+            }
+            Ok(Ok(Err(err))) => {
                 // hyper's Display stops at "client error (Connect)"; walk the
                 // source chain so the actual connect/TLS cause is visible
                 // (a pinned-DNS failure and a refused socket look identical
@@ -549,130 +573,6 @@ impl Capabilities {
         }
     }
 
-    /// Read up to `max` body bytes from the live stream; `None` at EOF.
-    /// The body leaves the table while a frame wait is in flight, so a
-    /// slow server never holds up the other capabilities' handles; a
-    /// second concurrent reader of the same handle is refused.
-    pub fn net_read_body(
-        &self,
-        handle: u32,
-        max: usize,
-    ) -> Result<Option<Vec<u8>>, CapabilityError> {
-        use http_body_util::BodyExt as _;
-        let max = max.max(1);
-        let mut body = {
-            let mut table = lock(&self.handles);
-            match table.entries.get_mut(&handle) {
-                Some(HandleEntry::Response { body, .. }) => {
-                    match std::mem::replace(body, ResponseBody::Busy) {
-                        ResponseBody::Live(inner) => inner,
-                        previous => {
-                            let message = match &previous {
-                                ResponseBody::Failed(message) => {
-                                    Some(CapabilityError::Io(message.clone()))
-                                }
-                                _ => None,
-                            };
-                            *body = previous;
-                            return match message {
-                                Some(message) => Err(message),
-                                None if matches!(body, ResponseBody::Finished) => Ok(None),
-                                None => Err(CapabilityError::Invalid(format!(
-                                    "handle {handle} is being read already"
-                                ))),
-                            };
-                        }
-                    }
-                }
-                Some(_) => {
-                    return Err(CapabilityError::Invalid(format!(
-                        "handle {handle} is not a response"
-                    )));
-                }
-                None => {
-                    return Err(CapabilityError::NotFound(format!(
-                        "unknown handle {handle}"
-                    )));
-                }
-            }
-        };
-
-        // ponytail: the catalog fixes no per-read timeout; the OAuth
-        // flow's 300-second default is the model, and a config key can
-        // replace it when a slow source needs more.
-        const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
-        let mut collected: Vec<u8> = Vec::new();
-        let mut reached_eof = false;
-        let mut failure: Option<String> = None;
-        loop {
-            if collected.len() >= max {
-                break;
-            }
-            let frame = {
-                // The timeout is constructed where it is polled: inside
-                // the runtime `drive` establishes, never before it.
-                let pulled = self.drive_cancellable(async {
-                    tokio::time::timeout(READ_TIMEOUT, body.frame()).await
-                });
-                match pulled {
-                    Ok(Ok(Some(Ok(frame)))) => frame,
-                    Ok(Ok(Some(Err(err)))) => {
-                        failure = Some(format!("reading the response: {err}"));
-                        break;
-                    }
-                    Ok(Ok(None)) => {
-                        reached_eof = true;
-                        break;
-                    }
-                    Ok(Err(_)) => {
-                        failure = Some("timed out waiting for the response body".to_string());
-                        break;
-                    }
-                    Err(cancelled) => {
-                        failure = Some(cancelled.to_string());
-                        break;
-                    }
-                }
-            };
-            if let Ok(data) = frame.into_data() {
-                collected.extend_from_slice(&data);
-                // Return as soon as a data frame arrives so a streaming
-                // body (SSE) is delivered incrementally rather than
-                // buffered until `max` bytes or EOF (FR-CORE-4's
-                // first-token latency).
-                if !collected.is_empty() {
-                    break;
-                }
-            }
-            // Non-data frames (trailers) carry no body bytes.
-        }
-
-        let final_state = match failure {
-            None if reached_eof => ResponseBody::Finished,
-            None => ResponseBody::Live(body),
-            // The stream is dead either way; keep the error for the
-            // read that follows, or surface it now if nothing was read.
-            Some(message) if collected.is_empty() => {
-                return Err(CapabilityError::Io(message.clone()));
-            }
-            Some(message) => ResponseBody::Failed(message),
-        };
-        {
-            let mut table = lock(&self.handles);
-            if let Some(HandleEntry::Response { body, .. }) = table.entries.get_mut(&handle) {
-                *body = final_state;
-            }
-            // A handle closed mid-read stays closed: dropping the live
-            // stream above aborts the connection, which is correct.
-        }
-        if collected.is_empty() {
-            Ok(None)
-        } else {
-            log_response_body_chunk(handle, &collected);
-            Ok(Some(collected))
-        }
-    }
-
     /// Release the response.
     pub fn net_close_response(&self, handle: u32) -> Result<(), CapabilityError> {
         let mut table = lock(&self.handles);
@@ -685,258 +585,6 @@ impl Capabilities {
                 "unknown handle {handle}"
             ))),
         }
-    }
-
-    // ------------------------------------------------------------------
-    // oauth (FR-PROV-3, FR-PROV-4)
-    // ------------------------------------------------------------------
-
-    /// Start a loopback flow: the listener binds `127.0.0.1` on an
-    /// ephemeral port (FR-PROV-4: local interface only) and a thread
-    /// serves exactly one callback before handing its parsed parameters
-    /// back (FR-PROV-3).
-    pub fn oauth_begin(&self, redirect_path: &str) -> Result<(String, u32), CapabilityError> {
-        // A new flow starts uncancelled: a cancel from earlier work must not
-        // poison this wait (the host's interrupt is what sets it).
-        self.cancelled
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        let Some(_settings) = self.grants.oauth.clone() else {
-            return Err(self.refused(
-                "oauth",
-                redirect_path,
-                CapabilityError::NotGranted("oauth is not declared".into()),
-            ));
-        };
-        if !redirect_path.starts_with('/') {
-            return Err(CapabilityError::Invalid(
-                "redirect path must start with `/`".into(),
-            ));
-        }
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|err| {
-            self.refused("oauth", redirect_path, CapabilityError::Io(err.to_string()))
-        })?;
-        let port = listener
-            .local_addr()
-            .map_err(|err| CapabilityError::Io(err.to_string()))?
-            .port();
-        let redirect_url = format!("http://127.0.0.1:{port}{redirect_path}");
-        let (tx, rx) = std::sync::mpsc::channel::<Vec<(String, String)>>();
-        // A second sender so the manual-callback fallback can wake the wait
-        // without the loopback listener (R4).
-        let tx_for_manual = tx.clone();
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stop_for_thread = stop.clone();
-        listener
-            .set_nonblocking(true)
-            .map_err(|err| CapabilityError::Io(err.to_string()))?;
-        std::thread::spawn(move || {
-            use std::io::{Read, Write};
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
-            while !stop_for_thread.load(std::sync::atomic::Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        // Read until a full request line arrives, the peer
-                        // goes away, or patience runs out - one read is not
-                        // enough: a client can connect and then sit on the
-                        // socket for a beat (a descheduled test thread, a
-                        // browser's preconnect), and answering the empty
-                        // read would close the connection under it and
-                        // fail its write with EPIPE, which is exactly how
-                        // this flaked on macOS CI. A connection that never
-                        // sends a query-carrying request line is a probe or
-                        // a stray; it does not consume the flow, the loop
-                        // just goes back to accepting.
-                        // BSD and Linux disagree about whether an
-                        // accepted socket inherits the listener's
-                        // nonblocking flag: macOS it does, so the first
-                        // read would come back WouldBlock before the
-                        // client had typed, get treated as "peer gone",
-                        // and close the connection under it. Explicitly
-                        // blocking, the read_timeout below is the only
-                        // clock in play on both platforms.
-                        let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(60)));
-                        let mut buf = vec![0u8; 8192];
-                        let mut filled = 0usize;
-                        let mut target: Option<String> = None;
-                        while filled < buf.len() {
-                            match stream.read(&mut buf[filled..]) {
-                                Ok(0) => break,
-                                Ok(n) => {
-                                    filled += n;
-                                    let text = String::from_utf8_lossy(&buf[..filled]);
-                                    if let Some(line) = text.lines().next()
-                                        && let Some(t) = line.split_whitespace().nth(1)
-                                    {
-                                        target = Some(t.to_string());
-                                        break;
-                                    }
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                        let Some(target) =
-                            target.and_then(|t| t.split_once('?').map(|q| q.1.to_string()))
-                        else {
-                            continue;
-                        };
-                        let params = super::parse_callback_query(&target);
-                        let page = super::loopback_oauth_page();
-                        let _ = stream.write_all(page.as_bytes());
-                        let _ = tx.send(params);
-                        return;
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                    }
-                    Err(_) => return,
-                }
-                if std::time::Instant::now() > deadline {
-                    return;
-                }
-            }
-        });
-        let id = self
-            .next_flow
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        lock(&self.flows).insert(
-            id,
-            OAuthFlow {
-                rx: Some(rx),
-                stop,
-                tx: tx_for_manual,
-            },
-        );
-        lock(&self.oauth_begun).push(redirect_url.clone());
-        Ok((redirect_url, id))
-    }
-
-    /// Open a URL in the user's browser (best effort; the extension falls
-    /// back to displaying the URL when this fails).
-    pub fn oauth_open(&self, url: &str) -> Result<(), CapabilityError> {
-        // A loopback address, not the literal `127.0.0.1` string: an
-        // authorization server can be `127.0.0.2`, `localhost`, or `::1`, and
-        // refusing those made a legitimate local IdP unopenable (gh #418
-        // Phase D).
-        let loopback_http = url
-            .strip_prefix("http://")
-            .and_then(|rest| rest.split('/').next())
-            .map(|authority| {
-                let host_port = authority.rsplit('@').next().unwrap_or(authority);
-                let host = if host_port.starts_with('[') {
-                    host_port
-                        .split_once(']')
-                        .map(|(inside, _)| format!("{inside}]"))
-                        .unwrap_or_else(|| host_port.to_string())
-                } else {
-                    host_port.split(':').next().unwrap_or(host_port).to_string()
-                };
-                let bare = host.trim_start_matches('[').trim_end_matches(']');
-                bare.eq_ignore_ascii_case("localhost")
-                    || bare.ends_with(".localhost")
-                    || bare
-                        .parse::<std::net::IpAddr>()
-                        .is_ok_and(|ip| ip.is_loopback())
-            })
-            .unwrap_or(false);
-        if !loopback_http && !url.starts_with("https://") {
-            return Err(CapabilityError::Invalid(format!(
-                "refusing to open {url}: only a loopback flow or https"
-            )));
-        }
-        lock(&self.oauth_opened).push(url.to_string());
-        if let Some(opener) = lock(&self.browser_opener).clone() {
-            return opener(url).map_err(|err| CapabilityError::Io(err.to_string()));
-        }
-        // R3: the shared shell-free launcher. The old inline Windows path
-        // was `cmd /C start "" <url>`, whose parser split the authorize URL
-        // at the first `&`; see `crate::open`.
-        crate::open_url(url).map_err(CapabilityError::Io)
-    }
-
-    /// Wait for the flow's callback; returns its parsed query parameters,
-    /// a timeout (the catalog's300-second default comes from the manifest;
-    /// the per-thread deadline above is the hard ceiling), or a cancellation.
-    pub fn oauth_await(&self, handle: u32) -> Result<Vec<(String, String)>, CapabilityError> {
-        let timeout = lock(&self.oauth_timeout).unwrap_or_else(|| {
-            self.grants
-                .oauth
-                .as_ref()
-                .map(|settings| settings.timeout_seconds)
-                .unwrap_or(300)
-        });
-        let receiver = {
-            let mut flows = lock(&self.flows);
-            flows
-                .get_mut(&handle)
-                .and_then(|flow| flow.rx.take())
-                .ok_or_else(|| CapabilityError::NotFound(format!("unknown oauth flow {handle}")))?
-        };
-        // Poll in short slices rather than one long receive: a host wait must
-        // observe the cancellation flag within NFR-21's window, and the epoch
-        // bump that cancels a WASM call cannot interrupt blocked host code.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
-        loop {
-            if self.is_cancelled() {
-                let _ = self.oauth_end(handle);
-                return Err(CapabilityError::Io(format!(
-                    "oauth flow {handle} cancelled"
-                )));
-            }
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            if remaining.is_zero() {
-                let _ = self.oauth_end(handle);
-                return Err(CapabilityError::Timeout(format!(
-                    "no callback within {timeout}s on flow {handle}"
-                )));
-            }
-            match receiver.recv_timeout(remaining.min(std::time::Duration::from_millis(50))) {
-                Ok(params) => return Ok(params),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    let _ = self.oauth_end(handle);
-                    return Err(CapabilityError::Io(format!(
-                        "oauth flow {handle} listener ended"
-                    )));
-                }
-            }
-        }
-    }
-
-    /// Abandon a flow and stop its listener.
-    pub fn oauth_end(&self, handle: u32) -> Result<(), CapabilityError> {
-        let flows = lock(&self.flows);
-        match flows.get(&handle) {
-            Some(flow) => {
-                flow.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(())
-            }
-            None => Err(CapabilityError::NotFound(format!(
-                "unknown oauth flow {handle}"
-            ))),
-        }
-    }
-
-    /// Deliver a manually pasted OAuth callback to the flow awaiting one
-    /// (R4's manual fallback, pi's `acquireAuthCode`). The pasted redirect
-    /// URL's query parameters wake [`Self::oauth_await`] exactly as the
-    /// loopback listener would, so a browser that cannot reach the
-    /// loopback (or a failed auto-open) still completes the login. The
-    /// most recent open flow is the one waiting (one login at a time).
-    pub fn oauth_deliver_manual(
-        &self,
-        params: Vec<(String, String)>,
-    ) -> Result<(), CapabilityError> {
-        let flows = lock(&self.flows);
-        let Some((id, flow)) = flows.iter().max_by_key(|(id, _)| **id) else {
-            return Err(CapabilityError::NotFound(
-                "no oauth flow is open".to_string(),
-            ));
-        };
-        let id = *id;
-        flow.tx
-            .send(params)
-            .map_err(|_| CapabilityError::NotFound(format!("oauth flow {id} is no longer waiting")))
     }
 }
 

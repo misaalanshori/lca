@@ -53,10 +53,13 @@ fn drive_sign_in(
         .ok_or_else(|| "the authorization URL carries no state".to_string())?
         .to_string();
 
-    caps.oauth_deliver_manual(vec![
-        ("code".to_string(), "mock-code".to_string()),
-        ("state".to_string(), state),
-    ])
+    caps.oauth_deliver_manual(
+        vec![
+            ("code".to_string(), "mock-code".to_string()),
+            ("state".to_string(), state),
+        ],
+        None,
+    )
     .map_err(|err| err.to_string())?;
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);

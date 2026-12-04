@@ -810,7 +810,8 @@ impl Ui {
                 .unwrap_or_else(|p| p.into_inner()) = false;
             return LoginNext::Message("no login is waiting".to_string());
         };
-        match handle.oauth_manual_callback(params) {
+        match handle.oauth_manual_callback(params, crate::login::callback_origin(value).as_deref())
+        {
             Ok(()) => {
                 *self
                     .login_manual_offered

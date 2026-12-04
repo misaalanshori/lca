@@ -53,10 +53,13 @@ fn drive_browser_login(
     assert!(auth_url.contains("code_challenge="), "PKCE challenge sent");
 
     // The user opens the URL elsewhere and pastes the redirect back.
-    cap.oauth_deliver_manual(vec![
-        ("code".to_string(), "mock-code".to_string()),
-        ("state".to_string(), state),
-    ])
+    cap.oauth_deliver_manual(
+        vec![
+            ("code".to_string(), "mock-code".to_string()),
+            ("state".to_string(), state),
+        ],
+        None,
+    )
     .map_err(|err| err.to_string())?;
 
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -141,10 +144,13 @@ fn copy_code_login_exchanges_against_the_platform_redirect() {
         "the platform page opens, not the loopback: {auth_url}"
     );
     // What the host's `code#state` parse delivers (pinned in the CLI).
-    cap.oauth_deliver_manual(vec![
-        ("code".to_string(), "spl-pasted".to_string()),
-        ("state".to_string(), state),
-    ])
+    cap.oauth_deliver_manual(
+        vec![
+            ("code".to_string(), "spl-pasted".to_string()),
+            ("state".to_string(), state),
+        ],
+        None,
+    )
     .expect("deliver");
 
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -169,8 +175,14 @@ fn copy_code_login_exchanges_against_the_platform_redirect() {
     );
 }
 
-// Verifies: gh #183 - a state mismatch fails before any exchange: the
-// pasted callback did not come from this flow.
+// Verifies: gh #183 and gh #629 §2 - a callback whose `state` is not the one
+// this flow registered is refused before any exchange crosses.
+//
+// Gh #629 moved the first refusal to the **host**: the flow registers its
+// state at `oauth_begin`, and a paste carrying anything else never reaches the
+// waiting flow. The extension's own check (unchanged, and still covered by the
+// kit's `a_state_mismatch_fails_before_any_exchange`, which drives `oauth_await`
+// directly) is the second line for a flow driven without the host's routing.
 #[test]
 fn a_state_mismatch_fails_before_any_exchange() {
     let mock = mock_server();
@@ -195,12 +207,39 @@ fn a_state_mismatch_fails_before_any_exchange() {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    cap.oauth_deliver_manual(vec![
-        ("code".to_string(), "mock-code".to_string()),
-        ("state".to_string(), "someone-elses-state".to_string()),
-    ])
-    .expect("deliver");
-
+    let err = cap
+        .oauth_deliver_manual(
+            vec![
+                ("code".to_string(), "mock-code".to_string()),
+                ("state".to_string(), "someone-elses-state".to_string()),
+            ],
+            None,
+        )
+        .expect_err("a foreign state is not this flow's callback");
+    assert!(
+        err.to_string().contains("no oauth flow is waiting"),
+        "nothing was waiting for that state: {err}"
+    );
+    // The flow is still waiting, not consumed: its own callback completes it.
+    assert!(mock.requests_of("/token").is_empty(), "no exchange crossed");
+    let state = cap
+        .oauth_opened()
+        .last()
+        .and_then(|url| {
+            url.split("state=")
+                .nth(1)
+                .and_then(|rest| rest.split('&').next())
+                .map(str::to_string)
+        })
+        .expect("the authorize URL carries the state");
+    cap.oauth_deliver_manual(
+        vec![
+            ("code".to_string(), "mock-code".to_string()),
+            ("state".to_string(), state),
+        ],
+        None,
+    )
+    .expect("the right state delivers");
     let deadline = Instant::now() + Duration::from_secs(60);
     let outcome = loop {
         if let Some(outcome) = result.lock().expect("slot").take() {
@@ -211,11 +250,15 @@ fn a_state_mismatch_fails_before_any_exchange() {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    let Err(reason) = outcome else {
-        panic!("a mismatched state must fail");
-    };
-    assert!(reason.contains("state"), "names the mismatch: {reason}");
-    assert!(mock.requests_of("/token").is_empty(), "no exchange crossed");
+    assert_eq!(
+        outcome.expect("the matching callback completes the login"),
+        lca_protocol::IdentityOutcome::Ok
+    );
+    assert_eq!(
+        mock.requests_of("/token").len(),
+        1,
+        "exactly one exchange, for the callback that matched"
+    );
 }
 
 // Verifies: gh #183 - the API-key choice stores the key and nothing

@@ -6,7 +6,7 @@
 //! native twin call the same functions through `crate::`, so their
 //! results agree by construction.
 
-use super::{AUTHORIZE_URL, CALLBACK_PATH, FIXTURE_CODE, IdentityCap};
+use super::{AUTHORIZE_URL, CALLBACK_PATH, FIXTURE_CODE, FIXTURE_STATE, IdentityCap};
 use lca_protocol::CapabilityError;
 // ---------------------------------------------------------------------------
 // Provider world: one script, both modes (the Phase 3 half of NFR-25)
@@ -486,7 +486,7 @@ pub fn scripted_login(cap: &dyn IdentityCap) -> lca_protocol::IdentityOutcome {
     if let Err(err) = credentials {
         return IdentityOutcome::Failed(err.to_string());
     }
-    let (url, handle) = match cap.oauth_begin(CALLBACK_PATH) {
+    let (url, handle) = match cap.oauth_begin(CALLBACK_PATH, FIXTURE_STATE) {
         Ok(pair) => pair,
         Err(err) => return IdentityOutcome::Failed(err.to_string()),
     };

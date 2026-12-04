@@ -386,3 +386,83 @@ pub(crate) fn flow_caps(sandbox: &Sandbox) -> Capabilities {
         .expect("attach the loopback host");
     caps
 }
+
+/// A loopback server that sends its head and a first chunk, then **stalls**
+/// for `hold`, then sends the rest and closes.
+///
+/// The stall is what a body-read timeout is measured against: the response is
+/// chunked, so the first frame arrives before the pause and the second only
+/// after it. `hold` is chosen by the row (longer than the timeout it sets).
+pub(crate) fn stalling_server(
+    first: &'static str,
+    second: &'static str,
+    hold: std::time::Duration,
+) -> (String, std::thread::JoinHandle<()>) {
+    let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf);
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(format!("{:x}\r\n{first}\r\n", first.len()).as_bytes());
+        let _ = stream.flush();
+        std::thread::sleep(hold);
+        let _ = stream.write_all(format!("{:x}\r\n{second}\r\n", second.len()).as_bytes());
+        let _ = stream.write_all(b"0\r\n\r\n");
+        let _ = stream.flush();
+    });
+    (format!("http://{addr}"), handle)
+}
+
+/// A loopback server that accepts and then says **nothing** until the returned
+/// token is cancelled - the silent peer a header deadline exists for.
+pub(crate) fn silent_peer() -> (
+    String,
+    std::sync::mpsc::Sender<()>,
+    std::thread::JoinHandle<()>,
+) {
+    let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let handle = std::thread::spawn(move || {
+        use std::io::Read;
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf);
+        // Hold the socket open and silent until the row is finished with it.
+        let _ = done_rx.recv_timeout(std::time::Duration::from_secs(30));
+    });
+    (format!("http://{addr}"), done_tx, handle)
+}
+
+/// A loopback server that promises `claimed` bytes and sends `actual`, then
+/// closes - a truncated body, which is a *stream* failure (terminal), not a
+/// timeout.
+pub(crate) fn truncating_server(
+    claimed: usize,
+    actual: &'static str,
+) -> (String, std::thread::JoinHandle<()>) {
+    let listener = StdTcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let handle = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf);
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {claimed}\r\nconnection: close\r\n\r\n{actual}"
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
+    });
+    (format!("http://{addr}"), handle)
+}

@@ -418,10 +418,16 @@ pub trait ExtensionDispatch: Send + Sync {
         Box::pin(std::future::ready(Ok(Vec::new())))
     }
 
-    /// Deliver a manually pasted OAuth callback to the flow this
-    /// provider is waiting on (R4's manual fallback). The default:
-    /// this provider has no OAuth flow to deliver to.
-    fn oauth_manual_callback(&self, _params: Vec<(String, String)>) -> Result<(), DispatchError> {
+    /// Deliver a manually pasted OAuth callback to the flow it belongs to
+    /// (R4's manual fallback). `origin` is the loopback `scheme://host:port`
+    /// the paste came from, when it was a URL: the host matches it to the flow
+    /// that bound that port, so a paste cannot land in another flow (gh #629
+    /// §2). The default: this provider has no OAuth flow to deliver to.
+    fn oauth_manual_callback(
+        &self,
+        _params: Vec<(String, String)>,
+        _origin: Option<&str>,
+    ) -> Result<(), DispatchError> {
         Ok(())
     }
 

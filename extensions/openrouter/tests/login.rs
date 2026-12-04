@@ -37,7 +37,16 @@ fn drive_login(
             break url;
         }
         if Instant::now() > deadline {
-            return Err("the login never published an authorization URL".to_string());
+            let outcome = result.lock().expect("slot").take();
+            // The flow's own state travels with a timeout: a login that never
+            // published a URL is either a bind failure or a callback routed
+            // elsewhere, and both are visible here (gh #629 §2).
+            return Err(format!(
+                "the login never published an authorization URL \
+                 (outcome: {outcome:?}, begun: {:?}, denials: {:?})",
+                cap.oauth_begun(),
+                cap.denials()
+            ));
         }
         std::thread::sleep(Duration::from_millis(25));
     };
@@ -53,7 +62,7 @@ fn drive_login(
         !auth_url.contains("client_id="),
         "no client id in this flow: {auth_url}"
     );
-    cap.oauth_deliver_manual(paste)
+    cap.oauth_deliver_manual(paste, None)
         .map_err(|err| err.to_string())?;
 
     let deadline = Instant::now() + Duration::from_secs(60);

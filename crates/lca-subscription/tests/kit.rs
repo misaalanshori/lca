@@ -167,7 +167,11 @@ impl FakeOAuth {
 }
 
 impl OauthCap for FakeOAuth {
-    fn oauth_begin(&self, _redirect_path: &str) -> Result<(String, u32), CapabilityError> {
+    fn oauth_begin(
+        &self,
+        _redirect_path: &str,
+        _state: &str,
+    ) -> Result<(String, u32), CapabilityError> {
         Ok(("http://127.0.0.1:1/callback".to_string(), 7))
     }
 

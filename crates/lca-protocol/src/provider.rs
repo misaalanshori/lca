@@ -217,9 +217,19 @@ pub trait ProviderCap: Send + Sync {
 /// the authorization URL and PKCE challenge itself, the host owns the
 /// listener (FR-PROV-3, FR-PROV-4).
 pub trait OauthCap: Send + Sync {
-    /// Pick a port, bind the loopback listener, return the redirect URL
-    /// plus a flow handle.
-    fn oauth_begin(&self, redirect_path: &str) -> Result<(String, u32), crate::CapabilityError>;
+    /// Pick a port and bind the loopback listener; returns the redirect URL
+    /// and a flow handle (FR-PROV-3).
+    ///
+    /// `state` is the CSRF token the extension will put in the authorization
+    /// URL (RFC 6749 §10.12). The host answers a loopback request only when it
+    /// arrives on this flow's own `redirect_path` **and** carries this `state`
+    /// (gh #629 §2): a browser's `/favicon.ico`, a second tab, or a stale
+    /// flow's callback is `404` and leaves the flow waiting.
+    fn oauth_begin(
+        &self,
+        redirect_path: &str,
+        state: &str,
+    ) -> Result<(String, u32), crate::CapabilityError>;
     /// Open a URL in the user's browser (best effort).
     fn oauth_open(&self, url: &str) -> Result<(), crate::CapabilityError>;
     /// Block until the callback arrives; its parsed query parameters.

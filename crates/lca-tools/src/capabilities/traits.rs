@@ -63,8 +63,12 @@ impl lca_protocol::ProviderCap for Capabilities {
 }
 
 impl lca_protocol::OauthCap for Capabilities {
-    fn oauth_begin(&self, redirect_path: &str) -> Result<(String, u32), CapabilityError> {
-        Capabilities::oauth_begin(self, redirect_path)
+    fn oauth_begin(
+        &self,
+        redirect_path: &str,
+        state: &str,
+    ) -> Result<(String, u32), CapabilityError> {
+        Capabilities::oauth_begin(self, redirect_path, state)
     }
 
     fn oauth_open(&self, url: &str) -> Result<(), CapabilityError> {

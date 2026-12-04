@@ -95,6 +95,19 @@ pub fn parse_callback(value: &str) -> Option<Vec<(String, String)>> {
     (!pairs.is_empty()).then_some(pairs)
 }
 
+/// The `scheme://host:port` a pasted callback URL came from, when it is a URL
+/// (gh #629 §2).
+///
+/// The host matches it to the OAuth flow that bound that loopback port, so a
+/// paste is delivered to the flow it belongs to rather than to "some flow that
+/// happens to be pending". A provider with no loopback (a `code#state` paste)
+/// yields `None`, and the host matches the flow by its registered `state`.
+pub fn callback_origin(value: &str) -> Option<String> {
+    let (scheme, rest) = value.trim().split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    (!authority.is_empty()).then(|| format!("{scheme}://{authority}"))
+}
+
 /// Decode `%XX` escapes; bytes that are not valid UTF-8 after decoding are
 /// replaced lossily (the flow only cares about the ASCII `code`/`state`).
 fn percent_decode(text: &str) -> String {

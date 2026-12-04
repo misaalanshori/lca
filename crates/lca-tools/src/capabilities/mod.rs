@@ -27,6 +27,9 @@ use lca_permissions::{
 use lca_protocol::CapabilityError;
 use tower_service::Service;
 
+// Gh #629: the cancellation rule (gh #627's generation/notify), split out for
+// gate 11's ceiling when this file reached it.
+mod cancel;
 mod errors;
 // gh #570: the vocabulary and free helpers, split for the ceiling.
 mod fs;
@@ -123,17 +126,6 @@ impl Service<Name> for PinnedResolver {
     }
 }
 
-/// One in-flight loopback OAuth flow: the receiver half lives here, the
-/// listener runs on its own thread (FR-PROV-3; the extension never binds).
-struct OAuthFlow {
-    rx: Option<std::sync::mpsc::Receiver<Vec<(String, String)>>>,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// A live sender for the manual-callback fallback (R4): a pasted
-    /// callback URL is delivered on this channel, waking `oauth_await`
-    /// exactly as the loopback listener would.
-    tx: std::sync::mpsc::Sender<Vec<(String, String)>>,
-}
-
 /// The host-mediated model call (capability catalog `completion`): a
 /// granted extension asks; the host routes to whichever provider is
 /// currently active, which keeps the extension graph a star with the
@@ -160,35 +152,6 @@ pub trait CompletionBackend: Send + Sync {
 /// The runtime capability calls fall back to when no ambient runtime
 /// exists (see [`Capabilities::drive`]).
 static SHARED_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
-
-/// Resolve once `generation` has moved past `seen` (gh #627).
-///
-/// The capability engine's cancellation used to be a single latched flag, so a
-/// `net` wait that started *after* a cancel was cancelled too - the same
-/// extension-wide latch the host's call scopes replace, and the reason a
-/// post-turn hook's completion import failed with "request cancelled by the
-/// user" until the next chat turn. A wait is cancelled by a cancel that lands
-/// while it waits, which is what a generation compares.
-///
-/// `notify_one` stores a permit when no waiter is registered, and the
-/// generation is re-checked after registering, so a cancel is never missed and
-/// an old permit is consumed harmlessly by the loop.
-async fn wait_cancelled_since(
-    generation: &std::sync::atomic::AtomicU64,
-    notify: &tokio::sync::Notify,
-    seen: u64,
-) {
-    loop {
-        if generation.load(std::sync::atomic::Ordering::SeqCst) != seen {
-            return;
-        }
-        let notified = notify.notified();
-        if generation.load(std::sync::atomic::Ordering::SeqCst) != seen {
-            return;
-        }
-        notified.await;
-    }
-}
 
 enum HandleEntry {
     Response {
@@ -264,6 +227,12 @@ pub struct Capabilities {
     /// A caller-supplied override for the loopback flow's callback window
     /// (gh #418 Phase F). `None` keeps the grant's value.
     oauth_timeout: Arc<Mutex<Option<u64>>>,
+    /// A caller-supplied override for the response-header deadline (gh #629
+    /// §1). `None` is `DEFAULT_HEADER_TIMEOUT`.
+    http_header_timeout: Arc<Mutex<Option<std::time::Duration>>>,
+    /// A caller-supplied override for one body-frame wait (gh #629 §1). `None`
+    /// is `DEFAULT_BODY_READ_TIMEOUT`.
+    body_read_timeout: Arc<Mutex<Option<std::time::Duration>>>,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
     /// Bumped by [`Capabilities::cancel`] (gh #627): the number a
     /// `drive_cancellable` wait compares against the one it saw when it started.
@@ -280,7 +249,7 @@ pub struct Capabilities {
     /// Addresses already checked for a hostname, consulted by
     /// [`PinnedResolver`] so the connect uses the checked address.
     pins: Arc<Mutex<HashMap<String, Vec<SocketAddr>>>>,
-    flows: Arc<Mutex<HashMap<u32, OAuthFlow>>>,
+    flows: Arc<Mutex<HashMap<u32, net::OAuthFlow>>>,
     next_flow: std::sync::atomic::AtomicU32,
     /// The extension's read-only resource bag (ADR-0030, ADR-0032).
     resources: ResourceSource,
@@ -348,6 +317,8 @@ impl Capabilities {
             browser_opener: Arc::new(Mutex::new(None)),
             oauth_flow_hosts: Arc::new(Mutex::new(Vec::new())),
             oauth_timeout: Arc::new(Mutex::new(None)),
+            http_header_timeout: Arc::new(Mutex::new(None)),
+            body_read_timeout: Arc::new(Mutex::new(None)),
             cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             cancelled_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             cancelled_notify: Arc::new(tokio::sync::Notify::new()),
@@ -432,46 +403,6 @@ impl Capabilities {
                 .handle()
                 .block_on(future),
         }
-    }
-
-    /// Drive a future, but return as soon as this extension is cancelled
-    /// instead of waiting it out (NFR-21 for `net` waits: a hung request
-    /// must return within the polling window). The future is dropped on
-    /// cancellation, which aborts the in-flight request.
-    pub(super) fn drive_cancellable<F: std::future::Future>(
-        &self,
-        future: F,
-    ) -> Result<F::Output, CapabilityError> {
-        // Gh #627: **the cancel that matters is the one that lands while this
-        // wait runs.** The generation is read here, before the future is polled,
-        // so a cancel from an earlier call (a turn the user already stopped) does
-        // not cancel a request that starts afterwards. The condition reads the
-        // time the *extension* is cancelled, not the call site - and the latch
-        // (`self.cancelled`) is left alone for the native pollers.
-        let generation = self.cancelled_generation.clone();
-        let seen = generation.load(std::sync::atomic::Ordering::SeqCst);
-        let notify = self.cancelled_notify.clone();
-        Self::drive(async move {
-            tokio::select! {
-                biased;
-                () = wait_cancelled_since(&generation, &notify, seen) => {
-                    Err(CapabilityError::Io("request cancelled by the user".into()))
-                }
-                output = future => Ok(output),
-            }
-        })
-    }
-
-    /// Drive one future through the engine's cancellation rule (gh #627).
-    ///
-    /// A thin public door onto `drive_cancellable`, which is crate-private: the
-    /// rule ("a wait is ended by a cancel that lands while it waits") is about the
-    /// engine, and the row that pins it lives outside this crate.
-    pub fn drive_cancellable_probe<F: std::future::Future>(
-        &self,
-        future: F,
-    ) -> Result<F::Output, CapabilityError> {
-        self.drive_cancellable(future)
     }
 
     /// The extension's identity.
@@ -675,49 +606,36 @@ impl Capabilities {
         lock(&self.oauth_timeout).replace(seconds);
     }
 
+    /// Set how long `net_request` waits for a response head (gh #629 §1).
+    ///
+    /// The default is `DEFAULT_HEADER_TIMEOUT`. A caller with its own budget
+    /// says so here; a test that must observe the timeout says so in
+    /// milliseconds. It is a separate clock from the body-frame wait: a request
+    /// that never answers and a download that is slow are different failures.
+    pub fn set_http_header_timeout(&self, timeout: Option<std::time::Duration>) {
+        *lock(&self.http_header_timeout) = timeout;
+    }
+
+    /// The response-header deadline this engine uses.
+    pub fn http_header_timeout(&self) -> std::time::Duration {
+        lock(&self.http_header_timeout).unwrap_or(net::DEFAULT_HEADER_TIMEOUT)
+    }
+
+    /// Set how long one `net_read_body` call waits for the next frame (gh #629
+    /// §1). `None` restores `DEFAULT_BODY_READ_TIMEOUT`.
+    pub fn set_body_read_timeout(&self, timeout: Option<std::time::Duration>) {
+        *lock(&self.body_read_timeout) = timeout;
+    }
+
+    /// The body-frame deadline this engine uses.
+    pub fn body_read_timeout(&self) -> std::time::Duration {
+        lock(&self.body_read_timeout).unwrap_or(net::DEFAULT_BODY_READ_TIMEOUT)
+    }
+
     /// Replace the browser launcher `oauth_open` uses (tests record the
     /// URL instead of opening one); `None` restores the platform default.
     pub fn set_browser_opener(&self, opener: Option<BrowserOpener>) {
         *lock(&self.browser_opener) = opener;
-    }
-
-    /// Signal that this extension's in-flight work is cancelled. Blocking
-    /// host waits poll this so a cancelled turn returns within the NFR-21
-    /// window instead of waiting out their window. Called from the host's
-    /// interrupt path (a WASM epoch bump cannot reach a blocked host call).
-    pub fn cancel(&self) {
-        self.cancelled
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        // Gh #627: the generation is what a *wait* is cancelled by; the flag
-        // stays for the native callers that poll `is_cancelled`.
-        self.cancelled_generation
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        // Wake a `net` wait blocked on the notify (the flag alone is
-        // polled only by waits that slice their own timeouts). `notify_one`
-        // stores a permit when no waiter is registered yet, so a cancel
-        // that lands just before the wait registers is not lost.
-        self.cancelled_notify.notify_one();
-    }
-
-    /// The cancellation generation (gh #627): bumped by every `cancel()`, read
-    /// by a wait that wants to know whether a cancel landed *after* it started.
-    pub fn cancel_generation(&self) -> u64 {
-        self.cancelled_generation
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Whether [`Capabilities::cancel`] fired for the current work.
-    pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Clear the cancellation a finished turn left behind: a new turn
-    /// starts clean, so this turn's blocking waits and the host's store
-    /// deadline see this turn's state only (FR-CONC-1, the turn
-    /// boundary that `Dispatch::turn_started` calls).
-    pub fn reset_cancellation(&self) {
-        self.cancelled
-            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// How many attempts were refused (FR-EXT-9).
