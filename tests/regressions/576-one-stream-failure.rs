@@ -199,8 +199,9 @@ fn both_wire_kits_re_export_the_one_definition() {
     }
     let protocol = crate::module_text("crates/lca-protocol/src/lib.rs");
     assert!(
-        protocol.contains("pub use stream_failure::StreamFailure"),
-        "the one definition is exported from `lca-protocol`"
+        protocol.contains("StreamFailure") && protocol.contains("stream_failure::"),
+        "the one definition is exported from `lca-protocol` (gh #633 §2 added \
+         `AttemptFailure` to the same re-export)"
     );
 }
 

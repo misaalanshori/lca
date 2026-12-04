@@ -172,9 +172,10 @@ fn an_error_during_the_error_body_read_closes_the_response_handle() {
     );
     let outcome = anthropic::MessagesDriver::open(&cap, "https://mock/v1/messages", &[], b"{}");
     match outcome {
-        Err(failure) => assert!(
-            failure.retryable,
-            "a timeout is a transport failure a retry could heal: {failure:?}"
+        Err(attempt) => assert!(
+            attempt.failure.retryable,
+            "a timeout is a transport failure a retry could heal: {:?}",
+            attempt.failure
         ),
         Ok(_) => panic!("the 500 surfaces"),
     }
@@ -212,7 +213,7 @@ fn a_successful_open_closes_the_handle_exactly_once_on_drop() {
 fn the_retry_after_header_is_still_read_before_the_guard_closes() {
     let cap = CountingCap::throttled("7");
     let err = match anthropic::MessagesDriver::open(&cap, "https://mock/v1/messages", &[], b"{}") {
-        Err(err) => err,
+        Err(err) => err.failure,
         Ok(_) => panic!("the 429 surfaces"),
     };
     assert!(err.retryable, "a 429 stays retryable");
@@ -231,7 +232,7 @@ fn the_retry_after_header_is_still_read_before_the_guard_closes() {
 fn a_server_error_still_reports_its_own_class() {
     let cap = CountingCap::new(StatusCall::Answer(500), None);
     let err = match anthropic::MessagesDriver::open(&cap, "https://mock/v1/messages", &[], b"{}") {
-        Err(err) => err,
+        Err(err) => err.failure,
         Ok(_) => panic!("the 500 surfaces"),
     };
     assert_eq!(err.class, "transport", "a 5xx is a transport failure");

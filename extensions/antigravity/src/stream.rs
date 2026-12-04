@@ -2,8 +2,8 @@
 //! Split from `lib.rs` to satisfy workspace Gate 11 ceiling.
 
 use crate::{
-    DEFAULT_API_BASE, DEFAULT_USER_AGENT, StreamFailure, access_token, endpoint,
-    failure_for_status, json_error_message, now_epoch,
+    DEFAULT_API_BASE, DEFAULT_USER_AGENT, StreamFailure, endpoint, failure_for_status,
+    json_error_message, now_epoch,
 };
 use lca_protocol::{ProviderCap, ResponseGuard};
 use sha1::Digest as _;
@@ -702,24 +702,45 @@ pub struct StreamDriver<'a> {
     /// Owns the host handle from the line after `net_request`: closed in `Drop`,
     /// or early by `close()` on the non-2xx path or a 404 candidate advance (gh #577).
     guard: ResponseGuard<'a>,
-    buffer: String,
+    /// The one shared SSE parser (gh #624 §2, gh #633 §3): bytes until a
+    /// complete frame exists, so a CRLF stream frames and a codepoint split
+    /// across two reads is not corrupted. The old driver buffered a `String`
+    /// built with `from_utf8_lossy` per chunk, which turned a split CJK or emoji
+    /// codepoint into `U+FFFD`.
+    parser: lca_protocol::sse::SseParser,
     open_calls: Vec<String>,
     pending: std::collections::VecDeque<lca_protocol::StreamEvent>,
     finished: bool,
-    /// Non-`data:` lines accumulate here (pi-antigravity's stray
+    /// Whether any frame carried a `data:` payload: a body with none is a
+    /// gateway rejection or an error page, not an empty answer.
+    saw_frame: bool,
+    /// The bytes seen before the first frame, bounded (pi-antigravity's stray
     /// rule): gateways return rejections without SSE framing, and an
-    /// `{"error": ...}` envelope among them must surface, never
-    /// vanish into an empty end.
+    /// `{"error": ...}` envelope among them must surface, never vanish into an
+    /// empty end.
+    raw_head: Vec<u8>,
+    /// The same rule's accumulator, for a tail that arrives in pieces.
     stray: String,
 }
 
+/// The most raw bytes kept for the stray rule. A rejection envelope is small;
+/// anything past this is a body that is not a rejection, and buffering it
+/// forever would be a leak.
+const MAX_STRAY_BYTES: usize = 64 * 1024;
+
 impl<'a> StreamDriver<'a> {
-    /// Authenticate, build the request, send it, and check the status.
+    /// Build the request with `token`, send it, and check the status. The
+    /// authentication is the caller's (gh #633 §2): the one 401 rule needs to
+    /// re-open with a refreshed bearer, so the token is an input here.
+    ///
+    /// The failure carries the status so the rule can tell a rejected bearer
+    /// from a bad request without parsing the copy.
     pub fn open(
         cap: &'a dyn ProviderCap,
         request: &lca_protocol::CompletionRequest,
-    ) -> Result<StreamDriver<'a>, StreamFailure> {
-        let token = access_token(cap).map_err(StreamFailure::from)?;
+        token: &str,
+    ) -> Result<StreamDriver<'a>, lca_subscription::AttemptFailure> {
+        let token = token.to_string();
         let api_base = endpoint(cap, "api_base", DEFAULT_API_BASE);
         let system: String = request
             .messages
@@ -756,10 +777,12 @@ impl<'a> StreamDriver<'a> {
         let mut chosen: Option<(u16, ResponseGuard<'a>)> = None;
         for (index, candidate) in candidates.iter().enumerate() {
             let body = build_request(request, &system, &project_id, candidate);
-            let body_bytes = serde_json::to_vec(&body).map_err(|err| StreamFailure {
-                message: format!("cannot build request: {err}"),
-                class: "invalid",
-                retryable: false,
+            let body_bytes = serde_json::to_vec(&body).map_err(|err| {
+                lca_subscription::AttemptFailure::transport(StreamFailure {
+                    message: format!("cannot build request: {err}"),
+                    class: "invalid",
+                    retryable: false,
+                })
             })?;
             // Gh #577: the guard goes on the line after `net_request`, because the
             // status read and the 404 branch are both fallible and the driver that
@@ -782,14 +805,11 @@ impl<'a> StreamDriver<'a> {
         // ordinary failure rather than an `expect` because the workspace denies
         // panics in library code.
         let Some((status, guard)) = chosen else {
-            return Err(StreamFailure::invalid("no candidate model to request"));
+            return Err(lca_subscription::AttemptFailure::transport(
+                StreamFailure::invalid("no candidate model to request"),
+            ));
         };
         if !(200..300).contains(&status) {
-            if status == 401 {
-                // A rejected token poisons every later call: purge it so
-                // the next call re-authenticates instead of looping.
-                crate::purge_tokens(cap);
-            }
             let mut detail = Vec::new();
             while let Some(chunk) = cap.net_read_body(guard.handle(), 64 * 1024)? {
                 detail.extend_from_slice(&chunk);
@@ -799,15 +819,20 @@ impl<'a> StreamDriver<'a> {
             }
             guard.close();
             let text = String::from_utf8_lossy(&detail);
-            return Err(failure_for_status(status, &json_error_message(&text)));
+            return Err(lca_subscription::AttemptFailure::answered(
+                status,
+                failure_for_status(status, &json_error_message(&text)),
+            ));
         }
         Ok(StreamDriver {
             cap,
             guard,
-            buffer: String::new(),
+            parser: lca_protocol::sse::SseParser::new(),
             open_calls: Vec::new(),
             pending: std::collections::VecDeque::new(),
             finished: false,
+            saw_frame: false,
+            raw_head: Vec::new(),
             stray: String::new(),
         })
     }
@@ -823,18 +848,18 @@ impl<'a> StreamDriver<'a> {
             }
             match self.cap.net_read_body(self.guard.handle(), 64 * 1024) {
                 Ok(Some(chunk)) => {
-                    self.buffer.push_str(&String::from_utf8_lossy(&chunk));
-                    self.drain_frames();
+                    if !self.saw_frame && self.raw_head.len() < MAX_STRAY_BYTES {
+                        self.raw_head.extend_from_slice(&chunk);
+                    }
+                    let mut frames: Vec<lca_protocol::sse::Frame> = Vec::new();
+                    self.parser.feed(&chunk, &mut |frame| frames.push(frame));
+                    for frame in frames {
+                        self.handle_frame(&frame);
+                    }
                 }
                 Ok(None) => {
-                    // EOF with a buffered fragment: a bare error body
-                    // rarely ends in `\n\n`. Flush the tail through
-                    // the same line rules before ending.
-                    if !self.buffer.is_empty() {
-                        let tail: String = std::mem::take(&mut self.buffer);
-                        self.process_lines(tail.lines());
-                    }
                     self.finished = true;
+                    self.finish_stream();
                 }
                 Err(err) => {
                     self.finished = true;
@@ -844,58 +869,96 @@ impl<'a> StreamDriver<'a> {
         }
     }
 
-    /// Decode every complete `\n\n`-terminated frame currently buffered.
-    fn drain_frames(&mut self) {
-        loop {
-            let Some(end) = self.buffer.find("\n\n") else {
-                return;
-            };
-            let frame: String = self.buffer.drain(..end + 2).collect();
-            self.process_lines(frame.lines());
-            if self.finished {
-                return;
-            }
+    /// One complete frame's payload (gh #633 §3).
+    ///
+    /// The payload is every `data:` line of the frame joined with `\n` (the SSE
+    /// spec), so a multi-line JSON body parses as one value, and a CRLF stream
+    /// frames at all - the old driver split on `\n\n` only, so a proxy that
+    /// sent `\r\n\r\n` produced no frames and the turn ended empty.
+    fn handle_frame(&mut self, frame: &lca_protocol::sse::Frame) {
+        // A dispatched frame means the body speaks SSE, whatever its payload
+        // turns out to be: the stray rule must not also read these bytes.
+        self.saw_frame = true;
+        self.raw_head.clear();
+        let payload = frame.data.trim();
+        if payload.is_empty() || payload == "[DONE]" {
+            return;
         }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+            // A `data:` payload that is not JSON is reported, not skipped:
+            // a stream is where a gateway says why it refused.
+            let preview: String = payload.chars().take(120).collect();
+            self.pending.push_back(lca_protocol::StreamEvent::Error {
+                message: format!(
+                    "the provider's stream carried a frame that is not JSON; it was not parsed: \
+                     {preview:?}"
+                ),
+                retryable: false,
+            });
+            return;
+        };
+        let mut events = Vec::new();
+        handle_chunk(&value, &mut self.open_calls, &mut |event| {
+            events.push(event);
+            true
+        });
+        self.pending.extend(events);
     }
 
-    /// One frame's (or the EOF tail's) lines: `data:` payloads decode
-    /// as chunks; anything else accumulates as stray, and a stray
-    /// JSON error envelope emits exactly like a framed one.
-    fn process_lines<'b>(&mut self, lines: impl Iterator<Item = &'b str>) {
-        let mut events = Vec::new();
-        for line in lines {
-            let line = line.trim_end_matches('\r');
-            let Some(payload) = line.strip_prefix("data:").map(str::trim) else {
-                self.consume_stray(line, &mut events);
-                continue;
-            };
-            if payload.is_empty() || payload == "[DONE]" {
-                continue;
+    /// End of body: a tail that lost its terminator still parses; a body that
+    /// never framed at all goes through the stray rule, so a gateway rejection
+    /// and an error page surface instead of reading as an empty answer.
+    fn finish_stream(&mut self) {
+        match self.parser.finish() {
+            lca_protocol::sse::Tail::Empty => {}
+            lca_protocol::sse::Tail::Frame(frame) => self.handle_frame(&frame),
+            lca_protocol::sse::Tail::Truncated(rest) => {
+                if self.saw_frame {
+                    let preview: String = rest.chars().take(120).collect();
+                    self.pending.push_back(lca_protocol::StreamEvent::Error {
+                        message: format!(
+                            "the provider's stream ended mid-frame; the trailing {len} bytes are \
+                             incomplete and were not parsed: {preview:?}",
+                            len = rest.len()
+                        ),
+                        retryable: false,
+                    });
+                }
             }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
-                continue;
-            };
-            handle_chunk(&value, &mut self.open_calls, &mut |event| {
-                events.push(event);
-                true
-            });
         }
-        self.pending.extend(events);
+        if !self.saw_frame {
+            let head = std::mem::take(&mut self.raw_head);
+            let text = String::from_utf8_lossy(&head).into_owned();
+            let mut events = Vec::new();
+            self.consume_stray(&text, &mut events);
+            self.pending.extend(events);
+            if self.pending.is_empty() && !text.trim().is_empty() {
+                // Not a stream and not an error envelope: say so rather than
+                // end cleanly with nothing (the "brace-less 200 OK" case).
+                self.pending.push_back(lca_protocol::StreamEvent::Error {
+                    message: "the provider's response was not a server-sent event stream"
+                        .to_string(),
+                    retryable: false,
+                });
+            }
+        }
     }
 
     /// pi-antigravity's stray rule (`consumeStray`): blank lines and
     /// SSE comments never accumulate; the rest joins the buffer, and
     /// the first parseable `{"error": ...}` envelope becomes an
     /// Error event and ends the stream (a rejection is terminal).
-    fn consume_stray(&mut self, line: &str, events: &mut Vec<lca_protocol::StreamEvent>) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with(':') {
-            return;
+    fn consume_stray(&mut self, text: &str, events: &mut Vec<lca_protocol::StreamEvent>) {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with(':') {
+                continue;
+            }
+            if !self.stray.is_empty() {
+                self.stray.push('\n');
+            }
+            self.stray.push_str(trimmed);
         }
-        if !self.stray.is_empty() {
-            self.stray.push('\n');
-        }
-        self.stray.push_str(trimmed);
         let Some(start) = self.stray.find('{') else {
             return;
         };

@@ -43,38 +43,31 @@ pub struct ResponseStreamDriver<'a> {
 }
 
 impl<'a> ResponseStreamDriver<'a> {
-    /// Send the request and check the status. A 401 calls
-    /// `on_unauthorized` (the caller's credential purge, gh #179's
-    /// rule) before the status error is built.
+    /// Send the request and check the status.
+    ///
+    /// The failure carries the status (gh #633 §2) so the caller's one 401 rule
+    /// can tell a rejected bearer from a bad request. The driver no longer
+    /// decides credential policy: it used to take an `on_unauthorized` callback
+    /// that purged the login on a 401, which is the defect - a 401 is
+    /// recoverable with a refresh.
     pub fn open(
         cap: &'a dyn lca_protocol::ProviderCap,
         url: &str,
         headers: &[(&str, &str)],
         body: &[u8],
-        on_unauthorized: &dyn Fn(),
-    ) -> Result<ResponseStreamDriver<'a>, StreamFailure> {
+    ) -> Result<ResponseStreamDriver<'a>, lca_protocol::AttemptFailure> {
         // Gh #577: **the guard goes on the line after the fallible call that
         // produced the handle**, because everything between here and the driver
         // construction can return early - and a host handle table entry outliving a
         // failed request is a leak. Measured before this fix: zero closes on an early
         // error.
-        let handle = cap
-            .net_request("POST", url, headers, Some(body))
-            .map_err(StreamFailure::from)?;
+        let handle = cap.net_request("POST", url, headers, Some(body))?;
         let guard = ResponseGuard::new(cap, handle);
         let handle = guard.handle();
-        let status = cap
-            .net_response_status(handle)
-            .map_err(StreamFailure::from)?;
+        let status = cap.net_response_status(handle)?;
         if !(200..300).contains(&status) {
-            if status == 401 {
-                on_unauthorized();
-            }
             let mut detail = Vec::new();
-            while let Some(chunk) = cap
-                .net_read_body(handle, 64 * 1024)
-                .map_err(StreamFailure::from)?
-            {
+            while let Some(chunk) = cap.net_read_body(handle, 64 * 1024)? {
                 detail.extend_from_slice(&chunk);
                 if detail.len() > 1024 * 1024 {
                     break;
@@ -84,7 +77,10 @@ impl<'a> ResponseStreamDriver<'a> {
             // close was on this path only, which is why an `Err` above leaked.
             guard.close();
             let text = String::from_utf8_lossy(&detail);
-            return Err(failure_for_status(status, &json_error_message(&text)));
+            return Err(lca_protocol::AttemptFailure::answered(
+                status,
+                failure_for_status(status, &json_error_message(&text)),
+            ));
         }
         Ok(ResponseStreamDriver {
             cap,

@@ -77,7 +77,8 @@ fn the_driver_yields_an_event_before_the_body_ends() {
         ])),
         reads: AtomicUsize::new(0),
     };
-    let mut driver = StreamDriver::open(&cap, &CompletionRequest::default()).expect("open");
+    let mut driver =
+        StreamDriver::open(&cap, &CompletionRequest::default(), "test-token").expect("open");
 
     let first = driver.next_event().expect("an event").expect("ok");
     assert_eq!(first, StreamEvent::TextDelta { delta: "Hi".into() });
@@ -112,7 +113,8 @@ fn bare_error_bodies_surface_instead_of_ending_silently() {
             chunks: Mutex::new(VecDeque::from(vec![Some(body.as_bytes().to_vec()), None])),
             reads: AtomicUsize::new(0),
         };
-        let mut driver = StreamDriver::open(&cap, &CompletionRequest::default()).expect("open");
+        let mut driver =
+            StreamDriver::open(&cap, &CompletionRequest::default(), "test-token").expect("open");
         let event = driver.next_event().expect("an event, not silence");
         match event {
             Ok(lca_protocol::StreamEvent::Error { message, .. }) => {
@@ -139,7 +141,8 @@ fn wrapped_cloud_code_response_envelopes_decode_text_deltas_and_usage() {
         ])),
         reads: AtomicUsize::new(0),
     };
-    let mut driver = StreamDriver::open(&cap, &CompletionRequest::default()).expect("open");
+    let mut driver =
+        StreamDriver::open(&cap, &CompletionRequest::default(), "test-token").expect("open");
     let ev1 = driver.next_event().expect("ev1").expect("ok");
     assert_eq!(
         ev1,

@@ -302,6 +302,11 @@ fn stored(cap: &Arc<lca_tools::Capabilities>, key: &str) -> Option<String> {
     lca_protocol::ProviderCap::credentials_get(cap.as_ref(), key)
 }
 
+/// The credential record (gh #633 §1): the triple as one value.
+fn record(cap: &Arc<lca_tools::Capabilities>) -> Option<lca_subscription::Credentials> {
+    lca_subscription::Credentials::load(cap.as_ref())
+}
+
 fn requests_of(mock: &Mock, needle: &str) -> Vec<String> {
     mock.requests
         .lock()
@@ -322,11 +327,14 @@ fn login_runs_the_loopback_flow_and_stores_tokens_in_its_namespace() {
     let cap = sandbox("login", &mock);
     let outcome = drive_login(&cap).expect("login runs");
     assert_eq!(outcome, IdentityOutcome::Ok);
-    assert_eq!(stored(&cap, "access"), Some("mock-access".to_string()));
-    assert_eq!(stored(&cap, "refresh"), Some("mock-refresh".to_string()));
+    // Gh #633 §1: one record for the triple, written atomically.
+    let record = record(&cap).expect("the record is stored");
+    assert_eq!(record.access, "mock-access");
+    assert_eq!(record.refresh.as_deref(), Some("mock-refresh"));
     assert_eq!(
         stored(&cap, "project"),
-        Some("mock-project-123".to_string())
+        Some("mock-project-123".to_string()),
+        "the project id does not rotate with the tokens and stays its own key"
     );
     // The exchange and the handshake both went to the mock over the
     // capability engine; the auth URL was opened by the host.
@@ -368,8 +376,10 @@ fn an_expired_token_refreshes_before_the_next_call() {
     let refreshes = requests_of(&mock, "refresh_token");
     assert_eq!(refreshes.len(), 1, "one refresh: {refreshes:?}");
     assert!(refreshes[0].contains("mock-refresh"));
-    // The refreshed access replaced the stale one.
-    assert_eq!(stored(&cap, "access"), Some("mock-access".to_string()));
+    // The refreshed access replaced the stale one (gh #633 §1: the record).
+    let record = record(&cap).expect("the record");
+    assert_eq!(record.access, "mock-access");
+    assert_eq!(record.refresh.as_deref(), Some("mock-refresh"));
 }
 
 // Verifies: the Phase 3 exit test's completion half - a streamed
@@ -614,6 +624,36 @@ fn logout_revokes_and_clears_the_namespace() {
     );
 }
 
+// Verifies: gh #633 §1 - the logout's server-side revoke reads the token from
+// the credential **record**, which is where a rotated login lives now. A
+// `stored(cap, "access")` lookup finds nothing there, so this row is the guard
+// against a logout that quietly stops revoking.
+#[test]
+fn logout_revokes_the_token_held_in_the_record() {
+    let mock = mock_server();
+    let cap = sandbox("logout-record", &mock);
+    lca_subscription::Credentials {
+        access: "record-access".to_string(),
+        refresh: Some("record-refresh".to_string()),
+        expires_at: 9_999_999_999,
+    }
+    .store(cap.as_ref())
+    .expect("seed the record");
+    let outcome = antigravity::run_logout(cap.as_ref(), cap.as_ref());
+    assert_eq!(outcome, IdentityOutcome::Ok);
+    assert!(
+        requests_of(&mock, "record-access")
+            .iter()
+            .any(|request| request.contains("revoke")),
+        "the revoke carries the record's access token: {:?}",
+        requests_of(&mock, "record-access")
+    );
+    assert!(
+        record(&cap).is_none(),
+        "and the namespace is cleared either way"
+    );
+}
+
 // Verifies: docs/providers/antigravity.md's manifest, spelled the same
 // way in extension.toml and in the grants the native form carries.
 #[test]
@@ -669,19 +709,23 @@ fn a_login_with_stored_tokens_re_runs_the_flow() {
     let outcome = drive_login(&cap).expect("login runs");
     assert_eq!(outcome, IdentityOutcome::Ok);
     assert_eq!(cap.oauth_opened().len(), 1, "the flow re-opened");
-    assert_eq!(stored(&cap, "access"), Some("mock-access".to_string()));
-    assert_eq!(stored(&cap, "refresh"), Some("mock-refresh".to_string()));
+    let record = record(&cap).expect("the record");
+    assert_eq!(record.access, "mock-access");
+    assert_eq!(record.refresh.as_deref(), Some("mock-refresh"));
     // The PKCE verifier crossed on the exchange (the receipt's pin).
     assert!(!requests_of(&mock, "code_verifier").is_empty());
 }
 
-// Verifies: gh #179 - a 401 on the stream purges the stored tokens, so
-// the next call reports "no login" and re-authenticates instead of
-// looping on the dead token.
+// Verifies: gh #633 §2 - a 401 on the stream refreshes once and retries the
+// request with the new bearer.
+//
+// This replaces gh #179's "a 401 purges the stored tokens": purging a valid
+// refresh token on an inference 401 is the defect ("the tool is broken until I
+// re-login"), and the retry is what the user actually wanted.
 #[test]
-fn a_401_purges_the_tokens_and_the_next_call_reauthenticates() {
+fn a_401_refreshes_and_retries_the_request() {
     let mock = mock_server();
-    let cap = sandbox("purge", &mock);
+    let cap = sandbox("retry-401", &mock);
     cap.credentials_set("access", "revoked-access")
         .expect("seed");
     cap.credentials_set("refresh", "revoked-refresh")
@@ -695,7 +739,78 @@ fn a_401_purges_the_tokens_and_the_next_call_reauthenticates() {
         Some(r#"{"error":{"message":"Request had invalid credentials."}}"#),
     );
 
-    let request = lca_protocol::CompletionRequest {
+    let request = user_request("gemini-3.8-flash-low");
+    let mut events = Vec::new();
+    antigravity::run_provider_stream(cap.as_ref(), &request, &mut |event| {
+        events.push(event);
+        true
+    })
+    .expect("the refresh and retry recover the turn");
+
+    let calls = requests_of(&mock, "streamGenerateContent");
+    assert_eq!(calls.len(), 2, "one call, one retry: {calls:?}");
+    assert_eq!(
+        requests_of(&mock, "refresh_token").len(),
+        1,
+        "exactly one refresh, not a loop"
+    );
+    // The mock records paths and bodies, not headers, so the retry's bearer is
+    // proven by the record below: the store holds the refreshed token before the
+    // second call is made.
+    let record = record(&cap).expect("the rotated record is stored");
+    assert_eq!(record.access, "mock-access");
+    assert_eq!(
+        record.refresh.as_deref(),
+        Some("mock-refresh"),
+        "the rotated refresh token is kept"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, lca_protocol::StreamEvent::TextDelta { .. })),
+        "the retried stream produced text"
+    );
+}
+
+// Verifies: gh #633 §2 - a second 401 asks the user to sign in again and keeps
+// the credential.
+#[test]
+fn a_second_401_asks_the_user_to_sign_in_again_and_keeps_the_credential() {
+    let mock = mock_server();
+    let cap = sandbox("retry-401-twice", &mock);
+    cap.credentials_set("access", "revoked-access")
+        .expect("seed");
+    cap.credentials_set("refresh", "revoked-refresh")
+        .expect("seed");
+    cap.credentials_set("expires", &format!("{}", u64::MAX - 60))
+        .expect("seed");
+    cap.credentials_set("project", "p").expect("seed");
+    for _ in 0..2 {
+        mock.fail_once(
+            "streamGenerateContent",
+            401,
+            Some(r#"{"error":{"message":"Request had invalid credentials."}}"#),
+        );
+    }
+    let request = user_request("gemini-3.8-flash-low");
+    let err = antigravity::run_provider_stream(cap.as_ref(), &request, &mut |_| true)
+        .expect_err("refused twice");
+    assert_eq!(err.class, "auth");
+    assert!(!err.retryable);
+    assert!(
+        err.message.contains("/login antigravity") && err.message.contains("kept"),
+        "the copy says what to do and that nothing was deleted, got: {}",
+        err.message
+    );
+    assert!(
+        record(&cap).is_some(),
+        "a second 401 must not delete the login"
+    );
+}
+
+/// A one-message request for the stream rows.
+fn user_request(model: &str) -> lca_protocol::CompletionRequest {
+    lca_protocol::CompletionRequest {
         messages: vec![lca_protocol::ChatMessage {
             role: lca_protocol::MessageRole::User,
             content: vec![lca_protocol::ContentBlock::Text {
@@ -707,23 +822,10 @@ fn a_401_purges_the_tokens_and_the_next_call_reauthenticates() {
             extras: Default::default(),
         }],
         tools: Vec::new(),
-        model: "gemini-3.8-flash-low".to_string(),
+        model: model.to_string(),
         stable_prefix: 0,
         extras: Default::default(),
-    };
-    let failed = antigravity::run_provider_stream(cap.as_ref(), &request, &mut |_| true);
-    assert!(failed.is_err(), "the rejected call fails");
-
-    assert_eq!(stored(&cap, "access"), None, "access purged");
-    assert_eq!(stored(&cap, "refresh"), None, "refresh purged");
-    assert_eq!(stored(&cap, "expires"), None, "expiry purged");
-    // The next call no longer loops on the dead token: it reports that
-    // no login exists, which is what sends the user to re-authenticate.
-    let usage = antigravity::run_usage(cap.as_ref());
-    assert!(
-        format!("{usage:?}").contains("no Antigravity login yet"),
-        "re-authenticates, not loops: {usage:?}"
-    );
+    }
 }
 
 // Verifies: gh #179 - a 404 on a preview id falls back to the mapped

@@ -64,7 +64,9 @@ impl Target {
         match self {
             Target::Anthropic => {
                 match anthropic::MessagesDriver::open(cap, "https://mock/v1/messages", &[], b"{}") {
-                    Err(err) => err.message,
+                    // Gh #633 §2: the driver reports the status beside the
+                    // failure, so the 401 rule can read it.
+                    Err(err) => err.failure.message,
                     Ok(_) => panic!("anthropic: the 429 must surface"),
                 }
             }
@@ -354,7 +356,7 @@ fn an_auth_failure_carries_no_delay() {
             Target::Anthropic => {
                 match anthropic::MessagesDriver::open(&cap, "https://mock/v1/messages", &[], b"{}")
                 {
-                    Err(err) => err.message,
+                    Err(err) => err.failure.message,
                     Ok(_) => panic!("anthropic: the 401 surfaces"),
                 }
             }

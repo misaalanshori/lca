@@ -328,14 +328,25 @@ impl CompletionGuest for KimiCodingWasm {
                 .collect(),
         };
         // Byte-identical to the native delivery: one builder, both drivers.
-        let (url, headers, body) = crate::build_request(&GUEST_CAP, &protocol_request)
-            .map_err(|failure| failure.message)?;
-        let refs: Vec<(&str, &str)> = headers
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect();
-        let driver = crate::ChatDriver::open(&GUEST_CAP, &url, &refs, &body)
-            .map_err(|failure| failure.message)?;
+        // Gh #633 §2: the same one 401 rule as the native path, applied at open
+        // time (the guest hands back a stream resource).
+        let token = crate::access_token(&GUEST_CAP).map_err(|err| err.0)?;
+        let driver = lca_subscription::with_401_retry(
+            "kimi-coding",
+            Some(&token),
+            |bearer| {
+                let (url, headers, body) =
+                    crate::build_request(&GUEST_CAP, &protocol_request, bearer.unwrap_or(&token))
+                        .map_err(lca_protocol::AttemptFailure::transport)?;
+                let refs: Vec<(&str, &str)> = headers
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect();
+                crate::ChatDriver::open(&GUEST_CAP, &url, &refs, &body)
+            },
+            || crate::force_refresh(&GUEST_CAP),
+        )
+        .map_err(|failure| failure.message)?;
         Ok(CompletionStream::new(QueuedStream {
             driver: RefCell::new(Some(driver)),
         }))

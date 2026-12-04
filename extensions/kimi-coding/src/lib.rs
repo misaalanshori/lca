@@ -5,7 +5,8 @@
 
 use lca_protocol::{CompletionRequest, OauthCap, ProviderCap, StreamEvent, Usage};
 use lca_subscription::{
-    IdentityFailure, device_code_url, poll_device_code, post_form_accept, request_device_code,
+    AttemptFailure, Credentials, IdentityFailure, device_code_url, poll_device_code,
+    post_form_accept, refresh_rejection_ends_the_login, request_device_code, single_flight,
 };
 use lca_wire_openai::StreamFailure;
 
@@ -86,26 +87,32 @@ pub fn run_login(
         ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
     ];
     let json = poll_device_code(cap, &authorization, &token_url, &pairs)?;
-    store_tokens(cap, &json, "poll")?;
+    store_tokens(cap, &json, "poll", None)?;
     Ok(lca_protocol::IdentityOutcome::Ok)
 }
 
 /// `logout`: clear the namespace (refresh tokens die server-side on
 /// their own schedule; the site revokes).
 pub fn run_logout(cap: &dyn ProviderCap) -> lca_protocol::IdentityOutcome {
-    for key in ["access", "refresh", "expires"] {
-        let _ = cap.credentials_delete(key);
-    }
+    Credentials::clear(cap);
     lca_protocol::IdentityOutcome::Ok
 }
 
-/// Persist one token reply (pi's `parseTokenResponse`): all three
-/// fields or nothing.
+/// Persist one token reply (pi's `parseTokenResponse`) as one record (gh #633
+/// §1): the access token and an expiry are required, the refresh token is
+/// **inherited** when the reply omits it.
+///
+/// RFC 6749 §6 says a refresh reply MAY carry a new refresh token and, when it
+/// does, the old one is spent. It also says the old one stays valid when no new
+/// one is issued - which is the case this function used to treat as a failure.
+/// That failure was "kimi logs itself out": the code retried the *spent* token
+/// three times, collected `400 invalid_grant`, and purged the login.
 fn store_tokens(
     cap: &dyn ProviderCap,
     json: &serde_json::Value,
     operation: &str,
-) -> Result<(), IdentityFailure> {
+    previous: Option<&Credentials>,
+) -> Result<Credentials, IdentityFailure> {
     let access = json
         .get("access_token")
         .and_then(|value| value.as_str())
@@ -115,15 +122,17 @@ fn store_tokens(
                 "kimi Code token {operation} response missing fields"
             ))
         })?;
-    let refresh = json
+    let rotated = json
         .get("refresh_token")
         .and_then(|value| value.as_str())
         .filter(|token| !token.is_empty())
-        .ok_or_else(|| {
-            IdentityFailure(format!(
-                "kimi Code token {operation} response missing fields"
-            ))
-        })?;
+        .map(str::to_string);
+    let refresh = rotated.or_else(|| previous.and_then(|stored| stored.refresh.clone()));
+    let Some(refresh) = refresh else {
+        return Err(IdentityFailure(format!(
+            "kimi Code token {operation} response missing fields"
+        )));
+    };
     let expires_in = json
         .get("expires_in")
         .and_then(|value| value.as_u64())
@@ -133,28 +142,26 @@ fn store_tokens(
                 "kimi Code token {operation} response missing fields"
             ))
         })?;
-    for (slot, value) in [
-        ("access", access),
-        ("refresh", refresh),
-        ("expires", (now_epoch() + expires_in).to_string().as_str()),
-    ] {
-        cap.credentials_set(slot, value)
-            .map_err(|err| IdentityFailure(format!("cannot store {slot}: {err}")))?;
-    }
-    Ok(())
+    let next = Credentials {
+        access: access.to_string(),
+        refresh: Some(refresh),
+        expires_at: now_epoch() + expires_in,
+    };
+    next.store(cap)
+        .map_err(|err| IdentityFailure(err.to_string()))?;
+    Ok(next)
 }
 
 /// The refresh (pi's `refreshToken`): 429/5xx retry with backoff, a
 /// 401/403/`invalid_grant` kills the credential with the re-login
-/// error, anything else fails loudly.
-fn refresh_tokens(cap: &dyn ProviderCap) -> Result<(), IdentityFailure> {
-    let refresh = stored(cap, "refresh");
-    if refresh.is_empty() {
+/// error, anything else fails loudly and keeps the login.
+fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String, IdentityFailure> {
+    let Some(refresh) = stored.refresh.clone() else {
         return Err(IdentityFailure(
             "the stored kimi login is expired and has no refresh token; run /login kimi-coding"
                 .to_string(),
         ));
-    }
+    };
     let url = format!("{}/api/oauth/token", oauth_host(cap));
     let mut last_error = String::new();
     for attempt in 0..=REFRESH_MAX_RETRIES {
@@ -176,19 +183,18 @@ fn refresh_tokens(cap: &dyn ProviderCap) -> Result<(), IdentityFailure> {
         };
         let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         if (200..300).contains(&status) {
-            if store_tokens(cap, &json, "refresh").is_ok() {
-                return Ok(());
-            }
-            last_error = "kimi Code token refresh response missing fields".to_string();
-            continue;
+            // Gh #633: a reply without a rotated refresh token keeps the one
+            // that is still valid, rather than failing into the retry loop.
+            return match store_tokens(cap, &json, "refresh", Some(stored)) {
+                Ok(next) => Ok(next.access),
+                Err(err) => Err(err),
+            };
         }
-        if status == 401
-            || status == 403
-            || json.get("error").and_then(|value| value.as_str()) == Some("invalid_grant")
-        {
-            for key in ["access", "refresh", "expires"] {
-                let _ = cap.credentials_delete(key);
-            }
+        // Gh #633 §1: one verdict for every refreshable provider. A 401/403 or
+        // RFC 6749's `400 invalid_grant` ends the login; a transient failure
+        // (this one retries 429/5xx above, then reports) does not.
+        if refresh_rejection_ends_the_login(status, &text) {
+            Credentials::clear(cap);
             return Err(IdentityFailure(
                 "kimi Code token refresh unauthorized; run /login kimi-coding".to_string(),
             ));
@@ -208,27 +214,36 @@ fn refresh_tokens(cap: &dyn ProviderCap) -> Result<(), IdentityFailure> {
     }))
 }
 
-/// The access token, refreshed first when it is within a minute of
+fn no_login() -> IdentityFailure {
+    IdentityFailure("no kimi-coding login yet; run /login kimi-coding".to_string())
+}
+
+/// One refresh per provider at a time (gh #633 §1): the second concurrent
+/// caller awaits the first's result instead of replaying a consumed token.
+fn refresh_flight(cap: &dyn ProviderCap, force: bool) -> Result<String, IdentityFailure> {
+    single_flight("kimi-coding", || {
+        let stored = Credentials::load(cap).ok_or_else(no_login)?;
+        if !force && stored.is_fresh() {
+            return Ok(stored.access);
+        }
+        refresh_tokens(cap, &stored)
+    })
+}
+
+/// The access token, refreshed first when it is within the skew window of its
 /// expiry and a refresh token exists.
 fn access_token(cap: &dyn ProviderCap) -> Result<String, IdentityFailure> {
-    let access = stored(cap, "access");
-    if access.is_empty() {
-        return Err(IdentityFailure(
-            "no kimi-coding login yet; run /login kimi-coding".to_string(),
-        ));
+    let stored = Credentials::load(cap).ok_or_else(no_login)?;
+    if stored.is_fresh() {
+        return Ok(stored.access);
     }
-    let expires: u64 = stored(cap, "expires").parse().unwrap_or(0);
-    if now_epoch() + 60 < expires {
-        return Ok(access);
-    }
-    refresh_tokens(cap)?;
-    let access = stored(cap, "access");
-    if access.is_empty() {
-        return Err(IdentityFailure(
-            "the refresh answered without a token; run /login kimi-coding".to_string(),
-        ));
-    }
-    Ok(access)
+    refresh_flight(cap, false)
+}
+
+/// Refresh even though the store believes the token is fresh: the server
+/// rejected it (gh #633 §2).
+fn force_refresh(cap: &dyn ProviderCap) -> Result<String, IdentityFailure> {
+    refresh_flight(cap, true)
 }
 
 /// Seconds since the Unix epoch.
@@ -266,12 +281,9 @@ pub type RequestParts = (String, Vec<(String, String)>, Vec<u8>);
 pub fn build_request(
     cap: &dyn ProviderCap,
     request: &CompletionRequest,
+    token: &str,
 ) -> Result<RequestParts, StreamFailure> {
-    let key = access_token(cap).map_err(|err| StreamFailure {
-        message: err.0,
-        class: "invalid",
-        retryable: false,
-    })?;
+    let key = token;
     let model = if request.model.is_empty() {
         return Err(StreamFailure {
             message: "this provider has no model selected; run /model to pick one".to_string(),
@@ -323,12 +335,27 @@ pub fn run_provider_stream(
     request: &CompletionRequest,
     emit: &mut dyn FnMut(StreamEvent) -> bool,
 ) -> Result<(), StreamFailure> {
-    let (url, headers, body_bytes) = build_request(cap, request)?;
-    let refs: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
-        .collect();
-    let mut driver = ChatDriver::open(cap, &url, &refs, &body_bytes)?;
+    let token = access_token(cap).map_err(StreamFailure::from)?;
+    // Gh #633 §2: the one 401 rule. A rejected bearer buys one refresh and one
+    // retry; a second refusal asks the user to sign in again and keeps the
+    // login. The rule lives in `lca-subscription`, not in this provider.
+    let mut driver = lca_subscription::with_401_retry(
+        "kimi-coding",
+        Some(&token),
+        |bearer| {
+            // A request that cannot be built is not a server answer: report it
+            // without a status, so the rule does not mistake it for a 401.
+            let (url, headers, body_bytes) =
+                build_request(cap, request, bearer.unwrap_or_default())
+                    .map_err(AttemptFailure::transport)?;
+            let refs: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()))
+                .collect();
+            ChatDriver::open(cap, &url, &refs, &body_bytes)
+        },
+        || force_refresh(cap),
+    )?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;
@@ -357,7 +384,7 @@ impl<'a> ChatDriver<'a> {
         url: &str,
         headers: &[(&str, &str)],
         body: &[u8],
-    ) -> Result<ChatDriver<'a>, StreamFailure> {
+    ) -> Result<ChatDriver<'a>, AttemptFailure> {
         // Gh #577: **the guard goes on the line after the fallible call that
         // produced the handle.** The status read and the error-body read below can
         // both return early, and a handle outliving a failed request is a leak.
@@ -382,11 +409,14 @@ impl<'a> ChatDriver<'a> {
                 lca_wire_openai::json_error_message(&text)
             );
             let classified = lca_wire_openai::failure_for_status(status, &message);
-            return Err(StreamFailure {
-                message,
-                class: classified.class,
-                retryable: classified.retryable,
-            });
+            return Err(AttemptFailure::answered(
+                status,
+                StreamFailure {
+                    message,
+                    class: classified.class,
+                    retryable: classified.retryable,
+                },
+            ));
         }
         Ok(ChatDriver {
             cap,

@@ -30,11 +30,23 @@ fn kit() -> String {
 // Verifies: gh #315 acceptance 2 - the status check includes 400 alongside
 // 401. This is the direct assertion on the defect: the old code tested
 // `status == 401` alone.
+//
+// Gh #633 §1 moved the expression behind one named verdict
+// (`refresh_rejection_ends_the_login`) so every refreshable provider shares it;
+// the guard now reads that function's body, which is where the condition lives.
 #[test]
 fn the_rejection_check_covers_the_rfc_400_case() {
+    let source = kit();
+    let verdict = source
+        .split("pub fn refresh_rejection_ends_the_login")
+        .nth(1)
+        .expect("the one verdict is named so its contract is greppable");
     assert!(
-        kit().contains("status == 401 || (status == 400 && refresh_grant_is_dead(&text))"),
-        "the purge condition must cover 401 OR 400-invalid_grant; 401 alone is the bug"
+        verdict.contains("status == 401")
+            && verdict.contains("status == 403")
+            && verdict.contains("status == 400 && refresh_grant_is_dead(body)"),
+        "the verdict must cover 401, 403 and 400-invalid_grant; 401 alone is the bug, got: \
+         {verdict}"
     );
 }
 

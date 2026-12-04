@@ -11,6 +11,8 @@ use common::{mock_server, sandbox};
 fn live_cap(mock: &common::Mock, name: &str) -> Arc<lca_tools::Capabilities> {
     let cap = sandbox("grok", name, mock, grok::manifest_grants(), "test-client");
     cap.credentials_set("access", "live-access").expect("seed");
+    cap.credentials_set("refresh", "live-refresh")
+        .expect("seed");
     cap.credentials_set("account_id", "acct-1").expect("seed");
     cap.credentials_set("expires", &format!("{}", u64::MAX - 60))
         .expect("seed");
@@ -114,31 +116,40 @@ fn a_turn_streams_typed_events_over_the_grok_shape() {
     assert!(cap.denials().is_empty());
 }
 
-// Verifies: gh #181 - a 401 on the stream purges the stored tokens,
-// so the next call reports "no login" instead of looping.
+// Verifies: gh #633 §2 - a 401 on the stream refreshes once and retries the
+// request. This replaces gh #181's "a 401 purges the namespace": deleting a
+// valid refresh token on an inference 401 is the "broken until I re-login"
+// defect.
 #[test]
-fn a_401_purges_the_namespace() {
+fn a_401_refreshes_and_retries_the_request() {
     let mock = mock_server();
-    let cap = live_cap(&mock, "purge");
+    let cap = live_cap(&mock, "retry-401");
     mock.fail_once(
         "/v1/responses",
         401,
         Some(r#"{"error":{"message":"invalid credentials"}}"#),
     );
-    let request = user_request("grok-4.20", Vec::new());
-    let failed = grok::run_provider_stream(cap.as_ref(), &request, &mut |_| true);
-    assert!(failed.is_err(), "the rejected call fails");
+    let request = user_request("grok-4", Vec::new());
+    let mut events = Vec::new();
+    grok::run_provider_stream(cap.as_ref(), &request, &mut |event| {
+        events.push(event);
+        true
+    })
+    .expect("the refresh and retry recover the turn");
 
-    for key in ["access", "refresh", "expires"] {
-        assert_eq!(
-            lca_protocol::ProviderCap::credentials_get(cap.as_ref(), key),
-            None,
-            "{key} purged"
-        );
-    }
-    let usage = grok::run_usage(cap.as_ref());
+    let calls = mock.requests_of("/v1/responses");
+    assert_eq!(calls.len(), 2, "one call, one retry: {calls:?}");
+    assert_eq!(
+        mock.requests_of("/token").len(),
+        1,
+        "exactly one refresh, not a loop"
+    );
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert!(!record.access.is_empty(), "the rotated token is stored");
     assert!(
-        format!("{usage:?}").contains("no grok login yet"),
-        "the next call re-authenticates: {usage:?}"
+        events
+            .iter()
+            .any(|event| matches!(event, lca_protocol::StreamEvent::TextDelta { .. })),
+        "the retried stream produced text"
     );
 }

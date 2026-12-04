@@ -109,6 +109,14 @@ anthropic = { path = "extensions/anthropic" }
 # the handle's world declaration, so the read -> edit path is observable.
 hash-edit = { path = "extensions/hash-edit" }
 openai-compatible = { path = "extensions/openai-compatible" }
+# Gh #633 §3: the per-provider SSE conformance table drives every provider's own
+# `run_provider_stream`, so each crate is a dev-dependency of that target.
+codex = { path = "extensions/codex" }
+grok = { path = "extensions/grok" }
+kimi-coding = { path = "extensions/kimi-coding" }
+github-copilot = { path = "extensions/github-copilot" }
+llama = { path = "extensions/llama" }
+meta = { path = "extensions/meta" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -133,6 +141,13 @@ path = "tests/pi-parity/mod.rs"
 [[test]]
 name = "vocabulary"
 path = "tests/vocabulary/mod.rs"
+
+# Gh #633 §3: one row per provider, all driven over the same canonical SSE
+# framing. A separate target because it is a conformance table across every
+# shipped provider, not a regression guard for one defect.
+[[test]]
+name = "providers"
+path = "tests/providers/mod.rs"
 
 [workspace.package]
 version = "0.6.0"

@@ -335,14 +335,27 @@ impl CompletionGuest for AnthropicWasm {
                 .collect(),
         };
         // Byte-identical to the native delivery: one builder, both drivers.
-        let (url, headers, body, _) = crate::build_request(&GUEST_CAP, &protocol_request)
-            .map_err(|failure| failure.message)?;
-        let refs: Vec<(&str, &str)> = headers
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.as_str()))
-            .collect();
-        let driver = crate::MessagesDriver::open(&GUEST_CAP, &url, &refs, &body)
-            .map_err(|failure| failure.message)?;
+        // Gh #633 §2: the same one 401 rule as the native path, applied at open
+        // time (the guest hands back a stream resource, so the retry has to
+        // land before it is constructed).
+        let (token, oauth) = crate::access_token(&GUEST_CAP).map_err(|err| err.0)?;
+        let driver = lca_subscription::with_401_retry(
+            "anthropic",
+            oauth.then_some(token.as_str()),
+            |bearer| {
+                let token = bearer.unwrap_or(token.as_str());
+                let (url, headers, body, _) =
+                    crate::build_request(&GUEST_CAP, &protocol_request, token, oauth)
+                        .map_err(lca_protocol::AttemptFailure::transport)?;
+                let refs: Vec<(&str, &str)> = headers
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect();
+                crate::MessagesDriver::open(&GUEST_CAP, &url, &refs, &body)
+            },
+            || crate::force_refresh(&GUEST_CAP),
+        )
+        .map_err(|failure| failure.message)?;
         Ok(CompletionStream::new(QueuedStream {
             driver: RefCell::new(Some(driver)),
         }))

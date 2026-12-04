@@ -13,7 +13,10 @@ use lca_protocol::{
     CompletionRequest, ContentBlock, IdentityOutcome, LoginAnswer, LoginOption, MessageRole,
     ModelInfo, OauthCap, ProviderCap, ResponseGuard, StreamEvent, Usage,
 };
-use lca_subscription::{IdentityFailure, percent_encode, pkce_pair, post_json};
+use lca_subscription::{
+    AttemptFailure, Credentials, IdentityFailure, percent_encode, pkce_pair, post_json,
+    refresh_rejection_ends_the_login, single_flight, with_401_retry,
+};
 
 /// pi's public OAuth client id (its source carries it base64-encoded;
 /// decoded here once: it is a public client, not a secret, and ships
@@ -172,9 +175,8 @@ pub fn run_login(
 /// `logout`: clear the namespace (pi exposes no revoke for Claude
 /// subscription tokens; the Codex precedent).
 pub fn run_logout(cap: &dyn ProviderCap) -> IdentityOutcome {
-    for key in ["access", "refresh", "expires", "api_key"] {
-        let _ = cap.credentials_delete(key);
-    }
+    Credentials::clear(cap);
+    let _ = cap.credentials_delete("api_key");
     IdentityOutcome::Ok
 }
 
@@ -335,18 +337,22 @@ fn exchange_code(
             error_line(&text)
         )));
     }
-    store_tokens(cap, &text)
+    store_tokens(cap, &text, None).map(|_| ())
 }
 
-/// The JSON refresh (pi's `refreshAnthropicToken`).
-fn refresh_tokens(cap: &dyn ProviderCap) -> Result<(), IdentityFailure> {
-    let refresh = stored(cap, "refresh");
-    if refresh.is_empty() {
+/// The JSON refresh (pi's `refreshAnthropicToken`), under the one verdict and
+/// the one flight every refreshable provider uses (gh #633 §1/§2).
+///
+/// The rejection rule is the shared one, and it matters most here: this used to
+/// delete the refresh token on **any** non-2xx, so a transient `503` or `429`
+/// from the token endpoint logged the user out.
+fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String, IdentityFailure> {
+    let Some(refresh) = stored.refresh.clone() else {
         return Err(IdentityFailure(
             "the stored login is expired and there is no refresh token; run /login anthropic"
                 .to_string(),
         ));
-    }
+    };
     let url = endpoint(cap, "token_endpoint", TOKEN_URL);
     let (status, text) = post_json(
         cap,
@@ -358,45 +364,66 @@ fn refresh_tokens(cap: &dyn ProviderCap) -> Result<(), IdentityFailure> {
         }),
     )?;
     if !(200..300).contains(&status) {
-        for key in ["access", "refresh", "expires"] {
-            let _ = cap.credentials_delete(key);
+        if refresh_rejection_ends_the_login(status, &text) {
+            Credentials::clear(cap);
+            return Err(IdentityFailure(format!(
+                "token refresh failed; run /login anthropic ({})",
+                error_line(&text)
+            )));
         }
         return Err(IdentityFailure(format!(
-            "token refresh failed; run /login anthropic ({})",
+            "token refresh failed with status {status}; the login is kept ({})",
             error_line(&text)
         )));
     }
-    store_tokens(cap, &text)
+    store_tokens(cap, &text, Some(stored))
 }
 
-/// Persist one token reply (both exchange and refresh answer the same
-/// shape). pi keeps no account: the tokens are opaque, so neither do we.
-fn store_tokens(cap: &dyn ProviderCap, text: &str) -> Result<(), IdentityFailure> {
+/// Persist one token reply (both exchange and refresh answer the same shape):
+/// one record, written once (gh #633 §1). pi keeps no account: the tokens are
+/// opaque, so neither do we.
+fn store_tokens(
+    cap: &dyn ProviderCap,
+    text: &str,
+    previous: Option<&Credentials>,
+) -> Result<String, IdentityFailure> {
     let json: serde_json::Value =
         serde_json::from_str(text).map_err(|err| IdentityFailure(format!("token reply: {err}")))?;
     let access = json
         .get("access_token")
         .and_then(|value| value.as_str())
+        .filter(|token| !token.is_empty())
         .ok_or_else(|| IdentityFailure("no access token in the reply".to_string()))?
         .to_string();
+    // RFC 6749 §6: a refresh reply may omit the refresh token, and then the
+    // stored one is still the only valid one. A login reply must carry one.
     let refresh = json
         .get("refresh_token")
         .and_then(|value| value.as_str())
-        .ok_or_else(|| IdentityFailure("no refresh token in the reply".to_string()))?
-        .to_string();
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .or_else(|| previous.and_then(|stored| stored.refresh.clone()));
+    let Some(refresh) = refresh else {
+        return Err(IdentityFailure(
+            "no refresh token in the reply; re-run login and allow offline access".to_string(),
+        ));
+    };
     let expires_in = json
         .get("expires_in")
         .and_then(|value| value.as_u64())
         .unwrap_or(3600);
-    for (key, value) in [
-        ("access", access.as_str()),
-        ("refresh", refresh.as_str()),
-        ("expires", (now_epoch() + expires_in).to_string().as_str()),
-    ] {
-        cap.credentials_set(key, value)
-            .map_err(|err| IdentityFailure(format!("cannot store {key}: {err}")))?;
-    }
-    Ok(())
+    let next = Credentials {
+        access: access.clone(),
+        refresh: Some(refresh),
+        expires_at: now_epoch() + expires_in,
+    };
+    next.store(cap)
+        .map_err(|err| IdentityFailure(err.to_string()))?;
+    // A stored API key used to shadow the subscription forever: `/login` after
+    // an API-key login appeared to do nothing, because `access_token` reads the
+    // key first. Landing a subscription login retires the key (gh #633).
+    let _ = cap.credentials_delete("api_key");
+    Ok(access)
 }
 
 /// Seconds since the Unix epoch (bounds, labels, expiries).
@@ -431,35 +458,28 @@ fn error_line(text: &str) -> String {
         .unwrap_or_else(|| text.trim().chars().take(200).collect())
 }
 
-/// The subscription access token, refreshed first when it is within a
-/// minute of expiry (the kit's `access_token` shape, over the JSON
-/// refresh — an API key never reaches here).
-fn subscription_token(cap: &dyn ProviderCap) -> Result<String, IdentityFailure> {
-    let access = stored(cap, "access");
-    if access.is_empty() {
-        return Err(IdentityFailure(
-            "no anthropic login yet; run /login anthropic".to_string(),
-        ));
-    }
-    let expires: u64 = stored(cap, "expires").parse().unwrap_or(0);
-    if now_epoch() + 60 < expires {
-        return Ok(access);
-    }
-    refresh_tokens(cap)?;
-    let access = stored(cap, "access");
-    if access.is_empty() {
-        return Err(IdentityFailure(
-            "the refresh answered without a token; run /login anthropic".to_string(),
-        ));
-    }
-    Ok(access)
+fn no_login() -> IdentityFailure {
+    IdentityFailure("no anthropic login yet; run /login anthropic".to_string())
 }
 
-/// The credential for one call: a stored or environment API key wins
-/// (plain billing, no OAuth headers); otherwise the subscription token.
-/// Native only reads the environment — the sandbox must not see the
-/// host's (the openai-compatible precedent; the `[capabilities.env]`
-/// grant waits on #170).
+/// One refresh per provider at a time (gh #633 §1): concurrent callers share
+/// the winner's result instead of replaying a consumed refresh token.
+fn refresh_flight(cap: &dyn ProviderCap, force: bool) -> Result<String, IdentityFailure> {
+    single_flight("anthropic", || {
+        let stored = Credentials::load(cap).ok_or_else(no_login)?;
+        if !force && stored.is_fresh() {
+            return Ok(stored.access);
+        }
+        refresh_tokens(cap, &stored)
+    })
+}
+
+/// The credential for one call: a stored or environment API key wins (plain
+/// billing, no OAuth headers); otherwise the subscription token, refreshed
+/// first when it is within a minute of expiry.
+///
+/// Native only reads the environment — the sandbox must not see the host's (the
+/// openai-compatible precedent; the `[capabilities.env]` grant waits on #170).
 fn access_token(cap: &dyn ProviderCap) -> Result<(String, bool), IdentityFailure> {
     let key = stored(cap, "api_key");
     if !key.is_empty() {
@@ -471,7 +491,17 @@ fn access_token(cap: &dyn ProviderCap) -> Result<(String, bool), IdentityFailure
     {
         return Ok((key.trim().to_string(), false));
     }
-    subscription_token(cap).map(|token| (token, true))
+    let stored = Credentials::load(cap).ok_or_else(no_login)?;
+    if stored.is_fresh() {
+        return Ok((stored.access, true));
+    }
+    refresh_flight(cap, false).map(|token| (token, true))
+}
+
+/// Refresh even though the store believes the token is fresh: the server
+/// rejected it (gh #633 §2).
+fn force_refresh(cap: &dyn ProviderCap) -> Result<String, IdentityFailure> {
+    refresh_flight(cap, true)
 }
 
 /// The request headers: the key (an API key or the subscription access
@@ -538,8 +568,10 @@ pub type RequestParts = (String, Vec<(String, String)>, Vec<u8>, bool);
 pub fn build_request(
     cap: &dyn ProviderCap,
     request: &CompletionRequest,
+    token: &str,
+    oauth: bool,
 ) -> Result<RequestParts, StreamFailure> {
-    let (token, oauth) = access_token(cap).map_err(identity_failure)?;
+    let token = token.to_string();
     let system: String = request
         .messages
         .iter()
@@ -592,25 +624,26 @@ pub fn run_provider_stream(
     request: &CompletionRequest,
     emit: &mut dyn FnMut(StreamEvent) -> bool,
 ) -> Result<(), StreamFailure> {
-    let (url, headers, body_bytes, oauth) = build_request(cap, request)?;
-    let refs: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
-        .collect();
-    let mut driver = match MessagesDriver::open(cap, &url, &refs, &body_bytes) {
-        Ok(driver) => driver,
-        Err(failure) => {
-            if oauth && failure.message.contains("HTTP 401") {
-                // A rejected subscription must not short-circuit the
-                // next login or poison the next call (the kit's own
-                // purge shape; an API key has no trio to clear).
-                for key in ["access", "refresh", "expires"] {
-                    let _ = cap.credentials_delete(key);
-                }
-            }
-            return Err(failure);
-        }
-    };
+    let (token, oauth) = access_token(cap).map_err(identity_failure)?;
+    // Gh #633 §2: the one 401 rule. An API key cannot be refreshed, so it
+    // passes `None` and a 401 surfaces unchanged; a subscription token gets one
+    // refresh and one retry, and a second 401 asks the user to sign in again
+    // without deleting the login.
+    let mut driver = with_401_retry(
+        "anthropic",
+        oauth.then_some(token.as_str()),
+        |bearer| {
+            let token = bearer.unwrap_or(token.as_str());
+            let (url, headers, body_bytes, _) =
+                build_request(cap, request, token, oauth).map_err(AttemptFailure::transport)?;
+            let refs: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()))
+                .collect();
+            MessagesDriver::open(cap, &url, &refs, &body_bytes)
+        },
+        || force_refresh(cap),
+    )?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;
@@ -628,20 +661,29 @@ pub struct MessagesDriver<'a> {
     /// Owns the host handle: `handle()` for reads, closed in `Drop` (gh #577).
     guard: ResponseGuard<'a>,
     stream: lca_wire_anthropic::AnthropicStream,
-    buf: Vec<u8>,
+    /// The one shared SSE parser (gh #624 §2, gh #633 §3): bytes until a
+    /// complete frame exists, so a codepoint straddling a chunk boundary cannot
+    /// be corrupted and a CRLF or multi-line frame parses like any other.
+    parser: lca_protocol::sse::SseParser,
     pending: std::collections::VecDeque<StreamEvent>,
     finished: bool,
+    /// Whether any frame carried a `data:` payload: a 200 body with none is not
+    /// an empty answer (gh #359).
+    saw_frame: bool,
 }
 
 impl<'a> MessagesDriver<'a> {
     /// Send the request and check the status. A non-2xx response is
     /// read (bounded) and reported with its own message.
+    ///
+    /// The failure carries the status (gh #633 §2) so the caller's one 401 rule
+    /// can tell a rejected bearer from a bad request without parsing the copy.
     pub fn open(
         cap: &'a dyn ProviderCap,
         url: &str,
         headers: &[(&str, &str)],
         body: &[u8],
-    ) -> Result<MessagesDriver<'a>, StreamFailure> {
+    ) -> Result<MessagesDriver<'a>, AttemptFailure> {
         // Gh #577's follow-up (finding F1): **the guard goes on the line after the
         // fallible call that produced the handle.** Everything between here and the
         // driver construction can return early - the status read, and the error-body
@@ -685,58 +727,88 @@ impl<'a> MessagesDriver<'a> {
                 message.push_str(" retry-after: ");
                 message.push_str(value);
             }
-            return Err(StreamFailure {
-                message,
-                class: match status {
-                    401 | 403 => "auth",
-                    400..=499 => "invalid",
-                    _ => "transport",
+            return Err(AttemptFailure::answered(
+                status,
+                StreamFailure {
+                    message,
+                    class: match status {
+                        401 | 403 => "auth",
+                        400..=499 => "invalid",
+                        _ => "transport",
+                    },
+                    retryable: matches!(status, 429 | 500 | 502 | 503 | 529),
                 },
-                retryable: matches!(status, 429 | 500 | 502 | 503 | 529),
-            });
+            ));
         }
         Ok(MessagesDriver {
             cap,
             guard,
             stream: lca_wire_anthropic::AnthropicStream::new(),
-            buf: Vec::new(),
+            parser: lca_protocol::sse::SseParser::new(),
             pending: std::collections::VecDeque::new(),
             finished: false,
+            saw_frame: false,
         })
     }
 
-    /// Feed one decoded frame: `data:` lines concatenated,
-    /// everything else (`event:`, comments) skipped.
-    fn feed_frame(&mut self, frame: &str) {
-        let mut data = String::new();
-        for line in frame.lines() {
-            if let Some(payload) = line.strip_prefix("data:") {
-                data.push_str(payload.trim_start());
-                data.push('\n');
-            }
-        }
-        let data = data.trim_end();
-        if data.is_empty() || data == "[DONE]" {
+    /// One complete frame's payload into events.
+    ///
+    /// Gh #633 §3 is the regression this replaces: the old code split on
+    /// `b"\n\n"` only, so a CRLF stream (`\r\n\r\n`) never split, every frame
+    /// stayed in the buffer until EOF, the `data:` lines of the whole
+    /// completion joined into one string, and `serde_json::from_str` failed
+    /// into an `if let Ok` that dropped it - a clean empty reply. The shared
+    /// parser frames CRLF, and a payload that will not parse is **reported**
+    /// rather than discarded (received bytes are never silent).
+    fn handle_frame(&mut self, frame: &lca_protocol::sse::Frame) {
+        let payload = frame.data.trim();
+        if payload.is_empty() || payload == "[DONE]" {
             return;
         }
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
-            self.pending.extend(self.stream.feed(&value));
+        match serde_json::from_str::<serde_json::Value>(payload) {
+            Ok(value) => {
+                self.saw_frame = true;
+                self.pending.extend(self.stream.feed(&value));
+            }
+            Err(err) => {
+                let preview: String = payload.chars().take(120).collect();
+                self.pending.push_back(StreamEvent::Error {
+                    message: format!(
+                        "the provider's stream carried a frame that is not JSON ({err}); \
+                         it was not parsed: {preview:?}"
+                    ),
+                    retryable: false,
+                });
+            }
         }
     }
 
-    /// Split buffered bytes into blank-line-separated frames; at EOF
-    /// the trailing bytes are one last frame when non-blank.
-    fn push_chunk(&mut self, chunk: &[u8], eof: bool) {
-        self.buf.extend_from_slice(chunk);
-        loop {
-            let end = self.buf.windows(2).position(|pair| pair == b"\n\n");
-            let Some(end) = end else { break };
-            let frame: Vec<u8> = self.buf.drain(..end + 2).collect();
-            self.feed_frame(&String::from_utf8_lossy(&frame));
+    /// End of body: a tail that lost its blank line still parses (gh #359), and
+    /// a body that never carried a frame is reported, never read as an empty
+    /// answer.
+    fn finish_stream(&mut self) {
+        match self.parser.finish() {
+            lca_protocol::sse::Tail::Empty => {}
+            lca_protocol::sse::Tail::Frame(frame) => self.handle_frame(&frame),
+            lca_protocol::sse::Tail::Truncated(rest) => {
+                if !rest.trim().is_empty() {
+                    let preview: String = rest.chars().take(120).collect();
+                    self.pending.push_back(StreamEvent::Error {
+                        message: format!(
+                            "the provider's stream ended mid-frame; the trailing {len} bytes are \
+                             incomplete and were not parsed: {preview:?}",
+                            len = rest.len()
+                        ),
+                        retryable: false,
+                    });
+                }
+            }
         }
-        if eof && self.buf.iter().any(|byte| !byte.is_ascii_whitespace()) {
-            let tail: Vec<u8> = std::mem::take(&mut self.buf);
-            self.feed_frame(&String::from_utf8_lossy(&tail));
+        if !self.saw_frame {
+            self.pending.push_back(StreamEvent::Error {
+                message: "the provider's response was not a server-sent event stream".to_string(),
+                retryable: false,
+            });
         }
     }
 
@@ -751,10 +823,16 @@ impl<'a> MessagesDriver<'a> {
                 return None;
             }
             match self.cap.net_read_body(self.guard.handle(), 64 * 1024) {
-                Ok(Some(chunk)) => self.push_chunk(&chunk, false),
+                Ok(Some(chunk)) => {
+                    let mut frames: Vec<lca_protocol::sse::Frame> = Vec::new();
+                    self.parser.feed(&chunk, &mut |frame| frames.push(frame));
+                    for frame in frames {
+                        self.handle_frame(&frame);
+                    }
+                }
                 Ok(None) => {
                     self.finished = true;
-                    self.push_chunk(&[], true);
+                    self.finish_stream();
                 }
                 Err(err) => {
                     self.finished = true;

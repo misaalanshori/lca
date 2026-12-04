@@ -10,10 +10,6 @@ mod common;
 
 use common::{mock_server, sandbox};
 
-fn stored(cap: &Arc<lca_tools::Capabilities>, key: &str) -> Option<String> {
-    lca_protocol::ProviderCap::credentials_get(cap.as_ref(), key)
-}
-
 fn drive_login(
     cap: &Arc<lca_tools::Capabilities>,
 ) -> Result<lca_protocol::IdentityOutcome, String> {
@@ -69,9 +65,13 @@ fn device_login_stores_the_token_triple() {
     );
     let outcome = drive_login(&cap).expect("login runs");
     assert_eq!(outcome, lca_protocol::IdentityOutcome::Ok);
-    assert_eq!(stored(&cap, "access"), Some("kimi-access".to_string()));
-    assert_eq!(stored(&cap, "refresh"), Some("kimi-refresh".to_string()));
-    assert!(stored(&cap, "expires").is_some(), "an expiry lands");
+    // Gh #633 §1: the triple is one record, written in one step. The three
+    // independent keys are what allowed a read to pair a new access token with
+    // an old refresh token.
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record is stored");
+    assert_eq!(record.access, "kimi-access");
+    assert_eq!(record.refresh.as_deref(), Some("kimi-refresh"));
+    assert!(record.expires_at > 0, "an expiry lands");
     assert!(cap.denials().is_empty(), "everything was granted");
 }
 

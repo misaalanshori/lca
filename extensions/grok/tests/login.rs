@@ -104,7 +104,8 @@ fn login_loopback_stores_tokens_and_the_userinfo_account() {
     let outcome = drive_login_loopback(&cap).expect("login runs");
     assert_eq!(outcome, lca_protocol::IdentityOutcome::Ok);
     assert_eq!(stored(&cap, "account_id"), Some("mock-acct-1".to_string()));
-    assert!(stored(&cap, "access").is_some());
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert!(!record.access.is_empty());
     assert!(
         !mock.requests_of("code_verifier").is_empty(),
         "verifier crossed"

@@ -113,11 +113,12 @@ fn early_error_during_open_closes_the_response_handle() {
         StatusCall::Answer(500),
         Some(CapabilityError::Timeout("read timed out".to_string())),
     );
-    let outcome = ResponseStreamDriver::open(&cap, "https://x.test/v1", &[], b"{}", &|| {});
+    let outcome = ResponseStreamDriver::open(&cap, "https://x.test/v1", &[], b"{}");
     match outcome {
-        Err(failure) => assert!(
-            failure.retryable,
-            "a timeout is a transport failure a retry could heal: {failure:?}"
+        Err(attempt) => assert!(
+            attempt.failure.retryable,
+            "a timeout is a transport failure a retry could heal: {:?}",
+            attempt.failure
         ),
         Ok(_) => panic!("a 500 with a failing body read must not open a driver"),
     }
@@ -137,7 +138,7 @@ fn early_error_during_open_closes_the_response_handle() {
 #[test]
 fn a_failing_status_call_closes_the_response_handle() {
     let cap = CountingCap::new(StatusCall::Fail, None);
-    let outcome = ResponseStreamDriver::open(&cap, "https://x.test/v1", &[], b"{}", &|| {});
+    let outcome = ResponseStreamDriver::open(&cap, "https://x.test/v1", &[], b"{}");
     assert!(
         outcome.is_err(),
         "a failing status read cannot open a driver"
@@ -154,7 +155,7 @@ fn a_failing_status_call_closes_the_response_handle() {
 #[test]
 fn a_successful_open_closes_the_handle_exactly_once_on_drop() {
     let cap = CountingCap::new(StatusCall::Answer(200), None);
-    let driver = ResponseStreamDriver::open(&cap, "https://x.test/v1", &[], b"{}", &|| {})
+    let driver = ResponseStreamDriver::open(&cap, "https://x.test/v1", &[], b"{}")
         .expect("a 200 body opens");
     assert_eq!(
         cap.closes(),
@@ -175,9 +176,10 @@ fn a_successful_open_closes_the_handle_exactly_once_on_drop() {
 #[test]
 fn a_non_two_hundred_status_still_reports_its_own_class() {
     let cap = CountingCap::new(StatusCall::Answer(500), None);
-    let failure = ResponseStreamDriver::open(&cap, "https://x.test/v1", &[], b"{}", &|| {})
+    let failure = ResponseStreamDriver::open(&cap, "https://x.test/v1", &[], b"{}")
         .err()
-        .expect("a 500 is a failure");
+        .expect("a 500 is a failure")
+        .failure;
     assert_eq!(failure.class, "transport", "{failure:?}");
     assert!(failure.retryable, "500 is retryable: {failure:?}");
     assert_eq!(

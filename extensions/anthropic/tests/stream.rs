@@ -183,10 +183,15 @@ fn an_api_key_turn_carries_no_subscription_identity() {
     );
 }
 
-// Verifies: gh #183 - a rejected subscription purges the trio, so the
-// next call re-authenticates instead of looping on a dead token.
+// Verifies: gh #633 §2 - a 401 on a subscription call refreshes once and
+// retries the request with the new token.
+//
+// This is the row that replaced "a rejected subscription purges its tokens"
+// (gh #183's shape): deleting a valid refresh token on an inference 401 is the
+// defect, not the fix. The old row asserted the purge; the new contract is that
+// a 401 is recoverable and a *second* one asks the user to sign in again.
 #[test]
-fn a_rejected_subscription_purges_its_tokens() {
+fn a_401_refreshes_and_retries_exactly_once() {
     let mock = mock_server();
     mock.fail_once(
         "/v1/messages",
@@ -195,23 +200,92 @@ fn a_rejected_subscription_purges_its_tokens() {
             r#"{"type":"error","error":{"type":"authentication_error","message":"invalid token"}}"#,
         ),
     );
-    let cap = live_cap(&mock, "purge");
+    let cap = live_cap(&mock, "retry-401");
     let request = user_request("claude-3-5-sonnet");
     let mut events = Vec::new();
-    let outcome = anthropic::run_provider_stream(cap.as_ref(), &request, &mut |event| {
+    anthropic::run_provider_stream(cap.as_ref(), &request, &mut |event| {
         events.push(event);
         true
-    });
-    assert!(outcome.is_err(), "the 401 surfaces");
-    let err = outcome.expect_err("surfaces");
+    })
+    .expect("the refresh and retry recover the turn");
+
+    let calls = mock.requests_of("/v1/messages");
+    assert_eq!(calls.len(), 2, "one call, one retry: {calls:?}");
     assert!(
-        err.message.contains("invalid token"),
-        "the nested message reads: {}",
+        calls[1].contains("mock-access"),
+        "the retry carries the refreshed token, got: {}",
+        calls[1]
+    );
+    assert_eq!(
+        mock.requests_of("/token").len(),
+        1,
+        "exactly one refresh, not a loop"
+    );
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert_eq!(
+        record.access, "mock-access",
+        "the rotated token is what the record holds"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, lca_protocol::StreamEvent::TextDelta { .. })),
+        "the retried stream still produced text"
+    );
+}
+
+// Verifies: gh #633 §2 - a second 401 asks the user to sign in again and keeps
+// the credential. The old behaviour deleted it, which is the "the tool is
+// broken until I re-login" symptom.
+#[test]
+fn a_second_401_asks_the_user_to_sign_in_again_and_keeps_the_credential() {
+    let mock = mock_server();
+    for _ in 0..2 {
+        mock.fail_once(
+            "/v1/messages",
+            401,
+            Some(
+                r#"{"type":"error","error":{"type":"authentication_error","message":"invalid token"}}"#,
+            ),
+        );
+    }
+    let cap = live_cap(&mock, "retry-401-twice");
+    let request = user_request("claude-3-5-sonnet");
+    let err = anthropic::run_provider_stream(cap.as_ref(), &request, &mut |_| true)
+        .expect_err("refused twice");
+    assert_eq!(err.class, "auth");
+    assert!(!err.retryable);
+    assert!(
+        err.message.contains("/login anthropic") && err.message.contains("kept"),
+        "the copy says what to do and that nothing was deleted, got: {}",
         err.message
     );
     assert!(
-        lca_protocol::ProviderCap::credentials_get(cap.as_ref(), "access").is_none(),
-        "the trio purges"
+        lca_subscription::Credentials::load(cap.as_ref()).is_some(),
+        "a second 401 must not delete the login"
+    );
+}
+
+// Verifies: gh #633 §2 - a 401 on an API-key call does not refresh: a key
+// cannot be refreshed, so the refusal surfaces as it arrived.
+#[test]
+fn a_401_on_an_api_key_call_does_not_refresh() {
+    let mock = mock_server();
+    mock.fail_once(
+        "/v1/messages",
+        401,
+        Some(r#"{"error":{"message":"bad key"}}"#),
+    );
+    let cap = sandbox("anthropic", "key-401", &mock, anthropic::manifest_grants());
+    cap.credentials_set("api_key", "sk-ant-test").expect("seed");
+    let request = user_request("claude-3-5-sonnet");
+    let err = anthropic::run_provider_stream(cap.as_ref(), &request, &mut |_| true)
+        .expect_err("the refusal surfaces");
+    assert!(err.message.contains("bad key"), "got: {}", err.message);
+    assert_eq!(
+        mock.requests_of("/token").len(),
+        0,
+        "no token endpoint call for a key"
     );
 }
 
@@ -284,7 +358,7 @@ fn a_throttled_response_carries_its_retry_after() {
         reads: std::sync::Mutex::new(0),
     };
     let err = match anthropic::MessagesDriver::open(&cap, "https://mock/v1/messages", &[], b"{}") {
-        Err(err) => err,
+        Err(err) => err.failure,
         Ok(_) => panic!("the 429 surfaces"),
     };
     assert!(err.retryable, "a 429 stays retryable");
@@ -396,7 +470,7 @@ impl lca_protocol::ProviderCap for LifecycleCap {
 fn the_retry_after_header_is_read_before_the_handle_closes() {
     let cap = LifecycleCap::throttled(Some("7"));
     let err = match anthropic::MessagesDriver::open(&cap, "https://mock/v1/messages", &[], b"{}") {
-        Err(err) => err,
+        Err(err) => err.failure,
         Ok(_) => panic!("the 429 surfaces"),
     };
     assert!(err.retryable, "a 429 stays retryable");
@@ -426,7 +500,7 @@ fn the_handle_is_closed_after_the_headers_are_read() {
 fn a_throttle_without_the_header_carries_no_delay() {
     let cap = LifecycleCap::throttled(None);
     let err = match anthropic::MessagesDriver::open(&cap, "https://mock/v1/messages", &[], b"{}") {
-        Err(err) => err,
+        Err(err) => err.failure,
         Ok(_) => panic!("the 429 surfaces"),
     };
     assert!(
@@ -444,7 +518,7 @@ fn a_throttle_without_the_header_carries_no_delay() {
 fn an_http_date_retry_after_rides_verbatim() {
     let cap = LifecycleCap::throttled(Some("Wed, 21 Oct 2026 07:28:00 GMT"));
     let err = match anthropic::MessagesDriver::open(&cap, "https://mock/v1/messages", &[], b"{}") {
-        Err(err) => err,
+        Err(err) => err.failure,
         Ok(_) => panic!("the 429 surfaces"),
     };
     assert!(

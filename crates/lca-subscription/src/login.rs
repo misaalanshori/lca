@@ -4,6 +4,7 @@
 use lca_protocol::{IdentityOutcome, OauthCap, ProviderCap};
 
 use crate::IdentityFailure;
+use crate::credentials::Credentials;
 use crate::crypto::{base64url, percent, random_bytes};
 use crate::json_error_message;
 use crate::spec::{AccountStrategy, OAuthSpec, endpoint, stored};
@@ -121,18 +122,18 @@ pub fn run_login(
             account_from_userinfo(cap, &url, &access, field)?
         }
     };
-    for (key, value) in [
-        ("access", access.as_str()),
-        ("refresh", refresh.as_str()),
-        (
-            "expires",
-            (crate::now_epoch() + expires_in).to_string().as_str(),
-        ),
-        ("account_id", account.as_str()),
-    ] {
-        cap.credentials_set(key, value)
-            .map_err(|err| IdentityFailure(format!("cannot store {key}: {err}")))?;
+    // One atomic write for the triple (gh #633 §1): a login can no longer be
+    // read half-written, and the account id - which never rotates with it -
+    // stays its own key.
+    Credentials {
+        access,
+        refresh: Some(refresh),
+        expires_at: crate::now_epoch() + expires_in,
     }
+    .store(cap)
+    .map_err(|err| IdentityFailure(err.to_string()))?;
+    cap.credentials_set("account_id", &account)
+        .map_err(|err| IdentityFailure(format!("cannot store the account id: {err}")))?;
     Ok(IdentityOutcome::Ok)
 }
 
@@ -141,8 +142,17 @@ pub fn run_login(
 /// local state is what the user asked about.
 pub fn run_logout(cap: &dyn ProviderCap, spec: &OAuthSpec) -> IdentityOutcome {
     if let Some(revoke) = spec.revoke_endpoint {
-        // RFC 7009 shape (the refresh token, like fx revokes).
-        let refresh = stored(cap, "refresh");
+        // RFC 7009 shape (the refresh token, like fx revokes). Read from the
+        // record first (gh #633 §1): a rotated login keeps its refresh token
+        // there, and a bare `stored(cap, "refresh")` lookup would find nothing
+        // and quietly skip the revoke.
+        let refresh = Credentials::load(cap)
+            .and_then(|stored| stored.refresh)
+            .or_else(|| {
+                let legacy = stored(cap, "refresh");
+                (!legacy.is_empty()).then_some(legacy)
+            })
+            .unwrap_or_default();
         if !refresh.is_empty() {
             let url = endpoint(cap, "revoke_endpoint", revoke);
             let _ = post_form(
@@ -152,10 +162,9 @@ pub fn run_logout(cap: &dyn ProviderCap, spec: &OAuthSpec) -> IdentityOutcome {
             );
         }
     }
-    for key in ["access", "refresh", "expires", "account_id"] {
-        if cap.credentials_delete(key).is_err() {
-            // A missing key is already the desired end state.
-        }
+    Credentials::clear(cap);
+    if cap.credentials_delete("account_id").is_err() {
+        // A missing key is already the desired end state.
     }
     IdentityOutcome::Ok
 }

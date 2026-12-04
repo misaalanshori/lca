@@ -184,9 +184,12 @@ fn a_200_stores_the_new_tokens_and_purges_nothing() {
     );
     let token = lca_subscription::access_token(&cap, &spec()).expect("refreshed");
     assert_eq!(token, "fresh-access");
-    assert_eq!(cap.get("access").as_deref(), Some("fresh-access"));
-    assert_eq!(cap.get("refresh").as_deref(), Some("fresh-refresh"));
-    assert!(cap.has("expires"));
+    // Gh #633 §1: one record, one value. The three keys the old store wrote
+    // are no longer where a rotation lands.
+    let stored = lca_subscription::Credentials::load(&cap).expect("the record");
+    assert_eq!(stored.access, "fresh-access");
+    assert_eq!(stored.refresh.as_deref(), Some("fresh-refresh"));
+    assert!(stored.expires_at > 0, "the expiry is part of the record");
 }
 
 // Verifies: gh #315 - a 500 does not purge: a transient server failure says

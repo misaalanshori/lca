@@ -161,15 +161,23 @@ pub fn run_provider_stream(
         "{}{RESPONSES_PATH}",
         endpoint(cap, "api_base", SPEC.api_base).trim_end_matches('/')
     );
-    let headers = headers(&account_id, &request.model, &token);
-    let refs: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(key, value)| (key.as_str(), value.as_str()))
-        .collect();
-    let mut driver =
-        lca_wire_openai::ResponseStreamDriver::open(cap, &url, &refs, &body_bytes, &|| {
-            lca_subscription::purge_tokens(cap)
-        })?;
+    // Gh #633 §2: the one 401 rule. A rejected bearer buys one refresh and one
+    // retry; a second refusal asks the user to sign in again and keeps the
+    // login (the old shape purged the credential on the first 401).
+    let mut driver = lca_subscription::with_401_retry(
+        "grok",
+        Some(&token),
+        |bearer| {
+            let token = bearer.unwrap_or(&token);
+            let headers = crate::headers(&account_id, &request.model, token);
+            let refs: Vec<(&str, &str)> = headers
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()))
+                .collect();
+            lca_wire_openai::ResponseStreamDriver::open(cap, &url, &refs, &body_bytes)
+        },
+        || lca_subscription::force_refresh(cap, &SPEC),
+    )?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;

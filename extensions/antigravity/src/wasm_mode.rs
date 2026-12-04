@@ -349,8 +349,25 @@ impl CompletionGuest for AntigravityWasm {
                 .map(|pair| (pair.key.clone(), pair.value.clone()))
                 .collect(),
         };
-        let driver = crate::StreamDriver::open(&GUEST_CAP, &protocol_request)
-            .map_err(|failure| failure.message)?;
+        // Gh #633 §2: the same one 401 rule as the native path, applied at open
+        // time (the guest hands back a stream resource).
+        let token = crate::access_token(&GUEST_CAP).map_err(|err| err.0)?;
+        let driver = lca_subscription::with_401_retry(
+            "antigravity",
+            Some(&token),
+            |bearer| {
+                crate::StreamDriver::open(
+                    &GUEST_CAP,
+                    &protocol_request,
+                    bearer.unwrap_or(token.as_str()),
+                )
+            },
+            || {
+                crate::force_refresh(&GUEST_CAP)
+                    .map_err(|err| lca_subscription::IdentityFailure(err.0))
+            },
+        )
+        .map_err(|failure| failure.message)?;
         Ok(CompletionStream::new(QueuedStream {
             driver: RefCell::new(Some(driver)),
         }))

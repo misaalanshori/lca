@@ -79,7 +79,7 @@ impl ProviderCap for ChunkCap {
 
 /// Every event the driver yields, errors included as `Err` messages.
 fn drive(cap: &ChunkCap) -> (Vec<StreamEvent>, Vec<String>) {
-    let mut driver = ResponseStreamDriver::open(cap, "http://x/y", &[], b"{}", &|| {})
+    let mut driver = ResponseStreamDriver::open(cap, "http://x/y", &[], b"{}")
         .expect("the fake opens successfully");
     let mut events = Vec::new();
     let mut errors = Vec::new();
@@ -232,8 +232,7 @@ fn a_split_codepoint_arrives_intact_through_the_driver() {
 #[test]
 fn the_zero_frame_error_is_a_non_retryable_transport_failure() {
     let cap = ChunkCap::new(200, vec![b""]);
-    let mut driver =
-        ResponseStreamDriver::open(&cap, "http://x/y", &[], b"{}", &|| {}).expect("opens");
+    let mut driver = ResponseStreamDriver::open(&cap, "http://x/y", &[], b"{}").expect("opens");
     let mut saw_error_event = false;
     while let Some(next) = driver.next_event() {
         match next {

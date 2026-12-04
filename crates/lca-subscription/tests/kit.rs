@@ -294,7 +294,11 @@ fn the_kit_login_exchanges_and_stores() {
         cap.credentials_get("account_id"),
         Some("acct-1".to_string())
     );
-    assert!(cap.credentials_get("access").is_some());
+    // Gh #633 §1: the triple is one record, written atomically; the three
+    // independent keys are gone.
+    let stored = lca_subscription::Credentials::load(cap.as_ref()).expect("the record is stored");
+    assert_eq!(stored.access, jwt("acct-1"));
+    assert_eq!(stored.refresh.as_deref(), Some("ref-1"));
 }
 
 // Verifies: gh #63 - a state mismatch fails the login before any

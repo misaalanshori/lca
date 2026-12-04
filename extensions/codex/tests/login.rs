@@ -122,8 +122,10 @@ fn login_paste_stores_tokens_and_the_jwt_account() {
     let outcome = drive_login_paste(&cap).expect("login runs");
     assert_eq!(outcome, lca_protocol::IdentityOutcome::Ok);
     assert_eq!(stored(&cap, "account_id"), Some("acct-codex-1".to_string()));
-    assert!(stored(&cap, "access").is_some());
-    assert!(stored(&cap, "refresh").is_some());
+    // Gh #633 §1: one record, one atomic write.
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert!(!record.access.is_empty());
+    assert!(record.refresh.is_some());
     assert!(
         !mock.requests_of("code_verifier").is_empty(),
         "verifier crossed"

@@ -15,6 +15,10 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 lca-protocol = { path = "../../crates/lca-protocol" }
 lca-wire-openai = { path = "../../crates/lca-wire-openai" }
+# The shared credential record, the single-flight refresh and the one 401 rule
+# (gh #633): this provider keeps its own token exchange (Google's JSON shape),
+# and the rotation guard is the same defect class as the subscription kit's.
+lca-subscription = { path = "../../crates/lca-subscription" }
 serde_json.workspace = true
 # PKCE S256 (RFC 7636): the code challenge is a SHA-256 of the verifier.
 sha2.workspace = true

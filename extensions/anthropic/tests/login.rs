@@ -80,9 +80,11 @@ fn browser_login_stores_the_token_triple_over_json() {
     let cap = sandbox("anthropic", "browser", &mock, anthropic::manifest_grants());
     let outcome = drive_browser_login(&cap).expect("login runs");
     assert_eq!(outcome, lca_protocol::IdentityOutcome::Ok);
-    assert_eq!(stored(&cap, "access"), Some("mock-access".to_string()));
-    assert_eq!(stored(&cap, "refresh"), Some("mock-refresh".to_string()));
-    assert!(stored(&cap, "expires").is_some());
+    // Gh #633 §1: one record, written once.
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert_eq!(record.access, "mock-access");
+    assert_eq!(record.refresh.as_deref(), Some("mock-refresh"));
+    assert!(record.expires_at > 0);
     let exchanges = mock.requests_of("/token");
     assert_eq!(exchanges.len(), 1, "one exchange: {exchanges:?}");
     assert!(
@@ -156,7 +158,8 @@ fn copy_code_login_exchanges_against_the_platform_redirect() {
         std::thread::sleep(Duration::from_millis(100));
     };
     outcome.expect("copy-code login runs");
-    assert_eq!(stored(&cap, "access"), Some("mock-access".to_string()));
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert_eq!(record.access, "mock-access");
     let exchanges = mock.requests_of("/token");
     assert_eq!(exchanges.len(), 1, "one exchange: {exchanges:?}");
     assert!(

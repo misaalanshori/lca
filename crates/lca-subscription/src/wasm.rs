@@ -399,17 +399,27 @@ macro_rules! subscription_wasm_dispatcher {
                 $endpoint(&GUEST_CAP, "api_base", $spec.api_base).trim_end_matches('/'),
                 $responses_path
             );
-            let headers = $headers(&account_id, &request.model, &token);
-            let refs: Vec<(&str, &str)> = headers
-                .iter()
-                .map(|(key, value)| (key.as_str(), value.as_str()))
-                .collect();
-            ::lca_wire_openai::ResponseStreamDriver::open(
-                &GUEST_CAP,
-                &url,
-                &refs,
-                &body_bytes,
-                &|| ::lca_subscription::purge_tokens(&GUEST_CAP),
+            // Gh #633 §2: the same one 401 rule as the native path, applied at
+            // open time (the guest hands back a stream resource, so the retry
+            // has to land before it is constructed).
+            ::lca_subscription::with_401_retry(
+                $spec.name,
+                Some(&token),
+                |bearer| {
+                    let headers =
+                        $headers(&account_id, &request.model, bearer.unwrap_or(&token));
+                    let refs: Vec<(&str, &str)> = headers
+                        .iter()
+                        .map(|(key, value)| (key.as_str(), value.as_str()))
+                        .collect();
+                    ::lca_wire_openai::ResponseStreamDriver::open(
+                        &GUEST_CAP,
+                        &url,
+                        &refs,
+                        &body_bytes,
+                    )
+                },
+                || ::lca_subscription::force_refresh(&GUEST_CAP, &$spec),
             )
         }
 

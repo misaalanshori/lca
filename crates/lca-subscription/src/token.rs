@@ -1,32 +1,37 @@
 //! Credential lifecycle: reading, refreshing, purging, and the account id
-//! (gh #567: split out of `lib.rs` by OAuth concern).
+//! (gh #567 split this out of `lib.rs` by OAuth concern; gh #633 §1 replaced
+//! the three-key store with one record and one in-flight refresh).
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use lca_protocol::ProviderCap;
 
 use crate::IdentityFailure;
+use crate::credentials::{Credentials, RotationNotStored};
 use crate::crypto::base64url_decode;
 use crate::json_error_message;
-use crate::spec::{OAuthSpec, endpoint, stored};
-use crate::transport::post_form;
+use crate::spec::{OAuthSpec, endpoint};
 
-/// Clear the stored tokens after a rejection: a revoked or expired
-/// token must not short-circuit the next login or poison the next
-/// call. Best effort — the caller's error carries the news.
+/// Clear the stored login after a rejection: a revoked or expired token must
+/// not short-circuit the next login or poison the next call. Best effort — the
+/// caller's error carries the news.
+///
+/// Clears the record and the legacy keys it replaced (gh #633 §1), so a purge
+/// cannot leave a half of the old trio behind for a later fallback read.
 pub fn purge_tokens(cap: &dyn ProviderCap) {
-    for key in ["access", "refresh", "expires"] {
-        let _ = cap.credentials_delete(key);
-    }
+    Credentials::clear(cap);
 }
 
-/// Whether a refresh rejection means the grant itself is dead
-/// (gh #315): RFC 6749 §5.2's `invalid_grant`.
+/// Whether a refresh rejection means the grant itself is dead (gh #315):
+/// RFC 6749 §5.2's `invalid_grant`.
 ///
 /// Read from the parsed `error` FIELD, never from the body text: the
 /// description of an unrelated failure can contain the same words, and
 /// signing a user out over a server-side error is worse than the error.
 /// An unparseable body is not a verdict either - the conservative
 /// direction is one more failed call, not a forced re-login.
-pub(crate) fn refresh_grant_is_dead(body: &str) -> bool {
+pub fn refresh_grant_is_dead(body: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(body)
         .ok()
         .and_then(|json| {
@@ -37,54 +42,172 @@ pub(crate) fn refresh_grant_is_dead(body: &str) -> bool {
         .is_some_and(|error| error == "invalid_grant")
 }
 
-/// The access token, refreshed first when it is within a minute of
-/// expiry and a refresh token exists (FR-PROV-5). A rejected refresh
-/// purges, so the next call re-authenticates instead of looping.
+/// The one verdict on a rejected refresh (gh #633 §1): does this end the login?
+///
+/// `401`/`403` say the client or the grant is not acceptable, and RFC 6749
+/// §5.2's `400 invalid_grant` says the refresh token itself is dead or revoked.
+/// Everything else - a `429`, a `5xx`, a network failure, a `400` naming a
+/// different error - says nothing about the token's validity, and purging there
+/// would force a re-login over an outage (the defect anthropic shipped: a
+/// transient `503` deleted a good refresh token).
+pub fn refresh_rejection_ends_the_login(status: u16, body: &str) -> bool {
+    status == 401 || status == 403 || (status == 400 && refresh_grant_is_dead(body))
+}
+
+/// The access token, refreshed first when it is within the skew window of its
+/// expiry and a refresh token exists (FR-PROV-5). A rejected refresh purges, so
+/// the next call re-authenticates instead of looping.
 pub fn access_token(cap: &dyn ProviderCap, spec: &OAuthSpec) -> Result<String, IdentityFailure> {
-    let access = stored(cap, "access");
-    if access.is_empty() {
-        return Err(IdentityFailure(format!(
-            "no {} login yet; run /login {}",
-            spec.name, spec.name
-        )));
+    let stored = Credentials::load(cap).ok_or_else(|| no_login(spec))?;
+    if stored.is_fresh() {
+        return Ok(stored.access);
     }
-    let expires: u64 = stored(cap, "expires").parse().unwrap_or(0);
-    if crate::now_epoch() + 60 < expires {
-        return Ok(access);
+    refresh_flight(cap, spec, false)
+}
+
+/// Refresh the login even though the store believes the access token is fresh.
+///
+/// This is what a 401 on a model request calls (gh #633 §2): the server
+/// rejected a token the clock still trusts, so the clock is not the authority.
+///
+/// Shares the single flight with [`access_token`]: a concurrent expiry refresh
+/// and a concurrent 401 refresh for one provider are one exchange, not two, and
+/// the losers of the OAuth 2.1 refresh-token rotation receive the winner's
+/// token rather than replaying a token the server has already invalidated.
+pub fn force_refresh(cap: &dyn ProviderCap, spec: &OAuthSpec) -> Result<String, IdentityFailure> {
+    refresh_flight(cap, spec, true)
+}
+
+fn no_login(spec: &OAuthSpec) -> IdentityFailure {
+    IdentityFailure(format!(
+        "no {} login yet; run /login {}",
+        spec.name, spec.name
+    ))
+}
+
+fn expired_without_refresh(spec: &OAuthSpec) -> IdentityFailure {
+    IdentityFailure(format!(
+        "the stored {} token is expired and there is no refresh token; run /login {}",
+        spec.name, spec.name
+    ))
+}
+
+/// One in-flight refresh for one provider.
+///
+/// Followers do not touch the store: they await the leader's outcome and
+/// receive the same value. A mutex around the write would let every waiter
+/// re-read the store and start its own exchange on a stale read, which is
+/// exactly the rotation race this type exists to remove.
+struct Flight {
+    outcome: Mutex<Option<Result<String, IdentityFailure>>>,
+    ready: Condvar,
+}
+
+/// The refresh currently in flight, per provider name. A `static` because the
+/// provider's capability views are per-instance objects over one shared
+/// credential store: two of them refreshing at once must still be one exchange.
+static FLIGHTS: Mutex<BTreeMap<&'static str, Arc<Flight>>> = Mutex::new(BTreeMap::new());
+
+/// Lock without panicking: poisoning is a previous holder's panic, and the map
+/// (or the slot) is still perfectly usable (S3: one poison-tolerant style).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Run `refresh` once for this provider name, or await the run already in
+/// flight (gh #633 §1).
+///
+/// Public because a provider that keeps its own refresh exchange (antigravity's
+/// Google token endpoint, kimi's backoff, anthropic's JSON body) still needs the
+/// same rotation guard: two concurrent refreshes of one single-use refresh token
+/// is the defect, wherever the exchange lives. The key is the provider name, so
+/// two providers never share a flight.
+pub fn single_flight(
+    name: &'static str,
+    refresh: impl FnOnce() -> Result<String, IdentityFailure>,
+) -> Result<String, IdentityFailure> {
+    let (flight, leading) = {
+        let mut flights = lock(&FLIGHTS);
+        match flights.get(name) {
+            Some(existing) => (Arc::clone(existing), false),
+            None => {
+                let fresh = Arc::new(Flight {
+                    outcome: Mutex::new(None),
+                    ready: Condvar::new(),
+                });
+                flights.insert(name, Arc::clone(&fresh));
+                (fresh, true)
+            }
+        }
+    };
+    if leading {
+        let outcome = refresh();
+        {
+            let mut slot = lock(&flight.outcome);
+            *slot = Some(outcome.clone());
+        }
+        flight.ready.notify_all();
+        // Publish nothing to a later caller: the next one must re-read the
+        // store (which now holds the result), not inherit a stale verdict. Only
+        // our own entry is removed - a concurrent purge/refresh cycle cannot
+        // have replaced it while we held it.
+        let mut flights = lock(&FLIGHTS);
+        if flights
+            .get(name)
+            .is_some_and(|current| Arc::ptr_eq(current, &flight))
+        {
+            flights.remove(name);
+        }
+        return outcome;
     }
-    let refresh = stored(cap, "refresh");
-    if refresh.is_empty() {
-        return Err(IdentityFailure(format!(
-            "the stored {} token is expired and there is no refresh token; run /login {}",
-            spec.name, spec.name
-        )));
+    let mut slot = lock(&flight.outcome);
+    loop {
+        if let Some(outcome) = slot.clone() {
+            return outcome;
+        }
+        slot = flight
+            .ready
+            .wait(slot)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
     }
+}
+
+/// Read the record, decide whether it needs a refresh, and perform one - all
+/// inside the flight, so a caller that waited on someone else's refresh does
+/// not refresh again on a value it read before the rotation landed.
+fn refresh_flight(
+    cap: &dyn ProviderCap,
+    spec: &OAuthSpec,
+    force: bool,
+) -> Result<String, IdentityFailure> {
+    single_flight(spec.name, || {
+        let stored = Credentials::load(cap).ok_or_else(|| no_login(spec))?;
+        // Another caller's refresh may have landed between the read above the
+        // flight and this one: then there is nothing to do.
+        if !force && stored.is_fresh() {
+            return Ok(stored.access);
+        }
+        let refresh = stored
+            .refresh_token()
+            .ok_or_else(|| expired_without_refresh(spec))?
+            .to_string();
+        exchange(cap, spec, &stored, &refresh)
+    })
+}
+
+/// The refresh POST and the record write.
+fn exchange(
+    cap: &dyn ProviderCap,
+    spec: &OAuthSpec,
+    stored: &Credentials,
+    refresh: &str,
+) -> Result<String, IdentityFailure> {
     let url = endpoint(cap, "token_endpoint", spec.token_endpoint);
-    let (status, text) = post_form(
-        cap,
-        &url,
-        &[
-            ("grant_type", "refresh_token"),
-            ("client_id", spec.client_id),
-            ("refresh_token", &refresh),
-        ],
-    )?;
+    let (status, text) = post_form_refresh(cap, &url, spec, refresh)?;
     if !(200..300).contains(&status) {
-        // Gh #315: an expired or revoked refresh token is RFC 6749
-        // §5.2's **400 `invalid_grant`**, not a 401 - the transport
-        // authenticated fine and the request was well formed; the grant
-        // itself is dead. Purging only on 401 left the dead token in
-        // place, so every later turn retried it, got the same 400, and
-        // the user was trapped in a refresh loop whose only exit was
-        // knowing that `/logout` exists.
-        //
-        // The verdict reads the parsed `error` field, never a substring
-        // of the body: a server-side error that merely mentions the
-        // words must not sign the user out. Every other 4xx keeps the
-        // credentials, because a wrong client id or a malformed request
-        // says nothing about whether the token is still good, and a
-        // spurious purge costs the user a full re-login.
-        if status == 401 || (status == 400 && refresh_grant_is_dead(&text)) {
+        if refresh_rejection_ends_the_login(status, &text) {
             purge_tokens(cap);
             return Err(IdentityFailure(format!(
                 "the {} session has expired or was revoked; run /login {} to sign in again",
@@ -101,21 +224,58 @@ pub fn access_token(cap: &dyn ProviderCap, spec: &OAuthSpec) -> Result<String, I
     let access = json
         .get("access_token")
         .and_then(|value| value.as_str())
+        .filter(|token| !token.is_empty())
         .ok_or_else(|| IdentityFailure("refresh returned no access token".to_string()))?
         .to_string();
     let expires_in = json
         .get("expires_in")
         .and_then(|value| value.as_u64())
         .unwrap_or(3600);
-    cap.credentials_set("access", &access)
-        .map_err(|err| IdentityFailure(format!("cannot store the token: {err}")))?;
-    cap.credentials_set("expires", &(crate::now_epoch() + expires_in).to_string())
-        .map_err(|err| IdentityFailure(format!("cannot store the expiry: {err}")))?;
-    if let Some(rotated) = json.get("refresh_token").and_then(|value| value.as_str()) {
-        cap.credentials_set("refresh", rotated)
-            .map_err(|err| IdentityFailure(format!("cannot store the refresh token: {err}")))?;
-    }
+    // RFC 6749 §6: a new refresh token MAY be issued, and when it is, the old
+    // one is spent. When it is not, the old one stays valid and **must** be
+    // kept - treating its absence as an error is what made kimi-coding re-POST
+    // a consumed token and log the user out (gh #633).
+    let rotated = json
+        .get("refresh_token")
+        .and_then(|value| value.as_str())
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .or_else(|| stored.refresh.clone());
+    let next = Credentials {
+        access: access.clone(),
+        refresh: rotated,
+        expires_at: crate::now_epoch() + expires_in,
+    };
+    next.store(cap)
+        .map_err(|RotationNotStored(detail)| rotation_not_stored(spec, &detail))?;
     Ok(access)
+}
+
+/// The failure a lost rotation write produces (gh #633 §1).
+fn rotation_not_stored(spec: &OAuthSpec, detail: &str) -> IdentityFailure {
+    IdentityFailure(format!(
+        "the {} credential was refreshed but could not be saved ({detail}); the previous refresh \
+         token is no longer valid server-side, so run /login {} to sign in again",
+        spec.name, spec.name
+    ))
+}
+
+/// The refresh form POST, kept beside the exchange so the two cannot drift.
+fn post_form_refresh(
+    cap: &dyn ProviderCap,
+    url: &str,
+    spec: &OAuthSpec,
+    refresh: &str,
+) -> Result<(u16, String), IdentityFailure> {
+    crate::transport::post_form(
+        cap,
+        url,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", spec.client_id),
+            ("refresh_token", refresh),
+        ],
+    )
 }
 
 /// Decode the account id from the access token's JWT payload.

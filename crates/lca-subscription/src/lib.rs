@@ -15,9 +15,11 @@
 
 pub mod wasm;
 
+mod credentials;
 mod crypto;
 mod device;
 mod login;
+mod retry;
 mod spec;
 mod token;
 mod transport;
@@ -30,14 +32,19 @@ pub use lca_protocol::IdentityOutcome;
 /// The kit's error helpers, still used by the token calls below.
 pub use lca_wire_openai::json_error_message;
 
+pub use credentials::{Credentials, REFRESH_SKEW_SECS, RotationNotStored};
 pub use crypto::{percent_encode, pkce_pair};
 pub use device::{
     DeviceAuthorization, DevicePollOutcome, device_code_url, open_failure_event, poll_device_code,
     poll_device_once, request_device_code,
 };
 pub use login::{run_login, run_logout};
+pub use retry::{AttemptFailure, with_401_retry};
 pub use spec::{AccountStrategy, OAuthSpec};
-pub use token::{access_token, account_from_jwt, purge_tokens};
+pub use token::{
+    access_token, account_from_jwt, force_refresh, purge_tokens, refresh_grant_is_dead,
+    refresh_rejection_ends_the_login, single_flight,
+};
 pub use transport::{now_epoch, post_form_accept, post_json, post_json_with_headers};
 
 /// An identity operation failed; the string is shown to the user.

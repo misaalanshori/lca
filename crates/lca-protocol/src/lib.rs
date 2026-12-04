@@ -50,7 +50,7 @@ pub use response_guard::ResponseGuard;
 pub use stream::{
     StreamEvent, THINKING_SIGNATURE_KIND, TOOL_CALL_ARGS_REPLACE_KIND, TRUNCATED_KIND,
 };
-pub use stream_failure::StreamFailure;
+pub use stream_failure::{AttemptFailure, StreamFailure};
 pub use tool::{
     ImageContent, ParseToolExposureError, ToolAnnotations, ToolCall, ToolExposure, ToolNamespace,
     ToolResult, ToolResultStatus, ToolSpec,
