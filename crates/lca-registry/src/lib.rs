@@ -20,7 +20,7 @@
 //! | module | owns |
 //! |---|---|
 //! | `lockfile` | the format version, `LockEntry`, `Lockfile::{load, save}` |
-//! | `consent` | the canonical grant hash, the consent lines, the update-widens comparison, the extension-name rule |
+//! | `consent` | the declared-authority facts, the hash over them, the consent lines, the update decision, the extension-name rule |
 //! | `store` | `InstallTree`: the on-disk extension tree and its only writer |
 //! | `http` | the shared hyper client and the plain GET (gh #355) |
 //! | `proxy` | gh #308's proxy rules and connector |
@@ -56,7 +56,10 @@ pub use catalog::{
     parse_catalog, read_cache, write_cache,
 };
 pub use channel::{Channel, catalog_ref_for_channel, expand_shorthand_with};
-pub use consent::{consent_lines, grant_hash, update_widens_grants, validate_extension_name};
+pub use consent::{
+    Consent, authority, consent_lines, grant_hash, update_consent, update_widens_grants,
+    validate_extension_name,
+};
 pub use git::{parse_git_source, resolve_git};
 use http::http_client;
 pub use http::{

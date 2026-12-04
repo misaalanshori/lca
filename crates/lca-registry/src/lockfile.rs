@@ -77,14 +77,21 @@ impl Lockfile {
 
     /// Write atomically: temp file, then rename (session-log format's
     /// durability rule, applied to this store too).
+    ///
+    /// A failed save leaves no temp behind: the install transaction rolls back
+    /// on this error (gh #631), and a leftover `lockfile.json.tmp` would make
+    /// every later save fail on a filesystem that refuses to replace it.
     pub fn save(&self, path: &Path) -> Result<(), Error> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let text = serde_json::to_string_pretty(self).map_err(|err| Error::Io(err.to_string()))?;
         let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, text)?;
-        std::fs::rename(&temp, path)?;
+        let saved = std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, path));
+        if let Err(err) = saved {
+            let _ = std::fs::remove_file(&temp);
+            return Err(err.into());
+        }
         Ok(())
     }
 }

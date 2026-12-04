@@ -5,8 +5,29 @@
 //! The tree is content-addressed by digest (FR-DIST-8), so a load never re-resolves
 //! a moving tag. `install` validates the manifest's name before it joins anything
 //! onto the filesystem - that name is attacker-influenced.
+//!
+//! **An install is one transaction (gh #631).** Every path stages the whole
+//! package under `.staging-<name>-<seq>`, verifies what was actually written,
+//! and only then publishes it by renaming the staging directory into place
+//! (moving the previous version aside first, on Windows where a rename cannot
+//! replace a directory). The lockfile is loaded before the tree is touched and
+//! saved after the swap; a failure at any point restores the previous version
+//! and the previous lockfile entry. A half-written tree next to a lockfile
+//! naming the old version used to be an observable state, and the next
+//! `ext update` compared the half-written manifest against itself and applied
+//! widened grants without asking.
+//!
+//! Nothing here locks the tree against a second process. Two concurrent
+//! installs of the *same* extension can therefore interleave their swaps, but
+//! each swap publishes a complete directory and each lockfile save is atomic
+//! (temp + rename), so the outcome is one of the two versions with a lockfile
+//! that names it - or, in the narrowest window, tree and lockfile disagreeing,
+//! which is exactly the state `update_consent` refuses to trust and re-asks
+//! about. A lock would remove that prompt, not that inconsistency class, and
+//! every install in this product is user-initiated and serial.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Error;
 use super::Resolved;
@@ -42,8 +63,7 @@ impl InstallTree {
     /// (digest-as-filename is what makes load-by-digest structural,
     /// FR-DIST-8).
     pub fn component_path(&self, name: &str, digest: &str) -> PathBuf {
-        let file = digest.replace(':', "-");
-        self.root.join(name).join(format!("{file}.wasm"))
+        self.root.join(name).join(component_file(digest))
     }
 
     /// The installed manifest's path.
@@ -56,7 +76,12 @@ impl InstallTree {
         self.root.join(name).join("denials.jsonl")
     }
 
-    /// Write one verified artifact into the tree and record it.
+    /// Write one verified artifact into the tree and record it, as one
+    /// transaction (gh #631).
+    ///
+    /// Stages, verifies, publishes, then records. On any failure the previous
+    /// version is still installed, the lockfile still names it, and no staging
+    /// directory survives.
     pub fn install(&self, resolved: Resolved) -> Result<LockEntry, Error> {
         let manifest = resolved.manifest.clone();
         let value: toml::Value = manifest
@@ -104,6 +129,14 @@ impl InstallTree {
             })
             .unwrap_or_default();
         for (rel, _) in &resolved.resources {
+            // A `Resolved` is public API, so the bag's paths are checked here
+            // as well as at archive unpack: a `..` segment would join onto the
+            // staging directory and then be published.
+            if !super::valid_archive_path(rel) {
+                return Err(Error::Invalid(format!(
+                    "resource path `{rel}` is not a safe relative path"
+                )));
+            }
             let kind = rel.split('/').next().unwrap_or_default();
             if !declared.iter().any(|declared| declared == kind) {
                 return Err(Error::Invalid(format!(
@@ -111,30 +144,99 @@ impl InstallTree {
                 )));
             }
         }
+        // Load the lockfile before touching anything: a corrupt lockfile must
+        // stop the transaction at its cheapest point, not after a swap.
+        let mut lock = Lockfile::load(&self.lockfile_path())?;
+        let seq = next_seq();
         let dir = self.root.join(&name);
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(self.manifest_path(&name), &manifest)?;
+        let staging = self.root.join(format!(".staging-{name}-{seq}"));
+        let backup = self.root.join(format!(".old-{name}-{seq}"));
+        // Every early return between here and the publish removes the staging
+        // directory; after the publish it no longer exists, so this is a no-op.
+        let _cleanup = RemoveOnDrop(staging.clone());
+        self.stage(&resolved, &staging)?;
+        self.verify(&resolved, &entry, &staging)?;
+
+        let previous = dir.exists().then_some(backup.as_path());
+        if let Some(backup) = previous {
+            // Windows cannot rename over a directory, so the swap is two
+            // renames on every platform (one code path, tested on all three).
+            std::fs::rename(&dir, backup)?;
+            if let Err(err) = std::fs::rename(&staging, &dir) {
+                let _ = std::fs::rename(backup, &dir);
+                return Err(err.into());
+            }
+        } else {
+            std::fs::rename(&staging, &dir)?;
+        }
+        lock.extensions.insert(name.clone(), entry.clone());
+        if let Err(err) = lock.save(&self.lockfile_path()) {
+            // Take the new version back out and put the old one back: the
+            // lockfile save is the transaction's commit point, so its failure
+            // must leave nothing published.
+            let _ = std::fs::rename(&dir, &staging);
+            if let Some(backup) = previous {
+                let _ = std::fs::rename(backup, &dir);
+            }
+            return Err(err);
+        }
+        // The old version's directory (and with it the old `<digest>.wasm`)
+        // goes away with the backup, so no stale blob is left behind.
+        if let Some(backup) = previous {
+            let _ = std::fs::remove_dir_all(backup);
+        }
+        Ok(entry)
+    }
+
+    /// Write the whole package under `staging` (never into `<root>/<name>`).
+    ///
+    /// A reinstall replaces the bag wholesale, so a file the new version
+    /// dropped cannot linger from the previous one: the staging directory is
+    /// fresh, and the published rename replaces the old directory entirely.
+    fn stage(&self, resolved: &Resolved, staging: &Path) -> Result<(), Error> {
+        std::fs::create_dir_all(staging)?;
+        std::fs::write(staging.join("extension.toml"), &resolved.manifest)?;
         if !resolved.component.is_empty() {
             std::fs::write(
-                self.component_path(&name, &resolved.digest),
+                staging.join(component_file(&resolved.digest)),
                 &resolved.component,
             )?;
         }
-        // A reinstall replaces the bag wholesale, so a file the new
-        // version dropped does not linger from the previous one.
-        let resources_dir = dir.join("resources");
-        let _ = std::fs::remove_dir_all(&resources_dir);
         for (rel, bytes) in &resolved.resources {
-            let target = resources_dir.join(rel);
+            let target = staging.join("resources").join(rel);
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)?;
             }
             std::fs::write(&target, bytes)?;
         }
-        let mut lock = Lockfile::load(&self.lockfile_path())?;
-        lock.extensions.insert(name, entry.clone());
-        lock.save(&self.lockfile_path())?;
-        Ok(entry)
+        Ok(())
+    }
+
+    /// Verify what is on disk under `staging`, not what the resolver
+    /// remembered: the digest every later load uses (FR-DIST-8) is recomputed
+    /// from the published bytes, the manifest must parse, and the authority
+    /// hash must match the one about to be recorded.
+    fn verify(&self, resolved: &Resolved, entry: &LockEntry, staging: &Path) -> Result<(), Error> {
+        let manifest = std::fs::read_to_string(staging.join("extension.toml"))?;
+        manifest
+            .parse::<toml::Value>()
+            .map_err(|err| Error::Invalid(format!("staged manifest does not parse: {err}")))?;
+        if grant_hash(&manifest)? != entry.grant_hash {
+            return Err(Error::Invalid(
+                "the staged manifest does not hash to the authority recorded for it".to_string(),
+            ));
+        }
+        if !resolved.component.is_empty() {
+            let bytes = std::fs::read(staging.join(component_file(&resolved.digest)))?;
+            let actual = Resolved::digest_of(&bytes);
+            if actual != resolved.digest {
+                return Err(Error::DigestMismatch {
+                    expected: resolved.digest.clone(),
+                    actual,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Read an installed component by its recorded digest
@@ -156,6 +258,10 @@ impl InstallTree {
 
     /// Forget one extension: tree and lockfile record.
     pub fn remove(&self, name: &str) -> Result<bool, Error> {
+        // The name arrives from the lockfile, which is a file on disk: an
+        // edited entry `"../credentials"` would otherwise be handed straight
+        // to `remove_dir_all` and delete outside the tree (gh #631).
+        validate_extension_name(name)?;
         let mut lock = Lockfile::load(&self.lockfile_path())?;
         let removed = lock.extensions.remove(name).is_some();
         if removed {
@@ -188,4 +294,35 @@ impl InstallTree {
             .map(|text| text.lines().filter(|line| !line.trim().is_empty()).count())
             .unwrap_or(0)
     }
+}
+
+/// The file name a component is stored under (`sha256-<hex>.wasm`).
+fn component_file(digest: &str) -> String {
+    format!("{}.wasm", digest.replace(':', "-"))
+}
+
+/// A staging directory that removes itself unless it was published.
+///
+/// A `Drop` guard rather than cleanup at each return: the transaction has six
+/// fallible steps, and the row that checks for leftovers must not depend on a
+/// future step remembering to clean up.
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A process-unique suffix for a staging/backup directory name. Two installs
+/// in one process (a test, `--all`) must not collide; the pid keeps two
+/// processes apart, and the counter is enough because a name collision only
+/// costs a staging failure, never a published one.
+fn next_seq() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    )
 }

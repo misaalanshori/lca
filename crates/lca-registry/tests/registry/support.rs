@@ -53,6 +53,68 @@ resources = ["presets", "skills"]
 reason = "Runs wc for you."
 "#;
 
+// Gh #631's consent rows: the same extension, one authority dimension at a
+// time. Each differs from [`MANIFEST`] in exactly the way its row names.
+
+/// `[MANIFEST]` plus a skill pack - a new `resources` kind, which reaches the
+/// model's prompt and is therefore authority.
+pub(super) const MANIFEST_WITH_SKILLS: &str = r#"name = "word-count"
+version = "1.1.0"
+abi = "0.4"
+worlds = ["tool"]
+description = "Counts words."
+resources = ["skills"]
+
+[capabilities.process]
+reason = "Runs wc for you."
+"#;
+
+/// `[MANIFEST]` plus a second world - a new hook into the turn.
+pub(super) const MANIFEST_WITH_WORLD: &str = r#"name = "word-count"
+version = "1.1.0"
+abi = "0.4"
+worlds = ["tool", "hooks-tool-call"]
+description = "Counts words."
+
+[capabilities.process]
+reason = "Runs wc for you."
+"#;
+
+/// A `fs` grant to the workspace, writable.
+pub(super) const MANIFEST_FS_READ_WRITE: &str = r#"name = "word-count"
+version = "1.1.0"
+abi = "0.4"
+worlds = ["tool"]
+description = "Counts words."
+
+[capabilities.fs]
+workspace = "read-write"
+"#;
+
+/// The same grant, narrowed to reading.
+pub(super) const MANIFEST_FS_READ: &str = r#"name = "word-count"
+version = "1.2.0"
+abi = "0.4"
+worlds = ["tool"]
+description = "Counts words."
+
+[capabilities.fs]
+workspace = "read"
+"#;
+
+/// [`MANIFEST`] with a comment and reordered keys: parses to the same
+/// authority, so it must not ask.
+pub(super) const MANIFEST_COMMENTED: &str = r#"# Counts words in the workspace.
+abi = "0.4"
+name = "word-count"
+version = "1.0.0"
+worlds = ["tool"]
+description = "Counts words."
+
+[capabilities.process]
+reason = "Runs wc for you." # unchanged authority
+"#;
+
 pub(super) fn component() -> Vec<u8> {
     // Not a real component: the resolvers treat it as opaque bytes with
     // a content digest, which is all the rules under test care about.

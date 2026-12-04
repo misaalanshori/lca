@@ -8,13 +8,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
 use super::support::{
-    MANIFEST, MANIFEST_REORDERED, MANIFEST_WIDENED, MANIFEST_WITH_RESOURCES, component, tree,
+    MANIFEST, MANIFEST_COMMENTED, MANIFEST_FS_READ, MANIFEST_FS_READ_WRITE, MANIFEST_REORDERED,
+    MANIFEST_WIDENED, MANIFEST_WITH_RESOURCES, MANIFEST_WITH_SKILLS, MANIFEST_WITH_WORLD,
+    component, tree,
 };
 use lca_registry::grant_hash;
 
-// Verifies: the FR-DIST-7 comparison basis - the hash covers the
-// manifest-declared grant set only, is insensitive to the order the
-// file writes them in, and changes the moment a value changes.
+// Verifies: the FR-DIST-7 comparison basis - the hash is over the declared
+// **authority** (gh #631): reordering, re-commenting, and re-wording change
+// nothing, and any declaration that widens what the extension can do changes
+// it. A hash over the manifest text could not tell those apart, which is how
+// a reason typo used to re-prompt while a new skill pack did not.
 #[test]
 fn the_grant_hash_is_canonical_and_value_sensitive() {
     let a = grant_hash(MANIFEST).expect("hash");
@@ -22,11 +26,34 @@ fn the_grant_hash_is_canonical_and_value_sensitive() {
     assert_eq!(a, b, "same grants, different written order, same hash");
     assert!(a.starts_with("sha256:"));
 
+    assert_eq!(
+        a,
+        grant_hash(MANIFEST_COMMENTED).expect("hash"),
+        "a comment is not authority"
+    );
+    assert_eq!(
+        a,
+        grant_hash(&MANIFEST.replace("Runs wc", "Runs other")).expect("hash"),
+        "a consent sentence's wording is display, not authority"
+    );
+
     let widened = grant_hash(MANIFEST_WIDENED).expect("hash");
     assert_ne!(a, widened, "a new capability changes the hash");
-
-    let reason_changed = grant_hash(&MANIFEST.replace("Runs wc", "Runs other")).expect("hash");
-    assert_ne!(a, reason_changed, "a changed declaration changes the hash");
+    assert_ne!(
+        a,
+        grant_hash(MANIFEST_WITH_SKILLS).expect("hash"),
+        "a new resource kind changes the hash"
+    );
+    assert_ne!(
+        a,
+        grant_hash(MANIFEST_WITH_WORLD).expect("hash"),
+        "a new world changes the hash"
+    );
+    assert_ne!(
+        grant_hash(MANIFEST_FS_READ).expect("hash"),
+        grant_hash(MANIFEST_FS_READ_WRITE).expect("hash"),
+        "the fs mode is authority"
+    );
 }
 
 // Verifies: the install boundary never joins an attacker-supplied
@@ -169,7 +196,8 @@ reason = "Summarizes older parts of the conversation when compacting."
 }
 
 // Verifies: FR-DIST-7's prompt rule - a widened capability set prompts,
-// an identical or narrower one does not.
+// an identical, narrower, or re-worded one does not (gh #631: the comparison
+// is set inclusion over facts, so "narrowing" needs no separate rule).
 #[test]
 fn an_update_prompts_only_when_grants_widen() {
     assert!(
@@ -185,9 +213,13 @@ fn an_update_prompts_only_when_grants_widen() {
         "a new capability prompts (FR-DIST-7)"
     );
     assert!(
-        lca_registry::update_widens_grants(MANIFEST, &MANIFEST.replace("Runs wc", "Runs other"))
+        !lca_registry::update_widens_grants(MANIFEST, &MANIFEST.replace("Runs wc", "Runs other"))
             .expect("compare"),
-        "a changed declaration prompts: the user approved the old words"
+        "a re-worded consent sentence does not prompt"
+    );
+    assert!(
+        !lca_registry::update_widens_grants(MANIFEST, MANIFEST_COMMENTED).expect("compare"),
+        "a comment does not prompt"
     );
 }
 
@@ -305,4 +337,264 @@ resources = ["skills"]
     );
     assert!(tree.remove("skill-pack").expect("remove"));
     assert!(!tree.root().join("skill-pack").exists());
+}
+
+// ---------------------------------------------------------------------------
+// Gh #631: the authority hash, the update decision, and the transaction
+// ---------------------------------------------------------------------------
+
+/// Install one package into `tree`, the way `ext install` does.
+fn install(
+    tree: &lca_registry::InstallTree,
+    manifest: &str,
+    bytes: &[u8],
+) -> lca_registry::LockEntry {
+    tree.install(lca_registry::Resolved {
+        digest: lca_registry::Resolved::digest_of(bytes),
+        source: "https://example.invalid/word-count.zip".to_string(),
+        commit: String::new(),
+        manifest: manifest.to_string(),
+        component: bytes.to_vec(),
+        resources: Vec::new(),
+    })
+    .expect("install")
+}
+
+/// What an update decides, read through the tree exactly as `ext update`
+/// reads it: the on-disk manifest, the lockfile's recorded approval, the
+/// resolved new manifest.
+fn consent_for(tree: &lca_registry::InstallTree, incoming: &str) -> lca_registry::Consent {
+    let approved = tree.manifest("word-count").expect("tree manifest");
+    let hash = tree
+        .entry("word-count")
+        .expect("entry")
+        .expect("installed")
+        .grant_hash;
+    lca_registry::update_consent(&approved, &hash, incoming).expect("decision")
+}
+
+// Verifies: the headline of gh #631 - a new `resources` kind reaches the
+// model's prompt (a skill pack is a prompt-injection surface), so it is
+// authority and an update that adds one asks.
+#[test]
+fn a_new_skill_resource_is_a_widening_and_asks() {
+    let t = tree("widens-skills");
+    install(&t, MANIFEST, &component());
+    assert_eq!(
+        consent_for(&t, MANIFEST_WITH_SKILLS),
+        lca_registry::Consent::Widened,
+        "a skill pack the user never approved must ask"
+    );
+}
+
+// Verifies: gh #631 - a new `worlds` entry is a new hook into the turn, so it
+// is authority too.
+#[test]
+fn a_new_world_is_a_widening_and_asks() {
+    let t = tree("widens-worlds");
+    install(&t, MANIFEST, &component());
+    assert_eq!(
+        consent_for(&t, MANIFEST_WITH_WORLD),
+        lca_registry::Consent::Widened,
+        "a new world must ask"
+    );
+}
+
+// Verifies: gh #631 - narrowing a grant is not a widening, so the update
+// applies without a prompt. This is the row the old string comparison
+// reddened: `"read-write" -> "read"` read as a changed declaration.
+#[test]
+fn a_narrowed_fs_policy_does_not_ask() {
+    let t = tree("narrows-fs");
+    install(&t, MANIFEST_FS_READ_WRITE, &component());
+    assert_eq!(
+        consent_for(&t, MANIFEST_FS_READ),
+        lca_registry::Consent::Covered,
+        "read-write -> read is a subset, so it never asks"
+    );
+}
+
+// Verifies: gh #631 - a comment is not parsed into any fact, so an edit that
+// only adds one carries the old approval.
+#[test]
+fn a_comment_only_manifest_edit_does_not_ask() {
+    let t = tree("comments");
+    install(&t, MANIFEST, &component());
+    assert_eq!(
+        consent_for(&t, MANIFEST_COMMENTED),
+        lca_registry::Consent::Covered,
+        "a comment must not re-prompt"
+    );
+}
+
+// Verifies: the headline's exact torn state - `extension.toml` is v2 on disk
+// while the lockfile still approves v1 (a crash between the manifest write
+// and the lockfile update), and the v2 it is compared against is itself. The
+// prompt must fire even though the two manifests are identical, because the
+// recorded approval is the lockfile's, never the tree's own hash.
+#[test]
+fn an_upgrade_after_a_torn_install_asks_again() {
+    let t = tree("torn-asks");
+    install(&t, MANIFEST, &component());
+    std::fs::write(t.manifest_path("word-count"), MANIFEST_WITH_SKILLS).expect("the torn manifest");
+
+    assert_eq!(
+        consent_for(&t, MANIFEST_WITH_SKILLS),
+        lca_registry::Consent::Unverified,
+        "a manifest the lockfile does not approve cannot approve itself"
+    );
+}
+
+// Verifies: gh #631 - the disagreement asks even when the incoming authority
+// is a *subset* of the torn tree. A `Covered` here would be the bypass in its
+// quiet form: the update would apply capability changes nobody approved
+// because the only comparison it made was against the wrong document.
+#[test]
+fn the_next_update_never_trusts_a_manifest_the_lockfile_disagrees_with() {
+    let t = tree("torn-narrower");
+    install(&t, MANIFEST_FS_READ_WRITE, &component());
+    std::fs::write(t.manifest_path("word-count"), MANIFEST_FS_READ).expect("the torn manifest");
+
+    // Comparing the tree against itself would say "covered" (the tree is a
+    // subset of itself); comparing against the recorded approval cannot.
+    assert!(
+        !lca_registry::update_widens_grants(MANIFEST_FS_READ, MANIFEST_FS_READ).expect("compare"),
+        "the tree is a subset of itself - this is the answer that used to be taken"
+    );
+    assert_eq!(
+        consent_for(&t, MANIFEST_FS_READ),
+        lca_registry::Consent::Unverified,
+        "the recorded approval is what decides"
+    );
+}
+
+// Verifies: gh #631's transaction - a failure after the files are written
+// restores the previous version and the previous lockfile entry. The failure
+// is injected where it is observable from outside (a directory where the
+// lockfile's temp file must go), so no production seam exists for it.
+#[test]
+fn a_torn_install_leaves_the_previous_version_installed() {
+    let t = tree("torn-install");
+    let previous = install(&t, MANIFEST, &component());
+    // The commit point: `Lockfile::save` writes `lockfile.json.tmp` first.
+    std::fs::create_dir_all(t.root().join("lockfile.json.tmp")).expect("block the save");
+
+    let err = t
+        .install(lca_registry::Resolved {
+            digest: lca_registry::Resolved::digest_of(b"v2-component"),
+            source: "https://example.invalid/word-count.zip".to_string(),
+            commit: String::new(),
+            manifest: MANIFEST_WITH_SKILLS.to_string(),
+            component: b"v2-component".to_vec(),
+            resources: Vec::new(),
+        })
+        .expect_err("the lockfile save fails");
+    assert!(!err.to_string().is_empty());
+
+    // The old version is still installed, still loads by its digest, and the
+    // lockfile still names it - the half-installed v2 is nowhere.
+    assert_eq!(
+        std::fs::read_to_string(t.manifest_path("word-count")).expect("manifest"),
+        MANIFEST
+    );
+    let after = t
+        .entry("word-count")
+        .expect("entry")
+        .expect("still installed");
+    assert_eq!(after.digest, previous.digest, "the lockfile names v1");
+    assert_eq!(after.grant_hash, previous.grant_hash);
+    assert_eq!(
+        t.component("word-count", &previous.digest)
+            .expect("v1 loads"),
+        component()
+    );
+    assert!(
+        !t.component_path(
+            "word-count",
+            &lca_registry::Resolved::digest_of(b"v2-component")
+        )
+        .exists(),
+        "v2's component was never published"
+    );
+}
+
+// Verifies: gh #631 - the lockfile's name is joined onto the tree and handed
+// to `remove_dir_all`, so a traversing entry (`"../credentials"`, the shape a
+// corrupted or edited lockfile takes) is refused before anything is deleted.
+#[test]
+fn removing_an_extension_with_a_traversing_name_is_refused() {
+    let t = tree("traversing-remove");
+    install(&t, MANIFEST, &component());
+    // The directory the traversal aims at, beside the install tree.
+    let outside = t.root().parent().expect("tree parent").join("credentials");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    std::fs::write(outside.join("secret.json"), b"{\"key\":\"sk-live\"}").expect("secret");
+    // A lockfile record naming it, as an edited file would.
+    std::fs::write(
+        t.lockfile_path(),
+        serde_json::json!({
+            "version": 1,
+            "extensions": {
+                "../credentials": {
+                    "digest": "sha256:0000",
+                    "source": "test",
+                    "grant_hash": "sha256:0000",
+                    "version": "1.0.0",
+                    "abi": "0.4"
+                }
+            }
+        })
+        .to_string(),
+    )
+    .expect("hand-written lockfile");
+
+    let err = t
+        .remove("../credentials")
+        .expect_err("a traversing name must be refused");
+    assert!(
+        err.to_string().contains("not a valid extension name"),
+        "{err}"
+    );
+    assert!(
+        outside.join("secret.json").is_file(),
+        "nothing outside the tree was deleted"
+    );
+}
+
+// Verifies: gh #631 - neither a published install nor a rolled-back one
+// leaves a `.staging-*` or `.old-*` directory behind (the old code leaked the
+// previous version's `sha256-*.wasm` blob on every update).
+#[test]
+fn an_install_leaves_no_staging_files() {
+    let t = tree("no-staging");
+    install(&t, MANIFEST, &component());
+    // One failed install (the same injection as the torn-state row), then one
+    // that succeeds: both paths must clean up.
+    std::fs::create_dir_all(t.root().join("lockfile.json.tmp")).expect("block the save");
+    let _ = t.install(lca_registry::Resolved {
+        digest: lca_registry::Resolved::digest_of(b"v2-component"),
+        source: "https://example.invalid/word-count.zip".to_string(),
+        commit: String::new(),
+        manifest: MANIFEST_WITH_SKILLS.to_string(),
+        component: b"v2-component".to_vec(),
+        resources: Vec::new(),
+    });
+    std::fs::remove_dir_all(t.root().join("lockfile.json.tmp")).expect("unblock the save");
+    install(&t, MANIFEST_WITH_SKILLS, b"v3-component");
+
+    let leftovers: Vec<String> = std::fs::read_dir(t.root())
+        .expect("read tree")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".staging-") || name.starts_with(".old-"))
+        .collect();
+    assert!(leftovers.is_empty(), "staging leaked: {leftovers:?}");
+    assert!(
+        !t.component_path(
+            "word-count",
+            &lca_registry::Resolved::digest_of(&component())
+        )
+        .exists(),
+        "the previous version's component went with its directory"
+    );
 }

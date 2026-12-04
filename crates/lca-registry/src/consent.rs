@@ -5,7 +5,7 @@
 //! Everything here is a *statement about a manifest*: none of it touches disk or
 //! the network, which is why it reads as the consent contract on its own.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use sha2::{Digest, Sha256};
 
@@ -37,21 +37,140 @@ fn canonical(value: &toml::Value) -> String {
     }
 }
 
-/// Hash of a manifest's declared grant set: exactly what the consent
-/// screen showed, nothing else (SRDD's extension-tree paragraph: ad hoc
-/// grants live in the user grant store and stay out of this hash).
-pub fn grant_hash(manifest: &str) -> Result<String, Error> {
+/// The extension's declared authority: every atomic fact its declarations
+/// grant, as a sorted set (gh #631).
+///
+/// **The ordering is set inclusion, and it is the only ordering this crate
+/// uses:** `new` widens `approved` when `new`'s fact set is not a subset of
+/// `approved`'s. Two consequences fall out of that one rule rather than
+/// needing their own: dropping a fact is a narrowing (never a prompt), and an
+/// edit that emits no fact at all is cosmetic (never a prompt).
+///
+/// **A fact is one smallest thing a declaration grants.** `fs` emits `read`
+/// for every scope and `write` only for `read-write`, so `read-write -> read`
+/// loses a fact; `net`, `net-local` and `env` emit one fact per pattern, key
+/// or address plus a `declared` fact for the table itself, because
+/// `hosts = []` is a real declaration (the shape an extension ships when every
+/// host arrives by consent, gh #302) and switching from no table to an empty
+/// one is still a widening; `worlds` and `resources` emit one fact each, since
+/// a new world is a new hook or tool surface and a new resource kind reaches
+/// the model's prompt.
+///
+/// **What emits nothing, and why it is not authority:** `reason` and other
+/// prose (a consent sentence is display - a typo fix must not re-prompt), and
+/// `version`/`description`/`abi` (every update changes them). `[limits]` too:
+/// it is a host-clamped resource hint that "never grants anything"
+/// (`docs/extension-authoring.md`). `[login]` too: every host it may reach is
+/// already a `net` fact, and the credential namespace is fixed to `name` by
+/// the manifest invariants, so a preset cannot widen either.
+pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
     let parsed: toml::Value = manifest
         .parse()
         .map_err(|err| Error::Invalid(format!("manifest does not parse: {err}")))?;
-    let capabilities = parsed
-        .get("capabilities")
-        .cloned()
-        .unwrap_or(toml::Value::Table(toml::map::Map::new()));
-    Ok(format!(
-        "sha256:{:x}",
-        Sha256::digest(canonical(&capabilities).as_bytes())
-    ))
+    let mut facts = BTreeSet::new();
+    if let Some(table) = parsed.get("capabilities").and_then(|c| c.as_table()) {
+        for (name, value) in table {
+            match name.as_str() {
+                "fs" => {
+                    if let Some(scopes) = value.as_table() {
+                        for (scope, mode) in scopes {
+                            facts.insert(format!("fs:{scope}:read"));
+                            match mode.as_str().unwrap_or("read") {
+                                "read" => {}
+                                "read-write" => {
+                                    facts.insert(format!("fs:{scope}:write"));
+                                }
+                                // An unknown mode is kept verbatim: refusal is
+                                // the loader's job, and a changed spelling is
+                                // conservatively a new fact (a prompt).
+                                other => {
+                                    facts.insert(format!("fs:{scope}:{other}"));
+                                }
+                            }
+                        }
+                    }
+                }
+                "net" => {
+                    facts.insert("net:declared".to_string());
+                    push_strings(&mut facts, "net", value.get("hosts"));
+                }
+                "net-local" => {
+                    facts.insert("net-local:declared".to_string());
+                    push_strings(&mut facts, "net-local", value.get("addresses"));
+                }
+                "env" => {
+                    facts.insert("env:declared".to_string());
+                    push_strings(&mut facts, "env", value.get("keys"));
+                }
+                "credentials" => {
+                    if let Some(namespace) = value.get("namespace").and_then(|v| v.as_str()) {
+                        facts.insert(format!("credentials:{namespace}"));
+                    }
+                }
+                "oauth" => {
+                    if let Some(path) = value.get("redirect_path").and_then(|v| v.as_str()) {
+                        facts.insert(format!("oauth:{path}"));
+                    }
+                }
+                "serve-http" => match value.get("port").and_then(|v| v.as_integer()) {
+                    Some(port) => {
+                        facts.insert(format!("serve-http:{port}"));
+                    }
+                    None => {
+                        facts.insert("serve-http".to_string());
+                    }
+                },
+                // Flag capabilities: presence is the whole grant, and the
+                // `reason` beside it is prose.
+                "process" | "pty" | "ui" | "tools" | "completion" => {
+                    facts.insert(format!("capability:{name}"));
+                }
+                // An unknown capability keeps its canonical value, so any
+                // change to a shape this version does not understand asks.
+                other => {
+                    facts.insert(format!("capability:{other}:{}", canonical(value)));
+                }
+            }
+        }
+    }
+    for (key, prefix) in [("worlds", "world"), ("resources", "resource")] {
+        if let Some(items) = parsed.get(key).and_then(|v| v.as_array()) {
+            for item in items {
+                if let Some(text) = item.as_str() {
+                    facts.insert(format!("{prefix}:{text}"));
+                }
+            }
+        }
+    }
+    Ok(facts)
+}
+
+/// Append `prefix:<value>` for every string in an array, ignoring anything
+/// that is not a string (the loader refuses those; this only orders).
+fn push_strings(facts: &mut BTreeSet<String>, prefix: &str, array: Option<&toml::Value>) {
+    if let Some(items) = array.and_then(|v| v.as_array()) {
+        for item in items {
+            if let Some(text) = item.as_str() {
+                facts.insert(format!("{prefix}:{text}"));
+            }
+        }
+    }
+}
+
+/// Hash of a manifest's declared authority: exactly what the consent screen
+/// showed (SRDD's extension-tree paragraph: ad hoc grants live in the user
+/// grant store and stay out of this hash).
+///
+/// A hash over [`authority`], not over the manifest text, so a reordered,
+/// re-commented, or re-worded manifest keeps the approval it already earned -
+/// and anything that adds a fact cannot.
+pub fn grant_hash(manifest: &str) -> Result<String, Error> {
+    let mut text = String::new();
+    for fact in authority(manifest)? {
+        text.push_str(&fact);
+        text.push('\n');
+    }
+    Ok(format!("sha256:{:x}", Sha256::digest(text.as_bytes())))
 }
 
 // ---------------------------------------------------------------------------
@@ -244,34 +363,53 @@ pub fn validate_extension_name(name: &str) -> Result<(), Error> {
 // Capability comparison for the update prompt (FR-DIST-7)
 // ---------------------------------------------------------------------------
 
-fn capability_map(manifest: &toml::Value) -> BTreeMap<String, String> {
-    manifest
-        .get("capabilities")
-        .and_then(|c| c.as_table())
-        .map(|table| {
-            table
-                .iter()
-                .map(|(name, value)| (name.clone(), canonical(value)))
-                .collect()
-        })
-        .unwrap_or_default()
+/// Whether updating to `new_manifest` would grant something the approved
+/// authority does not already cover (FR-DIST-7's prompt rule).
+///
+/// Narrowing, removing, and re-wording never prompt: those are a subset of
+/// the approved facts (see [`authority`] for the ordering).
+pub fn update_widens_grants(approved_manifest: &str, new_manifest: &str) -> Result<bool, Error> {
+    let approved = authority(approved_manifest)?;
+    let incoming = authority(new_manifest)?;
+    Ok(!incoming.is_subset(&approved))
 }
 
-/// Whether updating to `new_manifest` would apply a capability the
-/// approved set does not already cover exactly: every new declaration
-/// must already be there, byte for byte (FR-DIST-7's prompt rule).
-/// Narrowing or removing a grant never prompts; the consent shown at
-/// install time stays what governs.
-pub fn update_widens_grants(approved_manifest: &str, new_manifest: &str) -> Result<bool, Error> {
-    let approved: toml::Value = approved_manifest
-        .parse()
-        .map_err(|err| Error::Invalid(format!("approved manifest does not parse: {err}")))?;
-    let new: toml::Value = new_manifest
-        .parse()
-        .map_err(|err| Error::Invalid(format!("new manifest does not parse: {err}")))?;
-    let old = capability_map(&approved);
-    let incoming = capability_map(&new);
-    Ok(incoming
-        .iter()
-        .any(|(name, value)| old.get(name) != Some(value)))
+/// What an update must do about consent (gh #631).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Consent {
+    /// The recorded approval covers every fact the new version declares:
+    /// apply without asking.
+    Covered,
+    /// The new version declares something the approval does not cover: ask,
+    /// and only apply on a yes.
+    Widened,
+    /// The tree on disk cannot be shown to be the approved one - its
+    /// manifest does not hash to the recorded approval, because an update
+    /// died mid-write, or the tree was edited by hand, or the approval
+    /// predates the authority hash. Its own hash can never stand in for the
+    /// approval, so the update asks.
+    Unverified,
+}
+
+/// Decide what an update asks, from what the lockfile approved and what the
+/// tree holds now (FR-DIST-7, gh #631).
+///
+/// **The approval is the lockfile's hash, never the on-disk manifest's own.**
+/// Comparing the manifest to itself always agrees, which is exactly how a torn
+/// install installed widened grants silently: the half-written `extension.toml`
+/// (v2) was compared against the resolved v2, so nothing looked new.
+pub fn update_consent(
+    tree_manifest: &str,
+    approved_hash: &str,
+    incoming_manifest: &str,
+) -> Result<Consent, Error> {
+    match grant_hash(tree_manifest) {
+        Ok(hash) if hash == approved_hash => {}
+        _ => return Ok(Consent::Unverified),
+    }
+    Ok(if update_widens_grants(tree_manifest, incoming_manifest)? {
+        Consent::Widened
+    } else {
+        Consent::Covered
+    })
 }
