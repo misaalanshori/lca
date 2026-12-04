@@ -331,12 +331,26 @@ pub(crate) enum AttemptOutcome {
     Denied(String),
 }
 
-/// POST one envelope and buffer the answer.
+/// How much of an event stream is read while waiting for one answer. A server
+/// that streams progress notifications forever without answering is a bug on
+/// its side; the bound is generous enough for any real answer and small enough
+/// that the failure is named instead of being a timeout.
+const MAX_EVENT_STREAM_BYTES: usize = 4 * 1024 * 1024;
+
+/// POST one envelope and read the answer (gh #632).
+///
+/// `expected_id` is the id of the request in `body` when the caller is going to
+/// select a reply from the envelope. With it, an SSE answer is decoded
+/// **incrementally** and reading stops as soon as this id's frame arrives - a
+/// compliant streamable-HTTP server may hold `text/event-stream` open after
+/// answering, and the old read-to-EOF waited out the whole request timeout and
+/// then failed a perfectly good call.
 pub(crate) fn post_attempt(
     caps: &lca_tools::Capabilities,
     url: &str,
     headers: &[(String, String)],
     body: &[u8],
+    expected_id: Option<u64>,
 ) -> AttemptOutcome {
     let refs: Vec<(&str, &str)> = headers
         .iter()
@@ -361,10 +375,44 @@ pub(crate) fn post_attempt(
         }
     };
     let headers = caps.net_response_headers(handle).unwrap_or_default();
+    let streamed = headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("content-type") && value.contains("text/event-stream")
+    });
     let mut body = Vec::new();
+    // One parser across reads, so a frame split by the transport is reassembled
+    // (the shared SSE kit owns the framing; this only decides when to stop).
+    let mut parser = lca_protocol::sse::SseParser::new();
+    let mut answered = false;
+    let mut over_budget = false;
     loop {
         match caps.net_read_body(handle, 64 * 1024) {
-            Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+            Ok(Some(chunk)) => {
+                body.extend_from_slice(&chunk);
+                if let (true, Some(id)) = (streamed, expected_id) {
+                    parser.feed(&chunk, &mut |frame| {
+                        let Ok(message) = serde_json::from_str::<serde_json::Value>(&frame.data)
+                        else {
+                            return;
+                        };
+                        // Our id's reply is the only thing worth stopping for:
+                        // a null-id error is a *fallback* answer, and a result
+                        // in the same envelope still outranks it (gh #336).
+                        if let crate::wire::Dispatch::Answer(got, _) =
+                            crate::wire::dispatch(&message)
+                            && got == id
+                        {
+                            answered = true;
+                        }
+                    });
+                    if answered {
+                        break;
+                    }
+                    if body.len() > MAX_EVENT_STREAM_BYTES {
+                        over_budget = true;
+                        break;
+                    }
+                }
+            }
             Ok(None) => break,
             Err(err) => {
                 let _ = caps.net_close_response(handle);
@@ -373,6 +421,12 @@ pub(crate) fn post_attempt(
         }
     }
     let _ = caps.net_close_response(handle);
+    if over_budget {
+        return AttemptOutcome::Retryable(format!(
+            "MCP server streamed over {MAX_EVENT_STREAM_BYTES} bytes without answering id {}",
+            expected_id.unwrap_or_default()
+        ));
+    }
     AttemptOutcome::Exchanged(Attempt {
         status,
         headers,
@@ -549,6 +603,11 @@ impl HttpSession {
     ) -> Result<serde_json::Value, String> {
         let attempts = if idempotent { READ_ATTEMPTS } else { 1 };
         let mut refreshed = false;
+        // One re-initialization per call, never a loop (MCP streamable HTTP): a
+        // server that answers 404 to a request carrying a session id has
+        // forgotten that session (`initialize` mints a new one), and the
+        // request is replayed against it exactly once.
+        let mut reinitialized = false;
         let mut attempt = 0;
         loop {
             let id = self.next_id;
@@ -567,7 +626,7 @@ impl HttpSession {
             let timeout = self.server.timeout();
             let caps = self.caps.clone();
             let outcome = with_timeout(timeout, &format!("MCP {method}"), move || {
-                Ok(post_attempt(&caps, &url, &headers, &body))
+                Ok(post_attempt(&caps, &url, &headers, &body, Some(id)))
             });
             match outcome {
                 Ok(AttemptOutcome::Denied(detail)) => return Err(detail),
@@ -611,6 +670,19 @@ impl HttpSession {
                     }
                     if exchange.status == 202 {
                         return Err("MCP server accepted without answering".to_string());
+                    }
+                    if exchange.status == 404
+                        && self.session_id.is_some()
+                        && !reinitialized
+                        && method != "initialize"
+                    {
+                        // The session is gone (the server forgot it, or it
+                        // expired). Drop the dead id before anything else, mint
+                        // a new session, and replay this request once.
+                        reinitialized = true;
+                        self.session_id = None;
+                        self.initialize()?;
+                        continue;
                     }
                     if exchange.status != 200 {
                         return Err(format!(
@@ -669,31 +741,62 @@ impl HttpSession {
     }
 
     /// POST a notification (no id): 202 is the answer.
+    ///
+    /// Two rules the request path already has and this path was missing
+    /// (gh #632): a `401` refreshes the grant **once** and replays (the refresh
+    /// itself is single-flighted in `oauth::refresh`, so concurrent callers
+    /// cannot mint competing tokens), and a `404` on a request that carried a
+    /// session id means the server has forgotten the session - the id is
+    /// dropped so nothing is ever stamped with it again, and the failure is
+    /// named.
     fn notify(&mut self, method: &str) -> Result<(), String> {
         let body = serde_json::to_vec(&serde_json::json!({
             "jsonrpc": "2.0",
             "method": method,
         }))
         .map_err(|err| format!("cannot encode the MCP request: {err}"))?;
-        let headers = self.headers()?;
-        let url = self.server.url.clone();
-        let timeout = self.server.timeout();
-        let caps = self.caps.clone();
-        let outcome = with_timeout(timeout, &format!("MCP {method}"), move || {
-            Ok(match post_attempt(&caps, &url, &headers, &body) {
-                AttemptOutcome::Exchanged(exchange) => exchange,
-                AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => {
-                    return Err(detail);
+        let mut refreshed = false;
+        loop {
+            let headers = self.headers()?;
+            let url = self.server.url.clone();
+            let timeout = self.server.timeout();
+            let caps = self.caps.clone();
+            let body = body.clone();
+            let outcome = with_timeout(timeout, &format!("MCP {method}"), move || {
+                Ok(match post_attempt(&caps, &url, &headers, &body, None) {
+                    AttemptOutcome::Exchanged(exchange) => exchange,
+                    AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => {
+                        return Err(detail);
+                    }
+                })
+            });
+            match outcome {
+                Ok(exchange) if exchange.status == 202 || exchange.status == 200 => return Ok(()),
+                Ok(exchange) if exchange.status == 401 && !refreshed => {
+                    refreshed = true;
+                    if crate::oauth::refresh(self.caps.clone(), &self.server)? {
+                        continue;
+                    }
+                    return Err(self.remember_step_up(&exchange.headers));
                 }
-            })
-        });
-        match outcome {
-            Ok(exchange) if exchange.status == 202 || exchange.status == 200 => Ok(()),
-            Ok(exchange) => Err(format!(
-                "MCP server answered the notification with {}",
-                exchange.status
-            )),
-            Err(transport) => Err(transport),
+                Ok(exchange) if exchange.status == 401 => {
+                    return Err(self.remember_step_up(&exchange.headers));
+                }
+                Ok(exchange) if exchange.status == 404 && self.session_id.is_some() => {
+                    self.session_id = None;
+                    return Err(
+                        "MCP server no longer recognizes the session (notification not delivered)"
+                            .to_string(),
+                    );
+                }
+                Ok(exchange) => {
+                    return Err(format!(
+                        "MCP server answered the notification with {}",
+                        exchange.status
+                    ));
+                }
+                Err(transport) => return Err(transport),
+            }
         }
     }
 

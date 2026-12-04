@@ -356,7 +356,7 @@ fn register_client(
     let endpoint_moved = endpoint.clone();
     let attempt = with_timeout(server.timeout(), "the client registration", move || {
         let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
-        match post_attempt(&caps_moved, &endpoint_moved, &headers, &body) {
+        match post_attempt(&caps_moved, &endpoint_moved, &headers, &body, None) {
             AttemptOutcome::Exchanged(attempt) => Ok(attempt),
             AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => Err(detail),
         }
@@ -602,7 +602,7 @@ fn token_post(
             "Content-Type".to_string(),
             "application/x-www-form-urlencoded".to_string(),
         )];
-        match post_attempt(&caps, &token_url, &headers, encoded.as_bytes()) {
+        match post_attempt(&caps, &token_url, &headers, encoded.as_bytes(), None) {
             AttemptOutcome::Exchanged(attempt) => Ok(attempt),
             AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => Err(detail),
         }

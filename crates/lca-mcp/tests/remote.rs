@@ -168,3 +168,167 @@ fn runtime() -> tokio::runtime::Runtime {
         .build()
         .expect("test runtime")
 }
+
+// ---------------------------------------------------------------------------
+// Gh #632: the session's expiry, the streaming answer, and the notifying 401
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #632 - a `404` on a request carrying `Mcp-Session-Id` means the
+// server forgot the session. The client drops the dead id, re-initializes
+// **once**, and replays the original request, which then succeeds. Before this,
+// a 404 bricked the remote server for the rest of the session.
+#[test]
+fn an_expired_http_session_reinitializes_once_and_retries() {
+    let mock = mock_server();
+    let caps = sandbox("remote-404", lca_mcp::manifest_grants());
+    let bridge = lca_mcp::McpBridge::connect_http(caps, vec![remote_server(&mock, "/mcp")])
+        .expect("connect");
+    // The handshake POST, not the `notifications/initialized` post: the needle
+    // is the request's own method member.
+    let handshakes = || mock.requests_of(r#""method":"initialize""#).len();
+    let before = handshakes();
+
+    mock.fail_once("tools/call", 404, None, Vec::new());
+    let result = runtime().block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+        call_id: "call-404".to_string(),
+        name: "mcp__remote__echo".to_string(),
+        arguments: r#"{"text":"after expiry"}"#.to_string(),
+        parent_call_id: None,
+    }));
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(err) => panic!("the replay must succeed: {err}"),
+    };
+    assert_eq!(outcome.content, "echo: after expiry");
+    assert_eq!(handshakes(), before + 1, "exactly one re-initialization");
+    assert_eq!(
+        mock.requests_of("tools/call").len(),
+        2,
+        "the call was replayed once"
+    );
+    // The replay carried the fresh session id, not the dead one.
+    let calls = mock.requests_of("tools/call");
+    assert!(
+        calls[1].contains("mock-session-1"),
+        "the replay rides the new session: {:?}",
+        calls[1]
+    );
+}
+
+// Verifies: gh #632 - a second `404` in the same call is a named failure, not
+// another re-initialization: one retry is the promise, and a loop against a
+// server that keeps refusing is worse than the error.
+#[test]
+fn a_second_404_in_one_call_is_a_named_failure_not_a_loop() {
+    let mock = mock_server();
+    let caps = sandbox("remote-404-twice", lca_mcp::manifest_grants());
+    let bridge = lca_mcp::McpBridge::connect_http(caps, vec![remote_server(&mock, "/mcp")])
+        .expect("connect");
+    // The handshake POST, not the `notifications/initialized` post: the needle
+    // is the request's own method member.
+    let handshakes = || mock.requests_of(r#""method":"initialize""#).len();
+    let before = handshakes();
+    mock.fail_once("tools/call", 404, None, Vec::new());
+    mock.fail_once("tools/call", 404, None, Vec::new());
+
+    let err = match runtime().block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+        call_id: "call-404-twice".to_string(),
+        name: "mcp__remote__echo".to_string(),
+        arguments: r#"{"text":"never"}"#.to_string(),
+        parent_call_id: None,
+    })) {
+        Ok(outcome) => panic!("a server that keeps refusing is an error: {outcome:?}"),
+        Err(err) => err.to_string(),
+    };
+    assert!(err.contains("404"), "the status survives: {err}");
+    assert_eq!(
+        handshakes(),
+        before + 1,
+        "one re-initialization, not a second"
+    );
+    assert_eq!(
+        mock.requests_of("tools/call").len(),
+        2,
+        "one replay, not a loop"
+    );
+}
+
+// Verifies: gh #632 - an SSE answer whose frame is split across two reads is
+// reassembled, and reading stops at the frame instead of waiting for the
+// stream to close. The server here holds the stream open after answering, which
+// is what a compliant streamable-HTTP server may do: the old read-to-EOF failed
+// this call after the whole request timeout.
+#[test]
+fn an_sse_frame_split_across_reads_is_reassembled() {
+    let mock = mock_server();
+    let caps = sandbox("remote-split-sse", lca_mcp::manifest_grants());
+    let started = std::time::Instant::now();
+    let bridge =
+        lca_mcp::McpBridge::connect_http(caps, vec![remote_server(&mock, "/mcp-split-sse")])
+            .expect("connect");
+    let specs = bridge.tool_specs().expect("specs");
+    assert_eq!(specs.len(), 4, "the split handshake decoded");
+    let result = runtime()
+        .block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+            call_id: "call-split".to_string(),
+            name: "mcp__remote__echo".to_string(),
+            arguments: r#"{"text":"split frame"}"#.to_string(),
+            parent_call_id: None,
+        }))
+        .expect("the answer does not wait for the stream to close");
+    assert_eq!(result.content, "echo: split frame");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "reading stops at the answer frame, not at the 10 s timeout: {:?}",
+        started.elapsed()
+    );
+}
+
+// Verifies: gh #632 - a `401` answering the `notifications/initialized` post
+// refreshes the grant once and replays with the new token; it does not fail the
+// handshake and does not loop. The refresh itself is single-flighted inside
+// `oauth::refresh`, so this row also pins that a notification and a request
+// racing for it mint one token.
+#[test]
+fn a_401_on_notify_refreshes_once_and_does_not_loop() {
+    use lca_mcp::{StoredToken, TokenStore};
+    let mock = mock_server();
+    let caps = sandbox("remote-notify-401", lca_mcp::manifest_grants());
+    let server = remote_server(&mock, "/mcp");
+    let store = TokenStore::new(caps.clone(), &server);
+    store
+        .save(&StoredToken {
+            access_token: "seed-access".to_string(),
+            refresh_token: Some("mock-refresh".to_string()),
+            expires_at_ms: Some(u64::MAX / 2),
+            client_id: "mock-client".to_string(),
+            client_secret: Some("mock-secret".to_string()),
+            scope: Some("base".to_string()),
+            token_url: format!("{}/token", mock.base),
+        })
+        .expect("seed");
+    mock.set_token(
+        r#"{"access_token":"refreshed-access","refresh_token":"mock-refresh","expires_in":1800,"scope":"base"}"#,
+    );
+    mock.fail_once("notifications/initialized", 401, None, Vec::new());
+
+    let bridge =
+        lca_mcp::McpBridge::connect_http(caps, vec![server]).expect("the handshake survives");
+    assert_eq!(bridge.tool_specs().expect("specs").len(), 4);
+    assert_eq!(
+        mock.requests_of("grant_type=refresh_token").len(),
+        1,
+        "exactly one refresh"
+    );
+    let notifications = mock.requests_of("notifications/initialized");
+    assert_eq!(notifications.len(), 2, "answered, then replayed once");
+    assert!(
+        notifications[1]
+            .to_ascii_lowercase()
+            .contains("bearer refreshed-access"),
+        "the replay rides the refreshed grant: {:?}",
+        notifications[1]
+    );
+    let token = store.load().expect("store reads").expect("still stored");
+    assert_eq!(token.access_token, "refreshed-access");
+}

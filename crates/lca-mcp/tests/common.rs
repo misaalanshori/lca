@@ -172,6 +172,37 @@ pub fn mock_server() -> Mock {
                     payload.len(),
                     payload
                 ));
+                if path.contains("-split") {
+                    // Gh #632: a streamable-HTTP server may answer in one SSE
+                    // frame and then hold the stream open - which it can only do
+                    // with **chunked** encoding (a `content-length` body ends
+                    // when its bytes are in, however long the socket lives).
+                    // This route writes the frame across two chunks, split
+                    // inside the frame so a decoder that resets per read cannot
+                    // reassemble it, and never sends the terminal chunk: a
+                    // client that reads to EOF waits out its whole timeout.
+                    let body_at = response.find("\r\n\r\n").map(|at| at + 4).unwrap_or(0);
+                    let body = &response[body_at..];
+                    let head = "HTTP/1.1 200 OK\r\n\
+                                content-type: application/json\r\n\
+                                content-type: text/event-stream\r\n\
+                                transfer-encoding: chunked\r\n\
+                                connection: close\r\n\r\n";
+                    let split = body.len().min(24);
+                    let (first, second) = body.split_at(split);
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(format!("{split:x}\r\n").as_bytes());
+                    let _ = stream.write_all(first.as_bytes());
+                    let _ = stream.write_all(b"\r\n");
+                    let _ = stream.flush();
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    let _ = stream.write_all(format!("{:x}\r\n", second.len()).as_bytes());
+                    let _ = stream.write_all(second.as_bytes());
+                    let _ = stream.write_all(b"\r\n");
+                    let _ = stream.flush();
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    return;
+                }
                 let _ = stream.write_all(response.as_bytes());
             });
         }
