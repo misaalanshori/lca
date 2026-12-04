@@ -4,7 +4,7 @@ Source: `extensions/anthropic/`. Delivery: WASM, installed separately, not bundl
 
 ## What it authenticates against
 
-Either an `sk-ant-...` API key (stored, or `ANTHROPIC_API_KEY` in the native form), or a Claude Pro/Max subscription through pi's OAuth client (`packages/ai/src/auth/oauth/anthropic.ts`): the browser loopback flow or the copy-code paste. The token exchange is JSON (`platform.claude.com/v1/oauth/token`) — form would 400 — and pi keeps no account (opaque tokens), so neither does this extension. Headless machines use the paste shape (`lca auth login --provider anthropic` runs the browser flow; `/login anthropic` offers the copy-code method too). A 401 purges the token trio.
+Either an `sk-ant-...` API key (stored, or `ANTHROPIC_API_KEY` in the native form), or a Claude Pro/Max subscription through pi's OAuth client (`packages/ai/src/auth/oauth/anthropic.ts`): the browser loopback flow or the copy-code paste. The token exchange is JSON (`platform.claude.com/v1/oauth/token`) — form would 400 — and pi keeps no account (opaque tokens), so neither does this extension. Headless machines use the paste shape (`lca auth login --provider anthropic` runs the browser flow; `/login anthropic` offers the copy-code method too). A 401 on the Messages call refreshes once and retries once; a second 401 asks the user to sign in again and keeps the login (the shared rule, `docs/providers/README.md#authentication-two-promises-every-provider-keeps-gh-633`). A subscription login retires a stored API key, so `/login` after a key login takes effect.
 
 ## Manifest
 

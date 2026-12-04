@@ -29,6 +29,39 @@ Policy (gh #21): LM Studio and Ollama stay spec-only deliberately — the suppor
 
 OpenCode Go is deliberately absent from this list. It exposes an OpenAI-compatible endpoint with its own base URL and key, so it needs no dedicated extension; a user points the OpenAI-compatible provider at it directly.
 
+## Authentication: two promises every provider keeps (gh #633)
+
+A provider that holds a refreshable login keeps two promises to the user, and
+they are the same promises everywhere, not per provider. Both are implemented
+once - `lca_subscription` - and every provider calls into them; the row in each
+provider document says what it authenticates *against*, never how the rotation
+works.
+
+**One rotation at a time.** A provider that can refresh its login refreshes it
+**once**, however many calls see it as stale. The credential is stored as one
+record (`Credentials { access, refresh, expires_at }` under one key), so a reader
+can never pair a new access token with the refresh token it replaced, and the
+exchange itself is single-flighted per provider name: the second caller awaits
+the first's result instead of replaying a refresh token the authorization server
+has already spent. That race is not theoretical - a status-line usage probe and
+a turn starting together was enough to trigger OAuth 2.1 reuse detection and log
+the user out mid-turn. A refresh reply that omits a new `refresh_token` keeps the
+stored one (RFC 6749 §6). A refresh that rotates the token but cannot save the
+new record fails loudly, because the previous refresh token is already dead
+server-side and the silent version of that failure is a logout at the next
+expiry, hours later.
+
+**One retry on a 401, then ask.** A model request that answered `401` while
+carrying a refreshable bearer refreshes **once** and retries **once** with the
+new token. A second `401` is not a refresh problem and **keeps the credential**:
+the user is told to sign in again (`run /login <provider>`), and nothing is
+deleted. A `401` on a request that carried no refreshable bearer - an API key, a
+keyless local endpoint - is not a token expiry and is surfaced unchanged, with no
+refresh. Which refresh rejections actually end a login is one verdict:
+`401`, `403`, or RFC 6749 §5.2's `400 invalid_grant`. A `429`, a `5xx` or a
+network failure keeps the login: a transient outage at the token endpoint must
+not cost a re-login.
+
 ## Pi parity table (gh #63)
 
 Every pi provider (`packages/ai/src/providers/`) against LCA status.

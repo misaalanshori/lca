@@ -91,7 +91,55 @@ Dates are UTC.
 
 ### Fixed
 
-- **`hash_edit` no longer glues a multi-line edit onto one line when the file has
+- **`anthropic` no longer drops a whole completion on a CRLF stream** (gh #633).
+  Its stream driver framed on `b"\n\n"` only, so a proxy or gateway that sends
+  `\r\n\r\n` never produced a frame: the body buffered to EOF, every `data:`
+  line of the completion joined into one string, the JSON parse of that string
+  failed, and an `if let Ok(...)` discarded the error - a clean `Ok(())` with an
+  empty assistant message, nothing logged. The driver now frames with the one
+  shared SSE parser (CRLF, multi-line `data:`, comments, split reads), and a
+  payload that will not parse is reported instead of dropped. `antigravity` had
+  the same split-on-`\n\n` framer plus a per-chunk `from_utf8_lossy`, which
+  turned a CJK or emoji codepoint that straddled two reads into `U+FFFD`; both
+  are fixed by the same change.
+- **A 401 on a model request refreshes and retries once instead of deleting the
+  login, and `kimi-coding` stops logging itself out** (gh #633). Every provider
+  that holds a refreshable login now follows one rule: a `401` refreshes once
+  and re-sends with the new token; a second `401` says "sign in again" and
+  **keeps** the credential; a `401` on a request with no refreshable bearer (an
+  API key, a keyless local endpoint) is surfaced unchanged. Before, `anthropic`,
+  `antigravity`, `codex` and `grok` answered a `401` by purging the tokens, and
+  a refresh that hit a transient `503` or `429` deleted a perfectly good refresh
+  token. Separately, `kimi-coding` treated a refresh reply that omits
+  `refresh_token` (valid per RFC 6749 §6) as an error, re-POSTed the consumed
+  token until it collected `invalid_grant`, and purged - the "it logs me out"
+  report. `antigravity` now also recognises Google's `400 invalid_grant` as a
+  dead grant, which ends the failing-turn loop a revoked token used to cause.
+- **Two concurrent calls can no longer refresh the same login twice** (gh #633).
+  The credential triple (`access`, `refresh`, `expires`) lived as three
+  independent keys written one at a time, and the refresh had no coordination: a
+  status-line usage probe and a starting turn could both read `R1`, both POST,
+  and the loser's `400 invalid_grant` purge the `(A2, R2)` the winner had just
+  saved - a logout in the middle of a turn. It is one record now, written in one
+  step (no reader can pair a new access token with the refresh token it
+  replaced), and the refresh is single-flighted per provider: the second caller
+  awaits the first's result. A rotation that cannot be saved fails loudly,
+  because the previous refresh token is already dead server-side.
+
+### Changed
+- **Every provider parses SSE through the one shared parser** (gh #633).
+  `lca_protocol::sse::SseParser` (gh #624) is now the only framer in the tree:
+  `anthropic` and `antigravity` lost the hand-rolled drivers the "Fixed" entry
+  above describes, and the kit providers (`codex`, `grok`) lost their
+  `on_unauthorized` credential callback - a driver reports the status and the
+  credential rule lives in `lca_subscription::with_401_retry`. A new source guard
+  fails the suite if any provider under `extensions/` frames SSE itself, and a
+  per-provider conformance table (`tests/providers/`) replays the same CRLF,
+  multi-line, split-codepoint fixture through all ten providers' real
+  `run_provider_stream`. Provider extensions were rebuilt; their committed
+  components' probe pins did not move.
+
+
   no trailing newline** (gh #634). The write path inferred the line ending from
   the replaced range's last line, and for an unterminated file that ending is
   empty - so every emitted line got no separator. The reconstruction now carries

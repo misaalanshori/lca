@@ -4,7 +4,7 @@ Source: `extensions/grok/`. Delivery: WASM, installed separately, not bundled by
 
 ## What it authenticates against
 
-A SuperGrok or X Premium subscription, through the loopback OAuth PKCE flow against `auth.x.ai`: client `b1a00492-073a-47ea-816f-4c329264a828`, scope `openid profile email offline_access grok-cli:access api:access`, `referrer` spelled `lca`. The code exchanges at `auth.x.ai/oauth2/token`, and the account id comes from a `GET` on the userinfo endpoint (`sub` field) — unlike Codex, whose account rides the JWT. Headless machines use the paste shape (`lca auth login --provider grok`). A login always re-runs the flow; a 401 purges the tokens.
+A SuperGrok or X Premium subscription, through the loopback OAuth PKCE flow against `auth.x.ai`: client `b1a00492-073a-47ea-816f-4c329264a828`, scope `openid profile email offline_access grok-cli:access api:access`, `referrer` spelled `lca`. The code exchanges at `auth.x.ai/oauth2/token`, and the account id comes from a `GET` on the userinfo endpoint (`sub` field) — unlike Codex, whose account rides the JWT. Headless machines use the paste shape (`lca auth login --provider grok`). A login always re-runs the flow. A 401 on the responses call refreshes once and retries once; a second asks the user to sign in again and keeps the login (the shared rule, `docs/providers/README.md#authentication-two-promises-every-provider-keeps-gh-633`).
 
 ## Manifest
 

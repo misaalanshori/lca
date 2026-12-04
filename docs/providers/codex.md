@@ -4,7 +4,7 @@ Source: `extensions/codex/`. Delivery: WASM, installed separately, not bundled b
 
 ## What it authenticates against
 
-A ChatGPT Plus/Pro/Business/Enterprise/Edu subscription, through the loopback OAuth PKCE flow: the extension builds the authorization request (client `app_EMoamEEZ73f0CkXaXp7hrann`, the `codex_cli_simplified_flow` flag, `originator` spelled `lca`), the host runs the loopback listener behind `oauth.begin`/`oauth.await`, the code exchanges at `auth.openai.com/oauth/token`, and the ChatGPT account id is decoded from the access token's JWT claim. Headless machines use the paste shape (`lca auth login --provider codex`). A login always re-runs the flow; a 401 purges the tokens.
+A ChatGPT Plus/Pro/Business/Enterprise/Edu subscription, through the loopback OAuth PKCE flow: the extension builds the authorization request (client `app_EMoamEEZ73f0CkXaXp7hrann`, the `codex_cli_simplified_flow` flag, `originator` spelled `lca`), the host runs the loopback listener behind `oauth.begin`/`oauth.await`, the code exchanges at `auth.openai.com/oauth/token`, and the ChatGPT account id is decoded from the access token's JWT claim. Headless machines use the paste shape (`lca auth login --provider codex`). A login always re-runs the flow. A 401 on the responses call refreshes once and retries once; a second burns no credential - the user is told to sign in again (the shared rule, `docs/providers/README.md#authentication-two-promises-every-provider-keeps-gh-633`).
 
 ## Manifest
 

@@ -4,7 +4,7 @@ Source: `extensions/kimi-coding/`. Delivery: WASM, installed separately, not bun
 
 ## What it authenticates against
 
-A Kimi Code subscription through the RFC 8628 device flow (pi's `packages/ai/src/auth/oauth/kimi-coding.ts`): the device authorization at `{oauth_host}/api/oauth/device_authorization` (`oauth_host` stored override plays pi's `KIMI_CODE_OAUTH_HOST` role), the *complete* page with its code fragment (the kit prefers `verification_uri_complete`, pi's display choice), the poll to the triple. Refresh retries 429/5xx three times with backoff; 401/403/`invalid_grant` purges with the re-login error — pi's rules.
+A Kimi Code subscription through the RFC 8628 device flow (pi's `packages/ai/src/auth/oauth/kimi-coding.ts`): the device authorization at `{oauth_host}/api/oauth/device_authorization` (`oauth_host` stored override plays pi's `KIMI_CODE_OAUTH_HOST` role), the *complete* page with its code fragment (the kit prefers `verification_uri_complete`, pi's display choice), the poll to the triple. Refresh retries 429/5xx three times with backoff; 401/403/`invalid_grant` ends the login with the re-login error — pi's rules, now the one shared verdict. A 401 on the completion call refreshes once and retries once before any of that (gh #633), and a refresh reply that omits `refresh_token` keeps the stored one instead of failing into the retry loop.
 
 ## Manifest
 
