@@ -105,6 +105,29 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- **One unanswered MCP tool call no longer wedges the server for the rest of the
+  session, and a reply can no longer reach the wrong caller** (gh #632). The
+  stdio session held its lock across the write *and* the read, so a call that
+  never got its reply left the guard held by an abandoned thread and every later
+  call on that server waited out its 60 s and failed. It also kept a single
+  "current reply" slot keyed by a counter that could drift: a reply arriving
+  after an error stayed in the pipe, so the next request read it and every call
+  after was matched one place off, silently. The session now has one reader per
+  server and a pending table (id -> reply channel): a request registers its id,
+  writes under a short gate, and waits with no lock held; the reader routes by
+  id, so notifications are skipped, a stray reply is dropped, and a timed-out
+  call costs only itself. The response id rule lives in `wire::dispatch`, one
+  classification both transports read.
+- **A remote MCP server that expires its session recovers, and an open
+  `text/event-stream` answer no longer times out** (gh #632). A `404` on a
+  request carrying `Mcp-Session-Id` re-initializes once and replays the request
+  (a second `404` is an error, not a loop). SSE replies are decoded
+  incrementally and reading stops at the frame carrying the request's id, so a
+  server that answers and then keeps the stream open is answered immediately
+  instead of at the timeout; a frame split across reads reassembles. A `401`
+  answering `notifications/initialized` refreshes the grant once and replays,
+  as a request's `401` already did, and a forgotten session id is dropped rather
+  than stamped on later notifications. See `docs/mcp.md`.
 - **An extension install is one transaction, so a failed update no longer
   leaves a half-written tree** (gh #631). `InstallTree::install` wrote the
   manifest into `<root>/<name>` first and everything else after it, in place: a

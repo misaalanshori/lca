@@ -98,6 +98,18 @@ pre-approvals in the grant store, and `--yolo`, and it records the decision like
 any other command. Holding `mcp` in a config file is not itself permission to run
 anything.
 
+**One slow call costs one call, never the server** (gh #632). A session keeps one
+reader per server and a table of the requests waiting for a reply, matched by id
+and nothing else. A server may interleave notifications with replies, answer two
+requests out of order, or send a reply nobody is waiting for — the answer to a
+call that already gave up; each reply reaches its own caller, and a stray one is
+dropped. A request that is never answered fails with its method, its id, and the
+time it waited (60 s; `timeout` is HTTP-only and does not change it), and the
+**next** call on that server works. The old behaviour held the session for the
+whole exchange, so one unanswered call wedged every later one for the rest of the
+session. A line that is not JSON-RPC at all — a server printing a banner on
+stdout — is skipped rather than read as a reply.
+
 If the child dies during the handshake, the failure carries **the tail of its
 stderr** — the last 2,000 bytes, on one line. That is usually where the server
 explains itself: a Python traceback, a missing token, a bad config. It shows up in
@@ -147,9 +159,22 @@ A `401` is not a retry: the token is refreshed once and the request re-sent; a
 second `401` is reported with its step-up scopes, which is what moves the server to
 `needs-auth`.
 
-A `404` after a session id was established is **not** specially handled today — it
-is reported as an error. Reconnect to start a fresh session, which is what
-`/mcp`'s `Reconnect` and `/mcp reconnect <server>` do.
+A `404` on a request that carried a session id means the server forgot the
+session (it expired, or the server restarted). LCA drops the dead id, runs the
+handshake once, and replays the request; a **second** `404` in the same call is
+reported as an error instead of retried again, so a server that keeps refusing
+does not spin. The rule covers the handshake's own `notifications/initialized`
+post too, and a notification is never sent into a session the server has already
+forgotten.
+
+**A stream that stays open does not stall the call** (gh #632). A
+streamable-HTTP server may answer in one `text/event-stream` frame and then hold
+the stream open for further events. LCA reads the stream incrementally and stops
+at the frame carrying its own request id, so the answer arrives when it was sent
+rather than when the connection closes, and a frame split across reads is
+reassembled by the same parser the provider kits use. A `401` answering a
+notification refreshes the grant once — like a request's — and replays it, instead
+of failing the handshake.
 
 ---
 
