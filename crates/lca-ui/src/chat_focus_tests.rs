@@ -114,6 +114,7 @@ fn resume_chat() -> crate::chat::Chat {
 fn settings_chat() -> crate::chat::Chat {
     let mut chat = colored_chat();
     chat.settings_picker = Some(SettingsPicker {
+        prior_selection: None,
         rows: vec![SettingRow {
             section: "Test".to_string(),
             key: "model.default".to_string(),

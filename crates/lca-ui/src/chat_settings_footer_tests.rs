@@ -36,6 +36,7 @@ fn chat_with(rows: Vec<crate::state::SettingRow>) -> Chat {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows,
         selected: crate::chat_pickers::RawIdx(0),
         editing: None,

@@ -123,6 +123,9 @@ pub use chat_mcp::{
 };
 pub use chat_pickers::HubRow;
 pub use chat_pickers::ModelPicker;
+/// The settings picker's two index kinds (gh #637): a host that keeps a
+/// selection, or drives a click, must be able to name them.
+pub use chat_pickers::{RawIdx, VisibleIdx, VisibleRows};
 pub use chat_render::ClickOutcome;
 pub use collisions::{CollisionEntry, CollisionSummary};
 pub use copy_ladder::route_a_copy;

@@ -287,6 +287,7 @@ impl Chat {
             "settings" if self.world.options.hooks.settings_rows.is_some() => {
                 let rows = self.settings_rows();
                 self.settings_picker = Some(SettingsPicker {
+                    prior_selection: None,
                     rows,
                     selected: crate::chat_pickers::RawIdx(0),
                     editing: None,

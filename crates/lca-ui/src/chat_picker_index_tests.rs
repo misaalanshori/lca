@@ -17,6 +17,9 @@ use super::*;
 use crate::chat_pickers::{RawIdx, VisibleIdx};
 use std::sync::Arc;
 
+/// What a host's persist hook recorded: `(key, value)`, `None` = removal.
+type Writes = Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
 /// Rows where the *second* visible row is not the second raw row: the keys are
 /// chosen so a query of `"."` admits only some of them.
 fn rows() -> Vec<crate::state::SettingRow> {
@@ -49,6 +52,7 @@ fn filtered_chat(query: &str) -> Chat {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: rows(),
         selected: RawIdx(0),
         editing: None,
@@ -161,8 +165,7 @@ fn every_picker_with_a_filter_converts_its_click() {
         selected_key(chat)
     }
     fn override_site(chat: &mut Chat) -> Option<String> {
-        let log: Arc<std::sync::Mutex<Vec<(String, Option<String>)>>> =
-            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log: Writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded = log.clone();
         chat.world.options.hooks.persist_project_setting =
             Some(Arc::new(move |key: &str, value: Option<String>| {
@@ -180,8 +183,7 @@ fn every_picker_with_a_filter_converts_its_click() {
             .map(|(key, _)| key.clone())
     }
     fn cycle_site(chat: &mut Chat) -> Option<String> {
-        let log: Arc<std::sync::Mutex<Vec<(String, Option<String>)>>> =
-            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log: Writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded = log.clone();
         chat.world.options.hooks.persist_setting = Some(Arc::new(move |key: &str, value| {
             recorded

@@ -115,6 +115,7 @@ fn a_click_maps_through_the_scroll_offset() {
 fn settings_paging_keys_jump_and_step_selection() {
     let mut chat = chat();
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: (0..30)
             .map(|i| crate::state::SettingRow {
                 key: format!("k{i:02}"),
@@ -210,6 +211,7 @@ fn settings_rows_paint_labels_and_a_description() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: vec![
             row("ui.editor_padding_x", "Editor padding", "Horizontal pad."),
             row("ui.theme", "Theme", "Pick a palette."),
@@ -288,6 +290,7 @@ fn settings_painter_shows_scrollback_not_false() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: vec![SettingRow {
             key: "ui.fullscreen".to_string(),
             label: "Display mode".to_string(),

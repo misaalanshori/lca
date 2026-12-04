@@ -105,6 +105,22 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- **A click on a filtered `/settings` list selected - and could write - the
+  wrong row, and a stale `Ctrl+C` could exit the agent on one press** (gh #637).
+  (1) The settings picker's selection was documented as a position in the
+  *visible* rows but five sites read it as a row index: with a query typed, the
+  cursor painted on the wrong row, the wheel and page keys pushed the selection
+  past the drawn list, and `Tab`/`p` wrote a **different key** to the project
+  file. Row positions (`RawIdx`) and drawn positions (`VisibleIdx`) are now
+  distinct types with one conversion, owned by the filtered view, so "use a
+  drawn position as a row position" is a compile error. The selection is a row,
+  not a position: a query that hides it keeps it, paints no cursor, and clearing
+  the query reveals it again, while `Enter`/`Tab` on a hidden selection do
+  nothing. (2) `Ctrl+C` exit was a sticky flag that never expired, so one press
+  on an empty prompt left it armed until the next press - minutes later - exited
+  the session. It is now a chord: a second press must arrive within five
+  seconds, and any other key, a paste, a submission, or the window running out
+  disarms it. `docs/usage.md` carries the rule.
 - **One unanswered MCP tool call no longer wedges the server for the rest of the
   session, and a reply can no longer reach the wrong caller** (gh #632). The
   stdio session held its lock across the write *and* the read, so a call that

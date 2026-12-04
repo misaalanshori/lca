@@ -497,6 +497,14 @@ pub struct SettingsPicker {
     /// clears. Keeping the row rather than a position is why filtering cannot
     /// move the user's choice.
     pub selected: RawIdx,
+    /// The row the reader had chosen before a query hid it (gh #637).
+    ///
+    /// Set when typing re-anchors the cursor (so `enter` keeps working on the
+    /// match the reader is looking at), and consumed when the query clears: the
+    /// cursor returns to the row they had picked. Without it, "the selection
+    /// survives a filter" and "typing a filter then pressing Enter works" would
+    /// be mutually exclusive.
+    pub prior_selection: Option<RawIdx>,
     /// The inline-edit buffer while a free-text row edits (gh #174):
     /// `Some` means keystrokes land here, not in navigation.
     pub editing: Option<String>,
@@ -583,6 +591,48 @@ impl SettingsPicker {
         let at = VisibleIdx(at.0.min(visible.len() - 1));
         if let Some(raw) = visible.raw(at) {
             self.selected = raw;
+            // An explicit choice outranks the row remembered from before the
+            // filter: clearing the query must not move the cursor off it.
+            self.prior_selection = None;
+        }
+    }
+
+    /// Re-anchor after the query changed (gh #637).
+    ///
+    /// The cursor stays where it is while the query still draws that row. When
+    /// the query hides it, the cursor moves to the **first match** - typing is a
+    /// search, and `enter` must act on what the search found - and the row it
+    /// came from is remembered so clearing the query can give it back.
+    pub fn after_query_change(&mut self) {
+        if self.query.is_empty() {
+            self.restore_prior_selection();
+            return;
+        }
+        let (first, hidden) = {
+            let visible = self.visible();
+            if visible.is_empty() || visible.position_of(self.selected).is_some() {
+                return;
+            }
+            (visible.raw(VisibleIdx(0)), true)
+        };
+        let _ = hidden;
+        if self.prior_selection.is_none() {
+            self.prior_selection = Some(self.selected);
+        }
+        if let Some(first) = first {
+            self.selected = first;
+        }
+    }
+
+    /// Put the reader back on the row they had chosen before the query hid it,
+    /// when the query cleared (gh #637). A row that is no longer in the list is
+    /// forgotten rather than guessed at.
+    pub fn restore_prior_selection(&mut self) {
+        let Some(prior) = self.prior_selection.take() else {
+            return;
+        };
+        if self.visible().position_of(prior).is_some() {
+            self.selected = prior;
         }
     }
 
@@ -610,6 +660,7 @@ impl SettingsPicker {
         };
         if let Some(raw) = next {
             self.selected = raw;
+            self.prior_selection = None;
         }
     }
 

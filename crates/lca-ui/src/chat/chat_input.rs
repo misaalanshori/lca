@@ -22,6 +22,14 @@ impl Chat {
         // Gh #210: any key dismisses a showing tooltip with zero
         // latency (and rearms the hover clock).
         self.dismiss_tooltip();
+        // Gh #637: the exit chord is `Ctrl+C` on an idle prompt and **only**
+        // that. Any other key - a character, Enter, a paste, Escape - means the
+        // reader has moved on, so an arm from earlier cannot complete on a
+        // press that now means something else. One place, before the ladder,
+        // because a per-arm disarm is what got missed.
+        if !self.keybindings.matches(data, "app.clear") {
+            self.world.exit_chord.disarm();
+        }
         if let Some(action) = self.handle_modal_key(data) {
             return action;
         }
@@ -199,13 +207,15 @@ impl Chat {
                 // gh #225: the hint promises `clear/exit` - text
                 // present clears (and stands down an armed exit).
                 self.editor.set_text("");
-                self.world.ctrl_c_armed = false;
+                self.world.exit_chord.disarm();
                 Action::Continue
-            } else if self.world.ctrl_c_armed {
-                self.world.ctrl_c_armed = false;
+            } else if self.world.exit_chord.fire() {
                 Action::Exit
             } else {
-                self.world.ctrl_c_armed = true;
+                // First press on an idle prompt (or one whose window ran out):
+                // arm, and say nothing - the footer's `clear/exit` hint is the
+                // affordance, and a notice per press would be noise.
+                self.world.exit_chord.arm();
                 Action::Continue
             };
         }
@@ -219,9 +229,9 @@ impl Chat {
             && keys::parse_key(data).as_deref() == Some("escape")
             && self.editor.text().trim().is_empty()
         {
-            // The interrupt arm's disarm rides along: every Escape
-            // still stands down an armed Ctrl+C.
-            self.world.ctrl_c_armed = false;
+            // The exit chord was already stood down by the top of `handle_key`
+            // (Escape is not the clear key), and the double-escape window is its
+            // own state.
             return self.double_escape();
         }
         // Gh #403 gap 4: a suspend is about the process, not the prompt.
@@ -232,7 +242,6 @@ impl Chat {
             return if self.cancellable_turn_visible() {
                 Action::CancelTurn
             } else {
-                self.world.ctrl_c_armed = false;
                 Action::Continue
             };
         }

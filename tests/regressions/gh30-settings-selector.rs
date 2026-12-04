@@ -205,7 +205,7 @@ fn cycling_a_row_persists_through_the_one_seam_and_the_source_moves() {
     open_settings(&mut chat);
     assert_eq!(
         chat.settings_picker.as_ref().expect("open").selected,
-        0,
+        lca_ui::RawIdx(0),
         "the first row is highlighted"
     );
     // Row 1 is `ui.color` (auto -> never).
@@ -274,7 +274,8 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
     // picker, because a level list whose options depend on the model is the
     // group a flat list cannot express. This row previously asserted
     // `thinking_picker.is_some()`.
-    chat.settings_picker.as_mut().expect("open").selected = 2;
+    // Gh #637: the selection is a row index (`RawIdx`), not a drawn position.
+    chat.settings_picker.as_mut().expect("open").selected = lca_ui::RawIdx(2);
     chat.handle_key("\r");
     assert!(
         chat.world.wizard.is_some(),
@@ -403,7 +404,7 @@ fn sectioned_settings_render_dividers_and_skip_headers() {
     selector.handle_key("\u{1b}[A"); // up at the top stays
     assert_eq!(
         selector.settings_picker.as_ref().expect("open").selected,
-        0,
+        lca_ui::RawIdx(0),
         "up saturates at the first row"
     );
     for _ in 0..rows {
@@ -411,7 +412,7 @@ fn sectioned_settings_render_dividers_and_skip_headers() {
     }
     assert_eq!(
         selector.settings_picker.as_ref().expect("open").selected,
-        rows - 1,
+        lca_ui::RawIdx(rows - 1),
         "down walks rows only and caps at the last"
     );
     let cursor_lines: Vec<String> = selector

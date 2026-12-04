@@ -571,6 +571,9 @@ impl Chat {
                 Some("escape") if !picker.query.is_empty() => {
                     // Pi's Esc clears the query before it closes the list.
                     picker.query.clear();
+                    // Gh #637: clearing gives the reader back the row the query
+                    // hid (the memory), and only then is the row set clamped.
+                    picker.after_query_change();
                     picker.clamp_selection();
                     self.settings_picker = Some(picker);
                 }
@@ -597,6 +600,7 @@ impl Chat {
                 }
                 Some("backspace") if !picker.query.is_empty() => {
                     picker.query.pop();
+                    picker.after_query_change();
                     picker.clamp_selection();
                     self.settings_picker = Some(picker);
                 }
@@ -646,10 +650,10 @@ impl Chat {
                     // change, so typing to filter can never edit a value.
                     if let Some(text) = printable(data).or_else(|| paste_text(data)) {
                         picker.query.push_str(&text);
-                        // Gh #637: the selection is a row, so a filter change
-                        // neither moves nor clamps it. A row the query hides
-                        // simply stops being drawn (its cursor with it), and
-                        // clearing the query reveals it again.
+                        // Gh #637: typing is a search, so the cursor follows it
+                        // to the first match when the query hides the row it was
+                        // on - and the row it left is remembered for the clear.
+                        picker.after_query_change();
                     }
                     self.settings_picker = Some(picker);
                 }

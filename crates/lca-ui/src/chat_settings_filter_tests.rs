@@ -16,6 +16,7 @@ use super::{chat, strip};
 /// A picker over `(key, label, description)` triples.
 fn picker(rows: &[(&str, &str, &str)]) -> crate::chat_pickers::SettingsPicker {
     crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: rows
             .iter()
             .map(|(key, label, description)| crate::state::SettingRow {
@@ -135,13 +136,14 @@ fn a_filtered_picker_keeps_its_selection_when_the_query_clears() {
     type_text(&mut chat, "theme");
     let picker = chat.settings_picker.as_ref().expect("open");
     assert_eq!(
-        picker.selected,
-        crate::chat_pickers::RawIdx(2),
-        "the selection is the row the user picked; a query cannot move it"
+        picker.prior_selection,
+        Some(crate::chat_pickers::RawIdx(2)),
+        "the row the user picked is remembered, not lost"
     );
-    assert!(
-        picker.selected_position().is_none(),
-        "the row is filtered out, so nothing is drawn where the cursor would be"
+    assert_eq!(
+        picker.selected_position(),
+        Some(crate::chat_pickers::VisibleIdx(0)),
+        "the cursor follows the search to its first match, so `enter` works"
     );
     assert_eq!(picker.visible().len(), 1, "only the theme row matches");
 
@@ -337,6 +339,7 @@ fn cycling_row_chat() -> Chat {
         rows_after_cycle(&value, "project file")
     }));
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: rows_after_cycle("auto", "default"),
         selected: crate::chat_pickers::RawIdx(0),
         editing: None,

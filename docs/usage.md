@@ -537,7 +537,16 @@ shown per row. `/fullscreen` flips between the scrollback renderer
 (the default: the terminal owns scroll and selection) and the
 alt-screen renderer (the app owns them). `/theme` picks the palette.
 `~/.lca/keybindings.toml` remaps keys; `/hotkeys` shows the
-effective map. `Ctrl+Z` suspends LCA to the background where the platform has job
+effective map.
+
+**Exiting is a chord, not a habit.** One `Ctrl+C` on an *idle, empty* prompt
+arms it; a second press within **five seconds** exits. Anything else stands it
+down: any other key (a character, `Enter`, `Escape`, a paste), a submission, and
+the window itself. So a `Ctrl+C` you pressed a minute ago cannot be completed by
+a single press you make now - which used to be possible, and turned a glance
+away from the prompt into an exit. `Ctrl+C` with text in the editor still clears
+it (and stands the chord down), and `Ctrl+C` during a turn still cancels that
+turn; only an empty idle prompt can start the exit chord. `Ctrl+Z` suspends LCA to the background where the platform has job
 control, and says so instead of doing nothing where it does not (Windows) - see
 [Platform notes](platform-notes.md#suspend-ctrlz-exists-on-unix-and-says-so-on-windows-gh-403-gap-4).
 When the terminal misbehaves, see [Terminal setup](terminal-setup.md).

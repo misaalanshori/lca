@@ -7,6 +7,77 @@ use crate::state::{
     BugReview, CommandConfirm, DialogModal, GrantPrompt, LoginHistoryEntry, PermissionModal,
     PickerPrompt, SecretPrompt, SwitchPrompt, UiOptions,
 };
+/// The double-`Ctrl+C` exit chord (gh #637).
+///
+/// One press of the clear key on an idle prompt **arms** it; a second press
+/// inside [`ExitChord::WINDOW`] fires. It is a chord, not a mode: it is
+/// disarmed by any other key, by pasting, by submitting, and by the window
+/// running out, so a press the reader has long moved on from cannot complete on
+/// a single later press. Before this it was a sticky `bool`, which is how a
+/// stray `Ctrl+C` half an hour earlier turned a deliberate one into an exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExitChord {
+    /// No press is waiting.
+    #[default]
+    Disarmed,
+    /// One press is waiting; `at` is when it arrived.
+    Armed {
+        /// When the arming press arrived.
+        at: std::time::Instant,
+    },
+}
+
+impl ExitChord {
+    /// How long an armed chord stays armed.
+    ///
+    /// Five seconds: comfortably longer than a deliberate double press, and
+    /// short enough that "I pressed it once, then did something else" cannot
+    /// complete. The number lives here because it *is* the promise.
+    pub const WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// Whether the chord is armed at `now` (an expired arm is not armed).
+    pub fn is_armed_at(&self, now: std::time::Instant) -> bool {
+        match self {
+            ExitChord::Disarmed => false,
+            ExitChord::Armed { at } => now.saturating_duration_since(*at) < Self::WINDOW,
+        }
+    }
+
+    /// Whether the chord is armed right now.
+    pub fn is_armed(&self) -> bool {
+        self.is_armed_at(std::time::Instant::now())
+    }
+
+    /// Arm the chord at `now`.
+    pub fn arm_at(&mut self, now: std::time::Instant) {
+        *self = ExitChord::Armed { at: now };
+    }
+
+    /// Arm the chord.
+    pub fn arm(&mut self) {
+        self.arm_at(std::time::Instant::now());
+    }
+
+    /// Stand the chord down.
+    pub fn disarm(&mut self) {
+        *self = ExitChord::Disarmed;
+    }
+
+    /// The second press: `true` when it completes an arm that is still inside
+    /// the window, and **always** disarms - a completed chord is spent, and an
+    /// expired one was never consent.
+    pub fn fire_at(&mut self, now: std::time::Instant) -> bool {
+        let fired = self.is_armed_at(now);
+        *self = ExitChord::Disarmed;
+        fired
+    }
+
+    /// [`Self::fire_at`] with the clock read here.
+    pub fn fire(&mut self) -> bool {
+        self.fire_at(std::time::Instant::now())
+    }
+}
+
 /// The ui-world state: the options, the open modals, and the small flags
 /// the interface tracks across keys. No buffer, no transcript, no editing.
 pub struct UiState {
@@ -65,8 +136,9 @@ pub struct UiState {
     /// collects is the same shape once it is behind you (a prompt and what was
     /// typed), and a step kind added later costs nothing here.
     pub login_history: Vec<LoginHistoryEntry>,
-    /// Ctrl+C seen once on an idle prompt.
-    pub ctrl_c_armed: bool,
+    /// The double-`Ctrl+C` exit chord (gh #637): armed by one press on an idle
+    /// prompt, fired by a second inside its window, disarmed by anything else.
+    pub exit_chord: ExitChord,
     /// The open stepped settings wizard, if any (gh #397): a related group
     /// walked as ordered steps, committing only when finished.
     pub wizard: Option<crate::chat_pickers::SteppedWizard>,
@@ -109,7 +181,7 @@ impl UiState {
             auth_url: None,
             url_copied_at: None,
             login_history: Vec::new(),
-            ctrl_c_armed: false,
+            exit_chord: ExitChord::Disarmed,
             wizard: None,
             panel_open: false,
             modal_open: false,

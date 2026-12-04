@@ -768,6 +768,7 @@ fn clicking_the_editor_dismisses_settings() {
     chat.screen_mode = true;
     chat.editor.set_text("hello");
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: vec![],
         selected: crate::chat_pickers::RawIdx(0),
         editing: None,

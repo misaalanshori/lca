@@ -1074,6 +1074,7 @@ fn settings_dividers_are_chrome() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: vec![
             crate::state::SettingRow {
                 key: "a".to_string(),

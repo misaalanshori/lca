@@ -37,6 +37,7 @@ fn row(key: &str, project: Option<ProjectOverride>, values: &[&str]) -> crate::s
 fn chat_with(rows: Vec<crate::state::SettingRow>, writes: &Writes, trusted: bool) -> Chat {
     let mut chat = chat();
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows,
         selected: crate::chat_pickers::RawIdx(0),
         editing: None,
@@ -172,6 +173,7 @@ fn a_trusted_project_applies_without_a_disclaimer() {
 fn a_failed_write_is_reported_not_faked() {
     let mut chat = chat();
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+        prior_selection: None,
         rows: vec![row(
             "tool.edit_requires_read",
             Some(ProjectOverride::Inherit),
@@ -245,6 +247,7 @@ fn the_rendered_row_names_the_project_state() {
     ] {
         let mut chat = chat();
         chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
             rows: vec![row(
                 "tool.edit_requires_read",
                 Some(state),
