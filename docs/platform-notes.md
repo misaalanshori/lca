@@ -289,6 +289,18 @@ exactly how far the window got instead of only `exit 0 `. Do **not** widen the c
 without that number: the 300 ms probe changed nothing measurable here, and a bound raised without
 a measurement is the same guess with a bigger number.
 
+**A sixth firing, and the first with the next step's number (2026-12-04, gh #632's cycle).** CI
+`47406901035` (head `1bd9d14b`, an MCP-only change) failed `test (macos-latest, engines)` on the
+same row, same shape, and this time the row printed the conclusion the last entry asked for:
+`drain conclusion: attempts=1 windows=1 bytes=0 slave_closed=true exhausted=false - slave closed
+(the kernel named the end)`. So the kernel named the slave-side end after **one** attempt and
+zero bytes, which is arm (a) of the plan above: the drain phase starts on `try_wait`'s answer and
+then treats the slave's EOF as conclusive, while macOS's `POLLHUP` arrives with the child's exit
+status rather than after its tail is readable. That is evidence for (a) and against a wider
+ceiling (the window was never the limit: `exhausted=false`, one attempt). The change here is
+MCP-only (`crates/lca-mcp`), so this is the standing defect and not a regression; the run was
+re-run rather than quarantined, as the ledger requires, and nothing was loosened.
+
 **Quarantine ledger (open 2026-10-02).** `cancelling_a_turn_interrupts_a_running_extension_call` (`lca-core/tests/hooks_dispatch.rs`, gh #548 phase 4's split of `hooks.rs`) is `#[ignore]`d on Windows under testing-plan section 13's rule: its *second* turn - a fresh cancel flag, the scripted provider, one completed conformance call - exceeded the 30-second hang guard twice on hosted runners (CI `36881146884` on 2026-10-01 and CI `36943299928` on 2026-10-02), while the first turn's cancellation assertions passed both times, the local suite stayed green on every run, and Linux/macOS never reproduced it. What is known so far: the fake provider releases its script lock at statement scope, the epoch trap does end the spinning call (turn one is prompt, which is why no spinner leaks), the blocking pool is not exhausted by one call, and the elapsed diagnostic the guard prints is the number the next observation will carry. No mechanism is named yet, so the fix is open - runner contention is the shape of the evidence, not a proven cause. The assertions themselves are untouched; un-quarantining is removing the `cfg_attr` on the test, and section 13's stale-quarantine clock starts at this date.
 
 *Update (2026-10-06, #89):* the test is split in two. Turn one's cancellation assertions now run un-quarantined on every platform (`cancelling_a_turn_interrupts_a_running_extension_call` — they passed on Windows both times the hang fired, so the FR-CONC-1 contract is covered where the full test cannot run).
