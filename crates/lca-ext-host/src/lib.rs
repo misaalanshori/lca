@@ -243,6 +243,10 @@ struct HostState {
     /// the running turn, read by the `tools` import from blocking
     /// threads. Empty outside a turn; the import refuses without it.
     tools_view: Arc<Mutex<Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>>>,
+    /// **This call's** `tools` surface (gh #622), when the turn handed one in
+    /// through `execute_tool_for_turn`. It wins over the per-handle slot, so two
+    /// sessions sharing one handle cannot read each other's endpoint.
+    call_tools_view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
     /// The tool call executing on this store, when a guest calls the
     /// `tools` import: its id parents the nested call (gh #77).
     executing_call: Option<String>,
@@ -900,6 +904,7 @@ impl Inner {
                 trusted: self.trusted.clone(),
                 notices: self.notices.clone(),
                 tools_view: self.tools_view.clone(),
+                call_tools_view: None,
                 executing_call: None,
                 tool_world_call: self
                     .worlds
@@ -1090,7 +1095,7 @@ impl WasmExtension {
     /// `execute_tool`).
     pub fn execute(&self, call: &ToolCall) -> Result<lca_protocol::ToolResult, CallError> {
         let call = call.clone();
-        self.blocking(move |inner| execute_work(inner, call))
+        self.blocking(move |inner| execute_work(inner, call, None))
     }
 }
 

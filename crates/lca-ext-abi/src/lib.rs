@@ -148,10 +148,9 @@ pub trait ToolsRegistryView: Send + Sync {
     fn active_tools(&self) -> Vec<String>;
     /// Replace the active set; returns `(applied, ignored)`.
     fn set_active_tools(&self, names: &[String]) -> (Vec<String>, Vec<String>);
-    /// Install the turn's nested-call server.
-    fn install_nested(&self, tx: tokio::sync::mpsc::UnboundedSender<NestedCall>);
-    /// Remove the turn's nested-call server.
-    fn clear_nested(&self);
+    // Gh #622: `install_nested`/`clear_nested` are gone. The endpoint belongs to
+    // the turn, so it is the view's constructor and its `close`, never a slot on
+    // a registry shared across sessions.
     /// The installed server, if a turn is running.
     fn nested_slot(&self) -> Option<tokio::sync::mpsc::UnboundedSender<NestedCall>>;
 }

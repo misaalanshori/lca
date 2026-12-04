@@ -20,7 +20,9 @@
 //!   (FR-EXT-3);
 //! - [`plan`]: the name tables and the collision rules, so a late re-plan runs
 //!   exactly the checks `register` runs (gh #584);
-//! - [`manage`]: the compaction preference and the manager's rows (gh #3).
+//! - [`manage`]: the compaction preference and the manager's rows (gh #3);
+//! - [`callable`]: **the one callability decision** (gh #622) - what a request
+//!   may declare and what a call may run, asked once and read by both halves.
 //!
 //! The state stays here: one `entries` list, one `table`, one `active` set. The
 //! children are methods on this type, not a second registry, and every direction
@@ -35,7 +37,11 @@ use lca_protocol::{CommandEffect, IdentityOutcome};
 
 /// The name tables plus the planning rules (gh #584), split for the file
 /// ceiling. One `Table`, one set of rules, shared by registration and re-plan.
+mod callable;
 mod plan;
+pub(crate) mod view;
+#[allow(unused_imports)] // the executor and the request builder name these.
+pub(crate) use callable::{Callable, DispatchOrigin, Refusal};
 use plan::Route;
 
 /// The hook chains (gh #548).
@@ -65,6 +71,22 @@ pub const BUILTIN_TOOLS: &[&str] = &[
 /// reserved exactly like the canonical names: an extension registering
 /// `find` loses to the host's `glob` alias the same way.
 pub const BUILTIN_TOOL_ALIASES: &[&str] = &["find", "ls", "bash"];
+
+/// The built-in a call name reaches (gh #622): the pi-name aliases dispatch as
+/// their canonical tool (gh #119), so the callability predicate asks about the
+/// tool that will actually run.
+pub fn canonical_builtin(name: &str) -> Option<&'static str> {
+    let canonical = match name {
+        "find" => "glob",
+        "ls" => "list",
+        "bash" => "shell",
+        other => other,
+    };
+    BUILTIN_TOOLS
+        .iter()
+        .find(|builtin| **builtin == canonical)
+        .copied()
+}
 
 /// The discovery tool's reserved name (gh #77): the turn serves it,
 /// so no extension may register it (refused as built-in at
@@ -123,10 +145,6 @@ pub struct ExtensionRegistry {
     /// the manager picked. Empty means automatic (first enabled).
     preferred_compaction: std::sync::Mutex<Option<String>>,
     pub(crate) active: std::sync::Mutex<ActiveSet>,
-    /// The running turn's nested-call server (gh #77), if any. The
-    /// turn installs it around the run and clears it after; the
-    /// `tools` import serves through it from blocking threads.
-    nested: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<lca_ext_abi::NestedCall>>>,
     /// Native capability engines the host resets at the turn boundary
     /// (gh #97): extension name -> weak engine handle. Noting an engine
     /// is registration bookkeeping — the host created the engine and
@@ -559,38 +577,19 @@ impl ExtensionRegistry {
         }
     }
 
-    /// Install the running turn's nested-call server (gh #77).
-    pub fn install_nested(&self, tx: tokio::sync::mpsc::UnboundedSender<lca_ext_abi::NestedCall>) {
-        *self
-            .nested
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(tx);
-    }
-
-    /// Remove the turn's nested-call server.
-    pub fn clear_nested(&self) {
-        *self
-            .nested
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = None;
-    }
-
-    /// The installed server, if a turn is running.
-    pub fn nested_slot(
-        &self,
-    ) -> Option<tokio::sync::mpsc::UnboundedSender<lca_ext_abi::NestedCall>> {
-        self.nested
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone()
-    }
-
-    /// The `tools` import's registry surface (gh #77): the host holds
-    /// the registry behind the trait so the crates stay decoupled.
-    pub fn as_tools_view(
+    /// The `tools` import's surface **for one turn** (gh #77, gh #622): the
+    /// registry's callability answer plus this turn's own nested endpoint.
+    ///
+    /// Per-turn because the endpoint is: the registry is shared across sessions
+    /// (`lca_sdk::Session::with_extensions` hands out one `Arc`), so a sender
+    /// stored on it let one session's nested call reach another session's
+    /// executor - and a turn that ended left the slot holding a sender whose
+    /// receiver was gone.
+    pub fn tools_view(
         self: &std::sync::Arc<Self>,
-    ) -> std::sync::Arc<dyn lca_ext_abi::ToolsRegistryView> {
-        self.clone()
+        nested: tokio::sync::mpsc::UnboundedSender<lca_ext_abi::NestedCall>,
+    ) -> std::sync::Arc<view::TurnToolsView> {
+        view::TurnToolsView::new(self.clone(), nested)
     }
 
     /// Force any running WASM call to trap (epoch interruption,
@@ -599,35 +598,5 @@ impl ExtensionRegistry {
         for handle in self.enabled() {
             handle.interrupt();
         }
-    }
-}
-
-impl lca_ext_abi::ToolsRegistryView for ExtensionRegistry {
-    fn callable_names(&self) -> Vec<(String, String)> {
-        ExtensionRegistry::callable_names(self)
-    }
-
-    fn is_callable(&self, name: &str) -> bool {
-        ExtensionRegistry::is_callable(self, name)
-    }
-
-    fn active_tools(&self) -> Vec<String> {
-        ExtensionRegistry::active_tools(self)
-    }
-
-    fn set_active_tools(&self, names: &[String]) -> (Vec<String>, Vec<String>) {
-        ExtensionRegistry::set_active_tools(self, names)
-    }
-
-    fn install_nested(&self, tx: tokio::sync::mpsc::UnboundedSender<lca_ext_abi::NestedCall>) {
-        ExtensionRegistry::install_nested(self, tx)
-    }
-
-    fn clear_nested(&self) {
-        ExtensionRegistry::clear_nested(self)
-    }
-
-    fn nested_slot(&self) -> Option<tokio::sync::mpsc::UnboundedSender<lca_ext_abi::NestedCall>> {
-        ExtensionRegistry::nested_slot(self)
     }
 }

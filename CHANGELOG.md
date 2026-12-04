@@ -7,6 +7,28 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Security
+- **A tool the model should not have been offered could still run** (gh #622).
+  The request builder filtered the tool list through the active set, the tool's
+  exposure, its extension's enabled bit and the built-in selection; the execution
+  path checked none of them - it asked "who owns this name?" and ran whatever
+  answered. A model that emitted a call for a disabled extension's tool, a
+  `hidden` or `model-only` tool, a `codemode` tool (orchestrator-only, never
+  declared), a deactivated `active` entry, or a built-in excluded with
+  `--no-builtin-tools` got it executed. Declaration and execution now read one
+  predicate (`ExtensionRegistry::callable`, with the call's origin), so a call the
+  model should not have made is refused with an error that names the tool and the
+  rule, before it validates, prompts, or runs.
+- **A nested tool call can no longer cross sessions, and a turn can no longer be
+  cancelled by someone else's flag** (gh #622). The nested-call endpoint lived in a
+  slot on `ExtensionRegistry`, which is shared across sessions, so one session's
+  orchestrating tool could deliver a call to another session's executor - or, once
+  that session's turn was over, spin a core at 100% waiting on a channel that
+  could not close. The endpoint is per turn and travels with the call. In the
+  embedding SDK, `Session::cancel` now reaches a turn started with
+  `send_with_cancel` (it cancelled a dead flag before), and a cancel that arrives
+  before the turn takes its gate is staged onto that turn instead of being
+  overwritten.
+
 - **A cloned repository could write the system prompt before you trusted it**
   (gh #634). `project-memory` and `rules-compat` prepend workspace files
   (`.lca/extensions/project-memory/MEMORY.md`, `.cursorrules` and the other IDE

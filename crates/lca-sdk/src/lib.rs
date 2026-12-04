@@ -93,11 +93,15 @@ pub struct Session {
     /// `steer`, `extensions` - are the cross-turn state FR-CACHE-6's
     /// divergence check depends on; rebuilding it per turn reset them all.
     config: std::sync::Mutex<AgentConfig>,
-    /// The active turn's cancel flag (gh #309): re-armed when a `send` turn
-    /// starts — inside the turn gate, never before it (gh #563) — so
-    /// [`Session::cancel`] from another task cancels the turn that is actually
-    /// running and nothing else.
-    cancel: std::sync::Mutex<CancelFlag>,
+    /// The session's turn state (gh #309, gh #622): which flag [`Session::cancel`]
+    /// reaches, and what a cancel that arrives between turns means.
+    ///
+    /// One state machine, not two cells: the shipped split - a `turn` mutex for
+    /// serialization and a separate `cancel: Mutex<CancelFlag>` - let a cancel
+    /// name a turn that was not the caller's (the flag was re-armed for `send` but
+    /// never for `send_with_cancel`, so `cancel()` cancelled a dead flag) and let
+    /// a cancel that raced a `send` be overwritten before it was read.
+    state: std::sync::Mutex<TurnState>,
     /// The event stream's fan-out point.
     events: tokio::sync::broadcast::Sender<TurnEvent>,
 }
@@ -112,6 +116,25 @@ impl std::fmt::Debug for Session {
             .field("provider", &self.provider.name())
             .finish_non_exhaustive()
     }
+}
+
+/// The session's turn state (gh #622).
+///
+/// `Idle` carries the cancel that arrived with no turn inside the gate: the next
+/// `send` starts with it, which is how "cancel the send I just started" survives
+/// the window before that send takes the gate. `Running` carries the flag the
+/// running turn is actually reading.
+enum TurnState {
+    /// No turn is inside the gate.
+    Idle {
+        /// A cancel that arrived while idle, already cancelled.
+        staged: Option<CancelFlag>,
+    },
+    /// A turn holds the gate; `cancel` reaches this flag.
+    Running {
+        /// The flag the turn is reading.
+        active: CancelFlag,
+    },
 }
 
 /// Why a session could not start.
@@ -262,7 +285,7 @@ impl Session {
             approval: None,
             turn: tokio::sync::Mutex::new(tools),
             config: std::sync::Mutex::new(config),
-            cancel: std::sync::Mutex::new(CancelFlag::new()),
+            state: std::sync::Mutex::new(TurnState::Idle { staged: None }),
             events,
         }
     }
@@ -380,25 +403,41 @@ impl Session {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// The lock over the active turn's cancel flag.
-    fn cancel_guard(&self) -> std::sync::MutexGuard<'_, CancelFlag> {
-        self.cancel
+    /// The lock over the session's turn state.
+    fn state_guard(&self) -> std::sync::MutexGuard<'_, TurnState> {
+        self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Cancel the turn that is running now (gh #309).
+    /// Cancel the turn that is running now, or **stage** a cancel for the turn
+    /// that is about to start (gh #309, gh #622).
     ///
-    /// Before this, the `CancelFlag` was a local of `send`: an embedder could
-    /// see a turn start and had no way to stop it. The flag is re-armed when
-    /// a turn takes the gate, so calling this while no turn holds it is a no-op
-    /// on a flag the next turn replaces - never a poison for that turn.
+    /// The two answers, stated rather than incidental:
     ///
-    /// Gh #563: the re-arm's *position* is the contract. It happens inside
-    /// the gate; if it did not, a second `send` waiting its turn would replace
-    /// the running turn's flag and this call would stop the wrong turn.
+    /// * **A turn is inside the gate** - its flag is cancelled, so the turn stops
+    ///   at its next cancellation check, including inside a running tool call
+    ///   (the flag is threaded into every tool).
+    /// * **No turn is inside the gate** - the cancel is *staged*: the next `send`
+    ///   starts already cancelled and ends at its first check. That is what a host
+    ///   means when it cancels a `send` it has just started on its own runtime; the
+    ///   shipped code re-armed a fresh flag on entry and lost the cancel. A host
+    ///   that wants to cancel nothing should not call `cancel()` - there is no
+    ///   "cancel the previous turn" arm, because a previous turn is over.
+    ///
+    /// Gh #563's rule still holds: the running flag is installed **inside** the
+    /// gate, so a second `send` waiting its turn cannot swap the flag out from
+    /// under the running one.
     pub fn cancel(&self) {
-        self.cancel_guard().cancel();
+        let mut state = self.state_guard();
+        match &mut *state {
+            TurnState::Running { active } => active.cancel(),
+            TurnState::Idle { staged } => {
+                let flag = staged.take().unwrap_or_else(CancelFlag::new);
+                flag.cancel();
+                *staged = Some(flag);
+            }
+        }
     }
 
     /// Send one input, letting the caller own the cancel flag (gh #309): the
@@ -434,13 +473,24 @@ impl Session {
         // A caller-owned flag is never touched (gh #309): `send_with_cancel`
         // handed it in, so it is not ours to replace - and the clone shares
         // the cancel state (`CancelFlag` is an `Arc` pair inside).
+        //
+        // Gh #622: the flag the turn reads is the caller's when `send_with_cancel`
+        // handed one in (so `cancel()` reaches it too), else the staged one (a
+        // cancel that arrived before the gate - it is already cancelled, so the
+        // turn ends at its first check), else a fresh one. The state is set
+        // **inside** the gate, which is gh #563's contract.
         let cancel: CancelFlag = match external {
             Some(flag) => flag.clone(),
             None => {
-                let fresh = CancelFlag::new();
-                *self.cancel_guard() = fresh.clone();
-                fresh
+                let staged = match &mut *self.state_guard() {
+                    TurnState::Idle { staged } => staged.take(),
+                    TurnState::Running { .. } => None,
+                };
+                staged.unwrap_or_else(CancelFlag::new)
             }
+        };
+        *self.state_guard() = TurnState::Running {
+            active: cancel.clone(),
         };
         // Gh #310: the config is cloned per turn, and its `Arc` fields are
         // shared - so `sent_stable`, `instruction_baseline`, `skills_cache`,
@@ -466,6 +516,11 @@ impl Session {
             None,
             config,
         );
-        agent.run_turn(input, &mut sink, &cancel).await
+        let outcome = agent.run_turn(input, &mut sink, &cancel).await;
+        // The turn is over: nothing is running, and the staged cancel it may have
+        // consumed is spent. A `cancel()` from here on names the *next* turn,
+        // which is the only turn it could mean.
+        *self.state_guard() = TurnState::Idle { staged: None };
+        outcome
     }
 }

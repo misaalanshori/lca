@@ -420,6 +420,18 @@ lists the callable tools; `set-active-tools` replaces the session's
 active set (registered names apply, unknown names are ignored and
 reported); `get-active-tools` reads it back.
 
+**Declaration and execution are one decision (gh #622).** A tool is
+offered to the model and allowed to run by the *same* predicate, asked
+with the same origin: the request's tool list and the executor's gate
+both read `ExtensionRegistry::callable`, so a call for a tool the model
+should not have been offered - a disabled extension's tool, a `hidden`
+or `model-only` one, a `codemode` tool called directly instead of
+through an orchestrator, a deactivated `active` entry, or a built-in
+excluded with `--no-builtin-tools` - is refused with a named error
+before it validates, prompts, or runs. Two predicates is how the
+shipped asymmetry happened: declaration filtered on all of those and
+execution filtered on none.
+
 The `reason` field is required. Consent text uses it directly: the
 reason string, followed by "This lets it list, activate, and call other
 tools in the session."

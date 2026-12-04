@@ -221,15 +221,18 @@ impl Agent<'_> {
 
         // Gh #77's nested server lives for exactly this turn: the
         // `tools` import sends here from blocking threads while the
-        // turn serves on its own task. The guard clears the slot on
-        // every exit, so no request outlives its turn.
+        // turn serves on its own task.
+        //
+        // Gh #622: the endpoint is **this turn's**, not the registry's. The
+        // registry is shared across sessions, so a slot on it let one session's
+        // nested call reach another's executor; the view below carries the
+        // sender, and `NestedGuard` closes it on every exit.
         let (nested_tx, nested_rx) = tokio::sync::mpsc::unbounded_channel();
-        self.config.extensions.install_nested(nested_tx);
-        // Gh #77's registry surface reaches every handle before the
-        // first provider call, so the `tools` import serves from any
-        // thread the turn's tools run on.
+        let tools_view = self.config.extensions.tools_view(nested_tx);
+        // Gh #77's surface reaches every handle before the first provider call, so
+        // the `tools` import serves from any thread the turn's tools run on.
         for handle in self.config.extensions.handles() {
-            handle.set_tools_view(self.config.extensions.as_tools_view());
+            handle.set_tools_view(tools_view.clone());
         }
         // #49: the turn's nested-completion backend reaches every
         // handle with an empty completion slot (compaction keeps its
@@ -243,10 +246,11 @@ impl Agent<'_> {
             }
         }
         let _nested_guard = NestedGuard {
-            registry: self.config.extensions.clone(),
+            view: tools_view.clone(),
         };
         let mut nested = NestedServer {
             rx: nested_rx,
+            view: tools_view.clone(),
             counts: std::collections::HashMap::new(),
             records: std::collections::HashMap::new(),
         };

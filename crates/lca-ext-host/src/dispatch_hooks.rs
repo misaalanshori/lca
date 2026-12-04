@@ -71,27 +71,20 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         &'a self,
         call: &'a ToolCall,
     ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
-        Box::pin(async move {
-            // Suite tools run through the catalog by name (gh #77);
-            // the single-tool world keeps its nameless `run`.
-            if self.worlds().contains(&World::ToolCatalog) {
-                let (name, call) = (call.name.clone(), call.clone());
-                return self
-                    .on_blocking_pool(move |inner| execute_catalog_work(inner, &name, call))
-                    .await
-                    .map_err(|err| to_dispatch(err, self.name()));
-            }
-            if !self.worlds().contains(&World::Tool) {
-                return Err(DispatchError::MissingWorld {
-                    extension: self.name().to_string(),
-                    world: "tool",
-                });
-            }
-            let call = call.clone();
-            self.on_blocking_pool(move |inner| execute_work(inner, call))
-                .await
-                .map_err(|err| to_dispatch(err, self.name()))
-        })
+        // No turn handed a view in: the store falls back to the handle's
+        // installed slot, which is what every pre-#622 caller (and a test) has.
+        self.run_tool(call, None)
+    }
+
+    /// Gh #622: the turn's own `tools` surface travels with the call, so the
+    /// guest's `tools` import reads its turn's endpoint even when two sessions
+    /// share this handle.
+    fn execute_tool_for_turn<'a>(
+        &'a self,
+        call: &'a ToolCall,
+        view: std::sync::Arc<dyn lca_ext_abi::ToolsRegistryView>,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
+        self.run_tool(call, Some(view))
     }
 
     fn command_specs(&self) -> Result<Vec<DispatchCommandSpec>, DispatchError> {
@@ -756,4 +749,49 @@ fn unknown_region(region: &str) -> DispatchError {
         "`{region}` is not a ui region ({names}); a region name comes from a manifest's \
          capabilities.ui.regions or from the interface's own constants"
     ))
+}
+
+impl WasmExtension {
+    /// One tool call, with an optional per-call `tools` surface (gh #622).
+    fn run_tool<'a>(
+        &'a self,
+        call: &'a ToolCall,
+        view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
+        // `worlds()` is the dispatch trait's; name it here so the inherent method
+        // reads the same answer the trait does.
+        let worlds = lca_ext_abi::ExtensionDispatch::worlds(self);
+        self.run_tool_in(call, view, worlds)
+    }
+
+    /// The body, with the worlds already read (a second `&self` borrow inside the
+    /// future would not be `Send`-safe across the pool hop).
+    fn run_tool_in<'a>(
+        &'a self,
+        call: &'a ToolCall,
+        view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
+        worlds: Vec<World>,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
+        Box::pin(async move {
+            // Suite tools run through the catalog by name (gh #77);
+            // the single-tool world keeps its nameless `run`.
+            if worlds.contains(&World::ToolCatalog) {
+                let (name, call) = (call.name.clone(), call.clone());
+                return self
+                    .on_blocking_pool(move |inner| execute_catalog_work(inner, &name, call, view))
+                    .await
+                    .map_err(|err| to_dispatch(err, self.name()));
+            }
+            if !worlds.contains(&World::Tool) {
+                return Err(DispatchError::MissingWorld {
+                    extension: self.name().to_string(),
+                    world: "tool",
+                });
+            }
+            let call = call.clone();
+            self.on_blocking_pool(move |inner| execute_work(inner, call, view))
+                .await
+                .map_err(|err| to_dispatch(err, self.name()))
+        })
+    }
 }

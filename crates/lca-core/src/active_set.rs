@@ -130,6 +130,27 @@ impl ExtensionRegistry {
             .is_none_or(|names| names.contains(name))
     }
 
+    /// Whether the model discovered this deferred tool through `tool_search`
+    /// (gh #55), so it may now be declared and called (gh #622's predicate).
+    pub(crate) fn is_discovered(&self, name: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .discovered
+            .contains(name)
+    }
+
+    /// Whether `tool_search` is offered by this session's selection (gh #67):
+    /// the pinned answer when a tool-selection flag pinned one, else the standing
+    /// rule (only while undisclosed tools exist). The request builder and the
+    /// callability predicate both ask this one question (gh #622).
+    pub(crate) fn tool_search_offered(&self) -> bool {
+        match self.tool_search_pinned() {
+            Some(show) => show,
+            None => !self.tool_search("").is_empty(),
+        }
+    }
+
     /// Pin the `tool_search` offer (gh #67): `None` restores the
     /// standing rule. A tool-selection flag pins it off unless the
     /// flag names `tool_search` explicitly.

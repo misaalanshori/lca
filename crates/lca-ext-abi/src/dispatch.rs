@@ -147,7 +147,28 @@ pub trait ExtensionDispatch: Send + Sync {
     /// turn calls this per handle so the `tools` import serves
     /// through it. The default ignores (handles without tool
     /// worlds never need it).
+    ///
+    /// Gh #622: this is the **fallback** surface. A handle that nests should read
+    /// [`Self::execute_tool_for_turn`]'s view instead: the slot installed here is
+    /// per *handle*, and a handle is shared across sessions by
+    /// `lca_sdk::Session::with_extensions`, so two concurrent turns overwrite each
+    /// other's endpoint.
     fn set_tools_view(&self, _view: std::sync::Arc<dyn crate::ToolsRegistryView>) {}
+
+    /// Run one tool call with **this turn's** `tools` surface (gh #622).
+    ///
+    /// The turn hands its own view in, so the call can only reach its own turn's
+    /// endpoint. The default ignores it and runs [`Self::execute_tool`]: a handle
+    /// that never nests has nothing to read, and one that does (the WASM host)
+    /// overrides this to carry the view for the duration of the call only.
+    fn execute_tool_for_turn<'a>(
+        &'a self,
+        call: &'a ToolCall,
+        view: std::sync::Arc<dyn crate::ToolsRegistryView>,
+    ) -> DispatchFuture<'a, Result<ToolResult, DispatchError>> {
+        let _ = view;
+        self.execute_tool(call)
+    }
 
     /// A pre-parse markdown transform (gh #12): pi's
     /// `registerMarkdownTransformer`, Rust-side only. The host runs

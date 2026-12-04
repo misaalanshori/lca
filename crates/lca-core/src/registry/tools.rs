@@ -60,34 +60,11 @@ impl ExtensionRegistry {
     /// callable set): direct tools while active, codemode and deferred
     /// tools whenever registered; model-only and hidden tools never.
     pub fn is_callable(&self, name: &str) -> bool {
-        self.refresh();
-        let enabled = {
-            let table = self.lock_table();
-            table
-                .tools
-                .get(name)
-                .map(|index| {
-                    self.entries[*index]
-                        .enabled
-                        .load(std::sync::atomic::Ordering::SeqCst)
-                })
-                .unwrap_or(false)
-        };
-        if !enabled {
-            return false;
-        }
-        let exposure = {
-            let table = self.lock_table();
-            table.tool_schemas.get(name).map(|spec| spec.exposure)
-        };
-        match exposure {
-            Some(exposure) => match exposure {
-                ToolExposure::Direct => self.is_active(name, exposure),
-                ToolExposure::Codemode | ToolExposure::Deferred => true,
-                ToolExposure::ModelOnly | ToolExposure::Hidden => false,
-            },
-            None => false,
-        }
+        // Gh #622: one predicate, asked with the orchestrator's origin. The
+        // exposure table this used to spell out lives in
+        // [`ExtensionRegistry::callable`], beside the model's own answer, so the
+        // two cannot drift.
+        self.callable(name, super::DispatchOrigin::Nested).is_ok()
     }
 
     /// The callable tools for orchestrators (the `tools` import's
@@ -187,10 +164,15 @@ impl ExtensionRegistry {
             .tool_specs()
             .into_iter()
             .filter(|spec| {
-                (spec.exposure == ToolExposure::Direct && self.is_active(&spec.name, spec.exposure))
-                    || (spec.exposure == ToolExposure::Deferred && discovered.contains(&spec.name))
+                // Gh #622: **the same predicate the executor asks.** What this
+                // declares is exactly what a model call may run.
+                self.callable(&spec.name, super::DispatchOrigin::ModelTopLevel)
+                    .is_ok()
             })
             .collect();
+        // `discovered` is read above for the record only: the predicate owns the
+        // rule, and this binding keeps the lock scope of the previous shape.
+        let _ = discovered;
         specs.sort_by(|a, b| a.name.cmp(&b.name));
         specs
     }

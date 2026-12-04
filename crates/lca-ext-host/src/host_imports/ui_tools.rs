@@ -96,6 +96,13 @@ impl HostState {
         if let Err(err) = self.cap.check_tools() {
             return Err(err.to_string());
         }
+        // Gh #622: the turn's own surface wins. The handle slot is the fallback
+        // for a caller that did not hand one in (a test, an embedder), and it is
+        // per handle - shared across sessions - which is why it is not the first
+        // answer.
+        if let Some(view) = &self.call_tools_view {
+            return Ok(view.clone());
+        }
         self.tools_view
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())

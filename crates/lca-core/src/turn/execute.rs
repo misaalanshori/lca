@@ -11,6 +11,7 @@ use lca_protocol::{
 use lca_tools::{CancelFlag, ToolExecutor};
 
 use super::{TurnStep, step};
+use crate::registry::{Callable, DispatchOrigin};
 use crate::{Agent, TurnSink};
 
 /// Deferred discovery, served by the turn (gh #77, pi's deferred):
@@ -82,21 +83,25 @@ pub(super) struct NestedSummary {
 pub(super) struct NestedServer {
     /// Incoming nested requests.
     pub(super) rx: tokio::sync::mpsc::UnboundedReceiver<lca_ext_abi::NestedCall>,
+    /// **This turn's** `tools` surface (gh #622): handed to every extension call,
+    /// so a call reads its own turn's endpoint and never another session's.
+    pub(super) view: Arc<crate::registry::view::TurnToolsView>,
     /// `<parent id>` nth-child counters for `<parent>/<n>` ids.
     pub(super) counts: std::collections::HashMap<String, u64>,
     /// Bounded per-parent records, attached when the parent persists.
     pub(super) records: std::collections::HashMap<String, Vec<NestedSummary>>,
 }
 
-/// Clears the registry's nested slot when the turn ends, on every
-/// path (a stale slot would serve a dead turn's requests).
+/// Closes the turn's `tools` surface when the turn ends, on every path (gh #622):
+/// a late nested call answers "no turn is running" instead of reaching a receiver
+/// that is going away.
 pub(super) struct NestedGuard {
-    pub(super) registry: Arc<crate::registry::ExtensionRegistry>,
+    pub(super) view: Arc<crate::registry::view::TurnToolsView>,
 }
 
 impl Drop for NestedGuard {
     fn drop(&mut self) {
-        self.registry.clear_nested();
+        self.view.close();
     }
 }
 impl Agent<'_> {
@@ -278,8 +283,10 @@ impl Agent<'_> {
             return;
         }
         let registry = self.config.extensions.clone();
-        if !registry.is_callable(&name) {
-            refused(format!("tool `{name}` is not callable right now"));
+        // Gh #622: the orchestrator's origin, through the one predicate. The
+        // refusal names the rule, because the orchestrator (a model too) reads it.
+        if let Err(refusal) = registry.callable(&name, DispatchOrigin::Nested) {
+            refused(refusal.to_string());
             return;
         }
         let call = ToolCall {
@@ -326,12 +333,21 @@ impl Agent<'_> {
         server: &mut NestedServer,
     ) -> Result<ToolResult, DispatchError> {
         let mut parent = parent;
+        // Gh #622: a closed channel disables the select arm. The shipped loop
+        // matched `Some(request)` and fell through on `None`, so a closed channel
+        // (another session's turn ending, in the shared-slot defect) made
+        // `recv()` resolve immediately on every poll and the loop spun at 100% of
+        // a core without ever yielding to the parent future.
+        let mut nested_open = true;
         loop {
             tokio::select! {
                 result = &mut parent => return result,
-                request = server.rx.recv() => {
-                    if let Some(request) = request {
-                        self.serve_nested(request, depth + 1, sink, cancel, server).await;
+                request = server.rx.recv(), if nested_open => {
+                    match request {
+                        Some(request) => {
+                            self.serve_nested(request, depth + 1, sink, cancel, server).await;
+                        }
+                        None => nested_open = false,
                     }
                 }
             }
@@ -470,6 +486,24 @@ impl Agent<'_> {
         // Phase 2 seam note: hooks have already run by the time this is
         // called (FR-CORE-10: hook before permission).
         //
+        // Gh #622: **the same predicate that declared the tool decides whether it
+        // runs.** Before this, the executor asked only "who owns this name?" -
+        // `tool_owner` - and ran whatever it found, so a disabled extension, a
+        // `Hidden` tool, an orchestrator-only `Codemode` tool, a deactivated
+        // `ActiveSet` entry, or a built-in excluded with `--no-builtin-tools`
+        // executed when the model called it. The refusal is named and nothing
+        // runs, prompts, or validates: a call that should never have been offered
+        // is not worth asking the user about.
+        let callable = match registry.callable(&call.name, DispatchOrigin::of_depth(depth)) {
+            Ok(callable) => callable,
+            Err(refusal) => {
+                return TurnStep::Continue(ToolResult::error(
+                    call.call_id.clone(),
+                    refusal.to_string(),
+                ));
+            }
+        };
+        //
         // Validate the arguments against the schema the model saw before the
         // tool runs (extension authoring guide); an invalid call never reaches
         // the tool. Extension schemas come from the registry, built-ins from
@@ -505,7 +539,7 @@ impl Agent<'_> {
 
         // Deferred discovery (gh #77): search, activate the hits, and
         // report them. The next request declares the newly active.
-        if call.name == crate::registry::TOOL_SEARCH_NAME {
+        if matches!(callable, Callable::ToolSearch) {
             let started = std::time::Instant::now();
             return TurnStep::Continue(stamp_duration(
                 self.run_tool_search(call, registry),
@@ -518,13 +552,22 @@ impl Agent<'_> {
         // (FR-EXT-6 lives in the registry's single trait). Extension
         // execution drains the nested server while it runs (gh #77);
         // built-ins never nest, so they run straight through.
-        if let Some(handle) = registry.tool_owner(&call.name).cloned() {
+        //
+        // Gh #622: the handle comes from the predicate's answer, not from a
+        // second lookup, so there is no path from "not declared" to "runs".
+        if let Callable::Extension(handle) = callable {
             // Gh #214: the dispatch timer backstops paths without
             // their own stamp (native handles); self-stamped results
             // (WASM, built-ins) keep theirs.
             let started = std::time::Instant::now();
             let executed = self
-                .execute_with_nested(handle.execute_tool(call), depth, sink, cancel, server)
+                .execute_with_nested(
+                    handle.execute_tool_for_turn(call, server.view.clone()),
+                    depth,
+                    sink,
+                    cancel,
+                    server,
+                )
                 .await;
             return TurnStep::Continue(match executed {
                 Ok(result) => stamp_duration(result, started),

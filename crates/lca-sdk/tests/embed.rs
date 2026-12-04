@@ -407,19 +407,120 @@ async fn send_with_cancel_uses_the_callers_flag() {
     );
 }
 
-// Verifies: gh #309 - a cancel with no turn in flight is harmless: the flag is
-// re-armed at each `send`, so the next turn starts uncancelled.
+// Verifies: gh #309 + gh #622 - **the idle-cancel rule, restated.** A cancel with
+// no turn inside the gate is *staged*, not discarded: the next `send` starts
+// already cancelled and ends at its first check, without reaching the provider.
+//
+// This row used to assert the opposite ("an idle cancel does not stick"). The
+// behaviour changed on purpose (gh #622): a host that cancels a `send` it just
+// started on its own runtime was losing the cancel, because `send` installed a
+// fresh flag on entry. Staging is the only answer that survives that window, and
+// the cost is named: a `cancel()` with nothing running applies to the next turn,
+// so a host that wants to cancel nothing should not call it.
 #[tokio::test]
-async fn a_cancel_before_any_turn_does_not_poison_the_next_one() {
+async fn an_idle_cancel_stages_onto_the_next_turn() {
     let root = scratch("sdk-cancel-idle");
-    let session = Session::create(project_of(&root), root.join("data"), fake(), "faux-1")
-        .expect("session starts");
+    let provider = Arc::new(
+        FakeProvider::builder()
+            .turn(|t| t.text("never arrives").usage(Usage::default()))
+            .build(),
+    );
+    let session = Session::create(
+        project_of(&root),
+        root.join("data"),
+        provider.clone(),
+        "faux-1",
+    )
+    .expect("session starts");
     session.cancel();
     let outcome = session.send("hello").await;
     assert_eq!(
         outcome.stop_reason,
-        lca_protocol::StopReason::Stop,
-        "an idle cancel does not stick: {outcome:?}"
+        lca_protocol::StopReason::Cancelled,
+        "the staged cancel names the next turn: {outcome:?}"
+    );
+    assert_eq!(
+        provider.call_count(),
+        0,
+        "and the turn ended before the provider was called - nothing ran"
+    );
+
+    // The stage is spent: the turn after it is ordinary.
+    let next = session.send("a fresh turn").await;
+    assert_ne!(
+        next.stop_reason,
+        lca_protocol::StopReason::Cancelled,
+        "one staged cancel, one turn: {next:?}"
+    );
+}
+
+// Verifies: gh #622 - **the cancel reaches a turn already inside a tool call.**
+// The flag is threaded into every tool, so a `shell` that is still running is
+// stopped when the session is cancelled, and the turn ends without waiting for it.
+#[tokio::test]
+async fn cancel_reaches_a_turn_inside_a_tool_call() {
+    let root = scratch("sdk-cancel-in-tool");
+    let provider = Arc::new(
+        FakeProvider::builder()
+            .turn(|t| {
+                t.tool_call("shell", r#"{"command":"sleep 5"}"#)
+                    .usage(Usage::default())
+            })
+            .build(),
+    );
+    let session = Session::create(project_of(&root), root.join("data"), provider, "faux-1")
+        .expect("session starts")
+        .with_permission_prompt(|_| lca_permissions::Decision::Always);
+    let started = std::time::Instant::now();
+    let canceller = async {
+        // Long enough for the shell to be spawned, short enough that the `sleep 5`
+        // is still running when the cancel lands.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        session.cancel();
+    };
+    let (outcome, ()) = tokio::join!(session.send("run it"), canceller);
+    assert_eq!(
+        outcome.stop_reason,
+        lca_protocol::StopReason::Cancelled,
+        "the turn reports cancellation: {outcome:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "the cancel stopped the tool, it did not wait the sleep out: {:?}",
+        started.elapsed()
+    );
+}
+
+// Verifies: gh #622 - **`send_with_cancel`'s flag is the one `cancel()` reaches.**
+// The shipped `run` cloned the caller's flag into the turn but never stored it, so
+// `session.cancel()` cancelled a dead flag and the turn ran on unstoppable.
+#[tokio::test]
+async fn cancel_reaches_a_turn_started_with_the_callers_flag() {
+    let root = scratch("sdk-cancel-external");
+    let provider = Arc::new(
+        FakeProvider::builder()
+            .turn(|t| {
+                t.pause(1_500).text("never arrives").usage(Usage {
+                    input: 5,
+                    output: 1,
+                    ..Usage::default()
+                })
+            })
+            .build(),
+    );
+    let session = Session::create(project_of(&root), root.join("data"), provider, "faux-1")
+        .expect("session starts");
+    let flag = lca_tools::CancelFlag::new();
+    let canceller = async {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        // The **session's** cancel, not the caller's own flag.
+        session.cancel();
+    };
+    let (outcome, ()) = tokio::join!(session.send_with_cancel("long turn", &flag), canceller);
+    assert_eq!(
+        outcome.stop_reason,
+        lca_protocol::StopReason::Cancelled,
+        "the session's cancel reached the caller-owned turn: {outcome:?}"
     );
 }
 

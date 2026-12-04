@@ -26,6 +26,7 @@ use lca_tools::ToolExecutor;
 
 use super::TurnStep;
 use crate::assemble::{COMPACTION_SUMMARY_PREFIX, assemble_with, message_text, stable_fingerprint};
+use crate::registry::DispatchOrigin;
 use crate::{Agent, TurnSink};
 
 use super::CallResponse;
@@ -304,19 +305,25 @@ impl Agent<'_> {
         messages: Vec<ChatMessage>,
         stable_prefix: usize,
     ) -> CompletionRequest {
-        // Gh #67: the run's tool selection filters the executor table
-        // through the registry's built-in set (extension tools arrive
-        // pre-filtered from `declared_tool_specs`).
+        // Gh #67: the run's tool selection filters the executor table.
+        //
+        // Gh #622: **one predicate decides both halves.** A built-in is declared
+        // because `callable(.., ModelTopLevel)` allows it, which is the same
+        // answer `execute_after_permission` gets before it runs one; extension
+        // tools arrive pre-filtered from `declared_tool_specs`, which asks the
+        // same question.
         let mut tools = ToolExecutor::specs(self.tools.resolved_shell());
-        tools.retain(|spec| self.config.extensions.is_builtin_active(&spec.name));
+        tools.retain(|spec| {
+            self.config
+                .extensions
+                .callable(&spec.name, DispatchOrigin::ModelTopLevel)
+                .is_ok()
+        });
         tools.extend(self.config.extensions.declared_tool_specs());
         // Gh #67: a pinned selection offers `tool_search` only when the
-        // flag named it; otherwise the standing rule holds.
-        let offer_search = match self.config.extensions.tool_search_pinned() {
-            Some(show) => show,
-            None => !self.config.extensions.tool_search("").is_empty(),
-        };
-        if offer_search {
+        // flag named it; otherwise the standing rule holds. The predicate reads
+        // the same answer (gh #622).
+        if self.config.extensions.tool_search_offered() {
             tools.push(tool_search_spec());
         }
         let mut extras = std::collections::BTreeMap::new();

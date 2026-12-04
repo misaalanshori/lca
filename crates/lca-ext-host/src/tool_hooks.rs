@@ -241,8 +241,11 @@ impl Drop for InFlightGuard<'_> {
 pub(super) fn execute_work(
     inner: &Inner,
     call: ToolCall,
+    view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
 ) -> Result<lca_protocol::ToolResult, CallError> {
     let (mut store, instance) = inner.checkout_tool(CallKind::Turn)?;
+    // Gh #622: this call's `tools` surface, if the turn handed one in.
+    store.data_mut().call_tools_view = view;
     // The `tools` import parents through this store: a nested call
     // made while this execute runs carries this call's id (gh #77).
     store.data_mut().executing_call = Some(call.call_id.clone());
@@ -521,8 +524,10 @@ pub(super) fn execute_catalog_work(
     inner: &Inner,
     name: &str,
     call: ToolCall,
+    view: Option<Arc<dyn lca_ext_abi::ToolsRegistryView>>,
 ) -> Result<lca_protocol::ToolResult, CallError> {
     let (mut store, instance) = inner.checkout_tool_catalog(CallKind::Turn)?;
+    store.data_mut().call_tools_view = view;
     store.data_mut().executing_call = Some(call.call_id.clone());
     let guest_call = lca_ext_abi::host::tool_catalog::lca::ext::types::ToolCall {
         call_id: call.call_id,

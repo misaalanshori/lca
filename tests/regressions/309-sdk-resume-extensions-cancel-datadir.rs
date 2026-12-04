@@ -172,11 +172,18 @@ async fn an_attached_registry_is_the_one_the_agent_uses() {
     );
 }
 
-// Verifies: gh #309 acceptance - `cancel` stops the running turn, and a cancel
-// with no turn in flight does not poison the next one. The turn future is not
-// `Send`, so both sides run on one task (`join!`) rather than through `spawn`.
+// Verifies: gh #309 acceptance - `cancel` stops the running turn. The turn future
+// is not `Send`, so both sides run on one task (`join!`) rather than through
+// `spawn`.
+//
+// **Changed 2026-12-04 (gh #622):** this row used to carry a second half
+// asserting that a cancel with no turn in flight does not stick. It now does
+// stick, on purpose: a cancel that arrives before the turn takes its gate was
+// being overwritten by a fresh flag, so a host cancelling a `send` it had just
+// started on its own runtime lost the cancel. The staged answer is pinned by
+// `an_idle_cancel_stages_onto_the_next_turn` in `lca-sdk`'s own rows.
 #[tokio::test]
-async fn cancel_stops_the_running_turn_and_does_not_stick() {
+async fn cancel_stops_the_running_turn() {
     let root = scratch("309-cancel");
     let provider = Arc::new(
         FakeProvider::builder()
@@ -202,21 +209,12 @@ async fn cancel_stops_the_running_turn_and_does_not_stick() {
         "the running turn was cancelled: {outcome:?}"
     );
 
-    // A fresh session for the second half: the first one's provider has no
-    // more scripted turns.
-    let root = scratch("309-cancel-idle");
-    let session = Session::create(
-        root.join("project"),
-        root.join("data"),
-        one_turn(),
-        "faux-1",
-    )
-    .expect("session starts");
-    session.cancel();
-    let outcome = session.send("hello").await;
-    assert_eq!(
-        outcome.stop_reason,
-        StopReason::Stop,
-        "an idle cancel does not stick: {outcome:?}"
+    // And the cancel did not poison the next turn: a completed turn leaves the
+    // session idle with nothing staged.
+    let next = session.send("a fresh turn").await;
+    assert_ne!(
+        next.stop_reason,
+        StopReason::Cancelled,
+        "the turn after a cancelled one runs: {next:?}"
     );
 }

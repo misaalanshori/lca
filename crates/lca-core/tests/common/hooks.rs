@@ -253,6 +253,17 @@ pub struct Harness {
 }
 
 pub fn harness(name: &str, provider: FakeProvider, registry: ExtensionRegistry) -> Harness {
+    harness_shared(name, provider, Arc::new(registry))
+}
+
+/// A harness over a registry two sessions **share** (gh #622): the shape
+/// `lca_sdk::Session::with_extensions` hands out, and the shape the nested-call
+/// endpoint used to leak across.
+pub fn harness_shared(
+    name: &str,
+    provider: FakeProvider,
+    registry: Arc<ExtensionRegistry>,
+) -> Harness {
     let root = scratch(name);
     let project = root.join("project");
     let store = lca_session::SessionStore::new(root.join("data"));
@@ -273,7 +284,7 @@ pub fn harness(name: &str, provider: FakeProvider, registry: ExtensionRegistry) 
         retry_base_delay: std::time::Duration::ZERO,
         ..AgentConfig::default()
     };
-    config.extensions = Arc::new(registry);
+    config.extensions = registry;
     Harness {
         store,
         session,
