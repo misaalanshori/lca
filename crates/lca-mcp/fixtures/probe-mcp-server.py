@@ -21,7 +21,10 @@ after writing to stderr, so the disconnect path can be judged too.
 `LCA_PROBE_CALL_DELAY` sleeps that many seconds inside `tools/call`
 before answering (gh #554): a call that is genuinely in flight, long
 enough for another thread to try the same server's table, its session,
-or a kill. The handshake is unaffected - `LCA_PROBE_DELAY` on
+or a kill. Add `LCA_PROBE_NOTIFY=1` and it also emits a
+`notifications/progress` halfway through, which is the gh #632 case: a
+server notification arriving while a request is outstanding. The
+handshake is unaffected - `LCA_PROBE_DELAY` on
 `spawn-probe-mcp-server.py` is the separate knob for that.
 """
 import json
@@ -103,7 +106,20 @@ def main():
             except ValueError:
                 delay = 0.0
             if delay > 0:
-                time.sleep(delay)
+                # Gh #632: a server notification arriving while the call is in
+                # flight - the traffic that used to desynchronize the session.
+                # Sent halfway through the delay, so a caller that is waiting on
+                # the reply sees it arrive first.
+                if os.environ.get("LCA_PROBE_NOTIFY") == "1":
+                    time.sleep(delay / 2)
+                    send({
+                        "jsonrpc": "2.0",
+                        "method": "notifications/progress",
+                        "params": {"progress": 1, "total": 2},
+                    })
+                    time.sleep(delay / 2)
+                else:
+                    time.sleep(delay)
             send({
                 "jsonrpc": "2.0",
                 "id": request_id,

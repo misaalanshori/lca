@@ -9,11 +9,17 @@
 //! connection read a stale line: a permanent desync that broke every
 //! call after the first one to a notification-emitting server.
 //!
-//! The fix is one selector in the wire kit (`lca_mcp::wire::response_for`,
-//! per ADR-0045's "selectors in the wire kit, transports in the
-//! extension"): loop until the reply carrying OUR id, discard
-//! notifications, fail loud and name a foreign id (a single-outstanding
-//! transport cannot legitimately see one).
+//! The fix is one selector in the wire kit (per ADR-0045's "selectors in
+//! the wire kit, transports in the extension"): loop until the reply
+//! carrying OUR id and discard notifications.
+//!
+//! **Gh #632 moved that selector's shape and two rows moved with it.** The
+//! stdio session now demultiplexes a pending table by id, so the selector is
+//! `lca_mcp::wire::dispatch` (one message -> who it belongs to) and the
+//! "foreign id" rule is the opposite of what it was: a foreign id belongs to
+//! another conversation and is **dropped**, not a claimed desync (the brief
+//! that landed gh #632 says so, and the session-level rows pin it). The
+//! notification-tolerance claim is unchanged.
 //!
 //! Verifies: end to end through the real managed bridge and a real child
 //! process (`fixtures/noisy-mcp-server.py`, which precedes every reply
@@ -205,34 +211,42 @@ async fn resource_listing_tolerates_notifications() {
     );
 }
 
-// Verifies: gh #291 acceptance 3 - a foreign id still fails loud rather
-// than being silently consumed (the single-outstanding-request rule),
-// pinned at the selector seam the transports share.
+// Verifies: gh #291 acceptance 3 as gh #632 restates it - a reply for
+// another id belongs to somebody else. The shared selector must not consume
+// it as ours (which is what used to hand call 2's answer to call 1), and it
+// must not claim the stream is broken either: the session drops it.
 #[test]
-fn a_foreign_id_is_refused_by_the_shared_selector() {
-    let mut lines = vec![
-        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/progress"}).to_string(),
-        serde_json::json!({"jsonrpc": "2.0", "id": 4242, "result": {"stale": true}}).to_string(),
-    ]
-    .into_iter();
-    let err = lca_mcp::wire::response_for(7, || Ok(lines.next()))
-        .expect_err("a foreign id is a desync, not noise");
-    assert!(err.contains("4242"), "the foreign id is named: {err}");
-    assert!(err.contains("desynchronized"), "{err}");
+fn a_foreign_id_belongs_to_another_conversation() {
+    let notification: serde_json::Value =
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/progress"});
+    assert_eq!(
+        lca_mcp::wire::dispatch(&notification),
+        lca_mcp::wire::Dispatch::Notification
+    );
+    let foreign: serde_json::Value =
+        serde_json::json!({"jsonrpc": "2.0", "id": 4242, "result": {"stale": true}});
+    match lca_mcp::wire::dispatch(&foreign) {
+        lca_mcp::wire::Dispatch::Answer(id, _) => assert_eq!(id, 4242),
+        other => panic!("a foreign id is an answer for its own id: {other:?}"),
+    }
 }
 
-// Verifies: gh #291 acceptance 4 - notification-only traffic never
-// returns success: the reader keeps waiting and ends on EOF, the same
-// failure shape a closed stdout has always had.
+// Verifies: gh #291 acceptance 4 - notification-only traffic never answers
+// us, and a stream that closes without a reply names it the same way every
+// transport always has. The session-level half (the waiter wakes with that
+// text) is `a_closed_stream_fails_the_wait_and_every_later_request` in the
+// crate's own rows.
 #[test]
 fn notification_only_traffic_never_reports_success() {
-    let mut lines = vec![
-        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/message"}).to_string(),
-        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
-            .to_string(),
-    ]
-    .into_iter();
-    let err =
-        lca_mcp::wire::response_for(1, || Ok(lines.next())).expect_err("no reply means no success");
-    assert!(err.contains("closed its stdout"), "{err}");
+    for message in [
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/message"}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}),
+    ] {
+        assert_eq!(
+            lca_mcp::wire::dispatch(&message),
+            lca_mcp::wire::Dispatch::Notification,
+            "a notification is never an answer"
+        );
+    }
+    assert!(lca_mcp::wire::EOF_WITHOUT_REPLY.contains("closed its stdout"));
 }

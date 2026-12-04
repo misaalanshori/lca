@@ -140,9 +140,7 @@ fn reply_from(message: &serde_json::Value) -> Reply {
     }
     match message.get("result").cloned() {
         Some(result) => Reply::Result(result),
-        None => Reply::Error(format!(
-            "MCP server answered without a result: {message}"
-        )),
+        None => Reply::Error(format!("MCP server answered without a result: {message}")),
     }
 }
 
@@ -330,11 +328,9 @@ mod tests {
     // shapes and both must keep working (gh #291 draws this line).
     #[test]
     fn an_error_for_our_id_is_still_attributed() {
-        let Dispatch::Answer(id, Reply::Error(text)) =
-            dispatch(&parse(
-                r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"no such method"}}"#,
-            ))
-        else {
+        let Dispatch::Answer(id, Reply::Error(text)) = dispatch(&parse(
+            r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"no such method"}}"#,
+        )) else {
             panic!("our error is an attributed answer");
         };
         assert_eq!(id, 2);

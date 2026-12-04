@@ -19,6 +19,11 @@
 //!   "an id that is not ours" and reported `answered without an id ... the
 //!   stream is desynchronized`, a claim about the stream that was false.
 //!
+//! **Gh #632 merged the two into one classifier** (`wire::dispatch`, read by
+//! both consumers), so these guards read the new shape. Their claims did not
+//! move: a null-id error is its own classification that no consumer may drop by
+//! falling through to "not ours", and its payload is forwarded verbatim.
+//!
 //! The behaviour rows live in `crates/lca-mcp/src/wire.rs`
 //! (`null_id_error_tests`): the verbatim payload on both paths, the notification
 //! path unchanged, the foreign-id desync unchanged, our own reply winning over a
@@ -47,8 +52,8 @@ fn a_null_id_error_is_classified_not_missed() {
          protocol-level answer, not a missing reply"
     );
     assert!(
-        wire.contains("Classified::UnattributedError("),
-        "and `classify` produces it"
+        wire.contains("return Dispatch::UnattributedError("),
+        "and `dispatch` produces it"
     );
     // Both selectors must handle it explicitly rather than letting it fall to a
     // catch-all. `select_response` stores it (so an attributable reply wins);
@@ -58,17 +63,28 @@ fn a_null_id_error_is_classified_not_missed() {
     // source line: `cargo fmt` reflows a `let`-chain across lines, and a
     // substring match on the unformatted form goes red for no reason (the trap
     // that bit the gh #389/#400/#288 guards).
-    let arms = wire
+    // One classifier, two consumers (gh #632): the envelope selector in this
+    // file and the stdio reader that routes a line to its waiter. Both must
+    // handle the variant by name; a consumer that lets it fall to a catch-all
+    // drops the server's error again.
+    let selector = wire
         .lines()
         .filter(|line| {
             line.trim_start()
-                .starts_with("Classified::UnattributedError(error) =>")
+                .starts_with("Dispatch::UnattributedError(error) =>")
         })
         .count();
-    assert_eq!(
-        arms, 2,
-        "both selectors handle the variant - found {arms} arms, and a missing one \
-         means that transport silently drops the server's error again"
+    assert!(
+        selector >= 1,
+        "the envelope selector handles the variant by name"
+    );
+    // The reader moved to `session.rs` when gh #632 split the file at gate 11;
+    // the claim did not move.
+    let reader = read("crates/lca-mcp/src/session.rs");
+    assert!(
+        reader.contains("Dispatch::UnattributedError(error) =>"),
+        "and so does the stdio reader, which delivers it to the only waiter it \
+         can belong to"
     );
     // The null id is detected by shape. That an `error` member is required is
     // checked behaviourally by `a_notification_is_still_skipped` and
@@ -95,8 +111,9 @@ fn the_generic_text_is_not_used_for_a_null_id_error() {
         "the generic text is still there for an envelope with nothing for us"
     );
     assert!(
-        wire.contains("answered without an id (wanted id {id})"),
-        "and the stdio desync text is still there for a genuinely id-less message"
+        !wire.contains("answered without an id"),
+        "and gh #632 removed the stdio 'desynchronized' verdict entirely: a \
+         foreign id is another conversation, dropped by the reader"
     );
     // What must not happen is a null-id *error* reaching either. The rows in
     // `wire.rs` check the text; this checks the routing that makes it true: the
@@ -105,7 +122,7 @@ fn the_generic_text_is_not_used_for_a_null_id_error() {
         .find("is_some_and(serde_json::Value::is_null)")
         .expect("the null-id detection");
     let foreign = wire
-        .find("return Classified::Foreign(found)")
+        .find("return Dispatch::Foreign")
         .expect("the foreign-id branch");
     assert!(
         null_arm < foreign,
@@ -146,8 +163,9 @@ fn the_neighbours_have_rows() {
     for row in [
         "fn the_stdio_path_surfaces_a_null_id_error_verbatim",
         "fn the_error_payload_crosses_verbatim",
-        "fn a_notification_is_still_skipped",
-        "fn a_foreign_id_is_still_a_desync",
+        "fn a_notification_belongs_to_nobody",
+        "fn a_foreign_id_belongs_to_another_conversation",
+        "fn an_unusable_id_answers_nobody",
         "fn our_own_reply_wins_over_a_null_id_error",
         "fn the_success_path_is_unchanged",
         "fn an_error_for_our_id_is_still_attributed",
