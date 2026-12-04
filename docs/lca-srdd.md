@@ -558,6 +558,8 @@ FR-DIST-6. The agent SHALL record the resolved digest and the source reference o
 
 FR-DIST-7. WHEN the user runs the update command, the agent SHALL resolve the extension's ABI line tag to a digest and SHALL prompt for confirmation before it applies any capability the current grant does not already cover.
 
+**Annotation, 2026-12-04 (gh #631).** "Any capability the current grant does not already cover" is read as the extension's **declared authority**, and the current grant is read from the **lockfile's recorded hash**, never from the manifest on disk. Authority is the set of atomic facts a manifest declares - one per `fs` scope and mode, per `net`/`net-local` pattern, per `env` key, per `resources` kind, per `worlds` entry, plus the flag capabilities - and the comparison is set inclusion, so narrowing and re-wording never prompt while a new skill pack, world, host, or writable scope always does. Comparing against the on-disk manifest was a bypass: a torn install left `extension.toml` at the new version while the lockfile still approved the old one, and the manifest then compared equal to itself. Installing is a transaction (stage, verify, publish by rename, save the lockfile last, restore on failure) so that state is not produced, and an update that finds it asks again rather than trusting it. `docs/capabilities.md` carries the rule in the user's voice.
+
 FR-DIST-8. The agent SHALL load an installed extension by its recorded digest and SHALL NOT resolve a moving tag at ordinary load time.
 
 FR-DIST-9. The agent SHALL fetch an extension from a plain HTTPS-hosted archive as an alternative to an OCI reference, applying the same digest verification and consent flow as an OCI-sourced install.

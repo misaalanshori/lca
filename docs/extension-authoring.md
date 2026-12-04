@@ -968,6 +968,24 @@ A repo can ship its own tools without publishing (gh #138): drop one directory p
 
 This directory is *only* read when it is genuinely project-local. Launching `lca` from your home directory makes `<cwd>/.lca/extensions` the same place as the installed set (`~/.lca/extensions`), and in that case the scan is skipped entirely: there is nothing project-local to find, and the installed set already covers it. The comparison is canonical, so a symlinked `$HOME` or macOS's `/var` → `/private/var` is recognised as the same place rather than silently colliding. A **genuine** `.lca/extensions/<name>/` in a real project that is missing its `component.wasm` still warns — that diagnostic is about a repository file, and it stays.
 
+## What an update re-asks about
+
+The user's approval covers your manifest's **declared authority**, and it is
+compared fact by fact after an update (gh #631). What counts as authority: a
+grant in `[capabilities]`, a kind in `resources`, an entry in `worlds`. What
+does not: `description`, `version`, `abi`, a `reason` string, `[limits]` (a
+host-clamped hint), and `[login]` (its hosts are already `net` grants).
+
+Two consequences worth designing around. Fixing a consent sentence or adding
+a comment will not re-prompt anyone — but adding a `resources` kind will, even
+if the bag is small, because a skill pack reaches the model's prompt. And
+because the comparison is set inclusion, shipping a narrower grant than before
+(`read-write` back to `read`, dropping a world) installs silently. That is the
+intended direction: narrowing never asks.
+
+`lca ext update --yes` and `lca update --extensions` answer the prompt for
+you; both are explicit flags, and neither is ever the default.
+
 ## Versioning
 
 The extension version is yours. The ABI version is not.

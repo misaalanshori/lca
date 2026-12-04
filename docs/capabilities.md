@@ -16,6 +16,38 @@ Two kinds of failure look different to an extension. An interface the world does
 
 Every denial is recorded. The record holds the extension identity, the capability, the attempted parameter, and the time. `lca ext info <name>` shows the denial count, which is how a user notices an extension trying things it never declared.
 
+## When a change needs a new approval (gh #631)
+
+The approval covers the extension's **declared authority**, and the lockfile
+records a hash over it, not over the manifest text. Authority is the set of
+atomic facts the manifest declares: one per `fs` scope and mode, per `net` /
+`net-local` pattern, per `env` key, per `resources` kind, per `worlds` entry,
+plus the flag capabilities themselves (`process`, `pty`, `ui`, `tools`,
+`completion`, `serve-http`).
+
+Prose is not authority. Fixing a `reason` sentence, adding a comment, or
+reordering the file keeps the approval it already earned. `[limits]` is not
+authority either — it is a resource hint the host clamps, per its own section
+below — and neither is `[login]`, because every host a preset can reach is
+already a `net` fact and the credential namespace is fixed to the extension's
+name.
+
+`lca ext update` compares the new manifest against **the lockfile's recorded
+approval**, never against the manifest on disk. The comparison is set
+inclusion: if every fact the new version declares is already approved it
+applies without asking, which is why removing a scope, narrowing
+`read-write` to `read`, or re-wording a sentence never prompts. If it declares
+anything new — a skill pack, a world, a host, a writable scope — the update
+prints the consent lines and asks, and a "no" leaves the installed version and
+the recorded approval untouched.
+
+If the tree on disk no longer hashes to the recorded approval, the update
+cannot tell what was approved, so it asks again and says that is why. Two
+things produce that state: an update killed mid-write, and an
+`extension.toml` edited by hand. The install path is a transaction — staged,
+verified, published by rename, lockfile saved last — so it does not produce
+it; a declined prompt never leaves a half-installed tree behind.
+
 ## The catalog
 
 ### log

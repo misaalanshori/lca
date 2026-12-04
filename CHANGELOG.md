@@ -7,6 +7,21 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Security
+- **An interrupted extension update installed widened grants without asking,
+  and a corrupted lockfile could delete a directory outside the tree**
+  (gh #631). Two defects on the same mechanism. (1) Consent compared the
+  on-disk `extension.toml` against the manifest it was updating to, ignoring the
+  approval recorded in the lockfile. Comparing a document to itself always
+  agrees, so an update that died after writing the new manifest left the tree
+  claiming the new authority while the lockfile still named the old: the next
+  `lca ext update` installed new `resources` (a skill pack is a prompt-injection
+  surface) and new `worlds` (a new hook into the turn) with no prompt. The
+  approval is now the lockfile's hash, and the hash covers the extension's whole
+  declared authority - `[capabilities]`, `resources`, and `worlds` - with set
+  inclusion as the comparison, so a widening always asks while a narrowing or a
+  re-worded `reason` does not. `InstallTree::remove` now validates the name from
+  the lockfile before `remove_dir_all`, so an edited entry `"../credentials"`
+  is refused instead of deleted through.
 - **A tool the model should not have been offered could still run** (gh #622).
   The request builder filtered the tool list through the active set, the tool's
   exposure, its extension's enabled bit and the built-in selection; the execution
@@ -90,6 +105,20 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- **An extension install is one transaction, so a failed update no longer
+  leaves a half-written tree** (gh #631). `InstallTree::install` wrote the
+  manifest into `<root>/<name>` first and everything else after it, in place: a
+  failure at any later step left the new manifest beside the old component and
+  the old lockfile entry, and the previous version's `sha256-*.wasm` blob leaked
+  on every update that replaced a component. The install now stages the whole
+  package under `.staging-<name>-<seq>`, re-verifies the bytes it actually wrote
+  (component digest, manifest parse, authority hash), publishes by renaming the
+  directory into place with the previous version moved aside, saves the lockfile
+  as the commit point, and restores both the directory and the record on any
+  failure. The published rename replaces the old directory wholesale, so a
+  dropped resource file and the old component both go away with it. `lca ext
+  update` on a tree that no longer matches its recorded approval now says so and
+  asks again instead of guessing.
 
 - **A response body read can no longer wedge its handle, and a request has a
   header deadline** (gh #629). `net_read_body` took the streaming body out of the
