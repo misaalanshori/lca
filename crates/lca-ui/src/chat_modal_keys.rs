@@ -53,6 +53,14 @@ impl Chat {
         mut picker: crate::chat_pickers::SettingsPicker,
         forward: bool,
     ) -> crate::chat_pickers::SettingsPicker {
+        // Gh #637: **nothing drawn, nothing activated.** The selection is a row
+        // and survives a filter, so it can name a row the query hides; acting on
+        // that row from a key whose only feedback is the cursor would be an edit
+        // the reader cannot see. Enter on a hidden selection is a no-op, and
+        // clearing the query brings the row (and the cursor) back.
+        if picker.selected_position().is_none() {
+            return picker;
+        }
         // Cloned out so the borrow ends: two arms call back into `self` mutably.
         let row = picker.selected_row().cloned();
         match row.as_ref().map(|row| row.key.as_str()) {
@@ -442,7 +450,7 @@ impl Chat {
                     if let Some(picker) = self.settings_picker.as_mut()
                         && let Some(index) = picker.rows.iter().position(|row| row.key == opener)
                     {
-                        picker.selected = index;
+                        picker.selected = crate::chat_pickers::RawIdx(index);
                     }
                     self.say("wizard cancelled - nothing changed".to_string());
                 }
@@ -466,10 +474,12 @@ impl Chat {
                     // pointing at the same ordering `/settings` uses).
                     let refreshed = self.settings_rows();
                     if let Some(picker) = self.settings_picker.as_mut() {
-                        picker.selected = refreshed
-                            .iter()
-                            .position(|row| row.key == opener)
-                            .unwrap_or(picker.selected);
+                        picker.selected = crate::chat_pickers::RawIdx(
+                            refreshed
+                                .iter()
+                                .position(|row| row.key == opener)
+                                .unwrap_or(picker.selected.0),
+                        );
                         picker.rows = refreshed;
                     }
                     if changed.is_empty() {
@@ -565,19 +575,23 @@ impl Chat {
                     self.settings_picker = Some(picker);
                 }
                 Some("escape") | Some("q") => {}
+                // Gh #637: navigation moves through the **drawn** list, and the
+                // picker owns the conversion back to a row. Writing `selected`
+                // here would be a drawn position stored as a row position.
                 Some("up") => {
-                    picker.selected = picker.selected.saturating_sub(1);
+                    picker.move_selection(-1);
                     self.settings_picker = Some(picker);
                 }
                 Some("down") => {
-                    picker.selected = (picker.selected + 1).min(visible_len.saturating_sub(1));
+                    picker.move_selection(1);
                     self.settings_picker = Some(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
+                    let from = picker.selected_position().unwrap_or_default().0;
                     if let Some(next) = key.and_then(|key| {
-                        Self::page_selected(picker.selected, visible_len.saturating_sub(1), key)
+                        Self::page_selected(from, visible_len.saturating_sub(1), key)
                     }) {
-                        picker.selected = next;
+                        picker.select_visible(crate::chat_pickers::VisibleIdx(next));
                     }
                     self.settings_picker = Some(picker);
                 }
@@ -608,6 +622,10 @@ impl Chat {
                 // has always done, while `Tab` states something about *this
                 // project* - a different file with different consequences.
                 Some("tab") => {
+                    if picker.selected_position().is_none() {
+                        self.settings_picker = Some(picker);
+                        return Some(Action::Continue);
+                    }
                     let row = picker.selected_row().cloned();
                     if row.as_ref().is_some_and(|row| row.project.is_none()) {
                         self.settings_picker = Some(picker);
@@ -628,8 +646,10 @@ impl Chat {
                     // change, so typing to filter can never edit a value.
                     if let Some(text) = printable(data).or_else(|| paste_text(data)) {
                         picker.query.push_str(&text);
-                        picker.selected = 0;
-                        picker.clamp_selection();
+                        // Gh #637: the selection is a row, so a filter change
+                        // neither moves nor clamps it. A row the query hides
+                        // simply stops being drawn (its cursor with it), and
+                        // clearing the query reveals it again.
                     }
                     self.settings_picker = Some(picker);
                 }

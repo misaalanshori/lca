@@ -23,9 +23,10 @@ impl Chat {
         picker: &mut crate::chat_pickers::SettingsPicker,
         forward: bool,
     ) -> String {
-        // Gh #397: resolve through the *visible* set, not `rows[selected]` -
-        // the cursor indexes the filtered list, so indexing the raw rows acted
-        // on a different setting entirely whenever a search was active.
+        // Gh #637: the selection **is** a row (`RawIdx`), so `selected_row` and
+        // the `rows.get_mut` below name the same setting. Before the two index
+        // kinds were distinct, `rows[selected]` read a drawn position as a row
+        // position and wrote a different key whenever a search was active.
         let Some(row) = picker.selected_row().cloned() else {
             return String::new();
         };
@@ -59,7 +60,7 @@ impl Chat {
         // authoritative, but a host whose row source cannot see the project
         // layer (or a test fixture without one) would otherwise leave the
         // cycle stuck on the state it started in.
-        if let Some(row) = picker.rows.get_mut(picker.selected)
+        if let Some(row) = picker.rows.get_mut(picker.selected.0)
             && row.key == key
         {
             row.project = Some(next);

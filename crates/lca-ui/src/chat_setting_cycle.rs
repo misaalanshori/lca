@@ -181,7 +181,7 @@ impl Chat {
             picker.remembered.insert(key.clone(), current);
         }
         picker.rows = self.settings_rows();
-        picker.selected = picker.selected.min(picker.rows.len().saturating_sub(1));
+        picker.clamp_selection();
         notice
     }
 }

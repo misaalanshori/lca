@@ -769,7 +769,7 @@ fn clicking_the_editor_dismisses_settings() {
     chat.editor.set_text("hello");
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
         rows: vec![],
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),

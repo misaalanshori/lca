@@ -583,7 +583,13 @@ impl Chat {
                 .chain((0..picker.offered.len() + 1).map(Some))
                 .collect()
         } else if let Some(picker) = &self.settings_picker {
-            picker.mouse_rows()
+            // A `VisibleIdx` is already the drawn position; the shared map is
+            // `usize` because nine other pickers carry their own item space.
+            picker
+                .mouse_rows()
+                .into_iter()
+                .map(|item| item.map(|at| at.0))
+                .collect()
         } else if let Some(picker) = &self.model_picker {
             let mut map = vec![None, None];
             if picker.matches.is_empty() {
@@ -751,7 +757,9 @@ impl Chat {
         } else if let Some(picker) = &self.thinking_picker {
             picker.selected
         } else if let Some(picker) = &self.settings_picker {
-            picker.selected
+            // The press/release contract compares *item* positions, so the
+            // settings picker reports where its selection is drawn (gh #637).
+            picker.selected_position().unwrap_or_default().0
         } else if let Some(picker) = &self.model_picker {
             picker.selected
         } else {
@@ -788,7 +796,9 @@ impl Chat {
         } else if let Some(picker) = self.thinking_picker.as_mut() {
             picker.selected = item.min(picker.offered.len());
         } else if let Some(picker) = self.settings_picker.as_mut() {
-            picker.selected = item.min(picker.rows.len().saturating_sub(1));
+            // Gh #637: the item is a **drawn** position (the hit box was built
+            // from the visible rows), so it goes through the one conversion.
+            picker.select_visible(crate::chat_pickers::VisibleIdx(item));
         } else if let Some(picker) = self.model_picker.as_mut() {
             picker.selected = item.min(picker.matches.len().saturating_sub(1));
         }
@@ -858,7 +868,7 @@ impl Chat {
         } else if let Some(picker) = self.thinking_picker.as_mut() {
             picker.selected = step(picker.selected, picker.offered.len(), delta);
         } else if let Some(picker) = self.settings_picker.as_mut() {
-            picker.selected = step(picker.selected, picker.rows.len().saturating_sub(1), delta);
+            picker.move_selection(isize::from(delta));
         } else if let Some(picker) = self.model_picker.as_mut() {
             picker.selected = step(
                 picker.selected,

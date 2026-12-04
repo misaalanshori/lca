@@ -1098,7 +1098,7 @@ fn settings_dividers_are_chrome() {
                 project: None,
             },
         ],
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),

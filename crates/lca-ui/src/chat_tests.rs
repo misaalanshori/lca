@@ -953,6 +953,9 @@ mod mcp_tests;
 mod picker_scroll_tests;
 #[path = "chat_settings_filter_tests.rs"]
 mod settings_filter_tests;
+// Gh #637: the filtered list's two index kinds.
+#[path = "chat_picker_index_tests.rs"]
+mod picker_index_tests;
 // Gh #386 gap 3: the `/settings` description footer.
 #[path = "chat_settings_footer_tests.rs"]
 mod settings_footer_tests;

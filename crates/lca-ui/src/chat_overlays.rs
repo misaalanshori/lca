@@ -584,13 +584,18 @@ impl Chat {
             // did. The visible set drives the cursor, so a filtered-out
             // row can never be selected.
             let visible = picker.visible();
+            // Gh #637: where the selection is **drawn**, in the one number space
+            // painting understands. `None` when the query hides the selected
+            // row: then no `>` is painted (a cursor on a row nobody chose would
+            // lie about what `enter` acts on).
+            let cursor = picker.selected_position();
             let mut selected_body;
             // Gh #371 bug 3: the search row carries the caret only while the
             // query is on screen (an empty query hides the row, so there the
             // anchor belongs to the selected row instead - see the edit branch).
+            let header_rows = if picker.query.is_empty() { 2 } else { 3 };
             if picker.query.is_empty() {
                 body.push(String::new());
-                selected_body = 2 + picker.selected;
             } else {
                 body.push(self.caret_row(
                     "  search: ",
@@ -599,8 +604,8 @@ impl Chat {
                     crate::chat_focus::Field::SettingsSearch,
                 ));
                 body.push(String::new());
-                selected_body = 3 + picker.selected;
             }
+            selected_body = header_rows + cursor.map_or(0, |at| at.0);
             if visible.is_empty() {
                 // Pi's empty state (`ConfigSelector`): the list says so
                 // rather than showing nothing, which would read as a
@@ -608,21 +613,20 @@ impl Chat {
                 body.push("  No matching settings".to_string());
             }
             let mut section: &str = "";
-            for (position, index) in visible.iter().copied().enumerate() {
-                let row = &picker.rows[index];
+            for (position, _raw, row) in visible.iter() {
                 if !row.section.is_empty() && row.section != section {
                     section = row.section.as_str();
                     body.push(format!(" ── {section} ──"));
                     // gh #235: air under the divider.
                     body.push(String::new());
-                    if position <= picker.selected {
+                    if Some(position) <= cursor {
                         selected_body += 2;
                     }
                 }
-                let cur = if index == picker.selected { '>' } else { ' ' };
+                let cur = if Some(position) == cursor { '>' } else { ' ' };
                 // Gh #174: a row being edited shows its buffer, not its
                 // stored value.
-                if position == picker.selected
+                if Some(position) == cursor
                     && let Some(buffer) = picker.editing.as_ref()
                 {
                     // Gh #371 bug 3: the inline buffer is the field being

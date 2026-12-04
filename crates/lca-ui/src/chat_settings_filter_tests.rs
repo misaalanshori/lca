@@ -30,7 +30,7 @@ fn picker(rows: &[(&str, &str, &str)]) -> crate::chat_pickers::SettingsPicker {
                 project: None,
             })
             .collect(),
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),
@@ -115,36 +115,43 @@ fn the_filter_is_case_insensitive() {
 
 // Verifies: gh #272 parity pass - THE property that makes filtering safe:
 // the cursor indexes the visible set, so a query that hides the selected row
-// moves the cursor onto a row that is actually on screen. Without this, Enter
-// would change a setting the user cannot see.
+// Verifies: gh #637 - **the selection is a row, so a filter does not move it.**
+// This row used to assert the opposite (typing clamped the cursor into the
+// filtered list, losing the user's choice); the brief that landed gh #637
+// restates the promise: keep the row, hide the cursor, re-reveal on clear.
 #[test]
-fn the_cursor_follows_the_filtered_set_not_the_full_row_list() {
+fn a_filtered_picker_keeps_its_selection_when_the_query_clears() {
     let mut chat = chat_with(&[
         ("ui.color", "Color", "Terminal color policy"),
         ("ui.theme", "Theme", "The color palette"),
         ("provider.retry_limit", "Retry limit", "Retry attempts"),
     ]);
-    // Move the cursor to the last row (retry), then filter to something that
-    // excludes it.
+    // Select the last row (retry), then filter to something that excludes it.
     let _ = chat.handle_picker_key("", Some("down"));
     let _ = chat.handle_picker_key("", Some("down"));
-    assert_eq!(chat.settings_picker.as_ref().expect("open").selected, 2);
-
-    type_text(&mut chat, "color");
     let picker = chat.settings_picker.as_ref().expect("open");
-    let visible = picker.visible();
-    assert!(
-        picker.selected < visible.len(),
-        "the cursor must land inside the filtered set (selected {}, visible {})",
+    assert_eq!(picker.selected, crate::chat_pickers::RawIdx(2));
+
+    type_text(&mut chat, "theme");
+    let picker = chat.settings_picker.as_ref().expect("open");
+    assert_eq!(
         picker.selected,
-        visible.len()
+        crate::chat_pickers::RawIdx(2),
+        "the selection is the row the user picked; a query cannot move it"
     );
-    // And the row it now names is one the query admits.
-    let row = picker.selected_row().expect("a row is selected");
     assert!(
-        row.key.contains("color") || row.description.to_lowercase().contains("color"),
-        "the selected row matches the filter: {}",
-        row.key
+        picker.selected_position().is_none(),
+        "the row is filtered out, so nothing is drawn where the cursor would be"
+    );
+    assert_eq!(picker.visible().len(), 1, "only the theme row matches");
+
+    // Cleared with Escape (pi's rule: the query goes before the list does).
+    let _ = chat.handle_picker_key("", Some("escape"));
+    let picker = chat.settings_picker.as_ref().expect("open");
+    assert_eq!(
+        picker.selected_position(),
+        Some(crate::chat_pickers::VisibleIdx(2)),
+        "clearing the query re-reveals the row the user chose, with its cursor"
     );
 }
 
@@ -197,17 +204,24 @@ fn backspace_widens_the_filter_and_an_empty_query_shows_everything() {
     );
 }
 
-// Verifies: gh #272 parity pass - a query that matches nothing leaves an empty
-// list with the cursor at zero, and Enter on it does nothing rather than
-// panicking or editing row 0 of the hidden list.
+// Verifies: gh #272 parity pass + gh #637 - a query that matches nothing draws
+// an empty list with **no cursor** (the selection is a row the query hides) and
+// Enter on it does nothing rather than editing a row nobody can see.
 #[test]
 fn a_query_matching_nothing_is_safe() {
     let mut chat = chat_with(&[("ui.color", "Color", "Terminal color policy")]);
     type_text(&mut chat, "zzzznomatch");
     let picker = chat.settings_picker.as_ref().expect("open");
     assert!(picker.visible().is_empty(), "nothing matches");
-    assert_eq!(picker.selected, 0);
-    assert!(picker.selected_row().is_none());
+    assert_eq!(
+        picker.selected,
+        crate::chat_pickers::RawIdx(0),
+        "the selection is kept, not cleared"
+    );
+    assert!(
+        picker.selected_position().is_none(),
+        "nothing is drawn, so the cursor has nowhere to sit"
+    );
 
     // Enter must be a no-op, not a panic and not an edit of a hidden row.
     let _ = chat.handle_picker_key("", Some("enter"));
@@ -233,8 +247,10 @@ fn navigation_is_bounded_by_the_filtered_count() {
     }
     let picker = chat.settings_picker.as_ref().expect("open");
     assert_eq!(
-        picker.selected,
-        picker.visible().len().saturating_sub(1),
+        picker.selected_position(),
+        Some(crate::chat_pickers::VisibleIdx(
+            picker.visible().len().saturating_sub(1)
+        )),
         "the cursor stops at the last visible row"
     );
 }
@@ -322,7 +338,7 @@ fn cycling_row_chat() -> Chat {
     }));
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
         rows: rows_after_cycle("auto", "default"),
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),

@@ -382,6 +382,77 @@ impl ScopedModelsPicker {
 }
 
 /// The `/settings` selector (gh #30, EFG-030): pi's interactive list of
+/// A position in the picker's **full** row set (gh #637).
+///
+/// The type exists so "use a visible position as a row position" is a compile
+/// error. A filtered `/settings` list has two number spaces - what is drawn and
+/// what is stored - and every wrong-key write in this picker came from treating
+/// one as the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct RawIdx(pub usize);
+
+/// A position in what the filter actually draws: `0` is the first visible row
+/// (gh #637). Produced by painting and by a click; converted to [`RawIdx`] only
+/// through [`VisibleRows::raw`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct VisibleIdx(pub usize);
+
+/// The rows a query admits, in display order - and the **only** place the two
+/// index kinds convert (gh #637).
+///
+/// Both directions live here on purpose: `raw` answers "which row is drawn at
+/// this position", `position_of` answers "where is this row drawn (if at all)".
+/// A caller that needs either number goes through this view, so the mapping is
+/// written once and no site can invent its own idea of what a position means.
+pub struct VisibleRows<'a> {
+    rows: &'a [crate::state::SettingRow],
+    admitted: Vec<usize>,
+}
+
+impl<'a> VisibleRows<'a> {
+    /// How many rows are drawn.
+    pub fn len(&self) -> usize {
+        self.admitted.len()
+    }
+
+    /// Whether the query admits nothing.
+    pub fn is_empty(&self) -> bool {
+        self.admitted.is_empty()
+    }
+
+    /// **The conversion**: the row a drawn position names, or `None` past the
+    /// end.
+    pub fn raw(&self, at: VisibleIdx) -> Option<RawIdx> {
+        self.admitted.get(at.0).map(|index| RawIdx(*index))
+    }
+
+    /// The inverse: where a row is drawn, when the query admits it.
+    pub fn position_of(&self, raw: RawIdx) -> Option<VisibleIdx> {
+        self.admitted
+            .iter()
+            .position(|index| *index == raw.0)
+            .map(VisibleIdx)
+    }
+
+    /// The row at a drawn position, with its position and its row index.
+    pub fn get(&self, at: VisibleIdx) -> Option<(RawIdx, &'a crate::state::SettingRow)> {
+        let raw = self.raw(at)?;
+        self.rows.get(raw.0).map(|row| (raw, row))
+    }
+
+    /// Every drawn row, in display order: `(position, row index, row)`.
+    pub fn iter(&self) -> impl Iterator<Item = (VisibleIdx, RawIdx, &'a crate::state::SettingRow)> {
+        self.admitted
+            .iter()
+            .enumerate()
+            .filter_map(move |(position, index)| {
+                self.rows
+                    .get(*index)
+                    .map(|row| (VisibleIdx(position), RawIdx(*index), row))
+            })
+    }
+}
+
 /// configurable keys, each row showing key, value, and the winning
 /// source (our FR-CFG-2 column, which pi's list does not carry).
 impl SettingsPicker {
@@ -389,7 +460,7 @@ impl SettingsPicker {
     /// for setting rows, `None` for the header, blanks, and section
     /// dividers. Mirrors the settings arm of `compose_pickers` - the
     /// click-each-row guards fail if they drift apart.
-    pub fn mouse_rows(&self) -> Vec<Option<usize>> {
+    pub fn mouse_rows(&self) -> Vec<Option<VisibleIdx>> {
         let mut rows = vec![None, None];
         if !self.query.is_empty() {
             // The search line and its blank (gh #272 parity pass): the
@@ -398,8 +469,11 @@ impl SettingsPicker {
             rows.push(None);
         }
         let mut section = "";
-        for index in self.visible() {
-            let row = &self.rows[index];
+        // Gh #637: the map carries the **drawn position** (`VisibleIdx`), which
+        // is what a click means. It used to carry the row index, and the click
+        // handler stored that as a drawn position - one filter away from
+        // selecting, or writing, a different setting.
+        for (position, _raw, row) in self.visible().iter() {
             if !row.section.is_empty() && row.section != section {
                 section = row.section.as_str();
                 // Divider plus its padding blank (gh #235): both
@@ -407,7 +481,7 @@ impl SettingsPicker {
                 rows.push(None);
                 rows.push(None);
             }
-            rows.push(Some(index));
+            rows.push(Some(position));
         }
         rows
     }
@@ -416,8 +490,13 @@ impl SettingsPicker {
 pub struct SettingsPicker {
     /// The rows: key, current value, winning source, cycle values.
     pub rows: Vec<crate::state::SettingRow>,
-    /// The highlighted row.
-    pub selected: usize,
+    /// The highlighted row, as a position in `rows` (gh #637).
+    ///
+    /// **Not** a drawn position: a query can hide this row, in which case the
+    /// list paints no `>` and the selection is re-revealed when the query
+    /// clears. Keeping the row rather than a position is why filtering cannot
+    /// move the user's choice.
+    pub selected: RawIdx,
     /// The inline-edit buffer while a free-text row edits (gh #174):
     /// `Some` means keystrokes land here, not in navigation.
     pub editing: Option<String>,
@@ -451,36 +530,94 @@ impl SettingsPicker {
     /// `Space` precedence reads as a rule with a switch rather than as a constant.
     pub const SEARCH_ENABLED: bool = true;
 
-    /// The row indices the query admits, in display order. An empty query
-    /// admits everything, so the unfiltered list is the same code path.
-    pub fn visible(&self) -> Vec<usize> {
-        if self.query.is_empty() {
-            return (0..self.rows.len()).collect();
+    /// The rows the query admits, in display order. An empty query admits
+    /// everything, so the unfiltered list is the same code path.
+    pub fn visible(&self) -> VisibleRows<'_> {
+        let admitted = if self.query.is_empty() {
+            (0..self.rows.len()).collect()
+        } else {
+            let needle = self.query.to_lowercase();
+            self.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| {
+                    row.key.to_lowercase().contains(&needle)
+                        || row.label.to_lowercase().contains(&needle)
+                        || row.description.to_lowercase().contains(&needle)
+                })
+                .map(|(index, _)| index)
+                .collect()
+        };
+        VisibleRows {
+            rows: &self.rows,
+            admitted,
         }
-        let needle = self.query.to_lowercase();
-        self.rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                row.key.to_lowercase().contains(&needle)
-                    || row.label.to_lowercase().contains(&needle)
-                    || row.description.to_lowercase().contains(&needle)
-            })
-            .map(|(index, _)| index)
-            .collect()
     }
 
-    /// The row the cursor is on, if any.
+    /// The selected row itself, whether or not the query draws it.
+    ///
+    /// The selection is a row, not a position, so a filter cannot change it:
+    /// hiding the row hides the cursor, and clearing the query reveals it again
+    /// (gh #637). Acting on it (`enter`, `tab`, the cycle keys) acts on the row
+    /// the user chose, which is why this reads `rows` directly.
     pub fn selected_row(&self) -> Option<&crate::state::SettingRow> {
-        self.visible()
-            .get(self.selected)
-            .and_then(|index| self.rows.get(*index))
+        self.rows.get(self.selected.0)
     }
 
-    /// Keep the cursor inside the filtered list after the query changed.
+    /// Where the selection is drawn, when the query admits it.
+    pub fn selected_position(&self) -> Option<VisibleIdx> {
+        self.visible().position_of(self.selected)
+    }
+
+    /// Select the row drawn at `at`, clamped to the drawn range (gh #637).
+    ///
+    /// The click, the paging keys and the wheel's endpoint all come through
+    /// here, so a drawn position is never stored as a row position: a click on
+    /// the second visible row selects the second *visible* row, not whatever row
+    /// happens to be second in the file.
+    pub fn select_visible(&mut self, at: VisibleIdx) {
+        let visible = self.visible();
+        if visible.is_empty() {
+            return;
+        }
+        let at = VisibleIdx(at.0.min(visible.len() - 1));
+        if let Some(raw) = visible.raw(at) {
+            self.selected = raw;
+        }
+    }
+
+    /// Move the selection through the **drawn** list, which is the only list a
+    /// reader can see.
+    ///
+    /// When the selection is hidden by the query there is no position to move
+    /// from, so the move anchors on the end it is heading for (down: the first
+    /// match, up: the last) and thereby reveals where the reader now is.
+    pub fn move_selection(&mut self, delta: isize) {
+        let next = {
+            let visible = self.visible();
+            if visible.is_empty() {
+                return;
+            }
+            match visible.position_of(self.selected) {
+                Some(at) => {
+                    let last = visible.len() as isize - 1;
+                    let at = (at.0 as isize + delta).clamp(0, last) as usize;
+                    visible.raw(VisibleIdx(at))
+                }
+                None if delta < 0 => visible.raw(VisibleIdx(visible.len() - 1)),
+                None => visible.raw(VisibleIdx(0)),
+            }
+        };
+        if let Some(raw) = next {
+            self.selected = raw;
+        }
+    }
+
+    /// Keep the selection inside the row set after the rows were re-read: a
+    /// setting that disappeared takes its row with it, so the clamp is against
+    /// `rows` (gh #637 - it used to be against the filtered length).
     pub fn clamp_selection(&mut self) {
-        let len = self.visible().len();
-        self.selected = self.selected.min(len.saturating_sub(1));
+        self.selected = RawIdx(self.selected.0.min(self.rows.len().saturating_sub(1)));
     }
 
     /// Whether a `Space` keystroke **activates** the highlighted row rather than

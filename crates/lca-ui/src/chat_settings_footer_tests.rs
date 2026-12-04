@@ -37,7 +37,7 @@ fn chat_with(rows: Vec<crate::state::SettingRow>) -> Chat {
     chat.screen_mode = true;
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
         rows,
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),

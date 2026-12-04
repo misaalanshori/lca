@@ -128,17 +128,26 @@ fn settings_paging_keys_jump_and_step_selection() {
                 project: None,
             })
             .collect(),
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),
     });
     let _ = chat.handle_picker_key("", Some("end"));
-    assert_eq!(chat.settings_picker.as_ref().unwrap().selected, 29);
+    assert_eq!(
+        chat.settings_picker.as_ref().unwrap().selected,
+        crate::chat_pickers::RawIdx(29)
+    );
     let _ = chat.handle_picker_key("", Some("home"));
-    assert_eq!(chat.settings_picker.as_ref().unwrap().selected, 0);
+    assert_eq!(
+        chat.settings_picker.as_ref().unwrap().selected,
+        crate::chat_pickers::RawIdx(0)
+    );
     let _ = chat.handle_picker_key("", Some("pagedown"));
-    assert_eq!(chat.settings_picker.as_ref().unwrap().selected, 10);
+    assert_eq!(
+        chat.settings_picker.as_ref().unwrap().selected,
+        crate::chat_pickers::RawIdx(10)
+    );
 }
 
 // Verifies: gh #230 - hovering a visible item highlights without
@@ -205,7 +214,7 @@ fn settings_rows_paint_labels_and_a_description() {
             row("ui.editor_padding_x", "Editor padding", "Horizontal pad."),
             row("ui.theme", "Theme", "Pick a palette."),
         ],
-        selected: 1,
+        selected: crate::chat_pickers::RawIdx(1),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),
@@ -290,7 +299,7 @@ fn settings_painter_shows_scrollback_not_false() {
             values: vec!["false".to_string(), "true".to_string()],
             project: None,
         }],
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),

@@ -38,7 +38,7 @@ fn chat_with(rows: Vec<crate::state::SettingRow>, writes: &Writes, trusted: bool
     let mut chat = chat();
     chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
         rows,
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),
@@ -177,7 +177,7 @@ fn a_failed_write_is_reported_not_faked() {
             Some(ProjectOverride::Inherit),
             &["false", "true"],
         )],
-        selected: 0,
+        selected: crate::chat_pickers::RawIdx(0),
         editing: None,
         query: String::new(),
         remembered: std::collections::BTreeMap::new(),
@@ -250,7 +250,7 @@ fn the_rendered_row_names_the_project_state() {
                 Some(state),
                 &["false", "true"],
             )],
-            selected: 0,
+            selected: crate::chat_pickers::RawIdx(0),
             editing: None,
             query: String::new(),
             remembered: std::collections::BTreeMap::new(),

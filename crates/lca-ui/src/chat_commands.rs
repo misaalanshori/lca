@@ -288,7 +288,7 @@ impl Chat {
                 let rows = self.settings_rows();
                 self.settings_picker = Some(SettingsPicker {
                     rows,
-                    selected: 0,
+                    selected: crate::chat_pickers::RawIdx(0),
                     editing: None,
                     query: String::new(),
                     remembered: std::collections::BTreeMap::new(),
@@ -832,7 +832,7 @@ impl Chat {
         let rows = self.settings_rows();
         if let Some(picker) = self.settings_picker.as_mut() {
             picker.rows = rows;
-            picker.selected = picker.selected.min(picker.rows.len().saturating_sub(1));
+            picker.clamp_selection();
         }
     }
 

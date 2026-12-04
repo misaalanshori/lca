@@ -164,7 +164,7 @@ fn the_overlay_fields_follow_the_toggle_too() {
             panic!(
                 "the row is being edited, so a field owns the caret; \
                  selected={} visible={} rows={:?}",
-                picker.selected,
+                picker.selected.0,
                 picker.visible().len(),
                 picker.rows.iter().map(|row| &row.key).collect::<Vec<_>>()
             );
