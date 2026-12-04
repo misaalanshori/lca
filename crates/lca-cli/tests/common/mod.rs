@@ -457,13 +457,18 @@ impl Sandbox {
                 .unwrap_or_default()
                 .to_string()
         };
+        // The approval the real install would have recorded for this very
+        // manifest (gh #631): an empty or stale hash would make the fixture
+        // look like a torn tree to `ext update`, which is a different state
+        // and has its own rows.
+        let approved = lca_registry::grant_hash(manifest).unwrap_or_default();
         let lock = serde_json::json!({
             "version": 1,
             "extensions": {
                 name: {
                     "digest": digest,
                     "source": "test-fixture",
-                    "grant_hash": "",
+                    "grant_hash": approved,
                     "version": field("version"),
                     "abi": field("abi"),
                 }

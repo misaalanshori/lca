@@ -194,9 +194,15 @@ pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, 
             println!("{name}: up to date ({})", short_digest(&entry.digest));
             continue;
         }
+        // The approval is the lockfile's recorded hash, never the on-disk
+        // manifest's own (gh #631): comparing the manifest to itself always
+        // agrees, which is how a torn install applied widened grants without
+        // asking. `update_consent` reads the tree, checks it against the
+        // recorded approval, and only then asks whether the new version adds a
+        // fact (FR-DIST-7).
         let approved = tree.manifest(&name).unwrap_or_default();
-        match lca_registry::update_widens_grants(&approved, &resolved.manifest) {
-            Ok(false) => {
+        match lca_registry::update_consent(&approved, &entry.grant_hash, &resolved.manifest) {
+            Ok(lca_registry::Consent::Covered) => {
                 println!(
                     "{name}: applying {} (grants unchanged)",
                     short_digest(&resolved.digest)
@@ -206,9 +212,20 @@ pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, 
                     code = error_code(&err);
                 }
             }
-            Ok(true) => {
+            Ok(consent) => {
                 let lines = lca_registry::consent_lines(&resolved.manifest).unwrap_or_default();
-                println!("{name} now asks for MORE than you approved:");
+                match consent {
+                    lca_registry::Consent::Widened => {
+                        println!("{name} now asks for MORE than you approved:")
+                    }
+                    // Unverified: the tree is not the approved one. Say which
+                    // state it is, because "more than you approved" would be a
+                    // guess - what is certain is that the installed files and
+                    // the approval no longer agree.
+                    _ => println!(
+                        "{name}: the installed files do not match what you approved (an update may have been interrupted), so this asks again:"
+                    ),
+                }
                 for line in &lines {
                     println!("  - {line}");
                 }
@@ -268,6 +285,16 @@ pub(super) fn info(tree: &InstallTree, query: &str) -> i32 {
                     }
                 }
                 Err(err) => println!("consent:  ({err})"),
+            }
+            // Gh #631: `grants` is the recorded approval and the lines above
+            // come from the tree. When those two disagree the tree is not what
+            // was approved (a torn update, a hand edit), and `ext update` will
+            // ask again - better to say so here than to show both halves.
+            if lca_registry::grant_hash(&manifest).is_ok_and(|hash| hash != entry.grant_hash) {
+                println!(
+                    "note:     the installed files do not match this approval; \
+                     `lca ext update {name}` will ask again"
+                );
             }
             // FR-EXT-9: the count that notices an extension trying
             // things it never declared.
