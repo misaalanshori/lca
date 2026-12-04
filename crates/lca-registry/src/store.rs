@@ -154,7 +154,7 @@ impl InstallTree {
         // Every early return between here and the publish removes the staging
         // directory; after the publish it no longer exists, so this is a no-op.
         let _cleanup = RemoveOnDrop(staging.clone());
-        self.stage(&resolved, &staging)?;
+        self.stage(&name, &resolved, &staging)?;
         self.verify(&resolved, &entry, &staging)?;
 
         let previous = dir.exists().then_some(backup.as_path());
@@ -193,8 +193,16 @@ impl InstallTree {
     /// A reinstall replaces the bag wholesale, so a file the new version
     /// dropped cannot linger from the previous one: the staging directory is
     /// fresh, and the published rename replaces the old directory entirely.
-    fn stage(&self, resolved: &Resolved, staging: &Path) -> Result<(), Error> {
+    fn stage(&self, name: &str, resolved: &Resolved, staging: &Path) -> Result<(), Error> {
         std::fs::create_dir_all(staging)?;
+        // The denial journal is the extension's history, not part of the
+        // package (FR-EXT-9: `ext info` counts it), so an update carries it
+        // across instead of publishing a directory without it. It is absent
+        // for an extension that has never been denied anything.
+        let journal = self.denials_path(name);
+        if journal.is_file() {
+            std::fs::copy(&journal, staging.join("denials.jsonl"))?;
+        }
         std::fs::write(staging.join("extension.toml"), &resolved.manifest)?;
         if !resolved.component.is_empty() {
             std::fs::write(

@@ -579,8 +579,13 @@ fn an_install_leaves_no_staging_files() {
         component: b"v2-component".to_vec(),
         resources: Vec::new(),
     });
+    // A denial the old version recorded: the journal is history, so the
+    // update must not publish a tree without it.
+    std::fs::write(t.denials_path("word-count"), b"{\"capability\":\"net\"}\n")
+        .expect("denial journal");
     std::fs::remove_dir_all(t.root().join("lockfile.json.tmp")).expect("unblock the save");
     install(&t, MANIFEST_WITH_SKILLS, b"v3-component");
+    assert_eq!(t.denial_count("word-count"), 1, "the journal survived");
 
     let leftovers: Vec<String> = std::fs::read_dir(t.root())
         .expect("read tree")

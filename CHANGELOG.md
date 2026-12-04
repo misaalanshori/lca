@@ -120,6 +120,13 @@ Dates are UTC.
   update` on a tree that no longer matches its recorded approval now says so and
   asks again instead of guessing.
 
+  **One prompt after upgrading.** Approval hashes recorded by an older build
+  cover a narrower set and are a different format, so the first `lca ext update`
+  for each installed extension after this release reports that it cannot verify
+  the old approval and asks once. Declining changes nothing: the installed
+  version stays exactly where it is. Accepting records the approval in the new
+  form.
+
 - **A response body read can no longer wedge its handle, and a request has a
   header deadline** (gh #629). `net_read_body` took the streaming body out of the
   handle table and relied on reaching the end of the function to put it back; the
