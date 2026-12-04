@@ -69,12 +69,10 @@ pub(crate) enum LiveServer {
     Stdio {
         caps: Arc<lca_tools::Capabilities>,
         handle: u32,
-        /// One JSON-RPC exchange at a time per server, which is also
-        /// what keeps response ids matched to their requests. Behind an
-        /// `Arc` so a call can hold it without holding the server table
-        /// (gh #554): the table is the only owner of the *set* of servers,
-        /// and this only moves the per-server lock out of the table's scope.
-        session: Arc<Mutex<crate::Session<ChildPipe>>>,
+        /// The session, shared without the server table (gh #554). Its reader
+        /// thread matches each reply to its own id (gh #632), so a call needs
+        /// no lock at all: a slow or unanswered request costs only itself.
+        session: Arc<crate::Session<ChildPipe>>,
         specs: Vec<lca_protocol::ToolSpec>,
         /// Qualified name back to the server-side tool name.
         calls: BTreeMap<String, String>,
@@ -398,7 +396,7 @@ fn connect_one_stdio(
         .map_err(|err| format!("MCP server {:?} did not start: {err}", entry.name))?;
     let guard = ChildGuard { caps, handle };
     let outcome = (|| -> Result<LiveServer, String> {
-        let mut session = crate::Session::new(ChildPipe {
+        let session = crate::Session::new(ChildPipe {
             caps: caps.clone(),
             handle,
         });
@@ -408,7 +406,7 @@ fn connect_one_stdio(
         Ok(LiveServer::Stdio {
             caps: caps.clone(),
             handle,
-            session: Arc::new(Mutex::new(session)),
+            session: Arc::new(session),
             specs: qualified.specs,
             calls: qualified.calls,
             listing: qualified.listing,

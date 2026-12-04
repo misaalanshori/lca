@@ -10,11 +10,11 @@
 //!   guard for its whole duration, so `/mcp`, the status line, a settings change
 //!   and `process_kill` all waited behind it. `process_kill` is what cancellation
 //!   calls, so a slow server could freeze a turn's cancel.
-//! * **The session lock is not the table lock.** [`SessionHandle`] clones the
-//!   row's `Arc<Mutex<Session<..>>>`, so one JSON-RPC exchange at a time per
-//!   server still holds (response ids stay matched to their requests) without
-//!   the table being held at all. That `Arc` is the same session the row owns -
-//!   not a second registry.
+//! * **The session is not the table.** [`SessionHandle`] clones the row's
+//!   `Arc<Session<..>>`, so the exchange runs with the table released and, for
+//!   stdio, with no session lock either: the pending table matches each reply to
+//!   its own id (gh #632). That `Arc` is the same session the row owns - not a
+//!   second registry.
 //! * **Blocking work runs on `spawn_blocking`.** The pipe write/read and the HTTP
 //!   exchange are synchronous by design (both transports bound themselves), and
 //!   a turn awaits this from a Tokio worker. Embedders may run a current-thread
@@ -37,7 +37,7 @@ use crate::native::{LiveServer, McpBridge};
 /// session the row owns, reachable after the row's lock is gone. That is what
 /// lets a long call run with the table unlocked.
 pub(crate) enum SessionHandle {
-    Stdio(Arc<Mutex<crate::Session<crate::native::ChildPipe>>>),
+    Stdio(Arc<crate::Session<crate::native::ChildPipe>>),
     Http(Arc<Mutex<crate::remote::HttpSession>>),
 }
 
@@ -46,17 +46,16 @@ impl SessionHandle {
         "MCP session lock is poisoned".to_string()
     }
 
-    /// One `tools/call`, with only this server's session locked.
+    /// One `tools/call`. The stdio session needs no lock (its pending table is
+    /// the synchronisation, gh #632); the HTTP session's lock is bounded by its
+    /// own per-request timeout.
     fn call(
         &self,
         name: &str,
         arguments: &serde_json::Value,
     ) -> Result<crate::ToolOutcome, String> {
         match self {
-            SessionHandle::Stdio(session) => session
-                .lock()
-                .map_err(|_| Self::poisoned())?
-                .call(name, arguments),
+            SessionHandle::Stdio(session) => session.call(name, arguments),
             SessionHandle::Http(session) => session
                 .lock()
                 .map_err(|_| Self::poisoned())?
@@ -69,10 +68,7 @@ impl SessionHandle {
         cursor: Option<&str>,
     ) -> Result<(Vec<crate::McpResource>, Option<String>), String> {
         match self {
-            SessionHandle::Stdio(session) => session
-                .lock()
-                .map_err(|_| Self::poisoned())?
-                .resource_list(cursor),
+            SessionHandle::Stdio(session) => session.resource_list(cursor),
             SessionHandle::Http(session) => session
                 .lock()
                 .map_err(|_| Self::poisoned())?
@@ -82,10 +78,7 @@ impl SessionHandle {
 
     fn resource_templates(&self) -> Result<Vec<crate::McpResourceTemplate>, String> {
         match self {
-            SessionHandle::Stdio(session) => session
-                .lock()
-                .map_err(|_| Self::poisoned())?
-                .resource_templates(),
+            SessionHandle::Stdio(session) => session.resource_templates(),
             SessionHandle::Http(session) => session
                 .lock()
                 .map_err(|_| Self::poisoned())?
@@ -95,10 +88,7 @@ impl SessionHandle {
 
     fn resource_read(&self, uri: &str) -> Result<Vec<crate::ResourceContent>, String> {
         match self {
-            SessionHandle::Stdio(session) => session
-                .lock()
-                .map_err(|_| Self::poisoned())?
-                .resource_read(uri),
+            SessionHandle::Stdio(session) => session.resource_read(uri),
             SessionHandle::Http(session) => session
                 .lock()
                 .map_err(|_| Self::poisoned())?
