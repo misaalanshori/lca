@@ -458,7 +458,7 @@ fn second_host() -> &'static str {
 fn refusing_server_on(host: &str) -> String {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind((host, 0)).expect("bind");
-    let addr = listener.local_addr().expect("addr");
+    let port = listener.local_addr().expect("addr").port();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut stream = stream;
@@ -469,7 +469,12 @@ fn refusing_server_on(host: &str) -> String {
             );
         }
     });
-    format!("http://{addr}/token")
+    // The **name**, not the resolved address (the lesson `oauth_multihost.rs`'s
+    // `host()` records): a grant is keyed by the host string a URL carries, and on
+    // macOS `localhost` binds `::1`, so `local_addr()` would turn this URL into
+    // `http://[::1]:PORT` and the attached `localhost` pattern would match nothing
+    // (CI 47566685517, the second macOS round).
+    format!("http://{host}:{port}/token")
 }
 
 /// A sandbox with `oauth`, `credentials`, and a **declared but empty** `net`
