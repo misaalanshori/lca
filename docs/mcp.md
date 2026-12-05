@@ -227,10 +227,12 @@ Every key is optional:
    (RFC 7591) unless one is configured, and opens the authorization URL in your
    browser.
 3. It waits on a loopback listener for the redirect. **On a remote machine the
-   loopback can never fire**, so `/mcp`'s sign-in screen and `lca mcp login` also
-   accept the redirect URL pasted from the browser you actually used — the SSH
-   case. The pasted URL carries a one-time code and is never echoed into the
-   transcript or written to a log.
+   loopback can never fire**, so `/mcp`'s sign-in screen shows the authorization URL
+   and a field for the redirect the browser you actually used lands on: paste it and
+   press `Enter` to finish — the SSH case. The pasted URL carries a one-time code and
+   is never echoed into the transcript or written to a log. `lca mcp login` prints the
+   same URL and waits on the loopback, so it wants a browser on the same machine; on a
+   headless box, sign in through `/mcp` (or forward the port).
 4. The code is exchanged (PKCE S256), the tokens are stored in the `mcp` credential
    namespace (`~/.lca/credentials/`, owner-only), and the server reconnects.
 
@@ -561,9 +563,10 @@ asked*, not *it said no*: only a connected row can report `false` as a denial (g
 ### `login` / `logout`
 
 `login` performs the same flow the `/mcp` screen does, from the shell: it captures
-the 401 challenge, discovers, opens the browser, waits for the redirect (or a
-pasted one), exchanges, and prints the tool count. `--timeout` bounds the whole
-flow.
+the 401 challenge, discovers, prints the authorization URL as soon as the flow
+publishes it, opens the browser, waits for the loopback redirect, exchanges, and
+prints the tool count. It has no paste field — that is `/mcp`'s screen — so it wants a
+browser on the same machine. `--timeout` bounds the whole flow.
 
 `logout` deletes the stored credentials for one server.
 
