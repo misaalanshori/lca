@@ -739,10 +739,6 @@ mod tests {
             Ok(Vec::new())
         }
 
-        fn on_pre_turn(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
-            Box::pin(std::future::ready(Ok(())))
-        }
-
         fn on_session_close(
             &self,
         ) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {

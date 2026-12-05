@@ -154,8 +154,13 @@ async fn commands_and_hooks_agree_across_modes() {
     };
     wasm.on_post_tool_use(&observation).await.expect("wasm");
     native.on_post_tool_use(&observation).await.expect("native");
-    wasm.on_pre_turn().await.expect("wasm");
-    native.on_pre_turn().await.expect("native");
+    // Gh #198: the pre-turn hook answers the turn's effort override; empty is
+    // the observer's answer, and both modes agree on it.
+    assert_eq!(
+        wasm.on_pre_turn("probe").await.expect("wasm"),
+        native.on_pre_turn("probe").await.expect("native"),
+        "the pre-turn override agrees across modes"
+    );
     wasm.on_post_turn_end(lca_protocol::TurnStatus::Ok)
         .await
         .expect("wasm");

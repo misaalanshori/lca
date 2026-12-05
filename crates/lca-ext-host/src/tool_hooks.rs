@@ -447,14 +447,26 @@ pub(super) fn observe_work(
             .lca_ext_hook_attention_required()
             .call_on_attention_required(&mut store, reason)
             .map_err(|err| inner.classify(err))?;
-    } else {
-        instance
-            .lca_ext_hook_pre_turn()
-            .call_on_pre_turn(&mut store)
-            .map_err(|err| inner.classify(err))?;
     }
     inner.checkin_hooks(store, instance);
     Ok(())
+}
+
+/// The `pre-turn` hook: the turn's text in, the effort override out (gh #198,
+/// gh #634).
+///
+/// Its own function rather than another arm of [`observe_work`] because it is the
+/// one hook point that **answers** something the turn acts on; the shared observer
+/// returns `()` by construction. The call runs on the same pool checkout the other
+/// hooks use.
+pub(super) fn pre_turn_work(inner: &Inner, prompt: &str) -> Result<Option<String>, CallError> {
+    let (mut store, instance) = inner.checkout_hooks(CallKind::OutOfTurn)?;
+    let answer = instance
+        .lca_ext_hook_pre_turn()
+        .call_on_pre_turn(&mut store, prompt)
+        .map_err(|err| inner.classify(err))?;
+    inner.checkin_hooks(store, instance);
+    Ok(answer.filter(|level| !level.trim().is_empty()))
 }
 
 pub(super) fn session_close_work(inner: &Inner) -> Result<(), CallError> {

@@ -15,8 +15,24 @@ world hooks {
 }
 
 interface hook-pre-turn {
-  /// Observe a turn about to start; the host continues either way.
-  on-pre-turn: func();
+  /// The turn is about to start. `prompt` is the text the user submitted, or
+  /// empty for a turn with no prose (a resumed continuation, a system turn).
+  ///
+  /// The return is the one thing a pre-turn handler may change: the
+  /// **reasoning effort this turn runs at**, named with the same vocabulary
+  /// `thinking` uses (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`,
+  /// `off`). `none` keeps the session's level, which is the default and what
+  /// every handler that only observes returns. An unrecognised name is ignored
+  /// and recorded rather than sent to the provider.
+  ///
+  /// It is per turn on purpose: the session's level never moves, so a tool that
+  /// boosts one turn's effort does not rewrite what the next turn asks for - and
+  /// it does not persist into the session log (gh #198, `ultrathink`).
+  ///
+  /// Effort changes bust prompt-cache affinity on several providers, which is
+  /// why the boost is a hook's decision rather than a core behavior: an install
+  /// without such an extension sends exactly the bytes it sent before.
+  on-pre-turn: func(prompt: string) -> option<string>;
 }
 
 interface hook-pre-tool-use {

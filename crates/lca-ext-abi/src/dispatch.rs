@@ -198,8 +198,11 @@ pub trait ExtensionDispatch: Send + Sync {
     /// which is what the dispatch filter already means. A `hooks` implementor
     /// overrides what it needs, exactly as the `gh #45` worlds below already
     /// work.
-    fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
+    fn on_pre_turn(
+        &self,
+        _prompt: &str,
+    ) -> DispatchFuture<'static, Result<Option<String>, DispatchError>> {
+        Box::pin(std::future::ready(Ok(None)))
     }
 
     /// `pre-tool-use`: allow, deny, or replace (FR-CORE-10).

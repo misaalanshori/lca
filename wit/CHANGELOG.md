@@ -13,6 +13,31 @@ answer **and** gives `command` and `hooks-tool-result` the `state` import (the
 entry below), gh #629 (below) adds a parameter to the `oauth` import, and gh #407
 (below) opened the line with a host-import addition.
 
+### gh #634 (gh #198): the pre-turn hook gains the turn's prompt and an answer
+
+`hook-pre-turn.on-pre-turn: func()` becomes
+`on-pre-turn: func(prompt: string) -> option<string>`: the turn's text in, and the
+reasoning effort that turn runs at out (`none` keeps the session's level).
+
+```wit
+interface hook-pre-turn {
+  on-pre-turn: func(prompt: string) -> option<string>;
+}
+```
+
+**Why an exported function changes.** A hook that cannot see the turn cannot decide
+anything about it, so `extensions/ultrathink` shipped a registered no-op: its
+manifest declared a feature its body could not implement. The payload is what makes
+the hook point mean something, and the answer is deliberately narrower than the
+pre-tool verdict - **one turn's effort**, never the session's level, never a payload
+that reaches a log (ADR-0057).
+
+Breaking for every guest that exports `hooks`: it must implement the new signature.
+In this tree that is `conformance` (which answers `none`, matching the native twin's
+trait default) and `ultrathink` (which answers `max` on a triggering prompt). The
+committed `tool-world.wasm` fixture is rebuilt; `docs/extension-authoring.md` states
+the shape for authors.
+
 ### gh #634: the questionnaire's `answer` carries pieces, not a joined string
 
 `ui-dialogs.answer` loses `value: string` and `custom: bool` and gains

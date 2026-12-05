@@ -50,10 +50,6 @@ impl ExtensionDispatch for HooksExample {
         Box::pin(std::future::ready(self.no_world("tool")))
     }
 
-    fn on_pre_turn(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
-
     fn on_post_tool_use<'a>(
         &'a self,
         _observation: &'a PostToolObservation,

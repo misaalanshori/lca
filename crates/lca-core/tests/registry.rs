@@ -106,10 +106,6 @@ impl ExtensionDispatch for FakeExt {
         })))
     }
 
-    fn on_pre_turn(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
-
     fn on_pre_tool_use<'a>(
         &'a self,
         _call: &'a ToolCall,

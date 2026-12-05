@@ -76,10 +76,113 @@ fn empty_prompts_do_nothing() {
 fn manifest_grants_match_the_manifest() {
     let manifest = ultrathink::MANIFEST;
     assert!(manifest.contains("worlds = [\"hooks\"]"), "{manifest}");
+    // Gh #634: the manifest asked for a status-line region it never drew (no `ui`
+    // world, no render). A consent screen claiming a surface is the same class as
+    // a registered no-op hook, so the claim is gone and this row keeps it gone.
     assert!(
-        manifest.contains("regions = [\"status-line\"]"),
-        "{manifest}"
+        !manifest.contains("[capabilities.ui]"),
+        "no capability is requested: {manifest}"
     );
     assert!(!manifest.contains("[capabilities.fs]"), "{manifest}");
     assert!(!manifest.contains("[capabilities.net]"), "{manifest}");
+}
+
+// Verifies: gh #634 - a fence is a run of three or more backticks **or** tildes,
+// closed only by the same character at the opening length or longer. The scanner
+// used to track "inside a fence" as a boolean that only backticks moved, so `~~~`
+// fenced nothing (and could fire the boost from inside a code block) and a
+// four-backtick fence was closed by a three-backtick line inside it, which read
+// the rest of the file as prose.
+#[test]
+fn a_backtick_fence_does_not_desync() {
+    // `~~~` opens and closes like a backtick fence.
+    assert!(!should_boost("~~~\nultrathink\n~~~"));
+    assert!(!should_boost("~~~rust\nlet x = \"ultrathink\";\n~~~"));
+    assert!(!should_boost("prose\n~~~\nultrathink\n~~~\nmore prose"));
+    // A tilde fence inside a backtick fence is content, and vice versa.
+    assert!(!should_boost("```\n~~~\nultrathink\n~~~\n```"));
+    assert!(!should_boost("~~~\n```\nultrathink\n```\n~~~"));
+
+    // A four-backtick fence contains a three-backtick line; only four close it.
+    assert!(!should_boost("````\n```\nultrathink\n```\n````"));
+    assert!(!should_boost("````md\n```rust\nultrathink\n```\n````"));
+    assert!(
+        should_boost("````\ncode\n````\nnow ultrathink this"),
+        "the fence closes at its own length, so prose after it boosts"
+    );
+
+    // A tilde run shorter than the opener does not close it.
+    assert!(!should_boost("~~~~\n~~~\nultrathink\n~~~\n~~~~"));
+    // A line that starts a fence but carries an info string still opens one.
+    assert!(!should_boost("~~~text\nultrathink\n~~~"));
+}
+
+// Verifies: gh #198/gh #634 - the registered hook **does something**: the turn's
+// prompt is what decides, and the answer is the level the turn runs at. Before
+// this the hook was a no-op in the manifest, which is a lie a reader cannot see.
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn the_pre_turn_hook_answers_the_level_this_turn_runs_at() {
+    use lca_ext_abi::ExtensionDispatch;
+    let root = lca_testkit::scratch_path("ultrathink-hook");
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["project", "private", "config", "data", "tmp"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    let cap = std::sync::Arc::new(lca_tools::Capabilities::new(
+        "ultrathink",
+        // No capabilities: the hook reads the prompt it is handed.
+        lca_tools::CapabilityGrants::default(),
+        lca_permissions::ScopeRoots {
+            workspace: root.join("project"),
+            private: root.join("private"),
+            home_config: root.join("config"),
+            temp: root.join("tmp"),
+            state_dir: root.join("data"),
+        },
+        std::sync::Arc::new(std::sync::Mutex::new(Allow)),
+        std::sync::Arc::new(std::sync::Mutex::new(
+            lca_permissions::GrantStore::open(&root.join("grants.json")).expect("store"),
+        )),
+        root.join("project"),
+        None,
+    ));
+    let handle = ultrathink::Ultrathink::new(cap);
+
+    assert_eq!(
+        handle
+            .on_pre_turn("please ultrathink the parser")
+            .await
+            .expect("hook"),
+        Some(ultrathink::BOOST_LEVEL.to_string()),
+        "a triggering prompt boosts this turn"
+    );
+    assert_eq!(
+        handle
+            .on_pre_turn("just a normal question")
+            .await
+            .expect("hook"),
+        None,
+        "an ordinary prompt keeps the session's level"
+    );
+    assert_eq!(
+        handle
+            .on_pre_turn("```\nultrathink\n```")
+            .await
+            .expect("hook"),
+        None,
+        "code is not a request"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Allow;
+#[cfg(not(target_arch = "wasm32"))]
+impl lca_permissions::PermissionPrompt for Allow {
+    fn ask(&mut self, _action: &lca_permissions::Action) -> lca_permissions::Decision {
+        lca_permissions::Decision::Always
+    }
+    fn review_proposals(&mut self, _diff: &lca_permissions::ProposalDiff) -> bool {
+        true
+    }
 }

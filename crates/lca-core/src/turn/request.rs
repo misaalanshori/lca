@@ -363,11 +363,30 @@ impl Agent<'_> {
         extras.insert("session-id".to_string(), self.session.id().to_string());
         // R1: the session's thinking level is a hint the provider honors
         // where meaningful (ADR-0035's settings shape; no ABI change).
-        if let Some(effort) = &self.config.reasoning_effort {
+        //
+        // Gh #198/gh #634: a pre-turn hook may override **this turn's** level.
+        // The override is per turn and never written to the config or the log,
+        // so the session's own level is exactly what it was next turn; its token
+        // budget is re-derived from the same `[thinking.budgets]` map the front
+        // end resolved, because carrying the session level's budget would cap
+        // the boosted level at the one it replaced.
+        let effort = self
+            .turn_effort
+            .as_ref()
+            .or(self.config.reasoning_effort.as_ref());
+        if let Some(effort) = effort {
             extras.insert("reasoning-effort".to_string(), effort.clone());
             // gh #41: budget-taking vendors (Anthropic-style) get the
             // turn's token budget alongside the level; others ignore it.
-            if let Some(budget) = self.config.thinking_budget {
+            let budget = match &self.turn_effort {
+                Some(level) => self
+                    .config
+                    .thinking_budget_for
+                    .as_ref()
+                    .and_then(|resolve| resolve(level)),
+                None => self.config.thinking_budget,
+            };
+            if let Some(budget) = budget {
                 extras.insert("thinking-budget-tokens".to_string(), budget.to_string());
             }
         }

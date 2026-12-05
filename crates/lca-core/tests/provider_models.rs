@@ -53,10 +53,6 @@ impl ExtensionDispatch for TrappingProvider {
         Ok(vec![CommandEffect::None])
     }
 
-    fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
-
     fn on_pre_tool_use<'a>(
         &'a self,
         _call: &'a ToolCall,

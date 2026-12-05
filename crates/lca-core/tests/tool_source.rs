@@ -74,9 +74,6 @@ impl ExtensionDispatch for SourceDouble {
     ) -> DispatchFuture<'a, Result<(), DispatchError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
     fn on_post_turn_end(
         &self,
         _status: lca_protocol::TurnStatus,

@@ -98,9 +98,6 @@ impl ExtensionDispatch for CompactDouble {
     > {
         Box::pin(std::future::ready(Ok(Ok(messages))))
     }
-    fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
     fn on_pre_tool_use<'a>(
         &'a self,
         _call: &'a lca_protocol::ToolCall,

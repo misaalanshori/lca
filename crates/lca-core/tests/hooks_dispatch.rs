@@ -21,7 +21,7 @@ use lca_core::{Agent, ExtensionRegistry, StopReason, TurnEvent, TurnStatus};
 use lca_ext_abi::ExtensionDispatch;
 use lca_ext_host::{ExtHost, ExtensionLimits, HostEnvironment};
 use lca_permissions::{Decision, GrantStore, ScopeRoots};
-use lca_protocol::{Record, ToolResultStatus};
+use lca_protocol::{DispatchError, Record, ToolResultStatus};
 use lca_session::ViewMode;
 use lca_testkit::{FakeProvider, fake_usage};
 use std::sync::Arc;
@@ -596,5 +596,159 @@ async fn a_fresh_turn_starts_clean_after_cancellation() {
             }
         )),
         "the next turn's extension call ran (the cancel did not stick)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// gh #198 / gh #634: a pre-turn override is per turn
+// ---------------------------------------------------------------------------
+
+/// A hook that answers the turn's effort when the prompt names `word`.
+struct Booster {
+    word: &'static str,
+    level: &'static str,
+}
+
+impl ExtensionDispatch for Booster {
+    fn name(&self) -> &str {
+        "booster"
+    }
+    fn delivery(&self) -> lca_ext_abi::DeliveryMode {
+        lca_ext_abi::DeliveryMode::Native
+    }
+    fn worlds(&self) -> Vec<lca_ext_abi::World> {
+        vec![lca_ext_abi::World::Hooks]
+    }
+    fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: "booster".to_string(),
+            world: "tool",
+        })
+    }
+    fn execute_tool<'a>(
+        &'a self,
+        _call: &'a lca_protocol::ToolCall,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
+        Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
+            extension: "booster".to_string(),
+            world: "tool",
+        })))
+    }
+    fn on_pre_turn(
+        &self,
+        prompt: &str,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<Option<String>, DispatchError>> {
+        let boosted = prompt.contains(self.word).then(|| self.level.to_string());
+        Box::pin(std::future::ready(Ok(boosted)))
+    }
+    fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, DispatchError> {
+        Ok(Vec::new())
+    }
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
+        Ok(vec![lca_protocol::CommandEffect::None])
+    }
+}
+
+// Verifies: gh #198 (a pre-turn hook may raise **one turn's** reasoning effort)
+// and gh #634 (the override is per turn: the session's own level is what the next
+// turn sends, and the boosted level gets its own budget rather than the session
+// level's). The extension ships the rule; this is the plumbing that makes it
+// reach a provider.
+#[tokio::test]
+async fn a_pre_turn_override_reaches_only_that_turns_request() {
+    use std::collections::BTreeMap;
+    let provider = FakeProvider::builder()
+        .turn(|t| t.text("one").usage(fake_usage(10, 5, 0, 10)))
+        .turn(|t| t.text("two").usage(fake_usage(10, 5, 0, 10)))
+        .build();
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(Booster {
+        word: "ultrathink",
+        level: "max",
+    }));
+    let mut h = harness("pre-turn-override", provider, registry);
+    // The session runs at `low` with its own budget; `max` has a different one.
+    h.config.reasoning_effort = Some("low".to_string());
+    h.config.thinking_budget = Some(100);
+    let budgets: BTreeMap<String, u64> =
+        [("low".to_string(), 100), ("max".to_string(), 4242)].into();
+    h.config.thinking_budget_for = Some(Arc::new(move |level: &str| budgets.get(level).copied()));
+    let mut sink = CollectingSink::default();
+
+    turn(&mut h, "please ultrathink this", &mut sink).await;
+    turn(&mut h, "just an ordinary question", &mut sink).await;
+
+    let requests = h.provider.requests();
+    assert_eq!(requests.len(), 2, "one provider call per turn");
+    assert_eq!(
+        requests[0]
+            .extras
+            .get("reasoning-effort")
+            .map(String::as_str),
+        Some("max"),
+        "the triggering turn runs at the hook's level"
+    );
+    assert_eq!(
+        requests[0]
+            .extras
+            .get("thinking-budget-tokens")
+            .map(String::as_str),
+        Some("4242"),
+        "the boosted level gets its own budget, not the session level's"
+    );
+    assert_eq!(
+        requests[1]
+            .extras
+            .get("reasoning-effort")
+            .map(String::as_str),
+        Some("low"),
+        "the next turn is back at the session's level - the override did not persist"
+    );
+    assert_eq!(
+        requests[1]
+            .extras
+            .get("thinking-budget-tokens")
+            .map(String::as_str),
+        Some("100")
+    );
+}
+
+// Verifies: gh #198 - a hook naming a level outside the vocabulary is not
+// forwarded to a provider (a nonsense `reasoning-effort` is worse than no
+// override), and the turn says so instead of silently ignoring it.
+#[tokio::test]
+async fn an_unknown_override_is_dropped_and_reported() {
+    let provider = FakeProvider::builder()
+        .turn(|t| t.text("ok").usage(fake_usage(10, 5, 0, 10)))
+        .build();
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(Booster {
+        word: "boost",
+        level: "turbo",
+    }));
+    let mut h = harness("pre-turn-unknown", provider, registry);
+    h.config.reasoning_effort = Some("medium".to_string());
+    let mut sink = CollectingSink::default();
+
+    turn(&mut h, "boost this", &mut sink).await;
+
+    let request = &h.provider.requests()[0];
+    assert_eq!(
+        request.extras.get("reasoning-effort").map(String::as_str),
+        Some("medium"),
+        "the session's level stands"
+    );
+    assert!(
+        sink.events.iter().any(|event| matches!(
+            event,
+            TurnEvent::ExtensionEvent { event, detail, .. }
+                if event == "ignored-override" && detail.contains("turbo")
+        )),
+        "the ignored override is reported: {:?}",
+        sink.events
     );
 }

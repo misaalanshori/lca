@@ -664,12 +664,6 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
         Box::pin(std::future::ready(Ok(action)))
     }
 
-    fn on_pre_turn(
-        &self,
-    ) -> lca_ext_abi::DispatchFuture<'static, Result<(), lca_protocol::DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
-
     fn on_post_tool_use<'a>(
         &'a self,
         _observation: &'a lca_protocol::PostToolObservation,

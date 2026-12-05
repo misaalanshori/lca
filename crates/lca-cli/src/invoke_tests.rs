@@ -424,3 +424,17 @@ fn the_resource_path_messages_read_as_the_issue_asks() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// Verifies: gh #198 - the reasoning-effort vocabulary `lca-core` validates a
+// pre-turn override against is `lca-config`'s, which is what parses `thinking`.
+// `lca-core` does not depend on `lca-config`, so the two lists are two literals;
+// this row is the pin (the `CUSTOM_OPTION` precedent: two copies that must stay
+// equal are a defect waiting for the next edit).
+#[test]
+fn the_core_and_config_thinking_vocabularies_are_one_list() {
+    assert_eq!(
+        lca_core::THINKING_LEVELS,
+        lca_config::THINKING_LEVELS,
+        "a level the setting accepts must be a level an override may name"
+    );
+}

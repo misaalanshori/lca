@@ -1024,11 +1024,6 @@ impl lca_ext_abi::ExtensionDispatch for McpBridge {
     }
 
     // The bridge observes nothing: it contributes tools, not policy.
-    fn on_pre_turn(
-        &self,
-    ) -> lca_ext_abi::DispatchFuture<'static, Result<(), lca_protocol::DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
 
     fn on_pre_tool_use<'a>(
         &'a self,

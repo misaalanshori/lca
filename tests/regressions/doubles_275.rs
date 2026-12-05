@@ -131,10 +131,6 @@ impl ExtensionDispatch for Double {
         Box::pin(async move { Ok(Ok(messages)) })
     }
 
-    fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(async { Ok(()) })
-    }
-
     fn on_pre_tool_use<'a>(
         &'a self,
         _call: &'a ToolCall,

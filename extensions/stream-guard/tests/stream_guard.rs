@@ -615,7 +615,7 @@ fn the_status_badge_clears_at_the_next_turn() {
         "the badge reports the rule that fired"
     );
     runtime.block_on(async {
-        handle.on_pre_turn().await.expect("pre-turn");
+        handle.on_pre_turn("").await.expect("pre-turn");
     });
     assert!(
         handle.render("status-line").expect("render").is_none(),

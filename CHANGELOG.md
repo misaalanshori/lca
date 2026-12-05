@@ -6,6 +6,18 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Added
+- **`ultrathink` works** (gh #198, gh #634). It declared a `hooks` world and shipped
+  a hook body that did nothing, because the pre-turn point carried neither the turn's
+  text nor an answer. `on-pre-turn(prompt)` now receives the prompt and returns the
+  reasoning effort that turn runs at; `ultrathink` answers `max` when the word is in
+  the prose and `none` otherwise. The override is per turn - the session's level does
+  not move, nothing is written to the log, an unknown level is dropped and reported,
+  and the boosted level gets its own `[thinking.budgets]` entry rather than the
+  session level's. Breaking on the open 0.7 ABI line (`wit/CHANGELOG.md`,
+  `docs/abi-versioning.md`, ADR-0057). Its manifest also stops claiming a
+  status-line region it never drew.
+
 ### Fixed
 - **A compaction with no completion reported a failure that was not one** (gh #634).
   The default strategy's clean fallback was unreachable: both callers always passed

@@ -19,6 +19,11 @@ pub mod substitute;
 mod toml_layer;
 mod values;
 
+// gh #198: the level-to-budget rule, re-exported so a front end can hand it to
+// `lca-core` as a closure (a pre-turn hook's boosted level needs a budget from the
+// same `[thinking.budgets]` map). The rule stays owned here.
+pub use values::budget_for_level_in;
+
 pub use keys::{
     CACHE_WARMING_MODES, CATALOG_ID_RULE, CODEBLOCK_BORDERS, CustomCatalog, DOUBLE_ESCAPE_ACTIONS,
     FULLSCREEN_EXIT_OUTPUTS, FULLSCREEN_SCROLLBARS, KNOWN_KEYS, MERMAID_MODES, PERMISSION_MODES,

@@ -19,7 +19,13 @@ use exports::lca::ext::hook_session_close::Guest as CloseGuest;
 pub struct HooksComponent;
 
 impl PreTurnGuest for HooksComponent {
-    fn on_pre_turn() {}
+    /// Gh #198: the pre-turn hook answers the turn's effort override. The
+    /// conformance extension observes and never overrides, which is also the
+    /// answer the native twin gives (its trait default), so the cross-mode diff
+    /// has a defined value on both sides.
+    fn on_pre_turn(_prompt: String) -> Option<String> {
+        None
+    }
 }
 
 impl PreToolGuest for HooksComponent {

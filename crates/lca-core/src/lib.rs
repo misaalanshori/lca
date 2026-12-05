@@ -39,6 +39,7 @@ pub use compact::{
 pub use ext_provider::ExtensionProvider;
 pub use registry::{
     BUILTIN_COMMANDS, BUILTIN_TOOL_ALIASES, BUILTIN_TOOLS, CollisionReport, ExtensionRegistry,
+    accept_pre_turn_override,
 };
 pub use turn::{catalog_context_window, effective_context_window};
 pub use turns::{StoreTurns, recent_turns};
@@ -156,6 +157,13 @@ pub struct AgentConfig {
     /// from the effective level and `thinking.budgets` once per turn.
     /// `None` budgets nothing (level unset, `off`, or unknown).
     pub thinking_budget: Option<u64>,
+    /// How to resolve a budget for a level a **pre-turn hook** asked for
+    /// (gh #198). The `[thinking.budgets]` map is the front end's, and this crate
+    /// does not depend on `lca-config`, so the host hands the rule over as a
+    /// closure - the same shape `completion_backend` and the markdown transformers
+    /// already use. `None` means a boosted turn carries no budget rather than the
+    /// budget of the level it replaced.
+    pub thinking_budget_for: Option<BudgetResolver>,
     /// Messages the interface queued while the turn runs; drained at each
     /// model-call boundary (ADR-0038).
     pub steer: lca_protocol::SteerQueue,
@@ -187,6 +195,21 @@ impl std::fmt::Debug for AgentConfig {
             .finish()
     }
 }
+
+/// Resolves a `[thinking.budgets]` token budget for one level (gh #198).
+///
+/// The rule belongs to `lca-config`; this crate asks it through the closure the
+/// front end supplies, the way `completion_backend` carries its backend.
+pub type BudgetResolver = Arc<dyn Fn(&str) -> Option<u64> + Send + Sync>;
+
+/// The reasoning-effort vocabulary a pre-turn hook may name (gh #198).
+///
+/// `lca-config`'s `THINKING_LEVELS` is the owner of this list (it is what parses
+/// the setting), and `lca-core` does not depend on that crate, so the two copies
+/// are pinned to each other by `lca-cli`'s
+/// `the_core_and_config_thinking_vocabularies_are_one_list`. A name outside it is
+/// **not** forwarded to a provider: the turn loop drops it and says so.
+pub const THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// The system prompt's identity block (owner issue #8): product name, role,
 /// the model id it is running as, the platform, and one line of tone. Kept
@@ -251,6 +274,7 @@ impl Default for AgentConfig {
             auto_resize_images: true,
             data_dir: std::path::PathBuf::new(),
             thinking_budget: None,
+            thinking_budget_for: None,
             steer: lca_protocol::steer_queue(),
             steering_mode: lca_protocol::QueueMode::All,
         }
@@ -321,6 +345,10 @@ pub struct Agent<'a> {
     /// prefix had been sent - and the next request then narrowed its own
     /// boundary against a lie (FR-CACHE-5).
     staged_stable: std::sync::Mutex<Option<Vec<String>>>,
+    /// The reasoning effort a pre-turn hook asked for **this turn** (gh #198).
+    /// Per turn by construction: it is set once at the turn's start and read by
+    /// that turn's request assembly only, never written to the config or the log.
+    turn_effort: Option<String>,
     /// The last record **this turn** wrote (gh #625 §2), so every record the turn
     /// appends names its own predecessor instead of "whatever the log's tail is
     /// now".
@@ -394,6 +422,7 @@ impl<'a> Agent<'a> {
             prompt,
             proposals,
             config,
+            turn_effort: None,
             nested_backend: None,
             staged_stable: std::sync::Mutex::new(None),
             own_tail: std::sync::Mutex::new(None),

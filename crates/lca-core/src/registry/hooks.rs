@@ -19,6 +19,35 @@ use lca_protocol::{ChatMessage, DispatchError, HookAction, PostToolObservation, 
 
 use super::ExtensionRegistry;
 
+/// Validate a `pre-turn` answer and report one the vocabulary refuses
+/// (gh #198).
+///
+/// A level outside [`crate::THINKING_LEVELS`] is not forwarded: a provider
+/// would receive a nonsense `reasoning-effort`, and the turn would run at a
+/// level nobody asked for. Dropping it is right; dropping it **silently** is
+/// not, because the extension's author reads the pane to find out why their
+/// boost did nothing.
+pub fn accept_pre_turn_override(
+    answer: Option<String>,
+    sink: &mut dyn crate::TurnSink,
+) -> Option<String> {
+    match answer {
+        Some(level) if crate::THINKING_LEVELS.contains(&level.as_str()) => Some(level),
+        Some(unknown) => {
+            sink.on_event(lca_protocol::TurnEvent::ExtensionEvent {
+                extension: "hooks".to_string(),
+                event: "ignored-override".to_string(),
+                detail: format!(
+                    "the pre-turn hook asked for an unknown reasoning level `{unknown}`; \
+                     keeping this session's level"
+                ),
+            });
+            None
+        }
+        None => None,
+    }
+}
+
 impl ExtensionRegistry {
     /// Apply every enabled `context-transform` extension in
     /// installation order (FR-CTX-2), each output feeding the next. The
@@ -86,17 +115,35 @@ impl ExtensionRegistry {
         Ok(messages)
     }
 
-    /// Merge the `pre-turn` hook across every enabled extension
-    /// (`post-turn` and close hooks are the same loop with other
-    /// methods). Errors disable inside the host (FR-EXT-3) and are
-    /// skipped here so one broken extension cannot end a turn.
-    pub async fn on_pre_turn(&self) {
+    /// Run the `pre-turn` hook across enabled extensions in registration order
+    /// and hand back the first reasoning-effort override (gh #198).
+    ///
+    /// First answer wins, the way the pre-tool chain's first verdict does: two
+    /// extensions asking to boost the same turn is a configuration a user should
+    /// not need to reason about, and the earlier registration is the documented
+    /// order. Errors are skipped (FR-EXT-3 disables the extension inside the
+    /// host); an empty answer means "no override", so a handler that only
+    /// observes costs nothing.
+    pub async fn on_pre_turn(&self, prompt: &str) -> Option<String> {
         for handle in self
             .enabled()
             .filter(|h| h.worlds().contains(&World::Hooks))
         {
-            let _ = handle.on_pre_turn().await;
+            match handle.on_pre_turn(prompt).await {
+                Ok(Some(level)) if !level.trim().is_empty() => {
+                    return Some(level.trim().to_string());
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        extension = handle.name(),
+                        %err,
+                        "pre-turn hook failed; no override from it"
+                    );
+                }
+            }
         }
+        None
     }
 
     /// Run the `pre-tool-use` hook across enabled extensions in

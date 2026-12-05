@@ -216,11 +216,6 @@ fn a_native_extension_transform_reaches_the_host_collection() {
         ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
             Ok(vec![lca_protocol::CommandEffect::None])
         }
-        fn on_pre_turn(
-            &self,
-        ) -> lca_ext_abi::DispatchFuture<'static, Result<(), lca_protocol::DispatchError>> {
-            Box::pin(std::future::ready(Ok(())))
-        }
         fn on_pre_tool_use<'a>(
             &'a self,
             _call: &'a lca_protocol::ToolCall,
@@ -298,11 +293,6 @@ fn a_native_extension_transform_reaches_the_host_collection() {
             _argument: &str,
         ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
             Ok(vec![lca_protocol::CommandEffect::None])
-        }
-        fn on_pre_turn(
-            &self,
-        ) -> lca_ext_abi::DispatchFuture<'static, Result<(), lca_protocol::DispatchError>> {
-            Box::pin(std::future::ready(Ok(())))
         }
         fn on_pre_tool_use<'a>(
             &'a self,

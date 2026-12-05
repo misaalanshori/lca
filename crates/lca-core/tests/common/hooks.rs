@@ -169,9 +169,12 @@ impl ExtensionDispatch for PolicyExt {
         })))
     }
 
-    fn on_pre_turn(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
+    fn on_pre_turn(
+        &self,
+        _prompt: &str,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<Option<String>, DispatchError>> {
         *self.pre_turn_calls.lock().expect("pre-turn") += 1;
-        Box::pin(std::future::ready(Ok(())))
+        Box::pin(std::future::ready(Ok(None)))
     }
 
     fn on_post_tool_use<'a>(
@@ -408,9 +411,6 @@ impl ExtensionDispatch for RejectingTransform {
             extension: self.name().to_string(),
             world: "command",
         })
-    }
-    fn on_pre_turn(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
     }
     fn on_pre_tool_use<'a>(
         &'a self,

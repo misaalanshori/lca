@@ -512,7 +512,10 @@ mod native {
             })))
         }
 
-        fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
+        fn on_pre_turn(
+            &self,
+            _prompt: &str,
+        ) -> DispatchFuture<'static, Result<Option<String>, DispatchError>> {
             // Gh #300 acceptance 2: a fresh turn starts with a fresh
             // window, so a match from turn N cannot re-fire on turn
             // N+1's first token. `pre-turn` is the turn boundary the
@@ -534,7 +537,8 @@ mod native {
                 .last_match
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner()) = None;
-            Box::pin(std::future::ready(Ok(())))
+            // No override: an observer's pre-turn answer is nothing to change.
+            Box::pin(std::future::ready(Ok(None)))
         }
 
         fn on_pre_tool_use<'a>(

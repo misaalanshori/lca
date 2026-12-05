@@ -46,6 +46,9 @@ use plan::Route;
 
 /// The hook chains (gh #548).
 mod hooks;
+// Gh #198: the pre-turn answer's vocabulary check, so `turn/mod.rs` keeps its
+// headroom (`548b`'s ratchet).
+pub use hooks::accept_pre_turn_override;
 /// Tool exposure and the tools-import surface (gh #548).
 mod tools;
 /// A namespace and the tools grouped under it (gh #77's grouping:

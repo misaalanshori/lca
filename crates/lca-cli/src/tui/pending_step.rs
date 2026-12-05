@@ -142,12 +142,6 @@ mod tests {
             Ok(vec![lca_protocol::CommandEffect::None])
         }
 
-        fn on_pre_turn(
-            &self,
-        ) -> lca_ext_abi::DispatchFuture<'static, Result<(), lca_protocol::DispatchError>> {
-            Box::pin(std::future::ready(Ok(())))
-        }
-
         fn on_pre_tool_use<'a>(
             &'a self,
             _call: &'a lca_protocol::ToolCall,

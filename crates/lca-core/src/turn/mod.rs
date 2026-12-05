@@ -216,8 +216,12 @@ impl Agent<'_> {
         cancel: &CancelFlag,
     ) -> TurnEnd {
         // `pre-turn` fires once, after the user record and before any provider
-        // or compaction work (SRDD hook points; `docs/flows.md`).
-        self.config.extensions.on_pre_turn().await;
+        // or compaction work (SRDD hook points; `docs/flows.md`). Gh #198: its
+        // answer is this turn's effort override.
+        self.turn_effort = crate::registry::accept_pre_turn_override(
+            self.config.extensions.on_pre_turn(input).await,
+            sink,
+        );
 
         // Gh #77's nested server lives for exactly this turn: the
         // `tools` import sends here from blocking threads while the

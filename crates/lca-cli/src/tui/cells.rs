@@ -190,6 +190,16 @@ pub(super) fn agent_config_for(
         model_context_window: context_window,
         completion_backend,
         system_prompt,
+        // Gh #198: the map a pre-turn hook's level is budgeted from. The rule
+        // itself stays in `lca-config` (this crate owns it); `lca-core` only
+        // asks.
+        thinking_budget_for: {
+            let budgets = std::sync::Arc::new(config.thinking_budgets().clone());
+            Some(std::sync::Arc::new(move |level: &str| {
+                lca_config::budget_for_level_in(&budgets, Some(level))
+            })
+                as std::sync::Arc<dyn Fn(&str) -> Option<u64> + Send + Sync>)
+        },
         skills_roots: crate::skills_roots(cwd, flags, trusted),
         // Gh #217: the startup prompt sources, re-scanned every turn
         // for unified-diff updates (empty with `-nc`; the trust rule

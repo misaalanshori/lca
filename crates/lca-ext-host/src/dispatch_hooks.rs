@@ -5,8 +5,8 @@
 use super::*;
 use crate::tool_hooks::{
     before_compact_work, before_settle_work, cache_decision_work, compact_failed_work,
-    message_end_work, observe_work, pre_tool_work, session_close_work, stream_event_work,
-    tool_call_work, tool_result_work, trust_work, turn_end_work,
+    message_end_work, observe_work, pre_tool_work, pre_turn_work, session_close_work,
+    stream_event_work, tool_call_work, tool_result_work, trust_work, turn_end_work,
 };
 
 impl lca_ext_abi::ExtensionDispatch for WasmExtension {
@@ -463,14 +463,18 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         self.inner.cap.oauth_opened().last().cloned()
     }
 
-    fn on_pre_turn(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
+    fn on_pre_turn(
+        &self,
+        prompt: &str,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<Option<String>, DispatchError>> {
         let inner = self.inner.clone();
         let name = inner.name.clone();
+        let prompt = prompt.to_string();
         Box::pin(async move {
             if !inner.worlds.contains(&"hooks".to_string()) {
-                return Ok(());
+                return Ok(None);
             }
-            pool_call(inner, |inner| observe_work(inner, None, None, None))
+            pool_call(inner, move |inner| pre_turn_work(inner, &prompt))
                 .await
                 .map_err(|err| to_dispatch(err, &name))
         })

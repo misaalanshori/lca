@@ -4,5 +4,6 @@ abi = "0.7"
 worlds = ["hooks"]
 description = "Temporarily boosts reasoning effort to maximum for turns containing the word 'ultrathink'."
 
-[capabilities.ui]
-regions = ["status-line"]
+# No capabilities: the hook reads the turn's prompt and answers a level, and
+# asking for a status-line region it never draws was a consent screen claiming a
+# surface (gh #634).

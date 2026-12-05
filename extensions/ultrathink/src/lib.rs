@@ -7,13 +7,17 @@
 //! busts prompt-cache affinity on several providers, so the spike
 //! stays opt-in — users who never install this never pay it.
 //!
-//! Two host pieces do not exist yet under the 0.6 freeze, and the
-//! code marks both: #45's turn-level request overrides (today
-//! `on-pre-turn` is observe-only, so the hook detects nothing
-//! actionable), and the `Thinking: max (ultrathink)` status-line
-//! indicator (which needs the `ui` world's render half; the manifest
-//! declares the region intent). What ships: the trigger logic, fully
-//! pinned, plus both delivery skeletons.
+//! Gh #634 made the hook real: `hook-pre-turn` now carries the turn's prompt and
+//! answers the reasoning effort that turn runs at, so this extension returns
+//! `max` when the keyword is there and `none` otherwise. The override is per turn
+//! and never moves the session's level - which is the whole reason the feature is
+//! an extension rather than core behavior (an install without it sends exactly
+//! the bytes it sent before).
+//!
+//! Known limit, stated rather than papered over: the transcript's footer shows
+//! the **session's** level, so a boosted turn has no visible cue. A status-line
+//! indicator needs the `ui` world's render half and is not part of this contract;
+//! the manifest therefore no longer claims a region it never draws.
 //!
 //! # Unsafe-code exemption
 //!
@@ -29,18 +33,48 @@ pub const MANIFEST: &str = include_str!("../extension.toml");
 /// The magic word: standalone and lowercase only.
 pub const KEYWORD: &str = "ultrathink";
 
+/// The level a triggering turn runs at: the top of the vocabulary, and the one
+/// `[thinking.budgets]` already resolves a budget for.
+pub const BOOST_LEVEL: &str = "max";
+
 fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// A fence line: up to three spaces of indent, then a run of at least three
+/// backticks or tildes. Hands back the fence character and the run length, which
+/// is what pairs an opener with its closer.
+fn fence(line: &[u8]) -> Option<(u8, usize, usize)> {
+    let indent = line.iter().take_while(|byte| **byte == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let character = *rest.first()?;
+    if character != b'`' && character != b'~' {
+        return None;
+    }
+    let run = rest.iter().take_while(|byte| **byte == character).count();
+    (run >= 3).then_some((character, run, indent))
 }
 
 /// Whether the prompt asks for a single-turn max-effort boost: the
 /// standalone lowercase word `ultrathink` in prose. Fenced code
 /// blocks and inline backtick spans never trigger; an unclosed fence
 /// fails quiet (a missed boost beats a cache-busting false boost).
+///
+/// Gh #634: a fence is **any** run of three or more backticks **or** tildes, at
+/// the opener's own length or longer, and only the same character closes it.
+/// Before this, `~~~` opened nothing (so its contents were prose and could fire
+/// the boost inside a code block) and a four-backtick fence was closed by the
+/// three-backtick line inside it (so everything after that line was read as
+/// prose). Both are the same defect: the scanner tracked "inside a fence" as a
+/// boolean instead of the delimiter that opened it.
 pub fn should_boost(prompt: &str) -> bool {
     let bytes = prompt.as_bytes();
     let mut line_start = 0;
-    let mut in_fence = false;
+    // The open fence's `(character, run length)`; `None` is prose.
+    let mut open: Option<(u8, usize)> = None;
     while line_start <= bytes.len() {
         let line_end = bytes[line_start..]
             .iter()
@@ -48,10 +82,24 @@ pub fn should_boost(prompt: &str) -> bool {
             .map(|offset| line_start + offset)
             .unwrap_or(bytes.len());
         let line = &bytes[line_start..line_end];
-        let trimmed = trim_ascii_start(line);
-        if trimmed.starts_with(b"```") {
-            in_fence = !in_fence;
-        } else if !in_fence && line_contains_keyword(line) {
+        if let Some((character, run, indent)) = fence(line) {
+            match open {
+                // An opener: its info string (`~~~rust`, ```` ```md ````) is the
+                // rest of the line and says nothing about the delimiter.
+                None => open = Some((character, run)),
+                // A closer: same character, at least as long, and carrying
+                // nothing else. Anything else is content *inside* the fence.
+                Some((open_character, open_run)) => {
+                    let trailing = &line[indent + run..];
+                    if character == open_character
+                        && run >= open_run
+                        && trim_ascii_start(trailing).is_empty()
+                    {
+                        open = None;
+                    }
+                }
+            }
+        } else if open.is_none() && line_contains_keyword(line) {
             return true;
         }
         line_start = line_end + 1;
@@ -137,6 +185,18 @@ mod native {
             vec![World::Hooks]
         }
 
+        /// Gh #198/gh #634: the turn's own prompt, and the one thing this
+        /// extension changes about it - the effort that turn runs at. `max` is
+        /// the top of the vocabulary, and the level `[thinking.budgets]` already
+        /// resolves a budget for.
+        fn on_pre_turn(
+            &self,
+            prompt: &str,
+        ) -> DispatchFuture<'static, Result<Option<String>, DispatchError>> {
+            let boosted = crate::should_boost(prompt).then(|| crate::BOOST_LEVEL.to_string());
+            Box::pin(std::future::ready(Ok(boosted)))
+        }
+
         fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, DispatchError> {
             Err(DispatchError::MissingWorld {
                 extension: "ultrathink".to_string(),
@@ -177,11 +237,6 @@ mod native {
                 extension: "ultrathink".to_string(),
                 world: "context-transform",
             })))
-        }
-
-        fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
-            // SEAM (gh #198, needs #45): observe-only today.
-            Box::pin(std::future::ready(Ok(())))
         }
 
         fn on_pre_tool_use<'a>(
@@ -247,8 +302,12 @@ mod wasm_mode {
     pub struct UltrathinkWasm;
 
     impl PreTurnGuest for UltrathinkWasm {
-        // SEAM (gh #198, needs #45): observe-only today.
-        fn on_pre_turn() {}
+        /// The same answer the native half gives, from the same rule: a
+        /// triggering prompt boosts this turn to max, everything else keeps the
+        /// session's level.
+        fn on_pre_turn(prompt: String) -> Option<String> {
+            super::should_boost(&prompt).then(|| super::BOOST_LEVEL.to_string())
+        }
     }
 
     impl PreToolGuest for UltrathinkWasm {

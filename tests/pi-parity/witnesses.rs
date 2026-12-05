@@ -151,9 +151,6 @@ fn pi_parity_compaction_cut_never_lands_on_a_tool_result() {
         > {
             Box::pin(std::future::ready(Ok(Ok(messages))))
         }
-        fn on_pre_turn(&self) -> lca_ext_abi::DispatchFuture<'static, Result<(), DispatchError>> {
-            Box::pin(std::future::ready(Ok(())))
-        }
         fn on_pre_tool_use<'a>(
             &'a self,
             _call: &'a lca_protocol::ToolCall,

@@ -57,9 +57,6 @@ impl ExtensionDispatch for DeferredSuite {
     ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
         Ok(vec![lca_protocol::CommandEffect::None])
     }
-    fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
     fn on_pre_tool_use<'a>(
         &'a self,
         _call: &'a lca_protocol::ToolCall,
@@ -388,9 +385,6 @@ impl ExtensionDispatch for CompletingTool {
         _argument: &str,
     ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
         Ok(vec![lca_protocol::CommandEffect::None])
-    }
-    fn on_pre_turn(&self) -> DispatchFuture<'static, Result<(), DispatchError>> {
-        Box::pin(std::future::ready(Ok(())))
     }
     fn on_pre_tool_use<'a>(
         &'a self,
