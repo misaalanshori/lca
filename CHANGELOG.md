@@ -45,6 +45,18 @@ Dates are UTC.
   bound — unique for as long as the flow lives — and a flow's cancel releases its
   listener, its pending paste and its discovered hosts, whether or not anyone was
   awaiting it.
+- **A sign-in on a machine with no browser could not be finished** (gh #632). `/mcp`'s
+  sign-in screen shows the authorization URL and a field for the redirect it lands on —
+  the SSH case — but a failed `open` ended the flow before the paste could arrive, so
+  the documented fallback was dead on the one kind of machine it exists for. Opening is
+  best effort now: the URL is on screen and the flow waits for the callback, the paste,
+  a cancel or its timeout. In the same screen, **typing** into the redirect field was
+  swallowed (a keypress parses as its own key name, and only the fall-through arm handled
+  text), so only a paste reached it.
+- **`lca mcp login` printed the authorization URL after the flow had already ended**, and
+  always reported `0 tools` for a server it had just signed in — the connection was never
+  retried with the new credential. The URL is printed the moment the flow publishes it,
+  and the verb reconnects and lets the table settle before counting.
 - **A `/handoff` of a session whose newest turn is over 12,000 bytes summarized
   nothing** (gh #634). The transcript is cut newest-first against a byte budget, and
   the loop `break`ed on its own first iteration when that turn did not fit - so the

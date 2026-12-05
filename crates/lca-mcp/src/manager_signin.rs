@@ -37,6 +37,11 @@ pub(super) struct SignInFlow {
     pub url_taken: bool,
     /// The handshake that ties a cancel to this flow's id (gh #632).
     pub cancel: std::sync::Arc<crate::oauth::SignInCancel>,
+    /// How many authorization URLs existed when this flow started (gh #418
+    /// Phase G, gh #632): `poll_sign_in_url` reads from this index, so a URL an
+    /// earlier flow published is never shown as this one's. The wait used it;
+    /// the per-tick poll did not, and read `.last()`.
+    pub seen_before: usize,
 }
 
 impl McpManager {
@@ -79,6 +84,7 @@ impl McpManager {
                 server: target.to_string(),
                 url_taken: false,
                 cancel: cancel.clone(),
+                seen_before,
             });
         }
         let caps_for_thread = caps.clone();
@@ -167,7 +173,7 @@ impl McpManager {
         if flow.server != target || flow.url_taken {
             return None;
         }
-        let url = self.caps().oauth_opened().last().cloned()?;
+        let url = self.caps().oauth_opened().get(flow.seen_before).cloned()?;
         flow.url_taken = true;
         Some(url)
     }

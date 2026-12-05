@@ -224,12 +224,16 @@ impl Chat {
             Some("backspace") => {
                 pasted.pop();
             }
-            None => {
-                if let Some(text) = printable(data).or_else(|| paste_text(data)) {
+            // Text is the **fall-through** case, not the `None` one: a typed
+            // character parses as its own key name (`keys::parse_key("a")` is
+            // `Some("a")`), so matching only `None` here swallowed every typed
+            // character and left the field reachable by a bracketed paste alone -
+            // the documented way to type a redirect URL by hand did not work.
+            _ => {
+                if let Some(text) = paste_text(data).or_else(|| printable(data)) {
                     pasted.push_str(&text);
                 }
             }
-            _ => {}
         }
         manager.screen = McpScreen::SignIn {
             server: server.to_string(),

@@ -407,12 +407,17 @@ fn the_mcp_redirect_field_owns_the_single_marker() {
             status: String::new(),
         };
     }
-    chat.handle_mcp_manager_key("a", None);
-    chat.handle_mcp_manager_key("b", None);
+    // Through the **real** parse, not `None`: a keypress reaches the modal as
+    // `Some("a")`, and the row passed `None` while the field swallowed exactly
+    // that shape (gh #632's pane receipt found it).
+    chat.handle_mcp_manager_key("a", lca_tui::engine::keys::parse_key("a").as_deref());
+    chat.handle_mcp_manager_key("b", lca_tui::engine::keys::parse_key("b").as_deref());
+    // A bracketed paste lands whole, the way a real terminal delivers a URL.
+    chat.handle_mcp_manager_key("\x1b[200~c\x1b[201~", None);
     let frame = paint(&mut chat);
     assert_eq!(markers(&frame).0, 1, "{}", plain(&mut chat).join("\n"));
     let prefix = caret_prefix(&frame).expect("prefix");
-    assert!(prefix.contains("> ab"), "{prefix:?}");
+    assert!(prefix.contains("> abc"), "{prefix:?}");
 }
 
 // =============================================================================

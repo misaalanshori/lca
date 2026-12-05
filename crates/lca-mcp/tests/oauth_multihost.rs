@@ -979,6 +979,70 @@ fn two_sign_ins_one_ending_leaves_the_other_working() {
     );
 }
 
+// Verifies: the paste fallback works on a machine with no browser. `oauth_open`
+// is best effort, and a failed open used to end the flow before the user could
+// paste - which killed the documented SSH path on the one kind of machine it
+// exists for (a headless box). The flow now waits for the paste instead.
+#[test]
+fn a_sign_in_survives_a_browser_that_cannot_open() {
+    let idp = idp_host(None);
+    let mcp = mcp_host(&idp.base);
+    let (caps, _root) = engine("no-browser", &["127.0.0.1"]);
+    let server = server_config(&format!("{}/mcp", mcp.base), Some(OAuthConfig::default()));
+    lca_mcp::remote::remember_unauthorized(&caps, &server, &format!("{}/mcp", mcp.base))
+        .expect("the 401 was captured");
+    caps.set_browser_opener(Some(std::sync::Arc::new(|_url: &str| {
+        Err(lca_tools::BrowserError::Launch(
+            "no web browser found to open link".to_string(),
+        ))
+    })));
+
+    let signer = {
+        let caps = caps.clone();
+        let config = server.clone();
+        std::thread::spawn(move || lca_mcp::sign_in(caps, &config))
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let url = loop {
+        if let Some(url) = caps.oauth_opened().last().cloned() {
+            break url;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the authorization URL appeared even though no browser could open"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    // The URL names the flow's own port, so the paste reaches the flow the
+    // failed open belonged to.
+    let redirect = url
+        .split("redirect_uri=")
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .expect("the redirect URI is in the authorization URL");
+    let origin = percent_decode(redirect);
+    let state = url
+        .split("state=")
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .expect("the state is in the authorization URL");
+    caps.oauth_deliver_manual(
+        vec![
+            ("code".to_string(), "pasted-after-no-browser".to_string()),
+            ("state".to_string(), state.to_string()),
+        ],
+        Some(&format!(
+            "{origin}?code=pasted-after-no-browser&state={state}"
+        )),
+    )
+    .expect("the paste finishes the flow the browser could not open");
+    let outcome = signer.join().expect("signer thread");
+    assert!(
+        outcome.is_ok(),
+        "a machine with no browser can still finish by pasting: {outcome:?}"
+    );
+}
+
 // Verifies: gh #632's credential rule at the door a caller uses - ending or
 // cancelling a sign-in never clears a stored credential. The "kimi self-logout"
 // lesson applied to the flow side: a *flow* ending says nothing about a token an
@@ -1040,6 +1104,26 @@ fn cancelling_a_sign_in_does_not_clear_a_stored_credential() {
         "the cancelled flow left nothing behind: scopes {:?}",
         caps.oauth_live_scopes()
     );
+}
+
+/// Percent-decode a URL component (the `redirect_uri` in an authorization URL).
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(byte) = u8::from_str_radix(&text[i + 1..i + 3], 16)
+        {
+            out.push(byte);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Wait (bounded) until `count` flows have been begun, and answer the newest

@@ -223,9 +223,24 @@ pub(crate) fn run(cmd: &McpCmd, cwd: &Path, trusted: bool) -> i32 {
                 return exit::INTERNAL;
             }
             let cli = open(&data, cwd, trusted);
-            match cli.login(server, std::time::Duration::from_secs(seconds)) {
+            // The URL is printed the moment the flow publishes it: the call
+            // blocks until the browser answers, so a URL printed after it returns
+            // is one nobody can use (gh #632).
+            let shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let announce = {
+                let shown = shown.clone();
+                let server = server.to_string();
+                std::sync::Arc::new(move |url: &str| {
+                    println!("Sign in to MCP server {server:?} in your browser:\n{url}");
+                    shown.store(true, std::sync::atomic::Ordering::SeqCst);
+                })
+            };
+            match cli.login_with_progress(server, std::time::Duration::from_secs(seconds), announce)
+            {
                 Ok(outcome) => {
-                    if let Some(url) = &outcome.auth_url {
+                    if let Some(url) = &outcome.auth_url
+                        && !shown.swap(true, std::sync::atomic::Ordering::SeqCst)
+                    {
                         println!("Sign in to MCP server {server:?} in your browser:\n{url}");
                     }
                     println!(

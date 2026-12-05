@@ -479,6 +479,24 @@ impl CliMcp {
     /// the redirect-URL paste fallback lives in the flow itself so a headless
     /// or SSH run can still complete (FR-PROV-4's manual delivery seam).
     pub fn login(&self, name: &str, budget: std::time::Duration) -> crate::McpResult<LoginOutcome> {
+        self.login_with_progress(name, budget, std::sync::Arc::new(|_: &str| {}))
+    }
+
+    /// [`Self::login`] with a progress callback (gh #632).
+    ///
+    /// The authorization URL is handed to `on_url` **as soon as the flow
+    /// publishes it**, because the call blocks until the browser answers: the
+    /// URL in the result is for the report, and printing it only there told the
+    /// user where to go after the flow had already given up. A headless run now
+    /// sees the URL while it still matters - and, since a failed `open` no longer
+    /// ends the flow, a machine with no browser is a wait the user can act on
+    /// rather than an error that arrives before the URL does.
+    pub fn login_with_progress(
+        &self,
+        name: &str,
+        budget: std::time::Duration,
+        on_url: std::sync::Arc<dyn Fn(&str) + Send + Sync>,
+    ) -> crate::McpResult<LoginOutcome> {
         let manager = self.manager()?;
         let entry = manager
             .entries()
@@ -522,14 +540,47 @@ impl CliMcp {
         // grant's 300-second default (gh #418 Phase F).
         let caps = self.caps()?;
         caps.oauth_set_timeout(budget.as_secs().max(1));
-        crate::sign_in(caps, &config)?;
-        let auth_url = self.caps()?.oauth_opened().last().cloned();
+        // Report the URL from a watcher while `sign_in` blocks, so the caller can
+        // show it before the flow ends (it is useless afterwards).
+        let seen_before = caps.oauth_opened().len();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher = {
+            let caps = caps.clone();
+            let stop = stop.clone();
+            let on_url = on_url.clone();
+            std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                loop {
+                    if let Some(url) = caps.oauth_opened().get(seen_before).cloned() {
+                        on_url(&url);
+                        return;
+                    }
+                    if stop.load(std::sync::atomic::Ordering::SeqCst)
+                        || std::time::Instant::now() >= deadline
+                    {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            })
+        };
+        let outcome = crate::sign_in(caps, &config);
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = watcher.join();
+        outcome?;
+        let auth_url = self.caps()?.oauth_opened().get(seen_before).cloned();
         if auth_url.is_none() {
             return Err(crate::McpError::AuthRequired(
                 "the sign-in published no authorization URL".to_string(),
             ));
         }
-        manager.drain_landed();
+        // The sign-in wrote a token; the session that was waiting on it is
+        // still the one from before, so reconnect and let the table settle.
+        // Without this the verb answered `0 tools` for every sign-in: it read a
+        // bridge that had never tried the new credential (gh #418 Phase G's
+        // report is the tool count). gh #632.
+        manager.rebuild();
+        manager.wait_until_settled(std::time::Duration::from_secs(10));
         let tools = self.tool_count(name);
         Ok(LoginOutcome { auth_url, tools })
     }

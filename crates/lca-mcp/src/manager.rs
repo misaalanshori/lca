@@ -326,7 +326,7 @@ impl McpManager {
     }
 
     /// Rebuild the bridge around the current entries.
-    fn rebuild(&self) {
+    pub(crate) fn rebuild(&self) {
         let entries = self.entries();
         // Land anything a previous round finished before the table is
         // replaced; a row from the old table must never resurrect.

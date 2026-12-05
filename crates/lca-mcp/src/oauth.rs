@@ -631,12 +631,14 @@ fn sign_in_flow(
     if let Some(scope) = &scope {
         url.push_str(&format!("&scope={}", encode(scope)));
     }
-    // A refusal here would wait out the whole callback window with no
-    // explanation, so it is reported (gh #418 Phase D: any loopback http or
-    // https is acceptable, and anything else should say why).
-    if let Err(err) = caps.oauth_open(&url) {
-        return Err(format!("cannot open the authorization page: {err}"));
-    }
+    // Opening the page is **best effort**, and a machine that cannot do it must
+    // not lose the sign-in: the URL is already on screen (`oauth_opened`), and
+    // the paste field exists for exactly this case - a headless box reached over
+    // SSH, where no browser binary exists at all. This used to return the error
+    // and end the flow, so the documented paste fallback was dead on the one kind
+    // of machine it is for. The wait below still ends by callback, paste, cancel
+    // or timeout, and the screen says where to paste.
+    let _ = caps.oauth_open(&url);
     let callback = caps.oauth_await(flow);
     // Gh #632: the flow is **not** ended here any more. Its discovered hosts are
     // the flow's own now, and the token exchange below still needs them - ending
