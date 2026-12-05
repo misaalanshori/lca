@@ -116,6 +116,15 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- **A pty session could lose its last output on macOS** (gh #535's ninth
+  firing - three consecutive macOS failures on the head that landed this cycle,
+  each `attempts=1 windows=1 bytes=0 slave_closed=true exhausted=false`). The
+  drain phase treated `POLLHUP` as conclusive and returned at once, so when the
+  kernel reported the hang-up *before* the child's final write was readable - the
+  macOS shape - the tail was dropped and the 100 ms window that exists for a late
+  tail never ran. The hang-up now earns one step before it concludes: the
+  in-flight tail lands and is read, and the shutdown cost stays one step instead
+  of the full ceiling on every platform.
 - **A formatter that never exits could hang a turn for ever** (gh #634 slice 2).
   The extension's stderr read was bounded (2 s) and the `process.wait` that
   followed it was not, so a formatter that stopped reading its stdin - or simply

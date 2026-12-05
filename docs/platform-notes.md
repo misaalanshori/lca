@@ -289,6 +289,20 @@ exactly how far the window got instead of only `exit 0 `. Do **not** widen the c
 without that number: the 300 ms probe changed nothing measurable here, and a bound raised without
 a measurement is the same guess with a bigger number.
 
+**Seventh through ninth firings, and the fix (2026-12-05, gh #634 slice 2's cycle).** Three
+consecutive macOS failures on one head (`9221e64a` / `c2a7ea39`, CI `47490554557`), each with
+the diagnostic the last entry asked for: `attempts=1 windows=1 bytes=0 slave_closed=true
+exhausted=false` - **the window never ran**, because `POLLHUP` concluded on the first attempt.
+That falsified this branch's premise ("HUP + zero bytes = nothing more is coming"): on macOS
+the kernel can name the hang-up *before* the child's last write is readable, so the immediate
+return is what lost the tail. Arm (a) of the plan above, with the measurement that makes it
+non-blind: **HUP now earns one step before it is conclusive** (`if hung_up &&
+inner.drain_attempts < 2 { sleep; continue; }`), so the in-flight tail lands in that step and
+the shutdown cost is one `DRAIN_STEP` (5 ms), not the 100 ms ceiling the rejected "widen the
+bound" answer would have charged every session on every platform. The #535 source guard was
+retargeted with the reason (`a_conclusive_end_costs_one_step_not_the_ceiling`), and the
+100 ms ceiling is untouched.
+
 **A sixth firing, and the first with the next step's number (2026-12-04, gh #632's cycle).** CI
 `47406901035` (head `1bd9d14b`, an MCP-only change) failed `test (macos-latest, engines)` on the
 same row, same shape, and this time the row printed the conclusion the last entry asked for:

@@ -136,26 +136,45 @@ fn every_drain_attempt_waits_before_it_rereads() {
     }
 }
 
-// Verifies: gh #535 - **the platforms still differ where they can.** Where the
-// kernel can answer "nothing more is coming", the phase ends immediately: Linux sets
-// `POLLHUP` and never `POLLIN` on a drained master, so the probe answers `false` and
-// the loop returns without spending the ceiling. Without this branch every pty read
-// on every platform would cost 100 ms at shutdown.
+// Verifies: gh #535 - **a conclusive end costs a step, not the ceiling.**
+//
+// Retargeted by gh #535's ninth firing (2026-12-05; three consecutive macOS
+// failures on one head, each `attempts=1 windows=1 bytes=0 slave_closed=true
+// exhausted=false`). This row used to require the `POLLHUP` arm to return
+// **immediately**, on the premise that HUP means "nothing more is coming". The
+// measurement falsified the premise: the kernel can report HUP *before* the
+// child's last write is readable, so the immediate return is what lost the tail
+// and what kept the 100 ms window from ever running. The claim now is the
+// bounded replacement - HUP earns **one** step and then concludes - because a
+// HUP that is taken immediately loses a real tail on macOS and a HUP that waits
+// out the whole ceiling charges every session 100 ms at shutdown on every
+// platform.
 #[test]
-fn a_conclusive_end_is_taken_immediately() {
+fn a_conclusive_end_costs_one_step_not_the_ceiling() {
     let body = read_impl();
     assert!(
         body.contains("return Ok(None);"),
-        "a conclusive end returns without waiting out the ceiling: {body}"
+        "a conclusive end still returns: {body}"
     );
-    // The `else` arm after the readable probe is that early exit.
+    // The `else` arm after the readable probe is where the end is decided.
     let probe = body
         .split("poll_state(&inner.master, 0)?")
         .nth(1)
         .unwrap_or_else(|| panic!("the zero-timeout probe exists: {body}"));
-    let immediate = probe.split("continue;").next().unwrap_or(probe);
+    // The one-step grace for the in-flight tail, keyed on the attempt count so it
+    // cannot become the ceiling...
+    let grace = probe
+        .find("if hung_up && inner.drain_attempts < 2")
+        .unwrap_or_else(|| panic!("HUP earns exactly one step: {probe}"));
     assert!(
-        immediate.contains("return Ok(None)"),
-        "the answer 'nothing more is coming' is not slept on: {immediate}"
+        probe[grace..].contains("continue;"),
+        "the grace re-reads rather than concluding: {}",
+        &probe[grace..]
+    );
+    // ...and the conclusion after it, in the same pass.
+    assert!(
+        probe[grace..].contains("return Ok(None)"),
+        "the end is concluded once the grace is spent: {}",
+        &probe[grace..]
     );
 }

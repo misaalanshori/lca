@@ -550,6 +550,22 @@ fn read_impl(inner: &mut Inner, max: usize) -> std::io::Result<Option<Vec<u8>>> 
                 if hung_up {
                     inner.slave_closed = true;
                 }
+                // Gh #535's measurement, finally at the failing state (2026-12-05:
+                // three consecutive macOS firings on one head, each
+                // `attempts=1 windows=1 bytes=0 slave_closed=true exhausted=false`):
+                // **the kernel can report `POLLHUP` before the child's last write is
+                // readable**, so "HUP + zero bytes" was not the conclusive answer this
+                // branch assumed - it was the answer taken *before* the tail landed,
+                // and the window that exists for exactly this never ran.
+                //
+                // So HUP earns one step: the in-flight tail lands in it and the next
+                // read returns it. One step, not the ceiling - the shutdown cost stays
+                // single-digit milliseconds instead of the 100 ms the ceiling would
+                // charge every session on every platform.
+                if hung_up && inner.drain_attempts < 2 {
+                    std::thread::sleep(DRAIN_STEP);
+                    continue;
+                }
                 if readable && !hung_up {
                     std::thread::sleep(DRAIN_STEP);
                 } else {
