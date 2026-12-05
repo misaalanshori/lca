@@ -52,6 +52,15 @@ pub(crate) struct OAuthFlow {
     /// `oauth_await` polls **it** (alongside the engine-wide turn cancel), so
     /// cancelling one sign-in cannot stop another one's wait.
     pub(crate) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The engine's cancel generation when this flow started (gh #632).
+    ///
+    /// `oauth_await` compares against **this**, not against the generation it
+    /// sees on entry. A sign-in is in flight from `begin`, and an interrupt that
+    /// lands between `begin` and `await` - the caller is registering a client or
+    /// discovering the IdP in between - is a cancel of this sign-in, not a stale
+    /// one. Reading at entry lost it: CI 47556886808 caught both a native and a
+    /// WASM login sitting out the whole callback window after `interrupt()`.
+    pub(crate) generation_at_begin: u64,
 }
 
 /// Where a flow is (gh #629 §2): the state a request is matched against, so
@@ -141,7 +150,10 @@ impl Capabilities {
         // Gh #632: a new flow starts uncancelled **on its own flag**. It used to
         // clear the engine-wide one, so starting one sign-in re-armed the cancel
         // another flow had already observed - and a cancel stopped every flow at
-        // once.
+        // once. The engine generation is captured before anything is bound, so a
+        // cancel that lands while this flow is being set up still ends it (and a
+        // cancel from *before* it started does not).
+        let generation_at_begin = self.cancel_generation();
         let Some(_settings) = self.grants.oauth.clone() else {
             return Err(self.refused(
                 "oauth",
@@ -315,6 +327,7 @@ impl Capabilities {
                     stop,
                     tx: tx_for_manual,
                     cancelled: flow_cancelled,
+                    generation_at_begin,
                 },
             );
         }
@@ -380,7 +393,7 @@ impl Capabilities {
                 .map(|settings| settings.timeout_seconds)
                 .unwrap_or(300)
         });
-        let (receiver, cell, flow_cancelled) = {
+        let (receiver, cell, flow_cancelled, seen_generation) = {
             let mut flows = lock(&self.flows);
             let flow = flows
                 .get_mut(&handle)
@@ -388,19 +401,23 @@ impl Capabilities {
             let receiver = flow.rx.take().ok_or_else(|| {
                 CapabilityError::Invalid(format!("oauth flow {handle} is already awaited"))
             })?;
-            (receiver, flow.cell.clone(), flow.cancelled.clone())
+            (
+                receiver,
+                flow.cell.clone(),
+                flow.cancelled.clone(),
+                flow.generation_at_begin,
+            )
         };
         // Poll in short slices rather than one long receive: a host wait must
         // observe the cancellation flag within NFR-21's window, and the epoch
         // bump that cancels a WASM call cannot interrupt blocked host code.
         //
         // Gh #622/#627: the engine-wide cancel that matters is the one that lands
-        // **while this wait runs**, so the generation is read here, before the
-        // loop. A turn the user already stopped must not fail a sign-in that
-        // starts afterwards - which is why `oauth_begin` no longer clears the
-        // latch (gh #632: that clear was also what re-armed another flow's
-        // cancel).
-        let seen_generation = self.cancel_generation();
+        // **while this flow is in flight** - from its `begin`, not from the
+        // moment this wait happens to start. A turn the user already stopped must
+        // not fail a sign-in that starts afterwards, which is why `oauth_begin`
+        // no longer clears the latch (gh #632: that clear was also what re-armed
+        // another flow's cancel).
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
         loop {
             // Two cancels are honoured and they are different facts: **this

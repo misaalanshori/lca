@@ -436,6 +436,23 @@ fn two_flows_on_one_path_route_a_paste_by_port() {
     let _ = caps.oauth_end(second);
 }
 
+/// The second host a row can use, and the reason it is not hardcoded.
+///
+/// A `NetPattern` names a host, not a `host:port` pair, so two rows need two
+/// **host strings**. Linux accepts the whole 127.0.0.0/8; macOS accepts
+/// `127.0.0.1` and `localhost` only (`EADDRNOTAVAIL` for `127.0.0.2`, which is
+/// how CI 47556886808 found the hardcoded pair). `localhost` and `127.0.0.1`
+/// are distinct host strings that both resolve to loopback.
+fn second_host() -> &'static str {
+    for candidate in ["127.0.0.2", "localhost"] {
+        if let Ok(listener) = std::net::TcpListener::bind((candidate, 0)) {
+            drop(listener);
+            return candidate;
+        }
+    }
+    "localhost"
+}
+
 /// A 401 server **on a named host**, so two flows can live on two hosts and a
 /// row can tell whose admission let a request out.
 fn refusing_server_on(host: &str) -> String {
@@ -483,11 +500,11 @@ fn oauth_provider_caps(name: &str) -> Arc<Capabilities> {
 #[test]
 fn ending_one_flow_does_not_clear_another_flows_credential() {
     let caps = oauth_provider_caps("gh632-two-flows");
-    let a_host = refusing_server_on("127.0.0.2");
+    let a_host = refusing_server_on(second_host());
     let b_host = refusing_server_on("127.0.0.1");
     let (_a_url, a) = caps.oauth_begin("/callback", "state-a").expect("begin A");
     let (_b_url, b) = caps.oauth_begin("/callback/b", "state-b").expect("begin B");
-    caps.oauth_flow_attach(a, ["127.0.0.2".to_string()])
+    caps.oauth_flow_attach(a, [second_host().to_string()])
         .expect("admit A's IdP");
     caps.oauth_flow_attach(b, ["127.0.0.1".to_string()])
         .expect("admit B's IdP");
@@ -617,7 +634,7 @@ fn a_completed_flow_still_leaves_the_registry_empty() {
     let caps = oauth_provider_caps("gh632-no-leak");
     let (redirect, flow) = caps.oauth_begin("/callback", "state-d").expect("begin");
     let (hostport, _) = bound_parts(&redirect);
-    caps.oauth_flow_attach(flow, ["127.0.0.2".to_string()])
+    caps.oauth_flow_attach(flow, [second_host().to_string()])
         .expect("admit a host");
     let waiter = {
         let caps = caps.clone();
@@ -668,10 +685,10 @@ fn two_concurrent_flows_get_distinct_ids_and_distinct_paths() {
 #[test]
 fn a_scope_releases_its_hosts_on_drop_and_reaches_only_its_own() {
     let caps = oauth_provider_caps("gh632-scope");
-    let a_host = refusing_server_on("127.0.0.2");
+    let a_host = refusing_server_on(second_host());
     let b_host = refusing_server_on("127.0.0.1");
     let (_url, flow) = caps.oauth_begin("/callback", "state-e").expect("begin");
-    caps.oauth_flow_attach(flow, ["127.0.0.2".to_string()])
+    caps.oauth_flow_attach(flow, [second_host().to_string()])
         .expect("admit the flow's host");
 
     {
@@ -711,6 +728,35 @@ fn a_scope_releases_its_hosts_on_drop_and_reaches_only_its_own() {
     );
     let _ = caps.oauth_end(flow);
     assert!(caps.oauth_registry_is_empty());
+}
+
+// Verifies: NFR-21 across the begin->await window (gh #632). A sign-in is in
+// flight from `begin`, and the caller registers a client and discovers the IdP
+// before it reaches `oauth_await`; an interrupt that lands in that window must
+// end the flow, not leave it sitting out the callback window. Comparing the
+// generation read at *await* lost it, which CI 47556886808 caught in both the
+// native and the WASM `interrupting_a_blocked_oauth_wait_returns_promptly` rows.
+#[test]
+fn a_cancel_between_begin_and_await_still_stops_the_flow() {
+    let caps = oauth_caps("gh632-cancel-window");
+    let (_redirect, flow) = caps.oauth_begin("/callback", "state-g").expect("begin");
+    // The turn's interrupt, after the flow exists and before anyone awaits it.
+    caps.cancel();
+    let start = std::time::Instant::now();
+    let err = caps
+        .oauth_await(flow)
+        .expect_err("a cancel that landed after begin stops this flow");
+    assert!(err.to_string().contains("cancelled"), "{err}");
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "the wait returns promptly instead of sitting out the window: {:?}",
+        start.elapsed()
+    );
+    assert!(
+        caps.oauth_registry_is_empty(),
+        "the cancelled flow left nothing behind: scopes {:?}",
+        caps.oauth_live_scopes()
+    );
 }
 
 // Verifies: gh #632 with gh #627 - a cancel that landed **before** a sign-in
