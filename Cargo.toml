@@ -179,15 +179,21 @@ serde_json = "1"
 thiserror = "2"
 anyhow = "1"
 tokio = { version = "1", features = ["full"] }
-hyper = { version = "1", features = ["client", "server", "http1", "http2"] }
-hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "http2", "tokio"] }
+# HTTP/1.1 only, deliberately (gh #642): nothing in production speaks h2 -
+# every client endpoint (registries, providers, OAuth, MCP) negotiates 1.1,
+# and the inbound `serve-http` capability is its own TcpListener. Leaving
+# `http2` on cost 955 KiB of `h2` plus hyper's h2 paths, which was the whole
+# overage on NFR-1 after the wasmtime advisory bump. Restoring it needs a
+# measured reason, not a tidiness one.
+hyper = { version = "1", features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "tokio"] }
 # tower-service - the tiny (std-only) `Service` trait the hyper-util
 # `HttpConnector` accepts as a custom DNS resolver. The `net` rebinding fix
 # pins the address it already checked so hyper cannot re-resolve to a local
 # address between the check and the connect; see capabilities.rs and ADR-0025.
 tower-service = "0.3"
 http-body-util = "0.1"
-hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "webpki-roots", "logging", "tls12"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "webpki-roots", "logging", "tls12"] }
 # rustls + webpki-roots direct (gh #94): the engine's additive trust-anchor
 # hook rebuilds the HTTPS connector with one extra CA beside the webpki
 # roots, so the offline TLS test can trust its loopback fixture. Same
@@ -265,7 +271,7 @@ ipnet = "2"
 toml_edit = "0.22"
 toml = "0.8"
 similar = "2"
-wasmtime = { version = "49.0.0", default-features = false, features = [
+wasmtime = { version = "50.0.4", default-features = false, features = [
     "component-model",
     "async",
     "std",
