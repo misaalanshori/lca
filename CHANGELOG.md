@@ -6,6 +6,18 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Fixed
+- **A `question` tool answer could be lost or mangled** (gh #634). Two defects on
+  the same seam. Answers were keyed by the question's `header`, so two questions
+  sharing one silently reported the first answer twice and dropped the second; and
+  a multi-select answer was one string joined with `", "`, which the extension then
+  split again - a typed answer containing a comma came back cut in the wrong place
+  (or as the option's display text instead of its label). The questionnaire's
+  `answer` now carries `picks: list<pick>` - one piece per toggled or typed answer,
+  each marking its own `custom` - and answers are matched by position. This is a
+  breaking change on the open 0.7 ABI line (`wit/CHANGELOG.md`,
+  `docs/abi-versioning.md`), and every guest that imports `ui-dialogs` is rebuilt.
+
 ### Security
 - **An untrusted repository could offer skills, and a trigger word matched as a
   substring** (gh #634). The class the memory/rules gate closed, in the one loader

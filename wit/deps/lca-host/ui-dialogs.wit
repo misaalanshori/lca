@@ -31,19 +31,34 @@ interface ui-dialogs {
     prompt: string,
     options: list<string>,
     /// Several answers may be picked. The host renders checkboxes and
-    /// submits the picks joined by ", " in the order they were toggled.
+    /// submits each toggled piece as its own `pick`, in the order they were
+    /// toggled.
     multiple: bool,
   }
 
-  /// One answer, keyed by its question's header.
+  /// One piece of an answer: an option as the host offered it, or what the
+  /// user typed.
+  ///
+  /// Gh #634: a multi-pick used to cross as one string joined with ", ", which
+  /// the asker then had to split again - and a typed answer containing a comma
+  /// cannot be told apart from two picks once it is a string. The list is the
+  /// declared shape, so nothing has to guess.
+  record pick {
+    /// The option's text exactly as the question offered it, or the typed text.
+    text: string,
+    /// True when this piece came from the inline editor rather than a listed
+    /// option - the same distinction the sequential path's `Type your own
+    /// answer...` arm already carries.
+    custom: bool,
+  }
+
+  /// One answer, in the ask order (the list is positional: entry `n` answers
+  /// question `n`), with every piece the user gave.
   record answer {
     header: string,
-    /// The chosen option's text, or what the user typed.
-    value: string,
-    /// True when the value came from the inline editor rather than a
-    /// listed option - the same distinction the sequential path's `Type
-    /// your own answer...` arm already carries.
-    custom: bool,
+    /// One element for a single-choice answer; the toggled pieces, in the
+    /// order the user gave them, for a `multiple` one. Empty is a dismissal.
+    picks: list<pick>,
   }
 
   /// A tabbed questionnaire: every question answered in one modal, one

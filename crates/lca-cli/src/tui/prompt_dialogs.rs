@@ -208,8 +208,14 @@ impl lca_permissions::DialogPrompt for SessionDialogs {
                     .into_iter()
                     .map(|answer| lca_permissions::Answer {
                         header: answer.header,
-                        value: answer.value,
-                        custom: answer.custom,
+                        picks: answer
+                            .picks
+                            .into_iter()
+                            .map(|pick| lca_permissions::AnswerPick {
+                                text: pick.text,
+                                custom: pick.custom,
+                            })
+                            .collect(),
                     })
                     .collect()
             }),

@@ -311,13 +311,24 @@ fn the_questionnaire_answers_agree_across_modes() {
             Some(vec![
                 Answer {
                     header: "Scope".to_string(),
-                    value: "two".to_string(),
-                    custom: false,
+                    picks: vec![lca_permissions::AnswerPick {
+                        text: "two".to_string(),
+                        custom: false,
+                    }],
                 },
+                // Gh #634: pieces, so a comma inside one is data, not a separator.
                 Answer {
                     header: "Extras".to_string(),
-                    value: "a, b".to_string(),
-                    custom: true,
+                    picks: vec![
+                        lca_permissions::AnswerPick {
+                            text: "a".to_string(),
+                            custom: false,
+                        },
+                        lca_permissions::AnswerPick {
+                            text: "b, on Fridays".to_string(),
+                            custom: true,
+                        },
+                    ],
                 },
             ])
         }
@@ -372,8 +383,8 @@ fn the_questionnaire_answers_agree_across_modes() {
     let native_text = asking(&native);
     assert_eq!(wasm_text, native_text, "the answers agree across modes");
     assert_eq!(
-        wasm_text, "questionnaire: Scope=two; Extras=a, b (wrote)",
-        "the answers crossed, custom flag included"
+        wasm_text, "questionnaire: Scope=two; Extras=a, b, on Fridays (wrote)",
+        "the answers crossed, each piece marked with its own provenance (gh #634)"
     );
 
     // And a dismissal is `Ok(None)`, not an error: an extension's ask that the

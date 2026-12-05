@@ -164,13 +164,25 @@ fn the_question_and_answer_records_cross_the_slot_unchanged() {
             Some(vec![
                 Answer {
                     header: questions[0].header.clone(),
-                    value: "sqlite".to_string(),
-                    custom: false,
+                    picks: vec![lca_permissions::AnswerPick {
+                        text: "sqlite".to_string(),
+                        custom: false,
+                    }],
                 },
+                // Gh #634: a multi-pick crosses as a list, so a piece containing a
+                // comma is one piece rather than two answers.
                 Answer {
                     header: questions[1].header.clone(),
-                    value: "a, b".to_string(),
-                    custom: true,
+                    picks: vec![
+                        lca_permissions::AnswerPick {
+                            text: "a".to_string(),
+                            custom: false,
+                        },
+                        lca_permissions::AnswerPick {
+                            text: "b, but only on Fridays".to_string(),
+                            custom: true,
+                        },
+                    ],
                 },
             ])
         }
@@ -196,8 +208,19 @@ fn the_question_and_answer_records_cross_the_slot_unchanged() {
         .questionnaire("Release check", &asked)
         .expect("answered");
     assert_eq!(answers.len(), 2);
-    assert_eq!(answers[0].value, "sqlite");
-    assert!(answers[1].custom, "the custom flag comes back set");
+    assert_eq!(answers[0].picks.len(), 1);
+    assert_eq!(answers[0].picks[0].text, "sqlite");
+    assert!(!answers[0].picks[0].custom);
+    assert_eq!(
+        answers[1].picks.len(),
+        2,
+        "one piece per pick, not one joined string"
+    );
+    assert!(
+        answers[1].picks[1].custom,
+        "the custom flag comes back on the piece that carries it"
+    );
+    assert_eq!(answers[1].picks[1].text, "b, but only on Fridays");
 }
 
 // ---------------------------------------------------------------------------

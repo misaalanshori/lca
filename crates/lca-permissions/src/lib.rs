@@ -48,8 +48,8 @@ pub use scope::{
 // The store and its prompt seam (ADR-0006, ADR-0042): re-exported so the
 // module split changed no caller's path.
 pub use prompt::{
-    Answer, Decision, DialogPrompt, Outcome, PermissionMode, PermissionPrompt, Question,
-    SharedDialogs, SharedPrompt,
+    Answer, AnswerPick, Decision, DialogPrompt, Outcome, PermissionMode, PermissionPrompt,
+    Question, SharedDialogs, SharedPrompt,
 };
 pub use store::{Error, GrantStore, ProposalDiff, Proposals, canonical_key, proposal_hash};
 // The one per-project trust state (gh #630): a caller that needs *why* a folder
@@ -127,8 +127,10 @@ mod dialog_tests {
                     .iter()
                     .map(|question| Answer {
                         header: question.header.clone(),
-                        value: "first".to_string(),
-                        custom: false,
+                        picks: vec![AnswerPick {
+                            text: "first".to_string(),
+                            custom: false,
+                        }],
                     })
                     .collect(),
             )
@@ -171,8 +173,10 @@ mod dialog_tests {
             slot.questionnaire("ask", &asked),
             Some(vec![Answer {
                 header: "Scope".to_string(),
-                value: "first".to_string(),
-                custom: false,
+                picks: vec![AnswerPick {
+                    text: "first".to_string(),
+                    custom: false,
+                }],
             }])
         );
     }

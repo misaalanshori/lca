@@ -47,8 +47,14 @@ impl Cap for NativeCap {
                     .into_iter()
                     .map(|answer| lca_protocol::UiAnswer {
                         header: answer.header,
-                        value: answer.value,
-                        custom: answer.custom,
+                        picks: answer
+                            .picks
+                            .into_iter()
+                            .map(|pick| lca_protocol::UiPick {
+                                text: pick.text,
+                                custom: pick.custom,
+                            })
+                            .collect(),
                     })
                     .collect()
             }))

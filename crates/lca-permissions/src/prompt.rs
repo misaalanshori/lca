@@ -167,17 +167,29 @@ pub struct Question {
     pub multiple: bool,
 }
 
+/// One piece of an [`Answer`]: an option as the host offered it, or what the
+/// user typed (gh #634).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnswerPick {
+    /// The option's text exactly as the question offered it, or the typed text.
+    pub text: String,
+    /// Whether this piece came from the inline editor rather than a listed
+    /// option.
+    pub custom: bool,
+}
+
 /// One answer to a [`Question`], keyed by its header (gh #407).
+///
+/// Gh #634: a multi-pick used to be one string joined with ", ", which the asker
+/// had to split again - and a typed answer with a comma in it cannot be told
+/// apart from two picks once it is a string. The list is the declared shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
     /// The question's header.
     pub header: String,
-    /// The chosen option's text, or what the user typed.
-    pub value: String,
-    /// Whether the value came from the inline editor rather than a listed
-    /// option - the distinction the sequential path's "type your own" arm
-    /// already carries.
-    pub custom: bool,
+    /// One element for a single-choice answer; the toggled pieces, in the order
+    /// the user gave them, for a multiple one.
+    pub picks: Vec<AnswerPick>,
 }
 
 /// One host-rendered question an extension asks (gh #124, gh #172): the

@@ -582,56 +582,7 @@ pub fn run_shared(
         // Gh #407's tabbed questionnaire: N questions in one call, and the
         // answers reported as data. A dismissal is `ok` too - the question was
         // asked and answered (with nothing), which is what the mode probes.
-        "ask-questionnaire" => {
-            let questions = args
-                .get("questions")
-                .cloned()
-                .and_then(|value| {
-                    serde_json::from_value::<Vec<lca_protocol::UiQuestion>>(value).ok()
-                })
-                .unwrap_or_else(|| {
-                    vec![
-                        lca_protocol::UiQuestion {
-                            header: "Scope".to_string(),
-                            prompt: "Which scope?".to_string(),
-                            options: vec!["one".to_string(), "two".to_string()],
-                            multiple: false,
-                        },
-                        lca_protocol::UiQuestion {
-                            header: "Extras".to_string(),
-                            prompt: "Which extras?".to_string(),
-                            options: vec!["a".to_string(), "b".to_string()],
-                            multiple: true,
-                        },
-                    ]
-                });
-            let title = args
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("conformance");
-            match cap.dialog_questionnaire(title, &questions) {
-                Ok(Some(answers)) => {
-                    let report: Vec<String> = answers
-                        .iter()
-                        .map(|answer| {
-                            let wrote = if answer.custom { " (wrote)" } else { "" };
-                            format!("{}={}{wrote}", answer.header, answer.value)
-                        })
-                        .collect();
-                    ModeOutcome {
-                        ok: true,
-                        text: format!("questionnaire: {}", report.join("; ")),
-                        extras: Default::default(),
-                    }
-                }
-                Ok(None) => ModeOutcome {
-                    ok: true,
-                    text: "questionnaire: dismissed".to_string(),
-                    extras: Default::default(),
-                },
-                Err(err) => fail(CapabilityError::Invalid(err)),
-            }
-        }
+        "ask-questionnaire" => ask_questionnaire(cap, args),
         // Gh #77's nested path: call the sibling tool through the
         // host and report what came back, id included.
         "nested" => {
@@ -969,6 +920,8 @@ pub fn outcome_to_result(call_id: &str, outcome: ModeOutcome) -> ToolResult {
     }
 }
 
+mod questionnaire;
+use questionnaire::ask_questionnaire;
 mod scripts;
 
 pub use scripts::{

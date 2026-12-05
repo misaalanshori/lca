@@ -220,56 +220,36 @@ fn host_question(question: &Question) -> lca_permissions::Question {
 
 /// What one answer contributes to the report.
 ///
-/// A custom value is what the user typed, verbatim. A chosen option is mapped
-/// back to its **label**, because that is what the sequential path reports
-/// (`ask_one` matches the picker's display string back to the option) and the
-/// model reads this text. The host joins a multi-pick answer with `", "`; the
-/// pieces are display strings this module produced, so the walk below is
-/// parsing a language it defined - and it therefore keeps a label containing
-/// `", "` intact rather than splitting it in the wrong place. Longest match
-/// first, because one display string can be another's prefix.
+/// Gh #634: the answer arrives as **pieces** (`picks`), each saying whether it was
+/// listed or typed, so nothing here parses a joined string. A listed piece maps
+/// back to its **label** by exact match against the display strings this module
+/// produced - the sequential path reports labels too, and the model reads this
+/// text. A typed piece is what the user typed, verbatim, commas and all.
+///
+/// The old code split the host's `", "`-joined value, so a typed answer containing
+/// a comma came back mangled (or with the display string instead of the label).
 fn answer_value(question: &Question, answer: &lca_permissions::Answer) -> String {
-    if answer.custom {
-        return answer.value.clone();
+    if answer.picks.is_empty() {
+        return "(declined)".to_string();
     }
-    if question.options.is_empty() {
-        return answer.value.clone();
-    }
-    let displays: Vec<(String, &str)> = question
-        .options
-        .iter()
-        .map(|option| (display(option), option.label.as_str()))
-        .collect();
-    let mut rest = answer.value.as_str();
-    let mut labels: Vec<&str> = Vec::new();
-    while !rest.is_empty() {
-        match displays
-            .iter()
-            .filter(|(text, _)| rest.starts_with(text.as_str()))
-            .max_by_key(|(text, _)| text.len())
+    let mut out: Vec<String> = Vec::with_capacity(answer.picks.len());
+    for pick in &answer.picks {
+        // A listed piece maps back to its label; the host answering with
+        // something this question never offered falls through to the text
+        // verbatim rather than pretending it was a pick.
+        if !pick.custom
+            && !question.options.is_empty()
+            && let Some(option) = question
+                .options
+                .iter()
+                .find(|option| display(option) == pick.text)
         {
-            Some((text, label)) => {
-                labels.push(label);
-                rest = &rest[text.len()..];
-            }
-            // The host answered with something this question never offered
-            // (a custom value that arrived unmarked): take it at face value
-            // rather than pretending it was a listed pick.
-            None => return answer.value.clone(),
+            out.push(option.label.clone());
+            continue;
         }
-        if rest.is_empty() {
-            break;
-        }
-        match rest.strip_prefix(", ") {
-            Some(tail) => rest = tail,
-            None => return answer.value.clone(),
-        }
+        out.push(pick.text.clone());
     }
-    if labels.is_empty() {
-        answer.value.clone()
-    } else {
-        labels.join(", ")
-    }
+    out.join(", ")
 }
 
 /// Ask every question; the report the tool hands back to the model.
@@ -286,18 +266,18 @@ pub fn ask_all(dialogs: &dyn Dialogs, questions: &[Question]) -> String {
         None
     };
     let answers: Vec<String> = match tabbed {
+        // Gh #634: keyed by **position**, which is the identity the host answers
+        // in (one entry per question, in ask order). Keying by `header` meant two
+        // questions that happened to share a header both reported the first one's
+        // answer - the second answer was silently lost.
         Some(answers) => questions
             .iter()
-            .map(|question| {
-                match answers
-                    .iter()
-                    .find(|answer| answer.header == question.header)
-                {
-                    Some(answer) => answer_value(question, answer),
-                    // The host returned no answer for this header: the question was
-                    // still asked, so it reports as declined rather than vanishing.
-                    None => "(declined)".to_string(),
-                }
+            .enumerate()
+            .map(|(index, question)| match answers.get(index) {
+                Some(answer) => answer_value(question, answer),
+                // The host returned no answer for this question: it was still
+                // asked, so it reports as declined rather than vanishing.
+                None => "(declined)".to_string(),
             })
             .collect(),
         None if questions.len() > 1 => vec!["(declined)".to_string(); questions.len()],
@@ -581,8 +561,14 @@ mod wasm_mode {
                         .into_iter()
                         .map(|answer| lca_permissions::Answer {
                             header: answer.header,
-                            value: answer.value,
-                            custom: answer.custom,
+                            picks: answer
+                                .picks
+                                .into_iter()
+                                .map(|pick| lca_permissions::AnswerPick {
+                                    text: pick.text,
+                                    custom: pick.custom,
+                                })
+                                .collect(),
                         })
                         .collect()
                 })

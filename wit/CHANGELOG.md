@@ -2,7 +2,9 @@
 
 ## 0.7 line
 
-Ten interface changes on this line: gh #581 and gh #352 add cases to exported
+Eleven interface changes on this line: gh #634 (the questionnaire's answer shape,
+below) is a **breaking** one that touches no guest export, gh #581 and gh #352 add
+cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
 `run` into an ordered plan, gh #354 (below) gives commands a read of the session
 they run in, gh #353 (below) declares a tool's output schema, gh #149 (below) types
@@ -10,6 +12,31 @@ six closed vocabularies, gh #634 (below) gives a context transform the host's tr
 answer **and** gives `command` and `hooks-tool-result` the `state` import (the
 entry below), gh #629 (below) adds a parameter to the `oauth` import, and gh #407
 (below) opened the line with a host-import addition.
+
+### gh #634: the questionnaire's `answer` carries pieces, not a joined string
+
+`ui-dialogs.answer` loses `value: string` and `custom: bool` and gains
+`picks: list<pick>`, where `pick { text: string, custom: bool }` is one chosen
+option or one typed answer.
+
+```wit
+record pick { text: string, custom: bool }
+record answer { header: string, picks: list<pick> }
+```
+
+**Why it is breaking.** A multi-pick used to cross as one string joined with `", "`,
+and every asker split it again - so a typed answer containing a comma came back
+mangled, and a listed pick whose text contained `", "` was split in the wrong place.
+No parser can tell a comma inside a typed answer from the host's own separator, so
+the encoding, not the parser, was the defect. The list is the declared shape, and it
+also carries `custom` **per piece** rather than per answer: a mixed multi-pick (two
+toggles and one typed line) previously reported one flag for the whole thing.
+
+Every guest that imports `lca:host/ui-dialogs` maps the new record in its
+`wit_bindgen::generate!` and is answered positionally (entry `n` is question `n`), so
+two questions sharing a `header` no longer collide. The `question` extension, the
+conformance guest (both modes) and the committed `tool-world.wasm` fixture are
+rebuilt; `docs/extension-authoring.md`'s questionnaire paragraph states the shape.
 
 ### gh #634: `command` and `hooks-tool-result` import `state`
 

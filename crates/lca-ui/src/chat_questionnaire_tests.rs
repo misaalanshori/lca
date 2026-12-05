@@ -331,7 +331,10 @@ fn submit_refuses_while_a_question_is_unanswered_and_jumps_to_it() {
     };
     let values: Vec<(String, String)> = delivered
         .into_iter()
-        .map(|answer| (answer.header, answer.value))
+        .map(|answer| {
+            let text: Vec<String> = answer.picks.iter().map(|pick| pick.text.clone()).collect();
+            (answer.header, text.join(", "))
+        })
         .collect();
     assert_eq!(
         values,
@@ -383,9 +386,12 @@ fn the_review_marks_a_custom_answer_as_wrote() {
     let Some(DialogAnswer::Questionnaire(Some(delivered))) = answers.try_recv().ok() else {
         panic!("expected answers");
     };
-    assert!(delivered[0].custom, "the written answer carries custom");
-    assert!(!delivered[1].custom, "a chosen one does not");
-    assert_eq!(delivered[0].value, "Turso");
+    assert!(
+        delivered[0].picks[0].custom,
+        "the written piece carries custom"
+    );
+    assert!(!delivered[1].picks[0].custom, "a chosen piece does not");
+    assert_eq!(delivered[0].picks[0].text, "Turso");
 }
 
 // ---------------------------------------------------------------------------
@@ -564,4 +570,56 @@ fn the_questionnaire_paints_no_all_channel_reset() {
         "each background span closes the background channel, not all of them:\n{modal}"
     );
     assert!(opened >= 1, "the active tab is painted:\n{modal}");
+}
+
+// ---------------------------------------------------------------------------
+// 8. A mixed multi-pick marks each piece (gh #634)
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #634 - provenance is per piece. A multi-select answer that mixed
+// two toggles with one typed line used to cross with a single `custom` flag, so
+// the asker could only report the whole answer as written or as chosen. Each
+// piece now says for itself, and the review marks exactly the typed one.
+#[test]
+fn a_mixed_multi_pick_marks_only_the_typed_piece() {
+    let mut chat = chat();
+    let questions = [question("Extras", 2, true)];
+    let answers = open(&mut chat, &questions);
+
+    // Toggle option 1, then open the inline editor and type a third answer.
+    chat.handle_key(" ");
+    // Walk to the editor row (options + the custom row) and open it.
+    chat.handle_key("\u{1b}[B");
+    chat.handle_key("\u{1b}[B");
+    chat.handle_key("\r");
+    for ch in "b, on Fridays".chars() {
+        chat.handle_key(&ch.to_string());
+    }
+    chat.handle_key("\r"); // submits the typed piece into the pick list
+    // The highlight sits on the editor row, where `Enter` opens the editor
+    // again; step off it and `Enter` finishes the question (the hint's
+    // "Space picks · Enter done").
+    chat.handle_key("\u{1b}[A");
+    chat.handle_key("\r");
+
+    let review = visible(&mut chat);
+    assert!(
+        review.contains("option 1, (wrote) b, on Fridays"),
+        "the typed piece is marked, the toggled one is not:\n{review}"
+    );
+
+    chat.handle_key("\r"); // the end-cap submits
+    let Some(DialogAnswer::Questionnaire(Some(delivered))) = answers.try_recv().ok() else {
+        panic!("expected the answers");
+    };
+    assert_eq!(delivered.len(), 1);
+    let picks = &delivered[0].picks;
+    assert_eq!(picks.len(), 2, "one piece per pick, not one joined string");
+    assert_eq!(picks[0].text, "option 1");
+    assert!(!picks[0].custom, "the toggled piece is a choice");
+    assert_eq!(picks[1].text, "b, on Fridays");
+    assert!(
+        picks[1].custom,
+        "the typed piece carries custom - and its comma"
+    );
 }

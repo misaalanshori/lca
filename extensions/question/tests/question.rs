@@ -12,6 +12,11 @@ use std::collections::VecDeque;
 
 use question::{Dialogs, OptionItem, Question, ask_all};
 
+/// One scripted answer's pieces: `(text, custom)` per pick.
+type Pieces<'a> = Vec<(&'a str, bool)>;
+/// A scripted tabbed answer: `(header, pieces)` per question, in ask order.
+type ScriptedAnswer<'a> = (&'a str, Pieces<'a>);
+
 /// A scripted dialog host: canned selects and inputs in order, plus the
 /// tabbed questionnaire - which records that it was called, what it was asked,
 /// and answers from its own script (gh #407).
@@ -41,14 +46,23 @@ impl Scripted {
     }
 
     /// A host that answers one tabbed ask with `answers`, and nothing else.
-    fn tabbed(answers: Option<Vec<(&str, &str, bool)>>) -> Scripted {
+    ///
+    /// Each answer is `(header, pieces)` and each piece is `(text, custom)` - the
+    /// declared shape the host answers in (gh #634): one entry per question, one
+    /// piece per pick.
+    fn tabbed(answers: Option<Vec<ScriptedAnswer<'_>>>) -> Scripted {
         let scripted = Scripted::default();
         scripted.answers.borrow_mut().push_back(answers.map(|rows| {
             rows.into_iter()
-                .map(|(header, value, custom)| lca_permissions::Answer {
+                .map(|(header, pieces)| lca_permissions::Answer {
                     header: header.to_string(),
-                    value: value.to_string(),
-                    custom,
+                    picks: pieces
+                        .into_iter()
+                        .map(|(text, custom)| lca_permissions::AnswerPick {
+                            text: text.to_string(),
+                            custom,
+                        })
+                        .collect(),
                 })
                 .collect()
         }));
@@ -226,10 +240,12 @@ fn three_questions_use_one_questionnaire_call() {
     let dialogs = Scripted::tabbed(Some(vec![
         (
             "Database Engine",
-            "SQLite — Single-file, embedded, zero setup (Recommended)",
-            false,
+            vec![(
+                "SQLite — Single-file, embedded, zero setup (Recommended)",
+                false,
+            )],
         ),
-        ("Priority", "Now", false),
+        ("Priority", vec![("Now", false)]),
     ]));
     let text = ask_all(&dialogs, &[db_question(), second]);
     assert_eq!(
@@ -272,13 +288,12 @@ fn a_dismissed_questionnaire_answers_like_a_dismissed_picker() {
     );
 }
 
-// Verifies: gh #407 - a multi-pick answer maps back to the labels the
-// sequential path reports, and a label that itself contains `", "` survives the
-// host's join instead of being split in the wrong place. The host joins the
-// *display* strings this crate sent, so the walk parses a language it defined;
-// a naive `split(", ")` would turn one pick into two answers.
+// Verifies: gh #634 - a multi-pick answer maps back to the labels the sequential
+// path reports, and a label or a typed piece containing a comma survives: the
+// host answers with a **list of pieces**, so nothing splits a string and no
+// comma can be mistaken for a separator.
 #[test]
-fn a_multi_pick_answers_in_labels_and_survives_a_comma_in_one() {
+fn a_multi_select_answer_with_a_comma_is_kept_whole() {
     let question_with_comma = Question {
         header: "Deploy".to_string(),
         question: "Where?".to_string(),
@@ -294,13 +309,61 @@ fn a_multi_pick_answers_in_labels_and_survives_a_comma_in_one() {
         ],
         multiple: true,
     };
-    // The host joins the display strings it was given with ", ".
-    let joined = "eu-west, primary — the first region, us-east";
-    let dialogs = Scripted::tabbed(Some(vec![("Deploy", joined, false)]));
+    let dialogs = Scripted::tabbed(Some(vec![
+        (
+            "Database Engine",
+            vec![(
+                "SQLite — Single-file, embedded, zero setup (Recommended)",
+                false,
+            )],
+        ),
+        (
+            "Deploy",
+            vec![
+                ("eu-west, primary — the first region", false),
+                ("us-east", false),
+                ("us-west, but only for the beta", true),
+            ],
+        ),
+    ]));
     let text = ask_all(&dialogs, &[db_question(), question_with_comma]);
     assert!(
-        text.contains("\"Deploy\" = \"eu-west, primary, us-east\""),
-        "both labels, joined in toggle order: {text}"
+        text.contains("\"Deploy\" = \"eu-west, primary, us-east, us-west, but only for the beta\""),
+        "both labels and the typed piece, each kept whole: {text}"
+    );
+}
+
+// Verifies: gh #634 - two questions that happen to share a header each keep
+// their own answer. Answers used to be found by header, so the second question
+// silently reported the first one's answer.
+#[test]
+fn two_questions_with_the_same_header_keep_both_answers() {
+    let first = Question {
+        header: "Answer".to_string(),
+        question: "Which database?".to_string(),
+        options: vec![OptionItem {
+            label: "SQLite".to_string(),
+            description: String::new(),
+        }],
+        multiple: false,
+    };
+    let second = Question {
+        header: "Answer".to_string(),
+        question: "Which runtime?".to_string(),
+        options: vec![OptionItem {
+            label: "Tokio".to_string(),
+            description: String::new(),
+        }],
+        multiple: false,
+    };
+    let dialogs = Scripted::tabbed(Some(vec![
+        ("Answer", vec![("SQLite", false)]),
+        ("Answer", vec![("Tokio", false)]),
+    ]));
+    let text = ask_all(&dialogs, &[first, second]);
+    assert!(
+        text.contains("\"Answer\" = \"SQLite\", \"Answer\" = \"Tokio\""),
+        "both answers survive the shared header: {text}"
     );
 }
 
@@ -310,8 +373,8 @@ fn a_multi_pick_answers_in_labels_and_survives_a_comma_in_one() {
 #[test]
 fn a_written_answer_is_reported_verbatim() {
     let dialogs = Scripted::tabbed(Some(vec![
-        ("Database Engine", "Use Turso.", true),
-        ("Priority", "Now", false),
+        ("Database Engine", vec![("Use Turso.", true)]),
+        ("Priority", vec![("Now", false)]),
     ]));
     let second = Question {
         header: "Priority".to_string(),

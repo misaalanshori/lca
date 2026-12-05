@@ -294,16 +294,29 @@ pub struct UiQuestion {
     pub multiple: bool,
 }
 
+/// One piece of a [`UiAnswer`]: an option as the host offered it, or what the
+/// user typed (gh #634).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiPick {
+    /// The option's text exactly as the question offered it, or the typed text.
+    pub text: String,
+    /// Whether this piece came from the inline editor rather than a listed
+    /// option.
+    pub custom: bool,
+}
+
 /// One answer in a [`DialogAnswer::Questionnaire`] (gh #407).
+///
+/// Gh #634: a multi-pick used to cross as one string joined with ", ", which
+/// every consumer then split again - and no split can tell a typed answer
+/// containing a comma from two picks. The list is the declared shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiAnswer {
     /// The question's header.
     pub header: String,
-    /// The chosen option's text, or what the user typed.
-    pub value: String,
-    /// Whether the value came from the inline editor rather than a listed
-    /// option.
-    pub custom: bool,
+    /// One element for a single-choice answer; the toggled pieces, in the
+    /// order the user gave them, for a multiple one.
+    pub picks: Vec<UiPick>,
 }
 
 /// What a host dialog answered.

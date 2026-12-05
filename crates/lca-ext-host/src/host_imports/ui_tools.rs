@@ -13,7 +13,7 @@ use crate::HostState;
 use lca_tools::dialog_gate as gate;
 pub use lca_tools::without_dialogs;
 
-use lca_ext_abi::host::tool::lca::host::ui_dialogs::{Answer, Question};
+use lca_ext_abi::host::tool::lca::host::ui_dialogs::{Answer, Pick, Question};
 
 /// The `ui-dialogs` import (gh #124/gh #172): through the session's
 /// live slot, or the denied values with nothing installed (the
@@ -70,8 +70,14 @@ impl lca_ext_abi::host::tool::lca::host::ui_dialogs::Host for HostState {
                 .into_iter()
                 .map(|answer| Answer {
                     header: answer.header,
-                    value: answer.value,
-                    custom: answer.custom,
+                    picks: answer
+                        .picks
+                        .into_iter()
+                        .map(|pick| Pick {
+                            text: pick.text,
+                            custom: pick.custom,
+                        })
+                        .collect(),
                 })
                 .collect()
         }))

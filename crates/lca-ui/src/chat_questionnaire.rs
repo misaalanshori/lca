@@ -57,7 +57,7 @@
 //! no option hit-testing to extend. The wheel does reach the dialog and scrolls
 //! the active tab, exactly as it scrolls a `select`.
 
-use lca_protocol::{DialogAnswer, UiAnswer, UiDialog, UiQuestion};
+use lca_protocol::{DialogAnswer, UiAnswer, UiDialog, UiPick, UiQuestion};
 use lca_tui::engine::text::visible_width;
 
 use super::chat::Chat;
@@ -92,10 +92,10 @@ pub(crate) struct Tab {
     pub(crate) cursor: usize,
     /// Whether the inline editor holds the field baton.
     pub(crate) editing: bool,
-    /// The picks of a `multiple` question, in toggle order.
-    pub(crate) picks: Vec<String>,
-    /// Whether any pick came from the editor.
-    pub(crate) typed: bool,
+    /// The picks of a `multiple` question, in toggle order. Each carries
+    /// whether it was typed (gh #634: a mixed answer marks the pieces, not the
+    /// whole answer).
+    pub(crate) picks: Vec<UiPick>,
     /// The answer once given.
     pub(crate) answer: Option<UiAnswer>,
 }
@@ -316,16 +316,20 @@ fn edit_key(
             if question.multiple {
                 // A typed pick joins the checkbox list, and the list stays open
                 // so Enter can finish - the sequential path's accumulate shape.
-                tab.picks.push(value);
-                tab.typed = true;
+                tab.picks.push(UiPick {
+                    text: value,
+                    custom: true,
+                });
                 tab.editing = false;
                 tab.draft.clear();
                 tab.cursor = 0;
             } else {
                 tab.answer = Some(UiAnswer {
                     header: question.header.clone(),
-                    value,
-                    custom: true,
+                    picks: vec![UiPick {
+                        text: value,
+                        custom: true,
+                    }],
                 });
                 tab.editing = false;
                 let total = state.tabs.len() + 1;
@@ -402,8 +406,7 @@ fn pick_key(
                 }
                 tab.answer = Some(UiAnswer {
                     header: question.header.clone(),
-                    value: tab.picks.join(", "),
-                    custom: tab.typed,
+                    picks: tab.picks.clone(),
                 });
                 advance(state, total);
                 return None;
@@ -411,8 +414,10 @@ fn pick_key(
             let option = question.options.get(tab.selected)?;
             tab.answer = Some(UiAnswer {
                 header: question.header.clone(),
-                value: option.clone(),
-                custom: false,
+                picks: vec![UiPick {
+                    text: option.clone(),
+                    custom: false,
+                }],
             });
             advance(state, total);
         }
@@ -422,12 +427,16 @@ fn pick_key(
 }
 
 /// Add or remove an option from a multi-pick list, keeping toggle order.
-fn toggle(picks: &mut Vec<String>, option: &str) {
-    match picks.iter().position(|pick| pick == option) {
+fn toggle(picks: &mut Vec<UiPick>, option: &str) {
+    match picks.iter().position(|pick| pick.text == option) {
         Some(at) => {
             picks.remove(at);
         }
-        None => picks.push(option.to_string()),
+        // A listed pick is never `custom`: provenance is per piece (gh #634).
+        None => picks.push(UiPick {
+            text: option.to_string(),
+            custom: false,
+        }),
     }
 }
 
@@ -583,7 +592,7 @@ impl Chat {
                 continue;
             };
             let label = if question.multiple {
-                let picked = tab.picks.iter().any(|pick| pick == option);
+                let picked = tab.picks.iter().any(|pick| pick.text == *option);
                 format!(
                     "{}. [{}] {option}",
                     index + 1,
@@ -643,11 +652,22 @@ impl Chat {
             let label = header_label(question, index);
             match &state.tabs[index].answer {
                 Some(answer) => {
-                    let wrote = if answer.custom { "(wrote) " } else { "" };
+                    // Gh #634: each piece keeps its own provenance, so a mixed
+                    // multi-pick marks exactly the pieces that were typed.
+                    let mut painted = String::new();
+                    for (at, pick) in answer.picks.iter().enumerate() {
+                        if at > 0 {
+                            painted.push_str(", ");
+                        }
+                        if pick.custom {
+                            painted.push_str("(wrote) ");
+                        }
+                        painted.push_str(&pick.text);
+                    }
                     out.push(format!(
                         "{}{}",
                         muted(&format!("{label}: ")),
-                        text(&format!("{wrote}{}", answer.value))
+                        text(&painted)
                     ));
                 }
                 None => out.push(muted(&format!("{label}: (unanswered)"))),
