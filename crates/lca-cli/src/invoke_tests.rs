@@ -184,6 +184,7 @@ fn skills_collect_extra_and_validate_paths() {
     std::fs::write(root.join("solo.md"), "# solo\n").expect("write");
     let roots = lca_tools::skills::SkillsRoots {
         project: std::path::PathBuf::new(),
+        project_trusted: false,
         user: std::path::PathBuf::new(),
         extensions: std::path::PathBuf::new(),
         disabled: Vec::new(),

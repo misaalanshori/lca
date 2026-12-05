@@ -138,6 +138,10 @@ pub struct AgentConfig {
     /// Whether matched skill text injects into the prompt (gh #43).
     /// Default off: the catalog advertises either way.
     pub skills_inject_matched: bool,
+    /// Whether the withheld-project-skills notice has been raised this session
+    /// (gh #634): the gate runs on every request, the sentence is said once.
+    /// Shared across per-turn config rebuilds, like `sent_stable`.
+    pub skills_notice_raised: Arc<std::sync::atomic::AtomicBool>,
     /// Whether `edit` demands a prior fresh `read` (gh #117): off is
     /// pi parity, on keeps the staleness guard. The agent hands it to
     /// the tool executor with the other per-turn settings.
@@ -242,6 +246,7 @@ impl Default for AgentConfig {
             skills_roots: SkillsRoots::default(),
             skills_cache: Arc::new(std::sync::Mutex::new(SkillCache::new())),
             skills_inject_matched: false,
+            skills_notice_raised: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             edit_requires_read: false,
             auto_resize_images: true,
             data_dir: std::path::PathBuf::new(),

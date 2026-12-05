@@ -546,6 +546,7 @@ fn skilled_executor(ws: &Path) -> ToolExecutor {
     let mut exec = executor(ws);
     exec.set_skills_roots(Some(lca_tools::skills::SkillsRoots {
         project: ws.join("project"),
+        project_trusted: true,
         user: ws.join("skills"),
         extensions: ws.join("extensions"),
         disabled: Vec::new(),

@@ -165,7 +165,17 @@ impl Chat {
             } => {
                 // Host diagnostics (cache divergence, sync notes)
                 // float and fade; they are not conversation.
-                self.toast(format!("[{extension}] {event}: {detail}"));
+                //
+                // Gh #634: one kind is not a diagnostic. A contribution withheld
+                // because the folder is untrusted is a fact the reader has to be
+                // able to find again (`/trust` is the fix, and it may be minutes
+                // later), so it lands in the transcript like a host notice
+                // rather than fading with the toasts.
+                if event == "notice" {
+                    self.say(detail);
+                } else {
+                    self.toast(format!("[{extension}] {event}: {detail}"));
+                }
             }
             TurnEvent::TurnEnded {
                 status,

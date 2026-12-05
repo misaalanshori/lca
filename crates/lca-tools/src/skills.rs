@@ -21,11 +21,30 @@ use std::path::{Path, PathBuf};
 
 use lca_protocol::{ChatMessage, ContentBlock, MessageRole};
 
+/// Where a project's skills live, relative to the workspace root.
+pub const SKILLS_DIR: &str = ".lca/skills";
+
+/// What a withheld project contribution says, once per session (gh #634).
+///
+/// Silence would be indistinguishable from "this project has no skills", and
+/// only one of those is the reader's to fix.
+pub const UNTRUSTED_NOTICE: &str =
+    "workspace skills are not loaded because this folder is not trusted (run /trust to allow them)";
+
 /// The three skill sources, highest precedence first.
 #[derive(Debug, Clone, Default)]
 pub struct SkillsRoots {
     /// The workspace root; `.lca/skills` inside it is the project source.
     pub project: PathBuf,
+    /// Whether the workspace is trusted (ADR-0039).
+    ///
+    /// Defaults to **false** (deny by default): the project source then
+    /// contributes nothing and its directory is never read, which is what keeps
+    /// a cloned repository from pinning its own instructions into the prompt
+    /// (gh #634 - the class slice 1 closed for memory and rules). The other
+    /// sources are the user's own files and installed packages, which the user
+    /// chose, so they are not gated here.
+    pub project_trusted: bool,
     /// The user's skills directory (`<config>/skills`).
     pub user: PathBuf,
     /// The extension install tree; each package may carry
@@ -251,9 +270,11 @@ pub fn collect(roots: &SkillsRoots) -> Vec<Skill> {
         add(skills_at(path), &mut seen);
     }
 
-    if !roots.project.as_os_str().is_empty() {
+    // Gh #634: an untrusted project contributes nothing, and its files are not
+    // opened at all - the gate is before the read, not after it.
+    if roots.project_trusted && !roots.project.as_os_str().is_empty() {
         add(
-            skills_in(&roots.project.join(".lca/skills"), |_| SkillSource::Project),
+            skills_in(&roots.project.join(SKILLS_DIR), |_| SkillSource::Project),
             &mut seen,
         );
     }
@@ -313,11 +334,27 @@ pub fn collect(roots: &SkillsRoots) -> Vec<Skill> {
     skills
 }
 
-/// Whether a skill matches: any trigger word appears in the latest user
-/// message (case-insensitive containment).
+/// Whether an untrusted project is withholding skills: the two facts a notice
+/// needs, so a folder that ships no skills stays silent (gh #634).
+pub fn project_skills_withheld(roots: &SkillsRoots) -> bool {
+    !roots.project_trusted
+        && !roots.project.as_os_str().is_empty()
+        && roots.project.join(SKILLS_DIR).is_dir()
+}
+
+/// Whether a skill matches: any trigger word appears in the latest user message
+/// as a **whole word**, case-insensitively.
+///
+/// Gh #634: this used to be substring containment, so a skill keyed `git` was
+/// offered for `digital`. The rule is
+/// [`lca_protocol::skills::contains_word`]'s, and it is shared with the
+/// `skills` extension so the host merge and the sandboxed form cannot disagree.
 pub fn skill_matches(skill: &Skill, latest_user: &str) -> bool {
     let haystack = latest_user.to_lowercase();
-    skill.match_words.iter().any(|word| haystack.contains(word))
+    skill
+        .match_words
+        .iter()
+        .any(|word| lca_protocol::skills::contains_word(&haystack, word))
 }
 
 /// One fingerprinted spot: a path plus its mtime millis (`None` when
@@ -382,8 +419,8 @@ fn candidate_dirs(roots: &SkillsRoots) -> Vec<PathBuf> {
     for path in &roots.extra {
         dirs.push(path.clone());
     }
-    if !roots.project.as_os_str().is_empty() {
-        dirs.push(roots.project.join(".lca/skills"));
+    if roots.project_trusted && !roots.project.as_os_str().is_empty() {
+        dirs.push(roots.project.join(SKILLS_DIR));
     }
     if !roots.user.as_os_str().is_empty() {
         dirs.push(roots.user.clone());
@@ -523,8 +560,8 @@ async fn candidate_dirs_async(roots: &SkillsRoots) -> Vec<PathBuf> {
     for path in &roots.extra {
         dirs.push(path.clone());
     }
-    if !roots.project.as_os_str().is_empty() {
-        dirs.push(roots.project.join(".lca/skills"));
+    if roots.project_trusted && !roots.project.as_os_str().is_empty() {
+        dirs.push(roots.project.join(SKILLS_DIR));
     }
     if !roots.user.as_os_str().is_empty() {
         dirs.push(roots.user.clone());

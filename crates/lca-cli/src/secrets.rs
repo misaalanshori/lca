@@ -308,7 +308,17 @@ pub(crate) fn provider_capabilities(
 
 /// The host-side skill sources (FR-CTX-2, ADR-0030): the workspace's
 /// `.lca/skills`, the user skills dir, and the extension install tree.
-pub(crate) fn skills_roots(cwd: &Path, flags: &CliFlags) -> lca_tools::skills::SkillsRoots {
+///
+/// `trusted` is the project's resolved trust state (ADR-0039). It gates the
+/// *project* source only: an untrusted folder's `.lca/skills` contributes
+/// nothing and is not read (gh #634, the class slice 1 closed for memory and
+/// rules). The turn loop re-resolves it per request; the config-time value here
+/// is what the system prompt's catalog and the `skill` tool build from.
+pub(crate) fn skills_roots(
+    cwd: &Path,
+    flags: &CliFlags,
+    trusted: bool,
+) -> lca_tools::skills::SkillsRoots {
     // A package disabled for this project contributes no skills (FR-PROV-9):
     // the merge reads the install tree directly, so it must apply the same
     // enablement filter the registry does.
@@ -336,6 +346,7 @@ pub(crate) fn skills_roots(cwd: &Path, flags: &CliFlags) -> lca_tools::skills::S
         } else {
             cwd.to_path_buf()
         },
+        project_trusted: trusted,
         user: if flags.no_skills {
             empty.clone()
         } else {

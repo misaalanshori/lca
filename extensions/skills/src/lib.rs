@@ -23,6 +23,22 @@
 /// Where skills live, relative to the workspace root.
 pub const SKILLS_DIR: &str = ".lca/skills";
 
+/// What a withheld project contribution says, once per session (gh #634).
+///
+/// The host's own notice text (`lca_tools::skills::UNTRUSTED_NOTICE`) says the
+/// same thing, and a test pins the two literals to each other: the host merge
+/// and this example deliver the same product behavior, so they must not drift.
+pub const UNTRUSTED_NOTICE: &str =
+    "workspace skills are not loaded because this folder is not trusted (run /trust to allow them)";
+
+/// The notice's dedupe key (the host keeps one line per key per session).
+pub const UNTRUSTED_NOTICE_KEY: &str = "untrusted";
+
+/// Where a live trust answer comes from: a closure, not a `bool`, so the gate is
+/// asked when the text is built and a `/trust` decision mid-session reaches the
+/// next request (gh #634, the shape `extensions/project-memory` uses).
+pub type TrustSource = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// The manifest this form ships with (single source for
 /// [`manifest_grants`]; a test keeps them in step).
 pub const MANIFEST: &str = include_str!("../extension.toml");
@@ -64,13 +80,19 @@ pub fn parse_skill(fallback_name: &str, text: &str) -> Skill {
     }
 }
 
-/// Whether a skill matches: any trigger word appears in the latest user
-/// message (word-boundary-free case-insensitive containment, which is
-/// what "matched instructions" means for a first release - ponytail:
-/// upgrade to a real matcher if false positives bite).
+/// Whether a skill matches: any trigger word appears in the latest user message
+/// as a **whole word**, case-insensitively.
+///
+/// Gh #634: substring containment offered a skill keyed `git` for `digital`.
+/// The rule is the host merge's own
+/// ([`lca_protocol::skills::contains_word`]), shared so the two loaders cannot
+/// disagree about what "matches" means.
 pub fn skill_matches(skill: &Skill, latest_user: &str) -> bool {
     let haystack = latest_user.to_lowercase();
-    skill.match_words.iter().any(|word| haystack.contains(word))
+    skill
+        .match_words
+        .iter()
+        .any(|word| lca_protocol::skills::contains_word(&haystack, word))
 }
 
 /// The injection: every matched skill becomes one appended message -
@@ -185,7 +207,15 @@ mod native {
     /// A missing directory, an unreadable file, or a denial is a
     /// pass-through: skills handling must never break a turn (its only
     /// failure mode is injecting nothing).
-    pub fn load_skills(fs: &dyn FsView) -> Vec<Skill> {
+    ///
+    /// Gh #634: `trusted` is the **gate at the load**, the same seam slice 1
+    /// put the memory and rulebook reads behind. An untrusted workspace
+    /// contributes nothing and this function does not touch the filesystem at
+    /// all - a check after the read would still leak through a cache.
+    pub fn load_skills(fs: &dyn FsView, trusted: bool) -> Vec<Skill> {
+        if !trusted {
+            return Vec::new();
+        }
         let Ok(Some(entries)) = fs.list(SKILLS_DIR) else {
             return Vec::new();
         };
@@ -203,12 +233,14 @@ mod native {
     /// the workspace only).
     pub struct Skills {
         cap: Arc<lca_tools::Capabilities>,
+        trust: TrustSource,
     }
 
     impl Skills {
-        /// Build from the engine whose manifest grants carry `fs`.
-        pub fn new(cap: Arc<lca_tools::Capabilities>) -> Skills {
-            Skills { cap }
+        /// Build from the engine whose manifest grants carry `fs`, and the live
+        /// trust answer the project source is gated on (gh #634).
+        pub fn new(cap: Arc<lca_tools::Capabilities>, trust: TrustSource) -> Skills {
+            Skills { cap, trust }
         }
 
         /// The engine, for tests that inspect recorded denials.
@@ -267,9 +299,16 @@ mod native {
             Result<Result<Vec<lca_protocol::ChatMessage>, String>, DispatchError>,
         > {
             let cap = self.cap.clone();
+            let trust = self.trust.clone();
             Box::pin(async move {
                 tokio::task::spawn_blocking(move || {
-                    let skills = load_skills(cap.as_ref());
+                    // Gh #634: an untrusted project contributes no skill and its
+                    // directory is never read. Native mode cannot notify through
+                    // the host's `notify-once` seam (no interface reaches a
+                    // transform), so the withholding is silent here and stated
+                    // rather than papered over - the sandboxed form says its
+                    // piece through `lca:host/trust`.
+                    let skills = load_skills(cap.as_ref(), trust());
                     transform_with_skills(messages, &skills)
                 })
                 .await
@@ -302,8 +341,10 @@ mod wasm_mode {
             // ADR-0030's bags: every world imports them.
             "lca:host/resources@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
-            // Gh #634: the world imports it, so the mapping is required; this
-            // guest does not gate on trust (its skills are its own).
+            // Gh #634: the world imports it, so the mapping is required; the
+            // project source below is gated on it (the workspace's
+            // `.lca/skills` is a discovered contribution, not this package's
+            // own resources).
             "lca:host/trust@0.7.0": generate,
         },
     });
@@ -312,7 +353,10 @@ mod wasm_mode {
     use lca::ext::types::ToolCall as WasmToolCall;
     use lca::host::fs;
 
-    fn load_guest_skills() -> Vec<Skill> {
+    fn load_guest_skills(trusted: bool) -> Vec<Skill> {
+        if !trusted {
+            return Vec::new();
+        }
         let Ok(entries) = fs::list_entries("workspace", SKILLS_DIR) else {
             return Vec::new();
         };
@@ -330,6 +374,14 @@ mod wasm_mode {
 
     impl TransformGuest for SkillsWasm {
         fn transform(messages: Vec<WasmMessage>) -> Result<Vec<WasmMessage>, String> {
+            // Gh #634: an untrusted project contributes no skill, and its files
+            // are never read. Asked per request, so `/trust` mid-session lands
+            // on the next one; said once, because silence and "no skills" are
+            // different facts.
+            let trusted = lca::host::trust::project_trusted();
+            if !trusted {
+                lca::host::trust::notify_once(UNTRUSTED_NOTICE_KEY, UNTRUSTED_NOTICE);
+            }
             let protocol: Vec<lca_protocol::ChatMessage> = messages
                 .iter()
                 .map(|message| lca_protocol::ChatMessage {
@@ -381,7 +433,7 @@ mod wasm_mode {
                     extras: Default::default(),
                 })
                 .collect();
-            let transformed = transform_with_skills(protocol, &load_guest_skills());
+            let transformed = transform_with_skills(protocol, &load_guest_skills(trusted));
             Ok(transformed
                 .into_iter()
                 .map(|message| WasmMessage {

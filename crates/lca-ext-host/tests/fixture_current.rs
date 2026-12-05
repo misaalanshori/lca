@@ -215,6 +215,14 @@ struct Probe {
 /// now (`duration-ms` is a clock, not behaviour); nothing else about the result moved,
 /// which is what the identical digests elsewhere say.
 ///
+/// **Re-measured 2026-12-05** after gh #634 gated `skills` on project trust. The
+/// seeded workspace skill is still there and the probe's store is still untrusted,
+/// so the canonical call now answers with the conversation **unchanged** - the
+/// digest moved (to the same rendering `project-memory`'s probe pins, which is the
+/// cross-check that "withheld" is what both produce) and fuel fell 45,059 → 7,770
+/// because the gate returns before any `fs` call. That is the behaviour change the
+/// pin exists to make visible, not a cost regression.
+///
 /// The providers with no committed fixture (`anthropic`, `github-copilot`,
 /// `kimi-coding`, `llama`, `meta`, `openrouter`) ship inside the binary, as do
 /// the first-party tools and transforms without a `fixtures/` directory, so the
@@ -327,10 +335,10 @@ const PROBES: &[Probe] = &[
         extension: "skills",
         fixture: "component.wasm",
         world: "context-transform",
-        call: "transform a fixed conversation that matches one workspace skill",
+        call: "transform a fixed conversation that names one workspace skill; the store is untrusted, so the canonical answer is the input unchanged (the gh #634 gate)",
         settings: &[],
-        digest: "2cb4ba5bbb8c79b2e2b73f0da9061573b2d8896885db584880d2dbd92f7f7cd0",
-        fuel: 45059,
+        digest: "22ea909d2232d4487ca94c23b4ff2ad40bc075bce14cb1ae7c6ca71cfd0569e7",
+        fuel: 7770,
     },
     Probe {
         extension: "tool-legacy",

@@ -81,3 +81,36 @@ fn the_permission_modal_badges_sensitive_reads() {
         );
     }
 }
+
+// Verifies: gh #634 - a withheld-because-untrusted notice is a fact the reader
+// has to find again (the fix is `/trust`, possibly minutes later), so the host's
+// `notice` kind lands in the transcript instead of fading with the diagnostics.
+// Every other `extension-event` keeps the toast.
+#[test]
+fn a_withheld_notice_lands_in_the_transcript_not_a_toast() {
+    use lca_protocol::TurnEvent;
+    let mut notices = super::chat();
+    notices.on_turn_event(TurnEvent::ExtensionEvent {
+        extension: "skills".to_string(),
+        event: "notice".to_string(),
+        detail: "workspace skills are not loaded because this folder is not trusted".to_string(),
+    });
+    assert!(
+        notices.toasts.is_empty(),
+        "the notice is not a floating toast: {:?}",
+        notices.toasts
+    );
+    let viewport = strip(&notices.viewport(100, 30, 0)).join("\n");
+    assert!(
+        viewport.contains("workspace skills are not loaded"),
+        "the line reads in history:\n{viewport}"
+    );
+
+    let mut diagnostic = super::chat();
+    diagnostic.on_turn_event(TurnEvent::ExtensionEvent {
+        extension: "core".to_string(),
+        event: "cache-boundary-narrowed".to_string(),
+        detail: "a transform changed the prefix".to_string(),
+    });
+    assert_eq!(diagnostic.toasts.len(), 1, "a diagnostic still floats");
+}

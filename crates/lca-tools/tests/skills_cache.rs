@@ -9,6 +9,7 @@ use std::sync::Mutex;
 fn roots(dir: &std::path::Path) -> SkillsRoots {
     SkillsRoots {
         project: dir.join("project"),
+        project_trusted: true,
         user: dir.join("user"),
         extensions: dir.join("ext"),
         ..Default::default()
@@ -73,6 +74,7 @@ fn package_selection_narrows_which_skills_load() {
     };
     let mut roots = SkillsRoots {
         project: base.join("project"),
+        project_trusted: true,
         user: base.join("user"),
         extensions: base.join("ext"),
         disabled: Vec::new(),

@@ -199,7 +199,11 @@ impl Ui {
             .collect();
         // Gh #43: one entry per skill, so `/skill:name` completes and forwards
         // to the host.
-        for skill in lca_tools::skills::collect(&crate::skills_roots(&self.cwd, &self.flags)) {
+        for skill in lca_tools::skills::collect(&crate::skills_roots(
+            &self.cwd,
+            &self.flags,
+            self.is_trusted(),
+        )) {
             names.push(format!("/skill:{}", skill.name));
         }
         names.extend(
@@ -529,7 +533,7 @@ impl Ui {
     /// trailing args appended as the user request - one user-visible
     /// block that submits as a turn (pi's `/skill:name` shape).
     fn command_skill(&self, name: &str, argument: &str) -> CommandEffect {
-        let roots = crate::skills_roots(&self.cwd, &self.flags);
+        let roots = crate::skills_roots(&self.cwd, &self.flags, self.is_trusted());
         let mut rest = name
             .strip_prefix("skill")
             .unwrap_or("")

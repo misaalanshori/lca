@@ -136,11 +136,27 @@ impl Agent<'_> {
         // cached (re-scans only when the trees change, off the runtime
         // threads), so per-round assembly never walks the filesystem.
         let messages = {
-            let skills = lca_tools::skills::SkillCache::collect_cached(
-                &self.config.skills_cache,
-                &self.config.skills_roots,
-            )
-            .await;
+            // Gh #634: the project source is gated on the **live** trust answer,
+            // asked here rather than frozen into the config, so a `/trust`
+            // decision mid-session reaches the next request (the class slice 1
+            // closed for memory and rules). An untrusted project's skill dir is
+            // never opened; the withheld contribution says so once.
+            let roots = self.skills_roots_now();
+            if lca_tools::skills::project_skills_withheld(&roots)
+                && !self
+                    .config
+                    .skills_notice_raised
+                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                sink.on_event(TurnEvent::ExtensionEvent {
+                    extension: "skills".to_string(),
+                    event: "notice".to_string(),
+                    detail: lca_tools::skills::UNTRUSTED_NOTICE.to_string(),
+                });
+            }
+            let skills =
+                lca_tools::skills::SkillCache::collect_cached(&self.config.skills_cache, &roots)
+                    .await;
             lca_tools::skills::transform(messages, &skills, self.config.skills_inject_matched)
         };
         let mut messages = messages;
@@ -181,6 +197,20 @@ impl Agent<'_> {
             &self.config.instruction_baseline,
         )
         .await
+    }
+
+    /// The skill roots for **this request**: the configured sources with the
+    /// project source's trust bit re-resolved from the grant store (gh #634).
+    ///
+    /// The store is read here, not at config-build time, because that is what
+    /// makes a mid-session `/trust` land on the next request. A config with no
+    /// project root (`--no-skills`) stays untrusted and collects nothing - the
+    /// bit is irrelevant when there is no directory to read.
+    pub(super) fn skills_roots_now(&self) -> lca_tools::skills::SkillsRoots {
+        let mut roots = self.config.skills_roots.clone();
+        roots.project_trusted = !roots.project.as_os_str().is_empty()
+            && crate::lock(&self.grants).is_trusted_here(&roots.project);
+        roots
     }
 
     /// The stable-prefix boundary base (FR-CACHE-5): the index of this

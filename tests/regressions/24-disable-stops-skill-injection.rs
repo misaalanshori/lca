@@ -28,6 +28,7 @@ fn a_disabled_package_contributes_no_skills() {
 
     let mut roots = SkillsRoots {
         project: root.join("project"),
+        project_trusted: true,
         user: root.join("config/skills"),
         extensions,
         disabled: Vec::new(),

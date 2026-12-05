@@ -232,7 +232,7 @@ pub fn agent_system_prompt_for(
         flags.system_prompt.as_deref(),
         flags.append_system_prompt.as_deref(),
     )?;
-    let roots = crate::skills_roots(cwd, flags);
+    let roots = crate::skills_roots(cwd, flags, trusted);
     let collected = lca_tools::skills::collect(&roots);
     let advertised = collected.iter().any(|skill| skill.model_invocable);
     let catalog = advertised.then(|| lca_tools::skills::catalog(&collected));

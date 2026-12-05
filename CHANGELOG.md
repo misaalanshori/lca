@@ -7,6 +7,22 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Security
+- **An untrusted repository could offer skills, and a trigger word matched as a
+  substring** (gh #634). The class the memory/rules gate closed, in the one loader
+  it did not cover: `.lca/skills/**` was discovered by the host-side merge whatever
+  the trust state was, so a clone could put its own text into the system prompt's
+  skill catalog with no user action beyond opening the folder. The project source is
+  now gated on folder trust at the load (`SkillsRoots::project_trusted`, default
+  deny): an untrusted folder contributes no skill to the catalog, to matched
+  injection, or to `/skill:<name>`, and its directory is never read. The request that
+  withholds them says so once - "workspace skills are not loaded because this folder
+  is not trusted (run /trust to allow them)" - and the answer is asked per request,
+  so `/trust` mid-session lands on the next one. Your own `~/.lca/skills` and
+  installed packages are not gated. The `skills` extension gates its own
+  `.lca/skills` read the same way through `lca:host/trust`. Separately, a `match:`
+  word now matches only as a whole word: `git` was offered for `digital`, `cat` for
+  `concatenate`, and a wrong-skill selection reads downstream as the model
+  hallucinating instructions.
 - **The WASM runtime moved to `wasmtime` 50.0.4 for twelve RUSTSEC advisories against the
   49 line** (gh #642). The advisories - memory corruption when a non-exported module from a
   component is instantiated, Cranelift spillslot and jump-offset overflows, a `table.grow`

@@ -279,3 +279,36 @@ fn a_crlf_file_parses_the_same_as_an_lf_one() {
     assert_eq!(crlf.body, "Run it.", "the body loses its carriage returns");
     assert_eq!(lf.body, crlf.body);
 }
+
+// Verifies: gh #634 - a trigger word matches only as a **whole word**. The
+// substring rule offered a skill keyed `git` for `digital`, which reads as the
+// model inventing instructions. Both loaders call this one rule, so the row
+// belongs beside the shared parser. Case folding is the caller's (`skill_matches`
+// lowercases the message and the parser lowercases `match:`), which is why no
+// fixture here is mixed-case.
+#[test]
+fn a_trigger_word_matches_only_as_a_whole_word() {
+    use lca_protocol::skills::contains_word;
+    for (haystack, word, expected) in [
+        ("git commit -m x", "git", true),
+        ("please run git", "git", true),
+        ("(git)", "git", true),
+        ("git-mode LLC", "git", true),
+        ("digital marketing", "git", false),
+        ("gitlab is hosting", "git", false),
+        ("legit answer", "git", false),
+        ("git_commit", "git", false),        // `_` continues a word
+        ("use git\u{2014}now", "git", true), // an em dash is a boundary
+        ("open a pull request now", "pull request", true),
+        ("open a pull requests now", "pull request", false),
+        ("digital, then git", "git", true), // one embedded hit, one whole word
+        ("", "git", false),
+        ("git", "", false),
+    ] {
+        assert_eq!(
+            contains_word(haystack, word),
+            expected,
+            "contains_word({haystack:?}, {word:?})"
+        );
+    }
+}

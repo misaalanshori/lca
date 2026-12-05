@@ -180,6 +180,38 @@ fn parse_headerless(text: &str, fields: &mut Fields) -> usize {
     text.len()
 }
 
+/// Whether `word` occurs in `haystack` as a whole word.
+///
+/// Gh #634: a trigger word is a **word**, not a substring. Without the boundary
+/// rule a skill keyed `git` fired on `digital` and a skill keyed `cat` fired on
+/// `concatenate` - a wrong-skill selection that reads downstream as the model
+/// hallucinating instructions. The rule: the characters immediately before and
+/// after the occurrence are not word characters (alphanumeric or `_`), so
+/// `git commit`, `run git`, `(git)` and `git-mode` match while `digital`,
+/// `gitlab` and `legit` do not. A multi-word trigger (`pull request`) matches as
+/// a phrase under the same two-sided rule.
+///
+/// Both sides arrive lowercased ([`parse_skill_text`] lowercases `match:`; the
+/// caller lowercases the message), so the comparison is case-insensitive without
+/// per-call allocation.
+pub fn contains_word(haystack: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    haystack.match_indices(word).any(|(at, _)| {
+        let before = haystack.get(..at).and_then(|head| head.chars().next_back());
+        let after = haystack
+            .get(at + word.len()..)
+            .and_then(|tail| tail.chars().next());
+        before.is_none_or(|ch| !is_word_char(ch)) && after.is_none_or(|ch| !is_word_char(ch))
+    })
+}
+
+/// A character that continues a word for [`contains_word`]'s boundary rule.
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 /// Parse one `SKILL.md`. Two dialects, and the difference between them is the
 /// answer to gh #304.
 ///

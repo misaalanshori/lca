@@ -1070,7 +1070,7 @@ fn wire(
         model_context_window,
         completion_backend,
         system_prompt,
-        skills_roots: skills_roots(cwd, flags),
+        skills_roots: skills_roots(cwd, flags, trusted_now),
         skills_inject_matched: config.skills_inject_matched(),
         edit_requires_read: config.tool_edit_requires_read(),
         auto_resize_images: config.images_auto_resize(),

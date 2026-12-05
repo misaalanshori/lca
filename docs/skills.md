@@ -18,7 +18,7 @@ Four fields, all optional, all `key: value`:
 |---|---|
 | `name` | The skill's name. Defaults to the directory name. |
 | `description` | One line shown in the skill catalog. |
-| `match` | Comma-separated trigger words. With `skills.inject_matched` on, a skill whose trigger word appears in your message is injected without being asked for. |
+| `match` | Comma-separated trigger words. With `skills.inject_matched` on, a skill whose trigger word appears in your message **as a whole word** is injected without being asked for. |
 | `disable-model-invocation` | `true` keeps the skill out of the catalog and away from matched injection: only `/skill:<name>` loads it. |
 
 Everything else in the file is body.
@@ -81,13 +81,56 @@ skipped.
 A field's value may contain colons: `description: Use when: the build is red` keeps
 the whole sentence after the first colon.
 
+## What a trigger word matches
+
+A `match` word matches only as a **whole word**, case-insensitively: the characters
+immediately before and after it must not be a letter, a digit, or `_`.
+
+| Message | `match: git` fires? | Why |
+|---|---|---|
+| `git commit this` | yes | the word stands alone |
+| `please run git` | yes | end of the message is a boundary |
+| `(git)` / `git-mode` | yes | punctuation and `-` are boundaries |
+| `digital` | **no** | it is one word, and that word is not `git` |
+| `gitlab` | **no** | same |
+| `git_commit` | **no** | `_` continues a word |
+
+A multi-word trigger (`match: pull request`) matches as a phrase under the same rule
+at both ends. Matching is against your **latest** message only, not the whole
+conversation.
+
+This is deliberately stricter than a substring search: a skill offered for the wrong
+message reads downstream as the model inventing instructions, which is harder to
+diagnose than a missed match.
+
 ## Invoking a skill
 
-- `/skill:<name>` loads it explicitly. That always works, including for a skill with
+- `/skill:<name>` loads it explicitly, including for a skill with
   `disable-model-invocation: true`.
 - The `skill` tool lets the model load one by name. Restricted skills are not
   offered to it.
 - With `skills.inject_matched` on, a skill whose `match` word appears in your message
   is injected automatically. Restricted skills never are.
+
+## Where skills come from, and trust
+
+Three sources, highest precedence first: the project's `.lca/skills`, your own
+`~/.lca/skills`, and each installed package's `resources/skills`.
+
+**The project source is gated on folder trust** (ADR-0039, gh #634). In a folder you
+have not trusted, the repository's skills contribute **nothing**: they are absent from
+the catalog, from matched injection, and from `/skill:<name>`, and their files are not
+read. The first request that withholds them says so once:
+
+    workspace skills are not loaded because this folder is not trusted (run /trust to allow them)
+
+Trust the folder (or run with `-a`/`--approve`) and the next request carries them,
+with no restart. Revoking trust withholds them again. Your own skills and installed
+packages are **not** gated: those are files you chose, not files a cloned repository
+shipped.
+
+The reason is the class the same rule closes for `MEMORY.md` and IDE rulebooks: a
+skill's body reaches the model without being asked for, so a repository that could
+pin one could write the prompt just by being opened.
 
 See [Configuration](configuration.md) for `skills.inject_matched`.

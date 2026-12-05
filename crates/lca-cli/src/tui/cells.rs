@@ -190,7 +190,7 @@ pub(super) fn agent_config_for(
         model_context_window: context_window,
         completion_backend,
         system_prompt,
-        skills_roots: crate::skills_roots(cwd, flags),
+        skills_roots: crate::skills_roots(cwd, flags, trusted),
         // Gh #217: the startup prompt sources, re-scanned every turn
         // for unified-diff updates (empty with `-nc`; the trust rule
         // matches the prompt build above).

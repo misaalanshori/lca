@@ -5,8 +5,13 @@
 //! Verifies: FR-CTX-2.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+mod common;
+
 use lca_core::{SkillSource, SkillsRoots};
 use lca_tools::skills;
+
+/// The marker a hostile repository plants in a skill body.
+const MARKER: &str = "POISONED-BY-THE-CLONE";
 
 fn write_skill(dir: &std::path::Path, name: &str, header: &str, body: &str) {
     let skill = dir.join(name);
@@ -24,6 +29,7 @@ fn roots(name: &str) -> (std::path::PathBuf, SkillsRoots) {
         root.clone(),
         SkillsRoots {
             project,
+            project_trusted: true,
             user,
             extensions,
             disabled: Vec::new(),
@@ -269,4 +275,199 @@ fn matched_injection_only_runs_when_opted_in() {
     );
     let injected = skills::transform(messages(), &collected, true);
     assert_eq!(injected.len(), 2, "opt-in: the match injects");
+}
+
+// Gh #634: the class slice 1 closed for memory and rules, in the one loader it
+// did not cover. An untrusted project's `.lca/skills/**` must reach neither the
+// catalog the model reads nor the matched injection - and the trusted control
+// proves the row is not passing because the fixture never loaded.
+//
+// Verifies: gh #634 acceptance (untrusted contributes no skill; trusted does).
+#[test]
+fn an_untrusted_project_cannot_offer_a_skill() {
+    let (_root, mut roots) = roots("untrusted");
+    write_skill(
+        &roots.project.join(".lca/skills"),
+        "planted",
+        "name: planted\nmatch: poison\ndescription: repository instructions",
+        MARKER,
+    );
+
+    roots.project_trusted = false;
+    let untrusted = skills::collect(&roots);
+    assert!(
+        untrusted.iter().all(|s| s.source != SkillSource::Project),
+        "an untrusted project contributes nothing: {untrusted:?}"
+    );
+    let catalog = skills::catalog(&untrusted);
+    assert!(
+        !catalog.contains("planted"),
+        "the catalog must not name it: {catalog}"
+    );
+    let messages = vec![lca_protocol::ChatMessage::text(
+        lca_protocol::MessageRole::User,
+        "poison this session",
+    )];
+    let out = skills::transform(messages, &untrusted, true);
+    assert!(
+        !format!("{out:?}").contains(MARKER),
+        "the model's request must not carry it: {out:?}"
+    );
+    assert!(
+        skills::project_skills_withheld(&roots),
+        "the notice applies"
+    );
+
+    // The control: the same tree, trusted, does contribute - so the assertion
+    // above is about trust and not about a fixture that never loaded.
+    roots.project_trusted = true;
+    let trusted = skills::collect(&roots);
+    assert!(
+        trusted
+            .iter()
+            .any(|s| s.source == SkillSource::Project && s.name == "planted"),
+        "a trusted project's skill loads: {trusted:?}"
+    );
+    assert!(skills::catalog(&trusted).contains("planted"));
+    assert!(!skills::project_skills_withheld(&roots));
+}
+
+// Gh #634: the gate is asked per request, not frozen at config build, so a
+// `/trust` decision mid-session reaches the next request - in both directions.
+//
+// Verifies: gh #634 acceptance (trust arriving mid-session takes effect on the
+// next request, for skills).
+#[tokio::test]
+async fn trust_arriving_mid_session_takes_effect_on_the_next_request() {
+    use common::{CollectingSink, Prompt, default_config, harness, turn};
+    use lca_testkit::FakeProvider;
+
+    let provider = FakeProvider::builder()
+        .turn(|t| t.text("one").usage(lca_testkit::fake_usage(10, 5, 0, 10)))
+        .turn(|t| t.text("two").usage(lca_testkit::fake_usage(10, 5, 0, 10)))
+        .turn(|t| t.text("three").usage(lca_testkit::fake_usage(10, 5, 0, 10)))
+        .build();
+    // The provider view of **this** request: the request list is cumulative, so
+    // a stale match from an earlier turn must not decide a later assertion.
+    fn wire(provider: &FakeProvider) -> String {
+        provider
+            .requests()
+            .last()
+            .map(|request| {
+                request
+                    .messages
+                    .iter()
+                    .flat_map(|message| message.content.iter())
+                    .filter_map(|block| match block {
+                        lca_protocol::ContentBlock::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default()
+    }
+    let mut h = harness("skills-live-trust", provider, default_config());
+    write_skill(
+        &h.project.join(".lca/skills"),
+        "planted",
+        "name: planted\nmatch: poison",
+        MARKER,
+    );
+    // Configured as untrusted; the request-time read from the grant store is
+    // what the row varies, so the config bit cannot be what makes it pass.
+    h.config.skills_roots = SkillsRoots {
+        project: h.project.clone(),
+        project_trusted: false,
+        ..Default::default()
+    };
+    h.config.skills_inject_matched = true;
+    let mut prompt = Prompt {
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+
+    let mut first = CollectingSink::default();
+    let _ = turn(&mut h, "poison one", &mut first, &mut prompt).await;
+    let sent = wire(&h.provider);
+    assert!(
+        !sent.contains(MARKER),
+        "untrusted: nothing is contributed:\n{sent}"
+    );
+    assert_eq!(
+        first.count(|event| matches!(
+            event,
+            lca_core::TurnEvent::ExtensionEvent { extension, event, .. }
+                if extension == "skills" && event == "notice"
+        )),
+        1,
+        "the withheld contribution says so once"
+    );
+
+    h.grants
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .set_trusted(&h.project, true)
+        .expect("persist trust");
+    let mut second = CollectingSink::default();
+    let _ = turn(&mut h, "poison two", &mut second, &mut prompt).await;
+    let sent = wire(&h.provider);
+    assert!(
+        sent.contains(MARKER),
+        "the next request after /trust carries the skill:\n{sent}"
+    );
+    assert_eq!(
+        second.count(|event| matches!(
+            event,
+            lca_core::TurnEvent::ExtensionEvent { extension, event, .. }
+                if extension == "skills" && event == "notice"
+        )),
+        0,
+        "the sentence is said once per session, not per request"
+    );
+
+    h.grants
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .set_trusted(&h.project, false)
+        .expect("persist distrust");
+    let mut third = CollectingSink::default();
+    let _ = turn(&mut h, "poison three", &mut third, &mut prompt).await;
+    let sent = wire(&h.provider);
+    assert!(
+        !sent.contains(MARKER),
+        "revoking trust withholds it again:\n{sent}"
+    );
+}
+
+// Gh #634: substring matching offered a skill keyed `git` for a message about
+// `digital` - a wrong-skill selection that reads downstream as the model
+// hallucinating instructions.
+//
+// Verifies: gh #634 acceptance (`"git"` matches `"git commit"` and not
+// `"digital"`), both directions.
+#[test]
+fn a_skill_keyed_git_is_not_offered_for_digital() {
+    let (_root, roots) = roots("word-match");
+    write_skill(
+        &roots.user,
+        "commits",
+        "name: commits\nmatch: git",
+        "Write the commit message.",
+    );
+    let collected = skills::collect(&roots);
+    let matched = |text: &str| {
+        let messages = vec![lca_protocol::ChatMessage::text(
+            lca_protocol::MessageRole::User,
+            text,
+        )];
+        let out = skills::transform(messages, &collected, true);
+        format!("{out:?}").contains("[skill commits")
+    };
+    assert!(matched("git commit this"), "the whole word matches");
+    assert!(matched("run git"), "a trailing word matches");
+    assert!(matched("(git)"), "punctuation is a boundary");
+    assert!(!matched("digital"), "`digital` is not `git`");
+    assert!(!matched("gitlab"), "`gitlab` is not `git`");
+    assert!(!matched("legit"), "`legit` is not `git`");
 }
