@@ -405,3 +405,155 @@ fn escape_sequences_from_the_program_never_reach_the_row() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Gh #634 slice 2: the session's end is a transition, and the widget's keys win
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #634 slice 2 - **the exit code is the child's, and the handle is
+// released.**
+//
+// The old EOF path observed `Some(0)` unconditionally - a program that exited 3
+// was reported as 0 - never called `pty_wait`, so the child was neither reaped
+// nor released from the engine's table, and left the dead handle installed for
+// the next frame to read.
+#[test]
+fn the_example_reports_a_pty_exit_code_and_releases_its_handle() {
+    let cap = sandbox("exit-code");
+    let handle = ui_example::UiExample::new(cap.clone());
+    let _ = panel_lines(&handle);
+    let running = handle
+        .panel_session()
+        .expect("the first frame started the session");
+
+    // The same shell syntax on both platforms: `exit N` is a built-in in POSIX
+    // shells and in `cmd.exe` alike, unlike the `;`-separated compound the other
+    // row needs.
+    let _ = type_and_wait(&handle, "exit 3");
+
+    // The end is an OS event: wait for the render path to observe it, bounded.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut state = handle.session_state();
+    while std::time::Instant::now() < deadline {
+        state = handle.session_state();
+        if matches!(state, ui_example::SessionState::Ended { .. }) {
+            break;
+        }
+        let _ = panel_lines(&handle);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(
+        state,
+        ui_example::SessionState::Ended { code: 3 },
+        "the panel reports the child's own exit status, not a hardcoded success"
+    );
+    assert!(
+        !handle_alive(&cap, running),
+        "the pty handle was released (a `pty_wait` reaps and removes it), so \
+         nothing in the engine's table still names the dead session"
+    );
+    let panel = panel_lines(&handle);
+    assert!(
+        panel.contains("session ended (exit 3)"),
+        "and the panel says so: {panel:?}"
+    );
+}
+
+// Verifies: gh #634 slice 2 - **a finished session is not reused**, and a key
+// does not write into a handle that no longer exists.
+//
+// Two halves: with the session over, `panel_session()` is `None` (the old
+// `Option<SessionHandle>` stayed `Some` forever) and a keystroke is not written;
+// then `enter` starts a *fresh* session, which is the only way back to a live
+// program short of reopening the panel.
+#[test]
+fn a_dead_example_session_is_not_reused() {
+    let cap = sandbox("no-reuse");
+    let handle = ui_example::UiExample::new(cap.clone());
+    let _ = panel_lines(&handle);
+    let first = handle.panel_session().expect("a session started");
+    let _ = type_and_wait(&handle, "exit");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline
+        && !matches!(
+            handle.session_state(),
+            ui_example::SessionState::Ended { .. }
+        )
+    {
+        let _ = panel_lines(&handle);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(
+        handle.panel_session(),
+        None,
+        "no live session survives the child's exit"
+    );
+
+    // A plain key is not written anywhere: the state does not change and the
+    // panel still says the session is over.
+    let _ = handle
+        .on_ui_event(
+            "panel",
+            &lca_protocol::UiInput::Key {
+                key: "x".to_string(),
+            },
+        )
+        .expect("event");
+    assert!(
+        matches!(
+            handle.session_state(),
+            ui_example::SessionState::Ended { .. }
+        ),
+        "a keystroke does not revive a dead session"
+    );
+
+    // `enter` asks for another one, and the next frame really starts it.
+    let _ = handle
+        .on_ui_event(
+            "panel",
+            &lca_protocol::UiInput::Key {
+                key: "enter".to_string(),
+            },
+        )
+        .expect("event");
+    assert_eq!(
+        handle.session_state(),
+        ui_example::SessionState::NotStarted,
+        "the panel is ready to start another session"
+    );
+    let _ = panel_lines(&handle);
+    let second = handle.panel_session().expect("a new session started");
+    assert_ne!(second, first, "and it is a new pty, not the dead handle");
+}
+
+// Verifies: gh #634 slice 2 - **the widget's own key wins over the pty.**
+//
+// `m` is the key the panel's footer advertises for the modal, and it was
+// unreachable: the "is there a session" guard ran before `handle_event`, so every
+// key - `m` included - was typed into the shell and `UiEffect::OpenModal` was
+// never returned. The panel's promise is that a key the widget binds is the
+// widget's, and the rest go to the program.
+#[test]
+fn the_example_opens_its_modal() {
+    let cap = sandbox("open-modal");
+    let handle = ui_example::UiExample::new(cap.clone());
+    let _ = panel_lines(&handle);
+    assert!(
+        handle.panel_session().is_some(),
+        "a live session is exactly the case that used to shadow the binding"
+    );
+    let effect = handle
+        .on_ui_event(
+            "panel",
+            &lca_protocol::UiInput::Key {
+                key: "m".to_string(),
+            },
+        )
+        .expect("event");
+    assert_eq!(
+        effect,
+        lca_protocol::UiEffect::OpenModal,
+        "`m` opens the modal the footer advertises"
+    );
+}

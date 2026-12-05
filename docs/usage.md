@@ -386,6 +386,29 @@ writing. The status line reads `done: truncated`, and in headless mode the envel
 `stop_reason` is `length` with exit code 0, because a partial answer is a partial
 answer, not a failed run.
 
+### Auto-format after a write
+
+The bundled `formatter` extension runs your project's formatter over a file that
+`write`, `edit` or `hash_edit` just changed: `rustfmt`, `gofmt`, `zig fmt`,
+`ruff`/`black`, `biome`/`prettier`, picked by extension and by the config files
+present. `/formatter off` stops it, `/formatter on` starts it again, and
+`/formatter run <path>` formats one file on demand (a path under `target/`,
+`.git/`, or `node_modules/` is refused with the reason, never rewritten).
+
+**A formatter never fails a turn, and it never holds one.** If the binary is
+missing, refuses, exits non-zero, or is turned off, the result the model sees is
+exactly what the tool wrote — formatting is a side effect on the file, never a
+rewrite of the answer. And the whole attempt has **one ten-second budget**: a
+formatter that stops reading its input, or simply never exits, is killed and
+reaped at ten seconds, the file is left as the tool wrote it, and the turn carries
+on. Before this, a wedged formatter hung the turn for as long as it lived, because
+the bounded part was the stderr read and the unbounded part was the wait after it.
+
+The switch is one piece of state the whole extension shares: in the WASM build the
+command world and the hook world are separate instances, so "is the formatter on"
+lives in the extension's own state bag rather than in a variable one instance
+holds and the other cannot see.
+
 ### Permission rules
 
 `/permissions deny read muffin-recipe.txt` refuses any read of that file, and

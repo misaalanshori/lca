@@ -20,6 +20,11 @@ world command {
   // what raises them (FR-PERM-3).
   import lca:host/completion@0.7.0;
   import lca:host/fs@0.7.0;
+  // Gh #634 slice 2: the extension's own state bag, always granted, so a command
+  // can persist a switch its **other worlds** will read (`/formatter off`). The
+  // worlds are separate instances with separate memories, so this bag is the
+  // only authority two worlds can share. Additive for guests built before it.
+  import lca:host/state@0.7.0;
   export command-spec;
   export invoke;
 }

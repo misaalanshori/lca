@@ -807,6 +807,9 @@ mod wasm_hook {
         export_macro_name: "export_hash_edit_hook",
         with: {
             "lca:host/log@0.7.0": generate,
+            // Gh #634 slice 2: the hooks world imports `state` (a switch the
+            // command world writes must be readable from the hook).
+            "lca:host/state@0.7.0": generate,
         },
     });
 

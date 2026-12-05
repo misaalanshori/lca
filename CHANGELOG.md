@@ -116,6 +116,34 @@ Dates are UTC.
   A writer that cannot get the lock says so after two seconds instead of hanging.
 
 ### Fixed
+- **A formatter that never exits could hang a turn for ever** (gh #634 slice 2).
+  The extension's stderr read was bounded (2 s) and the `process.wait` that
+  followed it was not, so a formatter that stopped reading its stdin - or simply
+  never exited - held the turn open for as long as it lived: a hook runs
+  synchronously inside a turn, and the wait had no deadline. The whole attempt now
+  has **one ten-second clock** for the wait and the read, and on expiry the child
+  is **killed and waited for** (the wait is the reap, so no zombie) and the result
+  is a warning: the file stays exactly as the tool wrote it and the turn carries
+  on. `docs/usage.md` states the promise.
+- **`/formatter off` did nothing in the WASM build** (gh #634 slice 2). A WASM
+  extension's worlds are separate instances with separate memories, so the command
+  world's `off` wrote a guest `static` the `hooks-tool-result` world could never
+  read - the switch was a no-op or a coin flip depending on which instance ran
+  first. The switch now lives in the extension's own state bag (the `state` import,
+  always granted), written by the command and read by the hook; the two worlds
+  gained that import on the 0.7 line (additive; `wit/CHANGELOG.md`).
+- **The panel example leaked its pty, reported every exit as success, and could
+  not open its own modal** (gh #634 slice 2). On end-of-file the panel hardcoded
+  `exit 0`, never called `pty_wait` (so the child was neither reaped nor released
+  from the engine's table) and kept the dead handle installed for the next frame;
+  `m` - the key its footer advertises - was typed into the shell because the
+  session guard ran before the widget's bindings, so the modal was unreachable; and
+  an unterminated escape sequence latched the parser (a lone `ESC` ate the next
+  character, an unterminated OSC swallowed everything after it). The session is now
+  an explicit state machine (`NotStarted`/`Running`/`Ended { code }`) that reports
+  the child's own status and releases the handle, the widget's keys win over the
+  program's input, and the screen carries an unfinished sequence into the next
+  chunk instead of letting it consume what follows.
 - **A click on a filtered `/settings` list selected - and could write - the
   wrong row, and a stale `Ctrl+C` could exit the agent on one press** (gh #637).
   (1) The settings picker's selection was documented as a position in the

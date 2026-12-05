@@ -172,7 +172,11 @@ fn a_bare_run_command_spawns_no_formatter_for_generated_content() {
         fn wait(&self, _handle: u32) -> Result<i32, String> {
             Ok(0)
         }
-        fn read_stderr(&self, _handle: u32) -> String {
+        fn has_exited(&self, _handle: u32) -> bool {
+            true
+        }
+        fn kill(&self, _handle: u32) {}
+        fn read_stderr(&self, _handle: u32, _budget: std::time::Duration) -> String {
             String::new()
         }
     }
@@ -215,7 +219,11 @@ fn an_explicitly_named_generated_path_is_refused_and_not_spawned() {
         fn wait(&self, _handle: u32) -> Result<i32, String> {
             Ok(0)
         }
-        fn read_stderr(&self, _handle: u32) -> String {
+        fn has_exited(&self, _handle: u32) -> bool {
+            true
+        }
+        fn kill(&self, _handle: u32) {}
+        fn read_stderr(&self, _handle: u32, _budget: std::time::Duration) -> String {
             String::new()
         }
     }

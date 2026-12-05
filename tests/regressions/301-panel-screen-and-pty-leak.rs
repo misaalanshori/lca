@@ -122,8 +122,13 @@ fn the_panel_is_drawn_from_kept_state_not_from_this_frame_s_read() {
         body.contains("screen.observe"),
         "every panel frame feeds the rolling screen:\n{body}"
     );
+    // Gh #634 slice 2 retargeted this string, not the claim: the session field is
+    // a `SessionState` now (`NotStarted`/`Running`/`Ended { code }`), so the store
+    // is asked for its live half. What the row asserts is unchanged - the tree is
+    // built **with the screen**, because a tree built without it cannot show the
+    // output a later frame redraws.
     assert!(
-        body.contains("panel_nodes(session.as_ref(), Some(&screen))"),
+        body.contains("panel_nodes(session.live().as_ref(), Some(&screen))"),
         "and draws the screen, not the chunk:\n{body}"
     );
     assert!(

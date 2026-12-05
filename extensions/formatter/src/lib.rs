@@ -149,6 +149,17 @@ pub fn extract_path(tool: &str, arguments: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The whole call's budget, from spawn to reap (gh #634 slice 2).
+///
+/// A formatter is an **optional improvement**, so its cost must be bounded the
+/// way its failure already is (a warning plus an untouched result). Ten seconds
+/// is generous for formatting one file - the slowest real formatter on a large
+/// source file measured well inside it - and short enough that a formatter which
+/// never exits, or never reads the file it was handed, costs a turn ten seconds
+/// rather than the turn itself. There is one clock for the wait and the stderr
+/// read, because two independently bounded waits still add up to a hang.
+pub const FORMAT_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// What the hook did with one tool result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookOutcome {
@@ -183,7 +194,20 @@ pub trait ProcessView {
     /// is why [`Self::read_stderr`] must be called *before* it: after the wait
     /// there is nothing left to read, and a failing formatter's own words are
     /// lost (gh #284).
+    ///
+    /// It is also the **reap**: the host reaps the child when the handle is
+    /// taken, so a formatter that is killed on the budget must still be waited
+    /// for afterwards (gh #634 - a timeout-only fix leaves a zombie).
     fn wait(&self, handle: u32) -> Result<i32, String>;
+
+    /// Whether the child has exited, **without** reaping it (gh #634: the peek
+    /// the budget polls; the engine's `process_has_exited` does not take the
+    /// handle, so the tail is still readable afterwards).
+    fn has_exited(&self, handle: u32) -> bool;
+
+    /// Kill the child's process tree (gh #634: the budget's expiry). The handle
+    /// stays in the table until [`Self::wait`], which is what reaps it.
+    fn kill(&self, handle: u32);
     /// What the handle has **already** written to stderr - the failing
     /// formatter's own words - without waiting (gh #284).
     ///
@@ -203,7 +227,10 @@ pub trait ProcessView {
     /// is stated rather than hidden: an unreadable handle still reports an empty
     /// tail, exactly as it did before (it just no longer reports it *because the
     /// tail was hardcoded*), and the warning's copy is unchanged.
-    fn read_stderr(&self, handle: u32) -> String;
+    ///
+    /// `budget` is what is left of [`FORMAT_BUDGET`] when the read starts: the
+    /// read may not outlive the same clock the wait is on (gh #634).
+    fn read_stderr(&self, handle: u32, budget: std::time::Duration) -> String;
 }
 
 /// The filesystem surface the formatter needs: existence probes (to pick a
@@ -261,6 +288,28 @@ pub fn walk_workspace(fs: &dyn FsView, dir: &str) -> Vec<String> {
         }
     }
     files
+}
+
+/// Wait for `handle` to exit, polling until `deadline`; `false` when the clock
+/// ran out (gh #634 slice 2).
+///
+/// The peek is `has_exited`, which does not take the handle: the caller still
+/// needs it to kill, wait and read. Ten milliseconds is the same tick the stderr
+/// read uses, so a formatter's normal completion is not slowed down by the
+/// deadline's existence.
+fn wait_until_exit(process: &dyn ProcessView, handle: u32, deadline: std::time::Instant) -> bool {
+    loop {
+        if process.has_exited(handle) {
+            return true;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep(
+            std::time::Duration::from_millis(10).min(deadline.saturating_duration_since(now)),
+        );
+    }
 }
 
 /// The toggleable state: on by default, flipped by command.
@@ -349,13 +398,32 @@ impl FormatterState {
                 ));
             }
         };
+        // Gh #634 slice 2: **one clock for the whole call.** The read used to be
+        // bounded and the wait was not, so a formatter that stopped reading its
+        // stdin - or simply never exited - hung the turn forever: `wait` has no
+        // deadline in the engine, and a hook runs synchronously inside a turn.
+        let deadline = std::time::Instant::now() + FORMAT_BUDGET;
+        if !wait_until_exit(process, handle, deadline) {
+            // Expire it: kill the tree, then wait so the child is **reaped**
+            // rather than left as a zombie whose handle no one holds.
+            process.kill(handle);
+            let _ = process.wait(handle);
+            return HookOutcome::Warning(format!(
+                "{} did not finish within {}s for {path}; the file was left as the tool wrote it",
+                command.program,
+                FORMAT_BUDGET.as_secs()
+            ));
+        }
         // Gh #284: **read the tail before waiting**, because `wait` removes the
         // handle from the engine's table (`take_process`) and a closed handle can
         // never be read again. The read is non-blocking
         // (`process_read_stderr_buffered`), so it is safe against a child that is
         // still alive: it answers what has already been written rather than waiting
         // for a write that may never come.
-        let stderr = process.read_stderr(handle);
+        let stderr = process.read_stderr(
+            handle,
+            deadline.saturating_duration_since(std::time::Instant::now()),
+        );
         match process.wait(handle) {
             Ok(0) => HookOutcome::Formatted {
                 program: command.program,
@@ -488,6 +556,20 @@ mod native {
             self.process_wait(handle).map_err(|err| err.to_string())
         }
 
+        /// Gh #634: the non-consuming peek the budget polls. A refusal (a handle
+        /// a concurrent kill took) reads as "exited", so the caller stops waiting
+        /// and reports what the wait says.
+        fn has_exited(&self, handle: u32) -> bool {
+            self.process_has_exited(handle).unwrap_or(true)
+        }
+
+        /// Gh #634: the budget's expiry. Killing the tree is the engine's (a
+        /// formatter may have spawned children); the handle is reaped by the
+        /// `wait` that follows, which is the half that stops a zombie.
+        fn kill(&self, handle: u32) {
+            let _ = self.process_kill(handle);
+        }
+
         /// Gh #284: the failing formatter's own words, through gh #459's bounded
         /// read (`process_read_stderr_buffered`), which answers `Some(empty)` for a
         /// live child with nothing written and drains a closed pipe.
@@ -506,12 +588,17 @@ mod native {
         /// the handle, unlike `process_wait` - for at most two seconds, then takes
         /// whatever arrived. A formatter that wedges costs a bounded delay and a
         /// warning; it never turns a warning into a hang.
-        fn read_stderr(&self, handle: u32) -> String {
+        fn read_stderr(&self, handle: u32, budget: std::time::Duration) -> String {
             const TAIL_BYTES: usize = 2000;
             /// How long the read waits for the child's pipe to close. A formatter
             /// that is genuinely wedged must not turn a warning into a hang, so the
             /// wait is bounded and the tail is whatever arrived by then.
             const SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+            // Gh #634: the read may not outlive the whole call's clock. The child
+            // has already exited by the time this runs (the budget waited for
+            // it), so `SETTLE` is normally idle; the bound matters when the wait
+            // reported an exit and the pipe still had a writer.
+            let settle = SETTLE.min(budget);
             let started = std::time::Instant::now();
             // A live child may never close its pipe, and a buffered read of a live
             // child answers "nothing yet" - measured here: rustfmt writes its
@@ -521,7 +608,7 @@ mod native {
             // without removing the handle from the table (that is `process_wait`'s
             // job, which is exactly why this runs before it).
             while !self.process_has_exited(handle).unwrap_or(false) {
-                if started.elapsed() >= SETTLE {
+                if started.elapsed() >= settle {
                     break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -664,16 +751,22 @@ pub use native::Formatter;
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)] // generated wit-bindgen export shims
 mod wasm_mode {
-    use std::sync::atomic::AtomicBool;
 
-    // The hook world imports the log alone: no fs reads, no process
-    // spawns. The WASM half therefore decides (which formatter the
-    // file claims) and reports (host log + identity patch), while
-    // the actual spawn stays native-only. The command half toggles
-    // a guest-static flag and probes selection; `run` reports what
-    // would run rather than running it. Reduced, not hollow: every
-    // WASM answer matches the native decision for the same input.
-    static ENABLED: AtomicBool = AtomicBool::new(true);
+    // The hook world imports the log and the extension's own `state` bag: no fs
+    // reads, no process spawns. The WASM half therefore decides (which formatter
+    // the file claims) and reports (host log + identity patch), while the actual
+    // spawn stays native-only.
+    //
+    // **The switch has exactly one authority: the host's state bag** (gh #634
+    // slice 2). It used to be a guest `static`, and the command world and the
+    // hooks world are separate `Store`s - separate linear memories - so
+    // `/formatter off` wrote a flag the hook could never read. The key is the
+    // extension's own namespace (`state` is identity-scoped by the host), so no
+    // other extension can read or write it.
+    /// The one key both halves use. **Absent reads as on**: the extension ships
+    /// enabled and a fresh install has never written it, so `"0"` is the only
+    /// value that turns it off.
+    const ENABLED_KEY: &str = "enabled";
 
     mod wasm_hook {
         wit_bindgen::generate!({
@@ -682,12 +775,14 @@ mod wasm_mode {
             export_macro_name: "export_formatter_hook",
             with: {
                 "lca:host/log@0.7.0": generate,
+                // Gh #634 slice 2: the switch the command world writes.
+                "lca:host/state@0.7.0": generate,
             },
         });
 
         use exports::lca::ext::hook_tool_result::{Guest, ToolCall, ToolResult, ToolResultPatch};
         use lca::ext::types::ToolStatus;
-        use lca::host::log;
+        use lca::host::{log, state};
 
         pub struct FormatterHook;
 
@@ -697,7 +792,14 @@ mod wasm_mode {
                     content: None,
                     is_error: None,
                 };
-                if !super::ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                // Gh #634 slice 2: the switch is host state, not a guest
+                // `static`, because this world and the command world are
+                // different instances with different memories.
+                let on = match state::read(super::ENABLED_KEY) {
+                    Some(bytes) => bytes != b"0",
+                    None => true,
+                };
+                if !on {
                     return none;
                 }
                 if outcome.status != ToolStatus::Ok {
@@ -736,6 +838,7 @@ mod wasm_mode {
                 "lca:host/types@0.7.0": generate,
                 "lca:host/completion@0.7.0": generate,
                 "lca:host/fs@0.7.0": generate,
+                "lca:host/state@0.7.0": generate,
             },
         });
 
@@ -794,14 +897,14 @@ mod wasm_mode {
                 let word = argument.split_whitespace().next().unwrap_or("");
                 let effect = match word {
                     "on" => {
-                        super::ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+                        let _ = lca::host::state::write(super::ENABLED_KEY, b"1");
                         Effect::ShowWidget(
                             "formatter: on (wasm decisions only; spawning stays native)"
                                 .to_string(),
                         )
                     }
                     "off" => {
-                        super::ENABLED.store(false, std::sync::atomic::Ordering::Relaxed);
+                        let _ = lca::host::state::write(super::ENABLED_KEY, b"0");
                         Effect::ShowWidget("formatter: off".to_string())
                     }
                     _ => Effect::ShowWidget(

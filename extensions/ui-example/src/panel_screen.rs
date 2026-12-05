@@ -41,6 +41,14 @@
 //! sandboxed extension must never hand the terminal a sequence), so an
 //! unsanitised panel shows escape debris where the author meant colour.
 
+/// How long an unfinished escape sequence may be held before its introducer is
+/// dropped and the payload shown as text (gh #634 slice 2).
+///
+/// Longer than any real sequence the panel can receive (a CSI is a handful of
+/// bytes, an OSC title a few dozen), so hitting it means the sequence is never
+/// going to finish - at which point holding it would swallow all later output.
+pub const MAX_PENDING_BYTES: usize = 1024;
+
 /// The most bytes the screen keeps, oldest dropped first.
 ///
 /// See the module docs: four panels of scrollback at a generous cell width, and
@@ -79,10 +87,21 @@ pub fn ended_label(code: i32) -> String {
 /// can re-render as many times as the ticker asks.
 #[derive(Debug, Default)]
 pub struct PanelScreen {
-    /// The kept output, raw (escape sequences intact) - stripped on the way out,
-    /// so an incomplete sequence at the end completes on the next chunk instead
-    /// of being lost.
+    /// The kept output with escape sequences **already removed**, so trimming
+    /// and drawing never cut a sequence in half.
     text: String,
+    /// A trailing fragment that opens a sequence nothing has finished yet
+    /// (`"\x1b"`, `"\x1b["`, `"\x1b]0;ti"`), held for the next chunk (gh #634
+    /// slice 2).
+    ///
+    /// Re-parsing a *raw* buffer each frame could not do this: a lone `\x1b`
+    /// stayed in the text and was then read as the first byte of a two-byte
+    /// sequence with whatever arrived next, so an unfinished escape ate the
+    /// character after it - and an unterminated OSC swallowed everything after
+    /// it forever. The carry is dropped once it passes [`MAX_PENDING_BYTES`],
+    /// which is what stops a program that never terminates its OSC from
+    /// silencing the panel for good.
+    pending: String,
     /// The program's exit code once it has exited.
     ended: Option<i32>,
     /// Whether anything was ever dropped, so the panel can say that the history
@@ -115,14 +134,33 @@ impl PanelScreen {
         // `from_utf8_lossy` renders that as U+FFFD - a visible, honest mojibake
         // for one cell, rather than a second byte-level representation of the
         // same text kept in step with this one.
-        self.text.push_str(&String::from_utf8_lossy(chunk));
+        let mut buffer = std::mem::take(&mut self.pending);
+        buffer.push_str(&String::from_utf8_lossy(chunk));
+        let (text, rest) = split_complete(&buffer);
+        self.text.push_str(&text);
+        self.pending = rest;
+        // A sequence that never terminates is not something to hold for ever:
+        // past the cap the introducer is dropped and its payload is shown as
+        // text, which is worse to read than a clean line and far better than a
+        // panel that has gone permanently silent.
+        if self.pending.len() > MAX_PENDING_BYTES {
+            let mut tail = std::mem::take(&mut self.pending);
+            // Drop the introducer (one byte) and treat the rest as output.
+            tail.remove(0);
+            let (text, rest) = split_complete(&tail);
+            self.text.push_str(&text);
+            self.pending = rest;
+        }
         self.trim();
     }
 
     /// The retained output with escape sequences removed.
     #[must_use]
     pub fn text(&self) -> String {
-        strip_ansi(&self.text)
+        // `self.text` holds no escape sequences (they are removed as they
+        // arrive), so this is the buffer itself. `pending` is deliberately not
+        // drawn: an unfinished sequence has nothing to show yet.
+        self.text.clone()
     }
 
     /// The output as display rows, oldest first, at most [`PANEL_BODY_ROWS`] of
@@ -250,10 +288,29 @@ fn sequence_len(text: &str) -> Option<usize> {
                 .filter(|at| rest.as_bytes().get(at + 1) == Some(&b'\\'))
                 .map(|at| at + 4)
         }
-        // Every other escape takes exactly one more byte.
-        _ => Some(2),
+        // Every other escape takes exactly one more byte - **when that byte is
+        // one a two-byte escape uses** (gh #634 slice 2). A bare ESC followed by
+        // an ordinary character is a stray control byte (a program began a
+        // sequence and never finished it, then printed text), so the ESC is
+        // dropped on its own and the character survives. Treating every
+        // printable character as a final is how one unfinished escape used to
+        // eat the first letter of everything after it.
+        _ => match bytes.get(1) {
+            // Nothing after it yet: wait for the next chunk.
+            None => None,
+            Some(next) if ESC_FOLLOWERS.contains(next) => Some(2),
+            Some(_) => Some(1),
+        },
     }
 }
+
+/// The bytes that may follow a bare `ESC` and still belong to the sequence: the
+/// assigned single-character finals and the control/designator introducers.
+///
+/// Everything else after an `ESC` is text (see [`sequence_len`]). The list is
+/// deliberately explicit rather than a range: a range would swallow the next
+/// character of ordinary output.
+const ESC_FOLLOWERS: &[u8] = b"()*+-#%./0123456789<=>NOPSTVWXZ\\]^_cDEMH";
 
 /// Remove escape sequences from terminal output, dropping an incomplete one at
 /// the end (it completes on a later chunk).
@@ -264,19 +321,31 @@ fn sequence_len(text: &str) -> Option<usize> {
 /// debris, because that sanitizer renders a control character as visible text.
 #[must_use]
 pub fn strip_ansi(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(esc) = rest.find('\x1b') {
+    split_complete(text).0
+}
+
+/// Split one buffer into (drawable text, an unfinished trailing fragment).
+///
+/// The second half is what [`PanelScreen::observe`] carries into the next chunk.
+/// A sequence that starts but does not finish inside `input` is *held*, not
+/// discarded: the bytes after its introducer are its payload, so drawing them
+/// would be debris and dropping them would lose output once the sequence ends.
+fn split_complete(input: &str) -> (String, String) {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    loop {
+        let Some(esc) = rest.find('\x1b') else {
+            out.push_str(rest);
+            return (out, String::new());
+        };
         out.push_str(&rest[..esc]);
         let tail = &rest[esc..];
         match sequence_len(tail) {
             Some(len) => rest = &tail[len..],
-            // Incomplete: nothing after it can be drawn yet.
-            None => return out,
+            // Unfinished: hold everything from the introducer on.
+            None => return (out, tail.to_string()),
         }
     }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]
@@ -477,6 +546,51 @@ mod tests {
         assert_eq!(screen.text(), "a", "the half sequence is not drawn");
         screen.observe(b"1mb\n", None);
         assert_eq!(screen.text(), "ab\n", "and it never becomes debris");
+    }
+
+    // Verifies: gh #634 slice 2 - **an unterminated escape does not latch the
+    // parser.**
+    //
+    // Two shapes, because the old code had two:
+    //
+    // 1. a lone `\x1b` was re-parsed against the *next* chunk and consumed its
+    //    first character as the sequence's second byte ("hello" arrived as
+    //    "ello");
+    // 2. an OSC the program never terminated held the rest of the buffer behind
+    //    it for ever - the panel went permanently silent.
+    //
+    // The carry fixes the first; the cap fixes the second.
+    #[test]
+    fn an_unterminated_escape_does_not_latch_the_parser() {
+        let mut screen = PanelScreen::new();
+        screen.observe(b"\x1b", None);
+        assert_eq!(screen.text(), "", "a lone ESC has nothing to draw yet");
+        screen.observe(b"hello", None);
+        assert_eq!(
+            screen.text(),
+            "hello",
+            "and it does not eat the first character of what follows"
+        );
+
+        // An OSC with no terminator: held (it is still a sequence), then released
+        // once it passes the cap - the payload is shown, which is worse to read
+        // than a clean line and far better than a panel that never speaks again.
+        let mut screen = PanelScreen::new();
+        screen.observe(b"\x1b]0;title that never ends", None);
+        assert_eq!(screen.text(), "", "the open sequence is held, not drawn");
+        let filler = "x".repeat(MAX_PENDING_BYTES);
+        screen.observe(filler.as_bytes(), None);
+        assert!(
+            screen.text().contains("xxxx"),
+            "past the cap the held bytes are shown rather than swallowing the panel"
+        );
+        // And the parser keeps working afterwards.
+        screen.observe(b"\nafter\n", None);
+        assert!(
+            screen.text().contains("after"),
+            "later output still arrives: {:?}",
+            screen.text()
+        );
     }
 
     // Verifies: the trim notice appears only when something was actually

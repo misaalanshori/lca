@@ -10,6 +10,8 @@ wit_bindgen::generate!({
         "lca:host/types@0.7.0": generate,
         "lca:host/completion@0.7.0": generate,
         "lca:host/fs@0.7.0": generate,
+        // Gh #634 slice 2: the bag a command writes and another world reads.
+        "lca:host/state@0.7.0": generate,
     },
 });
 

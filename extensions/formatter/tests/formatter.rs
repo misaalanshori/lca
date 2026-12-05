@@ -398,6 +398,8 @@ enum Mode {
     Ok,
     Missing,
     Failing(String),
+    /// Gh #634: a formatter that reads nothing and never exits - the hang.
+    Never(String),
 }
 
 impl TestProcess {
@@ -417,6 +419,16 @@ impl TestProcess {
         }
     }
 
+    /// Gh #634: spawns fine, then never exits. `stderr` is what it wrote before
+    /// wedging, so the timeout warning can still carry the child's own words.
+    fn never_exits(stderr: &str) -> TestProcess {
+        TestProcess {
+            mode: RefCell::new(Mode::Never(stderr.to_string())),
+            spawned: RefCell::new(Vec::new()),
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
     fn failing(stderr: &str) -> TestProcess {
         TestProcess {
             mode: RefCell::new(Mode::Failing(stderr.to_string())),
@@ -430,7 +442,7 @@ impl formatter::ProcessView for TestProcess {
     fn spawn(&self, program: &str, _args: &[String]) -> Result<u32, String> {
         self.spawned.borrow_mut().push(program.to_string());
         match &*self.mode.borrow() {
-            Mode::Ok | Mode::Failing(_) => Ok(1),
+            Mode::Ok | Mode::Failing(_) | Mode::Never(_) => Ok(1),
             Mode::Missing => Err("no such binary".to_string()),
         }
     }
@@ -441,17 +453,32 @@ impl formatter::ProcessView for TestProcess {
             Mode::Ok => Ok(0),
             Mode::Failing(_) => Ok(1),
             Mode::Missing => Err("no handle".to_string()),
+            // Gh #634: a formatter killed on the budget reports the kill, the
+            // same way the engine's `process_wait` reports a signalled child.
+            Mode::Never(_) => Ok(-1),
         }
+    }
+
+    /// Gh #634: the budget's peek. Every canned mode is "already exited" except
+    /// the one that models a formatter which never does.
+    fn has_exited(&self, _handle: u32) -> bool {
+        !matches!(&*self.mode.borrow(), Mode::Never(_))
+    }
+
+    /// Gh #634: recorded, because the row's claim is that the timeout path kills
+    /// **and** reaps - a kill with no wait leaves a zombie.
+    fn kill(&self, _handle: u32) {
+        self.calls.borrow_mut().push("kill");
     }
 
     /// Gh #284: answers the shape the real engine answers through
     /// `process_read_stderr_buffered` - what the child has **already** written, never
     /// a wait, and nothing for a live child that wrote nothing. The call log is what
     /// lets a row assert the ordering the engine imposes.
-    fn read_stderr(&self, _handle: u32) -> String {
+    fn read_stderr(&self, _handle: u32, _budget: std::time::Duration) -> String {
         self.calls.borrow_mut().push("read_stderr");
         match &*self.mode.borrow() {
-            Mode::Failing(text) => text.clone(),
+            Mode::Failing(text) | Mode::Never(text) => text.clone(),
             _ => String::new(),
         }
     }
@@ -793,5 +820,65 @@ fn the_hook_does_not_format_a_generated_file_the_model_edited() {
     assert!(
         process.spawned.borrow().is_empty(),
         "no formatter spawned for a build-root path"
+    );
+}
+
+// Verifies: gh #634 slice 2 - the budget's **shape**, on any platform: a
+// formatter that never exits is given one clock, then killed and waited for.
+//
+// The live row (`live_walk.rs`) proves the child really dies and is reaped; this
+// one pins the order of the two calls that do it, because "killed" without a
+// following `wait` is a zombie - the half a timeout-only fix forgets, and the
+// half no assertion about elapsed time can see.
+#[test]
+fn a_never_exiting_formatter_is_killed_before_it_is_waited_for() {
+    let state = FormatterState::new();
+    let process = TestProcess::never_exits("");
+    let started = std::time::Instant::now();
+    let outcome = state.handle_result(
+        &process,
+        &TestFs::empty(),
+        "write",
+        r#"{"path": "src/main.rs"}"#,
+        true,
+    );
+    let elapsed = started.elapsed();
+
+    match &outcome {
+        HookOutcome::Warning(note) => {
+            assert!(
+                note.contains("did not finish") && note.contains("src/main.rs"),
+                "the warning names the timeout and the file: {note}"
+            );
+            assert!(
+                note.contains(&format!("{}s", formatter::FORMAT_BUDGET.as_secs())),
+                "and the budget it waited: {note}"
+            );
+        }
+        other => panic!("a formatter that never exits warns, got {other:?}"),
+    }
+    assert!(
+        elapsed >= formatter::FORMAT_BUDGET
+            && elapsed < formatter::FORMAT_BUDGET + std::time::Duration::from_secs(5),
+        "exactly one budget was spent: {elapsed:?}"
+    );
+
+    let calls: Vec<&str> = process.calls.borrow().clone();
+    let kill = calls
+        .iter()
+        .position(|call| *call == "kill")
+        .expect("the child was killed");
+    let wait = calls
+        .iter()
+        .position(|call| *call == "wait")
+        .expect("and then waited for, which is what reaps it");
+    assert!(
+        kill < wait,
+        "the kill precedes the wait - the wait is the reap, so the reverse order \
+         would either block on a live child or leave a zombie: {calls:?}"
+    );
+    assert!(
+        !calls.contains(&"read_stderr"),
+        "nothing was read from a child that never wrote: {calls:?}"
     );
 }

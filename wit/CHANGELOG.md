@@ -2,13 +2,43 @@
 
 ## 0.7 line
 
-Nine interface changes on this line: gh #581 and gh #352 add cases to exported
+Ten interface changes on this line: gh #581 and gh #352 add cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
 `run` into an ordered plan, gh #354 (below) gives commands a read of the session
 they run in, gh #353 (below) declares a tool's output schema, gh #149 (below) types
 six closed vocabularies, gh #634 (below) gives a context transform the host's trust
-answer, gh #629 (below) adds a parameter to the `oauth` import, and gh #407
+answer **and** gives `command` and `hooks-tool-result` the `state` import (the
+entry below), gh #629 (below) adds a parameter to the `oauth` import, and gh #407
 (below) opened the line with a host-import addition.
+
+### gh #634: `command` and `hooks-tool-result` import `state`
+
+Both worlds gain `import lca:host/state@0.7.0` - the extension's own key/value bag,
+always granted and identity-scoped by the host.
+
+```wit
+world command {
+  …
+  import lca:host/state@0.7.0;
+}
+world hooks-tool-result {
+  …
+  import lca:host/state@0.7.0;
+}
+```
+
+**Why an import and not a guest `static`.** A WASM extension's worlds are separate
+instances with separate linear memories, so a `static` in the `command` world is
+invisible to the `hooks-tool-result` world. `/formatter off` wrote one and the hook
+read another: depending on which instance ran first the switch either did nothing
+or silently turned back on. The bag is the only place two worlds can agree on a
+value, and it is where the formatter's switch lives now.
+
+Additive for every guest built before it: the host satisfies an import whether or
+not the guest calls it, so nothing an extension *exports* moved. The cost is a
+rebuild - the four `command` guests and the three `hooks-tool-result` guests map
+the new interface in their `wit_bindgen::generate!`, and the formatter's committed
+component was rebuilt for a canonical-call probe that calls the switch.
 
 ### gh #629: `oauth.begin` takes the flow's `state`
 

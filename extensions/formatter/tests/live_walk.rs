@@ -287,7 +287,7 @@ fn the_stderr_read_returns_while_the_child_is_still_alive() {
         .process_spawn("sleep", &["5".to_string()], "workspace")
         .expect("spawn sleep");
     let started = std::time::Instant::now();
-    let tail = cap.read_stderr(handle);
+    let tail = cap.read_stderr(handle, formatter::FORMAT_BUDGET);
     let elapsed = started.elapsed();
     // Two seconds is the implementation's own bound; allow the read plus scheduling.
     assert!(
@@ -300,4 +300,120 @@ fn the_stderr_read_returns_while_the_child_is_still_alive() {
     );
     // Clean up the child so no `sleep` outlives this test binary.
     let _ = cap.process_kill(handle);
+}
+
+// Verifies: gh #634 slice 2 - **a formatter that never exits costs the budget,
+// not the turn**, and its child is killed *and reaped*.
+//
+// The defect: the stderr read was bounded (2 s) and the `process.wait` that
+// followed it was not, so a formatter that stopped reading its stdin - or simply
+// never exited - hung the turn forever. Driven through the real engine and a real
+// child, because the fix is in the engine-facing implementation: a fake would
+// prove the constant, not the behaviour.
+#[test]
+#[cfg(unix)]
+fn a_formatter_that_never_exits_is_killed_and_reaped() {
+    let workspace = Workspace::new("hung-formatter");
+    let original = workspace.read("src/main.rs");
+
+    // A `rustfmt` on PATH that records its pid and then never exits.
+    let bin = workspace.root.join("fakebin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let script = bin.join("rustfmt");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho $$ > \"$(dirname \"$0\")/pid\"\nsleep 60\n",
+    )
+    .expect("write the fake formatter");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    // `process_spawn` resolves the program on the child's PATH (the engine's
+    // `which`), so the fake has to be the first `rustfmt` there. Restored on drop
+    // even if an assertion fires.
+    struct PathGuard(Option<std::ffi::OsString>);
+    impl Drop for PathGuard {
+        fn drop(&mut self) {
+            // SAFETY: nextest runs each test in its own process, and this is the
+            // only environment mutation in it.
+            unsafe {
+                match self.0.take() {
+                    Some(restored) => std::env::set_var("PATH", restored),
+                    None => std::env::remove_var("PATH"),
+                }
+            }
+        }
+    }
+    let previous_path = std::env::var_os("PATH");
+    let mut path = std::ffi::OsString::from(bin.as_os_str());
+    if let Some(previous) = &previous_path {
+        path.push(":");
+        path.push(previous);
+    }
+    // SAFETY: as above - one test per process, one mutation.
+    unsafe { std::env::set_var("PATH", &path) };
+    let _guard = PathGuard(previous_path);
+
+    let cap = workspace.capabilities();
+    let state = FormatterState::new();
+    let started = std::time::Instant::now();
+    let outcome = state.handle_result(
+        cap.as_ref(),
+        cap.as_ref(),
+        "write",
+        r#"{"path": "src/main.rs"}"#,
+        true,
+    );
+    let elapsed = started.elapsed();
+
+    // The hook gave up **inside its budget**, said so, and left the file alone.
+    assert!(
+        matches!(outcome, HookOutcome::Warning(_)),
+        "a formatter that never finishes warns, it does not fail the turn: {outcome:?}"
+    );
+    if let HookOutcome::Warning(note) = &outcome {
+        assert!(
+            note.contains("did not finish"),
+            "the warning names what happened: {note}"
+        );
+        assert!(
+            note.contains("src/main.rs"),
+            "and which file paid for it: {note}"
+        );
+    }
+    assert!(
+        elapsed >= formatter::FORMAT_BUDGET,
+        "the budget was actually spent, not skipped: {elapsed:?}"
+    );
+    assert!(
+        elapsed < formatter::FORMAT_BUDGET + std::time::Duration::from_secs(10),
+        "and it is one budget plus scheduling, not a hang: {elapsed:?}"
+    );
+    assert_eq!(
+        workspace.read("src/main.rs"),
+        original,
+        "the file is exactly what the tool wrote: the formatter never ran"
+    );
+
+    // **The reaped half.** A timeout-only fix kills the child and leaves a
+    // zombie; a killed-and-reaped one leaves nothing in the process table.
+    // `/proc/<pid>` is the honest witness on Linux (a zombie still has an
+    // entry), and the row runs there only.
+    #[cfg(target_os = "linux")]
+    {
+        let pid =
+            std::fs::read_to_string(bin.join("pid")).expect("the fake formatter recorded its pid");
+        let pid = pid.trim().to_string();
+        let proc_entry = std::path::Path::new("/proc").join(&pid);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while proc_entry.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            !proc_entry.exists(),
+            "the formatter child was killed **and reaped** - a killed-but-unwaited \
+             child still has /proc/{pid} (a zombie), so its presence is the leak"
+        );
+    }
 }

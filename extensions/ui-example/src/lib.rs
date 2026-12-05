@@ -135,6 +135,38 @@ pub struct PanelSession {
     pub handle: u32,
 }
 
+/// What the panel's pty is doing (gh #634 slice 2).
+///
+/// The field used to be `Option<PanelSession>` and the read path never left it:
+/// end-of-file meant "the handle is still here", the exit code drawn was a
+/// hardcoded `0`, `pty_wait` was never called (so the child was never reaped and
+/// the handle never released), and every later frame read a dead handle. The
+/// transition is explicit now, and `Ended` carries what the wait reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionState {
+    /// No session yet: the next panel render starts one.
+    #[default]
+    NotStarted,
+    /// A live pty.
+    Running(PanelSession),
+    /// The program exited with this code; the handle is gone from the table.
+    Ended {
+        /// The status `pty_wait` returned (`-1` when the wait itself failed).
+        code: i32,
+    },
+}
+
+impl SessionState {
+    /// The live session, when there is one.
+    #[must_use]
+    pub fn live(&self) -> Option<PanelSession> {
+        match self {
+            SessionState::Running(session) => Some(*session),
+            SessionState::NotStarted | SessionState::Ended { .. } => None,
+        }
+    }
+}
+
 /// The panel's widget tree: the session header, then the screen's rows, then
 /// what the session has to say about itself (gh #301).
 ///
@@ -151,23 +183,35 @@ pub fn panel_nodes(
         content: content.to_string(),
         role: role.to_string(),
     };
-    let Some(session) = session else {
-        return vec![
-            Widget::Column(vec![1]),
-            Widget::KeyValue(vec![(
-                "session".to_string(),
-                "not available in this delivery mode".to_string(),
-            )]),
-        ];
-    };
     let mut nodes = vec![Widget::Column(Vec::new())];
-    nodes.push(Widget::KeyValue(vec![
-        ("session".to_string(), format!("pty {}", session.handle)),
-        (
-            "keys".to_string(),
-            "typed here reach the program".to_string(),
-        ),
-    ]));
+    match session {
+        Some(session) => nodes.push(Widget::KeyValue(vec![
+            ("session".to_string(), format!("pty {}", session.handle)),
+            (
+                "keys".to_string(),
+                "typed here reach the program".to_string(),
+            ),
+        ])),
+        // Gh #634 slice 2: an **ended** session is not an unavailable one. The
+        // panel keeps the output and says how the program finished; "not
+        // available in this delivery mode" is reserved for a mode that can never
+        // keep a handle at all (the WASM guest).
+        None if screen.and_then(PanelScreen::ended).is_some() => {
+            nodes.push(Widget::KeyValue(vec![(
+                "session".to_string(),
+                "finished - press enter to start another".to_string(),
+            )]));
+        }
+        None => {
+            return vec![
+                Widget::Column(vec![1]),
+                Widget::KeyValue(vec![(
+                    "session".to_string(),
+                    "not available in this delivery mode".to_string(),
+                )]),
+            ];
+        }
+    }
     let rows = screen.map(PanelScreen::rows).unwrap_or_default();
     for row in &rows {
         nodes.push(text(row, "default"));
@@ -301,7 +345,7 @@ mod native {
     /// this struct for as long as the extension is registered.
     pub struct UiExample {
         cap: ArcSession,
-        session: Mutex<Option<PanelSession>>,
+        session: Mutex<SessionState>,
         /// Gh #301: what the session has produced, kept so a frame with no new
         /// bytes can draw it again. Behind the same mutex as the session because
         /// the two are read together and started together.
@@ -321,7 +365,7 @@ mod native {
         pub fn new(cap: Arc<lca_tools::Capabilities>) -> UiExample {
             UiExample {
                 cap,
-                session: Mutex::new(None),
+                session: Mutex::new(SessionState::NotStarted),
                 screen: Mutex::new(PanelScreen::new()),
                 badge: Mutex::new(PlanBadge::default()),
             }
@@ -332,9 +376,15 @@ mod native {
             &self.cap
         }
 
-        /// The live panel session, when one has started.
+        /// The live panel session's handle, when one is running.
         pub fn panel_session(&self) -> Option<u32> {
-            lock(&self.session).map(|session| session.handle)
+            lock(&self.session).live().map(|session| session.handle)
+        }
+
+        /// The session's state, for a test or a host that wants it without going
+        /// through the widget tree.
+        pub fn session_state(&self) -> SessionState {
+            *lock(&self.session)
         }
 
         /// What the panel has to draw, for a test or a host that wants it
@@ -355,7 +405,11 @@ mod native {
         /// Takes `&self` rather than `&mut self` because `on_session_close` gets
         /// one: the mutex is what makes the take exclusive.
         pub fn end_panel_session(&self) -> Option<u32> {
-            let ended = lock(&self.session).take();
+            // `.take()` semantics on the live half: the handle is removed
+            // **before** the kill, so a second teardown finds nothing and issues
+            // no second `pty_kill` (gh #301's idempotence, kept by gh #634's
+            // state machine).
+            let ended = std::mem::take(&mut *lock(&self.session)).live();
             if let Some(session) = ended {
                 // A failure here is reported by the capability engine's own
                 // denial/error record; there is nothing this extension can do
@@ -444,14 +498,19 @@ mod native {
             // the user opening the panel IS the invocation (FR-UI-6's
             // shape - nothing starts on its own).
             let mut session = lock(&self.session);
-            if session.is_none() {
+            if matches!(*session, SessionState::NotStarted) {
                 let args: Vec<String> = Vec::new();
                 let spawned = self
                     .cap
                     .pty_spawn(demo_program(), &args, "workspace", 24, 80);
-                if let Ok(handle) = spawned {
-                    *session = Some(PanelSession { handle });
-                }
+                *session = match spawned {
+                    Ok(handle) => SessionState::Running(PanelSession { handle }),
+                    // A refusal (the grant is missing, the table is full) is the
+                    // same state as a program that never started: the panel shows
+                    // what the capability recorded, and nothing retries silently
+                    // on every frame.
+                    Err(_) => SessionState::Ended { code: -1 },
+                };
             }
             // The live read: whatever the program has produced since the last
             // frame, folded into the rolling screen as data (the host draws it;
@@ -462,17 +521,27 @@ mod native {
             // nothing. `Ok(None)` is the session's end, which the screen records
             // so the panel can say so instead of freezing on its last output.
             let mut screen = lock(&self.screen);
-            if let Some(live) = session.as_ref() {
+            if let Some(live) = session.live() {
                 match self.cap.pty_read(live.handle, 4096) {
                     Ok(Some(chunk)) => screen.observe(&chunk, None),
-                    Ok(None) => screen.observe(&[], Some(0)),
+                    Ok(None) => {
+                        // Gh #634 slice 2: the program is gone. Ask the engine for
+                        // its status - `pty_wait` **reaps the child and releases
+                        // the handle** - and say what it was. The old path drew a
+                        // hardcoded `exit 0`, never waited (so the handle leaked
+                        // out of the table), and left the dead handle installed
+                        // for the next frame to read.
+                        let code = self.cap.pty_wait(live.handle).unwrap_or(-1);
+                        screen.observe(&[], Some(code));
+                        *session = SessionState::Ended { code };
+                    }
                     // A refusal or an I/O error: the panel keeps what it has
                     // rather than blanking, and the engine's own record carries
                     // the reason.
                     Err(_) => {}
                 }
             }
-            let nodes = panel_nodes(session.as_ref(), Some(&screen));
+            let nodes = panel_nodes(session.live().as_ref(), Some(&screen));
             drop(screen);
             drop(session);
             Ok(Some(WidgetTree { nodes }))
@@ -506,16 +575,38 @@ mod native {
                 };
                 return Ok(UiEffect::None);
             }
-            // Keys the modal and status branches do not handle reach the
-            // live session: typing into the panel types into the program.
+            // Gh #634 slice 2: **the widget's own bindings win.** `m` is the key
+            // the footer advertises for the modal, and it used to be unreachable:
+            // the "is there a session" guard below ran first, so every key -
+            // including `m` - was typed into the program and `OpenModal` could
+            // never be returned. Asking the widget first and falling through only
+            // when it answers `None` is the fix, and it is the rule the panel
+            // promises: keys the widget binds are the widget's, the rest go to
+            // the program.
+            let widget = handle_event(region, input);
+            if !matches!(widget, UiEffect::None) {
+                return Ok(widget);
+            }
             if region == "panel"
                 && let UiInput::Key { key } = input
-                && let Some(session) = *lock(&self.session)
             {
-                let _ = self.cap.pty_write(session.handle, key.as_bytes());
-                return Ok(UiEffect::None);
+                let mut state = lock(&self.session);
+                match *state {
+                    // Typing into a live session types into the program.
+                    SessionState::Running(session) => {
+                        let _ = self.cap.pty_write(session.handle, key.as_bytes());
+                    }
+                    // Gh #634 slice 2: a finished session is **not reused**. The
+                    // next `Enter` starts a fresh one; any other key is ignored
+                    // rather than written to a handle that no longer exists.
+                    SessionState::Ended { .. } if key == "enter" => {
+                        *state = SessionState::NotStarted;
+                    }
+                    // Nothing has started, and no key writes to nothing.
+                    SessionState::Ended { .. } | SessionState::NotStarted => {}
+                }
             }
-            Ok(handle_event(region, input))
+            Ok(UiEffect::None)
         }
 
         // Gh #578: none of the six `hooks` methods is implemented here, and their

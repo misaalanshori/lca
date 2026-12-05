@@ -285,6 +285,20 @@ const PROBES: &[Probe] = &[
         fuel: 1674,
     },
     Probe {
+        // Gh #634 slice 2: the formatter's command world. The call is the
+        // **switch** because that is what this world does that another world
+        // reads: `/formatter off` writes one key into the extension's state bag,
+        // and the hooks world reads it back. The rendered plan is the notice the
+        // user sees; it must not change without someone deciding it should.
+        extension: "formatter",
+        fixture: "component.wasm",
+        world: "command",
+        call: "run(\"off\") - the switch, written to the state bag the hook reads",
+        settings: &[],
+        digest: "3e75eda56e5c5c2ebf7ad04b8b2cfa257d9884f5525910b11b50c0761ea92ebf",
+        fuel: 1381,
+    },
+    Probe {
         extension: "openai-compatible",
         fixture: "component.wasm",
         world: "provider",
@@ -687,8 +701,14 @@ fn call_once(
             )
         }
         "command" => {
+            // A command probe's argument is its canonical call: `handoff` answers
+            // with no feed installed, `formatter` flips its switch.
+            let (command, argument) = match probe.extension {
+                "formatter" => ("formatter", "off"),
+                _ => ("handoff", "probe"),
+            };
             let plan = handle
-                .invoke_command("handoff", "probe")
+                .invoke_command(command, argument)
                 .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));
             plan.iter()
                 .map(|effect| format!("{effect:?}"))
@@ -814,7 +834,6 @@ fn the_probe_table_covers_every_committed_component() {
     // listed in `PROBES`'s doc comment; the assertion keeps the two in step.
     let expected_without_fixture = [
         "anthropic",
-        "formatter",
         "github-copilot",
         "hash-edit",
         "hooks-example",

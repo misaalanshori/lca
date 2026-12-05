@@ -8,6 +8,14 @@ package lca:ext@0.7.0;
 /// world's observe-only `post-tool-use` is unchanged.
 world hooks-tool-result {
   import lca:host/log@0.7.0;
+  // Gh #634 slice 2: the extension's own state bag, always granted, so a hook
+  // can read a setting its **command** world wrote. The worlds are separate
+  // instances with separate linear memories (`InstanceCache`), so a guest
+  // `static` is not a place state can live: `/formatter off` in the command
+  // world used to set a flag the hook world could never see. Additive for every
+  // guest built before this line: the host satisfies an import whether or not
+  // the guest calls it.
+  import lca:host/state@0.7.0;
   export hook-tool-result;
 }
 

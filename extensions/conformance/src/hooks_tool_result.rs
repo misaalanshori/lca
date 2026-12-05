@@ -4,6 +4,9 @@ wit_bindgen::generate!({
     export_macro_name: "export_hooks_tool_result",
     with: {
         "lca:host/log@0.7.0": generate,
+        // Gh #634 slice 2: the hooks world imports `state` so a hook can read a
+        // switch its command world wrote (separate instances, separate memory).
+        "lca:host/state@0.7.0": generate,
     },
 });
 
