@@ -66,7 +66,7 @@ impl Capabilities {
         }
         let bytes =
             serde_json::to_vec_pretty(data).map_err(|err| CapabilityError::Io(err.to_string()))?;
-        let temp = path.with_extension("json.tmp");
+        let temp = unique_temp(path, "json.tmp");
         std::fs::write(&temp, bytes)?;
         #[cfg(unix)]
         {
@@ -99,6 +99,11 @@ impl Capabilities {
     /// owner-only file permissions (NFR-14).
     pub fn credentials_set(&self, key: &str, value: &str) -> Result<(), CapabilityError> {
         let path = self.credential_path()?;
+        // One write path, and it holds the namespace lock across the read-modify-
+        // write (gh #629 §2): the document is shared, so a unique temp alone makes
+        // each write atomic but still lets two writers start from the same bytes and
+        // lose one of the two keys.
+        let _guard = StoreLock::acquire(&lock_path(&path))?;
         let mut data = self.load_credentials(&path)?;
         if !data.is_object() {
             data = serde_json::Value::Object(serde_json::Map::new());
@@ -110,6 +115,9 @@ impl Capabilities {
     /// Delete one key from this extension's own namespace.
     pub fn credentials_delete(&self, key: &str) -> Result<(), CapabilityError> {
         let path = self.credential_path()?;
+        // Same lock as `credentials_set`: a delete racing a set must not resurrect
+        // the key from a snapshot taken before it.
+        let _guard = StoreLock::acquire(&lock_path(&path))?;
         let mut data = self.load_credentials(&path)?;
         if let Some(map) = data.as_object_mut() {
             map.remove(key);
@@ -232,6 +240,12 @@ impl Capabilities {
             )));
         }
         let path = self.state_path(key)?;
+        // The budget check and the write happen under one namespace lock (gh #629
+        // §2): two writers that each saw `total` before the other's bytes landed
+        // both passed, and the namespace ended over its cap, which wedges every
+        // later write. The lock file sits beside the namespace directory, not in it,
+        // so it is not a key, not listed, and not counted.
+        let _guard = StoreLock::acquire(&lock_path(&self.state_dir()))?;
         let mut total = 0u64;
         if let Some(dir) = path.parent().filter(|dir| dir.is_dir()) {
             for entry in std::fs::read_dir(dir)? {
@@ -262,7 +276,7 @@ impl Capabilities {
         // The temp name is `.{key}.tmp`, not `path.with_extension("tmp")`:
         // key `foo.bar` would map to `foo.tmp` under `with_extension`, which
         // collides with key `foo.tmp` itself.
-        let temp = path.with_file_name(format!(".{key}.tmp"));
+        let temp = unique_temp(&path, "tmp");
         std::fs::write(&temp, value)?;
         std::fs::rename(&temp, &path)?;
         Ok(())
@@ -344,6 +358,90 @@ impl Capabilities {
             return Err(err);
         }
         Ok(canonical)
+    }
+}
+
+/// A process-wide counter for unique temp names (gh #629 §2).
+static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The sidecar lock for a store `path`: a sibling named `<name>.lock`.
+fn lock_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{name}.lock"))
+}
+
+/// A unique sibling temp path for an atomic write of `path` (gh #629 §2).
+///
+/// Two writers sharing one temp name interleave their bytes, and the loser's
+/// rename publishes a mixture - a credential document that parses but is missing
+/// a key. The name is dot-prefixed and `.tmp`-suffixed so `state_list`/`is_state_temp`
+/// and `load_credentials` still ignore it, and it carries the pid and a counter so
+/// two writers in this process (and two processes) cannot meet.
+fn unique_temp(path: &Path, suffix: &str) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!(".{name}.{}.{seq}.{suffix}", std::process::id()))
+}
+
+/// The exclusive write lock for one namespace (gh #629 §2).
+///
+/// A **file** lock, not a mutex: the document is shared across processes - a
+/// `lca mcp login` in a shell while the interface is signing in is exactly the
+/// race gh #418 Phase F caught - and an in-process mutex cannot see the other
+/// process. The lock lives in a sidecar file so the document's rename never
+/// replaces the inode the lock is held on.
+struct StoreLock(std::fs::File);
+
+impl StoreLock {
+    /// Take the lock, creating the sidecar if needed. Blocks while another writer
+    /// holds it; that is the point (a read-modify-write must not interleave).
+    fn acquire(path: &Path) -> Result<StoreLock, CapabilityError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // The lock file is empty; owner-only keeps the directory's shape.
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        #[cfg(windows)]
+        {
+            // Best effort: the sidecar holds no data, and the document itself is
+            // what NFR-14 protects.
+            let _ = lca_permissions::set_owner_only(path);
+        }
+        match file.lock() {
+            Ok(()) => Ok(StoreLock(file)),
+            // A filesystem without advisory locks (some network mounts) degrades to
+            // the unlocked behaviour this replaces rather than refusing every write:
+            // losing an update is bad, losing the capability is worse.
+            Err(err) if err.kind() == std::io::ErrorKind::Unsupported => Ok(StoreLock(file)),
+            Err(err) => Err(CapabilityError::Io(format!(
+                "cannot lock the store at {}: {err}",
+                path.display()
+            ))),
+        }
+    }
+}
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        // Dropping the file releases the lock; the explicit unlock keeps the
+        // intent legible on platforms where ordering is subtle.
+        let _ = self.0.unlock();
     }
 }
 

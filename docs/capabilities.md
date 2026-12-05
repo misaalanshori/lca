@@ -273,6 +273,8 @@ Values never enter the session log, never appear in a session export, and are no
 
 Manifest validation rejects a namespace that does not match the extension name. There is no cross-namespace read at any privilege level.
 
+**One write path, and it is atomic across processes** (gh #629). Set and delete take the namespace's **file** lock (a sidecar, so publishing the document never replaces the locked inode), read the document, change it, and publish through a **unique** temp file with a rename. Two writers in flight therefore cannot lose each other's keys — the lost credential that read as a silent sign-out — and a reader never sees a half-written document. A file lock rather than an in-process one because the document is shared across processes: `lca mcp login` in a shell while the interface signs in is the same race.
+
 Consent text: "Store and read its own saved credentials."
 
 On denial: get returns an empty result rather than an error, so an extension checking for an existing login does not need to distinguish denial from absence. Set and delete return a permission error.
@@ -295,7 +297,9 @@ Always granted. Never declared in a manifest and never shown at install time (li
 
 Import interface: `lca:host/state`. `read(key)` returns `option<list<u8>>` (absence is `none`, like `credentials.get`); `write(key, value)`; `delete(key)`; `list-keys()`.
 
-Gating: the namespace is the extension's own identity, never guest input, so a cross-extension read has no address to take (FR-PERM-6/7). Keys are restricted to a safe filename charset. A per-value cap (4 MB) and a per-namespace cap (16 MB) bound it. State is wiped on uninstall, shown in `ext info`, and cleared with `lca ext state clear <name>`.
+Gating: the namespace is the extension's own identity, never guest input, so a cross-extension read has no address to take (FR-PERM-6/7). Keys are restricted to a safe filename charset. A per-value cap (4 MB) and a per-namespace cap (16 MB) bound it; the unit is **bytes of the stored key files**, and both caps are checked and enforced **inside one namespace lock, per write** (gh #629). Two writers that each saw room before the other's bytes landed used to pass together and leave the namespace over its cap, which wedges every later write until the user clears it. State is wiped on uninstall, shown in `ext info`, and cleared with `lca ext state clear <name>`.
+
+A skill tree the scan cannot read is reported with the operating system's reason rather than counted as empty: an unreadable directory and an empty one are different facts, and only one of them is the extension's fault.
 
 State is **not secret-grade**: secrets go in `credentials`. It never enters a session log or an export.
 

@@ -189,10 +189,28 @@ pub fn parse_skill(fallback_name: &str, source: SkillSource, text: &str) -> Skil
     }
 }
 
+/// A directory the scan could not read, with the OS's reason (gh #629 §2).
+///
+/// The scan skips what it cannot read - a skill tree is best-effort - but an empty
+/// source that is empty *because* of a permission error must not look like a source
+/// with no skills, which is why the reason is carried instead of dropped.
+pub type Unreadable = Vec<(PathBuf, String)>;
+
 /// Every `SKILL.md` under one directory's immediate subdirectories.
-fn skills_in(dir: &Path, source: impl Fn(&str) -> SkillSource) -> Vec<Skill> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+fn skills_in(
+    dir: &Path,
+    source: impl Fn(&str) -> SkillSource,
+    unreadable: &mut Unreadable,
+) -> Vec<Skill> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        // A missing directory is normal (most sources do not exist); a directory
+        // that exists and cannot be listed is the case worth naming.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(err) => {
+            unreadable.push((dir.to_path_buf(), err.to_string()));
+            return Vec::new();
+        }
     };
     let mut names: Vec<String> = entries
         .filter_map(|entry| entry.ok())
@@ -213,7 +231,7 @@ fn skills_in(dir: &Path, source: impl Fn(&str) -> SkillSource) -> Vec<Skill> {
 /// any skill dir; a `.md` file reads as one skill named by its stem
 /// (`SKILL.md` takes its parent's name). Anything else contributes
 /// nothing (bad paths refuse up front, in `run`).
-fn skills_at(path: &Path) -> Vec<Skill> {
+fn skills_at(path: &Path, unreadable: &mut Unreadable) -> Vec<Skill> {
     if path.is_dir() {
         // The directory is usually the skill itself (`SKILL.md`
         // inside, named by the directory); otherwise it reads as a
@@ -226,7 +244,7 @@ fn skills_at(path: &Path) -> Vec<Skill> {
         {
             return vec![parse_skill(&name, SkillSource::Cli, &text)];
         }
-        return skills_in(path, |_| SkillSource::Cli);
+        return skills_in(path, |_| SkillSource::Cli, unreadable);
     }
     if !path.is_file() || !path.extension().is_some_and(|ext| ext == "md") {
         return Vec::new();
@@ -252,7 +270,23 @@ fn skills_at(path: &Path) -> Vec<Skill> {
 /// then project > user > extension), first name wins, sorted by name
 /// within a source for determinism.
 pub fn collect(roots: &SkillsRoots) -> Vec<Skill> {
+    collect_with_report(roots).skills
+}
+
+/// What one scan found, and the directories it could not read (gh #629 §2).
+#[derive(Debug, Default, Clone)]
+pub struct Scan {
+    /// The skills, in precedence order.
+    pub skills: Vec<Skill>,
+    /// Directories that could not be listed, with the OS's reason.
+    pub unreadable: Unreadable,
+}
+
+/// [`collect`] with the reason a source contributed nothing: the cache keeps it so
+/// a caller can say why a skill is missing instead of silently offering fewer.
+pub fn collect_with_report(roots: &SkillsRoots) -> Scan {
     let mut skills: Vec<Skill> = Vec::new();
+    let mut unreadable: Unreadable = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
     let mut add = |found: Vec<Skill>, seen: &mut HashSet<String>| {
@@ -267,19 +301,26 @@ pub fn collect(roots: &SkillsRoots) -> Vec<Skill> {
     // front), so a file that vanished mid-run reads like any other
     // unreadable skill: skipped, like `skills_in` skips.
     for path in &roots.extra {
-        add(skills_at(path), &mut seen);
+        add(skills_at(path, &mut unreadable), &mut seen);
     }
 
     // Gh #634: an untrusted project contributes nothing, and its files are not
     // opened at all - the gate is before the read, not after it.
     if roots.project_trusted && !roots.project.as_os_str().is_empty() {
         add(
-            skills_in(&roots.project.join(SKILLS_DIR), |_| SkillSource::Project),
+            skills_in(
+                &roots.project.join(SKILLS_DIR),
+                |_| SkillSource::Project,
+                &mut unreadable,
+            ),
             &mut seen,
         );
     }
     if !roots.user.as_os_str().is_empty() {
-        add(skills_in(&roots.user, |_| SkillSource::User), &mut seen);
+        add(
+            skills_in(&roots.user, |_| SkillSource::User, &mut unreadable),
+            &mut seen,
+        );
     }
     if !roots.extensions.as_os_str().is_empty() {
         let mut names: Vec<String> = std::fs::read_dir(&roots.extensions)
@@ -307,20 +348,23 @@ pub fn collect(roots: &SkillsRoots) -> Vec<Skill> {
             // path: `+skills` opens a kind, `+skills/foo` a subtree,
             // `-`/`!` punch holes through either shape.
             let selected = roots.resource_selection.get(&name);
-            let mut skills: Vec<String> = std::fs::read_dir(&dir)
-                .map(|entries| {
-                    entries
-                        .filter_map(|entry| entry.ok())
-                        .filter(|entry| entry.path().is_dir())
-                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                        .filter(|skill| {
-                            selected.is_none_or(|rules| {
-                                resource_allowed(rules, &format!("skills/{skill}/SKILL.md"))
-                            })
+            let mut skills: Vec<String> = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries
+                    .filter_map(|entry| entry.ok())
+                    .filter(|entry| entry.path().is_dir())
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|skill| {
+                        selected.is_none_or(|rules| {
+                            resource_allowed(rules, &format!("skills/{skill}/SKILL.md"))
                         })
-                        .collect()
-                })
-                .unwrap_or_default();
+                    })
+                    .collect(),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(err) => {
+                    unreadable.push((dir.clone(), err.to_string()));
+                    Vec::new()
+                }
+            };
             skills.sort();
             for skill in skills {
                 let text = std::fs::read_to_string(dir.join(&skill).join("SKILL.md")).ok();
@@ -331,7 +375,7 @@ pub fn collect(roots: &SkillsRoots) -> Vec<Skill> {
             continue;
         }
     }
-    skills
+    Scan { skills, unreadable }
 }
 
 /// Whether an untrusted project is withholding skills: the two facts a notice
@@ -371,12 +415,22 @@ type Fingerprint = Vec<(PathBuf, Option<u128>, Option<usize>)>;
 pub struct SkillCache {
     fingerprint: Fingerprint,
     skills: Vec<Skill>,
+    /// Directories the last scan could not read, with the OS's reason (gh #629
+    /// §2). Carried so a caller can say why a skill is missing - a permission
+    /// error is not "this source has no skills".
+    unreadable: Unreadable,
 }
 
 impl SkillCache {
     /// An empty cache: the first collect always scans.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Directories the last scan could not read, with the OS's reason (gh #629
+    /// §2). Empty when every source was readable.
+    pub fn unreadable(&self) -> &[(PathBuf, String)] {
+        &self.unreadable
     }
 
     /// Whether the cache matches the trees right now (blocking stat
@@ -404,14 +458,15 @@ impl SkillCache {
             }
         }
         let owned = roots.clone();
-        let skills = tokio::task::spawn_blocking(move || collect(&owned))
+        let scan = tokio::task::spawn_blocking(move || collect_with_report(&owned))
             .await
             .unwrap_or_default();
         if let Ok(mut guard) = cache.lock() {
             guard.fingerprint = fingerprint;
-            guard.skills = skills.clone();
+            guard.skills = scan.skills.clone();
+            guard.unreadable = scan.unreadable;
         }
-        skills
+        scan.skills
     }
 }
 fn candidate_dirs(roots: &SkillsRoots) -> Vec<PathBuf> {
@@ -500,14 +555,13 @@ fn mtime_sync(path: &Path) -> Option<u128> {
 }
 
 fn count_sync(path: &Path) -> Option<usize> {
-    if !path.is_dir() {
-        return None;
-    }
-    Some(
-        std::fs::read_dir(path)
-            .map(|entries| entries.count())
-            .unwrap_or(0),
-    )
+    // Exactly `count_async`'s shape (gh #629 §2): a path that cannot be listed is
+    // `None`, not `Some(0)`. The old `is_dir()` pre-check plus `unwrap_or(0)`
+    // reported an **unreadable** directory as an **empty** one, so the sync and
+    // async fingerprints disagreed on the same tree - the sync one called a
+    // permission error "no children", the async one called it "not a directory" -
+    // and a cache built by one never matched the other.
+    std::fs::read_dir(path).ok().map(|entries| entries.count())
 }
 
 /// The async twin of [`fingerprint_sync`], on `tokio::fs`: same

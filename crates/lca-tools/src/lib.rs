@@ -132,6 +132,9 @@ pub struct ToolExecutor {
     loaded_instructions: std::collections::HashSet<std::path::PathBuf>,
 }
 
+/// A process-wide counter for unique spill temp names (gh #629 §2).
+static SPILL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl ToolExecutor {
     /// The backend's resolved shell, when it owns one (ADR-0041): the tool
     /// description and `/settings` read it from here.
@@ -283,7 +286,15 @@ impl ToolExecutor {
         if std::fs::create_dir_all(dir).is_err() {
             return None;
         }
-        let temp = path.with_extension("tmp");
+        // A unique temp (gh #629 §2): two spills of the same digest shared one
+        // `<digest>.tmp`, so the loser's rename could publish a half-written file
+        // under the content address. The bytes are identical, so the fix is not
+        // merging - it is never letting a writer see the other's file.
+        let temp = path.with_extension(format!(
+            "{}.{}.tmp",
+            std::process::id(),
+            SPILL_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::write(&temp, full).ok()?;
         #[cfg(unix)]
         {
