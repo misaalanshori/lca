@@ -66,12 +66,15 @@ pub struct DrainDiagnostic {
 impl DrainDiagnostic {
     /// One line for the log and for a row's failure message.
     ///
-    /// Worded so a reader can tell the two worlds apart without knowing this code:
-    /// `exhausted=true` with `bytes` unchanged is the firing's shape, while
-    /// `slave_closed=true` means the kernel named the end and no further tail can
-    /// arrive.
+    /// Worded so a reader can tell the two worlds apart without knowing this code.
+    /// Since gh #535's 2026-12-05 firings, both can be true: the kernel names the end
+    /// and the tail still fails to arrive, and the message says that in words rather
+    /// than leaving a reader to infer it from a pair of booleans.
     pub fn describe(&self) -> String {
-        let how = if self.slave_closed {
+        let how = if self.exhausted && self.slave_closed {
+            "drain window exhausted (the kernel had named the end, and the tail still \
+             did not arrive)"
+        } else if self.slave_closed {
             "slave closed (the kernel named the end)"
         } else if self.exhausted {
             "drain window exhausted (no end from the kernel; elapsed time alone)"
@@ -517,8 +520,10 @@ fn read_impl(inner: &mut Inner, max: usize) -> std::io::Result<Option<Vec<u8>>> 
             if !child_exited(inner)? && !inner.slave_closed {
                 // fall through to the wait below and look again
             } else if inner.drain_attempts >= DRAIN_ATTEMPTS {
-                // Child gone, drain phase spent: the buffer is genuinely empty.
-                inner.drain_exhausted = !inner.slave_closed;
+                // Child gone, drain phase spent: the buffer is genuinely empty -
+                // after **waiting** for it, which is what "spent" means now that a
+                // named end no longer ends the window early (gh #535, 2026-12-05).
+                inner.drain_exhausted = true;
                 inner.drain_concluded = true;
                 inner.drain_windows += 1;
                 // Snapshot **after** the counters move: the diagnostic is what a firing
@@ -540,43 +545,38 @@ fn read_impl(inner: &mut Inner, max: usize) -> std::io::Result<Option<Vec<u8>>> 
                 //   sleep is therefore unconditional in this branch - the exact
                 //   opposite of gh #477's spin, which had no wait at all.
                 //
-                // Gh #606: the probe now also reports `POLLHUP`, because that is
-                // the one fact that separates "a tail is still coming" from "the
-                // master is drained and this platform will answer zero bytes
-                // forever". Where the kernel says it, the window ends immediately
-                // and `slave_closed` records that it did.
+                // Gh #606: the probe also reports `POLLHUP`, and `slave_closed`
+                // records that the kernel named the end. It does **not** end the
+                // window: gh #535's 2026-12-05 firings showed the kernel naming the
+                // end *before* the tail is readable on macOS (see below), so HUP is
+                // a fact about what can still be *written*, not about what has
+                // already been read.
                 inner.drain_attempts += 1;
                 let (readable, hung_up) = unsafe_ptmx::poll_state(&inner.master, 0)?;
                 if hung_up {
                     inner.slave_closed = true;
                 }
-                // Gh #535's measurement, finally at the failing state (2026-12-05:
-                // three consecutive macOS firings on one head, each
-                // `attempts=1 windows=1 bytes=0 slave_closed=true exhausted=false`):
-                // **the kernel can report `POLLHUP` before the child's last write is
-                // readable**, so "HUP + zero bytes" was not the conclusive answer this
-                // branch assumed - it was the answer taken *before* the tail landed,
-                // and the window that exists for exactly this never ran.
+                // Gh #535's measurement, at the failing state (2026-12-05, four
+                // consecutive macOS firings on one head): the first said
+                // `attempts=1 windows=1 bytes=0 slave_closed=true exhausted=false`
+                // - HUP concluded the drain immediately - and after HUP was given
+                // one step the next said `attempts=2 ... bytes=0`. So the kernel
+                // can report `POLLHUP` **well ahead of** the child's last write
+                // being readable, and "HUP + zero bytes" is not the conclusive
+                // answer this branch assumed: it is the answer taken before the
+                // tail landed. (That also retires the gh #612 note below that HUP
+                // should end the window on the first attempt: it was written from
+                // the Linux shape, where the tail *is* readable at HUP.)
                 //
-                // So HUP earns one step: the in-flight tail lands in it and the next
-                // read returns it. One step, not the ceiling - the shutdown cost stays
-                // single-digit milliseconds instead of the 100 ms the ceiling would
-                // charge every session on every platform.
-                if hung_up && inner.drain_attempts < 2 {
-                    std::thread::sleep(DRAIN_STEP);
-                    continue;
-                }
-                if readable && !hung_up {
-                    std::thread::sleep(DRAIN_STEP);
-                } else {
-                    // The kernel says nothing more is coming on this platform.
-                    inner.drain_exhausted = false;
-                    inner.drain_concluded = true;
-                    inner.drain_windows += 1;
-                    inner.last_drain = Some(drain_diagnostic(inner));
-                    lca_debug::core::event("pty.drain", &drain_diagnostic(inner).describe());
-                    return Ok(None);
-                }
+                // So a named end spends the window exactly as a readable one does,
+                // and the **ceiling** is what bounds the spend. The cost is one
+                // window - 20 x 5 ms - once per session, at shutdown, on every
+                // platform; `drain_concluded` makes every later call free, so no
+                // frame pays it twice. Losing a session's last output to save
+                // 100 ms at its end is the wrong trade, and it is the one this
+                // branch made.
+                let _ = readable;
+                std::thread::sleep(DRAIN_STEP);
                 continue;
             }
         }

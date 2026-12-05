@@ -136,21 +136,21 @@ fn every_drain_attempt_waits_before_it_rereads() {
     }
 }
 
-// Verifies: gh #535 - **a conclusive end costs a step, not the ceiling.**
+// Verifies: gh #535 - **a named end spends the bounded window, and the ceiling
+// concludes.**
 //
-// Retargeted by gh #535's ninth firing (2026-12-05; three consecutive macOS
-// failures on one head, each `attempts=1 windows=1 bytes=0 slave_closed=true
-// exhausted=false`). This row used to require the `POLLHUP` arm to return
-// **immediately**, on the premise that HUP means "nothing more is coming". The
-// measurement falsified the premise: the kernel can report HUP *before* the
-// child's last write is readable, so the immediate return is what lost the tail
-// and what kept the 100 ms window from ever running. The claim now is the
-// bounded replacement - HUP earns **one** step and then concludes - because a
-// HUP that is taken immediately loses a real tail on macOS and a HUP that waits
-// out the whole ceiling charges every session 100 ms at shutdown on every
-// platform.
+// Retargeted twice by gh #535's 2026-12-05 firings. This row used to require the
+// `POLLHUP` arm to return **immediately**, on the premise that HUP means "nothing
+// more is coming". The first firing falsified it (`attempts=1 bytes=0
+// slave_closed=true`: the window never ran); giving HUP one step falsified the
+// one-step answer too (`attempts=2 bytes=0`: the tail needs longer). The premise
+// itself was wrong on macOS - the kernel can name the end before the child's last
+// write is readable - so the claim is now what the measurement supports: a named
+// end spends the **same bounded window** a readable end does, and the ceiling
+// concludes. The rejected alternative was widening the ceiling, which this row
+// still guards by pinning the constant's use.
 #[test]
-fn a_conclusive_end_costs_one_step_not_the_ceiling() {
+fn a_named_end_spends_the_bounded_window() {
     let body = read_impl();
     assert!(
         body.contains("return Ok(None);"),
@@ -161,20 +161,16 @@ fn a_conclusive_end_costs_one_step_not_the_ceiling() {
         .split("poll_state(&inner.master, 0)?")
         .nth(1)
         .unwrap_or_else(|| panic!("the zero-timeout probe exists: {body}"));
-    // The one-step grace for the in-flight tail, keyed on the attempt count so it
-    // cannot become the ceiling...
-    let grace = probe
-        .find("if hung_up && inner.drain_attempts < 2")
-        .unwrap_or_else(|| panic!("HUP earns exactly one step: {probe}"));
+    // HUP does **not** conclude in the pass that sees it: the probe arm sleeps and
+    // re-reads, so the in-flight tail has the window (gh #535's firing: `attempts=2
+    // bytes=0` when HUP was given a single step - the tail needed more).
     assert!(
-        probe[grace..].contains("continue;"),
-        "the grace re-reads rather than concluding: {}",
-        &probe[grace..]
+        probe.contains("std::thread::sleep(DRAIN_STEP);\n                continue;"),
+        "a named end re-reads inside the window instead of concluding: {probe}"
     );
-    // ...and the conclusion after it, in the same pass.
+    // And it is the **ceiling** that concludes - the constant is untouched.
     assert!(
-        probe[grace..].contains("return Ok(None)"),
-        "the end is concluded once the grace is spent: {}",
-        &probe[grace..]
+        read_impl().contains("inner.drain_attempts >= DRAIN_ATTEMPTS"),
+        "the bound is still the attempt ceiling: {probe}"
     );
 }

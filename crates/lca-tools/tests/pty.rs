@@ -248,9 +248,14 @@ fn the_drain_reports_how_far_it_got() {
         "on Linux the kernel names the end, which is the fact macOS cannot give: {}",
         diagnostic.describe()
     );
+    // Gh #535 (2026-12-05): the window **is** spent even on Linux now, and that is
+    // the fix - a named end no longer short-circuits it, because on macOS the
+    // kernel names the end before the tail is readable (`attempts=2 bytes=0` when
+    // HUP was given only one step). What Linux still gives is the tail itself; the
+    // cost is one window per session, at shutdown.
     assert!(
-        !diagnostic.exhausted,
-        "and the ceiling was therefore not spent: {}",
+        diagnostic.exhausted,
+        "the window runs to its bound before the end is called: {}",
         diagnostic.describe()
     );
     // The message a row would print, so the shape is asserted and not only the fields.

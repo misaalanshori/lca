@@ -295,13 +295,18 @@ the diagnostic the last entry asked for: `attempts=1 windows=1 bytes=0 slave_clo
 exhausted=false` - **the window never ran**, because `POLLHUP` concluded on the first attempt.
 That falsified this branch's premise ("HUP + zero bytes = nothing more is coming"): on macOS
 the kernel can name the hang-up *before* the child's last write is readable, so the immediate
-return is what lost the tail. Arm (a) of the plan above, with the measurement that makes it
-non-blind: **HUP now earns one step before it is conclusive** (`if hung_up &&
-inner.drain_attempts < 2 { sleep; continue; }`), so the in-flight tail lands in that step and
-the shutdown cost is one `DRAIN_STEP` (5 ms), not the 100 ms ceiling the rejected "widen the
-bound" answer would have charged every session on every platform. The #535 source guard was
-retargeted with the reason (`a_conclusive_end_costs_one_step_not_the_ceiling`), and the
-100 ms ceiling is untouched.
+return is what lost the tail. Arm (a) of the plan above, measured in two steps: **one step
+first** (`if hung_up && inner.drain_attempts < 2`) produced `attempts=2 windows=1 bytes=0` on
+the next run - the tail needs longer - which is the second half of the measurement. So the fix
+is what the first paragraph of this entry already implied: **a named end spends the same
+bounded window a readable end does**, and the existing ceiling concludes it. The rejected
+"widen the bound" answer is still rejected - the ceiling is untouched at 20 x 5 ms - and
+`drain_concluded` keeps every later call free, so the cost is one 100 ms window per session at
+shutdown, on every platform. `DrainDiagnostic::describe` now names both facts when both hold
+("the kernel had named the end, and the tail still did not arrive"), which is the message the
+next firing needs. The #535 source guard was retargeted twice with the reasons and is now
+`a_named_end_spends_the_bounded_window`; the gh #606 row's `!exhausted` assertion became
+`exhausted` for the same reason.
 
 **A sixth firing, and the first with the next step's number (2026-12-04, gh #632's cycle).** CI
 `47406901035` (head `1bd9d14b`, an MCP-only change) failed `test (macos-latest, engines)` on the
