@@ -10,9 +10,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use lca_permissions::{GrantStore, OAuthSettings, ScopeRoots};
+use lca_permissions::{GrantStore, ScopeRoots};
 use lca_protocol::CapabilityError;
 use lca_tools::{Capabilities, CapabilityGrants};
 
@@ -28,6 +27,12 @@ use harness::*;
 // is in the commit.
 #[path = "network/body.rs"]
 mod body;
+
+// The OAuth-flow rows, split out by subject when this file reached gate 11 a
+// second time (gh #632). Same `#[path]` shape as `body`: the rows gain the
+// `oauth_flows::` segment and nothing else changes.
+#[path = "network/oauth_flows.rs"]
+mod oauth_flows;
 
 // Verifies: FR-PERM-4 (the host compares the target against the granted
 // patterns) and FR-PERM-5 (a mismatch is denied and recorded). A
@@ -217,168 +222,6 @@ fn ad_hoc_grants_reach_hosts_the_manifest_could_not_know() {
         .expect("the specifically-granted host is reachable");
     assert_eq!(drain_body(&caps, handle), "adhoc-ok");
     server.join().expect("server");
-}
-
-// Verifies: FR-PROV-3 (begin returns the redirect URL with a loopback
-// handle) and FR-PROV-4 (bound on the local interface only).
-#[test]
-fn oauth_begin_binds_loopback_and_the_callback_delivers_parameters() {
-    let sandbox = Sandbox::new("oauth");
-    let caps = sandbox.caps(CapabilityGrants {
-        net: vec![lca_permissions::parse_net_pattern("auth.example.com").expect("host")],
-        oauth: Some(OAuthSettings {
-            redirect_path: "/callback".to_string(),
-            timeout_seconds: 30,
-        }),
-        ..CapabilityGrants::default()
-    });
-
-    // The flow registers the state the "browser" will echo back (gh #629 §2).
-    let (redirect, flow) = caps.oauth_begin("/callback", "xyz").expect("begin");
-    assert!(
-        redirect.starts_with("http://127.0.0.1:"),
-        "loopback only (FR-PROV-4): {redirect}"
-    );
-    assert!(
-        !redirect.starts_with("http://0.0.0.0"),
-        "never all interfaces"
-    );
-
-    // The "browser" arrives: an ordinary GET with the authorization code.
-    // redirect: http://127.0.0.1:PORT/callback
-    let rest = redirect.trim_start_matches("http://").to_string();
-    let (hostport, path) = rest.split_once('/').expect("redirect has a path");
-    let hostport = hostport.to_string();
-    let path = path.to_string();
-    let delayed = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(80));
-        let mut stream = std::net::TcpStream::connect(&hostport).expect("connect");
-        use std::io::Write;
-        let request =
-            format!("GET /{path}?code=auth-code&state=xyz HTTP/1.1\r\nHost: {hostport}\r\n\r\n");
-        stream.write_all(request.as_bytes()).expect("write");
-        let mut response = String::new();
-        use std::io::Read;
-        stream.read_to_string(&mut response).expect("read");
-        response
-    });
-    let params = caps.oauth_await(flow).expect("callback arrives");
-    delayed.join().expect("browser thread");
-    assert!(
-        params.contains(&("code".to_string(), "auth-code".to_string())),
-        "{params:?}"
-    );
-    assert!(
-        params.contains(&("state".to_string(), "xyz".to_string())),
-        "{params:?}"
-    );
-    caps.oauth_end(flow).expect("end");
-}
-
-// Verifies: R4(c) - a manually pasted callback wakes the waiting flow
-// exactly as the loopback listener would, so a login completes where the
-// browser never reached `127.0.0.1` (or its auto-open failed).
-#[test]
-fn a_manually_delivered_callback_wakes_a_blocked_oauth_wait() {
-    let sandbox = Sandbox::new("oauth-manual");
-    let caps = sandbox.caps(CapabilityGrants {
-        oauth: Some(OAuthSettings {
-            redirect_path: "/callback".to_string(),
-            timeout_seconds: 30,
-        }),
-        ..CapabilityGrants::default()
-    });
-
-    let (_redirect, flow) = caps.oauth_begin("/callback", "s-1").expect("begin");
-    let engine = std::sync::Arc::new(caps);
-    let waiter = engine.clone();
-    let join = std::thread::spawn(move || waiter.oauth_await(flow));
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    engine
-        .oauth_deliver_manual(
-            vec![
-                ("code".to_string(), "manual-code".to_string()),
-                ("state".to_string(), "s-1".to_string()),
-            ],
-            None,
-        )
-        .expect("the manual callback delivers");
-    let params = join.join().expect("the waiter joins").expect("arrives");
-    assert!(
-        params.contains(&("code".to_string(), "manual-code".to_string())),
-        "the delivered params reach the wait: {params:?}"
-    );
-    engine.oauth_end(flow).expect("end");
-
-    // A delivery with nothing waiting is a legible error, not a panic.
-    let result = engine.oauth_deliver_manual(vec![("code".into(), "x".into())], None);
-    assert!(result.is_err(), "no live waiter: {result:?}");
-}
-
-// Verifies: FR-PROV-3 against the connect-then-wait race - a client
-// that connects and then takes its time writing the request (a
-// descheduled thread on a loaded runner, a browser's preconnect) still
-// gets its callback served. One-shot reads closed the connection under
-// such a client and its write died with EPIPE: the exact failure that
-// flaked the OAuth login on macOS CI.
-#[test]
-fn oauth_callback_survives_a_client_that_connects_before_it_writes() {
-    let sandbox = Sandbox::new("oauth-slow-client");
-    let caps = sandbox.caps(CapabilityGrants {
-        oauth: Some(OAuthSettings {
-            redirect_path: "/callback".to_string(),
-            timeout_seconds: 30,
-        }),
-        ..CapabilityGrants::default()
-    });
-
-    let (redirect, flow) = caps.oauth_begin("/callback", "slow").expect("begin");
-    let rest = redirect.trim_start_matches("http://").to_string();
-    let (hostport, path) = rest.split_once('/').expect("redirect has a path");
-    let hostport = hostport.to_string();
-    let path = path.to_string();
-    let client = std::thread::spawn(move || {
-        let stream = std::net::TcpStream::connect(&hostport).expect("connect");
-        // Long past the listener's original one-shot patience: the
-        // thread "loses the scheduler" between connect and write.
-        std::thread::sleep(std::time::Duration::from_millis(5500));
-        let mut stream = stream;
-        use std::io::{Read, Write};
-        let request =
-            format!("GET /{path}?code=slow-code&state=slow HTTP/1.1\r\nHost: {hostport}\r\n\r\n");
-        stream
-            .write_all(request.as_bytes())
-            .expect("write survives the wait");
-        let mut response = String::new();
-        stream.read_to_string(&mut response).expect("read");
-        response
-    });
-    let params = caps.oauth_await(flow).expect("callback arrives");
-    let response = client.join().expect("client thread");
-    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-    assert!(
-        params.contains(&("code".to_string(), "slow-code".to_string())),
-        "{params:?}"
-    );
-    caps.oauth_end(flow).expect("end");
-}
-
-// Verifies: FR-PROV-3's denied path: no oauth grant, no listener.
-#[test]
-fn oauth_without_a_grant_never_binds() {
-    let sandbox = Sandbox::new("oauth-denied");
-    let caps = sandbox.caps(CapabilityGrants::default());
-    let err = caps
-        .oauth_begin("/callback", "denied-state")
-        .expect_err("denied");
-    assert!(
-        matches!(
-            err,
-            CapabilityError::NotGranted(_) | CapabilityError::Permission(_)
-        ),
-        "{err:?}"
-    );
-    assert_eq!(caps.denial_count(), 1, "recorded");
 }
 
 // Verifies: FR-PERM-6 (each extension reads only its own namespace; the
@@ -726,7 +569,7 @@ fn https_to_a_plain_http_server_fails_in_tls_not_in_routing() {
 #[test]
 fn a_capability_request_from_inside_a_multi_thread_runtime_does_not_panic() {
     let sandbox = Sandbox::new("gh476-in-runtime");
-    let caps = flow_caps(&sandbox);
+    let (caps, flow) = flow_caps(&sandbox);
     let url = refusing_server();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         tokio::runtime::Builder::new_multi_thread()
@@ -736,7 +579,7 @@ fn a_capability_request_from_inside_a_multi_thread_runtime_does_not_panic() {
             .expect("test runtime")
             .block_on(async {
                 // Inside the poll: the exact shape that panicked.
-                caps.oauth_flow_net_request("GET", &url, &[], None)
+                caps.oauth_flow_net_request(flow, "GET", &url, &[], None)
             })
     }));
     let result = match outcome {
@@ -773,7 +616,7 @@ fn a_capability_request_from_inside_a_multi_thread_runtime_does_not_panic() {
 #[test]
 fn a_current_thread_poll_cannot_block_and_that_is_a_named_limit() {
     let sandbox = Sandbox::new("gh476-current-thread-limit");
-    let caps = flow_caps(&sandbox);
+    let (caps, flow) = flow_caps(&sandbox);
     let url = refusing_server();
     // Documenting the boundary as a test: from inside a current-thread poll the
     // call panics with tokio's own explanation. If a future refactor finds a way
@@ -783,7 +626,7 @@ fn a_current_thread_poll_cannot_block_and_that_is_a_named_limit() {
             .enable_all()
             .build()
             .expect("test runtime")
-            .block_on(async { caps.oauth_flow_net_request("GET", &url, &[], None) })
+            .block_on(async { caps.oauth_flow_net_request(flow, "GET", &url, &[], None) })
     }));
     assert!(
         outcome.is_err(),
@@ -807,14 +650,14 @@ fn a_current_thread_poll_cannot_block_and_that_is_a_named_limit() {
 #[test]
 fn a_nested_block_on_a_current_thread_runtime_is_a_named_limit() {
     let sandbox = Sandbox::new("gh476-ct-limit");
-    let caps = flow_caps(&sandbox);
+    let (caps, flow) = flow_caps(&sandbox);
     let url = refusing_server();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("current-thread runtime")
-            .block_on(async { caps.oauth_flow_net_request("GET", &url, &[], None) })
+            .block_on(async { caps.oauth_flow_net_request(flow, "GET", &url, &[], None) })
     }));
     assert!(
         outcome.is_err(),
@@ -829,10 +672,10 @@ fn a_nested_block_on_a_current_thread_runtime_is_a_named_limit() {
 #[test]
 fn a_capability_request_from_a_plain_thread_still_works() {
     let sandbox = Sandbox::new("gh476-plain-thread");
-    let caps = flow_caps(&sandbox);
+    let (caps, flow) = flow_caps(&sandbox);
     let url = refusing_server();
     let handle = caps
-        .oauth_flow_net_request("GET", &url, &[], None)
+        .oauth_flow_net_request(flow, "GET", &url, &[], None)
         .expect("a plain-thread request reaches the server");
     let status = caps.net_response_status(handle).expect("status");
     let _ = caps.net_close_response(handle);
@@ -843,219 +686,6 @@ fn a_capability_request_from_a_plain_thread_still_works() {
 // Gh #629 §2: one flow per path, and a stray request cannot complete it
 // ---------------------------------------------------------------------------
 
-/// The `host:port` and path a bound flow listens on.
-fn bound_parts(redirect: &str) -> (String, String) {
-    let rest = redirect.trim_start_matches("http://").to_string();
-    rest.split_once('/')
-        .map(|(hostport, path)| (hostport.to_string(), format!("/{path}")))
-        .expect("a bound redirect URL")
-}
-
-/// One loopback request to the flow's port; returns the status line and body.
-fn hit(hostport: &str, target: &str) -> (String, String) {
-    use std::io::{Read, Write};
-    let mut stream = std::net::TcpStream::connect(hostport).expect("connect");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .expect("timeout");
-    let request = format!("GET {target} HTTP/1.1\r\nHost: {hostport}\r\n\r\n");
-    stream.write_all(request.as_bytes()).expect("write");
-    let mut response = String::new();
-    let _ = stream.read_to_string(&mut response);
-    let status = response.lines().next().unwrap_or_default().to_string();
-    let body = response
-        .split_once("\r\n\r\n")
-        .map(|(_, body)| body.to_string())
-        .unwrap_or_default();
-    (status, body)
-}
-
-/// A sandbox with an `oauth` grant and a short callback window.
-fn oauth_caps(name: &str) -> Arc<Capabilities> {
-    let sandbox = Sandbox::new(name);
-    Arc::new(sandbox.caps(CapabilityGrants {
-        oauth: Some(OAuthSettings {
-            redirect_path: "/callback".to_string(),
-            timeout_seconds: 10,
-        }),
-        ..CapabilityGrants::default()
-    }))
-}
-
-// Verifies: gh #629 §2 - THE defect. A browser asks for `/favicon.ico?v=1`
-// while the flow waits; the old listener answered `200 OK` with a bogus code
-// and closed itself, killing the sign-in. Now the request is `404`, the flow is
-// still awaiting, and the real callback still completes.
-#[test]
-fn a_request_for_another_path_does_not_complete_the_flow() {
-    let caps = oauth_caps("oauth-stray");
-    let (redirect, flow) = caps.oauth_begin("/callback", "state-1").expect("begin");
-    let (hostport, _path) = bound_parts(&redirect);
-
-    // A favicon probe carries no state, and no request on a foreign path is
-    // this flow's callback even when it guesses the state.
-    let (status, body) = hit(&hostport, "/favicon.ico?v=1");
-    assert!(status.contains("404"), "a stray path is refused: {status}");
-    assert!(
-        !body.contains("code"),
-        "the reply carries no authorization code: {body:?}"
-    );
-    let (status, _) = hit(&hostport, "/favicon.ico?state=state-1");
-    assert!(
-        status.contains("404"),
-        "the path is the identity, not the state alone: {status}"
-    );
-
-    // The flow is untouched: the real callback still completes it.
-    let waiter = {
-        let caps = caps.clone();
-        std::thread::spawn(move || caps.oauth_await(flow))
-    };
-    std::thread::sleep(Duration::from_millis(100));
-    let (status, _) = hit(&hostport, "/callback?code=real-code&state=state-1");
-    assert!(status.contains("200"), "the real callback: {status}");
-    let params = waiter
-        .join()
-        .expect("waiter")
-        .expect("the callback arrives");
-    assert!(params.contains(&("code".to_string(), "real-code".to_string())));
-    caps.oauth_end(flow).expect("end");
-}
-
-// Verifies: gh #629 §2 - a wrong `state` is refused without ending the flow.
-#[test]
-fn a_wrong_state_is_refused_without_ending_the_flow() {
-    let caps = oauth_caps("oauth-wrong-state");
-    let (redirect, flow) = caps.oauth_begin("/callback", "state-2").expect("begin");
-    let (hostport, _) = bound_parts(&redirect);
-
-    let (status, body) = hit(&hostport, "/callback?code=attacker&state=wrong");
-    assert!(
-        status.contains("404"),
-        "a foreign state is refused: {status}"
-    );
-    assert!(
-        !body.contains("attacker"),
-        "and nothing is echoed: {body:?}"
-    );
-
-    let waiter = {
-        let caps = caps.clone();
-        std::thread::spawn(move || caps.oauth_await(flow))
-    };
-    std::thread::sleep(Duration::from_millis(100));
-    let (status, _) = hit(&hostport, "/callback?code=right&state=state-2");
-    assert!(status.contains("200"), "{status}");
-    let params = waiter
-        .join()
-        .expect("waiter")
-        .expect("the callback arrives");
-    assert!(params.contains(&("code".to_string(), "right".to_string())));
-    caps.oauth_end(flow).expect("end");
-}
-
-// Verifies: gh #629 §2 - a second tab (or a refresh) on the same path does not
-// double-complete: the transition happens once, and the replay is `409`.
-#[test]
-fn a_replayed_callback_completes_once() {
-    let caps = oauth_caps("oauth-replay");
-    let (redirect, flow) = caps.oauth_begin("/callback", "state-3").expect("begin");
-    let (hostport, _) = bound_parts(&redirect);
-    let waiter = {
-        let caps = caps.clone();
-        std::thread::spawn(move || caps.oauth_await(flow))
-    };
-    std::thread::sleep(Duration::from_millis(100));
-
-    let (first, _) = hit(&hostport, "/callback?code=one&state=state-3");
-    assert!(first.contains("200"), "{first}");
-    let params = waiter.join().expect("waiter").expect("the first callback");
-    assert!(params.contains(&("code".to_string(), "one".to_string())));
-
-    let (second, body) = hit(&hostport, "/callback?code=two&state=state-3");
-    assert!(
-        second.contains("409"),
-        "a replay is not a second completion: {second}"
-    );
-    assert!(
-        !body.contains("two"),
-        "and the replayed code is never taken: {body:?}"
-    );
-    caps.oauth_end(flow).expect("end");
-}
-
-// Verifies: gh #629 §2 - `oauth_end(2)` ends flow 2 and **only** flow 2. The
-// old code left every ended flow in the map, and manual delivery picked the
-// highest id, so a pasted callback landed in a dead flow while the live one
-// waited forever.
-#[test]
-fn ending_a_second_flow_leaves_the_first_awaiting() {
-    let caps = oauth_caps("oauth-two-flows");
-    let (first_url, first) = caps.oauth_begin("/callback", "state-a").expect("begin 1");
-    let (_second_url, second) = caps
-        .oauth_begin("/callback/other", "state-b")
-        .expect("begin 2");
-    let (hostport, _) = bound_parts(&first_url);
-
-    let waiter = {
-        let caps = caps.clone();
-        std::thread::spawn(move || caps.oauth_await(first))
-    };
-    std::thread::sleep(Duration::from_millis(100));
-    caps.oauth_end(second).expect("end the second flow");
-
-    // The first flow is still awaiting: its listener answers its callback.
-    let (status, _) = hit(&hostport, "/callback?code=still-alive&state=state-a");
-    assert!(status.contains("200"), "{status}");
-    let params = waiter.join().expect("waiter").expect("flow 1 completes");
-    assert!(params.contains(&("code".to_string(), "still-alive".to_string())));
-    caps.oauth_end(first).expect("end");
-}
-
-// Verifies: gh #629 §2 - the manual fallback routes by identity too: a pasted
-// redirect URL is delivered to the flow that bound **that** port, and a paste
-// whose state does not match is refused rather than swallowing the code.
-#[test]
-fn a_pasted_callback_goes_to_the_flow_that_bound_its_port() {
-    let caps = oauth_caps("oauth-manual-route");
-    let (first_url, first) = caps.oauth_begin("/callback", "state-p1").expect("begin 1");
-    // A second flow with its own path, so the route is proven on both facts.
-    let (second_url, second) = caps
-        .oauth_begin("/callback/other", "state-p2")
-        .expect("begin 2");
-
-    let waiter = {
-        let caps = caps.clone();
-        std::thread::spawn(move || caps.oauth_await(first))
-    };
-    std::thread::sleep(Duration::from_millis(100));
-
-    // A paste from flow 2's port, with flow 1's state: identity wins, and the
-    // state check then refuses it.
-    let (second_origin, _second_path) = bound_parts(&second_url);
-    let err = caps
-        .oauth_deliver_manual(
-            vec![
-                ("code".to_string(), "wrong-flow".to_string()),
-                ("state".to_string(), "state-p1".to_string()),
-            ],
-            Some(&format!("http://{second_origin}/callback/other")),
-        )
-        .expect_err("flow 2 does not carry flow 1's state");
-    assert!(err.to_string().contains("state"), "{err}");
-
-    // The right paste (flow 1's own port and path) reaches flow 1.
-    let (first_origin, _) = bound_parts(&first_url);
-    caps.oauth_deliver_manual(
-        vec![
-            ("code".to_string(), "pasted-code".to_string()),
-            ("state".to_string(), "state-p1".to_string()),
-        ],
-        Some(&format!("http://{first_origin}/callback")),
-    )
-    .expect("delivers to the flow that bound that port");
-    let params = waiter.join().expect("waiter").expect("flow 1 completes");
-    assert!(params.contains(&("code".to_string(), "pasted-code".to_string())));
-    let _ = caps.oauth_end(first);
-    let _ = caps.oauth_end(second);
-}
+// ---------------------------------------------------------------------------
+// Gh #632: the flow is the unit - hosts and cancel are per flow
+// ---------------------------------------------------------------------------

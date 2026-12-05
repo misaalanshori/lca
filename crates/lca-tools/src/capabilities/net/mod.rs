@@ -13,6 +13,7 @@ mod body;
 mod oauth;
 pub(crate) use body::{DEFAULT_BODY_READ_TIMEOUT, DEFAULT_HEADER_TIMEOUT};
 pub(crate) use oauth::OAuthFlow;
+pub use oauth::OAuthHostScope;
 
 impl Capabilities {
     // ------------------------------------------------------------------
@@ -35,35 +36,42 @@ impl Capabilities {
         self.net_request_once(method, url, headers, body, false)
     }
 
-    /// Reach one host **for the current OAuth flow only** (gh #418 Phase D).
+    /// Reach one host **for one OAuth flow only** (gh #418 Phase D, gh #632).
     ///
     /// An MCP server's authorization server can live on a host the static
     /// grant list never names: the 401's `resource_metadata` or the RFC 8414
     /// issuer points somewhere else (Auth0, Okta, Sentry). Granting every
     /// such host permanently would widen what ordinary tool traffic can
     /// reach, which is not what the user consented to. So the caller attaches
-    /// the discovered host with [`Self::oauth_flow_attach`], runs the flow's
-    /// own requests through this method, and the host disappears when the
-    /// flow ends.
+    /// the discovered hosts to **its own flow** with
+    /// [`Self::oauth_flow_attach`], runs that flow's requests through this
+    /// method, and the hosts disappear when that flow ends.
     ///
-    /// The host set is **only** consulted here: [`Self::net_request`] sees
-    /// the static grants alone, so a flow host can never carry ordinary
-    /// traffic. Loopback `http://` is allowed (RFC 8252, and how a local IdP
-    /// is reached); everything else must be `https://`, checked before any
-    /// request leaves.
+    /// The set is per flow, which is the whole point of taking `flow`: a second
+    /// sign-in or refresh in the same process attaches and releases its own
+    /// hosts, so it can neither reach another flow's IdP nor clear it
+    /// mid-exchange (gh #632). The set is **only** consulted here:
+    /// [`Self::net_request`] sees the static grants alone, so a flow host can
+    /// never carry ordinary traffic. Loopback `http://` is allowed (RFC 8252,
+    /// and how a local IdP is reached); everything else must be `https://`,
+    /// checked before any request leaves.
     pub fn oauth_flow_net_request(
         &self,
+        flow: FlowId,
         method: &str,
         url: &str,
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_with(method, url, headers, body, false, true)
+        self.net_request_with(method, url, headers, body, false, Some(flow))
     }
 
-    /// The host patterns reachable for the current flow (empty outside one).
-    pub fn oauth_flow_hosts(&self) -> Vec<lca_permissions::NetPattern> {
-        lock(&self.oauth_flow_hosts).clone()
+    /// The host patterns reachable for one flow (empty outside one).
+    pub fn oauth_flow_hosts(&self, flow: FlowId) -> Vec<lca_permissions::NetPattern> {
+        lock(&self.flow_hosts)
+            .get(&flow)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Attach the hosts a sign-in will need. Extends the set: the caller may
@@ -80,6 +88,7 @@ impl Capabilities {
     /// denial names no reason.
     pub fn oauth_flow_attach(
         &self,
+        flow: FlowId,
         hosts: impl IntoIterator<Item = String>,
     ) -> Result<(), CapabilityError> {
         let mut patterns = Vec::new();
@@ -92,8 +101,8 @@ impl Capabilities {
             }
         }
         let merged: Vec<lca_permissions::NetPattern> = {
-            let current = lock(&self.oauth_flow_hosts);
-            let mut merged = current.clone();
+            let all = lock(&self.flow_hosts);
+            let mut merged = all.get(&flow).cloned().unwrap_or_default();
             for pattern in patterns {
                 if !merged.contains(&pattern) {
                     merged.push(pattern);
@@ -107,14 +116,14 @@ impl Capabilities {
                 merged.len()
             )));
         }
-        *lock(&self.oauth_flow_hosts) = merged;
+        lock(&self.flow_hosts).insert(flow, merged);
         Ok(())
     }
 
-    /// Drop every flow-scoped host. Called when the flow ends, whatever the
-    /// outcome.
-    pub fn oauth_flow_clear(&self) {
-        lock(&self.oauth_flow_hosts).clear();
+    /// Drop one flow's hosts. Called when that flow ends, whatever the outcome,
+    /// and by [`OAuthHostScope`]'s drop; a no-op for a flow nobody attached to.
+    pub fn oauth_flow_clear(&self, flow: FlowId) {
+        lock(&self.flow_hosts).remove(&flow);
     }
 
     /// [`Self::net_request`] for a **user-initiated** call: where a prompt
@@ -158,12 +167,13 @@ impl Capabilities {
         body: Option<&[u8]>,
         may_ask: bool,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_with(method, url, headers, body, may_ask, false)
+        self.net_request_with(method, url, headers, body, may_ask, None)
     }
 
-    /// The real dispatch. `flow` admits the OAuth flow's own host set (gh
-    /// #418 Phase D); every other caller passes `false`, which is what keeps
-    /// a discovered host out of ordinary traffic.
+    /// The real dispatch. `flow` names the one flow whose host set is admitted
+    /// (gh #418 Phase D); every other caller passes `None`, which is what keeps a
+    /// discovered host out of ordinary traffic - and what keeps one flow's hosts
+    /// out of another's (gh #632).
     fn net_request_with(
         &self,
         method: &str,
@@ -171,7 +181,7 @@ impl Capabilities {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
         may_ask: bool,
-        flow: bool,
+        flow: Option<FlowId>,
     ) -> Result<u32, CapabilityError> {
         // Gh #302: "declared with no hosts" is the consent-first shape
         // (webfetch ships exactly that), so declaration is the gate here,
@@ -223,8 +233,8 @@ impl Capabilities {
         // OAuth flow's own discovered hosts when this *is* the flow).
         let declared_hit = self.grants.net.iter().find(|p| p.matches_host(&host));
         let mut adhoc = self.live_adhoc_net();
-        if flow {
-            for pattern in self.oauth_flow_hosts() {
+        if let Some(flow) = flow {
+            for pattern in self.oauth_flow_hosts(flow) {
                 if !adhoc.contains(&pattern) {
                     adhoc.push(pattern);
                 }

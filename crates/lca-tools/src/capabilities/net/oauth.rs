@@ -1,5 +1,27 @@
 //! The loopback OAuth flow (FR-PROV-3, FR-PROV-4; gh #629 §2's one flow
-//! per path).
+//! per path, gh #632's flow-is-the-unit).
+//!
+//! # Where the registry lives (gh #632)
+//!
+//! The flows table and the per-flow host sets are **fields on [`Capabilities`]**,
+//! the engine value one extension owns. They are never a process `static`, and
+//! that is a decision, not an accident of layout:
+//!
+//! * A `static` is process-wide, and a process-wide table shared by two sign-ins
+//!   is exactly the defect this slice removed - one flow's cleanup cleared
+//!   another's hosts, and the engine-wide cancel latch stopped another's wait.
+//! * The engine is the long-lived value gh #627's per-call scopes and the host's
+//!   handle-table rebuilds already hang off, so a flow survives every rebuild
+//!   inside its engine and no rebuild can copy, orphan or drop it. Two
+//!   extensions get two engines, so one extension's sign-in is not addressable
+//!   from another's.
+//! * Dropping the engine drops every flow with it, which is the only lifetime an
+//!   abandoned sign-in should have.
+//!
+//! A scoped operation that is not an interactive flow (a token refresh, a
+//! discovery probe) gets the same treatment through [`OAuthHostScope`]: an id of
+//! its own, released by its `Drop`, so it can neither inherit nor clear a
+//! sign-in's hosts.
 
 use super::*;
 
@@ -9,6 +31,11 @@ pub(crate) struct OAuthFlow {
     /// The path this flow registered (`/callback`). A loopback request is
     /// answered only when its own path matches exactly (gh #629 §2).
     pub(crate) redirect_path: String,
+    /// The origin this flow bound (`http://127.0.0.1:48321`). The port is the
+    /// flow's identity for a **pasted** callback (gh #629 §2), and two flows
+    /// that share a path share nothing else - so routing reads this, never the
+    /// path alone (gh #632: two sign-ins both register `/callback`).
+    pub(crate) origin: String,
     /// The CSRF `state` the extension will put in the authorization URL. A
     /// callback carrying anything else is refused, and the flow keeps waiting.
     pub(crate) expected_state: String,
@@ -21,6 +48,10 @@ pub(crate) struct OAuthFlow {
     /// callback URL is delivered on this channel, waking `oauth_await`
     /// exactly as the loopback listener would.
     pub(crate) tx: std::sync::mpsc::Sender<Vec<(String, String)>>,
+    /// Gh #632: this flow's own abandonment flag. `oauth_cancel` sets it and
+    /// `oauth_await` polls **it** (alongside the engine-wide turn cancel), so
+    /// cancelling one sign-in cannot stop another one's wait.
+    pub(crate) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Where a flow is (gh #629 §2): the state a request is matched against, so
@@ -107,10 +138,10 @@ impl Capabilities {
         redirect_path: &str,
         state: &str,
     ) -> Result<(String, u32), CapabilityError> {
-        // A new flow starts uncancelled: a cancel from earlier work must not
-        // poison this wait (the host's interrupt is what sets it).
-        self.cancelled
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        // Gh #632: a new flow starts uncancelled **on its own flag**. It used to
+        // clear the engine-wide one, so starting one sign-in re-armed the cancel
+        // another flow had already observed - and a cancel stopped every flow at
+        // once.
         let Some(_settings) = self.grants.oauth.clone() else {
             return Err(self.refused(
                 "oauth",
@@ -136,6 +167,7 @@ impl Capabilities {
             .map_err(|err| CapabilityError::Io(err.to_string()))?
             .port();
         let redirect_url = format!("http://127.0.0.1:{port}{redirect_path}");
+        let origin = format!("http://127.0.0.1:{port}");
         let (tx, rx) = std::sync::mpsc::channel::<Vec<(String, String)>>();
         // A second sender so the manual-callback fallback can wake the wait
         // without the loopback listener (R4).
@@ -143,6 +175,7 @@ impl Capabilities {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_for_thread = stop.clone();
         let cell = std::sync::Arc::new(FlowCell::new());
+        let flow_cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cell_for_thread = cell.clone();
         let path_for_thread = redirect_path.to_string();
         let state_for_thread = state.to_string();
@@ -275,11 +308,13 @@ impl Capabilities {
                 id,
                 OAuthFlow {
                     redirect_path: redirect_path.to_string(),
+                    origin,
                     expected_state: state.to_string(),
                     cell,
                     rx: Some(rx),
                     stop,
                     tx: tx_for_manual,
+                    cancelled: flow_cancelled,
                 },
             );
         }
@@ -345,7 +380,7 @@ impl Capabilities {
                 .map(|settings| settings.timeout_seconds)
                 .unwrap_or(300)
         });
-        let (receiver, cell) = {
+        let (receiver, cell, flow_cancelled) = {
             let mut flows = lock(&self.flows);
             let flow = flows
                 .get_mut(&handle)
@@ -353,14 +388,29 @@ impl Capabilities {
             let receiver = flow.rx.take().ok_or_else(|| {
                 CapabilityError::Invalid(format!("oauth flow {handle} is already awaited"))
             })?;
-            (receiver, flow.cell.clone())
+            (receiver, flow.cell.clone(), flow.cancelled.clone())
         };
         // Poll in short slices rather than one long receive: a host wait must
         // observe the cancellation flag within NFR-21's window, and the epoch
         // bump that cancels a WASM call cannot interrupt blocked host code.
+        //
+        // Gh #622/#627: the engine-wide cancel that matters is the one that lands
+        // **while this wait runs**, so the generation is read here, before the
+        // loop. A turn the user already stopped must not fail a sign-in that
+        // starts afterwards - which is why `oauth_begin` no longer clears the
+        // latch (gh #632: that clear was also what re-armed another flow's
+        // cancel).
+        let seen_generation = self.cancel_generation();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
         loop {
-            if self.is_cancelled() {
+            // Two cancels are honoured and they are different facts: **this
+            // flow's** (gh #632 - a user abandoning one sign-in must not stop
+            // another server's) and the engine-wide turn cancel (FR-CONC-1: the
+            // epoch bump that stops a turn cannot reach blocked host code, so the
+            // wait polls for it).
+            if flow_cancelled.load(std::sync::atomic::Ordering::SeqCst)
+                || self.cancel_generation() != seen_generation
+            {
                 let _ = self.oauth_end(handle);
                 return Err(CapabilityError::Io(format!(
                     "oauth flow {handle} cancelled"
@@ -389,6 +439,15 @@ impl Capabilities {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     self.forget_flow(handle);
+                    // A cancel removes the entry and stops the listener, so a
+                    // wait that was blocked in `recv_timeout` can see the closed
+                    // channel before it next polls the flag. It is still a
+                    // cancel, and says so (gh #632: the report is the contract).
+                    if flow_cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                        return Err(CapabilityError::Io(format!(
+                            "oauth flow {handle} cancelled"
+                        )));
+                    }
                     return Err(CapabilityError::Io(format!(
                         "oauth flow {handle} listener ended"
                     )));
@@ -397,32 +456,74 @@ impl Capabilities {
         }
     }
 
-    /// Abandon a flow and stop its listener.
+    /// Abandon a flow, stop its listener, and release its hosts.
     ///
     /// Only the addressed flow: a second flow's end cannot touch a first one
-    /// that is still waiting (gh #629 §2). The entry is removed when nobody is
-    /// awaiting it, and the awaiter removes it on its way out otherwise.
+    /// that is still waiting (gh #629 §2), and it cannot clear the first one's
+    /// hosts (gh #632 - they are the first flow's own).
+    ///
+    /// **The entry goes, and the hosts with it.** A completed flow used to survive
+    /// until the *next* `oauth_begin` swept it, which is a table that grows per
+    /// login; and a completed flow's discovered hosts sat in the process-wide set
+    /// until someone cleared it. Removing here is safe for a live awaiter: its
+    /// receiver is its own, and a dropped sender is a `Disconnected` the wait
+    /// reports (as an end, which is what happened).
+    ///
+    /// **This never touches a stored credential.** Ending a *flow* says nothing
+    /// about a token an *earlier* flow earned; invalidating a credential is
+    /// `credentials_delete` (or `/logout`), which says so.
     pub fn oauth_end(&self, handle: u32) -> Result<(), CapabilityError> {
-        let mut flows = lock(&self.flows);
-        let Some(flow) = flows.get(&handle) else {
-            return Err(CapabilityError::NotFound(format!(
-                "unknown oauth flow {handle}"
-            )));
+        let removed = {
+            let mut flows = lock(&self.flows);
+            let Some(flow) = flows.remove(&handle) else {
+                return Err(CapabilityError::NotFound(format!(
+                    "unknown oauth flow {handle}"
+                )));
+            };
+            flow.cell.end();
+            flow.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
         };
-        flow.cell.end();
-        flow.stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        // A live awaiter holds the receiver, and removing the flow would drop
-        // the sender under it (turning "ended" into "listener ended"). It
-        // removes its own entry when it observes the state.
-        if flow.rx.is_some() {
-            flows.remove(&handle);
+        if removed {
+            self.oauth_flow_clear(handle);
         }
         Ok(())
     }
 
-    /// Drop a finished flow's entry; a no-op when it is already gone.
+    /// Cancel one flow: stop its listener, wake its `oauth_await`, and release
+    /// everything the flow held (gh #632).
+    ///
+    /// The flag is the flow's own, so this is what an `Esc` in a sign-in screen
+    /// should call instead of [`Capabilities::cancel`] - the engine-wide flag
+    /// exists for a turn, and using it here stopped every flow and the turn with
+    /// it.
+    ///
+    /// **Cancelling ends the flow.** The entry and its hosts go here rather than
+    /// waiting for the awaiter to call [`Self::oauth_end`]: a flow cancelled
+    /// before anyone awaited it would otherwise keep its hosts, its paste slot
+    /// and its table row with no one left to release them, and `oauth_begin`'s
+    /// sweep deliberately keeps an unawaited entry. One path, so "cancelled" and
+    /// "ended" cannot disagree about what the registry holds.
+    pub fn oauth_cancel(&self, handle: u32) -> Result<(), CapabilityError> {
+        {
+            let flows = lock(&self.flows);
+            let flow = flows
+                .get(&handle)
+                .ok_or_else(|| CapabilityError::NotFound(format!("unknown oauth flow {handle}")))?;
+            flow.cancelled
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            flow.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        // The awaiter's own `oauth_end` is a no-op NotFound after this, which it
+        // ignores (`let _ =`); its flag is already set, so it reports cancelled.
+        let _ = self.oauth_end(handle);
+        Ok(())
+    }
+
+    /// Drop a finished flow's entry and its hosts; a no-op when already gone.
     fn forget_flow(&self, handle: u32) {
         lock(&self.flows).remove(&handle);
+        self.oauth_flow_clear(handle);
     }
 
     /// Deliver a manually pasted OAuth callback to **the flow it belongs to**
@@ -467,32 +568,29 @@ impl Capabilities {
                     CapabilityError::Invalid("a pasted callback is not a URL".to_string())
                 })?;
                 let pasted_path = url_path(pasted);
-                let bound = lock(&self.oauth_begun);
-                let url = bound
+                // Gh #632: route by **the origin the flow itself bound**, not by
+                // the path. Two concurrent sign-ins both register `/callback` on
+                // their own ephemeral ports, so a path lookup picked whichever
+                // entry came first in the map and then refused the paste for a
+                // state mismatch - a live sign-in that could never be completed
+                // by pasting. The port is unique for as long as a flow lives.
+                let (id, flow) = awaiting
                     .iter()
-                    .rev()
-                    .find(|url| url_origin(url).as_deref() == Some(origin.as_str()))
+                    .find(|(_, flow)| flow.origin == origin)
+                    .map(|(id, flow)| (**id, *flow))
                     .ok_or_else(|| {
-                        CapabilityError::NotFound(format!("no oauth flow is bound to {origin}"))
-                    })?
-                    .clone();
-                let bound_path = url_path(&url).unwrap_or_default();
+                        CapabilityError::NotFound(format!(
+                            "no oauth flow is awaiting a callback on {origin}"
+                        ))
+                    })?;
                 if let Some(pasted_path) = pasted_path
-                    && pasted_path != bound_path
+                    && pasted_path != flow.redirect_path
                 {
                     return Err(CapabilityError::NotFound(format!(
                         "{origin}{pasted_path} is not a callback of any oauth flow"
                     )));
                 }
-                awaiting
-                    .iter()
-                    .find(|(_, flow)| flow.redirect_path == bound_path)
-                    .map(|(id, flow)| (**id, *flow))
-                    .ok_or_else(|| {
-                        CapabilityError::NotFound(format!(
-                            "no starting oauth flow is bound to {origin}{bound_path}"
-                        ))
-                    })?
+                (id, flow)
             }
             None => {
                 // No origin (a `code`-only paste): match by the registered
@@ -539,6 +637,101 @@ impl Capabilities {
         flow.tx
             .send(params)
             .map_err(|_| CapabilityError::NotFound(format!("oauth flow {id} is no longer waiting")))
+    }
+}
+
+/// Hosts admitted for **one scoped OAuth operation** that is not an interactive
+/// flow (gh #632).
+///
+/// A token refresh and a discovery probe need the same thing a sign-in does - a
+/// host the static grants do not name, reachable for the length of that work and
+/// no longer - but they have no loopback listener, no `redirect_path` and no
+/// callback, so they cannot carry an `OAuthFlow`. They get an id instead, and this
+/// value owns it: attaching is scoped to it, and dropping releases it. That is what
+/// keeps a refresh from clearing a sign-in's hosts (the process-wide set used to be
+/// cleared by whichever operation finished last, gh #632).
+pub struct OAuthHostScope {
+    caps: std::sync::Weak<Capabilities>,
+    id: FlowId,
+}
+
+impl Capabilities {
+    /// Open a scoped operation. Prefer [`Self::oauth_begin`] for an interactive
+    /// sign-in: this has no listener and no callback routing.
+    pub fn oauth_host_scope(self: &std::sync::Arc<Self>) -> OAuthHostScope {
+        OAuthHostScope {
+            caps: std::sync::Arc::downgrade(self),
+            id: self
+                .next_flow
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+        }
+    }
+
+    /// The ids of every flow or scoped operation that currently holds hosts,
+    /// oldest first.
+    ///
+    /// The read is for observability (a pane, a test): a flow's own hosts are
+    /// [`Self::oauth_flow_hosts`], and reaching the union is exactly the mistake
+    /// gh #632 fixed, so nothing in the product takes the union.
+    pub fn oauth_live_scopes(&self) -> Vec<FlowId> {
+        lock(&self.flow_hosts).keys().copied().collect()
+    }
+
+    /// Whether any flow or scoped operation still holds state (gh #632's leak
+    /// row): a registry that grows per login is the next leak.
+    pub fn oauth_registry_is_empty(&self) -> bool {
+        lock(&self.flows).is_empty() && lock(&self.flow_hosts).is_empty()
+    }
+}
+
+impl OAuthHostScope {
+    /// The id this scope's hosts are keyed by.
+    pub fn id(&self) -> FlowId {
+        self.id
+    }
+
+    /// Admit `hosts` for this scope only (the same cap as a flow's).
+    pub fn attach(&self, hosts: impl IntoIterator<Item = String>) -> Result<(), CapabilityError> {
+        match self.caps.upgrade() {
+            Some(caps) => caps.oauth_flow_attach(self.id, hosts),
+            None => Ok(()),
+        }
+    }
+
+    /// Reach one host with this scope's hosts admitted, exactly as
+    /// [`Capabilities::oauth_flow_net_request`] does for a flow.
+    pub fn net_request(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<u32, CapabilityError> {
+        match self.caps.upgrade() {
+            Some(caps) => caps.oauth_flow_net_request(self.id, method, url, headers, body),
+            None => Err(CapabilityError::Io(
+                "the capability engine this scope belongs to is gone".to_string(),
+            )),
+        }
+    }
+}
+
+impl std::fmt::Debug for OAuthHostScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuthHostScope")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Releasing is the drop path, deliberately: an operation that fails or unwinds
+/// must not leave its hosts behind for the next one to inherit (the #610/#617
+/// lesson).
+impl Drop for OAuthHostScope {
+    fn drop(&mut self) {
+        if let Some(caps) = self.caps.upgrade() {
+            caps.oauth_flow_clear(self.id);
+        }
     }
 }
 

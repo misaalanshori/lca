@@ -454,9 +454,14 @@ fn an_oauth_flow_host_does_not_survive_into_tool_traffic() {
     caps.set_browser_opener(Some(Arc::new(move |url: &str| {
         // Inside the flow: the authorisation URL is being opened, so whatever
         // hosts the flow admitted are admitted right now.
-        *opener_seen.lock().expect("seen") = opener_caps
-            .oauth_flow_hosts()
-            .into_iter()
+        // Gh #632: the hosts are keyed by flow, so read the flow's own set. The
+        // opener runs inside exactly one flow, so the union over live scopes is
+        // this flow's set - and a second live scope would fail the assertion
+        // below rather than being silently included.
+        let scopes = opener_caps.oauth_live_scopes();
+        *opener_seen.lock().expect("seen") = scopes
+            .iter()
+            .flat_map(|flow| opener_caps.oauth_flow_hosts(*flow))
             .map(|pattern| describe(&pattern))
             .collect();
         // Deliver the callback the way a browser that cannot reach the loopback
@@ -497,9 +502,9 @@ fn an_oauth_flow_host_does_not_survive_into_tool_traffic() {
         "the authorization server's host was among them: {during:?}"
     );
     assert!(
-        caps.oauth_flow_hosts().is_empty(),
-        "the flow-scoped hosts are gone once it ends: {:?}",
-        caps.oauth_flow_hosts()
+        caps.oauth_registry_is_empty(),
+        "the flow's hosts and its entry are gone once it ends: scopes {:?}",
+        caps.oauth_live_scopes()
     );
 
     // The flow ended: an ordinary request to the IdP host is denied now.
@@ -645,15 +650,14 @@ fn one_sign_in_admits_at_most_the_declared_number_of_hosts() {
     let many: Vec<String> = (0..50)
         .map(|index| format!("h{index}.example.com:443"))
         .collect();
-    let err = caps
-        .oauth_flow_attach(many)
-        .expect_err("50 hosts exceed the bound");
+    let scope = caps.oauth_host_scope();
+    let err = scope.attach(many).expect_err("50 hosts exceed the bound");
     let text = err.to_string();
     assert!(text.contains("8"), "the refusal states the bound: {text}");
     assert!(
-        caps.oauth_flow_hosts().is_empty(),
+        caps.oauth_flow_hosts(scope.id()).is_empty(),
         "and nothing was admitted by the failed call: {:?}",
-        caps.oauth_flow_hosts()
+        caps.oauth_flow_hosts(scope.id())
     );
 }
 
@@ -798,4 +802,307 @@ fn a_failed_sign_in_also_consumes_the_challenge() {
         store.pending_challenge().expect("read").is_none(),
         "a refused sign-in leaves no pointer for the next attempt to follow"
     );
+}
+
+// ============================================================================
+// gh #632 - the flow is the unit: one server's cleanup cannot break another's
+// ============================================================================
+
+// Verifies: gh #632 acceptance, at the level a user meets it. Server A signs in
+// through an IdP on another host; while A still waits (its discovered hosts
+// attached), server B refreshes a stored token. Before this slice the refresh
+// attached its host to the **process-wide** set and then cleared the set, so A's
+// token exchange - which runs after the callback - was denied and the sign-in
+// failed with a permission error that named the IdP. Two flows' bookkeeping is
+// per flow now, so B's refresh releases only B's.
+#[test]
+fn a_refresh_does_not_clear_another_servers_sign_in_hosts() {
+    let idp_a = idp_host(None);
+    let mcp_a = mcp_host(&idp_a.base);
+    let (caps, _root) = engine("refresh-vs-signin", &["127.0.0.1"]);
+    let server_a = server_config(&format!("{}/mcp", mcp_a.base), Some(OAuthConfig::default()));
+    lca_mcp::remote::remember_unauthorized(&caps, &server_a, &format!("{}/mcp", mcp_a.base))
+        .expect("A's 401 was captured");
+
+    // B: a different server whose stored token refreshes at its own IdP host.
+    let idp_b = idp_host(None);
+    let server_b = server_config("http://127.0.0.1:9/mcp", Some(OAuthConfig::default()));
+    TokenStore::new(caps.clone(), &server_b)
+        .save(&lca_mcp::StoredToken {
+            access_token: "stale-b".to_string(),
+            refresh_token: Some("refresh-b".to_string()),
+            expires_at_ms: Some(0),
+            client_id: "client-b".to_string(),
+            client_secret: None,
+            scope: None,
+            token_url: format!("{}/token", idp_b.base),
+        })
+        .expect("B's token is stored");
+
+    // A starts; wait until it has discovered and opened its authorization page -
+    // which is after both attach waves and before the callback.
+    let signer = {
+        let caps = caps.clone();
+        let config = server_a.clone();
+        std::thread::spawn(move || lca_mcp::sign_in(caps, &config))
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let url = loop {
+        if let Some(url) = caps.oauth_opened().last().cloned() {
+            break url;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "A's authorization URL appeared"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+
+    // B's refresh runs *while A's flow holds its hosts*.
+    let refreshed = lca_mcp::refresh(caps.clone(), &server_b);
+    assert!(
+        refreshed.is_ok(),
+        "B's refresh is unaffected by A's flow: {refreshed:?}"
+    );
+
+    // A's callback arrives; the exchange that follows needs A's hosts.
+    let field = |name: &str| {
+        url.split(&format!("{name}="))
+            .nth(1)
+            .and_then(|rest| rest.split('&').next())
+            .unwrap_or("")
+            .to_string()
+    };
+    caps.oauth_deliver_manual(
+        vec![
+            ("code".to_string(), "d-code".to_string()),
+            ("state".to_string(), field("state")),
+        ],
+        None,
+    )
+    .expect("A's pasted callback is accepted");
+    let outcome = signer.join().expect("signer thread");
+    assert!(
+        outcome.is_ok(),
+        "A's sign-in still completes after B's refresh: {outcome:?}"
+    );
+    // And no flow state outlives either operation.
+    assert!(
+        caps.oauth_registry_is_empty(),
+        "the registry is empty after both operations: scopes {:?}",
+        caps.oauth_live_scopes()
+    );
+}
+
+// Verifies: gh #632 acceptance, as **two logins**: A and B sign in at the same
+// time through one capability engine; B completes and ends; A finishes afterwards
+// and its token exchange still reaches its own IdP. Before this slice B's
+// completion cleared the process-wide host set, so A's exchange - the step that
+// runs after its callback - was denied, and A failed with a permission error
+// naming its own identity provider.
+//
+// A real receipt for both halves (the IdP must have been posted to): each host's
+// `paths()` is asserted, not just the outcome.
+#[test]
+fn two_sign_ins_one_ending_leaves_the_other_working() {
+    let idp_a = idp_host(None);
+    let idp_b = idp_host(None);
+    let mcp_a = mcp_host(&idp_a.base);
+    let mcp_b = mcp_host(&idp_b.base);
+    let (caps, _root) = engine("two-logins", &["127.0.0.1"]);
+    let server_a = server_config(&format!("{}/mcp", mcp_a.base), Some(OAuthConfig::default()));
+    let server_b = server_config(&format!("{}/mcp", mcp_b.base), Some(OAuthConfig::default()));
+    for (server, base) in [(&server_a, &mcp_a.base), (&server_b, &mcp_b.base)] {
+        lca_mcp::remote::remember_unauthorized(&caps, server, &format!("{base}/mcp"))
+            .expect("the 401 was captured");
+    }
+
+    let signer_a = {
+        let caps = caps.clone();
+        let config = server_a.clone();
+        std::thread::spawn(move || lca_mcp::sign_in(caps, &config))
+    };
+    let a_url = await_begun(&caps, 1);
+    let signer_b = {
+        let caps = caps.clone();
+        let config = server_b.clone();
+        std::thread::spawn(move || lca_mcp::sign_in(caps, &config))
+    };
+    let b_url = await_begun(&caps, 2);
+    eprintln!("RECEIPT two logins: A {} / B {}", a_url, b_url);
+
+    // B completes first, and its flow ends.
+    deliver(&caps, &b_url);
+    let b = signer_b.join().expect("B thread");
+    assert!(b.is_ok(), "B's sign-in completes: {b:?}");
+    eprintln!(
+        "RECEIPT B done; A still waiting. A's credential stored? {}",
+        TokenStore::new(caps.clone(), &server_a)
+            .load()
+            .ok()
+            .flatten()
+            .is_some()
+    );
+
+    // A finishes afterwards; its token exchange needs A's own discovered host,
+    // which B's completion must not have released.
+    deliver(&caps, &a_url);
+    let a = signer_a.join().expect("A thread");
+    assert!(
+        a.is_ok(),
+        "A's sign-in still completes after B ended: {a:?}"
+    );
+    for (name, idp) in [("A", &idp_a), ("B", &idp_b)] {
+        assert!(
+            idp.paths().iter().any(|path| path == "/token"),
+            "{name}'s IdP was reached for the token exchange: {:?}",
+            idp.paths()
+        );
+    }
+    eprintln!(
+        "RECEIPT both credentials present: A={} B={}",
+        TokenStore::new(caps.clone(), &server_a)
+            .load()
+            .ok()
+            .flatten()
+            .is_some(),
+        TokenStore::new(caps.clone(), &server_b)
+            .load()
+            .ok()
+            .flatten()
+            .is_some()
+    );
+    assert!(
+        caps.oauth_registry_is_empty(),
+        "no flow state outlives either login: scopes {:?}",
+        caps.oauth_live_scopes()
+    );
+}
+
+// Verifies: gh #632's credential rule at the door a caller uses - ending or
+// cancelling a sign-in never clears a stored credential. The "kimi self-logout"
+// lesson applied to the flow side: a *flow* ending says nothing about a token an
+// earlier flow earned, and the only removal is `TokenStore::clear` (`/logout`).
+// The engine's `oauth_end`/`oauth_cancel` take a flow id and nothing else, so a
+// flow cannot even name a provider's store; this row pins that the cancel path a
+// user reaches does not remove what is there.
+#[test]
+fn cancelling_a_sign_in_does_not_clear_a_stored_credential() {
+    let idp = idp_host(None);
+    let mcp = mcp_host(&idp.base);
+    let (caps, _root) = engine("cancel-keeps-token", &["127.0.0.1"]);
+    let server = server_config(&format!("{}/mcp", mcp.base), Some(OAuthConfig::default()));
+    lca_mcp::remote::remember_unauthorized(&caps, &server, &format!("{}/mcp", mcp.base))
+        .expect("the 401 was captured");
+    let store = TokenStore::new(caps.clone(), &server);
+    store
+        .save(&lca_mcp::StoredToken {
+            access_token: "still-valid".to_string(),
+            refresh_token: Some("refresh-still-valid".to_string()),
+            expires_at_ms: None,
+            client_id: "client".to_string(),
+            client_secret: None,
+            scope: None,
+            token_url: format!("{}/token", idp.base),
+        })
+        .expect("a working credential from the last sign-in");
+
+    let cancel = std::sync::Arc::new(lca_mcp::oauth::SignInCancel::default());
+    let signer = {
+        let caps = caps.clone();
+        let config = server.clone();
+        let cancel = cancel.clone();
+        std::thread::spawn(move || lca_mcp::sign_in_cancellable(caps, &config, Some(&cancel)))
+    };
+    // `Esc` once the flow has published its id: the authorization page being open
+    // is the point after `publish`, so the handshake answers with the id rather
+    // than the "not started yet" case.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while caps.oauth_opened().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the sign-in opened its authorization page"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    match cancel.request() {
+        Some(Some(id)) => caps.oauth_cancel(id).expect("cancel that flow"),
+        other => panic!("the flow published its id before the cancel: {other:?}"),
+    }
+    let outcome = signer.join().expect("signer thread");
+    assert!(outcome.is_err(), "the sign-in was cancelled: {outcome:?}");
+    assert!(
+        store.load().expect("read the store").is_some(),
+        "cancelling a sign-in never clears a stored credential"
+    );
+    assert!(
+        caps.oauth_registry_is_empty(),
+        "the cancelled flow left nothing behind: scopes {:?}",
+        caps.oauth_live_scopes()
+    );
+}
+
+/// Wait (bounded) until `count` flows have been begun, and answer the newest
+/// begun URL.
+fn await_begun(caps: &Arc<lca_tools::Capabilities>, count: usize) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let begun = caps.oauth_begun();
+        if begun.len() >= count {
+            return begun[count - 1].clone();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "flow {count} was begun"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Deliver a sign-in's pasted callback.
+///
+/// The authorize URL is found by **the flow's own port**, not by its position in
+/// `oauth_opened()`: each flow binds its own loopback port (the pair
+/// `two_concurrent_flows_get_distinct_ids_and_distinct_paths` pins), and the two
+/// sign-in threads start in whatever order the scheduler picks, so an index is a
+/// race. The port appears percent-encoded inside `redirect_uri`.
+fn deliver(caps: &Arc<lca_tools::Capabilities>, url: &str) {
+    let port = url
+        .rsplit(':')
+        .next()
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or("");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let authorize = loop {
+        if let Some(found) = caps.oauth_opened().into_iter().find(|opened| {
+            opened.contains(&format!("%3A{port}")) || opened.contains(&format!(":{port}"))
+        }) {
+            break found;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "flow on port {port} opened its authorization URL"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let field = |name: &str| {
+        authorize
+            .split(&format!("{name}="))
+            .nth(1)
+            .and_then(|rest| rest.split('&').next())
+            .unwrap_or("")
+            .to_string()
+    };
+    // The paste carries the flow's origin, which is how a flow is picked when
+    // two are waiting (gh #629 §2): a `code#state`-only paste is refused as
+    // ambiguous, correctly.
+    let pasted = format!("{}?code=d-code&state={}", url, field("state"));
+    caps.oauth_deliver_manual(
+        vec![
+            ("code".to_string(), "d-code".to_string()),
+            ("state".to_string(), field("state")),
+        ],
+        Some(&pasted),
+    )
+    .expect("the callback is delivered to its own flow");
 }

@@ -77,14 +77,15 @@ pub fn set_owner_only(path: &std::path::Path) -> Result<(), String> {
 
 pub use errors::{BrowserError, CompletionError};
 pub use model::{
-    BrowserOpener, CapabilityGrants, Denial, MAX_FEED_TEXT, MAX_OAUTH_FLOW_HOSTS, MAX_TURN_TEXT,
-    MAX_TURNS, RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES,
-    ResourceSource, STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES, SharedTurns, TurnMessage,
-    TurnSource, default_user_agent,
+    BrowserOpener, CapabilityGrants, Denial, FlowId, MAX_FEED_TEXT, MAX_OAUTH_FLOW_HOSTS,
+    MAX_TURN_TEXT, MAX_TURNS, RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES,
+    RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES,
+    SharedTurns, TurnMessage, TurnSource, default_user_agent,
 };
 pub(crate) use model::{
     clamp_turn_text, collect_resources, lock, resolve_addrs, resource_relative, resource_under,
 };
+pub use net::OAuthHostScope;
 
 type HttpClient = Client<hyper_rustls::HttpsConnector<proxy::ProxyTcp>, Full<hyper::body::Bytes>>;
 
@@ -217,13 +218,14 @@ pub struct Capabilities {
     /// host imports poll it (the OAuth callback today) so a cancelled turn
     /// does not wait out their window: an epoch bump cannot interrupt host
     /// code that is already blocked (FR-CONC-1, NFR-21).
-    /// Hosts this engine may reach **for the current OAuth flow only** (gh
-    /// #418 Phase D): discovered authorization/token endpoints that sit
-    /// outside the static grant list. Attached when the flow starts, cleared
-    /// when it ends, never persisted, and consulted only from
+    /// The hosts each **flow** may reach (gh #418 Phase D), keyed by that flow's
+    /// id: discovered authorization/token endpoints that sit outside the static
+    /// grant list. A flow's own set is attached when it starts and released when
+    /// it ends, never persisted, and consulted only from
     /// [`Capabilities::oauth_flow_net_request`] - so ordinary traffic sees
-    /// exactly the static grants.
-    oauth_flow_hosts: Arc<Mutex<Vec<lca_permissions::NetPattern>>>,
+    /// exactly the static grants, and one flow's discovery cannot widen another's
+    /// reach (gh #632).
+    flow_hosts: Arc<Mutex<std::collections::BTreeMap<FlowId, Vec<lca_permissions::NetPattern>>>>,
     /// A caller-supplied override for the loopback flow's callback window
     /// (gh #418 Phase F). `None` keeps the grant's value.
     oauth_timeout: Arc<Mutex<Option<u64>>>,
@@ -315,7 +317,7 @@ impl Capabilities {
             oauth_opened: Arc::new(Mutex::new(Vec::new())),
             oauth_begun: Arc::new(Mutex::new(Vec::new())),
             browser_opener: Arc::new(Mutex::new(None)),
-            oauth_flow_hosts: Arc::new(Mutex::new(Vec::new())),
+            flow_hosts: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             oauth_timeout: Arc::new(Mutex::new(None)),
             http_header_timeout: Arc::new(Mutex::new(None)),
             body_read_timeout: Arc::new(Mutex::new(None)),

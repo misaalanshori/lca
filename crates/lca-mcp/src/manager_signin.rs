@@ -9,10 +9,13 @@
 //! `oauth_deliver_manual` is R4's SSH fallback — so this module is the *pairing*,
 //! not new plumbing.
 //!
-//! Cancel goes through `Capabilities::cancel()`, which is the seam the capability
-//! engine already polls in `oauth_await` (short slices, because an epoch bump
-//! cannot interrupt blocked host code; NFR-21). That is why cancelling here
-//! actually stops the listener instead of leaving it to its 600-second deadline.
+//! Cancel goes through [`lca_tools::Capabilities::oauth_cancel`] on **this**
+//! sign-in's flow id (gh #632): the engine-wide `cancel()` it used to set stopped
+//! every flow in the process and the running turn with it, so `Esc` on one
+//! server's login could abandon another's. The wait polls the flow's own flag in
+//! short slices (an epoch bump cannot interrupt blocked host code, NFR-21), which
+//! is what makes the cancel immediate rather than a wait for the 600-second
+//! deadline.
 
 use std::sync::Mutex;
 
@@ -20,9 +23,11 @@ use super::McpManager;
 
 /// One in-flight interactive sign-in.
 ///
-/// One at a time, because `oauth_deliver_manual` addresses the newest open flow
-/// anyway: a second concurrent sign-in would make "the newest" ambiguous, and a
-/// modal can only show one screen.
+/// One at a time because a modal can only show one screen - not because the
+/// capability layer needs it: delivery is by the flow's own port and state, and
+/// the flows themselves are independent (gh #632). A second *concurrent* sign-in
+/// from another surface (a `/login` for a provider, a second window) is unaffected
+/// by this slot.
 #[derive(Debug)]
 pub(super) struct SignInFlow {
     /// The server being signed in to.
@@ -30,6 +35,8 @@ pub(super) struct SignInFlow {
     /// Whether the URL has already been taken, so the screen shows it once and a
     /// per-tick poll does not re-read it.
     pub url_taken: bool,
+    /// The handshake that ties a cancel to this flow's id (gh #632).
+    pub cancel: std::sync::Arc<crate::oauth::SignInCancel>,
 }
 
 impl McpManager {
@@ -65,18 +72,20 @@ impl McpManager {
         let _ = crate::remote::remember_unauthorized(&caps, &config, &config.url);
         // A previous flow's URL must not read as this one's.
         let seen_before = caps.oauth_opened().len();
+        let cancel = std::sync::Arc::new(crate::oauth::SignInCancel::default());
         {
             let mut slot = self.signin_flow_lock();
             *slot = Some(SignInFlow {
                 server: target.to_string(),
                 url_taken: false,
+                cancel: cancel.clone(),
             });
         }
         let caps_for_thread = caps.clone();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let server = target.to_string();
         std::thread::spawn(move || {
-            let outcome = crate::sign_in(caps_for_thread, &config);
+            let outcome = crate::sign_in_cancellable(caps_for_thread, &config, Some(&cancel));
             let _ = done_tx.send((server, outcome));
         });
         self.adopt_login_task(target, done_rx);
@@ -124,17 +133,28 @@ impl McpManager {
         }
     }
 
-    /// Abandon the waiting flow.
+    /// Abandon **this server's** waiting flow (gh #632).
     ///
-    /// `Capabilities::cancel()` stops the loopback listener and wakes
-    /// `oauth_await` out of its slice loop, which is what makes `Esc` immediate
-    /// rather than a wait for the flow's own timeout.
+    /// Cancels the id the sign-in published, so the loopback listener stops and
+    /// `oauth_await` leaves its slice loop; nothing else is touched. If the
+    /// cancel arrives before the flow exists the handshake remembers it, and the
+    /// worker cancels itself the moment it publishes - which also means the window
+    /// with no id is not a hole.
     pub fn cancel_sign_in(&self, target: &str) {
-        self.caps().cancel();
         let mut slot = self.signin_flow_lock();
-        if slot.as_ref().is_some_and(|flow| flow.server == target) {
-            *slot = None;
+        let Some(flow) = slot.as_mut() else {
+            return;
+        };
+        if flow.server != target {
+            return;
         }
+        if let Some(id) = flow.cancel.request().flatten() {
+            let _ = self.caps().oauth_cancel(id);
+        }
+        // The worker clears the slot when its sign-in returns; dropping it here
+        // as well is what makes `Esc` feel immediate, and the thread only ever
+        // writes its own outcome.
+        *slot = None;
     }
 
     /// Poll for the flow's URL: `Some` the first time it appears.

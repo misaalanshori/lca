@@ -345,8 +345,14 @@ const MAX_EVENT_STREAM_BYTES: usize = 4 * 1024 * 1024;
 /// compliant streamable-HTTP server may hold `text/event-stream` open after
 /// answering, and the old read-to-EOF waited out the whole request timeout and
 /// then failed a perfectly good call.
+/// `flow` is the OAuth flow (or scoped operation) whose discovered hosts are
+/// admitted for this request; `None` is ordinary traffic, which sees the static
+/// grants alone. Before gh #632 every call went through the flow variant, so one
+/// sign-in's discovered hosts were reachable from another server's ordinary
+/// traffic - and one operation's cleanup cleared another's.
 pub(crate) fn post_attempt(
     caps: &lca_tools::Capabilities,
+    flow: Option<lca_tools::FlowId>,
     url: &str,
     headers: &[(String, String)],
     body: &[u8],
@@ -356,7 +362,11 @@ pub(crate) fn post_attempt(
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    let handle = match caps.oauth_flow_net_request("POST", url, &refs, Some(body)) {
+    let attempted = match flow {
+        Some(flow) => caps.oauth_flow_net_request(flow, "POST", url, &refs, Some(body)),
+        None => caps.net_request("POST", url, &refs, Some(body)),
+    };
+    let handle = match attempted {
         Ok(handle) => handle,
         Err(err) => {
             let detail = err.to_string();
@@ -437,6 +447,7 @@ pub(crate) fn post_attempt(
 /// GET one document (discovery and metadata live here).
 pub(crate) fn get_document(
     caps: Arc<lca_tools::Capabilities>,
+    flow: lca_tools::FlowId,
     timeout: Duration,
     url: &str,
 ) -> Result<serde_json::Value, String> {
@@ -447,7 +458,7 @@ pub(crate) fn get_document(
     with_timeout(timeout, "the metadata fetch", move || {
         let refs: Vec<(&str, &str)> = Vec::new();
         let handle = caps
-            .oauth_flow_net_request("GET", &url, &refs, None)
+            .oauth_flow_net_request(flow, "GET", &url, &refs, None)
             .map_err(|err| format!("fetch failed: {err}"))?;
         let status = caps.net_response_status(handle).unwrap_or(0);
         let mut body = Vec::new();
@@ -490,7 +501,7 @@ pub fn remember_unauthorized(
 ) -> Result<Option<BTreeMap<String, String>>, String> {
     let refs: Vec<(&str, &str)> = Vec::new();
     let handle = caps
-        .oauth_flow_net_request("POST", url, &refs, Some(b"{}"))
+        .net_request("POST", url, &refs, Some(b"{}"))
         .map_err(|err| format!("the probe request failed: {err}"))?;
     let status = caps
         .net_response_status(handle)
@@ -626,7 +637,7 @@ impl HttpSession {
             let timeout = self.server.timeout();
             let caps = self.caps.clone();
             let outcome = with_timeout(timeout, &format!("MCP {method}"), move || {
-                Ok(post_attempt(&caps, &url, &headers, &body, Some(id)))
+                Ok(post_attempt(&caps, None, &url, &headers, &body, Some(id)))
             });
             match outcome {
                 Ok(AttemptOutcome::Denied(detail)) => return Err(detail),
@@ -763,12 +774,14 @@ impl HttpSession {
             let caps = self.caps.clone();
             let body = body.clone();
             let outcome = with_timeout(timeout, &format!("MCP {method}"), move || {
-                Ok(match post_attempt(&caps, &url, &headers, &body, None) {
-                    AttemptOutcome::Exchanged(exchange) => exchange,
-                    AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => {
-                        return Err(detail);
-                    }
-                })
+                Ok(
+                    match post_attempt(&caps, None, &url, &headers, &body, None) {
+                        AttemptOutcome::Exchanged(exchange) => exchange,
+                        AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => {
+                            return Err(detail);
+                        }
+                    },
+                )
             });
             match outcome {
                 Ok(exchange) if exchange.status == 202 || exchange.status == 200 => return Ok(()),

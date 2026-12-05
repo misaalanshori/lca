@@ -184,12 +184,18 @@ fn the_flow_host_bound_is_enforced_and_mirrored() {
 // never the hole; a sign-in that failed before the exchange left the pointer
 // behind. The row that matters is behavioural
 // (`a_failed_sign_in_also_consumes_the_challenge`); this guard pins that the
-// clearing is in `sign_in` after `sign_in_flow` returns, so it cannot be moved
+// clearing is in the sign-in after `sign_in_flow` returns, so it cannot be moved
 // back inside the success path.
+//
+// Gh #632 split the entry point: `sign_in` delegates to `sign_in_cancellable`
+// (which takes the manager's cancel handshake), and the body this row reads moved
+// with it. The claim is unchanged and the target is the function that actually
+// runs the flow - retargeted here rather than loosened, so a sign-in path that
+// skipped the consume would still redden.
 #[test]
 fn a_sign_in_consumes_the_challenge_on_every_path() {
     let text = source("crates/lca-mcp/src/oauth.rs");
-    let body = function_body(&text, "pub fn sign_in(");
+    let body = function_body(&text, "pub fn sign_in_cancellable(");
     let flow = body
         .find("sign_in_flow(")
         .unwrap_or_else(|| panic!("sign_in runs the flow:\n{body}"));

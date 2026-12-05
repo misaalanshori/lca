@@ -19,6 +19,32 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **One sign-in could sign another out** (gh #632). The hosts a sign-in discovers —
+  the authorization server's own host, admitted because a metadata document named it
+  — were held in one process-wide set, and any flow's cleanup cleared that whole set.
+  So with two logins in flight (two MCP servers, or a sign-in and a token refresh),
+  the one that finished first dropped the other's reach: the other's token exchange
+  was then denied and its session failed with a 401 that looked like the provider had
+  revoked it, recoverable only by signing in again — which would clear the first
+  one's. Hosts are now **per flow**, keyed by the id `oauth_begin` returns; a token
+  refresh opens its own short-lived scope instead of attaching to the shared set; and
+  ending or cancelling a flow releases that flow's hosts and its registry entry
+  (a completed flow used to linger until the next `begin`). The cancel is per flow
+  too: `Esc` in one sign-in screen stops that sign-in, where it used to stop every
+  flow in the process and the running turn. A cancel that landed *before* a sign-in
+  started no longer fails it either: the wait compares the engine's cancel
+  generation, so only a cancel that lands while it waits counts (the rule
+  `drive_cancellable` already followed). Ending a flow still never touches a
+  stored credential; that rule is now stated where users read it
+  (`docs/capabilities.md`).
+- **A second sign-in could not be completed by pasting its callback** (gh #632).
+  The manual fallback routed a pasted redirect URL by its **path**, and two
+  concurrent sign-ins both register `/callback`; the paste went to whichever flow
+  the table yielded first and was then refused for a state mismatch, so the second
+  sign-in sat until its own timeout. Routing now reads the port the flow itself
+  bound — unique for as long as the flow lives — and a flow's cancel releases its
+  listener, its pending paste and its discovered hosts, whether or not anyone was
+  awaiting it.
 - **A `/handoff` of a session whose newest turn is over 12,000 bytes summarized
   nothing** (gh #634). The transcript is cut newest-first against a byte budget, and
   the loop `break`ed on its own first iteration when that turn did not fit - so the

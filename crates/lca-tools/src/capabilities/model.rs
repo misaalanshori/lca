@@ -229,6 +229,16 @@ pub const STATE_TOTAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The most hosts one OAuth flow may hold at once (gh #290 design point 5).
 ///
+/// One OAuth flow's identity: what `Capabilities::oauth_begin` hands back, and
+/// what every per-flow call takes (gh #629's path/state identity, extended to the
+/// credential side by gh #632).
+///
+/// A **scoped** operation that is not an interactive flow (a token refresh, a
+/// discovery probe) gets its own id from `Capabilities::oauth_host_scope`, so it
+/// attaches hosts for the length of its own work and cannot inherit - or clear -
+/// another flow's.
+pub type FlowId = u32;
+
 /// A metadata document is attacker-influenced input, so an unbounded host list
 /// would let "grant the IdP" become "grant whatever the server listed". The
 /// number lives here because this is the layer that enforces it;

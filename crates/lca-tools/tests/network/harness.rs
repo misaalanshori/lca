@@ -370,21 +370,28 @@ pub(crate) fn refusing_server() -> String {
     format!("http://{addr}/mcp")
 }
 
-/// Capabilities wired so a flow-scoped request to `host` is permitted.
-pub(crate) fn flow_caps(sandbox: &Sandbox) -> Capabilities {
-    let caps = sandbox.caps(CapabilityGrants {
+/// Capabilities wired so a request under **one scope's** host set reaches the
+/// loopback test server: `remember_unauthorized` attaches these before its
+/// request, exactly as `sign_in_flow` does (gh #632: the hosts are the scope's, so
+/// the id comes back with the engine).
+pub(crate) fn flow_caps(sandbox: &Sandbox) -> (std::sync::Arc<Capabilities>, lca_tools::FlowId) {
+    let caps = std::sync::Arc::new(sandbox.caps(CapabilityGrants {
         net_declared: true,
         oauth: Some(OAuthSettings {
             redirect_path: "/callback".to_string(),
             timeout_seconds: 30,
         }),
         ..CapabilityGrants::default()
-    });
-    // The flow-scoped host set: `remember_unauthorized` attaches these before
-    // its request, exactly as `sign_in_flow` does.
-    caps.oauth_flow_attach(["127.0.0.1".to_string()])
+    }));
+    let scope = caps.oauth_host_scope();
+    scope
+        .attach(["127.0.0.1".to_string()])
         .expect("attach the loopback host");
-    caps
+    // The scope is leaked on purpose: it is the row's flow, and the engine has to
+    // keep its hosts for as long as the row runs.
+    let id = scope.id();
+    std::mem::forget(scope);
+    (caps, id)
 }
 
 /// A loopback server that sends its head and a first chunk, then **stalls**

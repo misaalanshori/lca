@@ -271,6 +271,7 @@ fn refuse_remote_loopback(server: &HttpServerConfig, endpoint: &str, what: &str)
 /// issuer.
 fn discover(
     caps: Arc<lca_tools::Capabilities>,
+    flow: lca_tools::FlowId,
     server: &HttpServerConfig,
     challenge: &BTreeMap<String, String>,
 ) -> Result<IdpMeta, String> {
@@ -279,7 +280,7 @@ fn discover(
         .as_ref()
         .and_then(|oauth| oauth.auth_server_metadata_url.clone())
     {
-        return IdpMeta::from_document(&get_document(caps, server.timeout(), &url)?);
+        return IdpMeta::from_document(&get_document(caps, flow, server.timeout(), &url)?);
     }
     if let Some(metadata_url) = challenge.get("resource_metadata") {
         // The metadata URL itself is the first thing the server chose, so it
@@ -289,7 +290,7 @@ fn discover(
         {
             return Err(refusal);
         }
-        let document = get_document(caps.clone(), server.timeout(), metadata_url)?;
+        let document = get_document(caps.clone(), flow, server.timeout(), metadata_url)?;
         let issuer = document
             .get("authorization_servers")
             .and_then(|servers| servers.as_array())
@@ -315,19 +316,20 @@ fn discover(
             "{}/.well-known/oauth-authorization-server",
             issuer.trim_end_matches('/')
         );
-        return IdpMeta::from_document(&get_document(caps, server.timeout(), &url)?);
+        return IdpMeta::from_document(&get_document(caps, flow, server.timeout(), &url)?);
     }
     let url = format!(
         "{}/.well-known/oauth-authorization-server",
         origin_of(&server.url)?
     );
-    IdpMeta::from_document(&get_document(caps, server.timeout(), &url)?)
+    IdpMeta::from_document(&get_document(caps, flow, server.timeout(), &url)?)
 }
 
 /// Register this client (RFC 7591): the name the server sees, the
 /// loopback redirect, and the requested scopes.
 fn register_client(
     caps: Arc<lca_tools::Capabilities>,
+    flow: lca_tools::FlowId,
     server: &HttpServerConfig,
     meta: &IdpMeta,
     redirect_uri: &str,
@@ -356,7 +358,14 @@ fn register_client(
     let endpoint_moved = endpoint.clone();
     let attempt = with_timeout(server.timeout(), "the client registration", move || {
         let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
-        match post_attempt(&caps_moved, &endpoint_moved, &headers, &body, None) {
+        match post_attempt(
+            &caps_moved,
+            Some(flow),
+            &endpoint_moved,
+            &headers,
+            &body,
+            None,
+        ) {
             AttemptOutcome::Exchanged(attempt) => Ok(attempt),
             AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => Err(detail),
         }
@@ -382,6 +391,57 @@ fn register_client(
     Ok((client_id, client_secret))
 }
 
+/// The cancel side of one interactive sign-in (gh #632).
+///
+/// The sign-in runs on its own thread and only learns its flow id after
+/// `oauth_begin`, so a cancel can arrive before the id exists. This is the small
+/// handshake that makes both orders work: the worker **publishes** the id and
+/// learns whether a cancel beat it, and a cancel reads the id if it is there.
+///
+/// What it is *not*: a way to cancel "whatever is running". The manager cancels
+/// the id this handshake names, so `Esc` on one server's sign-in cannot stop
+/// another's (the engine-wide latch it used to set also stopped a turn).
+#[derive(Debug, Default)]
+pub struct SignInCancel {
+    flow: std::sync::Mutex<Option<lca_tools::FlowId>>,
+    requested: std::sync::atomic::AtomicBool,
+}
+
+impl SignInCancel {
+    /// Publish the flow this sign-in started; `true` means a cancel arrived
+    /// first, so the worker cancels itself.
+    pub fn publish(&self, flow: lca_tools::FlowId) -> bool {
+        *self
+            .flow
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(flow);
+        self.is_requested()
+    }
+
+    /// Ask for a cancel. `Some(Some(id))` is a flow to cancel now; `Some(None)`
+    /// means the flow has not started - the worker will see the flag when it
+    /// publishes; `None` means nobody asked.
+    pub fn request(&self) -> Option<Option<lca_tools::FlowId>> {
+        if self
+            .requested
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return None;
+        }
+        Some(
+            *self
+                .flow
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
+    }
+
+    /// Whether a cancel has been asked for.
+    pub fn is_requested(&self) -> bool {
+        self.requested.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// The interactive sign-in (the anthropic browser flow's shape):
 /// register (or reuse the configured client), open the authorize URL,
 /// wait for the pasted or looped-back code, exchange, store. The
@@ -391,6 +451,19 @@ pub fn sign_in(
     caps: Arc<lca_tools::Capabilities>,
     server: &HttpServerConfig,
 ) -> Result<(), String> {
+    sign_in_cancellable(caps, server, None)
+}
+
+/// [`sign_in`] with a cancel handshake (gh #632): the manager's `Esc` cancels the
+/// flow this sign-in owns, and nothing else.
+pub fn sign_in_cancellable(
+    caps: Arc<lca_tools::Capabilities>,
+    server: &HttpServerConfig,
+    cancel: Option<&SignInCancel>,
+) -> Result<(), String> {
+    if cancel.is_some_and(SignInCancel::is_requested) {
+        return Err("the sign-in was cancelled".to_string());
+    }
     let store = TokenStore::new(caps.clone(), server);
     let stored = store.load()?;
     // gh #418 Phase D: the challenge the 401 captured - including
@@ -418,8 +491,12 @@ pub fn sign_in(
     let (redirect_uri, flow) = caps
         .oauth_begin("/callback", &state)
         .map_err(|err| format!("cannot start the loopback flow: {err}"))?;
-    // The flow-scoped hosts are cleared on the way out, whatever happened:
-    // a discovered host must not outlive the flow that needed it.
+    // Gh #632: publish the id, and honour a cancel that beat it here.
+    if let Some(cancel) = cancel
+        && cancel.publish(flow)
+    {
+        let _ = caps.oauth_cancel(flow);
+    }
     let outcome = sign_in_flow(
         caps.clone(),
         server,
@@ -431,7 +508,10 @@ pub fn sign_in(
         code_challenge,
         state,
     );
-    caps.oauth_flow_clear();
+    // Gh #632: this flow's own hosts are released with the flow, on every path.
+    // It used to be a process-wide clear, so a sign-in finishing here dropped
+    // whatever another server's refresh had attached.
+    let _ = caps.oauth_end(flow);
     // And the **persisted challenge is consumed here, on every path** (gh #290's
     // lifecycle). `exchange` already clears it after a successful token
     // exchange, so a clean sign-in was never the problem; a sign-in that fails
@@ -492,15 +572,15 @@ fn sign_in_flow(
             flow_hosts.push(host);
         }
     }
-    caps.oauth_flow_attach(flow_hosts.clone())
+    caps.oauth_flow_attach(flow, flow_hosts.clone())
         .map_err(|err| format!("cannot admit the discovery hosts: {err}"))?;
-    let meta = discover(caps.clone(), server, &challenge)?;
+    let meta = discover(caps.clone(), flow, server, &challenge)?;
     for host in meta.hosts() {
         if !flow_hosts.contains(&host) {
             flow_hosts.push(host);
         }
     }
-    caps.oauth_flow_attach(meta.hosts())
+    caps.oauth_flow_attach(flow, meta.hosts())
         .map_err(|err| format!("cannot admit the OAuth hosts: {err}"))?;
     // Name the discovered host(s) that are not the MCP server's own, so the
     // sign-in report says where the credential is about to go.
@@ -530,7 +610,14 @@ fn sign_in_flow(
             };
             (configured, secret)
         }
-        None => register_client(caps.clone(), server, &meta, &redirect_uri, scope.as_deref())?,
+        None => register_client(
+            caps.clone(),
+            flow,
+            server,
+            &meta,
+            &redirect_uri,
+            scope.as_deref(),
+        )?,
     };
     let encode = percent_encode;
     let mut url = format!(
@@ -551,7 +638,11 @@ fn sign_in_flow(
         return Err(format!("cannot open the authorization page: {err}"));
     }
     let callback = caps.oauth_await(flow);
-    let _ = caps.oauth_end(flow);
+    // Gh #632: the flow is **not** ended here any more. Its discovered hosts are
+    // the flow's own now, and the token exchange below still needs them - ending
+    // the flow right after the callback released the very hosts the exchange
+    // posts to, so a sign-in whose IdP lived on another host failed at the last
+    // step. `sign_in` ends the flow on every path, after the exchange.
     let callback = callback.map_err(|err| err.to_string())?;
     let get = |key: &str| {
         callback
@@ -569,6 +660,7 @@ fn sign_in_flow(
     }
     exchange(
         caps.clone(),
+        flow,
         server,
         &meta,
         &store,
@@ -587,6 +679,7 @@ fn sign_in_flow(
 /// `grant` closure shapes the form body per grant type.
 fn token_post(
     caps: Arc<lca_tools::Capabilities>,
+    flow: lca_tools::FlowId,
     server: &HttpServerConfig,
     token_url: &str,
     pairs: &[(&str, &str)],
@@ -602,7 +695,14 @@ fn token_post(
             "Content-Type".to_string(),
             "application/x-www-form-urlencoded".to_string(),
         )];
-        match post_attempt(&caps, &token_url, &headers, encoded.as_bytes(), None) {
+        match post_attempt(
+            &caps,
+            Some(flow),
+            &token_url,
+            &headers,
+            encoded.as_bytes(),
+            None,
+        ) {
             AttemptOutcome::Exchanged(attempt) => Ok(attempt),
             AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => Err(detail),
         }
@@ -678,6 +778,7 @@ struct CodeExchange<'a> {
 /// verifier, then store what the token endpoint returns.
 fn exchange(
     caps: Arc<lca_tools::Capabilities>,
+    flow: lca_tools::FlowId,
     server: &HttpServerConfig,
     meta: &IdpMeta,
     store: &TokenStore,
@@ -695,7 +796,7 @@ fn exchange(
         secret = secret_value.to_string();
         pairs.push(("client_secret", secret.as_str()));
     }
-    let answer = token_post(caps, server, &meta.token_endpoint, &pairs)?;
+    let answer = token_post(caps, flow, server, &meta.token_endpoint, &pairs)?;
     store_issuance(
         store,
         &answer,
@@ -738,14 +839,18 @@ pub fn refresh(
     // gh #418 Phase D: the token endpoint may live on the authorization
     // server's host, not the MCP server's. The stored token URL is where the
     // last sign-in legitimately went, so it is admitted for the duration of
-    // this refresh and cleared right after - the same flow-scoped rule, and
-    // no wider.
+    // **this refresh** and released right after - and, since gh #632, that is a
+    // scope of its own: the process-wide set it used to attach into and clear
+    // out of was shared with every other server, so a refresh could clear a
+    // sign-in's hosts mid-exchange and fail another server's login.
+    let scope = caps.oauth_host_scope();
     if let Some(host) = flow_grant_for(&stored.token_url) {
-        caps.oauth_flow_attach([host])
+        scope
+            .attach([host])
             .map_err(|err| format!("cannot admit the token endpoint's host: {err}"))?;
     }
-    let outcome = token_post(caps.clone(), server, &stored.token_url, &pairs);
-    caps.oauth_flow_clear();
+    let outcome = token_post(caps.clone(), scope.id(), server, &stored.token_url, &pairs);
+    drop(scope);
     match outcome {
         Ok(answer) => {
             store_issuance(

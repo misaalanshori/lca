@@ -139,7 +139,7 @@ pub mod wire;
 pub use manager::McpManager;
 pub use manager_modal::{ModalServerDetail, ModalServerRow, ModalSnapshot, ModalToolRow};
 pub use native::{McpBridge, ServerStateKind, ServerStatus, manifest_grants};
-pub use oauth::{refresh, sign_in, via_copy};
+pub use oauth::{refresh, sign_in, sign_in_cancellable, via_copy};
 pub use remote::TokenStore;
 pub use resources::{
     LIST_RESOURCES_TOOL, LIST_TEMPLATES_TOOL, McpResource, McpResourceTemplate, READ_RESOURCE_TOOL,
