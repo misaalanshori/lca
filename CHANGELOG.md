@@ -7,6 +7,17 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Security
+- **The WASM runtime moved to `wasmtime` 50.0.4 for twelve RUSTSEC advisories against the
+  49 line** (gh #642). The advisories - memory corruption when a non-exported module from a
+  component is instantiated, Cranelift spillslot and jump-offset overflows, a `table.grow`
+  call-hook segfault, a stale exit frame in `resource.drop`, a stale stack limit on
+  cross-thread re-entry, fuel amplification through LICM, missing Spectre guards on
+  `memory.copy`/`memory.fill`, and four more - were published against 49.0.7 with no fix in
+  that line (the patched releases are 48.0.11, 50.0.4 and 51.0.1). Every one of them is a path
+  this product exercises: the extension host instantiates components, runs guests under fuel
+  and epoch limits, and enforces capabilities at host calls. The bump needed no source change;
+  `cargo deny check advisories` is clean and every ext-host row passes, including the
+  instantiation and hook-overhead bounds.
 - **An interrupted extension update installed widened grants without asking,
   and a corrupted lockfile could delete a directory outside the tree**
   (gh #631). Two defects on the same mechanism. (1) Consent compared the
@@ -228,6 +239,14 @@ Dates are UTC.
   because the previous refresh token is already dead server-side.
 
 ### Changed
+- **The HTTP client no longer offers HTTP/2** (gh #642). The `http2` feature cost 955 KiB of
+  code (`h2` alone was 533 KiB) and nothing in production used it: every endpoint LCA reaches
+  - OCI registries, provider APIs, OAuth token services, MCP servers - negotiates HTTP/1.1,
+  and the inbound `serve-http` capability runs its own listener. Removing it paid for the
+  wasmtime bump above without moving the size budget: the release binary went from
+  26,300,392 to **25,322,136 bytes**, back under NFR-1's 25 MiB with 892 KiB to spare. A
+  server that speaks *only* HTTP/2 would now be refused at the protocol layer rather than
+  negotiated with; none of the documented providers is one.
 - **`lca:host/oauth`'s `begin` takes the flow's `state`** (gh #629,
   interface/breaking). The host can only refuse a foreign callback if it knows
   the state the extension will send, and the extension builds that state before

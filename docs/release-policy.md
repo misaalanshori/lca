@@ -130,6 +130,27 @@ The thresholds start at the values in the requirements and are ratcheted down wh
 
 A pull request that needs a threshold raised states why in its description and needs explicit approval. This is the main defense against the core growing past the point of the project.
 
+**Measured 2026-12-05 (gh #642): the threshold did not move, the binary did.** Twelve
+RUSTSEC advisories against the `wasmtime` 49 line were published on 2026-12-04, with no fix in
+that line - the patched releases are 48.0.11, 50.0.4 and 51.0.1 - so the sandbox runtime had
+to move to **50.0.4**. That bump alone compiled clean and passed every ext-host row, and put
+the release binary at **26,300,392 bytes, 85,992 over NFR-1's 26,214,400**. Rather than raise
+the number, the overage was paid for from a surface nothing used: **HTTP/2 is off** in the
+hyper client stack (`h2` was 533 KiB of code plus hyper's h2 paths), because every endpoint
+LCA reaches negotiates HTTP/1.1 and the inbound `serve-http` capability is its own
+`TcpListener`. After the change, on the same box and profile:
+
+| measurement | before (wasmtime 50.0.4) | after (50.0.4 + no h2) | limit |
+|---|---|---|---|
+| release binary | 26,300,392 B | **25,322,136 B** | 26,214,400 B |
+| cold start (`--version` proxy) | 5.5 ms | 5.5 ms | 150 ms |
+| interpreter-only host | 8,227,744 B | 8,227,744 B | 12,582,912 B |
+| idle resident memory | 17.6 MB | 17.6 MB | 80 MB |
+
+NFR-4 (extension instantiation) and NFR-5 (hook overhead) are unchanged: the rows that
+enforce them (`crates/lca-ext-host/tests/nfr.rs`) pass on the bumped runtime. The gate keeps
+its number; the margin under it is now 892,264 bytes.
+
 ## Manual release gate
 
 Before a release tag, a human runs the release candidate's TUI for a couple of minutes on a real terminal and checks the transcript, a resize, and each modal (`/login`, the permission prompt, the model picker). Snapshot tests cover rendering logic; they do not catch a terminal-version or platform-specific break, which is what this gate is for.
