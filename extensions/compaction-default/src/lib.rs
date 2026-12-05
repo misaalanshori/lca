@@ -258,20 +258,35 @@ pub fn mechanical_summary(excerpts: &[Excerpt]) -> String {
     )
 }
 
-/// One compaction run over a capability view: ask the host when the
-/// capability answers, fall back to the mechanical summary when it does
-/// not (an undeclared capability stays recorded - FR-PERM-3 - the
-/// strategy just degrades instead of failing the turn).
+/// Why a completion did not produce a summary.
+///
+/// Gh #634: the two are **different facts** and used to be one `String`. A
+/// strategy with no completion at all (the capability is not declared, or no
+/// provider is active) is ADR-0015's ordinary separable state: the mechanical
+/// summary, clean. A completion that was attempted and failed is a failure worth
+/// a line naming it. Collapsing them sent the first case down the failure path -
+/// "summarization failed: the manifest does not declare the completion
+/// capability" - so the clean fallback `run_compact`'s `None` arm documents was
+/// unreachable: every real caller passes `Some(closure)`.
+pub enum CompleteFailure {
+    /// No completion is available: the capability is undeclared, or nothing is
+    /// serving it. Not a failure - the mechanical summary is the answer.
+    Unavailable,
+    /// A completion was attempted and failed; the text is why and reaches the
+    /// user through the strategy's degradation line.
+    Failed(String),
+}
+
 /// The completion path: ask for a summary of the built prompt.
-pub type CompleteFn<'a> = &'a dyn Fn(&str) -> Result<String, String>;
+pub type CompleteFn<'a> = &'a dyn Fn(&str) -> Result<String, CompleteFailure>;
 
 /// One compaction run: the model's answer when the path works; a failed
 /// or empty answer degrades to the mechanical summary behind one honest
 /// line that names the failure and the recovery (gh #169) - the strategy
 /// never refuses a turn (ADR-0015), but it no longer passes an excerpt
-/// off as the model's answer. No capability at all is not a failure:
-/// that path stays the plain mechanical summary (ADR-0015's
-/// separability of strategy from capability).
+/// off as the model's answer. No completion at all is not a failure:
+/// `None` and [`CompleteFailure::Unavailable`] both answer the plain
+/// mechanical summary (ADR-0015's separability of strategy from capability).
 pub fn run_compact(excerpts: &[Excerpt], complete: Option<CompleteFn<'_>>) -> String {
     let Some(complete) = complete else {
         return mechanical_summary(excerpts);
@@ -279,7 +294,8 @@ pub fn run_compact(excerpts: &[Excerpt], complete: Option<CompleteFn<'_>>) -> St
     match complete(&build_prompt(excerpts)) {
         Ok(summary) if !summary.trim().is_empty() => summary.trim().to_string(),
         Ok(_) => degraded(excerpts, "the model returned an empty summary"),
-        Err(err) => degraded(excerpts, &err),
+        Err(CompleteFailure::Unavailable) => mechanical_summary(excerpts),
+        Err(CompleteFailure::Failed(reason)) => degraded(excerpts, &reason),
     }
 }
 
@@ -396,14 +412,23 @@ mod native {
             let cap = self.cap.clone();
             Box::pin(async move {
                 tokio::task::spawn_blocking(move || {
-                    let complete = |prompt: &str| -> Result<String, String> {
+                    let complete = |prompt: &str| -> Result<String, CompleteFailure> {
                         let messages = vec![lca_protocol::ChatMessage::text(
                             lca_protocol::MessageRole::User,
                             prompt,
                         )];
                         cap.complete(messages)
                             .map(|(text, _usage)| text)
-                            .map_err(|err| err.to_string())
+                            .map_err(|err| match err {
+                                // Gh #634: no capability at all is the separable
+                                // state, not a failure; an undeclared capability
+                                // is still recorded by the engine (FR-PERM-3).
+                                lca_protocol::CapabilityError::NotGranted(_)
+                                | lca_protocol::CapabilityError::Invalid(_) => {
+                                    CompleteFailure::Unavailable
+                                }
+                                other => CompleteFailure::Failed(other.to_string()),
+                            })
                     };
                     run_compact(&excerpts, Some(&complete as CompleteFn<'_>))
                 })
@@ -484,7 +509,7 @@ mod wasm_mode {
                 .into_iter()
                 .map(|record| (excerpt_kind(record.kind, &record.body), record.body))
                 .collect();
-            let complete = |prompt: &str| -> Result<String, String> {
+            let complete = |prompt: &str| -> Result<String, CompleteFailure> {
                 let messages = vec![lca_protocol::ChatMessage::text(
                     lca_protocol::MessageRole::User,
                     prompt,
@@ -518,7 +543,14 @@ mod wasm_mode {
                     .collect();
                 let response = completion::request(&wit_messages)
                     .map_err(to_wit_completion)
-                    .map_err(|err| err.to_string())?;
+                    .map_err(|err| match err {
+                        // Gh #634: the guest's not-granted / no-provider answer is
+                        // the separable state (the host already recorded the
+                        // attempt); a denial or an I/O failure is not.
+                        lca_protocol::CapabilityError::NotGranted(_)
+                        | lca_protocol::CapabilityError::Invalid(_) => CompleteFailure::Unavailable,
+                        other => CompleteFailure::Failed(other.to_string()),
+                    })?;
                 Ok(response.text)
             };
             Ok(run_compact(&excerpts, Some(&complete as CompleteFn<'_>)))

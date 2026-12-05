@@ -70,6 +70,17 @@ the same summary on a larger-window model would not be cut). The session keeps
 working either way — the strategy degrades to its mechanical excerpt summary and
 never fails a turn.
 
+**No completion at all is not a failure** (gh #634). The strategy's `completion`
+capability is separable from the strategy itself (ADR-0015): when the capability
+is undeclared, or declared with nothing serving it, the answer is the plain
+mechanical summary with no warning line — the same answer as a build with no
+completion path at all. Only an *attempted and failed* completion (or an empty
+one) is reported as a failure, because only then is there something the user can
+act on. Before this, both real callers always passed a completion closure, so the
+"no completion" state fell through the failure path and read as
+`summarization failed: the manifest does not declare the completion capability`
+with the mechanical summary behind it.
+
 ## Cut-point rules (phase 1)
 
 The summarized range runs from the previous compaction's kept boundary

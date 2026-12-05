@@ -6,7 +6,11 @@
 //! enabled), FR-CTX-1's content (what the summary is made of), and the
 //! capability's consent text shape (capability catalog `completion`).
 
-use compaction_default::{Excerpt, MANIFEST, mechanical_summary, record_text, run_compact};
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+use compaction_default::{
+    CompleteFailure, Excerpt, MANIFEST, mechanical_summary, record_text, run_compact,
+};
 
 fn excerpts() -> Vec<Excerpt> {
     vec![
@@ -104,9 +108,13 @@ fn the_model_answer_wins_and_failures_degrade() {
 
     let failed = run_compact(
         &excerpts(),
-        Some(&|_prompt| Err("permission denied".to_string())),
+        Some(&|_prompt| Err(CompleteFailure::Failed("permission denied".into()))),
     );
     assert!(failed.contains("add a parser"), "denial degrades: {failed}");
+    assert!(
+        failed.contains("summarization failed: permission denied"),
+        "a real failure says why: {failed}"
+    );
 
     let absent = run_compact(&excerpts(), None);
     assert!(absent.contains("add a parser"), "no backend: {absent}");
@@ -387,5 +395,144 @@ fn an_empty_carried_summary_leaves_no_header() {
     assert!(
         !summary.contains("Earlier summary:"),
         "no header for nothing: {summary}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// gh #634: no completion at all takes the clean fallback
+// ---------------------------------------------------------------------------
+
+/// The native handle over a capability engine with `grants`, for the row that
+/// has to observe what a *real* caller does when the capability is absent.
+#[cfg(not(target_arch = "wasm32"))]
+fn native_handle(
+    grants: lca_tools::CapabilityGrants,
+    tag: &str,
+) -> (
+    std::sync::Arc<compaction_default::CompactionDefault>,
+    std::sync::Arc<lca_tools::Capabilities>,
+) {
+    use std::sync::{Arc, Mutex};
+    let root = lca_testkit::scratch_path(&format!("compaction-634-{tag}"));
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["project", "private", "config", "data", "tmp"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    struct Deny;
+    impl lca_permissions::PermissionPrompt for Deny {
+        fn ask(&mut self, _action: &lca_permissions::Action) -> lca_permissions::Decision {
+            lca_permissions::Decision::Denied
+        }
+        fn review_proposals(&mut self, _diff: &lca_permissions::ProposalDiff) -> bool {
+            false
+        }
+    }
+    let cap = Arc::new(lca_tools::Capabilities::new(
+        "compaction-default",
+        grants,
+        lca_permissions::ScopeRoots {
+            workspace: root.join("project"),
+            private: root.join("private"),
+            home_config: root.join("config"),
+            temp: root.join("tmp"),
+            state_dir: root.join("data"),
+        },
+        Arc::new(Mutex::new(Deny)),
+        Arc::new(Mutex::new(
+            lca_permissions::GrantStore::open(&root.join("grants.json")).expect("store"),
+        )),
+        root.join("project"),
+        None,
+    ));
+    (
+        Arc::new(compaction_default::CompactionDefault::new(cap.clone())),
+        cap,
+    )
+}
+
+/// The scripted range the native handle compacts: one user turn and one assistant
+/// answer, through the real `Record` shapes the turn writes.
+#[cfg(not(target_arch = "wasm32"))]
+fn records() -> Vec<lca_protocol::Record> {
+    use lca_protocol::{FORMAT_VERSION, Record};
+    vec![
+        Record::User {
+            v: FORMAT_VERSION,
+            ts: 1,
+            id: "u1".into(),
+            parent: None,
+            content: "add a parser".into(),
+            attachments: vec![],
+            queue: None,
+        },
+        Record::Assistant {
+            v: FORMAT_VERSION,
+            ts: 2,
+            id: "a1".into(),
+            parent: Some("u1".into()),
+            content: vec![lca_protocol::ContentBlock::Text {
+                text: "done".into(),
+            }],
+            reasoning: None,
+            reasoning_signature: None,
+            provider_thinking_level: None,
+            model: None,
+            provider: None,
+            usage: None,
+        },
+    ]
+}
+
+// Gh #634: the clean fallback was unreachable. Both real callers passed
+// `Some(closure)`, so a strategy whose capability is absent took the failure path
+// and prefixed the excerpt summary with "summarization failed: the manifest does
+// not declare the completion capability". A compaction with no completion takes
+// ADR-0015's separable path: the mechanical summary, and nothing else.
+//
+// The assertion is the fallback's **effect** - the returned text equals
+// `mechanical_summary` exactly, with no apology line - not that a branch exists.
+//
+// Verifies: gh #634 acceptance (`a_compaction_with_no_completion_takes_the_fallback`).
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn a_compaction_with_no_completion_takes_the_fallback() {
+    // Undeclared capability: the engine refuses and records, and the strategy
+    // must still answer cleanly.
+    let (handle, cap) = native_handle(lca_tools::CapabilityGrants::default(), "undeclared");
+    let expected = mechanical_summary(
+        &records()
+            .iter()
+            .map(|record| {
+                (
+                    record.type_tag().to_string(),
+                    serde_json::to_string(record).expect("record serializes"),
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    let summary = lca_ext_abi::ExtensionDispatch::compact(handle.as_ref(), &records())
+        .await
+        .expect("the strategy answers");
+    assert_eq!(
+        summary, expected,
+        "no completion is the mechanical summary, not a failure line"
+    );
+    assert!(
+        !summary.contains("summarization failed"),
+        "nothing failed: {summary}"
+    );
+    assert!(
+        !cap.denials().is_empty(),
+        "the undeclared attempt is still recorded (FR-PERM-3)"
+    );
+
+    // Declared but nothing serving it: the same clean answer.
+    let (handle, _cap) = native_handle(compaction_default::manifest_grants(), "no-provider");
+    let summary = lca_ext_abi::ExtensionDispatch::compact(handle.as_ref(), &records())
+        .await
+        .expect("the strategy answers");
+    assert_eq!(
+        summary, expected,
+        "a declared capability with no provider is the same separable state"
     );
 }

@@ -91,7 +91,11 @@ fn a_second_mechanical_compaction_carries_the_first_pass_summary() {
 fn the_degraded_path_keeps_the_carried_summary() {
     let degraded = run_compact(
         &candidate_range("The codeword is quartz-77."),
-        Some(&|_prompt| Err("provider returned HTTP 429".to_string())),
+        Some(&|_prompt| {
+            Err(compaction_default::CompleteFailure::Failed(
+                "provider returned HTTP 429".to_string(),
+            ))
+        }),
     );
     assert!(
         degraded.starts_with("[summarization failed:"),

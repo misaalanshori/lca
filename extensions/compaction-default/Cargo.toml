@@ -26,6 +26,9 @@ wit-bindgen = "0.41"
 
 [dev-dependencies]
 toml.workspace = true
+# gh #634: the row that drives the real native handle needs a scratch root, the
+# same `lca_testkit` helper every other extension's tests use.
+lca-testkit = { path = "../../crates/lca-testkit" }
 
 [lints]
 workspace = true

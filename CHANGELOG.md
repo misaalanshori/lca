@@ -7,6 +7,14 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **A compaction with no completion reported a failure that was not one** (gh #634).
+  The default strategy's clean fallback was unreachable: both callers always passed
+  a completion closure, so a session whose `completion` capability is undeclared (or
+  declared with no provider serving it) took the failure path and prefixed its
+  summary with `summarization failed: the manifest does not declare the completion
+  capability`. The two facts are separate now - "no completion" answers the plain
+  mechanical summary, an attempted-and-failed completion keeps the line that names
+  why - in both delivery modes, and the undeclared attempt is still recorded.
 - **A `question` tool answer could be lost or mangled** (gh #634). Two defects on
   the same seam. Answers were keyed by the question's `header`, so two questions
   sharing one silently reported the first answer twice and dropped the second; and

@@ -215,13 +215,16 @@ struct Probe {
 /// now (`duration-ms` is a clock, not behaviour); nothing else about the result moved,
 /// which is what the identical digests elsewhere say.
 ///
-/// **Re-measured 2026-12-05** after gh #634 gated `skills` on project trust. The
+/// **Re-measured 2026-12-05** (twice) after gh #634. First the `skills` gate: the
 /// seeded workspace skill is still there and the probe's store is still untrusted,
 /// so the canonical call now answers with the conversation **unchanged** - the
 /// digest moved (to the same rendering `project-memory`'s probe pins, which is the
-/// cross-check that "withheld" is what both produce) and fuel fell 45,059 → 7,770
+/// cross-check that "withheld" is what both produce) and fuel fell 45,059 -> 7,770
 /// because the gate returns before any `fs` call. That is the behaviour change the
-/// pin exists to make visible, not a cost regression.
+/// pin exists to make visible, not a cost regression. Then `compaction-default`'s
+/// clean fallback: with no completion backend the strategy now answers the plain
+/// mechanical summary instead of the "summarization failed: …" line, so its digest
+/// moved and fuel fell 83,078 -> 77,128 (no apology text, no second render).
 ///
 /// The providers with no committed fixture (`anthropic`, `github-copilot`,
 /// `kimi-coding`, `llama`, `meta`, `openrouter`) ship inside the binary, as do
@@ -251,10 +254,10 @@ const PROBES: &[Probe] = &[
         extension: "compaction-default",
         fixture: "component.wasm",
         world: "compaction",
-        call: "compact over two fixed records (the completion capability is refused offline, so this is the degraded path)",
+        call: "compact over two fixed records (no completion backend is installed, so this is gh #634's clean mechanical fallback)",
         settings: &[],
-        digest: "bcaec3b8b494be99bf7fbc1f18c14ee5d72cc90c2a4e06d410bb53b6e9538f8b",
-        fuel: 83078,
+        digest: "848a75eaef25c25de51d1449607cf63f9357afd76e6a850741c7435dd31e2ebf",
+        fuel: 77128,
     },
     Probe {
         extension: "conformance",

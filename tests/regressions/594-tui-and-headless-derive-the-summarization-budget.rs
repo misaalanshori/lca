@@ -629,7 +629,11 @@ fn a_summary_cut_at_our_budget_names_the_budget_and_still_degrades() {
 fn a_failure_that_is_not_our_budget_carries_no_budget_note() {
     let failed = run_compact(
         &holdout(),
-        Some(&|_| Err("provider returned HTTP 429".to_string())),
+        Some(&|_| {
+            Err(compaction_default::CompleteFailure::Failed(
+                "provider returned HTTP 429".to_string(),
+            ))
+        }),
     );
     assert!(
         !failed.contains("summarization budget"),

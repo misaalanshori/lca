@@ -310,11 +310,11 @@ fn a_failed_summarization_names_the_failure_and_still_compacts() {
     let failed = run_compact(
         &excerpts(),
         Some(&|_| {
-            Err(
+            Err(compaction_default::CompleteFailure::Failed(
                 "completion failed: generation hit the token cap (max_tokens 4096) before \
                  finishing; the response is incomplete"
                     .to_string(),
-            )
+            ))
         }),
     );
     assert!(
