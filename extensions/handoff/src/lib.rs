@@ -84,6 +84,10 @@ pub const EMPTY_SESSION_MESSAGE: &str = "Nothing to hand off (session has not st
 /// session continues).
 pub const TRANSCRIPT_BUDGET: usize = 12_000;
 
+/// What a cut transcript says, so the model knows it read an excerpt rather than a
+/// complete session (gh #634). Counted against the budget.
+pub const TRUNCATION_MARKER: &str = "\n… (transcript truncated)\n";
+
 /// Build the one-shot summarization prompt: the transcript plus the
 /// four required sections, steered by the inline instructions.
 pub fn build_summarization_prompt(turns: &[Turn], instructions: &str) -> String {
@@ -109,13 +113,28 @@ pub fn build_summarization_prompt(turns: &[Turn], instructions: &str) -> String 
     }
     prompt.push_str("\nSession transcript (newest first):\n");
     let mut budget = TRANSCRIPT_BUDGET;
+    let mut emitted = false;
     for turn in turns.iter().rev() {
         let line = format!("[{}] {}\n", turn.role, turn.text);
-        if line.len() > budget {
-            break;
+        if line.len() <= budget {
+            budget -= line.len();
+            prompt.push_str(&line);
+            emitted = true;
+            continue;
         }
-        budget -= line.len();
-        prompt.push_str(&line);
+        // Gh #634: the newest turn can be larger than the whole budget (a pasted
+        // log, a long file dump). Breaking on the first iteration left the
+        // transcript section **empty**, so the model summarized nothing and the
+        // handoff document was hollow - strictly worse than truncating. Cut the
+        // newest turn on a character boundary and say it was cut; older turns are
+        // still dropped, because the summary covers the tail.
+        if !emitted {
+            let room = budget.saturating_sub(TRUNCATION_MARKER.len());
+            let cut = line.floor_char_boundary(room);
+            prompt.push_str(&line[..cut]);
+            prompt.push_str(TRUNCATION_MARKER);
+        }
+        break;
     }
     prompt
 }

@@ -19,6 +19,14 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A `/handoff` of a session whose newest turn is over 12,000 bytes summarized
+  nothing** (gh #634). The transcript is cut newest-first against a byte budget, and
+  the loop `break`ed on its own first iteration when that turn did not fit - so the
+  prompt carried the transcript heading and nothing under it, the model was asked to
+  summarize an empty session, and the handoff document was hollow (strictly worse
+  than refusing). The newest turn is now truncated on a character boundary and the
+  cut is stated in the prompt; older turns are still dropped, because the summary
+  covers the tail.
 - **A compaction with no completion reported a failure that was not one** (gh #634).
   The default strategy's clean fallback was unreachable: both callers always passed
   a completion closure, so a session whose `completion` capability is undeclared (or

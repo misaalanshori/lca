@@ -247,3 +247,54 @@ fn a_silent_tool_turn_names_the_calls_it_made() {
     let plain = turn("user", "hello", &[]);
     assert_eq!(plain.text, "hello");
 }
+
+// Verifies: gh #634 - a newest turn larger than the whole transcript budget no
+// longer empties the transcript section. Before this, the loop broke on its own
+// first iteration (`line.len() > budget`), so the prompt carried the section
+// header and nothing under it: the model was asked to summarize an empty session
+// and the handoff document was hollow - worse than refusing.
+#[test]
+fn a_handoff_of_a_twelve_kilobyte_turn_is_not_empty() {
+    // Comfortably over the 12,000-byte budget, with a marker the row can find.
+    let body = format!("HEAD-OF-THE-TURN {}", "x".repeat(20_000));
+    // The **newest** turn is the huge one, which is the case the bug broke on: the
+    // loop's first iteration is the newest turn, and it was larger than the whole
+    // budget.
+    let prompt = build_summarization_prompt(
+        &[turn("assistant", "done", &[]), turn("user", &body, &[])],
+        "",
+    );
+    assert!(
+        prompt.contains("HEAD-OF-THE-TURN"),
+        "the newest turn's text reaches the prompt:\n{prompt}"
+    );
+    assert!(
+        prompt.contains(handoff::TRUNCATION_MARKER.trim()),
+        "the cut is stated, not silent:\n{prompt}"
+    );
+    // The marker and the cut text stay inside the budget.
+    let transcript = prompt
+        .rsplit("Session transcript (newest first):")
+        .next()
+        .expect("the section is there");
+    assert!(
+        transcript.len() <= handoff::TRANSCRIPT_BUDGET + 2,
+        "the transcript stays within its budget: {} bytes",
+        transcript.len()
+    );
+    // And it is not a UTF-8-damaged string (the cut lands on a boundary).
+    assert!(
+        std::str::from_utf8(transcript.as_bytes()).is_ok(),
+        "the cut is on a character boundary"
+    );
+}
+
+// Verifies: gh #634 - the fix does not disturb the ordinary case: several turns
+// that fit are carried whole, newest first, and nothing is marked truncated.
+#[test]
+fn a_transcript_that_fits_is_carried_whole() {
+    let prompt = build_summarization_prompt(&turns(), "");
+    assert!(prompt.contains("[assistant] Split it into lexer and grammar"));
+    assert!(prompt.contains("[user] Refactor the parser."));
+    assert!(!prompt.contains(handoff::TRUNCATION_MARKER.trim()));
+}
