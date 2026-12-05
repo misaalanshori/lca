@@ -171,6 +171,17 @@ fn the_wasm_formatter_switch_is_read_by_the_hook() {
     let _guard = runtime.enter();
     let fx = fixture("switch");
 
+    // 0. The command must be **registered**, not merely invokable: a spec that is
+    // missing is a `/formatter` the user cannot type at all.
+    let specs = fx
+        .handle
+        .command_specs()
+        .expect("the command world answers");
+    assert!(
+        specs.iter().any(|spec| spec.name == "formatter"),
+        "the spec is registered: {specs:?}"
+    );
+
     // 1. Fresh install: the key is absent, which reads as on.
     assert_eq!(
         fx.cap.state_read("enabled").expect("state reads"),
