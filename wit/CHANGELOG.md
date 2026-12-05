@@ -13,6 +13,15 @@ answer **and** gives `command` and `hooks-tool-result` the `state` import (the
 entry below), gh #629 (below) adds a parameter to the `oauth` import, and gh #407
 (below) opened the line with a host-import addition.
 
+### gh #629: a cancelled `process.wait` / `pty.wait` keeps its child
+
+No signature changes; a **semantic** one the docs now state. A host cancel (the turn
+was stopped) ends the wait with an `io` error naming the cancellation instead of
+blocking until the child exits, and the handle is **not** released: `kill` and a
+second `wait` still work. A wait that returns an exit code releases the handle and
+reaps the child. A guest that treats any `wait` error as "the child is gone" should
+now tell the two apart — `not-found` still means released.
+
 ### gh #634 (gh #198): the pre-turn hook gains the turn's prompt and an answer
 
 `hook-pre-turn.on-pre-turn: func()` becomes

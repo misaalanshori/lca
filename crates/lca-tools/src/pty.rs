@@ -186,6 +186,15 @@ impl PtyChild {
         wait_impl(&mut self.inner)
     }
 
+    /// Poll for exit without blocking: `Ok(None)` means still running.
+    ///
+    /// The capability layer's cancellable wait polls this (gh #629 §2), which is
+    /// what lets a cancelled `pty_wait` return without taking the session out of
+    /// the handle table. `wait()` is unchanged for every other caller.
+    pub fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        try_wait_impl(&mut self.inner)
+    }
+
     /// Kill everything attached to the session and release it.
     pub fn kill(&mut self) {
         kill_impl(&mut self.inner);
@@ -639,6 +648,16 @@ fn wait_impl(inner: &mut Inner) -> std::io::Result<i32> {
     Ok(status
         .code()
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)))
+}
+
+#[cfg(unix)]
+fn try_wait_impl(inner: &mut Inner) -> std::io::Result<Option<i32>> {
+    use std::os::unix::process::ExitStatusExt;
+    Ok(inner.child.try_wait()?.map(|status| {
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1))
+    }))
 }
 
 #[cfg(unix)]
@@ -1126,6 +1145,16 @@ fn wait_impl(inner: &mut Inner) -> std::io::Result<i32> {
     // Closing the console releases the output pipe so readers see EOF.
     inner.console.close();
     Ok(code)
+}
+
+#[cfg(windows)]
+fn try_wait_impl(inner: &mut Inner) -> std::io::Result<Option<i32>> {
+    // A zero-time wait on the process handle answers in microseconds; once it is
+    // signalled, `wait()` returns immediately with the code.
+    if inner.child.exited() {
+        return Ok(Some(inner.child.wait()));
+    }
+    Ok(None)
 }
 
 #[cfg(windows)]

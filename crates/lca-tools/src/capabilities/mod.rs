@@ -165,8 +165,40 @@ enum HandleEntry {
         stdout: Option<std::process::ChildStdout>,
         stderr: Option<std::process::ChildStderr>,
         stdin: Option<std::process::ChildStdin>,
+        /// A wait is polling this entry right now (gh #629 §2).
+        ///
+        /// The child **stays here** while it is waited on. Before this, the wait
+        /// removed the entry and then blocked: a wait that was cancelled left a
+        /// live child with no handle, so `kill` answered "unknown handle" for a
+        /// process nobody could stop, and the handle table could not tell a live
+        /// child from a reaped one. At most one waiter, so a second is refused by
+        /// name instead of racing the first for the same exit status.
+        waiting: bool,
     },
-    Pty(crate::pty::PtyChild),
+    Pty {
+        pty: crate::pty::PtyChild,
+        /// The same claim as `Process::waiting`, for the same reason.
+        waiting: bool,
+    },
+}
+
+impl HandleEntry {
+    /// Whether a wait currently polls this entry.
+    fn waiting(&self) -> bool {
+        match self {
+            HandleEntry::Process { waiting, .. } | HandleEntry::Pty { waiting, .. } => *waiting,
+            HandleEntry::Response { .. } => false,
+        }
+    }
+
+    fn set_waiting(&mut self, value: bool) {
+        match self {
+            HandleEntry::Process { waiting, .. } | HandleEntry::Pty { waiting, .. } => {
+                *waiting = value
+            }
+            HandleEntry::Response { .. } => {}
+        }
+    }
 }
 
 /// The body half of a response: a live stream the reader pulls frames
@@ -191,6 +223,57 @@ enum ResponseBody {
 struct HandleTable {
     next: u32,
     entries: HashMap<u32, HandleEntry>,
+}
+
+/// How often a wait re-checks the child. One non-blocking syscall per tick; well
+/// under a human's notion of "immediate", and small enough that a cancelled wait
+/// returns promptly (NFR-21's neighbourhood is 50 ms).
+const WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Which kind of child a wait is polling.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WaitTarget {
+    Process,
+    Pty,
+}
+
+impl WaitTarget {
+    fn noun(self) -> &'static str {
+        match self {
+            WaitTarget::Process => "process",
+            WaitTarget::Pty => "pty",
+        }
+    }
+}
+
+/// What one poll of the table found.
+enum Polled {
+    /// The entry is gone: a concurrent kill released it while this wait ran.
+    Gone,
+    /// The entry exists but is the other kind (cannot happen under the claim).
+    WrongType,
+    /// The child was polled; `Ok(None)` means still running.
+    Ran(std::io::Result<Option<i32>>),
+}
+
+/// The exclusive-waiter claim, released on **every** exit path (gh #629 §2).
+///
+/// A guard rather than three assignments because the wait has more than one way
+/// out (exit, error, cancellation, a released handle) and a forgotten reset would
+/// leave the handle permanently "being waited on" - which is the same class of
+/// wedged state this slice is removing.
+struct WaitClaim<'a> {
+    caps: &'a Capabilities,
+    handle: u32,
+}
+
+impl Drop for WaitClaim<'_> {
+    fn drop(&mut self) {
+        let mut table = lock(&self.caps.handles);
+        if let Some(entry) = table.entries.get_mut(&self.handle) {
+            entry.set_waiting(false);
+        }
+    }
 }
 
 /// The engine: one per loaded extension.
@@ -847,6 +930,7 @@ impl Capabilities {
                 stdout: None,
                 stderr: None,
                 stdin: None,
+                waiting: false,
             },
         );
         Ok(id)
@@ -854,59 +938,135 @@ impl Capabilities {
 
     /// Wait for the child; returns its exit code and releases the handle.
     ///
-    /// The entry is removed *before* the blocking wait, which does two
-    /// things (gh #318): a normally-exiting child no longer leaks a
-    /// `HandleEntry` for the rest of the session, and the `handles` mutex is
-    /// not held across `wait()`, so waiting on a slow child cannot stall
-    /// every other handle operation.
+    /// **The child stays in the table while the wait runs** (gh #629 §2). It used
+    /// to be removed first and then waited on with a blocking `wait()`: a wait
+    /// that was cancelled therefore left a live process with no handle, so
+    /// `process_kill` answered `NotFound` for a child nobody could stop, and a
+    /// `Ctrl+C` during a long child waited the child out because nothing polled
+    /// the cancel flag. The poll below is non-blocking (`try_wait`), so the table
+    /// lock is never held across the wait - the same rule gh #569 set for the
+    /// pipes.
     ///
-    /// A wrong-type handle is refused *without* being removed - asking the
+    /// A completed wait still **releases the handle** (gh #318): the entry is
+    /// removed the moment the exit is known, which is what keeps a long session
+    /// from growing the table. A cancelled wait leaves it, so `kill` and a second
+    /// `wait` both still work.
+    ///
+    /// A wrong-type handle is refused *without* being touched - asking the
     /// process API about a PTY must not destroy the PTY.
     pub fn process_wait(&self, handle: u32) -> Result<i32, CapabilityError> {
-        let mut child = self.take_process(handle)?;
-        Ok(child.wait()?)
+        self.await_child_exit(handle, WaitTarget::Process)
     }
 
-    /// Remove a process entry from the handle table, refusing without
-    /// removing when the handle is unknown or another type (gh #318).
-    fn take_process(&self, handle: u32) -> Result<crate::process::TreeChild, CapabilityError> {
-        let mut table = lock(&self.handles);
-        match table.entries.get(&handle) {
-            None => Err(CapabilityError::NotFound(format!(
-                "unknown handle {handle}"
-            ))),
-            Some(HandleEntry::Process { .. }) => match table.entries.remove(&handle) {
-                Some(HandleEntry::Process { child, .. }) => Ok(child),
-                // Unreachable: the check above ran under the same lock.
-                _ => Err(CapabilityError::NotFound(format!(
-                    "unknown handle {handle}"
-                ))),
-            },
-            Some(_) => Err(CapabilityError::Invalid(format!(
-                "handle {handle} is not a process"
-            ))),
+    /// The one wait implementation, shared by `process_wait` and `pty_wait`.
+    ///
+    /// The cancel that ends a wait is the one that lands **while it waits** (gh
+    /// #627), so the generation is read before the first poll: a turn the user
+    /// already stopped does not fail a wait that starts afterwards, and a cancel
+    /// during the wait returns within one poll interval.
+    fn await_child_exit(&self, handle: u32, target: WaitTarget) -> Result<i32, CapabilityError> {
+        let seen = self.cancel_generation();
+        // Claim the wait: the entry must exist, be this type, and have no other
+        // waiter. The claim is released by `WaitClaim` on every exit path,
+        // including an early `?` - the shape `ResponseCheckout` uses.
+        {
+            let mut table = lock(&self.handles);
+            let entry = table
+                .entries
+                .get_mut(&handle)
+                .ok_or_else(|| CapabilityError::NotFound(format!("unknown handle {handle}")))?;
+            let right_type = matches!(
+                target,
+                WaitTarget::Process if matches!(entry, HandleEntry::Process { .. })
+            ) || matches!(
+                target,
+                WaitTarget::Pty if matches!(entry, HandleEntry::Pty { .. })
+            );
+            if !right_type {
+                return Err(CapabilityError::Invalid(format!(
+                    "handle {handle} is not a {}",
+                    target.noun()
+                )));
+            }
+            if entry.waiting() {
+                return Err(CapabilityError::Invalid(format!(
+                    "handle {handle} is already being waited on"
+                )));
+            }
+            entry.set_waiting(true);
+        }
+        let _claim = WaitClaim { caps: self, handle };
+
+        loop {
+            let polled = {
+                let mut table = lock(&self.handles);
+                match table.entries.get_mut(&handle) {
+                    None => Polled::Gone,
+                    Some(HandleEntry::Process { child, .. }) if target == WaitTarget::Process => {
+                        Polled::Ran(child.try_wait())
+                    }
+                    Some(HandleEntry::Pty { pty, .. }) if target == WaitTarget::Pty => {
+                        Polled::Ran(pty.try_wait())
+                    }
+                    // The type cannot change under the claim; answer honestly rather
+                    // than looping on an entry this wait will never read.
+                    Some(_) => Polled::WrongType,
+                }
+            };
+            match polled {
+                Polled::Ran(Ok(Some(code))) => {
+                    // The exit is known, so the handle's job is done (gh #318).
+                    lock(&self.handles).entries.remove(&handle);
+                    return Ok(code);
+                }
+                Polled::Ran(Ok(None)) => {}
+                Polled::Ran(Err(err)) => {
+                    // The child cannot be observed any more (a concurrent kill
+                    // reaped it, or the OS lost it). Leaving an entry nobody can
+                    // wait on would be the leak this slice removes.
+                    lock(&self.handles).entries.remove(&handle);
+                    return Err(CapabilityError::Io(format!(
+                        "cannot wait for the {}: {err}",
+                        target.noun()
+                    )));
+                }
+                Polled::Gone => {
+                    return Err(CapabilityError::Io(format!(
+                        "the {} wait on handle {handle} ended: the handle was released while it waited",
+                        target.noun()
+                    )));
+                }
+                Polled::WrongType => {
+                    return Err(CapabilityError::Invalid(format!(
+                        "handle {handle} is not a {}",
+                        target.noun()
+                    )));
+                }
+            }
+            if self.cancel_generation() != seen {
+                return Err(CapabilityError::Io(format!(
+                    "the {} wait on handle {handle} was cancelled; the child is still running, \
+                     so `kill` or a second `wait` still works",
+                    target.noun()
+                )));
+            }
+            std::thread::sleep(WAIT_POLL);
         }
     }
 
-    /// Remove a PTY entry from the handle table, same rule as
-    /// [`Capabilities::take_process`] (gh #318).
-    fn take_pty(&self, handle: u32) -> Result<crate::pty::PtyChild, CapabilityError> {
-        let mut table = lock(&self.handles);
-        match table.entries.get(&handle) {
-            None => Err(CapabilityError::NotFound(format!(
-                "unknown handle {handle}"
-            ))),
-            Some(HandleEntry::Pty(_)) => match table.entries.remove(&handle) {
-                Some(HandleEntry::Pty(pty)) => Ok(pty),
-                // Unreachable: the check above ran under the same lock.
-                _ => Err(CapabilityError::NotFound(format!(
-                    "unknown handle {handle}"
-                ))),
-            },
-            Some(_) => Err(CapabilityError::Invalid(format!(
-                "handle {handle} is not a pty"
-            ))),
-        }
+    /// Whether a wait currently holds the claim on `handle` (gh #629 §2).
+    ///
+    /// A test seam, not a capability: the claim is what makes "at most one waiter"
+    /// true, and a row that proves a cancelled wait leaves the child killable has to
+    /// know its cancel landed **while** the wait ran. Polling `process_wait` for the
+    /// refusal instead races the waiter for the claim - which is how the first
+    /// version of these rows failed: the probe won the claim and blocked for 30 s.
+    #[doc(hidden)]
+    pub fn wait_claim_held(&self, handle: u32) -> bool {
+        lock(&self.handles)
+            .entries
+            .get(&handle)
+            .is_some_and(HandleEntry::waiting)
     }
 
     /// Kill the child's whole tree and release the handle.
@@ -1008,7 +1168,13 @@ impl Capabilities {
         let mut table = lock(&self.handles);
         let id = table.next;
         table.next += 1;
-        table.entries.insert(id, HandleEntry::Pty(child));
+        table.entries.insert(
+            id,
+            HandleEntry::Pty {
+                pty: child,
+                waiting: false,
+            },
+        );
         Ok(id)
     }
 
@@ -1025,7 +1191,7 @@ impl Capabilities {
             .entries
             .get_mut(&handle)
             .ok_or_else(|| CapabilityError::NotFound(format!("unknown handle {handle}")))?;
-        let HandleEntry::Pty(pty) = entry else {
+        let HandleEntry::Pty { pty, .. } = entry else {
             return Err(CapabilityError::Invalid(format!(
                 "handle {handle} is not a pty"
             )));
@@ -1062,7 +1228,7 @@ impl Capabilities {
             .entries
             .get_mut(&handle)
             .ok_or_else(|| CapabilityError::NotFound(format!("unknown handle {handle}")))?;
-        let HandleEntry::Pty(pty) = entry else {
+        let HandleEntry::Pty { pty, .. } = entry else {
             return Err(CapabilityError::Invalid(format!(
                 "handle {handle} is not a pty"
             )));
@@ -1077,7 +1243,7 @@ impl Capabilities {
             .entries
             .get_mut(&handle)
             .ok_or_else(|| CapabilityError::NotFound(format!("unknown handle {handle}")))?;
-        let HandleEntry::Pty(pty) = entry else {
+        let HandleEntry::Pty { pty, .. } = entry else {
             return Err(CapabilityError::Invalid(format!(
                 "handle {handle} is not a pty"
             )));
@@ -1087,20 +1253,19 @@ impl Capabilities {
 
     /// Wait for the program; returns its exit code and releases the handle.
     ///
-    /// Same rule as [`Capabilities::process_wait`] (gh #318): the entry is
-    /// removed before the blocking wait, so a normally-exiting PTY does not
-    /// leak the entry or its master fd, and a wrong-type handle is refused
-    /// without being consumed.
+    /// The same rule as [`Capabilities::process_wait`] (gh #629 §2): the session
+    /// stays in the table while the wait polls, so a cancelled wait leaves it
+    /// killable, and a completed wait still releases it and its master fd (gh
+    /// #318). A wrong-type handle is refused without being consumed.
     pub fn pty_wait(&self, handle: u32) -> Result<i32, CapabilityError> {
-        let mut pty = self.take_pty(handle)?;
-        Ok(pty.wait()?)
+        self.await_child_exit(handle, WaitTarget::Pty)
     }
 
     /// End the session and release the handle.
     pub fn pty_kill(&self, handle: u32) -> Result<(), CapabilityError> {
         let mut table = lock(&self.handles);
         match table.entries.remove(&handle) {
-            Some(HandleEntry::Pty(mut pty)) => {
+            Some(HandleEntry::Pty { mut pty, .. }) => {
                 pty.kill();
                 Ok(())
             }

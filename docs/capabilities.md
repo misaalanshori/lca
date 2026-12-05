@@ -361,6 +361,8 @@ Import interface: `lca:host/process`. A spawn function taking a program, argumen
 
 The extension cannot bypass the user prompt. Holding `process` means the extension may ask; it does not mean commands run without approval. A pre-approved pattern in the user grant store satisfies the prompt the same way it does for a model-requested command.
 
+**A cancelled wait keeps the child** (gh #629). `process.wait` and `pty.wait` poll the host's cancellation instead of blocking in the OS, so stopping the turn ends the wait with a named error rather than waiting the child out — and the child **stays in the handle table**: `kill` still works, and a second `wait` still reports the exit. A wait that returns an exit code releases the handle and reaps the child, which is what keeps a long session from growing the table. One waiter at a time: a second concurrent wait on the same handle is refused by name rather than racing the first for the status.
+
 The working directory is a scope name from the `fs` vocabulary, so an extension cannot run a command in a directory it cannot otherwise see.
 
 The `reason` field is required and shown verbatim at install time, because a bare "can run commands" prompt gives a user nothing to evaluate.

@@ -48,8 +48,12 @@ interface process {
   read-stdout: func(handle: u32, max: u64) -> result<option<list<u8>>, error>;
   read-stderr: func(handle: u32, max: u64) -> result<option<list<u8>>, error>;
   write-stdin: func(handle: u32, bytes: list<u8>) -> result<u64, error>;
-  /// Block until the child exits; returns its exit code (128+signal when
-  /// signalled).
+  /// Wait for the child's exit; returns its exit code (128+signal when signalled).
+  ///
+  /// A host cancel (the turn was stopped) ends this wait with an `io` error naming
+  /// the cancellation; the child is **not** killed and its handle is not released,
+  /// so `kill` and a second `wait` both still work. A wait that returns an exit
+  /// code releases the handle (gh #629 §2).
   wait: func(handle: u32) -> result<s32, error>;
   /// Kill the whole process tree and release the handle.
   kill: func(handle: u32) -> result<_, error>;
@@ -79,6 +83,8 @@ interface pty {
   read: func(handle: u32, max: u64) -> result<option<list<u8>>, error>;
   write: func(handle: u32, bytes: list<u8>) -> result<u64, error>;
   resize: func(handle: u32, rows: u16, cols: u16) -> result<_, error>;
+  /// Same rule as `process.wait` (gh #629 §2): a cancelled wait leaves the session
+  /// in place and killable; a wait that returns releases it.
   wait: func(handle: u32) -> result<s32, error>;
   kill: func(handle: u32) -> result<_, error>;
 }
