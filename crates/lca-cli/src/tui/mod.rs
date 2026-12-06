@@ -183,7 +183,10 @@ pub(crate) struct Ui {
     /// The loaded extension registry, behind a lock so `/reload` (gh
     /// #130) can swap in a fresh discovery while turns hold their own
     /// clone - a swap never disturbs a running turn.
-    registry: Mutex<Arc<ExtensionRegistry>>,
+    /// Behind an `Arc` as well as a `Mutex` because the inbound listener's mount
+    /// source holds a handle to it (gh #626): a `/reload` swaps the contents, and
+    /// the listener sees the new registry on the next request.
+    registry: Arc<Mutex<Arc<ExtensionRegistry>>>,
     /// The session's inbound HTTP listener (gh #363, ADR-0049), behind a lock
     /// because `Ui` is shared via `Arc` and stopping needs `&mut`. `Drop` also
     /// stops it, so an exiting session leaves no bound port.
@@ -580,18 +583,6 @@ impl Ui {
             initial_head.push(warning);
         }
 
-        // Gh #363 / ADR-0049: start the inbound HTTP listener. It mounts only
-        // the handles that declared `serve-http`, so an ungranted extension has
-        // no route rather than a route that refuses; and a listener that cannot
-        // start degrades to a notice instead of costing the user their agent.
-        let session_http = crate::session_http::start_for_session(&registry, &session_id);
-        // The notice names the URL and the port actually bound, never the
-        // default: a user told 8080 while the listener is on 8083 has been told
-        // something false. It is also the only place the token is rendered.
-        if let Some(notice) = session_http.notice() {
-            initial_head.push(notice);
-        }
-
         // FR-PROV-6: the configured provider resolves to an enabled handle,
         // or the session opens in the zero-provider state (FR-PROV-9). The
         // interactive surface must never be lockable from the inside, so a
@@ -697,6 +688,28 @@ impl Ui {
             lock(&grants).extension_enabled(cwd, name) == Some(false)
         });
         let registry = Arc::new(registry);
+        // Gh #626: the listener's mount source holds **this** cell, and `LiveMounts`
+        // reads it per request - so a `/reload` swap, an `/ext` disable and a
+        // session switch are all visible on the next request, and the listener
+        // never mounts a registry state that `apply_enablement` above has just
+        // superseded.
+        let registry_cell: Arc<Mutex<Arc<ExtensionRegistry>>> =
+            Arc::new(Mutex::new(registry.clone()));
+
+        // Gh #363 / ADR-0049: start the inbound HTTP listener. It mounts only
+        // the handles that declared `serve-http`, so an ungranted extension has
+        // no route rather than a route that refuses; and a listener that cannot
+        // start degrades to a notice instead of costing the user their agent.
+        let session_http = crate::session_http::start_for_session(
+            Arc::clone(&registry_cell),
+            Arc::clone(&current_session),
+        );
+        // The notice names the URL and the port actually bound, never the
+        // default: a user told 8080 while the listener is on 8083 has been told
+        // something false. It is also the only place the token is rendered.
+        if let Some(notice) = session_http.notice() {
+            initial_head.push(notice);
+        }
 
         let context_window = model_context_window(provider.as_ref(), &model_id);
         let max_output = model_max_output(provider.as_ref(), &model_id);
@@ -779,7 +792,7 @@ impl Ui {
                 provider,
                 agent_config,
             })),
-            registry: Mutex::new(registry),
+            registry: registry_cell,
             session_http: Mutex::new(session_http),
             early_input: Mutex::new(Some(early_input)),
             settings_cell,

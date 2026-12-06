@@ -133,6 +133,14 @@ Dates are UTC.
   `docs/abi-versioning.md`), and every guest that imports `ui-dialogs` is rebuilt.
 
 ### Security
+- **A disabled extension kept answering on the web interface** (gh #626). The
+  listener mounted a snapshot of the registry taken at startup, so `/ext` disable
+  left the route serving from the old mount — a capability revoked in the
+  interface and still reachable over HTTP — and a session switch left every other
+  session's route answering `404` while stale WASM instances stayed reachable.
+  The mount table is now read **per request** from the interface's registry and
+  current-session cells: a disabled extension's route is a `404`, the session you
+  switched to is served immediately, and the one you left stops being served.
 - **An untrusted repository could offer skills, and a trigger word matched as a
   substring** (gh #634). The class the memory/rules gate closed, in the one loader
   it did not cover: `.lca/skills/**` was discovered by the host-side merge whatever

@@ -18,10 +18,10 @@
 //!   renderer, and it is what the interface displays; nothing here writes the
 //!   token to a file, a session record, or a diagnostic stream.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use lca_protocol::http::ServeHttpNamespace;
-use lca_tools::serve_http::{self, Listener, SessionToken};
+use lca_tools::serve_http::{self, Listener, MountSource, SessionToken};
 
 /// Collect the mounts from a registry's handles and start the session's
 /// listener (gh #363, ADR-0049).
@@ -31,13 +31,49 @@ use lca_tools::serve_http::{self, Listener, SessionToken};
 /// caller gets a started-or-degraded listener plus the notice to show, and
 /// nothing else has to know how the two are related.
 #[must_use]
-pub fn start_for_session(registry: &lca_core::ExtensionRegistry, session: &str) -> SessionHttp {
-    let mounts: Vec<std::sync::Arc<dyn lca_protocol::http::ServeHttpNamespace>> = registry
+pub fn start_for_session(
+    registry: Arc<Mutex<Arc<lca_core::ExtensionRegistry>>>,
+    session: Arc<Mutex<lca_session::Session>>,
+) -> SessionHttp {
+    SessionHttp::start(Arc::new(LiveMounts { registry, session }))
+}
+
+/// The mounts one registry offers one session: every enabled handle that
+/// declared `serve-http`.
+#[must_use]
+pub fn mounts_for(
+    registry: &lca_core::ExtensionRegistry,
+    session: &str,
+) -> Vec<Arc<dyn ServeHttpNamespace>> {
+    registry
         .handles()
         .iter()
         .filter_map(|handle| handle.serve_http_mount(session))
-        .collect();
-    SessionHttp::start(mounts)
+        .collect()
+}
+
+/// The listener's **live** mount table (gh #626).
+///
+/// The listener asks this on every request, so the table is never a snapshot:
+/// `/resume`, `/new` and `/fork` change the session cell, `/reload` swaps the
+/// registry behind the same lock, and `/ext` enable/disable flips
+/// `handles()`' own filter - all visible on the next request, with no refresh
+/// call anyone could forget to make. A disabled extension is therefore
+/// **absent**, and its route answers `404` rather than serving from a stale
+/// mount (which is what a revoked capability reachable over HTTP looked like).
+pub struct LiveMounts {
+    /// The interface's registry cell: `/reload` replaces its contents.
+    pub registry: Arc<Mutex<Arc<lca_core::ExtensionRegistry>>>,
+    /// The interface's current-session cell: a switch replaces its contents.
+    pub session: Arc<Mutex<lca_session::Session>>,
+}
+
+impl MountSource for LiveMounts {
+    fn mounts(&self) -> Vec<Arc<dyn ServeHttpNamespace>> {
+        let registry = crate::lock(&self.registry).clone();
+        let session = crate::lock(&self.session).clone();
+        mounts_for(&registry, session.id())
+    }
 }
 
 /// Why the listener is not running, when it is not.
@@ -87,8 +123,11 @@ impl SessionHttp {
     /// with its mounts about the session would route to a namespace that does
     /// not exist.
     #[must_use]
-    pub fn start(mounts: Vec<Arc<dyn ServeHttpNamespace>>) -> SessionHttp {
-        if mounts.is_empty() {
+    pub fn start(source: Arc<dyn MountSource>) -> SessionHttp {
+        // The one decision taken from the source's *current* answer: a session
+        // with nothing mounted binds no port at all. Everything after this is
+        // read live, so the listener never serves a stale table (gh #626).
+        if source.mounts().is_empty() {
             return SessionHttp {
                 listener: None,
                 unavailable: Some(Unavailable::NothingToServe),
@@ -103,8 +142,7 @@ impl SessionHttp {
                 };
             }
         };
-        let namespaces = Arc::new(serve_http::StaticMounts::new(mounts));
-        match serve_http::bind(namespaces, token) {
+        match serve_http::bind(source, token) {
             Ok(listener) => SessionHttp {
                 listener: Some(listener),
                 unavailable: None,
@@ -121,7 +159,7 @@ impl SessionHttp {
     /// empty mount list.
     #[must_use]
     pub fn inert() -> SessionHttp {
-        SessionHttp::start(Vec::new())
+        SessionHttp::start(Arc::new(serve_http::StaticMounts::new(Vec::new())))
     }
 
     /// The listener, when it is running.
@@ -185,6 +223,11 @@ mod tests {
     use lca_protocol::CapabilityError;
     use lca_protocol::http::{HttpRequest, HttpResponse};
 
+    /// A fixed-list listener, the shape the rows below need.
+    fn start_static(mounts: Vec<Arc<dyn ServeHttpNamespace>>) -> SessionHttp {
+        SessionHttp::start(Arc::new(serve_http::StaticMounts::new(mounts)))
+    }
+
     struct Echo;
     impl ServeHttpNamespace for Echo {
         fn extension(&self) -> &str {
@@ -215,7 +258,7 @@ mod tests {
 
     #[test]
     fn a_started_listener_renders_one_notice_naming_the_token_and_the_port() {
-        let http = SessionHttp::start(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
+        let http = start_static(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
         let listener = http.listener().expect("the listener started");
         let notice = http.notice().expect("a running listener has a notice");
         assert!(notice.contains("127.0.0.1"), "got {notice}");
@@ -233,7 +276,7 @@ mod tests {
 
     #[test]
     fn the_notice_never_leaks_into_a_debug_rendering() {
-        let http = SessionHttp::start(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
+        let http = start_static(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
         let token = http
             .listener()
             .expect("started")
@@ -249,7 +292,7 @@ mod tests {
 
     #[test]
     fn stopping_is_idempotent_and_frees_the_port() {
-        let mut http = SessionHttp::start(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
+        let mut http = start_static(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
         let port = http.listener().expect("started").bound().addr.port();
         http.stop();
         http.stop();
@@ -264,5 +307,253 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(rebound.is_some(), "port {port} stayed bound after stop");
+    }
+}
+#[cfg(test)]
+mod live_mount_rows {
+    use super::*;
+    use lca_protocol::CapabilityError;
+    use lca_protocol::http::{HttpRequest, HttpResponse};
+
+    // -----------------------------------------------------------------------
+    // Gh #626: the mount table is read **live**, so a session switch and an
+    // extension toggle land on the next request with no restart and no refresh
+    // hook to forget. `LiveMounts` is the production source; the rows drive it
+    // against the real listener over a real socket.
+    // -----------------------------------------------------------------------
+
+    /// A handle that mounts a namespace, without a WASM runtime.
+    ///
+    /// In production only a WASM handle implements `serve_http_mount` (the
+    /// native traits' default is `None`), so a row that needed a real mount
+    /// would need Wasmtime and a fixture. What is under test here is the
+    /// *table*, not the guest call: the mount it builds records the session it
+    /// was built for, which is exactly what the rows read back.
+    struct ServingHandle {
+        name: String,
+    }
+
+    impl ServingHandle {
+        fn new(name: &str) -> Arc<ServingHandle> {
+            Arc::new(ServingHandle {
+                name: name.to_string(),
+            })
+        }
+    }
+
+    impl lca_ext_abi::ExtensionDispatch for ServingHandle {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        fn delivery(&self) -> lca_ext_abi::DeliveryMode {
+            lca_ext_abi::DeliveryMode::Native
+        }
+
+        fn worlds(&self) -> Vec<lca_ext_abi::World> {
+            vec![lca_ext_abi::World::Tool]
+        }
+
+        fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, lca_protocol::DispatchError> {
+            Ok(Vec::new())
+        }
+
+        fn execute_tool<'a>(
+            &'a self,
+            _call: &'a lca_protocol::ToolCall,
+        ) -> lca_ext_abi::DispatchFuture<
+            'a,
+            Result<lca_protocol::ToolResult, lca_protocol::DispatchError>,
+        > {
+            Box::pin(std::future::ready(Err(
+                lca_protocol::DispatchError::MissingWorld {
+                    extension: self.name.clone(),
+                    world: "tool",
+                },
+            )))
+        }
+
+        fn command_specs(
+            &self,
+        ) -> Result<Vec<lca_protocol::CommandSpec>, lca_protocol::DispatchError> {
+            Ok(Vec::new())
+        }
+
+        fn invoke_command(
+            &self,
+            _name: &str,
+            _argument: &str,
+        ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
+            Ok(vec![lca_protocol::CommandEffect::None])
+        }
+
+        fn serve_http_mount(&self, session: &str) -> Option<Arc<dyn ServeHttpNamespace>> {
+            Some(Arc::new(Served {
+                extension: self.name.clone(),
+                session: session.to_string(),
+            }))
+        }
+    }
+
+    /// The namespace a [`ServingHandle`] mounts: it answers with its own
+    /// identity, so a row can assert *which* session's mount answered.
+    struct Served {
+        extension: String,
+        session: String,
+    }
+
+    impl ServeHttpNamespace for Served {
+        fn extension(&self) -> &str {
+            &self.extension
+        }
+        fn session(&self) -> &str {
+            &self.session
+        }
+        fn answer(
+            &self,
+            _base_url: &str,
+            request: HttpRequest,
+        ) -> Result<HttpResponse, CapabilityError> {
+            Ok(HttpResponse::text(
+                200,
+                format!("{}:{}:{}", self.session, self.extension, request.path),
+            ))
+        }
+        fn record_refusal(&self, _parameter: &str, _reason: &str) {}
+    }
+
+    /// One GET, the shape a browser sends; returns `(status, body)`.
+    fn get(addr: std::net::SocketAddr, path: &str, token: &str) -> (u16, String) {
+        use std::io::{Read as _, Write as _};
+        let mut stream = std::net::TcpStream::connect(addr).expect("connect");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .expect("timeout");
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+            addr.port()
+        );
+        // The token rides the query, the way the notice's URL carries it.
+        let request = if path.contains('?') {
+            request
+        } else {
+            request.replacen(path, &format!("{path}?token={token}"), 1)
+        };
+        stream.write_all(request.as_bytes()).expect("write");
+        stream.flush().expect("flush");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).expect("read");
+        let status = response
+            .split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse::<u16>().ok())
+            .unwrap_or(0);
+        let body = response
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body.to_string())
+            .unwrap_or_default();
+        (status, body)
+    }
+
+    /// The interface's two cells, as the listener holds them.
+    type RegistryCell = Arc<Mutex<Arc<lca_core::ExtensionRegistry>>>;
+    type SessionCell = Arc<Mutex<lca_session::Session>>;
+
+    /// A registry cell, a current-session cell, and the session's id - the two
+    /// cells the interface hands the listener.
+    fn cells(handle: Arc<ServingHandle>) -> (RegistryCell, SessionCell, String) {
+        let root = lca_testkit::scratch_path("lca-626-http");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let mut registry = lca_core::ExtensionRegistry::new();
+        registry.register(handle as Arc<dyn lca_ext_abi::ExtensionDispatch>);
+        let store = lca_session::SessionStore::new(root.clone());
+        let session = store.new_pending(&root, "gh-626");
+        let id = session.id().to_string();
+        (
+            Arc::new(Mutex::new(Arc::new(registry))),
+            Arc::new(Mutex::new(session)),
+            id,
+        )
+    }
+
+    // Verifies: gh #626 defect 4 - **a disabled extension's route is not
+    // served.** The shipped listener mounted a snapshot taken at startup, so
+    // `/ext` disable left the route answering from the old mount: a revoked
+    // capability still reachable over HTTP. The source is read per request now,
+    // so the route 404s the moment the handle is disabled - and comes back when
+    // it is enabled again, which is the control that stops this row passing on a
+    // mount that never worked.
+    #[test]
+    fn a_disabled_extension_route_is_not_served() {
+        let handle = ServingHandle::new("probe");
+        let (registry, session, session_id) = cells(handle);
+        let http = start_for_session(Arc::clone(&registry), session);
+        let listener = http.listener().expect("the listener mounted one handle");
+        let addr = listener.bound().addr;
+        let token = listener.token().expose().to_string();
+        let path = format!("/{session_id}/probe/x");
+
+        let (status, body) = get(addr, &path, &token);
+        assert_eq!(status, 200, "the enabled extension serves: {body}");
+        assert!(
+            body.starts_with(&session_id),
+            "the mount answered for this session: {body}"
+        );
+
+        crate::lock(&registry).set_enabled("probe", false);
+        let (status, body) = get(addr, &path, &token);
+        assert_eq!(
+            status, 404,
+            "a disabled extension's route is gone, not served: {body}"
+        );
+
+        crate::lock(&registry).set_enabled("probe", true);
+        let (status, _) = get(addr, &path, &token);
+        assert_eq!(status, 200, "and enabling it again restores the route");
+    }
+
+    // Verifies: gh #626 defect 4 - **a new session's route is served without a
+    // restart.** The mount list carried one session id captured at startup, so
+    // after `/new`, `/resume`, `/fork` or `/clone` the listener answered `404`
+    // for the session the user was in. The source reads the current-session cell
+    // per request, so the new id is served immediately - and the old id stops
+    // being served, which is the ADR-0049 rule that a stale tab 404s rather than
+    // silently reaching another session's extension.
+    #[test]
+    fn a_new_session_route_is_served_without_a_restart() {
+        let handle = ServingHandle::new("probe");
+        let (registry, session, first) = cells(handle);
+        let store = lca_session::SessionStore::new(lca_testkit::scratch_path("lca-626-http"));
+        let http = start_for_session(Arc::clone(&registry), Arc::clone(&session));
+        let listener = http.listener().expect("the listener mounted one handle");
+        let addr = listener.bound().addr;
+        let token = listener.token().expose().to_string();
+
+        let (status, body) = get(addr, &format!("/{first}/probe/"), &token);
+        assert_eq!(status, 200, "the first session's route works: {body}");
+
+        // A switch, exactly as `/clone` or `/resume` performs it: the same cell,
+        // a different session in it.
+        let next = store.new_pending(&lca_testkit::scratch_path("lca-626-http"), "second");
+        let second = next.id().to_string();
+        assert_ne!(first, second);
+        *crate::lock(&session) = next;
+
+        let (status, body) = get(addr, &format!("/{second}/probe/"), &token);
+        assert_eq!(
+            status, 200,
+            "the new session's route is served with no restart: {body}"
+        );
+        assert!(
+            body.starts_with(&second),
+            "and it is the new session's mount: {body}"
+        );
+
+        let (status, _) = get(addr, &format!("/{first}/probe/"), &token);
+        assert_eq!(
+            status, 404,
+            "the session we left is no longer served (a stale tab must not reach it)"
+        );
     }
 }

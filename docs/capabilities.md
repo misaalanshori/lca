@@ -302,6 +302,17 @@ plus headers are capped at 16 KiB, a connection is capped at 30 s of wall clock
 served at once — a request beyond that gets `503` without a thread being spawned.
 `stop()` joins every connection thread, so nothing survives the session.
 
+**The mount table is read live, never snapshotted** (gh #626). The listener asks
+what is mounted on **every request**, from the interface's own registry and
+current-session cells, so a `/resume`, `/new`, `/fork`, `/clone`, `/reload` or an
+`/ext` enable/disable lands on the next request with no restart and no refresh
+step anyone can forget. Two consequences a user can see: the session you switched
+to answers immediately, and the session you left answers `404` — a stale tab must
+not silently reach another session's extension (ADR-0049's `<session-id>` rule).
+A disabled extension is **absent** from the table, so its route is a `404` rather
+than a page served from a mount that a revocation should have retired; a handler
+that reports itself gone (an unloaded extension) answers `404` too, not `500`.
+
 **Bind failures degrade.** A port in use moves to the next one; no free port in
 the range means the capability reports unavailable and the session continues. The
 agent never fails to start because a web UI could not listen, and the notice names
