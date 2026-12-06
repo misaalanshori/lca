@@ -96,6 +96,9 @@ pub fn endpoint_consent(
             if outcome.prompted || outcome.yolo || outcome.denied_by_rule {
                 let decision = if outcome.stored_pattern.is_some() {
                     PermissionDecision::Always
+                } else if outcome.auto_approved {
+                    // Gh #636 §3: the countdown's answer is named as such.
+                    PermissionDecision::AutoOnce
                 } else if outcome.allowed {
                     PermissionDecision::Once
                 } else {

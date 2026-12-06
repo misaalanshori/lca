@@ -230,7 +230,8 @@ fn the_permission_modal_can_trust_the_folder() {
     chat.world.permission = Some(crate::state::PermissionModal {
         action: "cargo build".into(),
         respond: Some(respond),
-        deadline: None,
+        remaining_auto_approve: None,
+        countdown_seen: None,
         ask_deadline: None,
     });
     chat.handle_key("t");

@@ -189,7 +189,8 @@ fn permission_up(chat: &mut Chat, action: &str) {
     chat.world.permission = Some(crate::state::PermissionModal {
         action: action.to_string(),
         respond: None,
-        deadline: None,
+        remaining_auto_approve: None,
+        countdown_seen: None,
         ask_deadline: None,
     });
 }

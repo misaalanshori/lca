@@ -12,6 +12,12 @@ use crate::chat_pickers::TRUST_OPTIONS;
 // composed through [`Chat::picker_overlay`], so a new picker gets the row too.
 const HINT_MOVE: &str = "↑↓ move · enter apply · esc close";
 
+/// The startup trust question's hint (gh #636 §2): `Escape` is an **answer**
+/// here, not a dismissal, so a hint that said "close" would describe a key that
+/// does something else - and the last thing this prompt should do is look
+/// skippable.
+const HINT_TRUST_GATE: &str = "↑↓ move · enter apply · esc do not trust";
+
 /// The `/model` and `/thinking` pickers' hint (gh #396): both support saving a
 /// default, so both must say so - and the one that already did must keep saying
 /// it. Built from the **live** keybindings (gh #410), so a rebind of
@@ -536,7 +542,11 @@ impl Chat {
                 height,
                 "trust",
                 &body,
-                HINT_MOVE,
+                if self.startup.is_awaiting() {
+                    HINT_TRUST_GATE
+                } else {
+                    HINT_MOVE
+                },
                 &self.theme,
                 Some(4 + picker.selected),
             );

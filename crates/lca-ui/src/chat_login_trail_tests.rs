@@ -400,7 +400,8 @@ fn the_permission_countdown_is_untouched() {
     chat.world.permission = Some(crate::state::PermissionModal {
         action: "net: connect to example.test".into(),
         respond: None,
-        deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+        remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
+        countdown_seen: None,
         ask_deadline: None,
     });
     let modal = frame(&mut chat, 80, 24);

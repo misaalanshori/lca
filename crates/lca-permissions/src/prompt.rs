@@ -45,6 +45,15 @@ impl PermissionMode {
 pub enum Decision {
     /// Allow this call only.
     Once,
+    /// Allow this call only, decided by the interface's 30-second countdown
+    /// with no answer (FR-UI-18, gh #636 §3).
+    ///
+    /// The same allowance as [`Self::Once`] and deliberately a **separate
+    /// value**: an approval nobody gave must not read like one somebody gave,
+    /// so the audit record names it (`PermissionDecision::AutoOnce`) and the
+    /// transcript says it out loud. Only the interface's own countdown produces
+    /// this; no key, command, rule or yolo path does.
+    AutoOnce,
     /// Allow this call and persist its pattern.
     Always,
     /// Allow this call and trust the project folder for this session:
@@ -362,6 +371,11 @@ pub struct Outcome {
     /// records these like a human "always" answer, so the audit trail is
     /// complete even though no prompt was shown.
     pub yolo: bool,
+    /// Whether the interface's auto-approve countdown answered instead of a
+    /// human (FR-UI-18, gh #636 §3). Set only by [`Decision::AutoOnce`]; the
+    /// caller records it as an auto-approve, so the log cannot mistake an
+    /// unanswered prompt for a decision.
+    pub auto_approved: bool,
 }
 
 impl Outcome {

@@ -228,6 +228,7 @@ pub fn authorize_until(
                 denied_by_rule: false,
                 allowed_by_rule,
                 yolo: false,
+                auto_approved: false,
             });
         }
         Early::DeniedByRule => {
@@ -240,6 +241,7 @@ pub fn authorize_until(
                 denied_by_rule: true,
                 allowed_by_rule: false,
                 yolo: false,
+                auto_approved: false,
             });
         }
         Early::Ask => {}
@@ -260,6 +262,7 @@ pub fn authorize_until(
             denied_by_rule: false,
             allowed_by_rule: false,
             yolo: false,
+            auto_approved: false,
         });
     }
     // Gh #258: the escalation itself is the event (the prompt's answer lands
@@ -306,6 +309,7 @@ pub fn authorize_until(
             denied_by_rule: matches!(recorded, Recorded::Refused),
             allowed_by_rule: false,
             yolo: true,
+            auto_approved: false,
         });
     }
 
@@ -322,6 +326,7 @@ pub fn authorize_until(
             denied_by_rule: false,
             allowed_by_rule: false,
             yolo: false,
+            auto_approved: false,
         },
         Decision::Once => {
             // A host consent's `once` is a *session* allowance (gh #31
@@ -343,8 +348,22 @@ pub fn authorize_until(
                 denied_by_rule: false,
                 allowed_by_rule: false,
                 yolo: false,
+                auto_approved: false,
             }
         }
+        // Gh #636 §3: the interface's countdown answered with no human there.
+        // The allowance is `Once`'s (it must not persist anything), and the
+        // outcome carries the fact so the record and the transcript can say it.
+        Decision::AutoOnce => Outcome {
+            allowed: true,
+            prompted: true,
+            reviewed,
+            stored_pattern: None,
+            denied_by_rule: false,
+            allowed_by_rule: false,
+            yolo: false,
+            auto_approved: true,
+        },
         Decision::TrustFolder => {
             let mut guard = lock(store);
             guard.trust_for_session(project_dir);
@@ -356,6 +375,7 @@ pub fn authorize_until(
                 denied_by_rule: false,
                 allowed_by_rule: false,
                 yolo: false,
+                auto_approved: false,
             }
         }
         Decision::Always => {
@@ -377,6 +397,7 @@ pub fn authorize_until(
                     denied_by_rule: true,
                     allowed_by_rule: false,
                     yolo: false,
+                    auto_approved: false,
                 },
                 Recorded::Written | Recorded::AlreadyGranted => Outcome {
                     allowed: true,
@@ -386,6 +407,7 @@ pub fn authorize_until(
                     denied_by_rule: false,
                     allowed_by_rule: false,
                     yolo: false,
+                    auto_approved: false,
                 },
             }
         }

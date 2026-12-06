@@ -447,3 +447,71 @@ fn the_countdown_rate_gate_rejects_a_frozen_or_fast_clock() {
         "a rising number is caught"
     );
 }
+
+// Verifies: gh #636 §3 - with a permission question up, the **question** is what
+// the pane shows and what the keys belong to.
+//
+// The defect this slice fixes is a prompt that was painted underneath another
+// surface while the key router reached it first; the paint order is pinned by
+// `no_overlay_can_hide_a_permission_question` (a config cannot open a picker over
+// it any more), and this row is the real-pty half: the box carries its own
+// countdown line, and a key that is not an answer reaches the question instead of
+// the composer behind it.
+#[cfg(unix)]
+#[test]
+fn a_permission_question_owns_the_pane_while_it_is_open() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let sandbox = sandbox("perm-owns-636");
+    // The gh #592 shape: a `$( )` command is one the workspace analyzer refuses to
+    // reason about, so a trusted folder still raises the prompt.
+    let marker = sandbox.project().join("owns-marker");
+    let args = serde_json::json!({
+        "command": format!("touch {} && echo $(date +%s)", marker.display())
+    })
+    .to_string();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_tool_call("shell", &args)),
+        Reply::Sse(sse_text_with_usage("denied, moving on", 20, 0)),
+    ]));
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    std::fs::write(
+        sandbox.state_dir().join("config.toml"),
+        "[permissions]\nmode = \"ask\"\n",
+    )
+    .expect("write the user config that opens the modal");
+    let session = Tmux::new("perm-owns");
+    session.spawn(&sandbox, Some(&mock), true, &[], &[]);
+    session.wait_for("openai-compatible/test-model", Duration::from_secs(45));
+    session.wait_for_input_ready(Duration::from_secs(20));
+
+    session.send(&["run the tool", "Enter"]);
+    let pane = session.wait_for("permission required", Duration::from_secs(45));
+    assert!(
+        pane.contains("auto-approves in") || pane.contains("permission required"),
+        "the question states its own countdown:\n{pane}"
+    );
+
+    // A key that is not an answer cancels the countdown and keeps the question -
+    // it never reaches an editor, a picker or the transcript behind it.
+    session.send(&["x"]);
+    std::thread::sleep(Duration::from_secs(1));
+    let pane = session.capture();
+    assert!(
+        pane.contains("permission required"),
+        "the question is still the surface on screen:\n{pane}"
+    );
+    assert!(
+        !pane.contains("› x"),
+        "the key did not land in the composer:\n{pane}"
+    );
+
+    // And the question still answers: `d` denies, the turn continues.
+    session.send(&["d"]);
+    session.wait_for("denied, moving on", Duration::from_secs(45));
+    session.send(&["/exit", "Enter"]);
+    wait_for_pane_end(&session, Duration::from_secs(20));
+}

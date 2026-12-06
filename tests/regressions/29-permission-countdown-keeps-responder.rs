@@ -71,7 +71,8 @@ fn cancelling_the_countdown_keeps_the_responder() {
     chat.world.permission = Some(PermissionModal {
         action: "rm -rf /tmp/x".into(),
         respond: Some(tx),
-        deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+        remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
+        countdown_seen: None,
         ask_deadline: None,
     });
     // A key that is not a decision only cancels the countdown.

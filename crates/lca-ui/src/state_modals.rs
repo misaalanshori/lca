@@ -150,14 +150,37 @@ pub struct PermissionModal {
     pub action: String,
     /// The worker waiting for the decision, when live.
     pub respond: Option<SyncSender<lca_permissions::Decision>>,
-    /// When the auto-approve countdown fires (FR-UI-18), if any. The
-    /// countdown is visible and any key cancels it; it never fires
-    /// silently.
-    pub deadline: Option<std::time::Instant>,
+    /// How much of the auto-approve countdown is **left** (FR-UI-18), if one is
+    /// running.
+    ///
+    /// Gh #636 §3 made this a remaining duration rather than the wall-clock
+    /// deadline it used to be, because the deadline charged time the countdown
+    /// was not on screen: a question hidden behind a picker, or one the user
+    /// left sitting while `$EDITOR` owned the terminal, expired on schedule and
+    /// answered `once` for them. Time now passes only on a tick where this modal
+    /// is the **visible top surface** ([`Self::counts_down`]), so a hidden or
+    /// handed-off question resumes where it stopped. Any key cancels it.
+    pub remaining_auto_approve: Option<std::time::Duration>,
+    /// When the countdown last charged for time, so a tick bills only the time
+    /// it covers - and at most one loop step of it (see `tick_permission`), so a
+    /// blocked loop cannot spend the countdown while the question is invisible.
+    pub countdown_seen: Option<std::time::Instant>,
     /// When the **asker** stops waiting (gh #634), if any: the caller's own
     /// deadline, past which it has already refused and no longer reads an answer.
     /// The modal is then withdrawn unanswered rather than left on screen - a
     /// question whose asker is gone can neither be answered nor auto-approved
     /// into anything.
     pub ask_deadline: Option<std::time::Instant>,
+}
+
+impl PermissionModal {
+    /// Whether this question's countdown is currently running: a countdown
+    /// exists and the modal is the **visible top surface**.
+    ///
+    /// The one predicate the tick and the painter share, so the seconds the
+    /// reader sees and the seconds that pass cannot disagree (gh #636 §3).
+    pub(crate) fn counts_down(&self, top: Option<crate::overlays::OverlayKind>) -> bool {
+        self.remaining_auto_approve.is_some()
+            && top == Some(crate::overlays::OverlayKind::Permission)
+    }
 }

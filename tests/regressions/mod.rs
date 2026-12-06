@@ -55,6 +55,10 @@ mod one_sse_parser;
 // injection, the settle path's queue, and the host's write target).
 #[path = "635-tab-ownership.rs"]
 mod tab_ownership;
+// Gh #636 slice 2: an auto-approved permission is recorded as one, and the
+// launch's trust question is answered before anything opens.
+#[path = "636-auto-approve-record.rs"]
+mod auto_approve_record;
 // The README's ABI line and ADR count drifted while the docs gate stayed green
 // (2026-12-03, no issue): the rows that pin the current-state facts a reader
 // meets first, read against the constant and the directory rather than a

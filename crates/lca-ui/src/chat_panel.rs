@@ -150,10 +150,67 @@ impl Chat {
 }
 
 impl Chat {
+    /// The permission question (FR-UI-4, FR-UI-18, gh #215, gh #636 §3).
+    ///
+    /// Its own method because it paints **first**: the countdown's visibility
+    /// rule and the keys' first branch both say "this is the surface on screen",
+    /// and a body in the middle of the chain would hide that argument among
+    /// eight other `else if`s.
+    fn compose_permission(
+        &self,
+        viewport: &mut [String],
+        width: u16,
+        height: u16,
+        modal: &crate::state::PermissionModal,
+    ) {
+        let mut body = vec![
+            "Allow this action?".to_string(),
+            String::new(),
+            format!("  {}", modal.action),
+            String::new(),
+        ];
+        // Gh #215: a sensitive read names its security boundary — allowing it
+        // exposes the file's contents to the active model provider.
+        if let Some(name) = sensitive_read_name(&modal.action) {
+            body.push(format!(
+                "  ⚠️ Sensitive file read requested ({name}) — allowing this exposes its contents to the active model provider."
+            ));
+            body.push(String::new());
+        }
+        if let Some(remaining) = modal.remaining_auto_approve {
+            // Gh #636 §3: the paint reads the same remaining time the tick
+            // spends, and says what the countdown will do when it fires. Rounded
+            // up, so the last second reads "1s" rather than "0s".
+            let seconds = remaining.as_millis().div_ceil(1000);
+            body.push(format!(
+                "auto-approves in {seconds}s - press a key to decide"
+            ));
+            body.push(String::new());
+        }
+        body.push(
+            "[o] once / [a] always this pattern / [t] trust this folder this session / [d] deny"
+                .to_string(),
+        );
+        overlay_box(
+            viewport,
+            width,
+            height,
+            "permission required",
+            &body,
+            &self.theme,
+        );
+    }
+
     pub(super) fn compose_modals(&self, viewport: &mut [String], width: u16, height: u16) {
-        // A host-rendered dialog owns the screen outright (gh #124):
-        // nothing stacks under it while it is open.
-        if let Some(modal) = &self.world.dialog {
+        // Gh #636 §3: the permission question is painted **first**, because it is
+        // the only surface that can run something and because the key router now
+        // reaches it first too. It used to paint last, so a prompt arriving
+        // under a `/login` step or a `/bug` review was invisible while its
+        // countdown ran - and an invisible question that approves itself is the
+        // failure FR-UI-18 exists to prevent. Everything else resumes after.
+        if let Some(modal) = &self.world.permission {
+            self.compose_permission(viewport, width, height, modal);
+        } else if let Some(modal) = &self.world.dialog {
             self.compose_host_dialog(viewport, width, height, modal);
         } else if let Some(label) = &self.world.login_waiting {
             // R4: a cancellable waiting state, so a slow OAuth callback is
@@ -288,43 +345,6 @@ impl Chat {
                 width,
                 height,
                 &format!("login: {}", secret.provider),
-                &body,
-                &self.theme,
-            );
-        } else if let Some(modal) = &self.world.permission {
-            let mut body = vec![
-                "Allow this action?".to_string(),
-                String::new(),
-                format!("  {}", modal.action),
-                String::new(),
-            ];
-            // Gh #215: a sensitive read names its security boundary —
-            // allowing it exposes the file's contents to the active
-            // model provider.
-            if let Some(name) = sensitive_read_name(&modal.action) {
-                body.push(format!(
-                    "  ⚠️ Sensitive file read requested ({name}) — allowing this exposes its contents to the active model provider."
-                ));
-                body.push(String::new());
-            }
-            if let Some(deadline) = modal.deadline {
-                let seconds = deadline
-                    .saturating_duration_since(std::time::Instant::now())
-                    .as_secs();
-                body.push(format!(
-                    "auto-approves in {seconds}s - press a key to decide"
-                ));
-                body.push(String::new());
-            }
-            body.push(
-                "[o] once / [a] always this pattern / [t] trust this folder this session / [d] deny"
-                    .to_string(),
-            );
-            overlay_box(
-                viewport,
-                width,
-                height,
-                "permission required",
                 &body,
                 &self.theme,
             );

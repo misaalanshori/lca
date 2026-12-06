@@ -201,7 +201,8 @@ impl UiState {
         self.permission = Some(PermissionModal {
             action,
             respond: None,
-            deadline: None,
+            remaining_auto_approve: None,
+            countdown_seen: None,
             ask_deadline: None,
         });
     }

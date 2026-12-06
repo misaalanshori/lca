@@ -102,7 +102,8 @@ fn the_pointer_and_the_keyboard_agree_on_the_top_surface() {
     chat.world.permission = Some(crate::state::PermissionModal {
         action: "write a.txt".to_string(),
         respond: None,
-        deadline: None,
+        remaining_auto_approve: None,
+        countdown_seen: None,
         ask_deadline: None,
     });
     assert_eq!(chat.top_overlay(), Some(OverlayKind::Permission));
@@ -272,6 +273,152 @@ fn every_panel_shaped_picker_has_a_hit_box() {
             "{name}: a cell inside the box is not the backdrop: {hit:?}"
         );
     }
+}
+
+// Verifies: gh #636 §3 - a click on a panel's **item row** selects that row
+// before it confirms it, so the `Enter` the release sends acts on what the user
+// pointed at.
+//
+// Slice 1 gave the five panel-shaped pickers a hit-box, so a click stopped
+// cancelling them. It did not give them a `select_picker_item` arm, so the press
+// previewed nothing and the release's `Enter` acted on whatever row was
+// highlighted *before* the click - in the hub and `/ext` that is the wrong row,
+// which is a worse outcome than cancelling: it acts on someone else's extension.
+#[test]
+fn a_click_on_a_panel_item_selects_it() {
+    let (width, height) = (80u16, 24u16);
+
+    /// The first cell of the box that is an item, so a row does not have to
+    /// reproduce the painter's frame arithmetic.
+    fn item_cell(chat: &Chat, width: u16, height: u16, want: usize) -> Option<(u16, u16, usize)> {
+        let (rect, _) = chat.picker_layout(width, height)?;
+        for row in (rect.row + 1)..(rect.row + rect.height) {
+            let col = rect.col + 2;
+            if let Some(crate::chat_mouse::PickerHit::Item(item)) =
+                chat.picker_hit(col, row, width, height)
+                && item == want
+            {
+                return Some((col, row, item));
+            }
+        }
+        None
+    }
+
+    fn press_and_release(chat: &mut Chat, col: u16, row: u16) {
+        let mut screen =
+            crate::run::Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
+        let _ = handle_mouse_event(press(MouseButton::Left, col, row), chat, &mut screen);
+        let _ = handle_mouse_event(release(col, row), chat, &mut screen);
+    }
+
+    // The `/ext` manager: the click toggles the extension **it pointed at**.
+    // Two rows, selected 0 (the strategy), and the clicked row is the extension.
+    let mut chat = crate::run::tests::chat();
+    chat.screen_mode = true;
+    chat.world.size = (width, height);
+    // The toggle is a host hook, so its call is the receipt (a row that only
+    // read `manager.rows` would prove the render, not the click).
+    let toggled = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = toggled.clone();
+    chat.world.options.hooks.toggle_managed = Some(std::sync::Arc::new(move |name, enabled| {
+        sink.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((name, enabled));
+        "toggled".to_string()
+    }));
+    chat.extension_manager = Some(crate::chat_extman::ExtensionManager {
+        rows: vec![
+            crate::chat_extman::ManagedRow::Strategy {
+                name: None,
+                active: true,
+            },
+            crate::chat_extman::ManagedRow::Extension {
+                name: "word-count".to_string(),
+                enabled: true,
+                compaction: false,
+            },
+        ],
+        selected: 0,
+    });
+    let (col, row, item) =
+        item_cell(&chat, width, height, 1).expect("the ext manager maps its rows");
+    assert_eq!(item, 1, "the extension row is the second item");
+    press_and_release(&mut chat, col, row);
+    assert_eq!(
+        toggled.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+        vec![("word-count".to_string(), false)],
+        "the click acted on the row it pointed at, and on nothing else"
+    );
+    assert!(chat.extension_manager.is_some(), "the manager stays open");
+
+    // The hub: the click selects the row it points at before confirming.
+    let row = |name: &str| crate::chat_pickers::HubRow {
+        name: name.to_string(),
+        version: "1".to_string(),
+        capabilities: Vec::new(),
+        description: String::new(),
+        oci_ref: String::new(),
+        source_name: String::new(),
+        source_url: String::new(),
+        official: true,
+        installed: false,
+    };
+    let mut chat = crate::run::tests::chat();
+    chat.screen_mode = true;
+    chat.world.size = (width, height);
+    chat.extension_hub = Some(crate::chat_hub::ExtensionHub::ready(vec![
+        row("a"),
+        row("b"),
+    ]));
+    let (col, row_number, item) =
+        item_cell(&chat, width, height, 0).expect("the hub maps its rows");
+    assert_eq!(item, 0, "the first row is the first item");
+    let mut screen =
+        crate::run::Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
+    let _ = handle_mouse_event(
+        press(MouseButton::Left, col, row_number),
+        &mut chat,
+        &mut screen,
+    );
+    assert_eq!(
+        chat.extension_hub.as_ref().expect("open").selected,
+        0,
+        "the press wrote the row it landed on"
+    );
+    // The release confirms; what a hub row's `Enter` does (open the consent
+    // step) is the hub's own rule and is covered by its rows.
+    let _ = handle_mouse_event(release(col, row_number), &mut chat, &mut screen);
+
+    // The wizard: a click selects the step it points at, then its own `Enter`
+    // rule applies (advance) - the press is the selection guarantee.
+    let step = |key: &str| crate::chat_pickers::WizardStep {
+        key: key.to_string(),
+        label: key.to_string(),
+        value: "low".to_string(),
+        values: vec!["low".to_string(), "high".to_string()],
+    };
+    let mut chat = crate::run::tests::chat();
+    chat.screen_mode = true;
+    chat.world.size = (width, height);
+    let mut wizard =
+        crate::chat_pickers::SteppedWizard::new("thinking", vec![step("thinking"), step("model")]);
+    wizard.step_forward(); // stand on the second step
+    chat.world.wizard = Some(wizard);
+    let (col, row_number, item) =
+        item_cell(&chat, width, height, 0).expect("the wizard maps its steps");
+    assert_eq!(item, 0, "the first step is the first item");
+    let mut screen =
+        crate::run::Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
+    let _ = handle_mouse_event(
+        press(MouseButton::Left, col, row_number),
+        &mut chat,
+        &mut screen,
+    );
+    assert_eq!(
+        chat.world.wizard.as_ref().expect("open").current,
+        0,
+        "the press moved to the step the click pointed at"
+    );
 }
 
 // Verifies: gh #636 §2 - a click in the composer during a search **leaves the

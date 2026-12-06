@@ -556,6 +556,15 @@ pub enum ToolSource {
 pub enum PermissionDecision {
     /// Allow this call only.
     Once,
+    /// Allow this call only, because the interface's 30-second countdown expired
+    /// with no answer (FR-UI-18, gh #636 §3).
+    ///
+    /// A **separate value on purpose**: an approval nobody gave must be
+    /// distinguishable in the log from one somebody gave, which is the whole
+    /// reason the countdown is allowed to exist. Spelled `auto_once` on the
+    /// wire, because the field is read by hand as often as by a parser.
+    #[serde(rename = "auto_once")]
+    AutoOnce,
     /// Allow this pattern, written to the user grant store (FR-PERM-8).
     Always,
     /// Refuse the call.

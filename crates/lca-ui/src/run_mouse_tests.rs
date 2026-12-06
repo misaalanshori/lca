@@ -234,7 +234,8 @@ fn a_prompt_over_a_picker_takes_the_click_not_the_picker() {
     chat.world.permission = Some(crate::state::PermissionModal {
         action: "shell cargo test".to_string(),
         respond: None,
-        deadline: None,
+        remaining_auto_approve: None,
+        countdown_seen: None,
         ask_deadline: None,
     });
     assert_eq!(chat.top_layer(), Some(crate::layer_stack::Layer::Modal));

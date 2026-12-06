@@ -726,8 +726,13 @@ impl Agent<'_> {
                 id: lca_session::new_record_id(),
                 parent: None,
                 action: action.display(),
+                // Gh #636 §3: an auto-approve is recorded as itself, not as a
+                // human `once` - a log that cannot tell the two apart is a log
+                // that reports an answer nobody gave.
                 decision: if outcome.stored_pattern.is_some() {
                     lca_protocol::PermissionDecision::Always
+                } else if outcome.auto_approved {
+                    lca_protocol::PermissionDecision::AutoOnce
                 } else if outcome.allowed {
                     lca_protocol::PermissionDecision::Once
                 } else {

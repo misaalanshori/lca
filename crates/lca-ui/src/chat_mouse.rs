@@ -740,6 +740,24 @@ impl Chat {
 
     /// The open picker's `selected`, or `0` when none is open.
     fn picker_selected(&self) -> usize {
+        // Gh #636 §3: the five panel-shaped pickers select too. They had a
+        // hit-box (slice 1) but no arm here, so a press on a hub row or an
+        // `/ext` row previewed nothing and the release's `Enter` acted on
+        // whatever row was highlighted before the click - the wrong extension.
+        if let Some(wizard) = &self.world.wizard {
+            return wizard.current;
+        }
+        if let Some(manager) = &self.mcp_manager
+            && matches!(manager.screen, crate::chat_mcp::McpScreen::List)
+        {
+            return manager.selected;
+        }
+        if let Some(manager) = &self.extension_manager {
+            return manager.selected;
+        }
+        if let Some(hub) = &self.extension_hub {
+            return hub.selected;
+        }
         if let Some(picker) = &self.tree_picker {
             picker.selected
         } else if let Some(picker) = &self.resume_picker {
@@ -775,6 +793,27 @@ impl Chat {
     /// table: none of them owns mouse code, they differ only in which field this
     /// writes.
     pub fn select_picker_item(&mut self, item: usize) {
+        // The panel-shaped five, first: their `selected` (or the wizard's
+        // `current`) is what their `Enter` acts on, so a click that does not
+        // write it confirms the wrong row (gh #636 §3).
+        if let Some(wizard) = self.world.wizard.as_mut() {
+            wizard.current = item.min(wizard.steps.len().saturating_sub(1));
+            return;
+        }
+        if let Some(manager) = self.mcp_manager.as_mut()
+            && matches!(manager.screen, crate::chat_mcp::McpScreen::List)
+        {
+            manager.selected = item.min(manager.rows.len().saturating_sub(1));
+            return;
+        }
+        if let Some(manager) = self.extension_manager.as_mut() {
+            manager.selected = item.min(manager.rows.len().saturating_sub(1));
+            return;
+        }
+        if let Some(hub) = self.extension_hub.as_mut() {
+            hub.selected = item.min(hub.matches.len().saturating_sub(1));
+            return;
+        }
         if let Some(picker) = self.tree_picker.as_mut() {
             picker.selected = item.min(picker.visible_len().saturating_sub(1));
         } else if let Some(picker) = self.resume_picker.as_mut() {

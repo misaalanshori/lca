@@ -13,6 +13,18 @@ impl Chat {
     pub(crate) fn handle_modal_key(&mut self, data: &str) -> Option<Action> {
         let key = keys::parse_key(data);
         let key = key.as_deref();
+        // Gh #636 §3: a permission question is answered **first**, because it is
+        // the only surface that can run something (`Decision::Once`). It used to
+        // be last in this chain and last in the paint chain, so a prompt that
+        // arrived while a `/login` step, a `/bug` review or a confirm was open
+        // was invisible *and* keyless - and its FR-UI-18 countdown still ran,
+        // silently approving an action nobody was asked about. First here and
+        // first in `compose_modals` means the surface that receives a key is the
+        // surface on screen, which is also what the countdown's visibility rule
+        // reads.
+        if self.world.permission.is_some() {
+            return self.handle_permission(key);
+        }
         // R4: while a background login step runs, the waiting state owns
         // the keyboard. Escape cancels; every other key is swallowed so it
         // cannot leak into the editor behind the modal.
@@ -43,7 +55,6 @@ impl Chat {
             .or_else(|| self.handle_switch_confirm(key))
             .or_else(|| self.handle_command_confirm(key))
             .or_else(|| self.handle_bug_review(key))
-            .or_else(|| self.handle_permission(key))
             .or_else(|| self.handle_extension_modal(data, key))
             .or_else(|| self.handle_panel(data, key))
     }
@@ -137,10 +148,11 @@ impl Chat {
         let crate::state::PermissionModal {
             action,
             respond,
-            deadline,
+            remaining_auto_approve,
+            countdown_seen,
             ask_deadline,
         } = self.world.permission.take()?;
-        let _ = deadline;
+        let _ = (remaining_auto_approve, countdown_seen);
         let decision = match key {
             Some("o") => Some(Decision::Once),
             Some("a") => Some(Decision::Always),
@@ -163,7 +175,10 @@ impl Chat {
                 self.world.permission = Some(crate::state::PermissionModal {
                     action,
                     respond,
-                    deadline: None,
+                    // Any key cancels the countdown (FR-UI-18). The clock is
+                    // cleared with it so re-arming a countdown starts clean.
+                    remaining_auto_approve: None,
+                    countdown_seen: None,
                     ask_deadline,
                 });
             }

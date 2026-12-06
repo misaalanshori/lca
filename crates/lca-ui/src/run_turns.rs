@@ -251,8 +251,11 @@ impl TurnState {
                 action: request.action,
                 respond: Some(request.respond),
                 // FR-UI-18: an auto-approve countdown, visible and
-                // keyboard-interruptible.
-                deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+                // keyboard-interruptible. Gh #636 §3: it is armed with **time
+                // remaining**, not a deadline, so it spends time only while the
+                // question is the visible top surface.
+                remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
+                countdown_seen: None,
                 // Gh #634: the asker's own deadline, if it has one. Past it the
                 // modal is withdrawn instead of answered.
                 ask_deadline: request.ask_deadline,

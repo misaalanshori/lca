@@ -378,7 +378,8 @@ fn modal_focus_returns_to_the_editor_and_keeps_the_responder() {
     chat.world.permission = Some(crate::state::PermissionModal {
         action: "rm -rf /tmp/x".into(),
         respond: Some(tx),
-        deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+        remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
+        countdown_seen: None,
         ask_deadline: None,
     });
     // A key that is neither a decision nor Escape only cancels the countdown.
@@ -552,7 +553,8 @@ fn permission_modal_shows_a_countdown() {
     chat.world.permission = Some(crate::state::PermissionModal {
         action: "rm -rf /tmp/x".into(),
         respond: None,
-        deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+        remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
+        countdown_seen: None,
         ask_deadline: None,
     });
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");

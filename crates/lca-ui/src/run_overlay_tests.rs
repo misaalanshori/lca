@@ -44,7 +44,8 @@ fn a_click_does_not_toggle_a_tool_card_behind_a_permission_modal() {
     chat.world.permission = Some(crate::state::PermissionModal {
         action: "write a.txt".to_string(),
         respond: None,
-        deadline: None,
+        remaining_auto_approve: None,
+        countdown_seen: None,
         ask_deadline: None,
     });
     let mut term = FakeTerminal::new(w, h);

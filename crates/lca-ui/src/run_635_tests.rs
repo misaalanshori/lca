@@ -372,7 +372,8 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
     chat.world.permission = Some(PermissionModal {
         action: "run `cat /etc/hostname`".to_string(),
         respond: Some(respond),
-        deadline: None,
+        remaining_auto_approve: None,
+        countdown_seen: None,
         ask_deadline: None,
     });
     // The worker, blocked exactly as `UiPrompt::ask` blocks.
