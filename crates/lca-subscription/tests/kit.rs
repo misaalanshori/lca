@@ -21,6 +21,10 @@ struct FakeCap {
     /// After this many probes, answer like a host that aborted the call
     /// (gh #566's cancellation model: the engine's flag, seen at a host call).
     abort_after_probes: Option<usize>,
+    /// Fail this many `net_request` calls at the transport (gh #633 §2): the
+    /// shape a DNS blip or a closed socket has, before any status exists.
+    /// Behind a `Mutex` because `net_request` takes `&self` and decrements it.
+    request_errors: Mutex<usize>,
 }
 
 impl FakeCap {
@@ -31,7 +35,14 @@ impl FakeCap {
             credentials: Mutex::new(HashMap::new()),
             probes: Mutex::new(0),
             abort_after_probes: None,
+            request_errors: Mutex::new(0),
         }
+    }
+
+    /// Fail the first `n` requests at the transport (no status is produced).
+    fn with_request_errors(self, n: usize) -> Self {
+        *self.request_errors.lock().unwrap() = n;
+        self
     }
 
     /// Answer the Nth resource probe onward like a cancelled host call.
@@ -76,6 +87,13 @@ impl ProviderCap for FakeCap {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
+        {
+            let mut remaining = self.request_errors.lock().unwrap();
+            if *remaining > 0 {
+                *remaining -= 1;
+                return Err(CapabilityError::Io("connection reset by peer".to_string()));
+            }
+        }
         self.requests.lock().unwrap().push((
             method.to_string(),
             url.to_string(),
@@ -420,6 +438,9 @@ fn the_device_flow_primitives_hold() {
                 assert_eq!(expect, "slowdown");
                 assert_eq!(interval, Some(10));
             }
+            DevicePollOutcome::BackoffPending => {
+                assert_eq!(expect, "backoff", "a status the flow can retry")
+            }
             DevicePollOutcome::Failed(message) => {
                 assert_eq!(expect, "failed", "{message}");
             }
@@ -623,5 +644,173 @@ fn the_form_post_sends_accept_only_when_asked() {
             .first()
             .is_some_and(|body| body.contains("grant_type=refresh_token")),
         "with the pairs the caller passed: {bodies:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// gh #633 §2: a device poll backs off instead of dying.
+//
+// The loop took every non-JSON 5xx, every 429 and every socket error as
+// `Failed` - so a login that started during a provider hiccup ended, and the
+// user had to type the code at the verification page again. RFC 8628 §3.5 says
+// keep polling; the flow's own `expires_in` is the bound.
+//
+// Each row drives `poll_device_code_with`, whose injected wait receives the span
+// the loop would sleep: the arithmetic is asserted as the **sequence of waits**,
+// so one row costs microseconds instead of the ten to thirty seconds the real
+// clock would need, and the code under test is the code that ships.
+// ---------------------------------------------------------------------------
+
+/// Run one poll loop with a recording waiter, returning the token and the sleeps
+/// (in seconds) the loop asked for.
+fn poll_recording(
+    cap: &FakeCap,
+    interval_secs: u64,
+    expires_in_secs: u64,
+) -> (
+    Result<serde_json::Value, lca_subscription::IdentityFailure>,
+    Vec<u64>,
+) {
+    use lca_subscription::{DeviceAuthorization, poll_device_code_with};
+    let waits: std::rc::Rc<std::cell::RefCell<Vec<u64>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = waits.clone();
+    let auth = DeviceAuthorization::new(
+        "d".to_string(),
+        "u".to_string(),
+        "https://x.test/device".to_string(),
+        interval_secs,
+        expires_in_secs,
+    );
+    let outcome = poll_device_code_with(
+        cap,
+        &auth,
+        "https://x.test/token",
+        &[("a", "b")],
+        &mut move |span| {
+            sink.borrow_mut().push(span.as_secs());
+            Ok(())
+        },
+    );
+    let recorded = waits.borrow().clone();
+    (outcome, recorded)
+}
+
+/// Verifies: gh #633 §2 - a non-JSON `503` mid-poll keeps the login alive, and
+/// the retry backs off rather than hammering.
+#[test]
+fn a_transient_5xx_during_device_poll_keeps_polling() {
+    let cap = FakeCap::new(vec![
+        (503, b"<html>upstream unavailable</html>".to_vec()),
+        (200, br#"{"error":"authorization_pending"}"#.to_vec()),
+        (200, br#"{"access_token":"tok-after-503"}"#.to_vec()),
+    ]);
+    let (outcome, waits) = poll_recording(&cap, 1, 60);
+    let json = outcome.expect("a provider hiccup does not end the login");
+    assert_eq!(
+        json.get("access_token").and_then(|v| v.as_str()),
+        Some("tok-after-503")
+    );
+    assert_eq!(
+        waits,
+        vec![1, 6, 1],
+        "the interval, one backoff (interval + 5 s), then the interval again once \
+         the server answered about the flow"
+    );
+}
+
+/// Verifies: gh #633 §2 - a `429` is the same shape: the rate limiter is not a
+/// verdict on the user's authorization.
+#[test]
+fn a_429_during_device_poll_keeps_polling() {
+    let cap = FakeCap::new(vec![
+        (
+            429,
+            br#"{"error":"rate_limited","error_description":"slow down"}"#.to_vec(),
+        ),
+        (200, br#"{"access_token":"tok-after-429"}"#.to_vec()),
+    ]);
+    let (outcome, waits) = poll_recording(&cap, 1, 60);
+    let json = outcome.expect("a 429 is retried, not fatal");
+    assert_eq!(
+        json.get("access_token").and_then(|v| v.as_str()),
+        Some("tok-after-429")
+    );
+    assert_eq!(
+        waits,
+        vec![1, 6],
+        "and it waits the backoff before asking again"
+    );
+}
+
+/// Verifies: gh #633 §2 - a **transport** failure (no status at all) is also a
+/// retry: the network is the suspect.
+#[test]
+fn a_transport_error_during_the_poll_keeps_polling() {
+    let cap = FakeCap::new(vec![(200, br#"{"access_token":"tok-after-io"}"#.to_vec())])
+        .with_request_errors(1);
+    let (outcome, waits) = poll_recording(&cap, 1, 60);
+    let json = outcome.expect("a socket error is retried, not fatal");
+    assert_eq!(
+        json.get("access_token").and_then(|v| v.as_str()),
+        Some("tok-after-io")
+    );
+    assert_eq!(
+        waits,
+        vec![1, 6],
+        "one backoff, then the poll that succeeds"
+    );
+}
+
+/// Verifies: gh #633 §2 - RFC 8628 §3.5's arithmetic: `slow_down` grows the
+/// interval by five seconds and a server hint is a **floor**, never a
+/// replacement.
+///
+/// The values, not "it grew": with the old `interval = hint` a provider that kept
+/// answering the same hint pinned the client at that number (and a smaller hint
+/// shrank it), which is why the sequence below is asserted exactly - the pre-fix
+/// loop produced `[1, 1, 10, 10, 10]` for this script.
+#[test]
+fn a_slow_down_hint_grows_the_interval_instead_of_pinning_it() {
+    let cap = FakeCap::new(vec![
+        (200, br#"{"error":"authorization_pending"}"#.to_vec()),
+        (200, br#"{"error":"slow_down","interval":10}"#.to_vec()),
+        (200, br#"{"error":"authorization_pending"}"#.to_vec()),
+        (200, br#"{"error":"slow_down","interval":10}"#.to_vec()),
+        (200, br#"{"access_token":"tok-slow"}"#.to_vec()),
+    ]);
+    let (outcome, waits) = poll_recording(&cap, 1, 120);
+    outcome.expect("the flow completes");
+    assert_eq!(
+        waits,
+        vec![1, 1, 10, 10, 15],
+        "1 s start, 1 s pending, then the hint as a floor (max(1+5, 10) = 10), then \
+         max(10+5, 10) = 15: the interval only grows"
+    );
+}
+
+/// Verifies: gh #633 §2 - **many** slow-downs are not a failure.
+///
+/// The old loop counted them and its timeout copy blamed them; the rule is that
+/// only the authorization's own clock ends a flow (there is no
+/// `MAX_SLOW_DOWNS` in this tree, and there should not be one). Six answers that
+/// each ask to slow down still reach a token.
+#[test]
+fn many_slow_downs_do_not_abort_a_still_valid_login() {
+    let mut script: Vec<(u16, Vec<u8>)> = (0..6)
+        .map(|_| (200, br#"{"error":"slow_down","interval":2}"#.to_vec()))
+        .collect();
+    script.push((200, br#"{"access_token":"tok-patient"}"#.to_vec()));
+    let cap = FakeCap::new(script);
+    let (outcome, waits) = poll_recording(&cap, 1, 600);
+    let json = outcome.expect("a patient client is not a failed login");
+    assert_eq!(
+        json.get("access_token").and_then(|v| v.as_str()),
+        Some("tok-patient")
+    );
+    assert_eq!(
+        waits,
+        vec![1, 6, 11, 16, 21, 26, 31],
+        "one five-second step per slow_down, never a reset to the hint"
     );
 }

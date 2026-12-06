@@ -140,6 +140,14 @@ pub enum DevicePollOutcome {
     Pending,
     /// `slow_down`: wait longer (the server's new `interval`, if valid).
     SlowDown(Option<u64>),
+    /// The server or the network failed in a way that says **nothing** about the
+    /// user's authorization: a `5xx`, a `429`, or a transport error.
+    ///
+    /// Keep polling, after a backoff (gh #633 §2, RFC 8628 §3.5). The alternative
+    /// (what this used to do) ends a login that started during a provider
+    /// hiccup, and the user has to type the code at the verification page again
+    /// for no reason. The flow's own `expires_in` is what bounds the retrying.
+    BackoffPending,
     /// Anything else: the message ends the flow.
     Failed(String),
 }
@@ -152,7 +160,12 @@ pub fn poll_device_once(
     url: &str,
     pairs: &[(&str, &str)],
 ) -> Result<DevicePollOutcome, IdentityFailure> {
-    let (status, text) = post_form_accept(cap, url, pairs, "application/json")?;
+    // Gh #633 §2: a transport failure is not a verdict on the flow. The network
+    // is the suspect, the flow's own expiry is the bound, and RFC 8628 §3.5
+    // says keep polling.
+    let Ok((status, text)) = post_form_accept(cap, url, pairs, "application/json") else {
+        return Ok(DevicePollOutcome::BackoffPending);
+    };
     let json: serde_json::Value = serde_json::from_str(&text).ok().unwrap_or_default();
     if (200..300).contains(&status)
         && let Some(token) = json.get("access_token").and_then(|value| value.as_str())
@@ -171,6 +184,11 @@ pub fn poll_device_once(
                 .and_then(|value| value.as_u64())
                 .filter(|interval| *interval > 0),
         )),
+        // Gh #633 §2: a proxy's HTML `502`, a rate limiter's `429`, or an
+        // unparseable body on either - the RFC's own codes are checked first
+        // above, so anything left here is the server failing, not the flow
+        // ending. It gets a backoff and another poll.
+        _ if status == 429 || (500..600).contains(&status) => Ok(DevicePollOutcome::BackoffPending),
         _ => {
             let description = json
                 .get("error_description")
@@ -281,37 +299,95 @@ pub fn poll_device_code(
     url: &str,
     pairs: &[(&str, &str)],
 ) -> Result<serde_json::Value, IdentityFailure> {
+    poll_device_code_with(cap, authorization, url, pairs, &mut |span| {
+        sleep_between_polls(cap, span)
+    })
+}
+
+/// How much the poll interval grows on one `slow_down` (RFC 8628 §3.5: "the
+/// client MUST increase the polling interval by 5 seconds").
+const SLOW_DOWN_STEP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The ceiling on the transient backoff (gh #633 §2): a provider failing for
+/// longer than a minute is either down or not this flow's problem, and the
+/// poll's own `expires_in` still bounds the whole login.
+const BACKOFF_CEILING: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The next transient backoff: one step over the poll interval, then doubling
+/// to [`BACKOFF_CEILING`]. Reset by any answer the server gives about the flow.
+fn next_backoff(
+    previous: std::time::Duration,
+    interval: std::time::Duration,
+) -> std::time::Duration {
+    if previous.is_zero() {
+        return interval + SLOW_DOWN_STEP;
+    }
+    previous.saturating_mul(2).min(BACKOFF_CEILING)
+}
+
+/// The poll interval after one `slow_down` (gh #633 §2).
+///
+/// RFC 8628 §3.5 is `interval + 5 seconds`, and the server's hint is a *floor*,
+/// not a replacement: taking the hint as the whole interval let a provider that
+/// kept answering `10` **pin** the client at ten seconds (or, worse, *shrink*
+/// it from a larger value), and a hint of `1` would have made the poll faster
+/// than the flow's own start. The hint can only grow the interval.
+fn slowed_down(interval: std::time::Duration, hint: Option<u64>) -> std::time::Duration {
+    let grown = interval + SLOW_DOWN_STEP;
+    match hint {
+        Some(secs) => grown.max(std::time::Duration::from_secs(secs.max(1))),
+        None => grown,
+    }
+}
+
+/// [`poll_device_code`] with the wait injected - the seam its rows use.
+///
+/// `wait` receives the span the loop would sleep, so a row asserts the exact
+/// interval arithmetic without spending the wall-clock seconds. Production
+/// passes `sleep_between_polls`, so the code a row exercises is the code that
+/// ships; the only thing substituted is the clock.
+pub fn poll_device_code_with(
+    cap: &dyn ProviderCap,
+    authorization: &DeviceAuthorization,
+    url: &str,
+    pairs: &[(&str, &str)],
+    wait: &mut dyn FnMut(std::time::Duration) -> Result<(), IdentityFailure>,
+) -> Result<serde_json::Value, IdentityFailure> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(authorization.expires_in_secs);
     let mut interval = Duration::from_secs(authorization.interval_secs.max(1));
+    // Only for the timeout copy: a slow_down is not a failure, and the loop
+    // never ends because the server asked to slow down (gh #633 §2).
     let mut slow_downs = 0u32;
-    sleep_between_polls(
-        cap,
-        interval.min(deadline.saturating_duration_since(Instant::now())),
-    )?;
+    let mut backoff = Duration::ZERO;
+    wait(interval.min(deadline.saturating_duration_since(Instant::now())))?;
     while Instant::now() < deadline {
         match poll_device_once(cap, url, pairs)? {
             DevicePollOutcome::Complete(json) => return Ok(json),
             DevicePollOutcome::Failed(message) => return Err(IdentityFailure(message)),
-            DevicePollOutcome::SlowDown(server) => {
+            DevicePollOutcome::SlowDown(hint) => {
                 slow_downs += 1;
-                interval = match server {
-                    Some(secs) => Duration::from_secs(secs.max(1)),
-                    None => interval + Duration::from_secs(5),
-                };
+                interval = slowed_down(interval, hint);
             }
-            DevicePollOutcome::Pending => {}
+            DevicePollOutcome::BackoffPending => {
+                backoff = next_backoff(backoff, interval);
+            }
+            DevicePollOutcome::Pending => backoff = Duration::ZERO,
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break;
         }
-        sleep_between_polls(cap, interval.min(remaining))?;
+        // A transient failure waits the backoff; an ordinary `pending` waits the
+        // poll interval (the backoff is only ever larger).
+        wait(interval.max(backoff).min(remaining))?;
     }
-    Err(IdentityFailure(if slow_downs > 0 {
-        "device flow timed out after one or more slow_down responses; check the machine clock and try again"
-            .to_string()
-    } else {
-        "device flow timed out".to_string()
+    Err(IdentityFailure(match slow_downs {
+        0 => "device flow timed out; the code expired before it was approved - run the login again"
+            .to_string(),
+        n => format!(
+            "device flow timed out; the code expired before it was approved (the server asked \
+             to slow down {n} time(s) first) - check the machine clock and run the login again"
+        ),
     }))
 }
