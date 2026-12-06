@@ -195,7 +195,10 @@ behaviour on any terminal, which is how the fallback is demonstrated on a machin
 that is not a Mac. The detection is scoped: on any other terminal `Enter` submits
 exactly as it always has. Where the terminal *can* report Shift — Kitty keyboard
 protocol or xterm `modifyOtherKeys` — `Shift+Enter` inserts a newline whatever this
-policy says, and `\`+`Enter` keeps working everywhere. Bracketed pastes land intact (tmux's CSI-u
+policy says, and `\`+`Enter` keeps working everywhere. On Windows the console
+knows Shift from the key record itself, and that answer belongs to **one
+keystroke** (gh #638): a `Shift+Enter` cannot make the next `Ctrl+M` or a
+fast-typed `ok`+`Enter` insert a newline instead of submitting. Bracketed pastes land intact (tmux's CSI-u
 re-encoding of control bytes inside a paste is decoded, so a pasted
 newline is a newline, not a submit). Remap anything in
 `~/.lca/keybindings.toml` (`/hotkeys` shows the effective map,

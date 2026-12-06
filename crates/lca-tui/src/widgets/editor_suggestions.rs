@@ -6,7 +6,11 @@
 //! `impl Editor` methods and see the whole struct, so nothing moved out of reach.
 //!
 //! The single rule this module exists to hold: **a move re-derives the popup; it does
-//! not clear it.** `clear_suggestions()` on every arrow press is what made arrowing
+//! not clear it.** Gh #638 added the other half of the same rule for **mutations**:
+//! every mutation (typing, deleting, an undo, a paste) ends in
+//! [`Editor::refresh_suggestions`], so the popup's `prefix` always describes the
+//! text at the caret, and [`Editor::accept_suggestion`] refuses a span that no
+//! longer matches rather than deleting the wrong characters. `clear_suggestions()` on every arrow press is what made arrowing
 //! left from `/model` back into `/mod` shut the completion instead of narrowing it, and
 //! it is why a `Tab` there concatenated a stale row onto the partial command.
 
@@ -68,6 +72,14 @@ impl Editor {
     }
 
     /// Accept the current suggestion.
+    ///
+    /// The span it replaces is `s.prefix`, measured back from the caret - so the
+    /// prefix must still be the text **at** the caret (gh #638). Every mutation
+    /// re-derives the popup through [`Editor::refresh_suggestions`]; this check is
+    /// the second line: a mutation that ever forgets again can leave a stale popup,
+    /// and a stale span would delete characters before the token (measured:
+    /// `"check @ma"` → undo → `Tab` → `"chec@src/main.rs"`). Refusing costs the
+    /// popup, not the buffer.
     pub fn accept_suggestion(&mut self) {
         let Some(s) = self.suggestions.clone() else {
             return;
@@ -75,6 +87,10 @@ impl Editor {
         let Some(item) = s.items.get(self.suggestion_index).cloned() else {
             return;
         };
+        if !self.text_before_cursor().ends_with(&s.prefix) {
+            self.clear_suggestions();
+            return;
+        }
         // Replace the prefix with the value.
         let prefix_chars = s.prefix.chars().count();
         let start_col = self.cursor_col.saturating_sub(prefix_chars);

@@ -488,6 +488,12 @@ impl Editor {
                 self.pastes = pastes;
             }
         }
+        // Gh #638: **an undo is a mutation like any other**, so the popup's span is
+        // re-derived from the text at the caret. Skipping this left the popup
+        // describing a prefix the buffer no longer had, and the next `Tab`
+        // computed its replacement from the stale length - deleting characters
+        // *before* the `@` (`"check @ma"` → undo → Tab → `"chec@src/main.rs"`).
+        self.refresh_suggestions(false);
     }
 
     /// Move the cursor left.
@@ -1121,6 +1127,10 @@ mod tests;
 #[cfg(test)]
 #[path = "editor_window_tests.rs"]
 mod window_tests;
+// Gh #638: a non-typing mutation must not leave the popup describing old text.
+#[cfg(test)]
+#[path = "editor_undo_suggestions_tests.rs"]
+mod undo_suggestions_tests;
 
 #[cfg(test)]
 #[path = "popup_column_tests.rs"]

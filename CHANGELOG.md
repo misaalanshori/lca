@@ -19,6 +19,14 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **Editing after an undo could delete the wrong characters** (gh #638). The
+  autocomplete popup describes the token at the caret and replaces it on `Tab`;
+  `undo()` restored the text and the caret but never re-derived the popup, so after
+  `check @ma` an undo left the prefix saying `@ma` over `check @` and the next `Tab`
+  counted three characters back, deleting `k @` and producing `chec@src/main.rs`.
+  Every mutation now ends in the one refresh that keeps the popup in step, and
+  `Tab` refuses a span that no longer matches the text at the caret - a forgotten
+  refresh can close the popup, never corrupt the buffer.
 - **A `Shift+Enter` on Windows made the next `Ctrl+M` or fast-typed line insert a
   newline instead of submitting** (gh #638). The console latch that records
   "Shift was held on this Enter" was recomputed only when the queue head was
