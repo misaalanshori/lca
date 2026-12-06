@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
-use super::support::{MANIFEST, component, mock_oci};
+use super::support::{MANIFEST, component, mock_oci, mock_oci_pinned};
 use lca_registry::{resolve, resolve_archive, resolve_local, resolve_oci};
 
 // Verifies: FR-DIST-5 - a local path install reads both files and
@@ -182,6 +182,111 @@ fn oci_references_split_host_name_and_tag() {
         .block_on(async { resolve_oci(":tag").await })
         .expect_err("no name");
     assert!(err.to_string().contains("not an OCI reference"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// gh #631: an OCI `@sha256:` pin is a claim about bytes
+//
+// `split_oci_reference` ran `rfind(':')` *inside* the digest suffix, so
+// `name@sha256:<hex>` parsed as image `name@sha256` and tag `<hex>`: a 404 that
+// taught nothing, and a pin that was never checked. A digest reference must
+// parse as a digest, be **sent as a digest**, and have the manifest's bytes
+// verified against it before anything is parsed or unpacked.
+// ---------------------------------------------------------------------------
+
+/// **The issue's row, accepted side.** A matching pin installs, and the request
+/// line carries the digest - not a tag derived from it.
+#[tokio::test]
+async fn a_digest_reference_is_verified_before_unpacking() {
+    let mock = mock_oci_pinned().await;
+    let digest = mock.manifest_digest();
+
+    let resolved = resolve_oci(&format!("{}@{digest}", mock.reference))
+        .await
+        .expect("a matching pin installs");
+    assert_eq!(resolved.manifest, MANIFEST, "the verified manifest is used");
+    assert_eq!(resolved.component, component());
+
+    let paths = mock.paths();
+    let manifest_request = paths
+        .iter()
+        .find(|path| path.contains("/manifests/"))
+        .expect("a manifest request was made");
+    assert_eq!(
+        manifest_request,
+        &format!("/v2/example/word-count/manifests/{digest}"),
+        "the digest is the manifest reference, not a tag (all: {paths:?})"
+    );
+    mock.server.abort();
+}
+
+/// **The issue's row, refused side.** Bytes that do not hash to the pin are
+/// refused before the document is parsed, so nothing is unpacked and the
+/// component is never even requested.
+#[tokio::test]
+async fn a_manifest_that_does_not_match_the_pin_is_refused_before_unpacking() {
+    let mock = mock_oci_pinned().await;
+    let wrong = format!("sha256:{}", "0".repeat(64));
+
+    let err = resolve_oci(&format!("{}@{wrong}", mock.reference))
+        .await
+        .expect_err("a manifest that does not hash to the pin cannot install");
+    assert!(
+        matches!(err, lca_registry::Error::DigestMismatch { .. }),
+        "the refusal is the digest check itself: {err}"
+    );
+    let paths = mock.paths();
+    assert!(
+        paths.iter().any(|path| path.contains("/manifests/")),
+        "the manifest was asked for: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|path| path.contains("/blobs/")),
+        "nothing past the manifest was fetched: {paths:?}"
+    );
+    mock.server.abort();
+}
+
+/// A pin that is not a digest is refused by name rather than read as something
+/// it is not. The host is a closed loopback port so a parse that wrongly
+/// *succeeds* fails fast instead of reaching a real registry.
+#[tokio::test]
+async fn a_pin_that_is_not_a_digest_is_refused_by_name() {
+    for bad in [
+        "@sha256:deadbeef", // too short
+        "@sha256:XYZ",      // not hex
+        "@sha256:",         // empty
+        "@md5:abc",         // an algorithm this build cannot verify
+        "@sha256:AABBCCDD", // uppercase can never match the computed form
+    ] {
+        let err = resolve_oci(&format!("127.0.0.1:1/example/word-count{bad}"))
+            .await
+            .expect_err("a pin that is not a digest cannot resolve");
+        assert!(
+            matches!(err, lca_registry::Error::Invalid(_)),
+            "{bad}: refused as invalid, not fetched: {err}"
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains("digest") || text.contains("pin"),
+            "{bad}: the sentence says what is wrong: {text}"
+        );
+    }
+}
+
+/// A digest pin names no tag, so the channel rule must not re-point it: on the
+/// unstable channel a pinned first-party ref would otherwise come back as
+/// `name@sha256` plus a swapped tag.
+#[test]
+fn a_digest_pin_is_never_channel_swapped() {
+    let pinned = format!(
+        "ghcr.io/misaalanshori/lca/antigravity@sha256:{}",
+        "a".repeat(64)
+    );
+    assert_eq!(
+        lca_registry::catalog_ref_for_channel(&pinned, lca_registry::Channel::Unstable),
+        pinned
+    );
 }
 
 // Verifies: FR-CFG-6 (the update check's transport: plain_get fetches

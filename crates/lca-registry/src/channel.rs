@@ -17,7 +17,7 @@
 //! probe - may flip the channel: a binary's channel is a property of how it was
 //! built, which is why the version is the signal.
 
-use super::{OFFICIAL_HOST, OFFICIAL_ORG, expand_shorthand, split_oci_reference};
+use super::{OFFICIAL_HOST, OFFICIAL_ORG, RefTarget, expand_shorthand, split_oci_reference};
 
 /// Which release line this binary came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +115,12 @@ pub fn catalog_ref_for_channel(oci_ref: &str, channel: Channel) -> String {
 /// Anything that is not exactly that shape comes back untouched.
 fn swap_default_tag(reference: &str, channel: Channel) -> String {
     let line_tag = Channel::Release.tag();
-    let Ok((host, name, tag)) = split_oci_reference(reference) else {
+    let Ok((host, name, target)) = split_oci_reference(reference) else {
+        return reference.to_string();
+    };
+    // A digest pin names no tag, so there is nothing for a channel to re-point
+    // (gh #631). Matching it as a tag is how the pin was mangled before.
+    let RefTarget::Tag(tag) = target else {
         return reference.to_string();
     };
     let own_namespace = host == OFFICIAL_HOST

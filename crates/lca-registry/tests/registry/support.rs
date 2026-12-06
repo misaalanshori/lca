@@ -134,6 +134,119 @@ pub(super) async fn mock_oci(broken_digests: bool) -> (String, tokio::task::Join
     mock_oci_serving(MANIFEST, broken_digests).await
 }
 
+/// A registry that reports what it served and what it was asked for, for the
+/// rows that need the *bytes* (a digest pin is a claim about them) or the
+/// *request line* (a pin must be sent as a digest, not a tag) - gh #631.
+pub(super) struct Pinned {
+    /// `addr/example/word-count`: neither a tag nor a digest.
+    pub(super) reference: String,
+    /// The manifest document exactly as served, so a row can name its digest.
+    pub(super) manifest_bytes: String,
+    /// Every request target, in order (`/v2/example/word-count/manifests/...`).
+    pub(super) requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    /// The serving task; the row aborts it when done.
+    pub(super) server: tokio::task::JoinHandle<()>,
+}
+
+impl Pinned {
+    /// The `@sha256:` form of the manifest this mock serves.
+    pub(super) fn manifest_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        format!(
+            "sha256:{:x}",
+            Sha256::digest(self.manifest_bytes.as_bytes())
+        )
+    }
+
+    /// The request targets the mock saw.
+    pub(super) fn paths(&self) -> Vec<String> {
+        self.requests.lock().expect("requests").clone()
+    }
+}
+
+/// [`mock_oci`], but recording request targets and handing back the manifest
+/// bytes (gh #631).
+pub(super) async fn mock_oci_pinned() -> Pinned {
+    use sha2::{Digest, Sha256};
+    let manifest_toml = MANIFEST.as_bytes().to_vec();
+    let component_bytes = component();
+    let config_digest = format!("sha256:{:x}", Sha256::digest(&manifest_toml));
+    let layer_digest = format!("sha256:{:x}", Sha256::digest(&component_bytes));
+    let manifest_bytes = serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {
+            "mediaType": "text/plain",
+            "digest": config_digest,
+            "size": manifest_toml.len(),
+        },
+        "layers": [{
+            "mediaType": "application/wasm",
+            "digest": layer_digest,
+            "size": component_bytes.len(),
+        }],
+    })
+    .to_string();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = requests.clone();
+    let served_manifest = manifest_bytes.clone();
+    let server = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buf = vec![0u8; 16384];
+            let mut read = 0;
+            loop {
+                match stream.read(&mut buf[read..]).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        read += n;
+                        if buf[..read].windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let request = String::from_utf8_lossy(&buf[..read]).into_owned();
+            let target = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+            seen.lock().expect("requests").push(target.clone());
+            let (body, content_type) = if target.contains("/manifests/") {
+                (
+                    served_manifest.clone().into_bytes(),
+                    "application/vnd.oci.image.manifest.v1+json",
+                )
+            } else if target.contains(&config_digest) {
+                (manifest_toml.clone(), "text/plain")
+            } else if target.contains("/blobs/") {
+                (component_bytes.clone(), "application/wasm")
+            } else {
+                (b"{}".to_vec(), "application/json")
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                content_type,
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+        }
+    });
+    Pinned {
+        reference: format!("{addr}/example/word-count"),
+        manifest_bytes,
+        requests,
+        server,
+    }
+}
+
 pub(super) async fn mock_oci_serving(
     manifest: &str,
     broken_digests: bool,

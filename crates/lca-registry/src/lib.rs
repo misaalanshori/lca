@@ -197,7 +197,8 @@ pub enum Error {
     /// on purpose - the fix is not "install from another channel", it is
     /// "this repo cannot be pulled", so one sentence for both would mislead.
     #[error(
-        "the registry refused to pull {name}:{tag} - the package is not public, or this host is not allowed to read it"
+        "the registry refused to pull {} - the package is not public, or this host is not allowed to read it",
+        named_target(name, tag)
     )]
     PullRefused {
         /// The extension name.
@@ -230,6 +231,16 @@ impl From<std::io::Error> for Error {
     }
 }
 
+/// `name:tag`, or `name@sha256:<hex>` when the target is a digest pin: a
+/// refusal that spells a digest as a tag teaches the wrong reference (gh #631).
+fn named_target(name: &str, tag: &str) -> String {
+    if tag.starts_with("sha256:") {
+        format!("{name}@{tag}")
+    } else {
+        format!("{name}:{tag}")
+    }
+}
+
 /// The user-visible sentence for [`Error::MissingArtifact`].
 ///
 /// A line tag and a channel tag are different promises, so they get different
@@ -238,6 +249,16 @@ impl From<std::io::Error> for Error {
 /// a pruned pin. `docs/installation.md` carries the channel table this copy
 /// matches (gh #615).
 fn missing_artifact_copy(name: &str, tag: &str) -> String {
+    if let Some(digest) = tag.strip_prefix("sha256:") {
+        // A digest is not a tag (gh #631): the sentence must not send the reader
+        // looking for `name:sha256:...`. The short form is enough to recognize;
+        // the full value is what they pinned.
+        let short = digest.get(..12).unwrap_or(digest);
+        return format!(
+            "no artifact for {name} at pinned digest `sha256:{short}...` - the registry does not \
+             serve those exact bytes; drop the pin to install the current build, or check the digest"
+        );
+    }
     if let Some(line) = tag.strip_prefix("abi-") {
         // The tag every release publishes: absence means the line is new.
         return format!(
@@ -476,12 +497,31 @@ pub fn expand_shorthand(source: &str) -> String {
     format!("{OFFICIAL_REGISTRY_HOST}/{OFFICIAL_REGISTRY_ORG}/{name}:{tag}")
 }
 
-/// Split `host/repo/name:tag` (the tag comes after the last colon that
-/// sits past the last slash, so `host:5000/repo/name` parses right).
-/// Gh #252: a reference with no slash is an official first-party
-/// shorthand — it expands here first (see [`expand_shorthand`]), so
-/// this still only ever sees full references.
-fn split_oci_reference(reference: &str) -> Result<(&str, &str, &str), Error> {
+/// What a reference names: a tag the registry resolves, or a digest pin whose
+/// bytes are checked. The distinction is the whole point (gh #631): `@sha256:`
+/// is a claim about *content*, and reading it as a tag both asks for the wrong
+/// document and verifies nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefTarget<'a> {
+    /// A tag the registry resolves (`abi-0.7`, `unstable`, `b9653a3e`).
+    Tag(&'a str),
+    /// A `@sha256:` pin: the manifest is fetched *by digest* and its bytes must
+    /// hash to this before the document is parsed.
+    Digest(&'a str),
+}
+
+/// Split `host/repo/name[:tag]` or `host/repo/name@sha256:<hex>`.
+///
+/// The digest is split off **before** any colon is considered (gh #631): the
+/// colon in `sha256:` belongs to the algorithm, so a tag-first parse made
+/// `name@sha256` the image and the hex a tag - a 404 that taught nothing, and a
+/// pin that verified nothing. The tag still comes after the last colon past the
+/// last slash, so `host:5000/repo/name` parses right.
+///
+/// Gh #252: a reference with no slash is an official first-party shorthand — it
+/// expands here first (see [`expand_shorthand`]), so this still only ever sees
+/// full references.
+fn split_oci_reference(reference: &str) -> Result<(&str, &str, RefTarget<'_>), Error> {
     let slash = reference.find('/').ok_or_else(|| {
         Error::Invalid(format!(
             "`{reference}` is not an OCI reference (no registry host)"
@@ -489,19 +529,56 @@ fn split_oci_reference(reference: &str) -> Result<(&str, &str, &str), Error> {
     })?;
     let (host, rest) = reference.split_at(slash);
     let rest = &rest[1..];
-    let tag = match rest.rfind(':') {
-        Some(colon) if colon > rest.rfind('/').unwrap_or(0) => &rest[colon + 1..],
-        _ => "",
-    };
-    let name = if tag.is_empty() {
-        rest
-    } else {
-        &rest[..rest.len() - tag.len() - 1]
+    let (name, target) = match rest.split_once('@') {
+        Some((name, digest)) => (
+            name,
+            RefTarget::Digest(validated_digest(digest, reference)?),
+        ),
+        None => {
+            let tag = match rest.rfind(':') {
+                Some(colon) if colon > rest.rfind('/').unwrap_or(0) => &rest[colon + 1..],
+                _ => "",
+            };
+            let name = if tag.is_empty() {
+                rest
+            } else {
+                &rest[..rest.len() - tag.len() - 1]
+            };
+            (name, RefTarget::Tag(tag))
+        }
     };
     if name.is_empty() {
         return Err(Error::Invalid(format!("`{reference}` has no image name")));
     }
-    Ok((host, name, tag))
+    Ok((host, name, target))
+}
+
+/// Accept only a digest this build can actually verify: `sha256:` and 64
+/// lowercase hex characters.
+///
+/// A pin that is not a digest is refused **by name** rather than treated as
+/// something else (gh #631). Uppercase hex is refused too: [`verify_digest`]
+/// compares byte-exactly against the lowercase form it computes, so accepting a
+/// spelling that can never match would turn a typo into a lookup miss that
+/// reads like a registry problem.
+fn validated_digest<'a>(digest: &'a str, reference: &str) -> Result<&'a str, Error> {
+    let hex = digest.strip_prefix("sha256:").ok_or_else(|| {
+        Error::Invalid(format!(
+            "`{reference}` pins a digest with an algorithm this build cannot verify - only \
+             `@sha256:<64 hex>` is checked here, and an unchecked pin is not a pin"
+        ))
+    })?;
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(Error::Invalid(format!(
+            "`{reference}` is not a digest pin - after `@sha256:` there must be 64 lowercase hex \
+             characters; anything else would be read as something it is not"
+        )));
+    }
+    Ok(digest)
 }
 
 /// The media types the two blobs ride under (our convention: the
@@ -517,8 +594,13 @@ pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
     // Gh #252: bare names expand to the official repository first; gh #615:
     // on an unstable build the *default* tag is the channel's, not the line's.
     let expanded = channel::expand_shorthand_with(reference, Channel::current());
-    let (host, name, tag) = split_oci_reference(&expanded)?;
-    let tag = if tag.is_empty() { "latest" } else { tag };
+    let (host, name, target) = split_oci_reference(&expanded)?;
+    // A tag has a default; a digest pin is exactly what it says and is never
+    // substituted (gh #631).
+    let (tag, pin) = match target {
+        RefTarget::Tag(tag) => (if tag.is_empty() { "latest" } else { tag }, None),
+        RefTarget::Digest(digest) => (digest, Some(digest)),
+    };
     let client = http_client()?;
     let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
         "http"
@@ -541,6 +623,13 @@ pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
         Some(Artifact { image, tag }),
     )
     .await?;
+    // FR-DIST-4 (gh #631): a digest pin is checked against the manifest bytes
+    // *before* the document is parsed, so no field of an unverified manifest can
+    // steer a later request. A tag has nothing to check at this point - its
+    // config and layer digests are verified per blob below.
+    if let Some(digest) = pin {
+        verify_digest(digest, &manifest_bytes)?;
+    }
     let manifest_json: serde_json::Value = serde_json::from_slice(&manifest_bytes)
         .map_err(|err| Error::Fetch(format!("registry manifest is not JSON: {err}")))?;
 
