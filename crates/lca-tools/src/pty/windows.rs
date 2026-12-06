@@ -485,8 +485,12 @@ const PENDING_CAP: usize = 4 * 1024 * 1024;
 /// `pending`, so waiting first and reading after still delivers the tail. The
 /// close is idempotent (`hpc.take`), so a second call is a no-op with no thread.
 #[cfg(windows)]
+#[allow(unsafe_code)] // the peek is over an owned pipe end; see the SAFETY note
 pub(super) fn close_console_drained(inner: &mut Inner) {
     use std::io::Read as _;
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     if inner.console.is_closed() {
         return;
     }
@@ -496,28 +500,62 @@ pub(super) fn close_console_drained(inner: &mut Inner) {
         pending,
         ..
     } = inner;
+    // Set by the calling thread the instant the close returns. The drainer must
+    // **not** wait for EOF: whether the console's write end closes when the close
+    // returns is conhost's business, and the first version of this function joined a
+    // thread blocked on a read that never came back - the Windows row timed out at
+    // 120 s (CI 47595666714). `ClosePseudoConsole` only returns after its flush is
+    // complete, so once this flag is set the pipe holds everything there will ever be,
+    // and "drain what is available, then stop" is exact.
+    let closed = AtomicBool::new(false);
     let sink = std::sync::Mutex::new(Vec::<u8>::new());
     std::thread::scope(|scope| {
         let sink = &sink;
-        let reader = &*output;
+        let closed = &closed;
         scope.spawn(move || {
-            let mut reader = reader;
+            let mut reader = &*output;
+            // The raw handle is taken **inside** the thread: a `*mut c_void` is not
+            // `Send`, and the `&File` it comes from is.
+            let handle = reader.as_raw_handle();
             let mut chunk = [0u8; 8192];
             loop {
-                match reader.read(&mut chunk) {
-                    // EOF: the console closed its write end, which is what the close
-                    // below is waiting to be allowed to do.
-                    Ok(0) | Err(_) => break,
-                    Ok(read) => {
-                        let mut out = sink.lock().unwrap_or_else(|poison| poison.into_inner());
-                        let room = PENDING_CAP.saturating_sub(out.len());
-                        out.extend_from_slice(&chunk[..read.min(room)]);
-                    }
+                let mut available: u32 = 0;
+                // SAFETY: `handle` is this session's live output pipe end (held by
+                // `inner` for the whole call), the buffer arguments are optional and
+                // passed null, and `&mut available` is a local `u32` the API writes.
+                let ok = unsafe {
+                    windows_sys::Win32::System::Pipes::PeekNamedPipe(
+                        handle,
+                        std::ptr::null_mut(),
+                        0,
+                        std::ptr::null_mut(),
+                        &mut available,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    // The console side is gone (broken pipe): nothing more can come.
+                    return;
                 }
+                if available > 0 {
+                    match reader.read(&mut chunk) {
+                        Ok(0) | Err(_) => return,
+                        Ok(read) => {
+                            let mut out = sink.lock().unwrap_or_else(|poison| poison.into_inner());
+                            let room = PENDING_CAP.saturating_sub(out.len());
+                            out.extend_from_slice(&chunk[..read.min(room)]);
+                        }
+                    }
+                    continue;
+                }
+                if closed.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
             }
         });
-        // SAFETY-free: `Console::close` keeps its own justification.
         console.close();
+        closed.store(true, Ordering::SeqCst);
     });
     let mut tail = sink.into_inner().unwrap_or_default();
     let room = PENDING_CAP.saturating_sub(pending.len());
