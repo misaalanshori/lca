@@ -143,6 +143,7 @@ fn store_tokens(
             ))
         })?;
     let next = Credentials {
+        kind: lca_subscription::CredentialKind::OAuth,
         access: access.to_string(),
         refresh: Some(refresh),
         expires_at: now_epoch() + expires_in,

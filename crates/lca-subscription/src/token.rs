@@ -242,6 +242,7 @@ fn exchange(
         .map(str::to_string)
         .or_else(|| stored.refresh.clone());
     let next = Credentials {
+        kind: crate::credentials::CredentialKind::OAuth,
         access: access.clone(),
         refresh: rotated,
         expires_at: crate::now_epoch() + expires_in,

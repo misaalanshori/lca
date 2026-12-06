@@ -4,7 +4,7 @@
 use lca_protocol::{IdentityOutcome, OauthCap, ProviderCap};
 
 use crate::IdentityFailure;
-use crate::credentials::Credentials;
+use crate::credentials::{CredentialKind, Credentials};
 use crate::crypto::{base64url, percent, random_bytes};
 use crate::json_error_message;
 use crate::spec::{AccountStrategy, OAuthSpec, endpoint, stored};
@@ -126,6 +126,7 @@ pub fn run_login(
     // read half-written, and the account id - which never rotates with it -
     // stays its own key.
     Credentials {
+        kind: CredentialKind::OAuth,
         access,
         refresh: Some(refresh),
         expires_at: crate::now_epoch() + expires_in,

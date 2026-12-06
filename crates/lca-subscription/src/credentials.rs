@@ -56,6 +56,49 @@ impl std::fmt::Display for RotationNotStored {
 
 impl std::error::Error for RotationNotStored {}
 
+/// Which login produced a credential record (gh #633 §2).
+///
+/// One record, and the kind is part of it, because the alternative is two records
+/// whose precedence each reader has to re-derive - which is how anthropic's stored
+/// API key kept shadowing a later subscription login: `/login` wrote the
+/// subscription, `access_token` read the key first, and the new credential was
+/// simply never used.
+///
+/// A **login replaces the record**, whatever the kind: there is exactly one
+/// credential per provider, and the one the user chose last is the one every caller
+/// sees. The other kind is *deleted*, not kept as a fallback - a fallback is a
+/// second answer to "which credential is this", and the two would disagree the
+/// moment one of them expires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CredentialKind {
+    /// An OAuth login: an access token, usually a refresh token, an expiry.
+    #[default]
+    OAuth,
+    /// A plain API key (gh #633 §2): sent as the bearer, never refreshed, with no
+    /// expiry of its own - the provider decides whether it is still valid.
+    ApiKey,
+}
+
+impl CredentialKind {
+    /// The spelling the record uses.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OAuth => "oauth",
+            Self::ApiKey => "api_key",
+        }
+    }
+
+    /// Parse the record's spelling. Anything unrecognised is an OAuth record,
+    /// which is what every record written before this field existed is.
+    fn parse(value: Option<&str>) -> CredentialKind {
+        match value {
+            Some("api_key") => Self::ApiKey,
+            _ => Self::OAuth,
+        }
+    }
+}
+
 /// A provider's refreshable credential: the three values that rotate together.
 ///
 /// `expires_at` is the server's own expiry, in Unix seconds (`0` when the
@@ -70,6 +113,8 @@ pub struct Credentials {
     pub refresh: Option<String>,
     /// The server's expiry, in Unix seconds.
     pub expires_at: u64,
+    /// Which login produced this record (gh #633 §2).
+    pub kind: CredentialKind,
 }
 
 impl Credentials {
@@ -92,6 +137,24 @@ impl Credentials {
         }
     }
 
+    /// A plain API key as a record (gh #633 §2): one write, one read, and the
+    /// kind says it must never be refreshed.
+    #[must_use]
+    pub fn api_key(key: impl Into<String>) -> Credentials {
+        Credentials {
+            access: key.into(),
+            refresh: None,
+            expires_at: 0,
+            kind: CredentialKind::ApiKey,
+        }
+    }
+
+    /// Whether this is a stored API key rather than an OAuth login.
+    #[must_use]
+    pub fn is_api_key(&self) -> bool {
+        self.kind == CredentialKind::ApiKey
+    }
+
     fn parse(text: &str) -> Option<Credentials> {
         let json: serde_json::Value = serde_json::from_str(text).ok()?;
         let access = json.get("access")?.as_str()?.to_string();
@@ -111,6 +174,7 @@ impl Credentials {
             access,
             refresh,
             expires_at,
+            kind: CredentialKind::parse(json.get("kind").and_then(|value| value.as_str())),
         })
     }
 
@@ -135,6 +199,9 @@ impl Credentials {
             access,
             refresh,
             expires_at,
+            // A legacy store is an OAuth login by construction: there was no
+            // other kind before the record.
+            kind: CredentialKind::OAuth,
         })
     }
 
@@ -157,6 +224,12 @@ impl Credentials {
         json.insert(
             "expires_at".to_string(),
             serde_json::Value::from(self.expires_at),
+        );
+        // Gh #633 §2: the record names its own kind, so a reader never has to
+        // infer it from which fields happen to be empty.
+        json.insert(
+            "kind".to_string(),
+            serde_json::Value::String(self.kind.as_str().to_string()),
         );
         let text = serde_json::to_string(&serde_json::Value::Object(json))
             .map_err(|err| RotationNotStored(err.to_string()))?;
@@ -286,6 +359,7 @@ mod tests {
     fn the_record_is_one_value_under_one_key() {
         let cap = Drawer::new(&[]);
         Credentials {
+            kind: CredentialKind::OAuth,
             access: "a1".to_string(),
             refresh: Some("r1".to_string()),
             expires_at: 42,
@@ -315,6 +389,7 @@ mod tests {
     fn a_record_wins_over_legacy_keys() {
         let cap = Drawer::new(&[("access", "legacy"), ("refresh", "legacy-r")]);
         Credentials {
+            kind: CredentialKind::OAuth,
             access: "record".to_string(),
             refresh: Some("record-r".to_string()),
             expires_at: 7,
@@ -330,6 +405,7 @@ mod tests {
     fn a_failed_write_is_reported_as_not_stored() {
         let cap = Drawer::failing();
         let err = Credentials {
+            kind: CredentialKind::OAuth,
             access: "a".to_string(),
             refresh: Some("r".to_string()),
             expires_at: 1,
@@ -348,12 +424,14 @@ mod tests {
     fn freshness_applies_the_skew_when_reading_never_when_writing() {
         let now = crate::now_epoch();
         let fresh = Credentials {
+            kind: CredentialKind::OAuth,
             access: "a".to_string(),
             refresh: None,
             expires_at: now + REFRESH_SKEW_SECS + 1,
         };
         assert!(fresh.is_fresh(), "outside the skew window");
         let soon = Credentials {
+            kind: CredentialKind::OAuth,
             access: "a".to_string(),
             refresh: None,
             expires_at: now + REFRESH_SKEW_SECS - 1,
@@ -371,6 +449,7 @@ mod tests {
     fn clear_removes_the_record_and_the_legacy_keys() {
         let cap = Drawer::new(&[("access", "a"), ("refresh", "r"), ("expires", "1")]);
         Credentials {
+            kind: CredentialKind::OAuth,
             access: "a".to_string(),
             refresh: Some("r".to_string()),
             expires_at: 1,

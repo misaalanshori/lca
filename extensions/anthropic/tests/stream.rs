@@ -528,3 +528,55 @@ fn an_http_date_retry_after_rides_verbatim() {
         err.message
     );
 }
+
+// Verifies: gh #633 §2 - a refused **API key** says what to do about it.
+//
+// A key cannot be refreshed, so the 401 is the whole story. It used to surface as
+// the provider's own `HTTP 401` with no way forward - and with a stale
+// subscription record beside it that `access_token` never consulted, `/login` was
+// the fix nobody named. The row also pins that no refresh is attempted: a key
+// record has nothing to refresh with, and trying would burn the stale record's
+// rotation on a credential the user is not using.
+#[test]
+fn an_expired_api_key_still_reports_the_right_remedy() {
+    let mock = mock_server();
+    let cap = sandbox(
+        "anthropic",
+        "key-refused",
+        &mock,
+        anthropic::manifest_grants(),
+    );
+    lca_subscription::Credentials::api_key("sk-ant-revoked")
+        .store(cap.as_ref())
+        .expect("seed a key record");
+    mock.fail_once(
+        "/v1/messages",
+        401,
+        Some(r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#),
+    );
+    let request = user_request("claude-3-5-sonnet");
+    let err = anthropic::run_provider_stream(cap.as_ref(), &request, &mut |_| true)
+        .expect_err("a revoked key cannot authenticate");
+    assert!(
+        err.message.contains("/login anthropic"),
+        "the remedy is named: {}",
+        err.message
+    );
+    assert!(
+        err.message.contains("ANTHROPIC_API_KEY"),
+        "and the env override, which wins over a stored login: {}",
+        err.message
+    );
+    assert_eq!(
+        mock.requests_of("refresh_token").len(),
+        0,
+        "a key is never refreshed"
+    );
+    // The record survives: a refused key is the provider's verdict on the key,
+    // not evidence that the store is broken.
+    assert!(
+        lca_subscription::Credentials::load(cap.as_ref())
+            .expect("record")
+            .is_api_key()
+    );
+}

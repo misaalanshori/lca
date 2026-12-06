@@ -79,6 +79,96 @@ fn device_login_mints_and_stores_the_token_pair() {
     assert!(cap.denials().is_empty(), "everything was granted");
 }
 
+// Verifies: gh #633 §2 through the **whole extension** - a device login that
+// meets two failing polls still finishes.
+//
+// The kit's rows pin the mapping and the arithmetic; this is the flow a user
+// runs: the code page, a `503` from the gateway, a `429`, and then the token. The
+// old client took either failure as the end of the login, so a sign-in that began
+// during a provider hiccup died and the code had to be typed again.
+#[test]
+fn a_device_login_survives_two_503s_and_completes() {
+    let mock = mock_server();
+    let cap = sandbox(
+        "github-copilot",
+        "device-503",
+        &mock,
+        github_copilot::manifest_grants(),
+    );
+    // The gateway is briefly broken: an HTML error page, then a rate limiter,
+    // then normal service. **Every** poll is scripted, so the count is a fact
+    // rather than a property of the mock's internal counter.
+    mock.fail_once(
+        "/login/oauth/access_token",
+        503,
+        Some("<html><body>503 Service Unavailable</body></html>"),
+    );
+    mock.fail_once(
+        "/login/oauth/access_token",
+        429,
+        Some(r#"{"message":"API rate limit exceeded"}"#),
+    );
+    mock.fail_once(
+        "/login/oauth/access_token",
+        200,
+        Some(r#"{"error":"authorization_pending"}"#),
+    );
+    mock.fail_once(
+        "/login/oauth/access_token",
+        200,
+        Some(r#"{"access_token":"gh-device-token"}"#),
+    );
+    let for_thread = cap.clone();
+    type Outcome = Result<Vec<(String, String)>, String>;
+    let result: Arc<Mutex<Option<Outcome>>> = Arc::new(Mutex::new(None));
+    let slot = result.clone();
+    std::thread::spawn(move || {
+        let answer = lca_protocol::LoginAnswer {
+            choice: github_copilot::CHOICE_DEVICE.to_string(),
+            values: Default::default(),
+        };
+        let outcome =
+            github_copilot::login_submit(for_thread.as_ref(), for_thread.as_ref(), &answer);
+        *slot.lock().expect("slot") = Some(outcome);
+    });
+    // The code page opens first, exactly as on the happy path.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if cap.oauth_opened().last().is_some() {
+            break;
+        }
+        if Instant::now() > deadline {
+            panic!("the device login never published its page");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // Two failures add two backoffs (interval + 5 s, then double), so the login
+    // needs longer than the happy path. The budget is generous, not a clock: the
+    // property is that it *finishes at all*.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let outcome = loop {
+        if let Some(outcome) = result.lock().expect("slot").take() {
+            break outcome;
+        }
+        if Instant::now() > deadline {
+            panic!("a login that met two transient failures never finished");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    outcome.expect("two transient failures are retried, not fatal");
+    assert_eq!(
+        stored(&cap, "github_token"),
+        Some("gh-device-token".to_string()),
+        "the token eventually lands"
+    );
+    let polls = mock.requests_of("/login/oauth/access_token");
+    assert_eq!(
+        polls.len(),
+        4,
+        "two failed polls, then a pending, then the token: {polls:?}"
+    );
+}
+
 // Verifies: gh #184 - the token's `proxy-ep` routes inference: a
 // minted token names the individual API host.
 #[test]

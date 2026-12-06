@@ -261,8 +261,9 @@ fn a_state_mismatch_fails_before_any_exchange() {
     );
 }
 
-// Verifies: gh #183 - the API-key choice stores the key and nothing
-// else; an empty key is refused.
+// Verifies: gh #183 + gh #633 §2 - the API-key choice stores the key and
+// nothing else, **as a credential record of its own kind**; an empty key is
+// refused.
 #[test]
 fn the_api_key_choice_stores_the_key() {
     let mock = mock_server();
@@ -274,7 +275,21 @@ fn the_api_key_choice_stores_the_key() {
             .collect(),
     };
     anthropic::login_submit(cap.as_ref(), cap.as_ref(), &answer).expect("stores");
-    assert_eq!(stored(&cap, "api_key"), Some("sk-ant-test".to_string()));
+    // Gh #633 §2: one record, and the kind says it can never be refreshed. The
+    // pre-record drawer key is retired on the way, so there is exactly one answer
+    // to "which credential is this".
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert!(
+        record.is_api_key(),
+        "stored as an API key, not an OAuth login"
+    );
+    assert_eq!(record.access, "sk-ant-test");
+    assert_eq!(record.refresh, None, "a key has nothing to refresh with");
+    assert_eq!(
+        stored(&cap, "api_key"),
+        None,
+        "and the pre-record slot is not kept beside it"
+    );
     let empty = lca_protocol::LoginAnswer {
         choice: anthropic::CHOICE_API_KEY.to_string(),
         values: Default::default(),
@@ -282,5 +297,119 @@ fn the_api_key_choice_stores_the_key() {
     assert!(
         anthropic::login_submit(cap.as_ref(), cap.as_ref(), &empty).is_err(),
         "an empty key is refused"
+    );
+}
+
+// Verifies: gh #633 §2 - **the shadowing defect.** Log in by API key, then log in
+// with the subscription: the subscription must be what the next request carries.
+//
+// It used to be impossible: the key was a drawer value read *before* the record,
+// so `/login` with OAuth appeared to do nothing - the new credential was stored
+// and never used. The row asserts the bearer the provider receives, which is the
+// only place the defect was visible.
+#[test]
+fn logging_in_with_oauth_after_an_api_key_uses_the_oauth_credential() {
+    let mock = mock_server();
+    let cap = sandbox("anthropic", "shadow", &mock, anthropic::manifest_grants());
+    // 1. An API-key login.
+    let key = lca_protocol::LoginAnswer {
+        choice: anthropic::CHOICE_API_KEY.to_string(),
+        values: [("api-key".to_string(), "sk-ant-old".to_string())]
+            .into_iter()
+            .collect(),
+    };
+    anthropic::login_submit(cap.as_ref(), cap.as_ref(), &key).expect("key login");
+    assert!(
+        lca_subscription::Credentials::load(cap.as_ref())
+            .expect("record")
+            .is_api_key()
+    );
+
+    // 2. A subscription login replaces it.
+    let outcome = drive_browser_login(&cap).expect("oauth login");
+    assert_eq!(outcome, lca_protocol::IdentityOutcome::Ok);
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert!(
+        !record.is_api_key(),
+        "the subscription login replaced the key's record"
+    );
+    assert_eq!(record.access, "mock-access");
+
+    // 3. And the wire proves it: the bearer is the subscription token, and no
+    //    OAuth beta header is missing (the identity pair rides a subscription).
+    let request = lca_protocol::CompletionRequest {
+        messages: vec![lca_protocol::ChatMessage {
+            role: lca_protocol::MessageRole::User,
+            content: vec![lca_protocol::ContentBlock::Text {
+                text: "hi".to_string(),
+            }],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            usage: None,
+            extras: Default::default(),
+        }],
+        tools: Vec::new(),
+        model: "claude-3-5-sonnet".to_string(),
+        stable_prefix: 0,
+        extras: Default::default(),
+    };
+    let mut events = Vec::new();
+    anthropic::run_provider_stream(cap.as_ref(), &request, &mut |event| {
+        events.push(event);
+        true
+    })
+    .expect("the subscription turn runs");
+    let sent = mock.requests_of("/v1/messages");
+    assert_eq!(sent.len(), 1, "one request: {sent:?}");
+    assert!(
+        sent[0].contains("mock-access"),
+        "the subscription token is the bearer: {}",
+        sent[0]
+    );
+    assert!(
+        !sent[0].contains("sk-ant-old"),
+        "the old API key is nowhere on the wire: {}",
+        sent[0]
+    );
+    assert!(
+        sent[0].contains("oauth-2025-04-20"),
+        "and the subscription identity betas ride: {}",
+        sent[0]
+    );
+}
+
+// Verifies: gh #633 §2 - the mirror. A key login after a subscription login
+// replaces the record too, so the provider gets the key and the stale OAuth
+// record cannot refresh behind it.
+#[test]
+fn a_key_login_replaces_an_oauth_record() {
+    let mock = mock_server();
+    let cap = sandbox(
+        "anthropic",
+        "key-after-oauth",
+        &mock,
+        anthropic::manifest_grants(),
+    );
+    lca_subscription::Credentials {
+        kind: lca_subscription::CredentialKind::OAuth,
+        access: "stale-oauth-access".to_string(),
+        refresh: Some("stale-oauth-refresh".to_string()),
+        expires_at: u64::MAX - 60,
+    }
+    .store(cap.as_ref())
+    .expect("seed an oauth record");
+    let answer = lca_protocol::LoginAnswer {
+        choice: anthropic::CHOICE_API_KEY.to_string(),
+        values: [("api-key".to_string(), "sk-ant-new".to_string())]
+            .into_iter()
+            .collect(),
+    };
+    anthropic::login_submit(cap.as_ref(), cap.as_ref(), &answer).expect("key login");
+    let record = lca_subscription::Credentials::load(cap.as_ref()).expect("the record");
+    assert!(record.is_api_key());
+    assert_eq!(record.access, "sk-ant-new");
+    assert!(
+        record.refresh.is_none(),
+        "the OAuth record's refresh token is gone with it"
     );
 }

@@ -384,6 +384,7 @@ fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String,
         .map(str::to_string)
         .or_else(|| stored.refresh.clone());
     Credentials {
+        kind: lca_subscription::CredentialKind::OAuth,
         access: access.clone(),
         refresh: rotated,
         expires_at: now_epoch() + expires_in,
@@ -569,6 +570,7 @@ pub fn run_login(
     // One atomic write for the triple (gh #633 §1); the project and the client
     // pair do not rotate with it and stay their own keys.
     Credentials {
+        kind: lca_subscription::CredentialKind::OAuth,
         access,
         refresh: Some(refresh),
         expires_at: now_epoch() + expires_in,

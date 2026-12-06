@@ -336,6 +336,7 @@ fn a_failed_store_write_does_not_silently_continue() {
 fn logout_revokes_the_refresh_token_held_in_the_record() {
     let cap = FakeCap::new(Vec::new());
     Credentials {
+        kind: lca_subscription::CredentialKind::OAuth,
         access: "A1".to_string(),
         refresh: Some("R1".to_string()),
         expires_at: 9_999_999_999,

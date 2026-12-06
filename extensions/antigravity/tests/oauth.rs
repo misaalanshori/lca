@@ -633,6 +633,7 @@ fn logout_revokes_the_token_held_in_the_record() {
     let mock = mock_server();
     let cap = sandbox("logout-record", &mock);
     lca_subscription::Credentials {
+        kind: lca_subscription::CredentialKind::OAuth,
         access: "record-access".to_string(),
         refresh: Some("record-refresh".to_string()),
         expires_at: 9_999_999_999,
@@ -651,6 +652,83 @@ fn logout_revokes_the_token_held_in_the_record() {
     assert!(
         record(&cap).is_none(),
         "and the namespace is cleared either way"
+    );
+}
+
+// Verifies: gh #633 §2 - Google reports a **revoked** refresh token as
+// `400 invalid_grant`, not `401`.
+//
+// The old purge rule was `status == 401`, so a dead grant looped forever: every
+// turn failed on the same stale token and nothing told the user to sign in
+// again. The row asserts the **outcome** (the sentence names the way out) and
+// the effect (the record is gone), not which internal field was cleared - and
+// its control is the other side of the same predicate: a `400` naming a
+// different error keeps the login, because signing a user out over a
+// server-side error is worse than one more failed call.
+#[test]
+fn a_revoked_refresh_token_ends_the_login_and_asks_again() {
+    let mock = mock_server();
+    let cap = sandbox("revoked-grant", &mock);
+    lca_subscription::Credentials {
+        access: "stale-access".to_string(),
+        refresh: Some("revoked-refresh".to_string()),
+        // Expired, so the next call refreshes (and meets the revocation).
+        expires_at: 1,
+        ..Default::default()
+    }
+    .store(cap.as_ref())
+    .expect("seed an expired record");
+    mock.fail_once(
+        "token",
+        400,
+        Some(
+            r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#,
+        ),
+    );
+
+    let err =
+        antigravity::run_usage(cap.as_ref()).expect_err("a revoked grant cannot be refreshed");
+    assert!(
+        err.0.contains("sign in again"),
+        "the sentence names the way out: {}",
+        err.0
+    );
+    assert!(
+        err.0.contains("/login antigravity"),
+        "and the command that does it: {}",
+        err.0
+    );
+    assert!(
+        record(&cap).is_none(),
+        "the dead grant is purged, so the next call re-authenticates instead of looping"
+    );
+
+    // The control: a 400 that names a *different* error is not a verdict on the
+    // grant. The login is kept and the error says so.
+    let mock = mock_server();
+    let cap = sandbox("transient-400", &mock);
+    lca_subscription::Credentials {
+        access: "stale-access".to_string(),
+        refresh: Some("still-good-refresh".to_string()),
+        expires_at: 1,
+        ..Default::default()
+    }
+    .store(cap.as_ref())
+    .expect("seed an expired record");
+    mock.fail_once(
+        "token",
+        400,
+        Some(r#"{"error":"invalid_request","error_description":"missing parameter"}"#),
+    );
+    let err = antigravity::run_usage(cap.as_ref()).expect_err("the refresh failed");
+    assert!(
+        err.0.contains("login is kept"),
+        "a server-side error does not sign the user out: {}",
+        err.0
+    );
+    assert!(
+        record(&cap).is_some(),
+        "and the credential is still there for the next call"
     );
 }
 

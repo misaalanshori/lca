@@ -150,8 +150,18 @@ pub fn login_submit(
             if key.is_empty() {
                 return Err("no API key entered".to_string());
             }
-            cap.credentials_set("api_key", &key)
+            // Gh #633 §2: the key is a **record of its own kind**, in the same
+            // one-credential slot an OAuth login writes. Storing it beside the
+            // record was the shadowing defect: whichever key `access_token`
+            // happened to check first won, so an API-key login could shadow a
+            // later subscription login (and the reverse left a stale record
+            // behind that `run_usage` still believed in).
+            Credentials::api_key(key)
+                .store(cap)
                 .map_err(|err| format!("cannot store the key: {err}"))?;
+            // The pre-record slot, if this store still has one: it is now a
+            // second answer to "which credential is this".
+            let _ = cap.credentials_delete("api_key");
             Ok(Vec::new())
         }
         CHOICE_COPY_CODE => run_copy_code_login(cap, oauth)
@@ -413,6 +423,7 @@ fn store_tokens(
         .and_then(|value| value.as_u64())
         .unwrap_or(3600);
     let next = Credentials {
+        kind: lca_subscription::CredentialKind::OAuth,
         access: access.clone(),
         refresh: Some(refresh),
         expires_at: now_epoch() + expires_in,
@@ -424,6 +435,31 @@ fn store_tokens(
     // key first. Landing a subscription login retires the key (gh #633).
     let _ = cap.credentials_delete("api_key");
     Ok(access)
+}
+
+/// The remedy sentence for a refused **API key** (gh #633 §2).
+///
+/// A key cannot be refreshed, so a `401` is the whole story: it is wrong or
+/// revoked. It used to surface as the provider's own `HTTP 401` with no way
+/// forward - and with a stale subscription record sitting beside it that
+/// `access_token` never consulted, `/login` was the fix nobody named. The record
+/// is one credential now, so the sentence can be exact. The environment variable
+/// is named too, because it wins over a stored login and would otherwise make
+/// `/login` look broken.
+fn key_refused(failure: StreamFailure) -> StreamFailure {
+    if failure.class != "auth" {
+        return failure;
+    }
+    StreamFailure {
+        message: format!(
+            "{} The Anthropic API key was refused: run /login anthropic to store a new key or \
+             sign in with your subscription. If ANTHROPIC_API_KEY is set it is used ahead of a \
+             stored login, so check that value too.",
+            failure.message
+        ),
+        class: failure.class,
+        retryable: failure.retryable,
+    }
 }
 
 /// Seconds since the Unix epoch (bounds, labels, expiries).
@@ -481,21 +517,40 @@ fn refresh_flight(cap: &dyn ProviderCap, force: bool) -> Result<String, Identity
 /// Native only reads the environment — the sandbox must not see the host's (the
 /// openai-compatible precedent; the `[capabilities.env]` grant waits on #170).
 fn access_token(cap: &dyn ProviderCap) -> Result<(String, bool), IdentityFailure> {
-    let key = stored(cap, "api_key");
-    if !key.is_empty() {
-        return Ok((key, false));
+    // Gh #633 §2: **one credential record, and its kind is the answer.** A record
+    // that says `api_key` is sent as the bearer and never refreshed; one that says
+    // `oauth` goes through the refresh path. This replaced a stored-key read that
+    // ran first, which is what let an API key shadow a later subscription login
+    // forever (`/login` appeared to do nothing) and left the record to be
+    // refreshed under a key's name.
+    let record = Credentials::load(cap);
+    if let Some(record) = &record
+        && record.is_api_key()
+    {
+        return Ok((record.access.clone(), false));
     }
+    // The environment key is this provider's documented order of precedence
+    // (native only: the sandbox must not see the host's - the openai-compatible
+    // precedent, and the `[capabilities.env]` grant waits on #170).
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(key) = std::env::var("ANTHROPIC_API_KEY")
         && !key.trim().is_empty()
     {
         return Ok((key.trim().to_string(), false));
     }
-    let stored = Credentials::load(cap).ok_or_else(no_login)?;
-    if stored.is_fresh() {
-        return Ok((stored.access, true));
+    if let Some(record) = record {
+        return if record.is_fresh() {
+            Ok((record.access, true))
+        } else {
+            refresh_flight(cap, false).map(|token| (token, true))
+        };
     }
-    refresh_flight(cap, false).map(|token| (token, true))
+    // A store written before the record: the bare `api_key` drawer key.
+    let key = stored(cap, "api_key");
+    if !key.is_empty() {
+        return Ok((key, false));
+    }
+    Err(no_login())
 }
 
 /// Refresh even though the store believes the token is fresh: the server
@@ -643,7 +698,8 @@ pub fn run_provider_stream(
             MessagesDriver::open(cap, &url, &refs, &body_bytes)
         },
         || force_refresh(cap),
-    )?;
+    )
+    .map_err(|failure| if oauth { failure } else { key_refused(failure) })?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;
