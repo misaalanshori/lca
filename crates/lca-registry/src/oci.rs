@@ -679,6 +679,20 @@ mod realm_and_location_tests {
                 .expect("443 is the default for https"),
             "https://ghcr.io"
         );
+        // And for `http`, which is the scheme a loopback registry uses: a
+        // registry addressed with the default port spelled out is the same
+        // origin as one addressed without it. Without this the `http` arm of
+        // the default-port table is unexercised (`cargo mutants` found it:
+        // the arm's removal survived the suite), and a `:80` spelling would
+        // make its own realm look foreign.
+        assert_eq!(
+            trusted_realm(
+                "http://registry.internal:80/v2/x/y",
+                "http://registry.internal/token"
+            )
+            .expect("80 is the default for http"),
+            "http://registry.internal"
+        );
         assert_eq!(
             trusted_realm(
                 "http://127.0.0.1:5000/v2/x/y",
