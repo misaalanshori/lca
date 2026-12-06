@@ -6,6 +6,35 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Security
+- **`lca -r` in an untrusted folder trusted it on the keystroke that opened a
+  session** (gh #636). `Chat::new` raised the trust prompt and the launch then
+  raised the session picker over it: the paint chain drew the session list while
+  the key chain reached the trust prompt first, so `Enter` - the key that resumes
+  a session - answered the trust question with *Trust this project (remember)*.
+  A repository the user never agreed to was persisted as trusted, and its
+  `MEMORY.md`, `.cursorrules` and `.lca/skills/**` reached the system prompt: the
+  hole gh #634 closed at the load, reopened at the launch. The launch is now a
+  state (`StartupGate::AwaitingTrust { then }` → `Ready`): trust is answered
+  before anything else can open, what the launch asked for (`-r`, a positional
+  prompt) waits behind the answer, the startup prompt opens on the **non-trusting**
+  row so a single `Enter` authorises nothing, and `Escape` answers rather than
+  dismissing - a question that could be closed unanswered would leave the launch
+  stuck behind it. Answering "do not trust" leaves a deferred resume closed and
+  says how to get it. `docs/tui.md` carries the rule.
+- **A permission prompt hidden behind another surface approved itself after 30
+  seconds** (gh #636). The FR-UI-18 countdown decremented on every tick whether or
+  not the question was on screen, so a prompt that arrived behind a `/login` step,
+  a `/bug` review or a confirm - invisible, and receiving no keys to cancel it -
+  fired `Once` and was recorded as a human approval. The countdown is now **time
+  remaining** rather than a wall-clock deadline, spent only while the prompt is
+  the visible top surface (which it now always is: paint and keys both reach it
+  first, so nothing can hide it), paused across a handoff (`$EDITOR`, `!cmd`,
+  suspend) and resumed where it stopped. The expiry is recorded as `auto_once`
+  and the transcript says *"no answer in 30s - this action was auto-approved
+  once; nothing was clicked"*: an approval nobody gave can no longer be read as
+  one somebody gave.
+
 ### Added
 - **`ultrathink` works** (gh #198, gh #634). It declared a `hooks` world and shipped
   a hook body that did nothing, because the pre-turn point carried neither the turn's
@@ -19,6 +48,13 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A click on a panel row acted on the previous row** (gh #636). The five
+  panel-shaped surfaces (`/ext`, the `/extensions` hub, the stepped wizard,
+  install consent, the `/mcp` manager) got a hit-box in slice 1, so a click no
+  longer cancelled them - but the press never wrote their selection, so the
+  `Enter` a release sends acted on whatever row was highlighted *before* the
+  click: in the hub and `/ext` that is the wrong extension, toggled or installed.
+  A press now selects the row it landed on for all five.
 - **`lca ext install name@sha256:…` read the pin as a tag and verified nothing**
   (gh #631). The reference splitter ran its tag split over the digest suffix, so
   `name@sha256` became the image and the hex a tag: a `404` at best, and no check

@@ -408,6 +408,7 @@ document and the index for everything else. From there:
 | [`docs/platform-notes.md`](docs/platform-notes.md) | the easy-to-get-wrong behavior per OS |
 | [`docs/configuration.md`](docs/configuration.md), [`docs/headless.md`](docs/headless.md) | configuration keys; the scripting contract |
 | [`docs/usage.md`](docs/usage.md), [`docs/terminal-setup.md`](docs/terminal-setup.md) | the interactive tutorial; terminal quirks |
+| [`docs/tui.md`](docs/tui.md) | the interface's behavioural contracts: overlay order, the startup trust gate, the auto-approve countdown |
 | [`docs/security.md`](docs/security.md), [`docs/environment-variables.md`](docs/environment-variables.md), [`docs/cli-integration.md`](docs/cli-integration.md) | the user-facing security page; every variable; scripting recipes |
 | [`docs/glossary.md`](docs/glossary.md) | the overloaded terms, disambiguated |
 | [`docs/providers/`](docs/providers/README.md) | one profile per first-party provider |
