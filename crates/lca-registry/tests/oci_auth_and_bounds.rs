@@ -242,6 +242,145 @@ async fn a_redirect_loop_after_authorization_gives_up() {
 }
 
 // ---------------------------------------------------------------------------
+// gh #631 defect 4: the token goes only where the registry's origin allows
+// ---------------------------------------------------------------------------
+
+/// A `401` challenge names the host that receives a pull token, so a hostile
+/// registry naming `http://evil.example/` used to be handed the token the real
+/// one issued. The challenge is refused by name **before** any request to the
+/// named realm, and the mock proves no `Authorization` header left the client.
+#[tokio::test]
+async fn a_token_is_not_sent_to_a_foreign_realm() {
+    for foreign in ["http://evil.example/token", "https://evil.example/token"] {
+        let (listener, base) = bind().await;
+        let log = serve(
+            listener,
+            vec![Reply::Answer {
+                status: "401 Unauthorized",
+                headers: vec![(
+                    "www-authenticate",
+                    format!("Bearer realm=\"{foreign}\",service=\"mock\""),
+                )],
+                body: Vec::new(),
+            }],
+        );
+
+        let err = before_the_ceiling(lca_registry::fetch_oci_within_capped(
+            &format!("{base}/v2/x/y/manifests/v1"),
+            "*",
+            "x/y",
+            lca_registry::Deadlines::uniform(std::time::Duration::from_secs(2)),
+            1024 * 1024,
+        ))
+        .await
+        .expect_err("a foreign realm must not receive a token");
+        assert!(
+            matches!(err, lca_registry::Error::UntrustedRealm { .. }),
+            "{foreign}: a named refusal: {err}"
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains("evil.example"),
+            "{foreign}: the sentence names the host it refused: {text}"
+        );
+
+        let requests = log.lock().expect("log").clone();
+        assert_eq!(
+            requests.len(),
+            1,
+            "{foreign}: only the registry was asked, no token request was made: {requests:?}"
+        );
+        assert!(
+            requests[0].header("authorization").is_none(),
+            "{foreign}: nothing carried an Authorization header: {requests:?}"
+        );
+    }
+}
+
+/// The control that keeps the rule from being "no token ever": the same
+/// registry's own realm still authenticates, which is the shape every ghcr-like
+/// registry uses (and what the pre-fix rows above assert too).
+#[tokio::test]
+async fn a_same_origin_realm_still_authenticates() {
+    let (listener, base) = bind().await;
+    let log = serve(
+        listener,
+        vec![
+            challenge(&base),
+            token_json(br#"{"token":"same-origin-tok"}"#),
+            ok(PAYLOAD),
+        ],
+    );
+    let (bytes, _) = before_the_ceiling(lca_registry::fetch_oci_public(
+        &format!("{base}/v2/x/y/manifests/v1"),
+        "*",
+        "x/y",
+    ))
+    .await
+    .expect("the registry's own realm is accepted");
+    assert_eq!(bytes, PAYLOAD);
+    let requests = log.lock().expect("log").clone();
+    assert_eq!(
+        requests[1].header("authorization"),
+        None,
+        "no cached token existed yet, so the exchange is anonymous: {requests:?}"
+    );
+    assert_eq!(
+        requests
+            .last()
+            .and_then(|seen| seen.header("authorization")),
+        Some("Bearer same-origin-tok"),
+        "the retry uses the token the challenge's realm issued"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// gh #631: a relative `Location` on a `.zip` URL
+// ---------------------------------------------------------------------------
+
+/// A release host answers `302` with a relative `Location` for a `.zip`. The
+/// old resolver found the origin by searching for `/v2/`, which a release URL
+/// does not carry, so the target came out as a bare path (`/files/x.zip`) that
+/// is not a URL at all.
+#[tokio::test]
+async fn a_relative_location_on_a_zip_resolves_against_the_request() {
+    let component = b"wasm-bytes".to_vec();
+    let packed = lca_registry::pack_archive(
+        "name = \"word-count\"\nversion = \"1.0.0\"\nabi = \"0.4\"\nworlds = [\"tool\"]\n",
+        &component,
+    )
+    .expect("pack");
+
+    let (listener, base) = bind().await;
+    let log = serve(
+        listener,
+        vec![
+            Reply::Answer {
+                status: "302 Found",
+                headers: vec![("location", "files/word-count.zip".to_string())],
+                body: Vec::new(),
+            },
+            ok(&packed),
+        ],
+    );
+
+    // A path with no `/v2/` in it: the shape the defect was found on.
+    let resolved = before_the_ceiling(lca_registry::resolve_archive(&format!(
+        "{base}/releases/latest"
+    )))
+    .await
+    .expect("a relative location on a release URL resolves");
+    assert_eq!(resolved.component, component);
+
+    let requests = request_lines(&log);
+    assert_eq!(requests.len(), 2, "the redirect was followed: {requests:?}");
+    assert!(
+        requests[1].contains("/releases/files/word-count.zip"),
+        "resolved against the request URL, not the origin root: {requests:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Defect 2: `access_token` is equally valid
 // ---------------------------------------------------------------------------
 

@@ -158,7 +158,7 @@ pub async fn fetch_oci_within_capped(
     max_bytes: usize,
 ) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
     let client = http_client()?;
-    let mut token: Option<String> = None;
+    let mut token = Bearer::default();
     // A bounds row measures the transport (`fetch_oci_within*`), so it asks with
     // no artifact identity: the generic statuses are what it asserts, and the
     // absence copy is `resolve_oci`'s to own.
@@ -189,15 +189,114 @@ async fn bounded_head(
     }
 }
 
+/// `scheme://authority` of a URL, lowercased and with a default port dropped.
+///
+/// `None` when there is no authority to read, and every caller treats `None` as
+/// "a different origin": an origin that cannot be parsed must never be trusted
+/// with a credential (gh #631).
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() {
+        return None;
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    let default_port = match scheme.as_str() {
+        "https" => ":443",
+        "http" => ":80",
+        _ => "",
+    };
+    let authority = authority.to_ascii_lowercase();
+    let authority = authority.strip_suffix(default_port).unwrap_or(&authority);
+    Some(format!("{scheme}://{authority}"))
+}
+
+/// Resolve a `Location` against the URL that produced it (gh #631).
+///
+/// The OCI path only ever saw a `/v2/...` URL, so the old code found the origin
+/// with `find("/v2/")`; a release `.zip` URL has no `/v2/`, the index came back
+/// `0`, and the relative form resolved to a bare path that is not a URL at all.
+/// A `//host/...` location stays on this origin on purpose: the wrong-host case
+/// is a `404`, never a silent hop to another host.
+fn resolve_location(base: &str, location: &str) -> Option<String> {
+    if location.starts_with("https://") || location.starts_with("http://") {
+        return Some(location.to_string());
+    }
+    if location.starts_with('/') {
+        return Some(format!("{}{location}", origin_of(base)?));
+    }
+    // Relative to the request's own directory (RFC 3986's simple case, which is
+    // what a host serving `.../latest` -> `v0.6.0/ext.zip` does).
+    let path = base.split(['?', '#']).next()?;
+    let directory_end = path.rfind('/')?;
+    Some(format!("{}{location}", &path[..=directory_end]))
+}
+
+/// Registries whose token endpoint legitimately lives on another host.
+///
+/// Docker Hub is the one real case: the registry is `registry-1.docker.io` and
+/// the token endpoint is `auth.docker.io`. ghcr.io, quay.io and every local
+/// registry keep the realm on their own origin, so this list stays this short
+/// on purpose (gh #631).
+const AUTH_REALM_ALLOWLIST: &[(&str, &str)] = &[
+    ("registry-1.docker.io", "auth.docker.io"),
+    ("index.docker.io", "auth.docker.io"),
+    ("docker.io", "auth.docker.io"),
+];
+
+/// The realm a `401` challenge names, if this client will send it anything
+/// (gh #631).
+///
+/// The token endpoint receives a pull token, so the challenge decides which host
+/// gets one. The rule is: the registry's own origin, or a pinned
+/// [`AUTH_REALM_ALLOWLIST`] pair over https. Anything else is refused by name
+/// **before** a request is made - a hostile registry must not be able to name a
+/// host and collect the token the real one issued.
+fn trusted_realm(registry_url: &str, realm: &str) -> Result<String, Error> {
+    let registry = origin_of(registry_url).ok_or_else(|| {
+        Error::Fetch(format!(
+            "{registry_url}: cannot tell which host this request went to, so its 401 challenge \
+             cannot be trusted"
+        ))
+    })?;
+    let realm_origin = origin_of(realm).ok_or_else(|| Error::UntrustedRealm {
+        registry: registry.clone(),
+        realm: realm.to_string(),
+    })?;
+    // Comparing full origins - scheme included - is what refuses a downgrade:
+    // a token issued for `https://h` must never travel to `http://h`.
+    if realm_origin == registry {
+        return Ok(realm_origin);
+    }
+    let registry_host = registry.strip_prefix("https://").unwrap_or(&registry);
+    let realm_host = realm_origin
+        .strip_prefix("https://")
+        .unwrap_or(&realm_origin);
+    let allowlisted = registry.starts_with("https://")
+        && realm_origin.starts_with("https://")
+        && AUTH_REALM_ALLOWLIST.iter().any(|(registry_pin, auth_pin)| {
+            *registry_pin == registry_host && *auth_pin == realm_host
+        });
+    if allowlisted {
+        return Ok(realm_origin);
+    }
+    Err(Error::UntrustedRealm {
+        registry,
+        realm: realm_origin,
+    })
+}
+
 /// One GET with the given headers, following redirects up to
 /// [`OCI_MAX_REDIRECTS`].
 ///
 /// **This is the one redirect loop** (gh #308 defect 1): the initial attempt
 /// and the post-401 retry both go through it, so they cannot disagree about
 /// the budget or about what a redirect does to the bearer. A redirect to a
-/// *different host* is the normal ghcr shape (a blob URL on the CDN), and the
+/// *different origin* is the normal ghcr shape (a blob URL on the CDN), and the
 /// bearer is dropped there: the signed URL does not need it and forwarding a
-/// repository token past its host is the leak gh #349 was about.
+/// repository token past its origin is the leak gh #349 was about. The
+/// comparison is over `origin_of`, scheme included, so an `https` -> `http`
+/// downgrade counts as a different origin too (gh #631).
 async fn get_following_redirects(
     client: &HttpsClient,
     url: &str,
@@ -205,15 +304,6 @@ async fn get_following_redirects(
     headers: &hyper::HeaderMap,
     deadlines: Deadlines,
 ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
-    let origin_of = |target: &str| -> String {
-        target
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .split('/')
-            .next()
-            .unwrap_or_default()
-            .to_string()
-    };
     let mut target = url.to_string();
     let mut current = headers.clone();
     let mut hops = 0u32;
@@ -247,17 +337,39 @@ async fn get_following_redirects(
             .and_then(|value| value.to_str().ok())
             .ok_or_else(|| Error::Fetch(format!("{target}: redirect with no location")))?
             .to_string();
-        let next = if location.starts_with("http://") || location.starts_with("https://") {
-            location
-        } else {
-            // Relative: stay on this origin.
-            let origin_end = target.find("/v2/").unwrap_or(0);
-            format!("{}{}", &target[..origin_end], location)
-        };
+        let next = resolve_location(&target, &location).ok_or_else(|| {
+            Error::Fetch(format!(
+                "{target}: redirect to `{location}` cannot be resolved"
+            ))
+        })?;
         if origin_of(&next) != origin_of(&target) {
             current.remove(hyper::header::AUTHORIZATION);
         }
         target = next;
+    }
+}
+
+/// A bearer token and the realm that issued it (gh #631).
+///
+/// The realm is part of the value because a token is only ever presented back to
+/// the host that issued it. The pre-fix code kept a bare `Option<String>` and
+/// re-presented it to whatever realm the next challenge named.
+#[derive(Default)]
+pub(super) struct Bearer {
+    /// `scheme://authority` of the token endpoint that issued [`Self::token`].
+    realm: String,
+    /// The token itself; empty means none has been issued.
+    token: String,
+}
+
+impl Bearer {
+    fn issued(&self) -> bool {
+        !self.token.is_empty()
+    }
+
+    /// Whether this bearer may be presented to `realm`'s endpoint.
+    fn valid_for(&self, realm: &str) -> bool {
+        self.issued() && self.realm == realm
     }
 }
 
@@ -272,7 +384,7 @@ pub(super) async fn fetch_oci(
     url: &str,
     accept: &str,
     image: &str,
-    token: &mut Option<String>,
+    token: &mut Bearer,
     artifact: Option<Artifact<'_>>,
 ) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
     fetch_oci_once(
@@ -295,16 +407,16 @@ async fn fetch_oci_once(
     url: &str,
     accept: &str,
     image: &str,
-    token: &mut Option<String>,
+    token: &mut Bearer,
     deadlines: Deadlines,
     max_bytes: usize,
     artifact: Option<Artifact<'_>>,
 ) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
-    let authorization = |token: &Option<String>| -> Result<hyper::HeaderMap, Error> {
+    let authorization = |bearer: &Bearer| -> Result<hyper::HeaderMap, Error> {
         let mut headers = hyper::HeaderMap::new();
-        if let Some(value) = token {
-            let header =
-                hyper::header::HeaderValue::from_str(&format!("Bearer {value}")).map_err(|_| {
+        if bearer.issued() {
+            let header = hyper::header::HeaderValue::from_str(&format!("Bearer {}", bearer.token))
+                .map_err(|_| {
                     Error::Fetch("registry returned an invalid authorization token".to_string())
                 })?;
             headers.insert(hyper::header::AUTHORIZATION, header);
@@ -357,6 +469,10 @@ async fn fetch_oci_once(
     };
     let realm = field("realm")
         .ok_or_else(|| Error::Fetch(format!("{url}: HTTP401 with no usable challenge")))?;
+    // The realm decides which host receives a pull token, so it is checked
+    // before any request is made (gh #631). A compromised registry naming
+    // `http://evil.example/` used to be handed the token issued by the real one.
+    let realm_origin = trusted_realm(url, &realm)?;
     let service = field("service").unwrap_or_default();
     let scope = format!("repository:{image}:pull");
     let token_url = format!(
@@ -364,9 +480,11 @@ async fn fetch_oci_once(
         if realm.contains('?') { "&" } else { "?" }
     );
     let mut token_request = hyper::Request::builder().method("GET").uri(&token_url);
-    if let Some(value) = &token {
-        let header =
-            hyper::header::HeaderValue::from_str(&format!("Bearer {value}")).map_err(|_| {
+    // A cached bearer is presented only to the realm that issued it: the token
+    // is scoped to a realm, not to "whatever the next challenge says" (gh #631).
+    if token.valid_for(&realm_origin) {
+        let header = hyper::header::HeaderValue::from_str(&format!("Bearer {}", token.token))
+            .map_err(|_| {
                 Error::Fetch("registry returned an invalid authorization token".to_string())
             })?;
         token_request = token_request.header(hyper::header::AUTHORIZATION, header);
@@ -419,7 +537,8 @@ async fn fetch_oci_once(
             "{url}: HTTP401 and the token endpoint answered no `token` and no `access_token` field - it said: {answer}"
         )));
     };
-    *token = Some(issued.to_string());
+    token.realm = realm_origin;
+    token.token = issued.to_string();
 
     // The retry: the SAME loop, so a 307 to the CDN (the normal ghcr blob
     // shape) is followed rather than reported as `HTTP 307 after
@@ -535,4 +654,116 @@ pub(super) async fn fetch_bytes(
     )
     .await?;
     Ok((body, headers))
+}
+
+#[cfg(test)]
+mod realm_and_location_tests {
+    use super::*;
+
+    /// Verifies: gh #631 - a realm on the registry's own origin is what every
+    /// registry the project pulls from uses, and it is always accepted (the
+    /// loopback registries the tests drive are the same shape).
+    #[test]
+    fn the_registrys_own_origin_is_an_acceptable_realm() {
+        assert_eq!(
+            trusted_realm(
+                "https://ghcr.io/v2/x/y/manifests/v1",
+                "https://ghcr.io/token"
+            )
+            .expect("same origin"),
+            "https://ghcr.io"
+        );
+        // A default port is the same origin as no port.
+        assert_eq!(
+            trusted_realm("https://ghcr.io:443/v2/x/y", "https://ghcr.io/token")
+                .expect("443 is the default for https"),
+            "https://ghcr.io"
+        );
+        assert_eq!(
+            trusted_realm(
+                "http://127.0.0.1:5000/v2/x/y",
+                "http://127.0.0.1:5000/token"
+            )
+            .expect("loopback registries are http and same-origin"),
+            "http://127.0.0.1:5000"
+        );
+    }
+
+    /// Verifies: gh #631 - Docker Hub is the one real registry whose token
+    /// endpoint is another host, so it is the one pinned pair; nothing else
+    /// crosses an origin on the strength of a header.
+    #[test]
+    fn only_the_pinned_auth_hosts_are_acceptable_off_origin() {
+        assert_eq!(
+            trusted_realm(
+                "https://registry-1.docker.io/v2/library/alpine/manifests/latest",
+                "https://auth.docker.io/token"
+            )
+            .expect("Docker Hub's realm is auth.docker.io"),
+            "https://auth.docker.io"
+        );
+        // The pin is a pair: that auth host for any other registry is refused,
+        // and any other auth host for Docker Hub is refused.
+        assert!(matches!(
+            trusted_realm("https://ghcr.io/v2/x/y", "https://auth.docker.io/token"),
+            Err(Error::UntrustedRealm { .. })
+        ));
+        assert!(matches!(
+            trusted_realm(
+                "https://registry-1.docker.io/v2/x/y",
+                "https://evil.example/token"
+            ),
+            Err(Error::UntrustedRealm { .. })
+        ));
+    }
+
+    /// Verifies: gh #631 - a challenge pointing anywhere else is refused by
+    /// name, including a scheme downgrade on the registry's own host.
+    #[test]
+    fn a_foreign_or_downgraded_realm_is_refused_by_name() {
+        for realm in [
+            "http://evil.example/token",
+            "https://evil.example/token",
+            "http://127.0.0.1:9999/token", // same host, different port
+            "http://ghcr.io/token",        // same host, https -> http
+            "not-a-url",
+        ] {
+            let err = trusted_realm("https://ghcr.io/v2/x/y", realm)
+                .expect_err("that challenge must not receive a token");
+            let text = err.to_string();
+            assert!(
+                matches!(err, Error::UntrustedRealm { .. }),
+                "{realm}: a named refusal, not a transport error: {text}"
+            );
+            assert!(
+                text.contains("refusing to send a pull token"),
+                "{realm}: says what it will not do: {text}"
+            );
+        }
+    }
+
+    /// Verifies: gh #631 - a relative `Location` resolves against the request
+    /// URL, including on a `.zip` URL that carries no `/v2/` segment (the shape
+    /// that used to resolve to a bare path).
+    #[test]
+    fn a_relative_location_resolves_against_the_request() {
+        let base = "https://example.invalid/releases/latest";
+        assert_eq!(
+            resolve_location(base, "/files/ext.zip").as_deref(),
+            Some("https://example.invalid/files/ext.zip")
+        );
+        assert_eq!(
+            resolve_location(base, "ext.zip").as_deref(),
+            Some("https://example.invalid/releases/ext.zip")
+        );
+        assert_eq!(
+            resolve_location(base, "https://cdn.example/x.zip").as_deref(),
+            Some("https://cdn.example/x.zip")
+        );
+        // A query string is not part of the base's directory.
+        assert_eq!(
+            resolve_location("https://h/a/b?x=1", "c.zip").as_deref(),
+            Some("https://h/a/c.zip")
+        );
+    }
 }

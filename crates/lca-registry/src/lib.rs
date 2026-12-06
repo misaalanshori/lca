@@ -70,7 +70,7 @@ pub use oci::{
     ARCHIVE_TIMEOUT, Deadlines, OCI_BODY_TIMEOUT, OCI_DEADLINES, OCI_HEAD_TIMEOUT, OCI_MAX_BYTES,
     OCI_MAX_REDIRECTS, fetch_oci_public, fetch_oci_within, fetch_oci_within_capped,
 };
-use oci::{Artifact, fetch_bytes, fetch_oci};
+use oci::{Artifact, Bearer, fetch_bytes, fetch_oci};
 pub use proxy::{Proxies, ProxyEndpoint, ProxyStream, ProxyTcp, parse_proxy_for_tests};
 pub use store::InstallTree;
 
@@ -205,6 +205,20 @@ pub enum Error {
         name: String,
         /// The tag asked for.
         tag: String,
+    },
+    /// The registry's `401` named an authentication host that is not this
+    /// registry (gh #631). Sending the pull token there would hand a credential
+    /// to whoever called themselves the realm.
+    #[error(
+        "the registry at {registry} names {realm} as its authentication host, which is not that \
+         registry - refusing to send a pull token there; check the registry, or install from \
+         another source"
+    )]
+    UntrustedRealm {
+        /// The registry origin the request went to.
+        registry: String,
+        /// The origin the challenge named.
+        realm: String,
     },
     /// The digest did not match the bytes (FR-DIST-4's caller deletes).
     #[error("digest mismatch: expected {expected}, got {actual}")]
@@ -609,7 +623,7 @@ pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
     };
     let base = format!("{scheme}://{host}/v2/{name}");
     let image = name;
-    let mut token: Option<String> = None;
+    let mut token = Bearer::default();
     // The manifest is the one request whose failure carries the absence
     // meaning, so it is the one that names the artifact (gh #615). Blobs below
     // ask with no identity: a missing blob is a broken registry, not "not
