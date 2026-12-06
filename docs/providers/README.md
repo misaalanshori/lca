@@ -62,6 +62,42 @@ refresh. Which refresh rejections actually end a login is one verdict:
 network failure keeps the login: a transient outage at the token endpoint must
 not cost a re-login.
 
+**One credential, one kind** (gh #633 §2). The record carries *which login
+produced it* (`oauth` or `api_key`, alongside `access`/`refresh`/`expires_at`),
+so a reader never has to infer the kind from which fields happen to be empty. A
+**login replaces the record**, whatever the kind: there is exactly one credential
+per provider, and the one the user chose last is the one every caller sees. The
+other kind is deleted rather than kept as a fallback, because a fallback is a
+second answer to "which credential is this" - and anthropic's stored API key was
+exactly that: it was read before the record, so a subscription login appeared to
+do nothing at all. A key record is never refreshed (it has nothing to refresh
+with), and a `401` on it says what to do: `/login <provider>`, or the environment
+variable, which wins over a stored login.
+
+### A device-code login keeps polling
+
+The device flow (RFC 8628) is four wait codes and one token, and the client's
+rule is that **only the flow's own clock ends it**:
+
+- **A transient failure is not a verdict.** A `5xx`, a `429`, or a transport
+  error (a DNS blip, a closed socket) during the poll says nothing about whether
+  the user approved the code, so the client backs off and asks again. The old
+  client mapped any of them to "failed", so a login that began during a provider
+  hiccup died and the code had to be typed at the verification page again. The
+  backoff starts one five-second step above the poll interval and doubles to a
+  one-minute ceiling; any answer *about the flow* (`authorization_pending`,
+  `slow_down`, a token) resets it.
+- **`slow_down` only grows the interval.** RFC 8628 §3.5 is "increase the polling
+  interval by 5 seconds", and the server's `interval` is a **floor**, not a
+  replacement: `max(interval + 5 s, hint)`. Taking the hint as the whole interval
+  let a provider that kept answering the same number pin the client at it, and a
+  hint smaller than the current interval would have made the poll *faster* the
+  more the server complained.
+- **No count of slow-downs is a failure.** A client that gives up after N
+  slow-downs turns a patient server into a failed login; the authorization's
+  `expires_in` is the only bound, and the timeout sentence names the expiry (and
+  how often the server asked to slow down) rather than blaming the user.
+
 ## Pi parity table (gh #63)
 
 Every pi provider (`packages/ai/src/providers/`) against LCA status.

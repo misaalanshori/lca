@@ -63,6 +63,30 @@ Dates are UTC.
   restore is a `Drop`. An alt↔main switch mid-drag now ends the gesture instead of
   leaving a grab offset aimed at a screen that is no longer there. `docs/tui.md`
   carries the contract.
+- **A device-code login died on one transient failure** (gh #633). A non-JSON
+  `502`/`503`, a `429`, or a transport error during the token poll was mapped to
+  "failed", so a sign-in that started during a provider hiccup ended and the code
+  had to be typed at the verification page again. RFC 8628 §3.5 says keep
+  polling: those answers now back off (one five-second step above the interval,
+  doubling to a one-minute ceiling, reset by any answer about the flow) and ask
+  again; the authorization's own `expires_in` is the only bound.
+- **A `slow_down` hint pinned or shrank the poll interval** (gh #633). The server's
+  `interval` replaced the client's instead of flooring it, so a provider that kept
+  answering the same number pinned the client at it - and a hint below the current
+  interval made the poll *faster* the more the server complained. The rule is now
+  RFC 8628 §3.5's `max(interval + 5 s, hint)`; no count of slow-downs is a failure.
+- **A revoked Google refresh token looped forever** (gh #633). `antigravity` purged
+  on `401` only, and Google reports a revoked grant as `400 invalid_grant`, so every
+  turn failed on the same dead credential and nothing told the user to sign in
+  again. The shared predicate (`401`, `403`, or a `400` naming `invalid_grant`)
+  decides, and the error names `/login antigravity`.
+- **An API key shadowed a later OAuth login** (gh #633). The key was stored as its
+  own drawer value and read *before* the credential record, so logging in with the
+  subscription after an API key appeared to do nothing - the new credential was
+  stored and never used. The credential record now carries its kind (`oauth` or
+  `api_key`), a login of either kind **replaces** it, and a refused key says
+  `/login` (or the environment variable, which wins over a stored login) instead of
+  surfacing a bare `HTTP 401`.
 - **A click on a panel row acted on the previous row** (gh #636). The five
   panel-shaped surfaces (`/ext`, the `/extensions` hub, the stepped wizard,
   install consent, the `/mcp` manager) got a hit-box in slice 1, so a click no
