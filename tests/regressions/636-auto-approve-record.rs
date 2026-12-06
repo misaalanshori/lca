@@ -16,7 +16,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -68,7 +67,6 @@ struct Fixture {
     store: SessionStore,
     session: lca_session::Session,
     grants: Arc<Mutex<GrantStore>>,
-    project: PathBuf,
     tools: ToolExecutor,
     provider: FakeProvider,
     config: AgentConfig,
@@ -116,7 +114,6 @@ fn fixture(name: &str) -> Fixture {
         store,
         session,
         grants,
-        project,
         tools,
         provider,
         config,
