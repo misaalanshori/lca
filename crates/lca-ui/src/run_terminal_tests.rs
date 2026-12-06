@@ -23,57 +23,52 @@ use lca_tui::engine::terminal::{FakeTerminal, InputHandler, ResizeHandler, Termi
 // a shell that wrote while we were stopped, so it parks the cursor on the way out
 // and drops its render bookkeeping on the way back (a fresh append, which is what
 // "the screen is not ours any more" looks like from the renderer's side).
+//
+// Gh #638 §2 moved both directions behind the one guard the editor and `!cmd` use,
+// so this row now also pins the bytes a suspend needs from it: the caret visible
+// (a shell prompt with an invisible cursor), the mouse released, and the render
+// bookkeeping invalidated rather than restored.
 #[test]
-fn a_handoff_parks_the_main_screen_and_re_enters_the_alt_screen() {
-    // Main: away writes a newline (the shell's prompt gets its own line), back
-    // writes one too and forgets what it had painted, so the next frame is a full
-    // append rather than a relative move off a stale row index.
+fn a_suspend_parks_the_main_screen_and_re_enters_the_alt_screen() {
+    // Main: away shows the caret, releases the mouse and parks a line (the shell's
+    // prompt gets its own), back forgets what it had painted so the next frame is a
+    // full append rather than a relative move off a stale row.
     let mut main = Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
     let mut term = FakeTerminal::new(80, 24);
-    main.handoff_away(&mut term);
-    assert_eq!(
-        term.output(),
-        "\r\n",
-        "the main screen gives the shell a line of its own: {:?}",
-        term.output()
-    );
-    if let Screen::Main(renderer) = &mut main {
-        renderer.reset_render_state();
-    }
-    // Paint something so `previous()` is non-empty, then hand back.
     if let Screen::Main(renderer) = &mut main {
         renderer.render(&mut term, vec!["row one".to_string()], 80, 24);
     }
+    let _ = term.take_output();
+    drop(main.hand_off(&mut term, lca_tui::engine::handoff::HandoffKind::Suspend));
+    let away = term.take_output();
     assert!(
-        !matches!(&main, Screen::Main(r) if r.previous().is_empty()),
-        "the fake painted a row, or the bookkeeping assertion below is vacuous"
+        away.contains("\x1b[?25h") && away.contains("\x1b[?1000l"),
+        "the shell gets a visible caret and no mouse reports: {away:?}"
     );
-    term.take_output();
-    main.handoff_back(&mut term);
-    assert_eq!(
-        term.output(),
-        "\r\n",
-        "coming back to the main screen appends the next frame below whatever ran: {:?}",
-        term.output()
+    assert!(
+        away.starts_with("\r\n") && away.ends_with("\r\n"),
+        "the frame parks a line for the shell on the way out, and the return parks \
+         the next frame below whatever ran: {away:?}"
     );
     assert!(
         matches!(&main, Screen::Main(r) if r.previous().is_empty()),
-        "and the renderer's idea of the screen is dropped, so its next paint is \\
-         a full one instead of a relative move off a stale row"
+        "coming back appends below the shell's prompt: the bookkeeping is dropped"
     );
 
     // Alt: the renderer owns the surface, so coming back re-enters it (the
     // alternate-screen sequence and a clear), and no extra newline is written.
     let mut alt = Screen::Alt(lca_tui::engine::alt_screen::AltScreenRenderer::new());
     let mut term = FakeTerminal::new(80, 24);
-    alt.handoff_back(&mut term);
-    let out = term.output();
+    alt.enter(&mut term);
+    let _ = term.take_output();
+    drop(alt.hand_off(&mut term, lca_tui::engine::handoff::HandoffKind::Suspend));
+    let out = term.take_output();
     assert!(
-        out.contains("\x1b[?1049h") && out.contains("\x1b[2J"),
-        "the alt screen re-enters and clears: {out:?}"
+        out.contains("\x1b[?1049l") && out.contains("\x1b[?1049h") && out.contains("\x1b[2J"),
+        "the alt screen leaves and re-enters with a clear: {out:?}"
     );
     assert!(
-        !out.contains("\r\n"),
+        !out.ends_with("\r\n"),
         "and needs no parked line, because it owns the whole surface: {out:?}"
     );
 }

@@ -107,6 +107,12 @@ pub struct AltScreenRenderer {
     /// the drag, never to selection. The grab math lives with the geometry in the
     /// interface; the renderer only suppresses.
     scrollbar_drag: bool,
+    /// Who owns the terminal (gh #638 §2): `HandedOff` while a child has it.
+    ///
+    /// The alt screen's `first_render` already forces a repaint on re-entry; this is
+    /// the *stated* ownership the loop and the rows read, one type for both
+    /// renderers, so "who has the terminal" has one answer rather than two.
+    handoff: super::handoff::TerminalOwnership,
     /// The whole transcript this session has, as of the last frame (gh #374 gap
     /// 1): what [`leave`](Self::leave) hands back to the scrollback.
     ///
@@ -149,8 +155,20 @@ impl AltScreenRenderer {
             right_click: (false, false),
             scrollbar_hover: false,
             scrollbar_drag: false,
+            handoff: super::handoff::TerminalOwnership::default(),
             document: Vec::new(),
         }
+    }
+
+    /// Who owns the terminal right now (gh #638 §2).
+    #[must_use]
+    pub fn ownership(&self) -> super::handoff::TerminalOwnership {
+        self.handoff
+    }
+
+    /// Record that the terminal was handed away or taken back (gh #638 §2).
+    pub fn set_ownership(&mut self, ownership: super::handoff::TerminalOwnership) {
+        self.handoff = ownership;
     }
 
     /// Enter the alt screen and enable mouse tracking.

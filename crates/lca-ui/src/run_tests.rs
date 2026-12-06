@@ -31,12 +31,13 @@ fn the_keybinding_report_names_every_problem() {
 fn switch_screen_toggles_the_renderer() {
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
+    let mut chat = chat();
     assert!(!screen.is_fullscreen());
-    switch_screen(&mut screen, true, &mut term);
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     assert!(screen.is_fullscreen());
     // Entering the alt screen wrote the enable sequence.
     assert!(term.output().contains("\x1b[?1049h"));
-    switch_screen(&mut screen, false, &mut term);
+    switch_screen(&mut screen, false, &mut term, &mut chat);
     assert!(!screen.is_fullscreen());
 }
 
@@ -108,8 +109,8 @@ pub(crate) fn chat() -> Chat {
 fn ctrl_x_copies_the_last_assistant_message_through_the_ladder() {
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
     let mut chat = chat();
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     chat.on_turn_event(lca_protocol::TurnEvent::TextDelta("copy me".into()));
     let (input_tx, _input_rx) = std::sync::mpsc::channel();
     let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
@@ -151,8 +152,8 @@ fn ctrl_x_copies_the_last_assistant_message_through_the_ladder() {
 fn a_mouse_selection_still_copies_on_release_through_the_ladder() {
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
     let mut chat = chat();
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     let (input_tx, _input_rx) = std::sync::mpsc::channel();
     let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
     // A frame with text first, so the selection has rows to read.
@@ -208,8 +209,8 @@ fn a_mouse_selection_still_copies_on_release_through_the_ladder() {
 fn end_returns_the_fullscreen_viewport_to_the_live_bottom() {
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
     let mut chat = chat();
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     chat.screen_mode = true;
     screen.set_scroll(12);
     let (input_tx, _input_rx) = std::sync::mpsc::channel();
@@ -314,8 +315,8 @@ fn a_click_on_a_reasoning_row_toggles_the_run_through_the_loop() {
     };
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
     let mut chat = chat();
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     chat.screen_mode = true;
     chat.world.resize(80, 24);
     chat.transcript.push_user("quux question");
@@ -372,7 +373,7 @@ fn a_click_on_a_reasoning_row_toggles_the_run_through_the_loop() {
 
     // Main-screen: the same bytes never reach the transcript.
     chat.screen_mode = false;
-    switch_screen(&mut screen, false, &mut term);
+    switch_screen(&mut screen, false, &mut term, &mut chat);
     // Collapse the run again first (Ctrl+T), so a toggle would show.
     chat.transcript.toggle_thinking_expanded();
     let frame = strip(&chat.viewport(80, 24, 0));
@@ -439,8 +440,8 @@ fn a_click_on_an_extension_button_names_its_widget_through_the_loop() {
     }));
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     chat.screen_mode = true;
     chat.world.modal_open = true;
     // Find the button's cell through the mapping itself, then prove
@@ -511,8 +512,8 @@ fn wheel_over_a_panel_scrolls_through_the_loop() {
     }));
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     chat.screen_mode = true;
     chat.world.panel_open = true;
     let (input_tx, _input_rx) = std::sync::mpsc::channel();
@@ -540,7 +541,7 @@ fn wheel_over_a_panel_scrolls_through_the_loop() {
 fn ctrl_x_copies_the_oauth_url_with_the_named_notice() {
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
+    switch_screen(&mut screen, true, &mut term, &mut chat());
     let mut opts = options();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let seen_hook = seen.clone();
@@ -636,7 +637,12 @@ fn screen_switch_applies_copy_and_wheel_tuning() {
         ..crate::state::DisplayTuning::default()
     };
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut FakeTerminal::new(80, 24));
+    switch_screen(
+        &mut screen,
+        true,
+        &mut FakeTerminal::new(80, 24),
+        &mut chat(),
+    );
     match &screen {
         Screen::Alt(alt) => assert!(alt.copy_on_select, "on by default"),
         Screen::Main(_) => panic!("should be fullscreen"),
@@ -662,7 +668,12 @@ fn screen_switch_applies_copy_and_wheel_tuning() {
 fn the_screen_tuning_carries_the_hosts_wheel_acceleration_fact() {
     let tuning = crate::state::DisplayTuning::default();
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut FakeTerminal::new(80, 24));
+    switch_screen(
+        &mut screen,
+        true,
+        &mut FakeTerminal::new(80, 24),
+        &mut chat(),
+    );
     // A renderer the engine built: the curve is available, whatever the machine is.
     match &screen {
         Screen::Alt(alt) => assert!(

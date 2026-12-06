@@ -58,7 +58,8 @@ impl Driver {
     fn new() -> Self {
         let mut term = FakeTerminal::new(80, 24);
         let mut screen = Screen::Main(MainScreenRenderer::new());
-        switch_screen(&mut screen, true, &mut term);
+        let mut probe = chat();
+        switch_screen(&mut screen, true, &mut term, &mut probe);
         Self {
             chat: chat(),
             screen,

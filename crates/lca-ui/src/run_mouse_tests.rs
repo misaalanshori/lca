@@ -17,8 +17,8 @@ fn picker_chat() -> (Chat, Screen, lca_tui::engine::terminal::FakeTerminal) {
     use crate::chat_pickers::ModelPicker;
     let mut term = lca_tui::engine::terminal::FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
     let mut chat = crate::run::tests::chat();
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     chat.screen_mode = true;
     let models: Vec<crate::ModelRow> = (0..50)
         .map(|index| {

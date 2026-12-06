@@ -29,9 +29,9 @@ impl Harness {
     fn new() -> Self {
         let mut term = FakeTerminal::new(80, 24);
         let mut screen = Screen::Main(MainScreenRenderer::new());
-        // Fullscreen: the alt screen is the renderer that owns a selection.
-        switch_screen(&mut screen, true, &mut term);
         let mut chat = chat();
+        // Fullscreen: the alt screen is the renderer that owns a selection.
+        switch_screen(&mut screen, true, &mut term, &mut chat);
         chat.screen_mode = true;
         let (input_tx, _input_rx) = std::sync::mpsc::channel();
         let (resize_tx, _resize_rx) = std::sync::mpsc::channel();

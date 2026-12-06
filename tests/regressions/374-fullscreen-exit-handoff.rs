@@ -346,11 +346,31 @@ fn a_focus_loss_is_dispatched_and_only_clears_an_in_progress_gesture() {
          start with `\\x1b[<`, so inside the gate it is unreachable - which is \
          how the arm stayed dead"
     );
+    // Gh #638 §2 retargeted this half: the four host-side lines became one seam
+    // (`Chat::abandon_pointer_gesture`, shared with a terminal handoff, where the
+    // release event is equally absent). The **property** is unchanged - the host
+    // clears its own gesture half, which no renderer reset can reach - so the row
+    // follows the code to the seam and checks the seam's body, rather than
+    // pinning four assignments at the call site.
     assert!(
-        dispatch.contains("chat.scroll_drag = None;"),
-        "and the host clears its own half (the scrollbar grab), which no \
-         renderer reset can reach"
+        dispatch.contains("chat.abandon_pointer_gesture();"),
+        "and the host clears its own half (the scrollbar grab) through the one \
+         seam, which no renderer reset can reach"
     );
+    let handoff = production_source("crates/lca-ui/src/run_handoff.rs");
+    let body = function_body(&handoff, "fn abandon_pointer_gesture(&mut self)");
+    for field in [
+        "self.scroll_drag = None;",
+        "self.scrollbar_hover = false;",
+        "self.drawer_hover = false;",
+        "self.dismiss_tooltip();",
+    ] {
+        assert!(
+            body.contains(field),
+            "the seam aborts `{field}` too, or a forgotten field becomes a \
+             stale gesture: {body}"
+        );
+    }
 }
 
 // Verifies: gh #374 gap 2 - the alt screen asks for focus reports at all.

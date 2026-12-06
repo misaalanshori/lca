@@ -11,6 +11,9 @@ pub mod core;
 pub mod crash;
 mod enter_latch;
 pub mod fake_terminal;
+/// Gh #638 §2: who owns the terminal across a handoff, and what the return owes.
+pub mod handoff;
+pub use handoff::{HandoffKind, RestoreState, TerminalOwnership};
 pub mod keybindings;
 pub mod keys;
 pub mod lru;

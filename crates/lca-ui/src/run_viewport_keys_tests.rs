@@ -28,7 +28,7 @@ pub(crate) fn scrolled_fullscreen_with_draft() -> (crate::chat::Chat, Screen, Fa
     chat.editor.set_text("half-typed prompt");
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     screen.set_scroll(12);
     (chat, screen, term)
 }
@@ -252,7 +252,7 @@ fn a_user_remap_of_home_still_wins_over_the_new_defaults() {
 
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     screen.set_scroll(12);
     let before_caret = caret_cells(&chat).expect("the caret is painted");
     press("\x1b[H", &mut chat, &mut screen, &mut term);

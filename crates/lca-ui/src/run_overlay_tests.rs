@@ -50,7 +50,7 @@ fn a_click_does_not_toggle_a_tool_card_behind_a_permission_modal() {
     });
     let mut term = FakeTerminal::new(w, h);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     let (input_tx, _input_rx) = std::sync::mpsc::channel();
     let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
     for data in [

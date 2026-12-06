@@ -11,9 +11,10 @@
 use std::sync::Arc;
 
 use lca_tui::engine::alt_screen::AltScreenRenderer;
+use lca_tui::engine::handoff::HandoffKind;
 use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::engine::main_screen::MainScreenRenderer;
-use lca_tui::engine::terminal::{InputHandler, ResizeHandler, Terminal};
+use lca_tui::engine::terminal::Terminal;
 
 use crate::chat::Chat;
 
@@ -21,6 +22,7 @@ use crate::chat_mouse::PickerHit;
 use crate::chat_poll::{poll_login, poll_pending_models, tick_permission};
 use crate::chat_render::ClickOutcome;
 use crate::run_mouse::handle_mouse_event;
+use crate::run_terminal::restart_reader;
 use crate::state::{Action, TurnRunner, UiOptions};
 
 /// The active screen renderer.
@@ -41,39 +43,6 @@ impl Screen {
     pub(crate) fn enter(&mut self, term: &mut dyn Terminal) {
         if let Screen::Alt(r) = self {
             r.enter(term);
-        }
-    }
-
-    /// Hand the terminal away for a while and come back (`Ctrl+Z`, gh #403).
-    ///
-    /// The two halves exist because the two renderers know different things.
-    /// The alt screen owns the whole surface, so leaving and re-entering it is
-    /// enough. **The main screen does not own it**: the shell printed its prompt
-    /// and whatever the user typed while we were stopped, so both directions need
-    /// the terminal's line discipline reset around us —
-    ///
-    /// * away: the cursor is at the end of our last painted row, and a job-control
-    ///   shell writes its prompt *at* the cursor, so without a newline the prompt
-    ///   lands on top of the frame (measured on a real pane);
-    /// * back: every relative move the renderer would make is off by however many
-    ///   rows the shell used, so its bookkeeping is dropped and the next paint is
-    ///   a fresh append below the prompt, which is the honest answer - the screen
-    ///   is not ours any more.
-    pub(crate) fn handoff_away(&mut self, term: &mut dyn Terminal) {
-        self.leave(term, true);
-        if let Screen::Main(_) = self {
-            term.write("\r\n");
-        }
-    }
-
-    /// The other half of [`Screen::handoff_away`].
-    pub(crate) fn handoff_back(&mut self, term: &mut dyn Terminal) {
-        match self {
-            Screen::Alt(r) => r.enter(term),
-            Screen::Main(r) => {
-                r.reset_render_state();
-                term.write("\r\n");
-            }
         }
     }
 
@@ -247,7 +216,19 @@ fn exit_hint(tuning: &crate::state::DisplayTuning, session_id: &str) -> Option<S
     }
 }
 
-pub(crate) fn switch_screen(screen: &mut Screen, fullscreen: bool, term: &mut dyn Terminal) {
+pub(crate) fn switch_screen(
+    screen: &mut Screen,
+    fullscreen: bool,
+    term: &mut dyn Terminal,
+    chat: &mut Chat,
+) {
+    // Gh #638 §2: a gesture cannot survive the screen it was measured on. The grab
+    // offset is a row against the renderer that was on screen, and the other
+    // renderer has a different scrollbar, scroll offset and (main screen) no
+    // app-owned selection at all, so the honest state is "the drag ended". The
+    // renderers are replaced wholesale below, which is the repaint half: a fresh
+    // renderer has no bookkeeping to move the cursor against.
+    chat.abandon_pointer_gesture();
     match (screen.is_fullscreen(), fullscreen) {
         (true, false) => {
             screen.leave(term, true);
@@ -323,10 +304,9 @@ fn handle_input(
     {
         screen.handle_mouse(data);
         if data == lca_tui::engine::alt_screen::FOCUS_OUT {
-            chat.scroll_drag = None;
-            chat.scrollbar_hover = false;
-            chat.drawer_hover = false;
-            chat.dismiss_tooltip();
+            // Gh #638 §2: one place drops the pointer gesture, shared with a
+            // handoff - both are "the release event is not coming".
+            chat.abandon_pointer_gesture();
         }
         return InputResult::Continue;
     }
@@ -544,25 +524,21 @@ fn handle_input(
                 // loop is about to stop, and the clock must not bill the child's
                 // time when it comes back.
                 chat.pause_permission_countdown();
-                screen.leave(terminal, true);
-                terminal.stop();
+                // Gh #638 §2: the guard owns the terminal until it is dropped, and
+                // its `Drop` is the restore - so a child that exits non-zero, one
+                // that fails to spawn, and a panic in its wait all come back to a
+                // working terminal. The away shows the cursor, releases the mouse,
+                // and the return repaints instead of moving the cursor up.
+                let mut handoff = screen.hand_off(terminal, HandoffKind::ExternalEditor);
+                chat.abandon_pointer_gesture();
+                handoff.terminal().stop();
                 let edited = editor(&text);
                 // A restarted reader must feed the stream the loop actually
-                // reads. With an adopted terminal that is the early channel;
-                // pointing it at `input_tx` instead left the session deaf once
-                // the editor exited (found as a 120 s hang in gh #121's e2e).
-                let tx =
-                    early_receiver.map_or_else(|| input_tx.clone(), |stream| stream.sender.clone());
-                let rtx = resize_tx.clone();
-                terminal.start(
-                    Box::new(move |d| {
-                        let _ = tx.send(d);
-                    }) as InputHandler,
-                    Box::new(move || {
-                        let _ = rtx.send(());
-                    }) as ResizeHandler,
-                );
-                screen.enter(terminal);
+                // reads (gh #121): the early channel when the terminal was
+                // adopted, `input_tx` otherwise.
+                restart_reader(handoff.terminal(), input_tx, resize_tx, early_receiver);
+                drop(handoff);
+                chat.note_handoff(HandoffKind::ExternalEditor);
                 if let Some(edited) = edited {
                     chat.editor.set_text(&edited);
                 }
@@ -576,24 +552,15 @@ fn handle_input(
             if let Some(run) = chat.world.options.hooks.run_interactive.clone() {
                 // Gh #636 §3: the same pause as `$EDITOR` (gh #407 pattern 3).
                 chat.pause_permission_countdown();
-                screen.leave(terminal, true);
-                terminal.stop();
+                // Gh #638 §2: the same guard, one handoff path (gh #407's lesson:
+                // a second way here is how the two drift).
+                let mut handoff = screen.hand_off(terminal, HandoffKind::InteractiveCommand);
+                chat.abandon_pointer_gesture();
+                handoff.terminal().stop();
                 let outcome = run(&command);
-                // A restarted reader must feed the stream the loop actually
-                // reads (the gh #121 lesson above): the early channel when the
-                // terminal was adopted, `input_tx` otherwise.
-                let tx =
-                    early_receiver.map_or_else(|| input_tx.clone(), |stream| stream.sender.clone());
-                let rtx = resize_tx.clone();
-                terminal.start(
-                    Box::new(move |d| {
-                        let _ = tx.send(d);
-                    }) as InputHandler,
-                    Box::new(move || {
-                        let _ = rtx.send(());
-                    }) as ResizeHandler,
-                );
-                screen.enter(terminal);
+                restart_reader(handoff.terminal(), input_tx, resize_tx, early_receiver);
+                drop(handoff);
+                chat.note_handoff(HandoffKind::InteractiveCommand);
                 chat.finish_interactive_shell(outcome);
             } else {
                 chat.say("this host cannot hand the terminal to a command".to_string());
@@ -873,7 +840,7 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         // The screen mode can change at runtime (FR-UI-21).
         if screen.is_fullscreen() != chat.screen_mode {
             let was_fullscreen = screen.is_fullscreen();
-            switch_screen(&mut screen, chat.screen_mode, &mut terminal);
+            switch_screen(&mut screen, chat.screen_mode, &mut terminal, &mut chat);
             crate::run_selection::apply_screen_tuning(&mut screen, &chat.display_tuning());
             // Gh #82: leaving fullscreen can name the resume command.
             if was_fullscreen && !chat.screen_mode {

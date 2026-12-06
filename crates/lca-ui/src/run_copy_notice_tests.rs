@@ -350,7 +350,8 @@ fn chat_with_clipboard(value: Option<String>) -> super::Chat {
 /// A fullscreen screen, so the alt screen exists to carry the intent.
 fn alt_screen(term: &mut lca_tui::engine::terminal::FakeTerminal) -> Screen {
     let mut screen = Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
-    switch_screen(&mut screen, true, term);
+    let mut chat = crate::chat::tests_support::chat();
+    switch_screen(&mut screen, true, term, &mut chat);
     screen
 }
 

@@ -132,16 +132,19 @@ pub(crate) fn suspend(
     if suspend_refusal(supported).is_some() {
         return Suspended::Unsupported;
     }
-    // A handoff, not an exit: the alt screen keeps the transcript on its own
-    // stack, and the main screen parks the cursor so the shell's own prompt gets a
-    // line of its own (`Screen::handoff_away`, gh #403's resume receipt).
-    screen.handoff_away(terminal);
-    terminal.stop();
+    // A handoff, not an exit (gh #638 §2): the same guard `$EDITOR` and `!cmd`
+    // use, so the cursor is shown, the mouse released and the render bookkeeping
+    // invalidated on the way out, and every return path restores. For the main
+    // screen that parks the cursor so the shell's own prompt gets a line of its own
+    // (gh #403's resume receipt); for the alt screen it leaves and re-enters.
+    let mut handoff = screen.hand_off(terminal, lca_tui::engine::handoff::HandoffKind::Suspend);
+    handoff.terminal().stop();
     let suspended = signals::suspend();
     if suspended == Suspended::Resumed {
-        restart_reader(terminal, input_tx, resize_tx, early_receiver);
-        screen.handoff_back(terminal);
+        restart_reader(handoff.terminal(), input_tx, resize_tx, early_receiver);
     }
+    // `handoff`'s `Drop` is the restore, so a `SIGCONT` that races a shutdown, or a
+    // signal handler that unwinds, still leaves a usable terminal.
     suspended
 }
 

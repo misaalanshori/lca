@@ -64,6 +64,9 @@ pub struct MainScreenRenderer {
     previous_viewport_top: usize,
     /// The caret from the last frame (row, col).
     last_cursor: Option<(u16, u16)>,
+    /// Who owns the terminal (gh #638 §2): `HandedOff` while a child has it, so the
+    /// first frame after the return starts from a repaint.
+    handoff: super::handoff::TerminalOwnership,
 }
 
 impl MainScreenRenderer {
@@ -92,6 +95,17 @@ impl MainScreenRenderer {
     /// The lines from the last render.
     pub fn previous(&self) -> &[String] {
         &self.previous_lines
+    }
+
+    /// Who owns the terminal right now (gh #638 §2).
+    #[must_use]
+    pub fn ownership(&self) -> super::handoff::TerminalOwnership {
+        self.handoff
+    }
+
+    /// Record that the terminal was handed away or taken back (gh #638 §2).
+    pub fn set_ownership(&mut self, ownership: super::handoff::TerminalOwnership) {
+        self.handoff = ownership;
     }
 
     /// Reset internal render state (e.g. for full clear).

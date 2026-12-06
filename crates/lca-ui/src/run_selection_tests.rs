@@ -53,7 +53,8 @@ fn render_frame(screen: &mut Screen, term: &mut FakeTerminal, lines: &[&str]) {
 
 fn alt_screen(term: &mut FakeTerminal) -> Screen {
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, term);
+    let mut chat = crate::chat::tests_support::chat();
+    switch_screen(&mut screen, true, term, &mut chat);
     screen
 }
 

@@ -25,7 +25,7 @@ fn autotheme_chat() -> (crate::chat::Chat, Screen, FakeTerminal) {
     chat.screen_mode = true;
     let mut term = FakeTerminal::new(80, 24);
     let mut screen = Screen::Main(MainScreenRenderer::new());
-    switch_screen(&mut screen, true, &mut term);
+    switch_screen(&mut screen, true, &mut term, &mut chat);
     (chat, screen, term)
 }
 
