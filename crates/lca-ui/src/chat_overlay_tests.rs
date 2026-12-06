@@ -231,6 +231,7 @@ fn the_permission_modal_can_trust_the_folder() {
         action: "cargo build".into(),
         respond: Some(respond),
         deadline: None,
+        ask_deadline: None,
     });
     chat.handle_key("t");
     assert_eq!(

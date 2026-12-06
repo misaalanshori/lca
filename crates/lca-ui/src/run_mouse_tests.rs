@@ -235,6 +235,7 @@ fn a_prompt_over_a_picker_takes_the_click_not_the_picker() {
         action: "shell cargo test".to_string(),
         respond: None,
         deadline: None,
+        ask_deadline: None,
     });
     assert_eq!(chat.top_layer(), Some(crate::layer_stack::Layer::Modal));
 

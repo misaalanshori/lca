@@ -719,8 +719,66 @@ mod native {
 
     /// The native handle. Timeouts wrap the whole fetch: the host's
     /// read timeouts guard each read, the parameter guards the total.
+    ///
+    /// Gh #634: a timeout used to *abandon* the fetch thread, and with it the
+    /// consent ask it was blocked in - a modal nobody could answer, and the
+    /// prompt's lock held for the rest of the session. The deadline now belongs
+    /// to the call: the ask is refused at it, and this returns only after the
+    /// thread has unwound (bounded by `TIMED_OUT_FETCH_GRACE`), detaching only
+    /// a thread that is in a socket read and therefore holds no prompt.
     pub struct Webfetch {
         cap: Arc<lca_tools::Capabilities>,
+    }
+
+    /// How long a timed-out fetch is given to unwind before it is left detached.
+    ///
+    /// The consent ask stops waiting at the fetch's own deadline and the prompt
+    /// poll is 50 ms, so the thread returns within one poll of it; this is the
+    /// bound on "the machinery is free again" rather than a second timeout. A
+    /// thread that misses it is in a socket read (its ask is over, so it holds no
+    /// prompt) and is detached - see [`Webfetch::execute_tool`].
+    pub const TIMED_OUT_FETCH_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+    /// The capability engine as the fetch's network, **with the call's
+    /// deadline** (gh #634).
+    ///
+    /// The deadline is what makes a timeout resolve the consent ask it left
+    /// open: [`lca_tools::Capabilities::net_request_asking_until`] hands it to the
+    /// prompt, which stops waiting at that instant instead of holding the
+    /// prompt's lock for the rest of the session.
+    struct DeadlineNet<'a> {
+        cap: &'a lca_tools::Capabilities,
+        deadline: std::time::Instant,
+    }
+
+    impl NetView for DeadlineNet<'_> {
+        fn request(
+            &self,
+            method: &str,
+            url: &str,
+            headers: &[(&str, &str)],
+        ) -> Result<u32, String> {
+            let owned: Vec<(&str, &str)> = headers.to_vec();
+            self.cap
+                .net_request_asking_until(Some(self.deadline), method, url, &owned, None)
+                .map_err(|err| err.to_string())
+        }
+
+        fn status(&self, handle: u32) -> Result<u16, String> {
+            <lca_tools::Capabilities as NetView>::status(self.cap, handle)
+        }
+
+        fn headers(&self, handle: u32) -> Result<Vec<(String, String)>, String> {
+            <lca_tools::Capabilities as NetView>::headers(self.cap, handle)
+        }
+
+        fn read_body(&self, handle: u32, max: usize) -> Result<Option<Vec<u8>>, String> {
+            <lca_tools::Capabilities as NetView>::read_body(self.cap, handle, max)
+        }
+
+        fn close(&self, handle: u32) {
+            <lca_tools::Capabilities as NetView>::close(self.cap, handle);
+        }
     }
 
     impl Webfetch {
@@ -759,22 +817,50 @@ mod native {
                     Err(reason) => (lca_protocol::ToolResultStatus::Error, reason),
                     Ok(fetched) => {
                         let timeout = std::time::Duration::from_secs(fetched.timeout_secs);
+                        let deadline = std::time::Instant::now() + timeout;
                         let owned = fetched.clone();
-                        let outcome = tokio::time::timeout(timeout, async move {
-                            tokio::task::spawn_blocking(move || fetch(&owned, cap.as_ref()))
-                                .await
-                                .map_err(|err| format!("fetch task failed: {err}"))
-                        })
-                        .await;
-                        match outcome {
+                        let task_cap = cap.clone();
+                        let mut task = tokio::task::spawn_blocking(move || {
+                            fetch(
+                                &owned,
+                                &DeadlineNet {
+                                    cap: task_cap.as_ref(),
+                                    deadline,
+                                },
+                            )
+                        });
+                        match tokio::time::timeout_at(deadline.into(), &mut task).await {
                             Ok(Ok(Ok(text))) => (lca_protocol::ToolResultStatus::Ok, text),
-                            Ok(Ok(Err(reason))) | Ok(Err(reason)) => {
-                                (lca_protocol::ToolResultStatus::Error, reason)
-                            }
-                            Err(_) => (
+                            Ok(Ok(Err(reason))) => (
                                 lca_protocol::ToolResultStatus::Error,
-                                format!("webfetch timed out after {}s", fetched.timeout_secs),
+                                // Gh #634: a refusal that arrived **because** the
+                                // deadline passed is the timeout in disguise - the
+                                // consent ask stopped waiting and answered denied -
+                                // so the cause is what this reports. The downstream
+                                // sentence ("matches no granted pattern") reads like
+                                // a policy denial the user never made.
+                                if std::time::Instant::now() >= deadline {
+                                    format!("webfetch timed out after {}s", fetched.timeout_secs)
+                                } else {
+                                    reason
+                                },
                             ),
+                            Ok(Err(err)) => (
+                                lca_protocol::ToolResultStatus::Error,
+                                format!("fetch task failed: {err}"),
+                            ),
+                            Err(_) => {
+                                // The deadline already refused the ask inside the
+                                // thread; wait for it to unwind so the prompt is
+                                // free when this returns. A thread still running
+                                // after the grace is in a socket read - it cannot
+                                // hold a prompt, so it is safe to detach.
+                                let _ = tokio::time::timeout(TIMED_OUT_FETCH_GRACE, task).await;
+                                (
+                                    lca_protocol::ToolResultStatus::Error,
+                                    format!("webfetch timed out after {}s", fetched.timeout_secs),
+                                )
+                            }
                         }
                     }
                 };

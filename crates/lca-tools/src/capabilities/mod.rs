@@ -21,8 +21,8 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::{GaiResolver, Name};
 use lca_permissions::{
-    Action, GrantStore, PermissionPrompt, Proposals, ScopeRoots, authorize, is_local_address,
-    normalize_ip,
+    Action, GrantStore, PermissionPrompt, Proposals, ScopeRoots, authorize, authorize_until,
+    is_local_address, normalize_ip,
 };
 use lca_protocol::CapabilityError;
 use tower_service::Service;

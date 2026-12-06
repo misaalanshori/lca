@@ -103,6 +103,7 @@ fn the_pointer_and_the_keyboard_agree_on_the_top_surface() {
         action: "write a.txt".to_string(),
         respond: None,
         deadline: None,
+        ask_deadline: None,
     });
     assert_eq!(chat.top_overlay(), Some(OverlayKind::Permission));
     assert_eq!(

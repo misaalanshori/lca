@@ -72,6 +72,7 @@ fn cancelling_the_countdown_keeps_the_responder() {
         action: "rm -rf /tmp/x".into(),
         respond: Some(tx),
         deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+        ask_deadline: None,
     });
     // A key that is not a decision only cancels the countdown.
     chat.handle_key("x");

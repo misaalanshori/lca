@@ -227,20 +227,36 @@ impl PermissionPrompt for UiPrompt {
         action: &lca_permissions::Action,
         annotations: Option<&lca_protocol::ToolAnnotations>,
     ) -> Decision {
+        self.ask_until(action, annotations, None)
+    }
+
+    /// Gh #634: honour the asker's deadline, and tell the interface about it so
+    /// the question is withdrawn rather than left on screen. Without this the
+    /// default (`ask_annotated`) would wait past the deadline and keep the
+    /// prompt's lock - the orphan the deadline exists to remove.
+    fn ask_until(
+        &mut self,
+        action: &lca_permissions::Action,
+        annotations: Option<&lca_protocol::ToolAnnotations>,
+        deadline: Option<std::time::Instant>,
+    ) -> Decision {
         let (respond, response) = std::sync::mpsc::sync_channel(1);
         if self
             .tx
             .send(PromptRequest {
                 action: action.display_annotated(annotations),
                 respond,
+                ask_deadline: deadline,
             })
             .is_err()
         {
             return Decision::Denied;
         }
         // Gh #635: a cancel or a teardown answers this wait, so the worker can
-        // never be left blocked on a modal the interface will not show.
-        super::prompt_dialogs::wait_for_answer(&response, &self.cancel).unwrap_or(Decision::Denied)
+        // never be left blocked on a modal the interface will not show. Gh #634:
+        // so does the asker's own deadline.
+        super::prompt_dialogs::wait_for_answer_until(&response, &self.cancel, deadline)
+            .unwrap_or(Decision::Denied)
     }
 
     fn review_proposals(&mut self, diff: &ProposalDiff) -> bool {
@@ -258,6 +274,10 @@ impl PermissionPrompt for UiPrompt {
             .send(PromptRequest {
                 action: display,
                 respond,
+                // A proposal review is not the timed path: the only caller with a
+                // deadline (`webfetch`) declares no proposals, so no review modal
+                // can precede its ask (gh #634).
+                ask_deadline: None,
             })
             .is_err()
         {
@@ -268,5 +288,90 @@ impl PermissionPrompt for UiPrompt {
                 .unwrap_or(Decision::Denied),
             Decision::Denied
         )
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    //! Gh #634: the interface's own prompt honours the asker's deadline.
+    //!
+    //! `webfetch` bounds its fetch, and a fetch that times out while the consent
+    //! modal is open must not leave the worker blocked in it: the prompt's lock
+    //! is one object, so an abandoned wait owns every later approval in the
+    //! process. The rows drive the production `UiPrompt` (the object the turn
+    //! installs into the engine's `SharedPrompt`) over a channel, which is all
+    //! the modal needs - the drawing is `lca-ui`'s and is pinned separately
+    //! (`a_modal_whose_asker_gave_up_is_withdrawn_unanswered`).
+    use super::*;
+
+    fn request() -> lca_permissions::Action {
+        lca_permissions::Action::Net {
+            host: "example.com".to_string(),
+        }
+    }
+
+    // Verifies: gh #634 - the wait ends at the deadline and answers `Denied`,
+    // and the request it sent carries that deadline so the modal can be
+    // withdrawn rather than left up.
+    #[test]
+    fn the_interface_prompt_gives_up_at_the_askers_deadline() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut prompt = UiPrompt {
+            tx,
+            cancel: lca_tools::CancelFlag::default(),
+        };
+        let deadline = Some(std::time::Instant::now() + std::time::Duration::from_millis(120));
+
+        let started = std::time::Instant::now();
+        let answer = prompt.ask_until(&request(), None, deadline);
+        let elapsed = started.elapsed();
+
+        assert_eq!(
+            answer,
+            lca_permissions::Decision::Denied,
+            "an unanswered ask is a refusal, never an allow"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "the wait ended near its deadline rather than blocking: {elapsed:?}"
+        );
+        let sent = rx.try_recv().expect("the request reached the interface");
+        assert_eq!(
+            sent.ask_deadline, deadline,
+            "the modal is told when the asker stops waiting"
+        );
+        assert_eq!(
+            sent.action, "connect to example.com",
+            "and it still names the exact host: {:?}",
+            sent.action
+        );
+    }
+
+    // Verifies: gh #634 - the control. With no deadline the wait does **not**
+    // give up on its own; it ends when the interface answers (or, as here, when
+    // the turn is cancelled). Without this the row above would pass on a prompt
+    // that always refused at once.
+    #[test]
+    fn without_a_deadline_the_prompt_waits_for_an_answer() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let cancel = lca_tools::CancelFlag::default();
+        let mut prompt = UiPrompt {
+            tx,
+            cancel: cancel.clone(),
+        };
+        let worker = std::thread::spawn(move || prompt.ask_until(&request(), None, None));
+        // Nothing answers it: the request arrives and the worker stays blocked.
+        let sent = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the request reached the interface");
+        assert_eq!(sent.ask_deadline, None, "no deadline was passed");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        cancel.cancel();
+        let answer = worker.join().expect("the worker finished");
+        assert_eq!(
+            answer,
+            lca_permissions::Decision::Denied,
+            "a teardown's cancel answers `Denied` (gh #635)"
+        );
     }
 }

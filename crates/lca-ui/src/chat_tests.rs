@@ -379,6 +379,7 @@ fn modal_focus_returns_to_the_editor_and_keeps_the_responder() {
         action: "rm -rf /tmp/x".into(),
         respond: Some(tx),
         deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+        ask_deadline: None,
     });
     // A key that is neither a decision nor Escape only cancels the countdown.
     for c in "xyz".chars() {
@@ -552,6 +553,7 @@ fn permission_modal_shows_a_countdown() {
         action: "rm -rf /tmp/x".into(),
         respond: None,
         deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+        ask_deadline: None,
     });
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
     assert!(viewport.contains("auto-approves in"), "{viewport}");
@@ -964,6 +966,11 @@ mod settings_footer_tests;
 mod project_override_tests;
 #[path = "chat_toast_tests.rs"]
 mod toast_tests;
+
+// Gh #634: `tick_permission`'s two clocks - the FR-UI-18 countdown, and the
+// withdrawal of a modal whose asker gave up.
+#[path = "chat_poll_tests.rs"]
+mod poll_tests;
 
 // Gh #397: value-preserving cycles and stepped settings wizards.
 #[path = "chat_wizard_tests.rs"]

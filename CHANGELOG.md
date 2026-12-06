@@ -19,6 +19,18 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A timed-out fetch left its consent prompt waiting** (gh #634). `webfetch` runs
+  the fetch under its `timeout`, and the timeout used to **abandon** the worker:
+  when the fetch was blocked in the consent modal for an ungranted host, the tool
+  returned "timed out" and left that modal waiting with no asker. The prompt is
+  one object behind one lock, so every later approval in the session queued behind
+  a question that could never be answered - and the interface's 30 s auto-approve
+  countdown would eventually answer it into a call that was already gone. The
+  deadline now rides the ask (`PermissionPrompt::ask_until`,
+  `Capabilities::net_request_asking_until`): the ask is refused at the deadline,
+  the modal is withdrawn unanswered, a request that arrives after the deadline
+  raises no modal, and the tool waits (bounded) for the worker to unwind before it
+  returns. The interface honours the same deadline in its own prompt.
 - **The 1 MiB read cut handed the model a broken character or half a tag** (gh #634).
   `webfetch` stops reading at 1 MiB, and the cut was at a raw byte offset: a page
   whose boundary fell inside a multi-byte UTF-8 sequence came back with a `U+FFFD`

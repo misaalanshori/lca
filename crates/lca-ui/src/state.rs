@@ -876,6 +876,10 @@ pub struct PromptRequest {
     pub action: String,
     /// Where the decision goes.
     pub respond: SyncSender<lca_permissions::Decision>,
+    /// When the **asker** stops waiting (gh #634). Past it the worker has
+    /// already refused and dismissed the question, so the modal is withdrawn
+    /// unanswered: a call that gave up must not leave a prompt on screen.
+    pub ask_deadline: Option<std::time::Instant>,
 }
 
 /// Starts one turn on a worker thread and hands back its join handle; the

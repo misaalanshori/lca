@@ -47,6 +47,18 @@ pub(crate) fn poll_pending_models(chat: &mut Chat) -> bool {
 /// anything changed). Repaints while it runs so it ticks visibly. It needs
 /// no turn state, so it is not a `TurnState` method.
 pub(crate) fn tick_permission(chat: &mut Chat) -> bool {
+    // Gh #634: withdraw a question whose asker has given up. Checked **before**
+    // the countdown, because the countdown answers `Once` - and an approval is
+    // the one thing a dead call must never receive.
+    let withdrawn = chat.world.permission.as_ref().is_some_and(|modal| {
+        modal
+            .ask_deadline
+            .is_some_and(|d| std::time::Instant::now() >= d)
+    });
+    if withdrawn {
+        chat.world.permission = None;
+        return true;
+    }
     if chat
         .world
         .permission

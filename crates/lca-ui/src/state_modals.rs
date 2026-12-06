@@ -154,4 +154,10 @@ pub struct PermissionModal {
     /// countdown is visible and any key cancels it; it never fires
     /// silently.
     pub deadline: Option<std::time::Instant>,
+    /// When the **asker** stops waiting (gh #634), if any: the caller's own
+    /// deadline, past which it has already refused and no longer reads an answer.
+    /// The modal is then withdrawn unanswered rather than left on screen - a
+    /// question whose asker is gone can neither be answered nor auto-approved
+    /// into anything.
+    pub ask_deadline: Option<std::time::Instant>,
 }

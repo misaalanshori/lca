@@ -62,7 +62,10 @@ fn the_crate_root_is_an_index() {
     for surface in [
         "pub use prompt::{",
         "pub use store::{",
-        "pub use authorize::authorize;",
+        // Gh #634: the deadline-carrying sibling joined the same re-export, so
+        // the surface is the module's list rather than one item. The guard's
+        // subject is unchanged: the flow is still named at the crate root.
+        "pub use authorize::{",
         // Gh #630: the kind an action is, next to the action itself.
         "pub use action::{Action, ActionKind};",
     ] {

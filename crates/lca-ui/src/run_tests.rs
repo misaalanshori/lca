@@ -302,32 +302,6 @@ fn a_failed_link_open_says_why() {
     assert_eq!(link_notice("https://x", None), "cannot open https://x");
 }
 
-// Verifies: R19 - the auto-approve countdown (FR-UI-18) fires exactly at
-// its deadline, with the same decision pressing Allow would send.
-#[test]
-fn the_auto_approve_countdown_fires_at_the_deadline() {
-    let mut chat = chat();
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    chat.world.permission = Some(PermissionModal {
-        action: "rm -rf /tmp/x".into(),
-        respond: Some(tx),
-        deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
-    });
-    // Not due: it keeps the modal and asks for a repaint.
-    assert!(tick_permission(&mut chat));
-    assert!(chat.world.permission.is_some());
-    assert!(rx.try_recv().is_err(), "nothing fired yet");
-    // Due: it fires `Once` and closes the modal.
-    if let Some(modal) = chat.world.permission.as_mut() {
-        modal.deadline = Some(std::time::Instant::now());
-    }
-    assert!(tick_permission(&mut chat));
-    assert!(chat.world.permission.is_none());
-    assert_eq!(rx.try_recv().ok(), Some(lca_permissions::Decision::Once));
-    // Nothing open: nothing to do.
-    assert!(!tick_permission(&mut chat));
-}
-
 // Verifies: gh #11 - a click's bytes travel the loop's input path:
 // SGR press+release through the alt-screen renderer hit-tests the
 // transcript and toggles the reasoning run, end to end (the same

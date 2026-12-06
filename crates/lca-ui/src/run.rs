@@ -1049,9 +1049,6 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
 // notice pushed this file past the ceiling); re-exported so every path a row or
 // sibling names stays `crate::run::TurnState`.
 pub(crate) use crate::run_turns::TurnState;
-// The rows in `run_tests.rs` build a permission modal through `use super::*`.
-#[cfg(test)]
-pub(crate) use crate::state::PermissionModal;
 
 #[path = "run_input_helpers.rs"]
 pub(crate) mod input_helpers;

@@ -150,6 +150,41 @@ pub fn authorize(
     prompt: &mut dyn PermissionPrompt,
     annotations: Option<&lca_protocol::ToolAnnotations>,
 ) -> Result<Outcome, Error> {
+    authorize_until(
+        store,
+        project_dir,
+        action,
+        proposals,
+        prompt,
+        annotations,
+        None,
+    )
+}
+
+/// [`authorize`] with a deadline on the human (gh #634).
+///
+/// The deadline reaches the prompt through
+/// [`PermissionPrompt::ask_until`]: a caller that abandons its work at an
+/// instant must not leave an answer slot waiting, because the prompt is one
+/// object behind one lock. `None` is the ordinary "wait for the human".
+///
+/// It bounds the **ask**, which is the only human seam this flow reaches for a
+/// `net` consent: a proposal review happens before it and has its own call, and
+/// the only caller that passes a deadline today (`webfetch`) declares no
+/// proposals, so no review modal can precede its ask.
+///
+/// # Errors
+///
+/// As [`authorize`].
+pub fn authorize_until(
+    store: &Mutex<GrantStore>,
+    project_dir: &Path,
+    action: &Action,
+    proposals: Option<&Proposals>,
+    prompt: &mut dyn PermissionPrompt,
+    annotations: Option<&lca_protocol::ToolAnnotations>,
+    deadline: Option<std::time::Instant>,
+) -> Result<Outcome, Error> {
     // --- phase 1: review the proposal set, then let the store answer ---------
     let mut reviewed = false;
     let pending_review = {
@@ -277,7 +312,7 @@ pub fn authorize(
     // --- phase 2b: the human, with the store free ---------------------------
     // Gh #258: the prompt's answer, whatever it was - the one event per
     // evaluation that always fires when a human (or yolo) decides.
-    let decision = prompt.ask_annotated(action, annotations);
+    let decision = prompt.ask_until(action, annotations, deadline);
     let outcome = match decision {
         Decision::Denied => Outcome {
             allowed: false,

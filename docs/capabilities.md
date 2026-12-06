@@ -117,6 +117,24 @@ says so **in the returned text** rather than leaving it to be inferred:
 The two facts are independent on purpose: a page can be long in both senses,
 and then both markers appear.
 
+**A timeout resolves the consent it left open (gh #634).** An ungranted host asks
+the user for an ad hoc grant, and that ask happens while the fetch runs under its
+`timeout`. If the timeout fires first, the ask is **refused at the same instant**
+and the modal is withdrawn: it is not left on screen for a question nobody will
+answer, and the prompt is not left holding the lock every later approval in the
+session would queue behind. A fetch whose deadline has already passed raises no
+modal at all, so an abandoned worker cannot open one afterwards. Both halves are
+pinned by rows (`a_timed_out_fetch_denies_its_pending_prompt`,
+`a_consent_asked_after_its_deadline_is_refused_without_a_prompt`,
+`a_modal_whose_asker_gave_up_is_withdrawn_unanswered`).
+
+The `timeout` argument is enforced by the **native** handle, which owns the whole
+fetch. A WASM component cannot set a timer across the ABI, so in that delivery
+mode the transfer is bounded by the host's own per-read budgets (60 s for the
+response head, 300 s for the next body frame) instead of by the argument - and
+the orphaned-modal class cannot arise there at all, because the guest's ask runs
+on its own dispatch thread and is released by the turn's cancellation (gh #635).
+
 ### OAuth sign-in reaches a second host — for the flow only (gh #418 Phase D)
 
 An MCP server's authorization server is routinely not on the server's own host: the 401's `WWW-Authenticate: resource_metadata` (RFC 9728) or the RFC 8414 issuer names Auth0, Okta, Sentry, or an internal IdP. Those fetches and the token exchange go through the same `net` check as everything else, so what a sign-in may reach is stated here rather than assumed.

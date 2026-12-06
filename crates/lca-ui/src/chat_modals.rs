@@ -138,6 +138,7 @@ impl Chat {
             action,
             respond,
             deadline,
+            ask_deadline,
         } = self.world.permission.take()?;
         let _ = deadline;
         let decision = match key {
@@ -163,6 +164,7 @@ impl Chat {
                     action,
                     respond,
                     deadline: None,
+                    ask_deadline,
                 });
             }
         }

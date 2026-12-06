@@ -190,6 +190,7 @@ fn permission_up(chat: &mut Chat, action: &str) {
         action: action.to_string(),
         respond: None,
         deadline: None,
+        ask_deadline: None,
     });
 }
 

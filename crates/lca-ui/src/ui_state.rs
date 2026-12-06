@@ -202,6 +202,7 @@ impl UiState {
             action,
             respond: None,
             deadline: None,
+            ask_deadline: None,
         });
     }
 

@@ -35,7 +35,7 @@ mod store;
 mod trust;
 
 pub use action::{Action, ActionKind};
-pub use authorize::authorize;
+pub use authorize::{authorize, authorize_until};
 use rules::RuleMatch;
 pub use rules::{RuleDecision, RuleScope, RuleSet, RuleView, ScopedRule, wildcard_match};
 // The `fs` vocabulary and its path resolution (ADR-0005), which is its own

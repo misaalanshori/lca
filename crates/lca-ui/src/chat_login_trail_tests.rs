@@ -401,6 +401,7 @@ fn the_permission_countdown_is_untouched() {
         action: "net: connect to example.test".into(),
         respond: None,
         deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
+        ask_deadline: None,
     });
     let modal = frame(&mut chat, 80, 24);
     assert!(

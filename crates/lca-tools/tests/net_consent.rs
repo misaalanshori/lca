@@ -438,3 +438,56 @@ fn yolo_answers_the_net_consent_and_persists_it() {
     );
     server.join().expect("server");
 }
+
+// Verifies: gh #634 - **a call that has already given up asks nothing.** The
+// deadline rides the consent ask so a timed tool cannot orphan a modal; the
+// other half of that rule is this one: a request that reaches the ask *after*
+// the deadline raises no modal at all. Without it an abandoned worker could
+// still open one, and the human would be answering for a fetch nobody is
+// waiting for.
+#[test]
+fn a_consent_asked_after_its_deadline_is_refused_without_a_prompt() {
+    let sandbox = Sandbox::new("deadline-past");
+    let (url, server) = server("never-read");
+    let (prompt, asked) = Recording::new(Decision::Once);
+    let caps = sandbox.caps_with(
+        webfetch_grants(),
+        Arc::new(Mutex::new(prompt)) as Arc<Mutex<dyn PermissionPrompt>>,
+    );
+
+    let deadline = Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
+    let err = caps
+        .net_request_asking_until(deadline, "GET", &url, &[], None)
+        .expect_err("a dead call is refused");
+    assert!(
+        matches!(err, CapabilityError::Permission(_)),
+        "the refusal is a permission one, like any ungranted host: {err:?}"
+    );
+    assert!(
+        asked.lock().expect("asked").is_empty(),
+        "no modal was raised for a call that gave up: {:?}",
+        asked.lock().expect("asked")
+    );
+    let denials = caps.denials();
+    assert!(
+        denials
+            .iter()
+            .any(|denial| denial.reason.contains("gave up before asking")),
+        "and the ledger says why nothing was asked: {denials:?}"
+    );
+
+    // The control: the same engine, the same host, no deadline - the human is
+    // asked and the fetch goes out. Without it this row would pass on an engine
+    // that never prompts.
+    let handle = caps
+        .net_request_asking("GET", &url, &[], None)
+        .expect("no deadline, so the consent is asked and allowed");
+    assert_eq!(drain(&caps, handle), "never-read");
+    caps.net_close_response(handle).expect("close");
+    assert_eq!(
+        asked.lock().expect("asked").len(),
+        1,
+        "with no deadline the ask still happens"
+    );
+    server.join().expect("server");
+}

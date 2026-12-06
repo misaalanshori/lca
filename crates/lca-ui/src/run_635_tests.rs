@@ -373,6 +373,7 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
         action: "run `cat /etc/hostname`".to_string(),
         respond: Some(respond),
         deadline: None,
+        ask_deadline: None,
     });
     // The worker, blocked exactly as `UiPrompt::ask` blocks.
     let worker = std::thread::spawn(move || response.recv());
@@ -404,6 +405,7 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
     tx.send(PromptRequest {
         action: "run `cat /etc/hostname`".to_string(),
         respond,
+        ask_deadline: None,
     })
     .expect("the request is queued");
     let worker = std::thread::spawn(move || response.recv());

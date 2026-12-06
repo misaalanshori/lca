@@ -72,6 +72,27 @@ pub trait PermissionPrompt: Send {
         let _ = annotations;
         self.ask(action)
     }
+    /// Ask about one action, and **stop waiting at `deadline`** (gh #634).
+    ///
+    /// A caller that gives up at a deadline must not leave this wait behind: the
+    /// prompt is one object behind one lock, so a wait nobody will ever answer
+    /// owns that lock for the rest of the session - every later approval in the
+    /// process queues behind a modal whose asker is gone. `None` means "wait as
+    /// long as the human needs", which is the ordinary case.
+    ///
+    /// The default ignores the deadline, which is right for a prompt that never
+    /// waits (headless answers denied at once) and wrong for one that blocks; a
+    /// prompt with a waiting loop of its own must honour it, and the answer at
+    /// the deadline is [`Decision::Denied`].
+    fn ask_until(
+        &mut self,
+        action: &Action,
+        annotations: Option<&lca_protocol::ToolAnnotations>,
+        deadline: Option<std::time::Instant>,
+    ) -> Decision {
+        let _ = deadline;
+        self.ask_annotated(action, annotations)
+    }
     /// Show the proposal difference; true applies the new set.
     fn review_proposals(&mut self, diff: &ProposalDiff) -> bool;
 }
@@ -138,6 +159,25 @@ impl PermissionPrompt for SharedPrompt {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .ask_annotated(action, annotations),
+            None => Decision::Denied,
+        }
+    }
+
+    /// Gh #634: forward the deadline for the same reason as the hints above -
+    /// the default would answer through `ask_annotated`, which leaves the
+    /// installed prompt's own wait running past the caller's deadline, and that
+    /// is the orphaned modal the deadline exists to prevent.
+    fn ask_until(
+        &mut self,
+        action: &Action,
+        annotations: Option<&lca_protocol::ToolAnnotations>,
+        deadline: Option<std::time::Instant>,
+    ) -> Decision {
+        match self.current() {
+            Some(prompt) => prompt
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .ask_until(action, annotations, deadline),
             None => Decision::Denied,
         }
     }

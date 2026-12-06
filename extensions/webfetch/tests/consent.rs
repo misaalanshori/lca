@@ -73,11 +73,20 @@ fn engine(
     sandbox: &Sandbox,
     prompt: Option<Arc<Mutex<dyn PermissionPrompt>>>,
 ) -> Arc<Capabilities> {
+    engine_with_slot(sandbox, prompt).0
+}
+
+/// The same engine, plus the prompt **slot** itself, so a row can install a
+/// different prompt mid-test (what a turn boundary does in the interface).
+fn engine_with_slot(
+    sandbox: &Sandbox,
+    prompt: Option<Arc<Mutex<dyn PermissionPrompt>>>,
+) -> (Arc<Capabilities>, SharedPrompt) {
     let shared = SharedPrompt::default();
     if let Some(prompt) = prompt {
         shared.set(prompt);
     }
-    Arc::new(Capabilities::new(
+    let caps = Arc::new(Capabilities::new(
         "webfetch",
         webfetch::manifest_grants(),
         ScopeRoots {
@@ -87,13 +96,14 @@ fn engine(
             temp: sandbox.root.join("tmp"),
             state_dir: sandbox.root.join("data"),
         },
-        Arc::new(Mutex::new(shared)),
+        Arc::new(Mutex::new(shared.clone())),
         Arc::new(Mutex::new(
             GrantStore::open(&sandbox.root.join("grants.json")).expect("store"),
         )),
         sandbox.project(),
         None,
-    ))
+    ));
+    (caps, shared)
 }
 
 /// A loopback server answering one request.
@@ -424,4 +434,228 @@ fn a_real_transfer_cut_at_the_bound_says_so() {
         "so the answer says the page was cut: {out:?}"
     );
     server.join().expect("server");
+}
+
+// ---------------------------------------------------------------------------
+// Gh #634: a timeout resolves the consent ask it left open.
+// ---------------------------------------------------------------------------
+
+/// A prompt that blocks in the ask until the deadline it was given passes,
+/// recording every fact the rows assert on.
+///
+/// It honours `ask_until` the way the interface's own prompt does (poll, 50 ms),
+/// so the *engine* is what these rows test: the deadline has to reach it through
+/// `SharedPrompt` for this to return at all. `ask` deliberately does not block
+/// forever - a mutant that drops the deadline fails in 10 s instead of hanging
+/// the suite.
+struct Blocking {
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+    asked: Arc<std::sync::atomic::AtomicUsize>,
+    gave_up: Arc<std::sync::atomic::AtomicBool>,
+    deadline_seen: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Blocking {
+    fn new() -> (
+        Blocking,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicBool>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let gave_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let deadline_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        (
+            Blocking {
+                pending: pending.clone(),
+                asked: asked.clone(),
+                gave_up: gave_up.clone(),
+                deadline_seen: deadline_seen.clone(),
+            },
+            pending,
+            asked,
+            gave_up,
+            deadline_seen,
+        )
+    }
+
+    fn wait(&self, deadline: Option<std::time::Instant>) -> Decision {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.deadline_seen
+            .store(deadline.is_some(), std::sync::atomic::Ordering::SeqCst);
+        self.pending
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        loop {
+            if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                self.gave_up
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                self.pending
+                    .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                return Decision::Denied;
+            }
+            if started.elapsed() > std::time::Duration::from_secs(10) {
+                self.pending
+                    .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                return Decision::Denied;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+}
+
+impl PermissionPrompt for Blocking {
+    fn ask(&mut self, _action: &lca_permissions::Action) -> Decision {
+        self.wait(None)
+    }
+    fn ask_until(
+        &mut self,
+        _action: &lca_permissions::Action,
+        _annotations: Option<&lca_protocol::ToolAnnotations>,
+        deadline: Option<std::time::Instant>,
+    ) -> Decision {
+        self.wait(deadline)
+    }
+    fn review_proposals(&mut self, _: &ProposalDiff) -> bool {
+        false
+    }
+}
+
+/// A prompt that allows everything at once (the "and a later fetch still works"
+/// half of the row).
+struct Allowing;
+impl PermissionPrompt for Allowing {
+    fn ask(&mut self, _: &lca_permissions::Action) -> Decision {
+        Decision::Once
+    }
+    fn review_proposals(&mut self, _: &ProposalDiff) -> bool {
+        false
+    }
+}
+
+/// One `webfetch` tool call, driven through the native handle the model's call
+/// reaches - the same `execute_tool` the dispatcher calls.
+fn tool_call(url: &str, timeout_secs: u64) -> lca_protocol::ToolCall {
+    lca_protocol::ToolCall {
+        call_id: "call-634".to_string(),
+        name: "webfetch".to_string(),
+        arguments: serde_json::json!({ "url": url, "timeout": timeout_secs }).to_string(),
+        parent_call_id: None,
+    }
+}
+
+fn run_tool(
+    caps: std::sync::Arc<Capabilities>,
+    url: &str,
+    timeout_secs: u64,
+) -> lca_protocol::ToolResult {
+    use lca_ext_abi::ExtensionDispatch as _;
+    let handle = webfetch::Webfetch::new(caps);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let call = tool_call(url, timeout_secs);
+    runtime
+        .block_on(handle.execute_tool(&call))
+        .expect("dispatch")
+}
+
+// Verifies: gh #634 defect 1 - **a timeout denies the prompt it left open.**
+//
+// The fetch runs under its `timeout`; the ungranted host raises a consent modal;
+// the timeout fires while a human is still deciding. Before the fix the tool
+// returned "timed out" and abandoned the worker inside the ask: the modal stayed
+// up with no asker, the prompt's lock stayed held, and the countdown would later
+// answer an approval nobody had received. Now the deadline reaches the ask
+// (through `SharedPrompt`), the ask is answered `Denied`, and the same engine
+// asks and fetches normally afterwards.
+#[test]
+fn a_timed_out_fetch_denies_its_pending_prompt() {
+    let sandbox = Sandbox::new("timeout-denies");
+    let (prompt, _pending, asked, gave_up, deadline_seen) = Blocking::new();
+    let (caps, slot) = engine_with_slot(&sandbox, Some(Arc::new(Mutex::new(prompt))));
+
+    let started = std::time::Instant::now();
+    let result = run_tool(Arc::clone(&caps), "http://127.0.0.1:9/never", 1);
+    let elapsed = started.elapsed();
+
+    assert_eq!(
+        result.status,
+        lca_protocol::ToolResultStatus::Error,
+        "the call is reported as a failure: {result:?}"
+    );
+    assert!(
+        result.content.contains("timed out after 1s"),
+        "and it says why: {}",
+        result.content
+    );
+    assert!(
+        deadline_seen.load(std::sync::atomic::Ordering::SeqCst),
+        "the engine passed the deadline to the ask"
+    );
+    assert!(
+        gave_up.load(std::sync::atomic::Ordering::SeqCst),
+        "the ask stopped waiting at the deadline instead of being abandoned"
+    );
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "asked exactly once"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(6),
+        "the tool returned near its own deadline, not on the prompt's: {elapsed:?}"
+    );
+
+    // **The machinery is not wedged**: a later fetch on the same engine asks
+    // again and goes out, which is what a lock left held by an abandoned ask
+    // would prevent.
+    slot.set(Arc::new(Mutex::new(Allowing)));
+    let (url, server) = server("<html><body><h1>After</h1></body></html>");
+    let later = run_tool(Arc::clone(&caps), &url, 5);
+    assert_eq!(
+        later.status,
+        lca_protocol::ToolResultStatus::Ok,
+        "a fetch after the timeout still works: {later:?}"
+    );
+    assert!(later.content.contains("After"), "{}", later.content);
+    server.join().expect("server");
+}
+
+// Verifies: gh #634 defect 1, asserted on the **prompt's own state**: nothing is
+// left waiting, and the ask that stopped at the deadline is the one that
+// answered. A row on the tool result alone would pass if the ask were still
+// blocked in a detached thread.
+#[test]
+fn a_timed_out_fetch_leaves_no_prompt_waiting() {
+    let sandbox = Sandbox::new("timeout-state");
+    let (prompt, pending, asked, gave_up, _deadline_seen) = Blocking::new();
+    let caps = engine(&sandbox, Some(Arc::new(Mutex::new(prompt))));
+
+    let _result = run_tool(Arc::clone(&caps), "http://127.0.0.1:9/never", 1);
+
+    assert_eq!(
+        pending.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "no ask is still in flight once the call returns"
+    );
+    assert!(
+        gave_up.load(std::sync::atomic::Ordering::SeqCst),
+        "the ask that was in flight was answered at its deadline"
+    );
+    // The prompt object is free again: a second call raises a second ask, so the
+    // engine is not holding a lock an abandoned thread would own.
+    let _second = run_tool(Arc::clone(&caps), "http://127.0.0.1:9/again", 1);
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "the next call reached the prompt again"
+    );
+    assert!(
+        gave_up.load(std::sync::atomic::Ordering::SeqCst),
+        "and it was answered the same way"
+    );
 }

@@ -45,6 +45,7 @@ fn a_click_does_not_toggle_a_tool_card_behind_a_permission_modal() {
         action: "write a.txt".to_string(),
         respond: None,
         deadline: None,
+        ask_deadline: None,
     });
     let mut term = FakeTerminal::new(w, h);
     let mut screen = Screen::Main(MainScreenRenderer::new());

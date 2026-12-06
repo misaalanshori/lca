@@ -47,6 +47,18 @@ impl PermissionPrompt for SessionPrompt {
         action: &lca_permissions::Action,
         annotations: Option<&lca_protocol::ToolAnnotations>,
     ) -> Decision {
+        self.ask_until(action, annotations, None)
+    }
+
+    /// Gh #634: the host's own consent is asked on this same modal, so a caller
+    /// with a deadline (a timed tool reaching an ungranted host) must have it
+    /// honoured here too; otherwise the wait outlives the call that asked.
+    fn ask_until(
+        &mut self,
+        action: &lca_permissions::Action,
+        annotations: Option<&lca_protocol::ToolAnnotations>,
+        deadline: Option<std::time::Instant>,
+    ) -> Decision {
         let Some(sender) = self
             .slot
             .lock()
@@ -60,12 +72,14 @@ impl PermissionPrompt for SessionPrompt {
             .send(lca_ui::PromptRequest {
                 action: action.display_annotated(annotations),
                 respond,
+                ask_deadline: deadline,
             })
             .is_err()
         {
             return Decision::Denied;
         }
-        response.recv().unwrap_or(Decision::Denied)
+        wait_for_answer_until(&response, &lca_tools::CancelFlag::default(), deadline)
+            .unwrap_or(Decision::Denied)
     }
 
     fn review_proposals(&mut self, _diff: &ProposalDiff) -> bool {
@@ -119,8 +133,27 @@ pub(super) fn wait_for_answer<T>(
     response: &std::sync::mpsc::Receiver<T>,
     shutdown: &lca_tools::CancelFlag,
 ) -> Option<T> {
+    wait_for_answer_until(response, shutdown, None)
+}
+
+/// The same wait, also giving up at the **asker's** deadline (gh #634).
+///
+/// A call that bounds its own work (a tool with a timeout) must not leave this
+/// wait holding the prompt's lock for the rest of the session; past its deadline
+/// the answer it would receive has no reader left. `None` means "cancelled or
+/// given up", which both callers answer `Denied` - the decision the worker
+/// records.
+///
+/// The poll is the same 50 ms: at most one poll interval of lateness, which is
+/// what lets a timed-out caller wait a bounded moment for this thread to unwind
+/// and release the prompt.
+pub(super) fn wait_for_answer_until<T>(
+    response: &std::sync::mpsc::Receiver<T>,
+    shutdown: &lca_tools::CancelFlag,
+    deadline: Option<std::time::Instant>,
+) -> Option<T> {
     loop {
-        if shutdown.is_cancelled() {
+        if shutdown.is_cancelled() || deadline.is_some_and(|d| std::time::Instant::now() >= d) {
             return None;
         }
         match response.recv_timeout(std::time::Duration::from_millis(50)) {

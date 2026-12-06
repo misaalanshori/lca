@@ -9,6 +9,50 @@
 use super::MAX_OAUTH_FLOW_HOSTS;
 use super::*;
 
+/// Recorded when a call that already gave up asked for consent anyway (gh #634).
+///
+/// A given-up call asks nothing, so this text is evidence rather than a message
+/// the user sees on screen: it says which host a dead fetch would have asked
+/// about, and that no modal was raised for it.
+const ABANDONED_CONSENT: &str =
+    "the call gave up before asking (its own timeout expired); no consent was requested";
+
+/// Whether `deadline` has passed (no deadline never has).
+pub(super) fn past(deadline: Option<std::time::Instant>) -> bool {
+    deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
+}
+
+/// How one request may ask for consent: the two facts that travel together.
+///
+/// `may_ask` is a property of the *call* (gh #302) and `deadline` is the caller's
+/// own budget (gh #634); one belongs to the other, because a caller with a
+/// deadline is by definition one that bounds its work and therefore one whose
+/// ask a human is expected to answer.
+#[derive(Clone, Copy, Default)]
+struct Ask {
+    /// Whether an ungranted host may be offered for consent.
+    may_ask: bool,
+    /// When the caller gives up asking (gh #634).
+    deadline: Option<std::time::Instant>,
+}
+
+impl Ask {
+    /// Never ask: a provider probe or a retry after an approval, where a second
+    /// modal cannot fix the refusal it just got.
+    const DENY: Ask = Ask {
+        may_ask: false,
+        deadline: None,
+    };
+
+    /// A user-initiated call, with an optional deadline.
+    fn asking(deadline: Option<std::time::Instant>) -> Ask {
+        Ask {
+            may_ask: true,
+            deadline,
+        }
+    }
+}
+
 mod body;
 mod oauth;
 pub(crate) use body::{DEFAULT_BODY_READ_TIMEOUT, DEFAULT_HEADER_TIMEOUT};
@@ -33,7 +77,7 @@ impl Capabilities {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_once(method, url, headers, body, false)
+        self.net_request_once(method, url, headers, body, Ask::DENY, None)
     }
 
     /// Reach one host **for one OAuth flow only** (gh #418 Phase D, gh #632).
@@ -63,7 +107,7 @@ impl Capabilities {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_with(method, url, headers, body, false, Some(flow))
+        self.net_request_with(method, url, headers, body, Ask::DENY, Some(flow))
     }
 
     /// The host patterns reachable for one flow (empty outside one).
@@ -154,7 +198,28 @@ impl Capabilities {
         // dispatch, so a refusal consent cannot fix (a port pin, a
         // rebinding address) still ends in the honest denial instead of
         // looping.
-        self.net_request_once(method, url, headers, body, true)
+        self.net_request_once(method, url, headers, body, Ask::asking(None), None)
+    }
+
+    /// [`Self::net_request_asking`] with the caller's **deadline** (gh #634).
+    ///
+    /// A tool that bounds its own work (`webfetch`'s `timeout`) must not leave a
+    /// consent modal waiting after it has given up: the ask would be answered
+    /// minutes later, into a fetch nobody is waiting for, and the prompt's lock
+    /// is held for all that time. So the deadline rides the ask -
+    /// [`lca_permissions::PermissionPrompt::ask_until`] - and the two facts are
+    /// then the same instant: the call gives up, and the question stops being
+    /// asked. A request that arrives **after** the deadline is refused without a
+    /// modal at all, which is what stops an abandoned worker from opening one.
+    pub fn net_request_asking_until(
+        &self,
+        deadline: Option<std::time::Instant>,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<u32, CapabilityError> {
+        self.net_request_once(method, url, headers, body, Ask::asking(deadline), None)
     }
 
     /// [`Self::net_request`] with the consent budget made explicit: the
@@ -165,9 +230,10 @@ impl Capabilities {
         url: &str,
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
-        may_ask: bool,
+        ask: Ask,
+        flow: Option<FlowId>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_with(method, url, headers, body, may_ask, None)
+        self.net_request_with(method, url, headers, body, ask, flow)
     }
 
     /// The real dispatch. `flow` names the one flow whose host set is admitted
@@ -180,7 +246,7 @@ impl Capabilities {
         url: &str,
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
-        may_ask: bool,
+        ask: Ask,
         flow: Option<FlowId>,
     ) -> Result<u32, CapabilityError> {
         // Gh #302: "declared with no hosts" is the consent-first shape
@@ -334,10 +400,20 @@ impl Capabilities {
             // Gh #302: consent covers an ungranted local target too -
             // it is the same "nothing covers this" case as tier 1's tail,
             // reached by a different route.
-            if may_ask && self.consent_to_host(&host, port) {
+            if ask.may_ask && self.consent_to_host(&host, port, ask) {
                 // The retry keeps the same admission set: an approval must not
                 // silently narrow an OAuth flow's reach (gh #418 Phase D).
-                return self.net_request_with(method, url, headers, body, false, flow);
+                return self.net_request_with(
+                    method,
+                    url,
+                    headers,
+                    body,
+                    Ask {
+                        may_ask: false,
+                        ..ask
+                    },
+                    flow,
+                );
             }
             return Err(self.refused(
                 capability,
@@ -378,8 +454,18 @@ impl Capabilities {
         // this is where the user gets to attach it (FR-PERM-16) instead of
         // reading a dead end; headless and deny-rule paths answer "no" and
         // fall through to exactly the refusal above.
-        if may_ask && self.consent_to_host(&host, port) {
-            return self.net_request_once(method, url, headers, body, false);
+        if ask.may_ask && self.consent_to_host(&host, port, ask) {
+            return self.net_request_once(
+                method,
+                url,
+                headers,
+                body,
+                Ask {
+                    may_ask: false,
+                    ..ask
+                },
+                None,
+            );
         }
         Err(self.refused(
             capability,
@@ -397,7 +483,15 @@ impl Capabilities {
     /// an unreachable prompt (headless answers denied), a deny rule, and
     /// a store failure - each of which leaves the caller on the refusal
     /// path with its own honest message.
-    fn consent_to_host(&self, host: &str, port: u16) -> bool {
+    fn consent_to_host(&self, host: &str, port: u16, ask: Ask) -> bool {
+        // Gh #634: a call that has already given up asks nothing. Without this
+        // check an abandoned worker could still raise a modal **after** its
+        // deadline - the ask would be waiting on a human for a fetch nobody is
+        // waiting for, which is the orphan this deadline exists to remove.
+        if past(ask.deadline) {
+            self.record("net", host, ABANDONED_CONSENT);
+            return false;
+        }
         let action = Action::Net {
             host: self.consent_pattern(host, port),
         };
@@ -413,13 +507,17 @@ impl Capabilities {
             // Gh #630: `authorize` takes the store's lock itself and releases it
             // for the modal; the prompt's lock is what keeps one modal at a time.
             let mut prompt = lock(&self.prompt);
-            authorize(
+            // The deadline rides the ask (gh #634): the prompt stops waiting at
+            // the same instant the calling tool gives up, and answers `Denied`,
+            // so the lock this holds is released rather than kept for a session.
+            authorize_until(
                 &self.store,
                 &self.project,
                 &action,
                 self.proposals.as_ref(),
                 &mut *prompt,
                 None,
+                ask.deadline,
             )
         };
         match decision {

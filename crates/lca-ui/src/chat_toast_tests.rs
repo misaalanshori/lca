@@ -72,6 +72,7 @@ fn the_permission_modal_badges_sensitive_reads() {
             action: action.into(),
             respond: None,
             deadline: None,
+            ask_deadline: None,
         });
         let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
         assert_eq!(
