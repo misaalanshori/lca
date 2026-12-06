@@ -196,6 +196,7 @@ fn oci_references_split_host_name_and_tag() {
 
 /// **The issue's row, accepted side.** A matching pin installs, and the request
 /// line carries the digest - not a tag derived from it.
+// Verifies: FR-DIST-3 (the digest is checked before anything runs).
 #[tokio::test]
 async fn a_digest_reference_is_verified_before_unpacking() {
     let mock = mock_oci_pinned().await;
@@ -223,6 +224,7 @@ async fn a_digest_reference_is_verified_before_unpacking() {
 /// **The issue's row, refused side.** Bytes that do not hash to the pin are
 /// refused before the document is parsed, so nothing is unpacked and the
 /// component is never even requested.
+// Verifies: FR-DIST-4 (a mismatch refuses and nothing is written).
 #[tokio::test]
 async fn a_manifest_that_does_not_match_the_pin_is_refused_before_unpacking() {
     let mock = mock_oci_pinned().await;
@@ -296,6 +298,7 @@ fn a_digest_pin_is_never_channel_swapped() {
 ///
 /// Both layers: the honest layout installs, and a claimed digest that does not
 /// describe the bytes is still refused, so "verifies" is not "accepts".
+// Verifies: FR-DIST-3 (each blob is checked against its own descriptor).
 #[tokio::test]
 async fn an_extension_toml_in_a_second_layer_verifies_against_its_own_digest() {
     let (reference, server) = mock_oci_two_layer(false).await;

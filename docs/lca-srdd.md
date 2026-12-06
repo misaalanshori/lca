@@ -552,6 +552,8 @@ FR-DIST-3. The agent SHALL verify the content digest of a downloaded artifact be
 
 FR-DIST-4. IF the digest does not match the manifest, THEN the agent SHALL delete the download and report the failure.
 
+Annotation, 2026-12-06 (gh #631): FR-DIST-3/4 cover the **manifest** and the **pin**, not only the component. `host/name@sha256:<hex>` parses as a digest (never as a tag), is requested from the registry as a digest reference, and the manifest bytes are hashed against it *before* the document is parsed, so no field of an unverified manifest can steer a later request. Only `sha256:` and 64 lowercase hex are accepted, because that is the only form the host can check; a pin names no tag, so the channel rule never rewrites it. Each blob verifies against the descriptor that names it, which is also what makes a two-layer artifact (`extension.toml` in `layers[1]`, no config blob) resolvable at all - the fallback used to check layer1 against `config_digest` and could never pass. The bearer a `401` challenge leads to is bound to the origin that issued it: the realm must be the registry's own origin or one pinned allowlist pair over https, a cached token is presented only to its issuer, and a redirect to a different origin (scheme included, so an `https` to `http` downgrade counts) drops it. Fetch phases carry their own deadlines (60 s head, 300 s body).
+
 FR-DIST-5. WHEN the user installs from a local path, the agent SHALL read the component and the manifest from that path and apply the same consent flow.
 
 FR-DIST-6. The agent SHALL record the resolved digest and the source reference of each installed extension and SHALL reuse the digest on later loads.

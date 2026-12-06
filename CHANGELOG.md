@@ -19,6 +19,26 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **`lca ext install name@sha256:…` read the pin as a tag and verified nothing**
+  (gh #631). The reference splitter ran its tag split over the digest suffix, so
+  `name@sha256` became the image and the hex a tag: a `404` at best, and no check
+  that the bytes were the ones asked for. A digest reference now parses as a
+  digest (only `sha256:` with 64 lowercase hex, the one form that can be
+  checked), is sent to the registry **as a digest**, and the manifest is hashed
+  against it before the document is parsed. A mismatch installs nothing.
+- **A two-layer OCI artifact could never install** (gh #631). When
+  `extension.toml` rides in `layers[1]` and the config blob is absent, the
+  fallback fetched layer1 and then verified it against `config_digest` — which no
+  such artifact can satisfy, so the layout failed with `DigestMismatch` every
+  time. Each arm now verifies against the descriptor it actually fetched, and a
+  mismatch still refuses rather than falling through to the path that skips it.
+- **A registry that accepted and then said nothing hung `lca ext install` for
+  ever** (gh #631). The production fetch carried `let _ = timeout;`, so a
+  response head, a redirect hop, and the token exchange had no deadline at all.
+  The head and the body are now two clocks — 60 s and 300 s, the numbers the
+  `net` capability uses — with the token exchange on the head clock, and a
+  relative `Location` resolves against the request URL instead of a `/v2/`
+  search that a release `.zip` URL does not contain.
 - **Editing after an undo could delete the wrong characters** (gh #638). The
   autocomplete popup describes the token at the caret and replaces it on `Tab`;
   `undo()` restored the text and the caret but never re-derived the popup, so after
@@ -170,6 +190,16 @@ Dates are UTC.
   `docs/abi-versioning.md`), and every guest that imports `ui-dialogs` is rebuilt.
 
 ### Security
+- **A registry could point the pull token at any host it named** (gh #631). On a
+  `401` the client read `realm` from `WWW-Authenticate` and presented the cached
+  bearer to it, so a compromised or hostile registry could answer with
+  `realm="http://evil.example/"` and receive the token the real one issued. The
+  realm is now checked **before** a request is made: the registry's own origin,
+  or one pinned pair over https (Docker Hub's `registry-1.docker.io` →
+  `auth.docker.io`), and anything else is a named refusal that says it will not
+  send a token there. A cached token is scoped to the realm that issued it, and
+  origins are compared with the scheme, so an `https` → `http` redirect or realm
+  on the same host drops the bearer.
 - **A disabled extension kept answering on the web interface** (gh #626). The
   listener mounted a snapshot of the registry taken at startup, so `/ext` disable
   left the route serving from the old mount — a capability revoked in the

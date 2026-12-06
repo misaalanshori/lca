@@ -967,6 +967,33 @@ An OCI registry is not the only option. Any HTTPS host works: zip the component 
 
 A git repository works too (gh #59): `lca ext install git+https://git.example.com/team/pack` clones the repo, checks out the default branch, and pins the commit in the lockfile like an OCI digest pins bytes. Append `#<rev>` for a branch, tag, or commit (`git+https://...#v1.2.0`); the lockfile keeps the typed ref (branches advance on `ext update`) and the resolved commit separately. The checkout reads like a local package directory: one top-level `extension.toml`, at most one top-level `*.wasm`, `resources/**` below it — anything else a repo carries (README, CI configs) is ignored. The `git` command must be on PATH.
 
+### An `@sha256:` pin is verified, never treated as a tag (gh #631)
+
+`lca ext install ghcr.io/you/word-count@sha256:<64 hex>` pins content, and the
+resolver treats it as a claim about bytes: it asks the registry for the manifest
+**by that digest**, hashes what came back, and only then parses the document. A
+mismatch refuses the install and nothing is unpacked. Only `sha256:` with 64
+lowercase hex characters is accepted — that is the one form this build can check,
+and an unchecked pin is not a pin. A pin names no tag, so the channel rule
+leaves it alone, and a two-layer artifact (`extension.toml` in `layers[1]`, no
+config blob) verifies each blob against **its own** descriptor.
+
+### The token endpoint must be the registry's own origin (gh #631)
+
+Anonymous pulls still run the bearer-token dance, and the pull token goes only
+to a realm on the registry's own origin — or to one pinned extra pair over
+https, which today is Docker Hub's `registry-1.docker.io` → `auth.docker.io`
+and nothing else. A challenge naming any other host is refused by name before a
+request is made, so a hostile registry cannot name a host and collect the token
+the real one issued. A cached token is scoped to the realm that issued it, and a
+redirect to a different origin — including an `https` → `http` downgrade on the
+same host — drops it.
+
+Both fetches are bounded: 60 s for a response head (per redirect hop, and for
+the token exchange) and 300 s for a body transfer, the numbers the `net`
+capability uses. A registry that accepts the connection and then says nothing
+fails the install with a sentence naming the phase instead of hanging it.
+
 ## Project-local extensions
 
 A repo can ship its own tools without publishing (gh #138): drop one directory per extension into `.lca/extensions/`, each holding an `extension.toml` and a `component.wasm` — the same two files an install lays down, minus the digest (the repo is the record). They load when the project is trusted (persistent or session trust; an untrusted project ignores the directory, and its presence triggers the trust prompt like a `.lca/config.toml` does). Grants still prompt exactly as installed extensions do, and `lca ext disable <name>` applies. Most-specific scope wins: a project-local extension shadows a same-named installed one. `--no-extensions` skips them with everything else.
