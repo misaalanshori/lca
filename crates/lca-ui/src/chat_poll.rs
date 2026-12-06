@@ -79,16 +79,20 @@ pub(crate) fn tick_permission(chat: &mut Chat) -> bool {
         modal.countdown_seen = None;
         return false;
     }
-    // One loop step at most, so a *blocked* loop (a handoff, a suspend, a
-    // debugger) cannot spend the countdown while the question is invisible: the
-    // tick charges what really elapsed on a live frame and no more, and the
-    // countdown resumes where it stopped. Charging a flat step instead would
-    // make every input-driven wake spend time that did not pass.
+    // The time since the last counted tick, and nothing more. A **handoff** (the
+    // `$EDITOR`, an interactive `!cmd`, a suspend) clears `countdown_seen` before
+    // the child takes the terminal (`Chat::pause_permission_countdown`), so the
+    // first tick after it returns charges nothing and the countdown resumes where
+    // it stopped.
+    //
+    // A per-tick *cap* instead was the first attempt, and it was wrong: it charged
+    // one loop step per iteration, so a slow loop charged less than the wall clock
+    // - measured on macOS CI 2026-12-06, the 30 s countdown showed `9s` left after
+    // 75 s of real time and the gh #592 row failed. A slow loop is not a pause.
     let step = modal
         .countdown_seen
-        .map_or(crate::run_wake::WAIT_TICK, |seen| {
+        .map_or(std::time::Duration::ZERO, |seen| {
             now.saturating_duration_since(seen)
-                .min(crate::run_wake::WAIT_TICK)
         });
     modal.countdown_seen = Some(now);
     let remaining = modal.remaining_auto_approve.unwrap_or_default();
@@ -107,6 +111,25 @@ pub(crate) fn tick_permission(chat: &mut Chat) -> bool {
     }
     chat.say(AUTO_APPROVED_NOTICE);
     true
+}
+
+impl Chat {
+    /// Stop the countdown's clock for a terminal handoff (gh #636 §3).
+    ///
+    /// The loop is blocked while a child owns the terminal, so no tick runs -
+    /// but the clock is *elapsed-based* (a slow loop must count in wall time), and
+    /// the first tick after a five-minute `$EDITOR` would otherwise charge five
+    /// minutes at once. Clearing the mark is the whole pause: the next tick starts
+    /// from zero, so the countdown resumes where it stopped and no separate
+    /// "handed off" flag has to be kept true and false in the right order.
+    ///
+    /// Called by the three handoff sites in `run` - the external editor, an
+    /// interactive command, and a suspend - before the child takes the terminal.
+    pub(crate) fn pause_permission_countdown(&mut self) {
+        if let Some(modal) = self.world.permission.as_mut() {
+            modal.countdown_seen = None;
+        }
+    }
 }
 
 /// What the transcript says when the countdown answers for the user.

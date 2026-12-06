@@ -540,6 +540,10 @@ fn handle_input(
         Action::ExternalEditor => {
             if let Some(editor) = chat.world.options.hooks.external_editor.clone() {
                 let text = chat.editor.expanded_text();
+                // Gh #636 §3: a handoff pauses the permission countdown - the
+                // loop is about to stop, and the clock must not bill the child's
+                // time when it comes back.
+                chat.pause_permission_countdown();
                 screen.leave(terminal, true);
                 terminal.stop();
                 let edited = editor(&text);
@@ -570,6 +574,8 @@ fn handle_input(
             // holding. Stop, run with inherited stdio, restart, re-render. Doing
             // it a second way here is how the two drift.
             if let Some(run) = chat.world.options.hooks.run_interactive.clone() {
+                // Gh #636 §3: the same pause as `$EDITOR` (gh #407 pattern 3).
+                chat.pause_permission_countdown();
                 screen.leave(terminal, true);
                 terminal.stop();
                 let outcome = run(&command);
@@ -603,6 +609,9 @@ fn handle_input(
                 chat.say(notice);
                 return InputResult::Continue;
             }
+            // Gh #636 §3: a suspend is the third handoff - the process stops,
+            // so the countdown must not spend the time it was away.
+            chat.pause_permission_countdown();
             crate::run_terminal::suspend(
                 screen,
                 terminal,

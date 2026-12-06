@@ -73,8 +73,10 @@ fn a_modal_whose_asker_gave_up_is_withdrawn_unanswered() {
 // product decision (a long build would be killed by the clock), not a fix.
 #[test]
 fn the_visible_permission_modal_still_expires_and_approves() {
-    let (mut chat, rx) = chat_with_modal(None, Some(std::time::Duration::from_millis(1)));
+    let (mut chat, rx) = chat_with_modal(None, Some(std::time::Duration::ZERO));
 
+    // The first tick arms the clock (a fresh countdown charges nothing); a
+    // countdown that is already at zero fires on that same tick.
     assert!(tick_permission(&mut chat));
     assert!(chat.world.permission.is_none(), "the countdown fired");
     assert_eq!(
@@ -90,7 +92,7 @@ fn the_visible_permission_modal_still_expires_and_approves() {
 // "approved" would be indistinguishable from an answer they gave.
 #[test]
 fn an_auto_approved_permission_says_so_in_the_transcript() {
-    let (mut chat, _rx) = chat_with_modal(None, Some(std::time::Duration::from_millis(1)));
+    let (mut chat, _rx) = chat_with_modal(None, Some(std::time::Duration::ZERO));
     tick_permission(&mut chat);
     let text = chat
         .viewport(120, 30, 0)
@@ -140,7 +142,10 @@ fn a_hidden_permission_modal_does_not_count_down() {
 
     // The reachable hidden state at this layer is the tab one: a background
     // tab's `world` is not ticked at all, so the same rule covers it. Here we
-    // pin the tick's own behaviour by taking the top away mid-countdown.
+    // pin the tick's own behaviour: the first tick arms the clock, the next one
+    // (after real time has passed) spends it.
+    tick_permission(&mut chat);
+    std::thread::sleep(std::time::Duration::from_millis(2));
     tick_permission(&mut chat);
     let spent = chat
         .world
@@ -209,10 +214,11 @@ fn a_permission_modal_pauses_during_a_handoff_and_resumes_after() {
     let (mut chat, rx) = chat_with_modal(None, Some(std::time::Duration::from_secs(30)));
     // A visible tick arms the clock.
     tick_permission(&mut chat);
-    // The handoff: the loop was inside `$EDITOR` for a minute.
-    if let Some(modal) = chat.world.permission.as_mut() {
-        modal.countdown_seen = Some(std::time::Instant::now() - std::time::Duration::from_secs(60));
-    }
+    // The handoff: the three sites call this before the child takes the
+    // terminal, and the loop is blocked until it returns - no ticks at all.
+    chat.pause_permission_countdown();
+    // The child owned `$EDITOR` for a minute. Time passed; nothing ticked.
+    std::thread::sleep(std::time::Duration::from_millis(50));
 
     tick_permission(&mut chat);
     assert!(chat.world.permission.is_some(), "the question survives");
@@ -226,7 +232,28 @@ fn a_permission_modal_pauses_during_a_handoff_and_resumes_after() {
         .expect("counting");
     assert!(
         left > std::time::Duration::from_secs(29),
-        "a one-minute handoff charged one loop step, not a minute: {left:?}"
+        "the minute the child owned the terminal is not charged: {left:?}"
+    );
+
+    // A slow loop is the mirror case: time that really elapsed while the
+    // question was on screen **is** spent, at wall-clock rate. The first
+    // version of this pause capped each tick at one loop step, which made a
+    // loaded runner's countdown crawl (macOS CI, 2026-12-06: `9s` left after
+    // 75 s) and turned 30 s into minutes.
+    if let Some(modal) = chat.world.permission.as_mut() {
+        modal.countdown_seen = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
+    }
+    tick_permission(&mut chat);
+    let left = chat
+        .world
+        .permission
+        .as_ref()
+        .expect("open")
+        .remaining_auto_approve
+        .expect("counting");
+    assert!(
+        left < std::time::Duration::from_secs(26),
+        "five visible seconds spend five seconds: {left:?}"
     );
 }
 
