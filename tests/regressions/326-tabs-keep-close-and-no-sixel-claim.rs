@@ -134,7 +134,11 @@ fn the_painted_row_and_the_hit_region_come_from_one_place() {
     // The region itself is derived from the glyph's position in that row.
     let region = function_body(&source, "fn rendered_close_region(");
     assert!(
-        region.contains("row.find('×')"),
+        // Gh #638: `rfind`, not `find` - the glyph is the **last** thing a cell
+        // paints, and with `find` a `×` inside a title became the close button.
+        // The row's subject is unchanged: the region is located by the glyph, not
+        // derived from the row's width.
+        region.contains("row.rfind('×')"),
         "the region is found by locating the glyph: {region}"
     );
     assert!(

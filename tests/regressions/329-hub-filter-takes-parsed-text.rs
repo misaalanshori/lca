@@ -159,8 +159,13 @@ fn a_typed_bracket_is_text_to_the_key_layer() {
 #[test]
 fn the_input_layer_hands_over_one_whole_paste() {
     let buffer = read("crates/lca-tui/src/engine/stdin_buffer.rs");
+    // Gh #638 made the paste **one state** (`paste: Option<String>`) instead of a
+    // bool beside a parallel string, so the field's name is no longer the subject:
+    // what this row is about is that the buffer holds the text across reads until
+    // the closer arrives. Asserted on the marker and the single emission, both of
+    // which are the property rather than the spelling.
     assert!(
-        buffer.contains("paste_buffer") && buffer.contains("BRACKETED_PASTE_END"),
+        buffer.contains("BRACKETED_PASTE_END") && buffer.contains("self.paste"),
         "the stdin buffer accumulates a paste across reads"
     );
     assert!(
