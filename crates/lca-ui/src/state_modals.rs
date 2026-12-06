@@ -158,7 +158,7 @@ pub struct PermissionModal {
     /// was not on screen: a question hidden behind a picker, or one the user
     /// left sitting while `$EDITOR` owned the terminal, expired on schedule and
     /// answered `once` for them. Time now passes only on a tick where this modal
-    /// is the **visible top surface** ([`Self::counts_down`]), so a hidden or
+    /// is the **visible top surface** (`counts_down`), so a hidden or
     /// handed-off question resumes where it stopped. Any key cancels it.
     pub remaining_auto_approve: Option<std::time::Duration>,
     /// When the countdown last charged for time, so a tick bills only the time
