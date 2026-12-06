@@ -19,6 +19,16 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **The 1 MiB read cut handed the model a broken character or half a tag** (gh #634).
+  `webfetch` stops reading at 1 MiB, and the cut was at a raw byte offset: a page
+  whose boundary fell inside a multi-byte UTF-8 sequence came back with a `U+FFFD`
+  the model reads as page content, and one whose boundary fell inside a tag came
+  back with a fragment like `<scr` printed as text (a fragment inside a tag *name*
+  never opens the block a stripper would drop, so a cut script's body could be
+  emitted as prose). The cut now lands on a character boundary and on a tag
+  boundary, and a dropped block left open by the cut is dropped whole from its own
+  open tag. The truncation marker is unchanged and pinned by a row;
+  `docs/capabilities.md` states both bounds and what they promise.
 - **One sign-in could sign another out** (gh #632). The hosts a sign-in discovers —
   the authorization server's own host, admitted because a metadata document named it
   — were held in one process-wide set, and any flow's cleanup cleared that whole set.

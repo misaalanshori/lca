@@ -17,6 +17,24 @@
 //! 50 KiB with an omission marker (token safety for the model). Timeouts
 //! clamp to 1–120s (default 30) and wrap the whole fetch.
 //!
+//! **The input cut is not an arbitrary byte offset** (gh #634). Cutting a
+//! body at exactly 1 MiB can land inside a multi-byte UTF-8 sequence (the
+//! lossy decode then hands the model a `U+FFFD` it may reason about) or
+//! inside a tag (`<script` with no `>` never opens the block a stripper would
+//! drop, so the script's own body is emitted as page text). [`cut_at_boundaries`]
+//! backs the cut up to the last complete character and then to the last
+//! complete tag, so the converted page is always well-formed markup cut
+//! short. A dropped block left **open** by the cut needs no repair: it starts
+//! at its open tag, so [`strip_boilerplate`] swallows it to EOF and nothing of
+//! its body reaches the text.
+//!
+//! **A timeout resolves its own consent.** The native handle runs the fetch
+//! under the `timeout` argument, and a fetch that times out while a consent
+//! modal is open must not leave that modal waiting: the deadline is passed to
+//! the capability's ask ([`lca_tools`]'s `net_request_asking_until`), which
+//! stops waiting for the human and refuses at the same instant the tool gives
+//! up. See the native `Webfetch::execute_tool`.
+//!
 //! Delivery note: both halves run the **same** pipeline
 //! (`fetch` → `convert`), over a `NetView` the mode supplies — the native
 //! half over the capability engine, the WASM half over the `lca:host/net`
@@ -528,7 +546,16 @@ fn fetch_via(request: &FetchRequest, net: &dyn NetView, handle: u32) -> Result<S
             .ok()
             .flatten()
             .is_some_and(|chunk| !chunk.is_empty());
-    let text = String::from_utf8_lossy(&body).into_owned();
+    // Gh #634: the cut is on a character and a tag boundary, so nothing below
+    // sees a split codepoint or half a tag. A body that ended on its own keeps
+    // every byte it read (the lossy decode is then about the source's own
+    // invalid bytes, which is a different fact from this cut).
+    let body: &[u8] = if cut_at_input {
+        cut_at_boundaries(&body)
+    } else {
+        &body
+    };
+    let text = String::from_utf8_lossy(body).into_owned();
     let converted = if is_html {
         convert(&text, request.format)
     } else {
@@ -542,6 +569,66 @@ fn fetch_via(request: &FetchRequest, net: &dyn NetView, handle: u32) -> Result<S
         out.push_str(INPUT_TRUNCATION_MARKER);
     }
     Ok(out)
+}
+
+/// Cut the read body at a **character** and **tag** boundary (gh #634).
+///
+/// Called on the 1 MiB body the read loop stopped at, before any decode, so
+/// the lossy UTF-8 step never has a split sequence to replace. Two rules, in
+/// this order because the second is a byte scan over ASCII delimiters:
+///
+/// 1. **Character boundary.** A UTF-8 sequence is at most four bytes, so a cut
+///    can only ever split one inside its last three: walk back over the
+///    trailing continuation bytes to the sequence's lead and keep it only if
+///    every byte of it arrived. A straddling character is **dropped whole**,
+///    which is the same rule the `@file` inline cut follows (gh #263).
+/// 2. **Tag boundary.** Scan back to the nearest `<` or `>`: a `>` first means
+///    the cut is in text and stands, a `<` first means it landed inside a tag
+///    and the cut moves in front of that `<`. Only a complete tag is ever
+///    emitted, so a truncated open tag cannot be printed as page text.
+///
+/// A *complete* open tag at the cut (a `<script>` whose body was past the
+/// bound) is left for [`strip_boilerplate`], which drops an unterminated block
+/// to EOF: the alternative — closing the tag at the cut — would emit the
+/// script's first bytes as text, which is the leak this rule exists to prevent.
+pub fn cut_at_boundaries(body: &[u8]) -> &[u8] {
+    let end = cut_mid_character(body);
+    &body[..cut_inside_tag(body, end)]
+}
+
+/// The last offset at or before `body.len()` that ends a complete character.
+fn cut_mid_character(body: &[u8]) -> usize {
+    let mut lead = body.len();
+    let mut steps = 0;
+    while lead > 0 && steps < 3 && (body[lead - 1] & 0xC0) == 0x80 {
+        lead -= 1;
+        steps += 1;
+    }
+    if lead == 0 {
+        return 0;
+    }
+    let width = utf8_width(body[lead - 1]);
+    if width > 1 && lead - 1 + width > body.len() {
+        lead - 1
+    } else {
+        body.len()
+    }
+}
+
+/// Move `end` in front of a tag the cut landed inside.
+fn cut_inside_tag(body: &[u8], end: usize) -> usize {
+    let mut index = end;
+    while index > 0 {
+        index -= 1;
+        match body[index] {
+            // The last tag closed before the cut: what follows is text.
+            b'>' => return end,
+            // No `>` since this `<`: the cut is inside a tag.
+            b'<' => return index,
+            _ => {}
+        }
+    }
+    end
 }
 
 /// Truncate to the output bound with the omission marker (char

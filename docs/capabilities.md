@@ -95,6 +95,28 @@ The ask belongs to the call, not to the capability. A convenience request — a 
 
 Headless runs are unchanged: with no prompt installed the ask answers denied, so the error copy names the host and the two fixes (`lca` interactively once, or `--allow-host <host>` for one run) exactly as before.
 
+#### The text `webfetch` returns, and what its bounds promise (gh #634)
+
+The tool that consumes `net` bounds the text it hands the model, and every bound
+says so **in the returned text** rather than leaving it to be inferred:
+
+- **The body read stops at 1 MiB**, and a page that continued past that carries
+  `…(page cut at the 1 MiB read bound; everything after it was not read)` at the
+  end of the result. A page that ended *exactly* on the cap carries nothing: the
+  cut is reported only when one read past it proved there was more (gh #351).
+- **The cut lands on a character boundary and on a tag boundary.** A multi-byte
+  character straddling the cut is dropped whole rather than split into a
+  `U+FFFD` the model would read as page content, and the cut moves in front of a
+  tag it landed inside, so half a tag is never emitted as text. A dropped block
+  (`script`, `style`, `nav`, …) left **open** by the cut is dropped from its own
+  open tag to EOF, so none of its body reaches the text — closing it at the cut
+  instead would publish the block's first bytes.
+- **The returned text stops at 50 KiB**, with `…(truncated to the 50 KiB fetch
+  bound)`.
+
+The two facts are independent on purpose: a page can be long in both senses,
+and then both markers appear.
+
 ### OAuth sign-in reaches a second host — for the flow only (gh #418 Phase D)
 
 An MCP server's authorization server is routinely not on the server's own host: the 401's `WWW-Authenticate: resource_metadata` (RFC 9728) or the RFC 8414 issuer names Auth0, Okta, Sentry, or an internal IdP. Those fetches and the token exchange go through the same `net` check as everything else, so what a sign-in may reach is stated here rather than assumed.

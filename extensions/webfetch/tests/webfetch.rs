@@ -372,6 +372,145 @@ fn an_adapter_that_never_says_eof_still_ends() {
     assert_eq!(net.reads(), 1, "the first empty answer ends the loop");
 }
 
+// Verifies: gh #634 defect 2 - the 1 MiB read cut is **not** a raw byte offset.
+//
+// A cut at an arbitrary offset can split a multi-byte UTF-8 sequence, and the
+// lossy decode then hands the model a `U+FFFD` it has no reason to distrust:
+// it reads as a character the page contained. Here the boundary falls inside a
+// three-byte character, so the only byte kept past the bound is a lone lead
+// byte - the exact shape that produced `U+FFFD` before the fix.
+#[test]
+fn a_body_cut_at_a_multibyte_codepoint_keeps_the_text_valid() {
+    let page = page_cut_inside("€", "PAST-THE-CUT");
+    let net = FakeNet::in_chunks("https://docs.example/x", "text/html", &page, 64 * 1024);
+    let out = fetch(&request("https://docs.example/x"), &net).expect("fetch");
+    assert!(
+        !out.contains('\u{FFFD}'),
+        "a cut codepoint must never reach the text: {out:?}"
+    );
+    assert!(
+        out.contains("ANSWER-BEFORE-THE-CUT"),
+        "the text before the cut survives whole: {out:?}"
+    );
+    assert!(
+        out.contains(webfetch::INPUT_TRUNCATION_MARKER),
+        "and the partial read still says so: {out:?}"
+    );
+}
+
+// Verifies: gh #634 defect 2 - the cut never ends inside a tag.
+//
+// Two shapes. (a) The cut lands inside a tag **name** (`<scr`): `read_tag`
+// answers "no well-formed tag here", so the fragment was copied out as page
+// text - the `text` format is where that is visible, and it is the format whose
+// promise is "words, no markup". (b) The cut lands inside a **dropped block's
+// body** (`<script>` opened, its text arrived, the close never did): the stripper
+// drops it from the open tag to EOF, which is right - and worth pinning, because
+// the tempting repair (closing the tag at the cut) would emit the script's first
+// bytes as text.
+#[test]
+fn a_body_cut_inside_a_tag_does_not_emit_a_half_tag() {
+    // (a) Four bytes of the open tag are past the bound, so exactly `<scr` was read.
+    let inside_name = page_cut_at(
+        webfetch::INPUT_MAX - 4,
+        "<script>alert(1)</script><p>AFTER-THE-CUT</p>",
+    );
+    let net = FakeNet::in_chunks(
+        "https://docs.example/x",
+        "text/html",
+        &inside_name,
+        64 * 1024,
+    );
+    let out = fetch(
+        &FetchRequest {
+            format: webfetch::Format::Text,
+            ..request("https://docs.example/x")
+        },
+        &net,
+    )
+    .expect("fetch");
+    assert!(
+        !out.contains('<'),
+        "half a tag is never emitted as text: {out:?}"
+    );
+    assert!(
+        out.contains("ANSWER-BEFORE-THE-CUT"),
+        "the text before the cut survives: {out:?}"
+    );
+
+    // (b) The cut lands just before `</script>`.
+    let script = "<script>LEAKED-SCRIPT-BODY</script><p>AFTER-THE-CUT</p>";
+    let closing = script
+        .find("</script>")
+        .expect("the fixture has a closing tag");
+    let inside_body = page_cut_at(webfetch::INPUT_MAX - closing, script);
+    let net = FakeNet::in_chunks(
+        "https://docs.example/x",
+        "text/html",
+        &inside_body,
+        64 * 1024,
+    );
+    let out = fetch(&request("https://docs.example/x"), &net).expect("fetch");
+    assert!(
+        !out.contains("LEAKED"),
+        "an unterminated block is dropped whole, never emitted: {out:?}"
+    );
+    assert!(
+        out.contains("ANSWER-BEFORE-THE-CUT"),
+        "and the page before it survives: {out:?}"
+    );
+}
+
+// Verifies: gh #634 - the truncation marker is a **doc-level promise**, so its
+// exact text is pinned here rather than only matched by prefix.
+// `docs/capabilities.md` states the same sentence to the user; a reword is a
+// doc change and a test change together.
+#[test]
+fn a_truncated_body_says_it_is_truncated() {
+    assert_eq!(
+        webfetch::INPUT_TRUNCATION_MARKER,
+        "\n…(page cut at the 1 MiB read bound; everything after it was not read)",
+        "the marker text is the promise; changing it changes docs/capabilities.md"
+    );
+    let net = FakeNet::in_chunks(
+        "https://docs.example/x",
+        "text/html",
+        &page_cut_inside("€", "PAST-THE-CUT"),
+        64 * 1024,
+    );
+    let out = fetch(&request("https://docs.example/x"), &net).expect("fetch");
+    assert!(
+        out.ends_with(webfetch::INPUT_TRUNCATION_MARKER),
+        "the marker closes the returned text: {out:?}"
+    );
+}
+
+/// A page whose byte at `INPUT_MAX - 1` starts `character`, continuing past the
+/// bound enough that the cut is reported as a cut.
+fn page_cut_inside(character: &str, tail: &str) -> String {
+    page_cut_at(webfetch::INPUT_MAX - 1, &format!("{character}{tail}"))
+}
+
+/// A page whose `body` starts at byte `offset`.
+///
+/// The byte count before `body` has to be *markup with no text in it*, or the
+/// output bound hides the cut: 1 MiB of prose converts to far more than the
+/// 50 KiB the model receives, so the cut region would never reach the returned
+/// text, and a row asserting on it would pass against the defect. A `<style>`
+/// block is dropped before conversion (the same shape as gh #351's inline
+/// bundle), so the converted text here is the answer line and nothing else.
+#[allow(clippy::expect_used)] // fixture arithmetic: a wrong offset is a broken test, not a product path.
+fn page_cut_at(offset: usize, body: &str) -> String {
+    const OPEN: &str = "<html><body><p>ANSWER-BEFORE-THE-CUT</p><style></style>";
+    let filler = offset
+        .checked_sub(OPEN.len())
+        .expect("the offset is past the opening tags");
+    format!(
+        "<html><body><p>ANSWER-BEFORE-THE-CUT</p><style>{}</style>{body}</p></body></html>",
+        "x".repeat(filler)
+    )
+}
+
 // Verifies: non-text MIME refuses loudly with the type named.
 #[test]
 fn non_text_mime_refuses() {
