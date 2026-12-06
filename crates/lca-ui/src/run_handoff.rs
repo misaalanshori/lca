@@ -158,6 +158,9 @@ impl Chat {
         self.scroll_drag = None;
         self.scrollbar_hover = false;
         self.drawer_hover = false;
+        // An in-flight picker press is the same fact: the press is remembered as a
+        // preview to confirm or abort on release, and no release is coming.
+        self.picker_press = None;
         self.dismiss_tooltip();
     }
 

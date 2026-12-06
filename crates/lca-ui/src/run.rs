@@ -229,6 +229,11 @@ pub(crate) fn switch_screen(
     // renderers are replaced wholesale below, which is the repaint half: a fresh
     // renderer has no bookkeeping to move the cursor against.
     chat.abandon_pointer_gesture();
+    // And the scroll mirror is the *other* renderer's position: the new one starts
+    // at the top, so keeping it would restore the reader to a row this screen does
+    // not have (the next frame overwrites it, which is exactly why the stale value
+    // must not be read in between).
+    chat.last_scroll = 0;
     match (screen.is_fullscreen(), fullscreen) {
         (true, false) => {
             screen.leave(term, true);

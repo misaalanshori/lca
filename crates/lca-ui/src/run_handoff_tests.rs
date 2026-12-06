@@ -275,6 +275,8 @@ fn an_alt_screen_switch_mid_drag_drops_the_gesture_and_repaints() {
     chat.scroll_drag = Some(3);
     chat.scrollbar_hover = true;
     chat.drawer_hover = true;
+    chat.picker_press = Some((Some(1), 0));
+    chat.last_scroll = 12;
     let mut term = FakeTerminal::new(40, 10);
     let mut screen = Screen::Main(MainScreenRenderer::new());
     let _ = paint(&mut screen, &mut term);
