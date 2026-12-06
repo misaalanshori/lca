@@ -67,8 +67,8 @@ pub use http::{
 };
 pub use lockfile::{LOCKFILE_VERSION, LockEntry, Lockfile};
 pub use oci::{
-    ARCHIVE_TIMEOUT, OCI_MAX_BYTES, OCI_MAX_REDIRECTS, OCI_TIMEOUT, fetch_oci_public,
-    fetch_oci_within, fetch_oci_within_capped,
+    ARCHIVE_TIMEOUT, Deadlines, OCI_BODY_TIMEOUT, OCI_DEADLINES, OCI_HEAD_TIMEOUT, OCI_MAX_BYTES,
+    OCI_MAX_REDIRECTS, fetch_oci_public, fetch_oci_within, fetch_oci_within_capped,
 };
 use oci::{Artifact, fetch_bytes, fetch_oci};
 pub use proxy::{Proxies, ProxyEndpoint, ProxyStream, ProxyTcp, parse_proxy_for_tests};

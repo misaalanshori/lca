@@ -38,6 +38,9 @@ enum Reply {
     },
     /// Accept, promise a body, send nothing, never close.
     Stall,
+    /// Accept the request and answer nothing at all: a **head** that never
+    /// arrives, which is the shape that hung an install forever (gh #631).
+    Silent,
 }
 
 /// The requests the mock saw, in order.
@@ -117,6 +120,9 @@ fn serve(listener: tokio::net::TcpListener, replies: Vec<Reply>) -> Log {
                         .await;
                     held.push(stream);
                 }
+                Reply::Silent => {
+                    held.push(stream);
+                }
                 Reply::Answer {
                     status,
                     headers,
@@ -144,6 +150,17 @@ fn serve(listener: tokio::net::TcpListener, replies: Vec<Reply>) -> Log {
         }
     });
     log
+}
+
+/// A row's own ceiling: the phase clock under test must fire well before this,
+/// so a mutant that discards that clock *fails* the row instead of hanging it.
+const ROW_CEILING: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Run a fetch under [`ROW_CEILING`]; a phase with no clock left hangs here.
+async fn before_the_ceiling<F: std::future::Future>(work: F) -> F::Output {
+    tokio::time::timeout(ROW_CEILING, work)
+        .await
+        .expect("the phase clock must fire well before this row's ceiling")
 }
 
 const PAYLOAD: &[u8] = b"{\"layers\":[{\"digest\":\"sha256:abc\"}]}";
@@ -312,7 +329,7 @@ async fn an_oversized_body_is_refused_at_the_cap() {
         &format!("http://{addr}/v2/x/y/manifests/v1"),
         "*",
         "x/y",
-        std::time::Duration::from_secs(5),
+        lca_registry::Deadlines::uniform(std::time::Duration::from_secs(5)),
         4096,
     )
     .await
@@ -324,32 +341,108 @@ async fn an_oversized_body_is_refused_at_the_cap() {
     );
 }
 
-/// A body that stalls mid-transfer fails inside the deadline instead of
-/// hanging. The timeout covers the whole request *and* the body read, which is
-/// the `plain_get` shape (gh #355).
+/// A body that stalls mid-transfer fails on the **body** clock, not the head's.
+/// The two clocks are given very different numbers here, so a single shared
+/// budget cannot pass this row and the head rows below.
 #[tokio::test]
 async fn a_stalled_body_fails_within_the_deadline() {
     let (listener, base) = bind().await;
     let _log = serve(listener, vec![Reply::Stall]);
     let started = std::time::Instant::now();
-    let err = lca_registry::fetch_oci_within_capped(
+    let err = before_the_ceiling(lca_registry::fetch_oci_within_capped(
         &format!("{base}/v2/x/y/manifests/v1"),
         "*",
         "x/y",
-        std::time::Duration::from_millis(200),
+        lca_registry::Deadlines {
+            head: std::time::Duration::from_secs(5),
+            body: std::time::Duration::from_millis(200),
+        },
         1024 * 1024,
-    )
+    ))
     .await
     .expect_err("a stalled body must not hang");
     let elapsed = started.elapsed();
     assert!(
-        elapsed < std::time::Duration::from_secs(10),
-        "gave up at the deadline, not later: {elapsed:?}"
+        elapsed < std::time::Duration::from_secs(3),
+        "gave up on the body clock, not the head's: {elapsed:?}"
     );
     let text = err.to_string();
     assert!(
-        text.contains("within") || text.contains("timed out"),
-        "the error says it timed out: {text}"
+        text.contains("body") && text.contains("within"),
+        "the error names the phase and the deadline: {text}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// gh #631 defect 3: a stalled registry fails inside its phase's ceiling
+//
+// `fetch_oci_once` carried `let _ = timeout;`, so the production `fetch_oci` had
+// no deadline at all on a response head, on a redirect, or on the token exchange
+// - a stalled registry hung the install forever. One end-to-end number can only
+// be one of the two clocks, so the head and the body get their own; each row
+// below gives the other phase a generous clock so a single shared budget cannot
+// pass both.
+// ---------------------------------------------------------------------------
+
+/// The manifest request's head never arrives: refused on the head clock.
+#[tokio::test]
+async fn a_stalled_registry_times_out() {
+    let (listener, base) = bind().await;
+    let _log = serve(listener, vec![Reply::Silent]);
+    let started = std::time::Instant::now();
+    let err = before_the_ceiling(lca_registry::fetch_oci_within_capped(
+        &format!("{base}/v2/x/y/manifests/v1"),
+        "*",
+        "x/y",
+        lca_registry::Deadlines {
+            head: std::time::Duration::from_millis(150),
+            body: std::time::Duration::from_secs(5),
+        },
+        1024 * 1024,
+    ))
+    .await
+    .expect_err("a registry that never answers must not hang");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "gave up on the head clock: {:?}",
+        started.elapsed()
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("response head") && text.contains("within"),
+        "the error names the phase: {text}"
+    );
+}
+
+/// The **token** exchange's head never arrives: a challenge is answered, then
+/// the token endpoint accepts and says nothing. That clock is its own phase, so
+/// its sentence names the token endpoint rather than the registry.
+#[tokio::test]
+async fn a_stalled_token_endpoint_times_out() {
+    let (listener, base) = bind().await;
+    let _log = serve(listener, vec![challenge(&base), Reply::Silent]);
+    let started = std::time::Instant::now();
+    let err = before_the_ceiling(lca_registry::fetch_oci_within_capped(
+        &format!("{base}/v2/x/y/manifests/v1"),
+        "*",
+        "x/y",
+        lca_registry::Deadlines {
+            head: std::time::Duration::from_millis(150),
+            body: std::time::Duration::from_secs(5),
+        },
+        1024 * 1024,
+    ))
+    .await
+    .expect_err("a token endpoint that never answers must not hang");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "gave up on the token head, not the body: {:?}",
+        started.elapsed()
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("token endpoint") && text.contains("within"),
+        "the error names the token phase: {text}"
     );
 }
 

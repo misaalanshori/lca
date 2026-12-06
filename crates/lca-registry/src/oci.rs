@@ -69,14 +69,53 @@ impl Artifact<'_> {
 /// unbounded collect is a pre-verification memory hazard.
 pub const OCI_MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// How long one OCI fetch may take, end to end (gh #308): the same
-/// installer-grade posture [`crate::PLAIN_GET_TIMEOUT`] uses (gate 10).
-pub const OCI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one OCI request may wait for its **response head** (gh #631):
+/// connect, request line, status, and headers, per hop. 60 s is gh #629 §1's
+/// `DEFAULT_HEADER_TIMEOUT` number - a registry that has not answered a request
+/// line in a minute is not going to, and the install is holding a terminal.
+pub const OCI_HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// How long one archive download may take (gh #308). An extension archive is
-/// up to [`crate::MAX_ARCHIVE_BYTES`], so it gets a longer deadline than a
-/// JSON document but still a finite one.
-pub const ARCHIVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+/// How long one **body** transfer may take once its head has arrived (gh #631):
+/// 300 s, the number gh #629 §1 gives a body read. A layer is megabytes and a
+/// slow download is not a dead peer, so this is deliberately not the head's
+/// clock - one end-to-end number either cuts off a large transfer or waits five
+/// minutes on a dead socket.
+pub const OCI_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The two clocks one fetch runs on (gh #631).
+///
+/// One value rather than two parameters because the production path and the
+/// tests' seam must pass the *same* pair: a row that shortens the head clock is
+/// exercising the code that ships, only faster.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadlines {
+    /// One request's head, including each redirect hop.
+    pub head: std::time::Duration,
+    /// One body transfer, after its head arrived.
+    pub body: std::time::Duration,
+}
+
+impl Deadlines {
+    /// Both clocks at one number: the shape a caller that used to pass a single
+    /// end-to-end budget passes now.
+    pub fn uniform(after: std::time::Duration) -> Self {
+        Self {
+            head: after,
+            body: after,
+        }
+    }
+}
+
+/// The numbers production runs on.
+pub const OCI_DEADLINES: Deadlines = Deadlines {
+    head: OCI_HEAD_TIMEOUT,
+    body: OCI_BODY_TIMEOUT,
+};
+
+/// How long one archive download may take (gh #308, restated by gh #631 as the
+/// body clock). An extension archive is up to [`crate::MAX_ARCHIVE_BYTES`], so
+/// it gets [`OCI_BODY_TIMEOUT`] and its head gets [`OCI_HEAD_TIMEOUT`].
+pub const ARCHIVE_TIMEOUT: std::time::Duration = OCI_BODY_TIMEOUT;
 
 /// How many redirects one fetch chain may follow (gh #308). The pre-fix code
 /// used 5 on the initial attempt and none on the retry; one budget now covers
@@ -93,10 +132,10 @@ pub async fn fetch_oci_public(
     accept: &str,
     image: &str,
 ) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
-    fetch_oci_within(url, accept, image, OCI_TIMEOUT, OCI_MAX_BYTES).await
+    fetch_oci_within_capped(url, accept, image, OCI_DEADLINES, OCI_MAX_BYTES).await
 }
 
-/// [`fetch_oci_public`] with an explicit deadline and cap (the tests' seam).
+/// [`fetch_oci_public`] with one deadline for every phase (the tests' seam).
 pub async fn fetch_oci_within(
     url: &str,
     accept: &str,
@@ -104,35 +143,48 @@ pub async fn fetch_oci_within(
     timeout: std::time::Duration,
     max_bytes: usize,
 ) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
-    fetch_oci_within_capped(url, accept, image, timeout, max_bytes).await
+    fetch_oci_within_capped(url, accept, image, Deadlines::uniform(timeout), max_bytes).await
 }
 
-/// [`fetch_oci_public`] with an explicit deadline *and* cap (the tests' seam).
+/// [`fetch_oci_public`] with explicit deadlines and cap (the tests' seam).
 ///
-/// One code path: the production entry point passes the shipped constants, so
-/// a row that exercises the timeout or the cap exercises what ships.
+/// One code path: the production entry point passes the shipped constants, so a
+/// row that exercises a clock or the cap exercises what ships.
 pub async fn fetch_oci_within_capped(
     url: &str,
     accept: &str,
     image: &str,
-    timeout: std::time::Duration,
+    deadlines: Deadlines,
     max_bytes: usize,
 ) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
     let client = http_client()?;
     let mut token: Option<String> = None;
-    let work = async {
-        // A bounds row measures the transport (`fetch_oci_within*`), so it
-        // asks with no artifact identity: the generic statuses are what it
-        // asserts, and the absence copy is `resolve_oci`'s to own.
-        fetch_oci_once(
-            &client, url, accept, image, &mut token, timeout, max_bytes, None,
-        )
-        .await
-    };
-    match tokio::time::timeout(timeout, work).await {
-        Ok(outcome) => outcome,
+    // A bounds row measures the transport (`fetch_oci_within*`), so it asks with
+    // no artifact identity: the generic statuses are what it asserts, and the
+    // absence copy is `resolve_oci`'s to own.
+    fetch_oci_once(
+        &client, url, accept, image, &mut token, deadlines, max_bytes, None,
+    )
+    .await
+}
+
+/// One request's **head**, bounded (gh #631).
+///
+/// The label names the phase, because "the registry did not answer" and "the
+/// token endpoint did not answer" call for different checks - and an unbounded
+/// head is what let a stalled registry hang an install forever.
+async fn bounded_head(
+    client: &HttpsClient,
+    request: hyper::Request<http_body_util::Full<hyper::body::Bytes>>,
+    label: &str,
+    url: &str,
+    after: std::time::Duration,
+) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
+    match tokio::time::timeout(after, client.request(request)).await {
+        Ok(Ok(response)) => Ok(response),
+        Ok(Err(err)) => Err(Error::Fetch(format!("{url}: {err}"))),
         Err(_) => Err(Error::Fetch(format!(
-            "{url}: the registry did not answer within {timeout:?} - check the network, or the registry may be down"
+            "{url}: no {label} within {after:?} - check the network, or the registry may be down"
         ))),
     }
 }
@@ -151,6 +203,7 @@ async fn get_following_redirects(
     url: &str,
     accept: &str,
     headers: &hyper::HeaderMap,
+    deadlines: Deadlines,
 ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
     let origin_of = |target: &str| -> String {
         target
@@ -175,10 +228,10 @@ async fn get_following_redirects(
         let request = request
             .body(http_body_util::Full::new(hyper::body::Bytes::new()))
             .map_err(|err| Error::Fetch(err.to_string()))?;
-        let response = client
-            .request(request)
-            .await
-            .map_err(|err| Error::Fetch(format!("{target}: {err}")))?;
+        // Per hop, not per chain: a registry that answers the first hop and
+        // stalls the second is a stalled registry.
+        let response =
+            bounded_head(client, request, "response head", &target, deadlines.head).await?;
         if !response.status().is_redirection() {
             return Ok(response);
         }
@@ -228,7 +281,7 @@ pub(super) async fn fetch_oci(
         accept,
         image,
         token,
-        OCI_TIMEOUT,
+        OCI_DEADLINES,
         OCI_MAX_BYTES,
         artifact,
     )
@@ -243,7 +296,7 @@ async fn fetch_oci_once(
     accept: &str,
     image: &str,
     token: &mut Option<String>,
-    timeout: std::time::Duration,
+    deadlines: Deadlines,
     max_bytes: usize,
     artifact: Option<Artifact<'_>>,
 ) -> Result<(Vec<u8>, hyper::HeaderMap), Error> {
@@ -260,7 +313,8 @@ async fn fetch_oci_once(
     };
 
     // The initial attempt: same loop, same budget as the retry below.
-    let response = get_following_redirects(client, url, accept, &authorization(token)?).await?;
+    let response =
+        get_following_redirects(client, url, accept, &authorization(token)?, deadlines).await?;
     if response.status() != hyper::StatusCode::UNAUTHORIZED {
         if !response.status().is_success() {
             let status = response.status();
@@ -278,7 +332,7 @@ async fn fetch_oci_once(
             });
         }
         let headers = response.headers().clone();
-        let body = collect_body(response, max_bytes).await?;
+        let body = collect_body_bounded(response, max_bytes, url, deadlines.body).await?;
         return Ok((body, headers));
     }
 
@@ -320,10 +374,14 @@ async fn fetch_oci_once(
     let token_request = token_request
         .body(http_body_util::Full::new(hyper::body::Bytes::new()))
         .map_err(|err| Error::Fetch(err.to_string()))?;
-    let token_response = client
-        .request(token_request)
-        .await
-        .map_err(|err| Error::Fetch(format!("{token_url}: {err}")))?;
+    let token_response = bounded_head(
+        client,
+        token_request,
+        "answer from the token endpoint",
+        &token_url,
+        deadlines.head,
+    )
+    .await?;
     if !token_response.status().is_success() {
         // The anonymous token was refused for this pull scope. ghcr does this
         // for a package or tag it does not serve (the dance is how it says
@@ -342,7 +400,7 @@ async fn fetch_oci_once(
             )),
         });
     }
-    let body = collect_body_bounded(token_response, max_bytes, &token_url, OCI_TIMEOUT).await?;
+    let body = collect_body_bounded(token_response, max_bytes, &token_url, deadlines.body).await?;
     let json: serde_json::Value = serde_json::from_slice(&body)
         .map_err(|err| Error::Fetch(format!("token endpoint is not JSON: {err}")))?;
     // gh #308 defect 2: the distribution spec permits `access_token` where
@@ -366,7 +424,8 @@ async fn fetch_oci_once(
     // The retry: the SAME loop, so a 307 to the CDN (the normal ghcr blob
     // shape) is followed rather than reported as `HTTP 307 after
     // authorization` (gh #308 defect 1).
-    let retry = get_following_redirects(client, url, accept, &authorization(token)?).await?;
+    let retry =
+        get_following_redirects(client, url, accept, &authorization(token)?, deadlines).await?;
     if !retry.status().is_success() {
         let status = retry.status();
         // A token was issued and the document still 404s: the registry accepts
@@ -388,22 +447,16 @@ async fn fetch_oci_once(
         });
     }
     let headers = retry.headers().clone();
-    let body = collect_body(retry, max_bytes).await?;
-    let _ = timeout;
+    let body = collect_body_bounded(retry, max_bytes, url, deadlines.body).await?;
     Ok((body, headers))
 }
 
 /// Read a response body to bytes, refusing one over `max_bytes` **while
 /// reading** (gh #308 defect 3): the digest is verified only after the bytes
 /// land, so an unbounded collect is a pre-verification memory hazard.
-pub(super) async fn collect_body(
-    response: hyper::Response<hyper::body::Incoming>,
-    max_bytes: usize,
-) -> Result<Vec<u8>, Error> {
-    collect_body_bounded(response, max_bytes, "", OCI_TIMEOUT).await
-}
-
-/// [`collect_body`] naming the request in its refusals.
+///
+/// The body is its own clock (gh #631, `Deadlines::body`): a read that never
+/// finishes fails inside it instead of hanging the install.
 async fn collect_body_bounded(
     response: hyper::Response<hyper::body::Incoming>,
     max_bytes: usize,
@@ -411,7 +464,7 @@ async fn collect_body_bounded(
     timeout: std::time::Duration,
 ) -> Result<Vec<u8>, Error> {
     use http_body_util::BodyExt as _;
-    let target = if url.is_empty() { "the registry" } else { url };
+    let target = url;
     // A declared length over the cap is refused before reading a byte.
     if let Some(length) = response
         .headers()
@@ -444,7 +497,7 @@ async fn collect_body_bounded(
     match tokio::time::timeout(timeout, read).await {
         Ok(outcome) => outcome,
         Err(_) => Err(Error::Fetch(format!(
-            "{target}: the body did not arrive within {timeout:?} - the registry stalled mid-transfer"
+            "{target}: the body did not arrive within {timeout:?} - the host stalled mid-transfer"
         ))),
     }
 }
@@ -459,29 +512,27 @@ pub(super) async fn fetch_bytes(
     // loop and budget as the OCI path since gh #308: two redirect policies in
     // one file is how the post-401 retry ended up with none.
     let empty = hyper::HeaderMap::new();
-    let work = async {
-        let response = get_following_redirects(client, url, accept, &empty).await?;
-        let status = response.status();
-        let headers = response.headers().clone();
-        if !status.is_success() {
-            return Err(Error::Fetch(format!("{url}: HTTP {status}")));
-        }
-        // Gh #350: bound what one download may retain, and do it while reading
-        // (gh #308). The member ceilings in `read_archive` bound the *expanded*
-        // size; this bounds the bytes that arrive before any of that runs.
-        let body = collect_body_bounded(
-            response,
-            crate::MAX_ARCHIVE_BYTES as usize,
-            url,
-            ARCHIVE_TIMEOUT,
-        )
-        .await?;
-        Ok((body, headers))
+    // The archive's own pair of clocks (gh #631): the same head number as an OCI
+    // request, and the archive body number.
+    let deadlines = Deadlines {
+        head: OCI_HEAD_TIMEOUT,
+        body: ARCHIVE_TIMEOUT,
     };
-    match tokio::time::timeout(ARCHIVE_TIMEOUT, work).await {
-        Ok(outcome) => outcome,
-        Err(_) => Err(Error::Fetch(format!(
-            "{url}: the archive did not arrive within {ARCHIVE_TIMEOUT:?} - the host stalled mid-download"
-        ))),
+    let response = get_following_redirects(client, url, accept, &empty, deadlines).await?;
+    let status = response.status();
+    let headers = response.headers().clone();
+    if !status.is_success() {
+        return Err(Error::Fetch(format!("{url}: HTTP {status}")));
     }
+    // Gh #350: bound what one download may retain, and do it while reading
+    // (gh #308). The member ceilings in `read_archive` bound the *expanded*
+    // size; this bounds the bytes that arrive before any of that runs.
+    let body = collect_body_bounded(
+        response,
+        crate::MAX_ARCHIVE_BYTES as usize,
+        url,
+        deadlines.body,
+    )
+    .await?;
+    Ok((body, headers))
 }
