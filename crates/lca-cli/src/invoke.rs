@@ -202,19 +202,35 @@ pub fn turn_route_probe(cli: &crate::Cli) -> (bool, super::session_cmds::Invocat
 pub fn prepare_turn_input(
     cli: &crate::Cli,
     cwd: &Path,
-) -> Result<(super::session_cmds::Invocation, Vec<PathBuf>), i32> {
+) -> Result<
+    (
+        super::session_cmds::Invocation,
+        super::session_cmds::Attachments,
+    ),
+    i32,
+> {
     let (turn_route, piped) = turn_route_probe(cli);
     if turn_route {
         prepare_invocation(cli, cwd)
     } else {
-        Ok((piped, cli.attach.clone()))
+        // No `@` expansion ran, so the run's attachments are `--attach` alone.
+        Ok((
+            piped,
+            super::session_cmds::Attachments::new(cli.attach.clone()),
+        ))
     }
 }
 
 pub fn prepare_invocation(
     cli: &crate::Cli,
     cwd: &Path,
-) -> Result<(super::session_cmds::Invocation, Vec<PathBuf>), i32> {
+) -> Result<
+    (
+        super::session_cmds::Invocation,
+        super::session_cmds::Attachments,
+    ),
+    i32,
+> {
     use std::io::IsTerminal as _;
     let rpc_mode = cli.mode.as_deref() == Some("rpc");
     let stdin_piped = !std::io::stdin().is_terminal();
@@ -237,17 +253,20 @@ pub fn prepare_invocation(
             return Err(crate::exit::USAGE);
         }
     };
-    let mut attach = cli.attach.clone();
-    attach.extend(file_images.iter().cloned());
+    // Gh #626: one list, built here - `--attach` first, then the `@`-token
+    // images. The interface used to be handed the `@` images alone and dropped
+    // every `--attach`; with one type there is nothing to hand it by mistake.
+    let mut attachments = cli.attach.clone();
+    attachments.extend(file_images);
+    let attachments = super::session_cmds::Attachments::new(attachments);
     Ok((
         super::session_cmds::Invocation {
             stdin_text,
             file_text,
-            file_images,
             stdin_piped,
             stdout_piped,
         },
-        attach,
+        attachments,
     ))
 }
 
@@ -333,7 +352,7 @@ pub fn interactive(
     yolo: bool,
     model: Option<&str>,
     initial: &[String],
-    initial_attachments: &[std::path::PathBuf],
+    initial_attachments: &super::session_cmds::Attachments,
     fork: Option<&str>,
     session_id: Option<&str>,
     allow_host: &[String],
@@ -348,7 +367,7 @@ pub fn interactive(
         yolo,
         model,
         initial,
-        initial_attachments,
+        initial_attachments.as_slice(),
         fork,
         session_id,
         allow_host,

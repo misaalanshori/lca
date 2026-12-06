@@ -62,6 +62,32 @@ pub fn output_mode(cli: &Cli) -> Result<OutputMode, String> {
     }
 }
 
+/// A run's attachments: `--attach` first, then the images `@path` tokens in the
+/// message expanded to. Staged before the turn begins, and **every** turn path -
+/// the interface and headless - takes this type.
+///
+/// Gh #626: these used to be two `Vec<PathBuf>` lists in flight (the `@`-token
+/// images, and the merged attach list), and the interactive path staged the
+/// first one - so every `--attach` image was dropped with no message in the
+/// mode a user is most likely to attach one. They are one value now, built
+/// where the expansion happens: there is no second list to pass by mistake.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attachments(Vec<std::path::PathBuf>);
+
+impl Attachments {
+    /// The paths, in staging order.
+    #[must_use]
+    pub fn new(paths: Vec<std::path::PathBuf>) -> Attachments {
+        Attachments(paths)
+    }
+
+    /// The paths, in staging order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[std::path::PathBuf] {
+        &self.0
+    }
+}
+
 /// What `run` assembled before routing (gh #71): piped stdin already
 /// read, `@file` text already expanded, `@file` images returned
 /// separately for attach staging, and which streams are redirected
@@ -74,8 +100,6 @@ pub struct Invocation {
     pub stdin_text: Option<String>,
     /// Expanded `@file` text, pi's `<file name>` shape (`""` when none).
     pub file_text: String,
-    /// `@file` images for attach staging (headless and TUI alike).
-    pub file_images: Vec<std::path::PathBuf>,
     /// Standard input is not a terminal.
     pub stdin_piped: bool,
     /// Standard output is not a terminal.
@@ -367,6 +391,64 @@ pub(super) fn open_store() -> Result<(SessionStore, PathBuf), i32> {
     Ok((SessionStore::new(data.clone()), data))
 }
 
+/// Whether each stream is **redirected** (the names match the fields the
+/// invocation carries, so no reader has to invert a `!`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tty {
+    /// Standard input is a pipe or a file, not a terminal.
+    pub stdin_piped: bool,
+    /// Standard output is a pipe or a file, not a terminal.
+    pub stdout_piped: bool,
+}
+
+/// The surface a command line asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    /// The interactive interface.
+    Interactive,
+    /// Headless turns in the given output protocol.
+    Headless(OutputMode),
+}
+
+/// Which surface a command line runs on (gh #626): pi's `resolveAppMode` table,
+/// made total so no combination can fall through to the wrong one.
+///
+/// | `--mode` | `-p`/`--prompt` | stdin | stdout | surface |
+/// |---|---|---|---|---|
+/// | `json` | either | either | either | headless, JSON events |
+/// | `rpc` | either | either | either | headless, RPC loop |
+/// | `text`/none | given | either | either | headless, final text |
+/// | `text`/none | none | redirected | either | headless, final text |
+/// | `text`/none | none | terminal | redirected | headless, final text |
+/// | `text`/none | none | terminal | terminal | interactive |
+///
+/// Two rows are the ones that were wrong: `--mode json` with a pipe used to fall
+/// through to the interactive route (which refuses without a terminal, exit 2),
+/// and `--mode json` on a terminal had no stated answer at all. It is pi's: the
+/// mode names the **output**, so JSON means headless JSON wherever it runs - the
+/// prompt comes from `-p`, a positional, or the pipe, and with none of those it
+/// is print mode's own "no prompt given" usage error.
+///
+/// `mode_asked` distinguishes `--mode text` from no mode at all. Both route the
+/// same way today; the parameter exists so a mode that later means "headless on
+/// a terminal" has a place to say so, and so the table reads as the decision
+/// rather than as a by-product of `output_mode`'s default.
+#[must_use]
+pub fn surface_for(tty: Tty, mode: OutputMode, mode_asked: bool, prompt_asked: bool) -> Surface {
+    let _ = mode_asked;
+    match mode {
+        OutputMode::Json => Surface::Headless(OutputMode::Json),
+        OutputMode::Rpc => Surface::Headless(OutputMode::Rpc),
+        OutputMode::Text => {
+            if prompt_asked || tty.stdin_piped || tty.stdout_piped {
+                Surface::Headless(OutputMode::Text)
+            } else {
+                Surface::Interactive
+            }
+        }
+    }
+}
+
 /// Resolve a parsed command line to a route.
 pub fn route(cli: &Cli) -> Route {
     route_with(cli, &Invocation::default())
@@ -392,12 +474,18 @@ pub fn route_with(cli: &Cli, inv: &Invocation) -> Route {
     let mut messages = Vec::new();
     messages.extend(planned.first);
     messages.extend(planned.rest);
-    // Pi's redirect rule: with terminal streams the interface opens
-    // unless `-p` says otherwise; a redirected stream without JSON/RPC
-    // mode means print mode instead.
-    let redirect = inv.stdin_piped || inv.stdout_piped;
-    let structured = cli.mode.as_deref() == Some("json") || cli.mode.as_deref() == Some("rpc");
-    let print_mode = cli.print.is_some() || cli.prompt.is_some() || (redirect && !structured);
+    // Gh #626: which surface this command line asks for is a **total function**
+    // of the mode, whether a prompt was asked for, and whether the streams are
+    // terminals. The table lives in `surface_for`.
+    let surface = surface_for(
+        Tty {
+            stdin_piped: inv.stdin_piped,
+            stdout_piped: inv.stdout_piped,
+        },
+        output_mode(cli).unwrap_or(OutputMode::Text),
+        cli.mode.is_some() || cli.json,
+        cli.print.is_some() || cli.prompt.is_some(),
+    );
 
     // #111: the headless session selector. A `-c`/`-r` contradiction is
     // rejected in `run` before routing (route owns no exit code). A
@@ -422,21 +510,14 @@ pub fn route_with(cli: &Cli, inv: &Invocation) -> Route {
         SessionSelector::New
     };
 
-    // gh #56: `--mode rpc` is headless by itself (a command loop takes
-    // no prompt arguments; the contradiction check rejects those).
-    let rpc = cli.mode.as_deref() == Some("rpc");
-    if (print_mode || rpc) && cli.command.is_none() {
+    if let Surface::Headless(mode) = surface
+        && cli.command.is_none()
+    {
         return Route::Headless {
             messages,
             model: cli.model.clone(),
             session: headless_session,
-            mode: if rpc {
-                OutputMode::Rpc
-            } else if cli.json || cli.mode.as_deref() == Some("json") {
-                OutputMode::Json
-            } else {
-                OutputMode::Text
-            },
+            mode,
         };
     }
     // Gh #110: bare `-r` opens the picker; `--session` and `-r <id>`
@@ -763,6 +844,104 @@ mod invocation_tests {
                 session_id: None,
             }
         );
+    }
+
+    /// The routing table as data: `(args, stdin piped, stdout piped, expected)`.
+    /// Every row is a cell of `surface_for`'s table, named by what a user typed
+    /// and what their shell gave them.
+    ///
+    /// Verifies: gh #626 - the surface is a **function of (mode, prompt, tty)**,
+    /// and the two cells that used to fall through the wrong way are the first
+    /// two: `--mode json` with a pipe (used to be `Route::Interactive`, which
+    /// refuses without a terminal and exits 2) and `--mode json` on a terminal
+    /// (pi's answer: the mode names the output, so it is headless JSON there
+    /// too).
+    #[test]
+    fn the_cli_route_is_a_function_of_mode_and_tty() {
+        type Cell = (&'static [&'static str], bool, bool, OutputMode);
+        let cells: Vec<(Cell, bool)> = vec![
+            // (args, stdin_piped, stdout_piped, mode), and whether that is headless.
+            (
+                (&["lca", "--mode", "json"], true, false, OutputMode::Json),
+                true,
+            ),
+            (
+                (
+                    &["lca", "--mode", "json", "-p", "hi"],
+                    false,
+                    false,
+                    OutputMode::Json,
+                ),
+                true,
+            ),
+            (
+                (&["lca", "--mode", "json"], false, false, OutputMode::Json),
+                true,
+            ),
+            (
+                (
+                    &["lca", "--mode", "json", "review"],
+                    false,
+                    true,
+                    OutputMode::Json,
+                ),
+                true,
+            ),
+            ((&["lca", "review"], false, true, OutputMode::Text), true),
+            ((&["lca", "review"], true, false, OutputMode::Text), true),
+            ((&["lca", "review"], false, false, OutputMode::Text), false),
+            ((&["lca"], false, false, OutputMode::Text), false),
+            (
+                (&["lca", "--mode", "rpc"], true, false, OutputMode::Rpc),
+                true,
+            ),
+            (
+                (&["lca", "--mode", "rpc"], false, false, OutputMode::Rpc),
+                true,
+            ),
+            ((&["lca", "-p", "hi"], false, false, OutputMode::Text), true),
+        ];
+        for ((args, stdin_piped, stdout_piped, mode), headless) in cells {
+            let cli = Cli::parse_from(args);
+            let inv = Invocation {
+                stdin_piped,
+                stdout_piped,
+                ..invocation()
+            };
+            let routed = route_with(&cli, &inv);
+            let label = format!("{args:?} stdin_piped={stdin_piped} stdout_piped={stdout_piped}");
+            if headless {
+                match routed {
+                    Route::Headless { mode: got, .. } => assert_eq!(got, mode, "{label}"),
+                    other => panic!("{label} must be headless, got {other:?}"),
+                }
+            } else {
+                assert!(
+                    matches!(routed, Route::Interactive { .. }),
+                    "{label} must open the interface, got {routed:?}"
+                );
+            }
+        }
+        // The table's own function, for the row that names it: `surface_for`
+        // is total, so no combination is "unhandled".
+        for (stdin_piped, stdout_piped) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let tty = Tty {
+                stdin_piped,
+                stdout_piped,
+            };
+            assert_eq!(
+                surface_for(tty, OutputMode::Json, true, false),
+                Surface::Headless(OutputMode::Json),
+                "json is always headless"
+            );
+            assert_eq!(
+                surface_for(tty, OutputMode::Text, false, true),
+                Surface::Headless(OutputMode::Text),
+                "a prompt is always headless"
+            );
+        }
     }
 
     // Verifies: gh #71 - a redirected stream without JSON/RPC mode means

@@ -19,6 +19,20 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **`--attach` was silently dropped in the interface** (gh #626). `run.rs` handed
+  the interactive path the images that `@path` tokens expanded to, where it meant
+  the run's attachments, so every `--attach` image was thrown away with no message
+  in the one mode a user is most likely to attach one - the headless path was
+  wired correctly, which is why it never showed. The two lists are one value now
+  (`session_cmds::Attachments`, built where the expansion happens) and every turn
+  path takes that type, so there is nothing left to pass by mistake.
+- **`echo hi | lca --mode json` exited 2 instead of printing JSONL** (gh #626). The
+  router computed `print_mode = ... && !structured`, so a structured mode made the
+  redirect rule say "not print mode" and the run landed on the interface, which
+  refuses a redirected stdin. The surface is now a total function of
+  `(mode, prompt, stdin tty, stdout tty)` with the table in `session_cmds::surface_for`
+  and in `docs/headless.md`; `--mode json` is headless JSON wherever it runs, which
+  is pi's rule.
 - **A timed-out fetch left its consent prompt waiting** (gh #634). `webfetch` runs
   the fetch under its `timeout`, and the timeout used to **abandon** the worker:
   when the fetch was blocked in the consent modal for an ungranted host, the tool

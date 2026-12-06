@@ -33,6 +33,24 @@ loop. `--json` stays working as a deprecated alias for `--mode json`
 `--mode` is a usage error, and so is `--mode rpc` with prompt
 arguments or a subcommand (drive the session from stdin instead).
 
+**Which surface runs is a function of the mode, the prompt and the streams**
+(gh #626) - pi's rule, made total so no combination falls through:
+
+| `--mode` | `-p`/`--prompt` | stdin / stdout | surface |
+|---|---|---|---|
+| `json` | either | either | headless, JSON events |
+| `rpc` | either | either | headless, RPC loop |
+| `text` / none | given | either | headless, final text |
+| `text` / none | none | either one redirected | headless, final text |
+| `text` / none | none | both terminals | the interface |
+
+`--mode json` names the **output**, so it is headless JSON wherever it runs -
+including on a terminal, where the prompt comes from `-p`, a positional, or the
+pipe, and where having none of those is print mode's own "no prompt given" usage
+error (exit 2). The defect this replaces: a piped `--mode json` was treated as
+"structured, so not print mode", which routed it to the interface and exited 2
+without a terminal - the one combination a script is most likely to use.
+
 ## The event stream (`--mode json`, `--mode rpc`)
 
 One JSON object per line, each with a `type` field. Stdout carries

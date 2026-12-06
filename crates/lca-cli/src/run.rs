@@ -104,7 +104,11 @@ pub async fn run(cli: Cli) -> i32 {
             cli.yolo,
             model.as_deref(),
             &initial,
-            &invocation.file_images,
+            // Gh #626: the run's attachments (`--attach` **plus** the
+            // `@`-token images). This used to pass the `@` images alone, which
+            // dropped every `--attach` silently; the two lists are distinct
+            // types now, so the mistake cannot compile.
+            &attach,
             fork.as_deref(),
             session_id.as_deref(),
             &cli.allow_host,

@@ -710,7 +710,7 @@ pub async fn headless(
     session: &crate::SessionSelector,
     json: bool,
     cwd: &Path,
-    attachments: &[std::path::PathBuf],
+    attachments: &crate::session_cmds::Attachments,
     yolo: bool,
     allow_host: &[String],
     flags: &crate::CliFlags,
@@ -762,7 +762,7 @@ pub async fn headless(
         // in the user message so a provider without vision still sees
         // that the image exists.
         let (turn_text, attach_hashes) = if index == 0 {
-            match stage_attachments(&store, &session, attachments, message) {
+            match stage_attachments(&store, &session, attachments.as_slice(), message) {
                 Ok(staged) => staged,
                 Err(code) => return code,
             }
