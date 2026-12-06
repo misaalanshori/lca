@@ -498,3 +498,100 @@ fn manifest_parses_the_login_env_override() {
     .expect("parses");
     assert_eq!(manifest.login_env_base_url.as_deref(), Some("X"));
 }
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .arg("-0")
+        .arg(pid.to_string())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn await_pid(file: &std::path::Path) -> u32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            return pid;
+        }
+        assert!(std::time::Instant::now() < deadline, "{}", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+fn await_death(pid: u32, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while alive(pid) {
+        assert!(std::time::Instant::now() < deadline, "{what} (pid {pid})");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+// Verifies: gh #629 §3 - **a guest trap releases only its own call's handles.**
+//
+// A trapped store is dropped without a checkin, so the handles its call created
+// used to sit in the engine's table for the rest of the session: a leaked child
+// process, pty, or socket that outlived the extension. The drain is the call
+// scope's `Drop` (the only place every world's trap path reaches), and the rule is
+// per **call**: call A's held handle must survive call B's trap - releasing it
+// would be the same class of defect in the other direction.
+#[cfg(unix)]
+#[test]
+fn a_guest_trap_releases_only_its_own_calls_handles() {
+    let sandbox = Sandbox::new("trap-drain");
+    let prompt = ScriptedPrompt::new(vec![Decision::Always, Decision::Always]);
+    let env = sandbox.env(prompt);
+    let mut host = ExtHost::new(limits(), env);
+    let extension = host
+        .load(FIXTURE, &manifest_with(FULL_CAPS))
+        .expect("loads");
+    let cap = extension.capabilities();
+
+    // Call A: spawn and keep the handle (the guest reports its id).
+    let pidfile_a = sandbox.root.join("workspace/pid-a");
+    let held = extension
+        .execute(&call_json(&format!(
+            r#"{{"mode":"spawn-hold","program":"sh","args":["-c","echo $$ > {}; sleep 60"],"cwd":"workspace"}}"#,
+            pidfile_a.display()
+        )))
+        .expect("spawn-hold runs");
+    assert_eq!(held.status, ToolResultStatus::Ok, "{}", held.content);
+    let handle: u32 = held
+        .content
+        .split_whitespace()
+        .nth(1)
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_else(|| panic!("the guest reports the handle: {:?}", held.content));
+    let pid_a = await_pid(&pidfile_a);
+    assert_eq!(cap.handle_count(), 1, "call A's child is the only handle");
+
+    // Call B: spawn, then trap. The call never returns.
+    let pidfile_b = sandbox.root.join("workspace/pid-b");
+    let trapped = extension.execute(&call_json(&format!(
+        r#"{{"mode":"spawn-trap","program":"sh","args":["-c","echo $$ > {}; sleep 60"],"cwd":"workspace"}}"#,
+        pidfile_b.display()
+    )));
+    assert!(trapped.is_err(), "the guest trapped: {trapped:?}");
+    let pid_b = await_pid(&pidfile_b);
+
+    // B's child is gone: its handle was the trapped call's, and the drain dropped it.
+    await_death(pid_b, "the trapped call's child was released");
+    // A's handle is untouched: still counted, still the way to stop its child.
+    assert_eq!(
+        cap.handle_count(),
+        1,
+        "only the trapped call's handles were released"
+    );
+    assert!(alive(pid_a), "call A's child is still running");
+    cap.process_kill(handle)
+        .expect("call A's handle survived call B's trap");
+    await_death(
+        pid_a,
+        "call A's child was killed through its surviving handle",
+    );
+}

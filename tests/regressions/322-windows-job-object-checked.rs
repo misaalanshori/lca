@@ -108,7 +108,7 @@ fn job_assign_is_not_reachable_from_spawn_sites() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for file in [
         "crates/lca-tools/src/process.rs",
-        "crates/lca-tools/src/pty.rs",
+        "crates/lca-tools/src/pty/windows.rs",
     ] {
         let source = std::fs::read_to_string(root.join(file)).expect("read");
         assert!(

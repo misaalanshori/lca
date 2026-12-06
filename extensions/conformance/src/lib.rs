@@ -244,7 +244,7 @@ pub struct ModeOutcome {
     pub extras: std::collections::BTreeMap<String, String>,
 }
 
-fn fail(err: CapabilityError) -> ModeOutcome {
+pub(crate) fn fail(err: CapabilityError) -> ModeOutcome {
     ModeOutcome {
         ok: false,
         text: err.text(),
@@ -316,6 +316,19 @@ pub fn run_tool_mode(
     args: &serde_json::Value,
 ) -> ModeOutcome {
     match mode {
+        // Gh #629 §3: hold a live handle, then trap. Guest-only by design - a native
+        // panic would take the host process with it - and it is the shape the trap
+        // drain exists for: the store is dropped without a checkin.
+        "spawn-trap" => {
+            if let (Some(program), Some(cwd)) = (
+                args.get("program").and_then(|v| v.as_str()),
+                args.get("cwd").and_then(|v| v.as_str()),
+            ) {
+                let program_args = string_list(args.get("args"));
+                let _ = cap.process_spawn(program, &program_args, cwd);
+            }
+            panic!("conformance spawn-trap requested")
+        }
         "trap" => panic!("conformance trap requested"),
         "loop" => loop {
             std::hint::spin_loop();
@@ -391,7 +404,7 @@ pub fn mode_and_args(arguments: &str) -> (String, serde_json::Value) {
     (mode, value)
 }
 
-fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
+pub(crate) fn string_list(value: Option<&serde_json::Value>) -> Vec<String> {
     value
         .and_then(|v| v.as_array())
         .map(|items| {
@@ -741,73 +754,14 @@ pub fn run_shared(
             },
             Err(err) => fail(err),
         },
-        "spawn" => {
-            let (Some(program), Some(cwd)) = (
-                args.get("program").and_then(|v| v.as_str()),
-                args.get("cwd").and_then(|v| v.as_str()),
-            ) else {
-                return fail(CapabilityError::Invalid(
-                    "spawn needs program and cwd".to_string(),
-                ));
-            };
-            let program_args = string_list(args.get("args"));
-            let handle = match cap.process_spawn(program, &program_args, cwd) {
-                Ok(handle) => handle,
-                Err(err) => return fail(err),
-            };
-            let mut output = Vec::new();
-            loop {
-                match cap.process_read_stdout(handle, 4096) {
-                    Ok(Some(chunk)) => output.extend_from_slice(&chunk),
-                    Ok(None) => break,
-                    Err(err) => {
-                        let _ = cap.process_kill(handle);
-                        return fail(err);
-                    }
-                }
-            }
-            let code = cap.process_wait(handle).unwrap_or(-1);
-            let _ = cap.process_kill(handle);
-            ModeOutcome {
-                ok: code == 0,
-                text: format!("exit {code} {}", String::from_utf8_lossy(&output).trim()),
-                extras: Default::default(),
-            }
-        }
-        "pty" => {
-            let (Some(program), Some(cwd)) = (
-                args.get("program").and_then(|v| v.as_str()),
-                args.get("cwd").and_then(|v| v.as_str()),
-            ) else {
-                return fail(CapabilityError::Invalid(
-                    "pty needs program and cwd".to_string(),
-                ));
-            };
-            let rows = args.get("rows").and_then(|v| v.as_u64()).unwrap_or(24) as u16;
-            let cols = args.get("cols").and_then(|v| v.as_u64()).unwrap_or(80) as u16;
-            let program_args = string_list(args.get("args"));
-            let handle = match cap.pty_spawn(program, &program_args, cwd, rows, cols) {
-                Ok(handle) => handle,
-                Err(err) => return fail(err),
-            };
-            let mut output = Vec::new();
-            loop {
-                match cap.pty_read(handle, 4096) {
-                    Ok(Some(chunk)) => output.extend_from_slice(&chunk),
-                    Ok(None) => break,
-                    Err(err) => {
-                        let _ = cap.pty_kill(handle);
-                        return fail(err);
-                    }
-                }
-            }
-            let code = cap.pty_wait(handle).unwrap_or(-1);
-            let _ = cap.pty_kill(handle);
-            ModeOutcome {
-                ok: code == 0,
-                text: format!("exit {code} {}", String::from_utf8_lossy(&output).trim()),
-                extras: Default::default(),
-            }
+        // Gh #629 §2: wait on, and kill, a handle another call holds. The capability
+        // row is the real proof; these modes exist so a real pane can drive the
+        // product's own lifecycle (a wait cancelled by the user, then a kill).
+        // The process and pty probes live in `process_modes` (gh #629's second file
+        // split at gate 11): one subject, one file, both delivery modes through the
+        // same functions.
+        "spawn" | "spawn-hold" | "wait-handle" | "kill-handle" | "pty" => {
+            crate::process_modes::run(cap, mode, args)
         }
         "fs-write" => {
             let (Some(scope), Some(path)) = (
@@ -939,6 +893,7 @@ mod command;
 // Gh #353: the declared output schema and its payloads, split off for gate 11
 // with the names re-exported below so `crate::OUTPUT_SCHEMA` and friends keep
 // their paths.
+mod process_modes;
 mod specs;
 mod structured;
 

@@ -59,7 +59,7 @@ fn read(rel: &str) -> String {
 
 /// The unix `read_impl`, which is where the drain phase lives.
 fn read_impl() -> String {
-    let source = read("crates/lca-tools/src/pty.rs");
+    let source = read("crates/lca-tools/src/pty/unix.rs");
     let start = source
         .find("fn read_impl(")
         .expect("the unix read_impl exists");
@@ -76,7 +76,7 @@ fn read_impl() -> String {
 // ceiling; a single `const DRAIN_GRACE: 4ms` cannot be reasoned about at all.
 #[test]
 fn the_drain_phase_is_a_bounded_number_of_attempts() {
-    let source = read("crates/lca-tools/src/pty.rs");
+    let source = read("crates/lca-tools/src/pty/unix.rs");
     for fact in [
         "const DRAIN_STEP: std::time::Duration",
         "const DRAIN_ATTEMPTS: u32",

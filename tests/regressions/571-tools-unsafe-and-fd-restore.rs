@@ -35,7 +35,9 @@ fn sources() -> Vec<(String, String)> {
         "crates/lca-tools/src/lib.rs",
         "crates/lca-tools/src/ops.rs",
         "crates/lca-tools/src/process.rs",
-        "crates/lca-tools/src/pty.rs",
+        "crates/lca-tools/src/pty/mod.rs",
+        "crates/lca-tools/src/pty/unix.rs",
+        "crates/lca-tools/src/pty/windows.rs",
         "crates/lca-tools/src/capabilities/mod.rs",
     ] {
         out.push((path.to_string(), read(path)));
@@ -204,7 +206,7 @@ fn the_nonblocking_flag_is_restored_by_a_guard() {
 // fails to compile rather than quietly breaking the promise.
 #[test]
 fn the_windows_send_impls_carry_a_compile_time_assertion() {
-    let pty = read("crates/lca-tools/src/pty.rs");
+    let pty = read("crates/lca-tools/src/pty/windows.rs");
     assert!(
         pty.contains("unsafe impl Send for Console {}"),
         "the Windows console handle is still asserted Send (WasiView needs it)"

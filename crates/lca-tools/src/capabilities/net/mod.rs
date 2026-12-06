@@ -547,6 +547,7 @@ impl Capabilities {
                 status,
                 headers: response_headers,
                 body: ResponseBody::Live(Box::new(response.into_body())),
+                owner: self.handle_owner(),
             },
         );
         Ok(id)

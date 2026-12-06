@@ -696,6 +696,39 @@ and after the change. A macOS-shaped master (drained yet permanently readable) c
 constructed here — which is exactly why the diagnostic is the deliverable and the bound waits for
 a number from it.
 
+## A ConPTY close waits on its own reader (gh #629 §4)
+
+`ClosePseudoConsole` is not a handle close. It **flushes** whatever the console's
+conversion pipeline still holds into the host-owned output pipe, and it returns only
+once that write has been taken. The pipe holds 64 KiB, and the host's reader is
+`pty.read` — which a caller reaches *after* it has waited, if it waits at all. So a
+child that writes more than 64 KiB and exits before anyone reads leaves the pipe
+full, and the close blocks forever inside a synchronous Win32 call on the same
+thread whose caller is waiting for the session to end. `pty_wait`, `pty_kill` and
+`pty.read`'s end-of-stream branch all call it, so all three could hang, and there is
+no timeout to give a synchronous Win32 call.
+
+The order is therefore **drain, then close, with the drain running during the
+close**: `close_console_drained` starts a scoped thread that reads the output pipe
+until EOF and hands what it reads to the session's `pending` buffer, calls the close
+on the calling thread, and joins. The console's last frames come out (that is what
+the close is waiting for), and `pty.read` serves `pending` before the pipe, so a
+caller that waited first still gets the tail. The buffer is capped at 4 MiB: a child
+that produced more than its reader ever asked for must not grow the session's memory
+without limit, and past that the tail is dropped rather than the session killed.
+
+The same family, fixed beside it: `Console::new` closed no pipes when the second
+`CreatePipe` or the `CreatePseudoConsole` call failed (two kernel objects per failed
+spawn), and `spawn_with_console` leaked its `PROC_THREAD_ATTRIBUTE_LIST` when
+`UpdateProcThreadAttribute` returned zero. Both are closed/freed on every path now,
+the attribute list by a guard so a future early return cannot forget it.
+
+The row is Windows-only, `crates/lca-tools/tests/pty_windows_629.rs`: a `cmd.exe`
+loop writes ~480 KiB and exits immediately, and `pty_wait` must return inside a
+bounded receive (on another thread, because the regression is an infinite block, not
+a slow answer). **It cannot run on a Linux box** — the `windows-latest` leg is its
+only evidence, and that is what the matrix is for.
+
 ## Cancellation is per call, not per extension (gh #627)
 
 A WASM extension hosts up to seventeen **worlds** — a turn's provider, tool,

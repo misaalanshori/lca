@@ -76,7 +76,6 @@ impl CallKind {
 }
 
 /// One guest call's cancellation scope.
-#[derive(Debug)]
 pub(crate) struct CallScope {
     /// The extension's monotonic call counter at checkout: the scope's identity,
     /// and what a diagnostic row reads to tell two calls apart.
@@ -94,12 +93,58 @@ pub(crate) struct CallScope {
     /// scope: that is what makes a cancel reach the call it named instead of
     /// every call the extension has.
     cancelled: AtomicBool,
+    /// The engine this call's handles belong to (gh #629 §3): the scope's `Drop`
+    /// releases them when the call **traps**, because a trapped store is dropped
+    /// without a checkin and the handles it created would otherwise outlive the
+    /// extension's session.
+    caps: std::sync::Arc<lca_tools::Capabilities>,
+    /// The call returned normally and its handles are the guest's to keep. Set by
+    /// `LiveScopes::finish`; a scope that reaches `Drop` without it trapped.
+    finished: AtomicBool,
+}
+
+impl std::fmt::Debug for CallScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallScope")
+            .field("generation", &self.generation)
+            .field("kind", &self.kind)
+            .field("armed_epoch", &self.armed_epoch)
+            .field("cancelled", &self.cancelled.load(Ordering::SeqCst))
+            .field("finished", &self.finished.load(Ordering::SeqCst))
+            .finish_non_exhaustive()
+    }
 }
 
 impl CallScope {
+    /// The scope's generation: the call's identity, and the handle owner it stamps
+    /// (gh #629 §3).
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Whether this call has been cancelled.
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Record that the call returned normally (gh #629 §3).
+    pub(crate) fn finish(&self) {
+        self.finished.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A call that ends without a checkin trapped (or was force-evicted), so the
+/// handles it created are released (gh #629 §3).
+///
+/// This is the only place the drain can live: the store is the scope's last strong
+/// owner, and a trap's whole observable effect is "the store is dropped and
+/// `checkin` never runs". One `Drop` covers every world's trap path without a
+/// guard a new call site could forget.
+impl Drop for CallScope {
+    fn drop(&mut self) {
+        if !self.finished.load(Ordering::SeqCst) {
+            self.caps.release_handles_owned_by(self.generation);
+        }
     }
 }
 
@@ -149,6 +194,7 @@ impl LiveScopes {
         kind: CallKind,
         turn_cancelled: bool,
         epoch_now: impl FnOnce() -> u64,
+        caps: std::sync::Arc<lca_tools::Capabilities>,
     ) -> Arc<CallScope> {
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
         let inherited = kind.is_turn() && turn_cancelled;
@@ -157,6 +203,8 @@ impl LiveScopes {
             kind,
             armed_epoch: epoch_now(),
             cancelled: AtomicBool::new(inherited),
+            caps,
+            finished: AtomicBool::new(false),
         });
         self.last_armed.store(scope.armed_epoch, Ordering::SeqCst);
         let mut live = self.live.lock().unwrap_or_else(|p| p.into_inner());
@@ -183,13 +231,18 @@ impl LiveScopes {
         marked
     }
 
-    /// Finish one call: drop its entry from the live list.
+    /// Finish one call: mark it completed (so its `Drop` does not drain handles)
+    /// and drop its entry from the live list.
     ///
     /// The cancelled bit is not cleared on the way out - the scope is about to
     /// be dropped, and a bit that can still be read by a stale reader is not a
     /// thing any caller holds. What matters is that the *list* forgets it: a
     /// cancel that runs after this moment cannot mark a call that is over.
     pub(crate) fn finish(&self, scope: &CallScope) {
+        // Gh #629 §3: the call returned, so its handles are its own to keep. This
+        // must happen before the scope drops, or every successful call would drain
+        // what it deliberately left open.
+        scope.finish();
         let mut live = self.live.lock().unwrap_or_else(|p| p.into_inner());
         live.retain(|weak| {
             weak.upgrade()
@@ -217,6 +270,30 @@ mod tests {
     //! store's callback needs a loaded component).
     use super::*;
 
+    /// A bare engine for the scope unit rows: they exercise the scope mechanism,
+    /// not a capability, so empty grants and paths that are never touched are
+    /// enough. The engine is what a trapped call would drain handles from.
+    fn caps() -> std::sync::Arc<lca_tools::Capabilities> {
+        use std::path::PathBuf;
+        std::sync::Arc::new(lca_tools::Capabilities::new(
+            "scope-unit",
+            lca_tools::CapabilityGrants::default(),
+            lca_permissions::ScopeRoots {
+                workspace: PathBuf::from("/nonexistent/workspace"),
+                private: PathBuf::from("/nonexistent/private"),
+                home_config: PathBuf::from("/nonexistent/config"),
+                temp: PathBuf::from("/nonexistent/tmp"),
+                state_dir: PathBuf::from("/nonexistent/state"),
+            },
+            std::sync::Arc::new(std::sync::Mutex::new(
+                lca_permissions::SharedPrompt::default(),
+            )),
+            std::sync::Arc::new(std::sync::Mutex::new(lca_permissions::GrantStore::empty())),
+            PathBuf::from("/nonexistent/workspace"),
+            None,
+        ))
+    }
+
     // Verifies: gh #627 - **a cancel marks turn scopes and leaves out-of-turn
     // ones alone.** Marking every scope is the "sibling assassination" row of the
     // issue: a UI render or an inbound request that happens to be running while
@@ -224,8 +301,8 @@ mod tests {
     #[test]
     fn a_cancel_marks_turn_scopes_and_leaves_out_of_turn_ones_alone() {
         let live = LiveScopes::default();
-        let turn = live.begin(CallKind::Turn, false, || 7);
-        let out = live.begin(CallKind::OutOfTurn, false, || 7);
+        let turn = live.begin(CallKind::Turn, false, || 7, caps());
+        let out = live.begin(CallKind::OutOfTurn, false, || 7, caps());
         assert_eq!(live.cancel_turn_calls(), 1, "one live turn call, one mark");
         assert!(turn.is_cancelled());
         assert!(
@@ -248,8 +325,8 @@ mod tests {
     #[test]
     fn only_a_turn_call_inherits_a_pending_turn_cancel() {
         let live = LiveScopes::default();
-        let turn = live.begin(CallKind::Turn, true, || 7);
-        let out = live.begin(CallKind::OutOfTurn, true, || 7);
+        let turn = live.begin(CallKind::Turn, true, || 7, caps());
+        let out = live.begin(CallKind::OutOfTurn, true, || 7, caps());
         assert!(turn.is_cancelled(), "the turn's own work aborts");
         assert!(!out.is_cancelled(), "everything else runs");
     }
@@ -261,7 +338,7 @@ mod tests {
     #[test]
     fn the_deadline_answer_is_the_calls_own_cancellation() {
         let live = LiveScopes::default();
-        let live_call = live.begin(CallKind::Turn, false, || 1);
+        let live_call = live.begin(CallKind::Turn, false, || 1, caps());
         assert!(
             matches!(
                 deadline_action(Some(&live_call)),

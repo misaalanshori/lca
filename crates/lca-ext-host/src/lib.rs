@@ -840,14 +840,20 @@ impl Inner {
         // let cancellation consume it (ADR-0014: the host, not the guest,
         // decides when the deadline passes).
         let turn_cancelled = self.turn_cancel.load(Ordering::SeqCst);
-        let scope = self
-            .scopes
-            .begin(kind, turn_cancelled, || self.epoch.load(Ordering::SeqCst));
+        let scope = self.scopes.begin(
+            kind,
+            turn_cancelled,
+            || self.epoch.load(Ordering::SeqCst),
+            self.cap.clone(),
+        );
         let inherited = scope.is_cancelled();
         // The epoch the scope armed against is recorded before the deadline is
         // installed, so the two cannot disagree: `set_epoch_deadline(1)` means
         // "one tick past the epoch I just read".
         store.set_epoch_deadline(1);
+        // Gh #629 §3: handles created during this call carry its generation, so a
+        // trap (which drops the store without a checkin) can release exactly them.
+        self.cap.set_handle_owner(scope.generation());
         store.data_mut().scope = Some(scope);
         store
             .set_fuel(self.limits.fuel_per_call)
@@ -874,6 +880,10 @@ impl Inner {
         if let Some(scope) = scope {
             self.scopes.finish(&scope);
         }
+        // The call is over: handles created by anything that follows (a host-side
+        // spawn, a native call on this engine) belong to the engine, not to a call
+        // that has already returned (gh #629 §3).
+        self.cap.set_handle_owner(0);
     }
 
     fn build_store(&self, kind: CallKind) -> Result<Store<HostState>, CallError> {

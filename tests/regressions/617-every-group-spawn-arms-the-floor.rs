@@ -37,7 +37,7 @@ const SEAMS: [(&str, &str); 3] = [
         "the tree seam and the interactive handoff both arm a DeathWatch here",
     ),
     (
-        "crates/lca-tools/src/pty.rs",
+        "crates/lca-tools/src/pty/unix.rs",
         "the pty session arms a DeathWatch beside its slave, and refuses a session \
          whose tree it cannot kill",
     ),

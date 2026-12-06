@@ -70,7 +70,8 @@ exclude_globs = [
     # OS glue where a mutation hangs a worker instead of failing a test, or the
     # mutation is unviable/undefined. A flipped EOF/poll/termination condition
     # makes a child process never exit: a timeout, a lost cycle.
-    "crates/lca-tools/src/pty.rs", # pty read/poll loop: a flipped EOF blocks forever
+    "crates/lca-tools/src/pty/unix.rs", # pty read/poll loop: a flipped EOF blocks forever
+    "crates/lca-tools/src/pty/windows.rs", # ConPTY close: a missing drain deadlocks forever
     "crates/lca-permissions/src/owner_only.rs", # Win32 FFI: unviable or UB (moved here by gh #630)
     "crates/lca-tui/src/engine/sys.rs", # termios/ioctl FFI and the stdin read loop
     "crates/lca-tui/src/engine/crash.rs", # the panic hook: a mutant hook eats the report
