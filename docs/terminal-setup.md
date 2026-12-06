@@ -215,6 +215,35 @@ A **typed** `[` is still text, so filtering for `[draft]` works; and a bracketed
 paste fills the field with its payload whether the terminal delivers it whole or in
 pieces.
 
+### A paste whose end never arrives still expires (gh #638)
+
+A bracketed paste starts with `\x1b[200~` and ends with `\x1b[201~`. If the end
+marker is lost - an SSH hiccup, a tmux detach, a sender that writes one marker and
+not the other - the parser used to stay inside the paste **for ever**: every later
+byte, `Ctrl+C` included, was appended to a buffer nothing delivered, so the
+interface looked frozen and the only way out was killing the process.
+
+Two promises now hold, and both are about recovery rather than about pastes:
+
+- **An open paste goes quiet for 500 ms and then is delivered.** The window is
+  measured from the last byte that arrived, so a long paste still transferring is
+  never cut short; only one that has stopped is ended. The text you pasted is
+  delivered **as a paste** (the terminal already handed it over; throwing it away
+  would lose it), and the composer takes it exactly as it takes a normal paste. A
+  stray `\x1b[201~` that turns up afterwards is an unknown sequence and is ignored,
+  so it cannot type into your prompt.
+- **`Ctrl+C` inside a paste is an interrupt, not text.** `\x03` is the one byte
+  where "we are pasting, so take it literally" is wrong - it is the keystroke you
+  reach for when something looks stuck - so it ends the paste (everything before
+  it is the paste) and then does what `Ctrl+C` always does. Outside a paste,
+  nothing changes: a `\x03` in a file you paste through the terminal is still
+  read as a paste's content only if it arrives **before** the marker pair closes,
+  which is exactly the case this rule ends.
+
+Nothing else about pasting changes: a paste with both markers is verbatim, tmux's
+CSI-u re-encoding inside a paste is still decoded, and a multi-line paste never
+submits.
+
 The same rule protects the **prompt** from the terminal's own answers. Startup
 queries (keyboard flags, device attributes, background colour) can be split across
 two packets by a slow SSH link or by a multiplexer, and a half-arrived answer used

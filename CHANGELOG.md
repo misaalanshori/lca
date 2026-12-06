@@ -19,6 +19,20 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A bracketed paste whose end marker never arrived froze the keyboard for ever**
+  (gh #638). The parser entered paste mode on `\x1b[200~`, moved every later byte
+  into a paste buffer, and cleared its own buffer — so it reported no pending
+  timeout, the reader loop never flushed, and `Ctrl+C`, `Esc` and typing all went
+  into a buffer nothing would deliver. One dropped `\x1b[201~` (an SSH hiccup, a
+  tmux detach, a malformed sender) left killing the process as the only recovery.
+  An open paste now reports a **500 ms idle window** measured from its last byte;
+  when it expires the text is delivered as the paste it was — the terminal already
+  handed it over, so discarding it would lose a paste — and ordinary input
+  resumes. `Ctrl+C` **inside** a paste is an interrupt rather than paste content:
+  it ends the paste and then behaves as `Ctrl+C` always does. `clear()` now resets
+  the whole parser (no open paste, no half-decoded codepoint, no reply tail
+  survives into the next input) and `flush()` works from every state, including
+  the empty buffer a paste leaves behind.
 - **The web interface's own page could not load** (gh #626). The URL the session
   notice prints (`http://127.0.0.1:<port>/?token=…`) hit `/`, which has no session
   and extension segment and answered `404`, and a page's CSS/JS sub-resources

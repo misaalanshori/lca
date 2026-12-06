@@ -60,6 +60,18 @@ pub const REPLY_TAIL_MAX_CHARS: usize = 64;
 const BRACKETED_PASTE_START: &str = "\x1b[200~";
 const BRACKETED_PASTE_END: &str = "\x1b[201~";
 
+/// `Ctrl+C`, the one control byte that is never paste content (gh #638): inside
+/// a paste it ends the paste and is delivered as the interrupt it is.
+const CTRL_C: char = '\x03';
+
+/// How an open paste ends (gh #638): its terminator arrived, or an interrupt did.
+enum PasteExit {
+    /// Offset of `\x1b[201~`.
+    Terminator(usize),
+    /// Offset of the `\x03`.
+    Interrupt(usize),
+}
+
 /// One event emitted by [`StdinBuffer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StdinEvent {
@@ -532,14 +544,37 @@ fn extract_complete_sequences(buffer: &str) -> (Vec<String>, String) {
     (sequences, String::new())
 }
 
+/// How long an open bracketed paste waits for its terminator before the text it
+/// has is delivered as a paste and the parser returns to ordinary input
+/// (gh #638).
+///
+/// A real bracketed paste ends with `\x1b[201~` in the same burst as its content,
+/// so half a second of silence means the terminator is not coming: a dropped
+/// terminator (an SSH hiccup, a tmux detach, a malformed sender) used to leave
+/// the parser inside the paste **for ever**, with every later byte - `Ctrl+C`
+/// included - appended to a buffer nothing would ever deliver. The safest
+/// reading of a paste whose end was lost is "the user's text did arrive": the
+/// bytes were already delivered by the terminal, so they are delivered here as a
+/// [`StdinEvent::Paste`] (a discard would lose a paste, which is worse).
+///
+/// 500 ms is the window: it is long above the inter-chunk gap of a real paste
+/// over a slow link, and short enough that recovery is unnoticeable. A paste
+/// that is still arriving keeps refreshing the read loop's clock, so a long
+/// paste is never cut short - only one that has gone **quiet**.
+pub const PASTE_IDLE_TIMEOUT_MS: u64 = 500;
+
 /// Buffers stdin input and emits complete sequences. See the module docs.
 #[derive(Debug, Clone)]
 pub struct StdinBuffer {
     buffer: String,
     sequence_timeout_ms: u64,
     escape_timeout_ms: u64,
-    paste_mode: bool,
-    paste_buffer: String,
+    /// An open bracketed paste and the bytes it has accumulated (gh #638).
+    ///
+    /// `Some` **is** "inside a paste": the old bool plus a parallel string could
+    /// disagree, and the pair is what made an unterminated paste invisible -
+    /// `buffer` was empty, so nothing armed the timeout.
+    paste: Option<String>,
     pending_kitty_printable_codepoint: Option<u32>,
     /// How many reply heads have been discarded (gh #366 gap 3). A counter, not
     /// a flag, so a test can say "the drop happened" rather than "nothing was
@@ -571,8 +606,7 @@ impl StdinBuffer {
             buffer: String::new(),
             sequence_timeout_ms: DEFAULT_SEQUENCE_TIMEOUT_MS,
             escape_timeout_ms: DEFAULT_ESCAPE_TIMEOUT_MS,
-            paste_mode: false,
-            paste_buffer: String::new(),
+            paste: None,
             pending_kitty_printable_codepoint: None,
             discarded_fragments: 0,
             reply_tail: None,
@@ -626,19 +660,38 @@ impl StdinBuffer {
 
     fn drain(&mut self) -> Vec<StdinEvent> {
         let mut events = Vec::new();
-        if self.paste_mode {
-            self.paste_buffer
-                .push_str(&std::mem::take(&mut self.buffer));
-            if let Some(end) = self.paste_buffer.find(BRACKETED_PASTE_END) {
-                let content = self.paste_buffer[..end].to_string();
-                let remaining = self.paste_buffer[end + BRACKETED_PASTE_END.len()..].to_string();
-                self.paste_mode = false;
-                self.paste_buffer.clear();
-                self.pending_kitty_printable_codepoint = None;
-                events.push(StdinEvent::Paste(content));
-                if !remaining.is_empty() {
-                    events.extend(self.process(&remaining));
+        if let Some(mut paste) = self.paste.take() {
+            paste.push_str(&std::mem::take(&mut self.buffer));
+            // Two ways out of a paste, and the earlier one wins: the terminator,
+            // or an interrupt. `Ctrl+C` is not text (gh #638) - a pasted `\x03`
+            // is the one byte where "we are pasting, so take it literally" is
+            // wrong, because it is the keystroke a user reaches for when the
+            // interface looks stuck.
+            let exit = match (paste.find(BRACKETED_PASTE_END), paste.find(CTRL_C)) {
+                (Some(end), Some(at)) if at < end => PasteExit::Interrupt(at),
+                (Some(end), _) => PasteExit::Terminator(end),
+                (None, Some(at)) => PasteExit::Interrupt(at),
+                (None, None) => {
+                    // Still inside the paste: keep the text and wait for the
+                    // terminator, the idle window, or an interrupt.
+                    self.paste = Some(paste);
+                    return events;
                 }
+            };
+            let (content, remaining) = match exit {
+                PasteExit::Terminator(end) => (
+                    paste[..end].to_string(),
+                    paste[end + BRACKETED_PASTE_END.len()..].to_string(),
+                ),
+                // The text before the interrupt is the paste; the interrupt and
+                // everything after it are ordinary input, so the `\x03` reaches
+                // the key layer as the interrupt it is.
+                PasteExit::Interrupt(at) => (paste[..at].to_string(), paste[at..].to_string()),
+            };
+            self.pending_kitty_printable_codepoint = None;
+            events.push(StdinEvent::Paste(content));
+            if !remaining.is_empty() {
+                events.extend(self.process(&remaining));
             }
             return events;
         }
@@ -654,8 +707,7 @@ impl StdinBuffer {
             self.pending_kitty_printable_codepoint = None;
             let after = self.buffer[start + BRACKETED_PASTE_START.len()..].to_string();
             self.buffer.clear();
-            self.paste_mode = true;
-            self.paste_buffer = after;
+            self.paste = Some(after);
             // Recurse into the paste branch to handle data already present.
             return {
                 let mut more = self.drain();
@@ -762,6 +814,11 @@ impl StdinBuffer {
     /// After how long the caller should call `flush` when no further data
     /// arrives. `None` when the buffer is empty.
     pub fn pending_timeout_ms(&self) -> Option<u64> {
+        // An open paste pends too, even with `buffer` empty: the window is what
+        // makes a paste whose terminator never arrived recoverable (gh #638).
+        if self.paste.is_some() {
+            return Some(PASTE_IDLE_TIMEOUT_MS);
+        }
         if self.buffer.is_empty() {
             return None;
         }
@@ -798,6 +855,24 @@ impl StdinBuffer {
     /// rest of that reply - which now arrives as ordinary characters - is
     /// dropped too. Anything else is the user's input and is delivered.
     pub fn flush(&mut self) -> Vec<StdinEvent> {
+        // Gh #638: an open paste is flushed as the paste it was. This is the
+        // recovery path for a lost terminator, so it must work from every state
+        // - the old `flush` returned early on an empty `buffer`, which is
+        // exactly the state a paste leaves behind.
+        if let Some(paste) = self.paste.take() {
+            let mut events = Vec::with_capacity(2);
+            if !paste.is_empty() {
+                events.push(StdinEvent::Paste(paste));
+            }
+            events.extend(self.flush_remainder());
+            return events;
+        }
+        self.flush_remainder()
+    }
+
+    /// The ordinary timeout path: the incomplete remainder of an escape
+    /// sequence, judged as a reply prefix or as the user's own bytes.
+    fn flush_remainder(&mut self) -> Vec<StdinEvent> {
         if self.buffer.is_empty() {
             return Vec::new();
         }
@@ -820,12 +895,36 @@ impl StdinBuffer {
         self.reply_tail.is_some_and(|(_, left)| left > 0)
     }
 
-    /// Discard all buffered state.
+    /// Discard all buffered state: back to [`StdinBuffer::new`]'s parser state.
+    ///
+    /// Gh #638: this used to forget two fragments, so they survived a clear and
+    /// landed in the next input - a half-decoded `partial_utf8` glued itself to
+    /// the next keystroke, and an open `reply_tail` swallowed it as the rest of a
+    /// terminal reply. An open paste is dropped too: a clear means the
+    /// conversation moved on, and the paste belonged to the old one.
+    ///
+    /// After a clear nothing is pending - `pending_timeout_ms()` is `None`,
+    /// `flush()` is empty - which is the state a fresh buffer is in. The
+    /// **next** byte arriving re-arms the ordinary timeout exactly as it does on
+    /// a new buffer: `clear` restores the parser, it does not switch it off.
+    ///
+    /// `discarded_fragments` is deliberately **not** reset: it is a tally of
+    /// what this buffer dropped, not parser state, and a clear has not
+    /// un-discarded anything.
     pub fn clear(&mut self) {
         self.buffer.clear();
-        self.paste_mode = false;
-        self.paste_buffer.clear();
+        self.paste = None;
         self.pending_kitty_printable_codepoint = None;
+        self.reply_tail = None;
+        self.partial_utf8 = lca_protocol::Utf8Stream::new();
+    }
+
+    /// Whether a bracketed paste is open (a test and diagnostic view: the state
+    /// itself is private, and "we are inside a paste" is what an operator wants
+    /// to know when the composer looks stuck).
+    #[must_use]
+    pub fn in_paste(&self) -> bool {
+        self.paste.is_some()
     }
 
     /// The current incomplete remainder.
@@ -939,6 +1038,12 @@ mod reply_fragment_tests;
 #[cfg(test)]
 #[path = "stdin_buffer/recovery_tests.rs"]
 mod recovery_tests;
+
+// Gh #638: the paste state machine - the idle window, the interrupt, and what a
+// clear restores.
+#[cfg(test)]
+#[path = "stdin_buffer/paste_tests.rs"]
+mod paste_tests;
 
 #[cfg(test)]
 mod tests {
