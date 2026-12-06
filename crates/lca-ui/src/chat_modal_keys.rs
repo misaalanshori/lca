@@ -310,7 +310,17 @@ impl Chat {
         // The `/trust` picker owns the keyboard while open (ADR-0039).
         if let Some(mut picker) = self.trust_picker.take() {
             match key {
-                Some("escape") => {}
+                Some("escape") => {
+                    // Gh #636 §2: the **startup** question cannot be closed
+                    // without an answer - doing that would leave the launch
+                    // gate holding a question nobody can see, and every key
+                    // behind it dead. Escape is the non-trusting,
+                    // non-persisting answer: the same choice the startup row
+                    // offers, reached by the key a reader presses to back out.
+                    if self.startup.is_awaiting() {
+                        self.answer_trust(TrustChoice::Session(false));
+                    }
+                }
                 Some("enter") => {
                     let choice = match picker.selected {
                         0 => TrustChoice::Persist(true),
@@ -318,10 +328,7 @@ impl Chat {
                         2 => TrustChoice::Persist(false),
                         _ => TrustChoice::Session(false),
                     };
-                    self.say(match &self.world.options.hooks.trust_apply {
-                        Some(apply) => apply(choice),
-                        None => "trust is not configurable in this host".to_string(),
-                    });
+                    self.answer_trust(choice);
                 }
                 Some("up") | Some("k") => {
                     picker.selected = picker.selected.saturating_sub(1);

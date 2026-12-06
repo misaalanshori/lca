@@ -438,6 +438,10 @@ pub struct Chat {
     pub tree_picker: Option<TreePicker>,
     /// The open `/trust` picker, when any (ADR-0039).
     pub trust_picker: Option<TrustPicker>,
+    /// Where the launch is in its sequence (gh #636 §2). `AwaitingTrust` means
+    /// the folder-trust question is unanswered and everything the launch asked
+    /// for is queued behind it, so a picker cannot be opened over the question.
+    pub(crate) startup: crate::startup::StartupGate,
     /// The running `!`/`!!` command, when any (R4).
     pub shell: Option<ShellRun>,
     /// The open `/resume` session picker (R2).
@@ -662,7 +666,19 @@ impl Chat {
             install_consent: None,
             grants_picker: None,
             tree_picker: None,
-            trust_picker: trust_prompt.then_some(TrustPicker { selected: 0 }),
+            // Gh #636 §2: the startup question opens on the **non-trusting**
+            // row. This picker appears unbidden, so `Enter` - the key a reader
+            // presses to get past a prompt - must not authorise anything,
+            // durable or otherwise; a trust decision is made deliberately or not
+            // at all. `/trust` (typed on purpose) still opens on row 0.
+            trust_picker: trust_prompt.then_some(TrustPicker {
+                selected: crate::chat_pickers::TRUST_STARTUP_DEFAULT,
+            }),
+            startup: if trust_prompt {
+                crate::startup::StartupGate::awaiting()
+            } else {
+                crate::startup::StartupGate::Ready
+            },
             shell: None,
             resume_picker: None,
             fork_picker: None,

@@ -343,6 +343,13 @@ impl Chat {
     /// (gh #636 §1). `Layer::Panel` is skipped: it is composited but owns no
     /// keyboard, so a panel never answers "who is on top".
     pub fn top_overlay(&self) -> Option<OverlayKind> {
+        // Gh #636 §2: while the folder-trust question is unanswered it is the
+        // only question. The gate already stops the launch from opening a
+        // picker behind it; this is the second half - if some path still sets
+        // a field, the pointer must still be answered by the trust picker.
+        if self.startup.is_awaiting() && self.trust_picker.is_some() {
+            return Some(OverlayKind::Trust);
+        }
         OVERLAYS
             .iter()
             .rev()

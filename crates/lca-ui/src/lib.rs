@@ -101,6 +101,8 @@ mod run_status;
 mod run_terminal;
 pub(crate) mod run_terminal_cooked;
 pub mod separator;
+/// The launch sequence (gh #636 §2): trust is answered before anything opens.
+pub mod startup;
 pub mod startup_header;
 pub mod state;
 mod state_hooks;
@@ -140,6 +142,7 @@ pub use lca_tui::widgets::markdown::{
 };
 pub use run::run;
 pub use separator::{CompactionReason, Separator, SeparatorState};
+pub use startup::{Deferred, StartupGate};
 pub use state::{
     Action, CacheMissNotice, ClipboardWriter, CommandInvoker, DialogExchange, DialogModal,
     LabelRecord, LoginCancel, LoginComplete, LoginConfirm, LoginNext, LoginPick, LoginPoll,

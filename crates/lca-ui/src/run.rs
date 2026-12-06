@@ -686,9 +686,10 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
     // The `!`/`!!` path reaches its waker through `UiState`.
     chat.world.waker = Some(waker.clone());
     // Gh #110: bare `-r` opens the session picker over the fresh
-    // session instead of starting on it.
+    // session instead of starting on it. Gh #636 §2: unless the folder-trust
+    // question is up, in which case it queues behind the answer.
     if chat.world.options.open_resume_picker {
-        chat.open_resume_picker();
+        chat.open_resume_picker_or_defer();
     }
     // gh #66: a bad keybindings file is loud from the first frame.
     if let Some(notice) = keybinding_notice {
@@ -696,11 +697,10 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
     }
     if !initial_messages.is_empty() {
         let first = initial_messages.remove(0);
-        chat.transcript.push_user(first.clone());
-        chat.submit_live(first);
-        for message in initial_messages {
-            chat.queue_submit(message, lca_protocol::SubmitMode::FollowUp);
-        }
+        // Gh #636 §2: a launch prompt is the user's own words, but it still
+        // waits for the trust answer - otherwise the question is answered
+        // under a turn nobody can see it through.
+        chat.start_launch_prompts(first, initial_messages);
     }
     // Gh #400 (type-while-loading): the host may have taken the terminal
     // before the expensive startup load, so raw mode and the reader were live

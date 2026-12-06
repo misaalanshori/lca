@@ -155,6 +155,16 @@ pub const TRUST_OPTIONS: &[&str] = &[
     "Do not trust (this session only)",
 ];
 
+/// The row the **startup** trust prompt opens on (gh #636 §2).
+///
+/// The last row: do not trust, and remember nothing. The startup prompt appears
+/// unbidden, so the keystroke a reader uses to get past an unexpected question
+/// (`Enter`) must not authorise anything - neither a persisted decision nor a
+/// session one - because a trust decision is what decides whether a clone's
+/// `MEMORY.md`, `.cursorrules` and `.lca/skills/**` reach the system prompt
+/// (gh #634). `/trust`, typed on purpose, still opens on row 0.
+pub const TRUST_STARTUP_DEFAULT: usize = 3;
+
 /// The `/thinking` picker: the session's reasoning level (R1). Row 0 is
 /// "unset" (the provider's own default); the rest are pi's levels with
 /// their cost/latency descriptions.
