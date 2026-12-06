@@ -94,16 +94,14 @@ fn a_child_that_writes_past_the_pipe_capacity_does_not_deadlock_the_close() {
         let outcome = waiting.pty_wait(handle);
         let _ = tx.send((outcome, started.elapsed()));
     });
+    // Under nextest's own 120 s terminate, so a regression reports an assertion here
+    // rather than the harness killing the binary.
     let (outcome, elapsed) = rx
-        .recv_timeout(Duration::from_secs(120))
-        .expect("the close drained the console instead of deadlocking on it");
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the wait drained the console while polling and the close returned");
     let code = outcome.expect("the wait reports the exit");
     assert!(
-        elapsed < Duration::from_secs(60),
+        elapsed < Duration::from_secs(30),
         "the session ends in bounded time, took {elapsed:?} (exit {code})"
-    );
-    assert!(
-        elapsed < Duration::from_secs(60),
-        "exit {code} arrived without the close blocking"
     );
 }

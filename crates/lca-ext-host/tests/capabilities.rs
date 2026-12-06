@@ -573,7 +573,7 @@ fn a_guest_trap_releases_only_its_own_calls_handles() {
     // Call B: spawn, then trap. The call never returns.
     let pidfile_b = sandbox.root.join("workspace/pid-b");
     let trapped = extension.execute(&call_json(&format!(
-        r#"{{"mode":"spawn-trap","program":"sh","args":["-c","echo $$ > {}; sleep 60"],"cwd":"workspace"}}"#,
+        r#"{{"mode":"spawn-trap","program":"sh","args":["-c","echo $$ > {}; echo up; sleep 60"],"cwd":"workspace"}}"#,
         pidfile_b.display()
     )));
     assert!(trapped.is_err(), "the guest trapped: {trapped:?}");

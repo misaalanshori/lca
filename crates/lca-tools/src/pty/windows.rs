@@ -485,10 +485,68 @@ const PENDING_CAP: usize = 4 * 1024 * 1024;
 /// `pending`, so waiting first and reading after still delivers the tail. The
 /// close is idempotent (`hpc.take`), so a second call is a no-op with no thread.
 #[cfg(windows)]
+/// Bytes the console has already written to `output`, without blocking.
+///
+/// `None` means the console side is gone (a broken pipe); `Some(0)` means simply
+/// nothing yet. The primitive `read_impl` already uses for the same reason.
+#[allow(unsafe_code)] // the peek is over an owned pipe end; see the SAFETY note
+fn peek_available(reader: &std::fs::File) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    let mut available: u32 = 0;
+    // SAFETY: the handle belongs to `reader`, which the caller holds for the call;
+    // the buffer arguments are optional and passed null; `&mut available` is a local
+    // `u32` the API only writes.
+    let ok = unsafe {
+        windows_sys::Win32::System::Pipes::PeekNamedPipe(
+            reader.as_raw_handle(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut available,
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(available)
+}
+
+/// Move whatever is available from `reader` into `out`, bounded by
+/// [`PENDING_CAP`]. `None` is a broken pipe, `Some(false)` nothing to move.
+fn drain_once(reader: &mut &std::fs::File, out: &mut Vec<u8>) -> Option<bool> {
+    use std::io::Read as _;
+    let available = peek_available(reader)?;
+    if available == 0 {
+        return Some(false);
+    }
+    let mut chunk = [0u8; 8192];
+    match reader.read(&mut chunk) {
+        Ok(0) | Err(_) => None,
+        Ok(read) => {
+            let room = PENDING_CAP.saturating_sub(out.len());
+            out.extend_from_slice(&chunk[..read.min(room)]);
+            Some(true)
+        }
+    }
+}
+
+/// Move everything the console has already written into `pending`, without
+/// blocking (gh #629 §4).
+///
+/// The wait path calls this on every poll. A pty child that writes more than the
+/// output pipe holds **blocks on its own output and never exits**, so a wait that
+/// reads nothing can never observe an exit - and the close that would drain it is
+/// only reached after the exit. That deadlock the close-time drain alone cannot fix,
+/// which is what CI 47599799657 measured: the row timed out with the child still
+/// writing.
+fn drain_available(inner: &mut Inner) {
+    let Inner {
+        output, pending, ..
+    } = inner;
+    let mut reader: &std::fs::File = output;
+    while drain_once(&mut reader, pending) == Some(true) {}
+}
+
 #[allow(unsafe_code)] // the peek is over an owned pipe end; see the SAFETY note
 pub(super) fn close_console_drained(inner: &mut Inner) {
-    use std::io::Read as _;
-    use std::os::windows::io::AsRawHandle;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     if inner.console.is_closed() {
@@ -514,44 +572,22 @@ pub(super) fn close_console_drained(inner: &mut Inner) {
         let closed = &closed;
         scope.spawn(move || {
             let mut reader = &*output;
-            // The raw handle is taken **inside** the thread: a `*mut c_void` is not
-            // `Send`, and the `&File` it comes from is.
-            let handle = reader.as_raw_handle();
-            let mut chunk = [0u8; 8192];
             loop {
-                let mut available: u32 = 0;
-                // SAFETY: `handle` is this session's live output pipe end (held by
-                // `inner` for the whole call), the buffer arguments are optional and
-                // passed null, and `&mut available` is a local `u32` the API writes.
-                let ok = unsafe {
-                    windows_sys::Win32::System::Pipes::PeekNamedPipe(
-                        handle,
-                        std::ptr::null_mut(),
-                        0,
-                        std::ptr::null_mut(),
-                        &mut available,
-                        std::ptr::null_mut(),
-                    )
+                let moved = {
+                    let mut out = sink.lock().unwrap_or_else(|poison| poison.into_inner());
+                    drain_once(&mut reader, &mut out)
                 };
-                if ok == 0 {
-                    // The console side is gone (broken pipe): nothing more can come.
-                    return;
-                }
-                if available > 0 {
-                    match reader.read(&mut chunk) {
-                        Ok(0) | Err(_) => return,
-                        Ok(read) => {
-                            let mut out = sink.lock().unwrap_or_else(|poison| poison.into_inner());
-                            let room = PENDING_CAP.saturating_sub(out.len());
-                            out.extend_from_slice(&chunk[..read.min(room)]);
+                match moved {
+                    Some(true) => {}
+                    // The console side is gone: nothing more can come.
+                    None => return,
+                    Some(false) => {
+                        if closed.load(Ordering::SeqCst) {
+                            return;
                         }
+                        std::thread::sleep(std::time::Duration::from_millis(2));
                     }
-                    continue;
                 }
-                if closed.load(Ordering::SeqCst) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(2));
             }
         });
         console.close();
@@ -666,6 +702,10 @@ pub(super) fn wait_impl(inner: &mut Inner) -> std::io::Result<i32> {
 
 #[cfg(windows)]
 pub(super) fn try_wait_impl(inner: &mut Inner) -> std::io::Result<Option<i32>> {
+    // Keep the pipe moving while polling (gh #629 §4): without this a chatty child
+    // blocks on a full output pipe and never exits, so this wait would never observe
+    // one. The bytes are kept for the next `read`.
+    drain_available(inner);
     // A zero-time wait on the process handle answers in microseconds; once it is
     // signalled, `wait()` returns immediately with the code.
     if inner.child.exited() {

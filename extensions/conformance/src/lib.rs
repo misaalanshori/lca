@@ -325,7 +325,14 @@ pub fn run_tool_mode(
                 args.get("cwd").and_then(|v| v.as_str()),
             ) {
                 let program_args = string_list(args.get("args"));
-                let _ = cap.process_spawn(program, &program_args, cwd);
+                if let Ok(handle) = cap.process_spawn(program, &program_args, cwd) {
+                    // Read one byte before trapping: the child is then provably
+                    // **up** (a shell that has run its first command), so a row can
+                    // observe that the trap killed it. Without this the trap can win
+                    // the race against the child's own first instruction, which is
+                    // how this row passed on Linux and failed on macOS CI.
+                    let _ = cap.process_read_stdout(handle, 1);
+                }
             }
             panic!("conformance spawn-trap requested")
         }
