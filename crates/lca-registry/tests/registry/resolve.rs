@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
-use super::support::{MANIFEST, component, mock_oci, mock_oci_pinned};
+use super::support::{MANIFEST, component, mock_oci, mock_oci_pinned, mock_oci_two_layer};
 use lca_registry::{resolve, resolve_archive, resolve_local, resolve_oci};
 
 // Verifies: FR-DIST-5 - a local path install reads both files and
@@ -287,6 +287,39 @@ fn a_digest_pin_is_never_channel_swapped() {
         lca_registry::catalog_ref_for_channel(&pinned, lca_registry::Channel::Unstable),
         pinned
     );
+}
+
+/// **The fallback revision.** A two-layer artifact carries `extension.toml` in
+/// `layers[1]` with no config blob at all. The fallback fetched layer1 and then
+/// verified it against `config_digest`, which no such artifact can satisfy - so
+/// the layout failed 100% of the time with `DigestMismatch`.
+///
+/// Both layers: the honest layout installs, and a claimed digest that does not
+/// describe the bytes is still refused, so "verifies" is not "accepts".
+#[tokio::test]
+async fn an_extension_toml_in_a_second_layer_verifies_against_its_own_digest() {
+    let (reference, server) = mock_oci_two_layer(false).await;
+    let resolved = resolve_oci(&format!("{reference}:abi-0.4"))
+        .await
+        .expect("the two-layer layout installs");
+    assert_eq!(
+        resolved.manifest, MANIFEST,
+        "layer1's bytes are the manifest"
+    );
+    assert_eq!(resolved.component, component());
+    server.abort();
+
+    // The control: the fallback verifies layer1 against layer1's own claimed
+    // digest, so a registry that lies about it is refused rather than trusted.
+    let (reference, server) = mock_oci_two_layer(true).await;
+    let err = resolve_oci(&format!("{reference}:abi-0.4"))
+        .await
+        .expect_err("a second layer that does not match its digest cannot install");
+    assert!(
+        matches!(err, lca_registry::Error::DigestMismatch { .. }),
+        "the refusal is the digest check, on layer1's own descriptor: {err}"
+    );
+    server.abort();
 }
 
 // Verifies: FR-CFG-6 (the update check's transport: plain_get fetches

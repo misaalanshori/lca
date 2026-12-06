@@ -641,8 +641,14 @@ pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
             .ok_or_else(|| Error::Invalid("registry manifest has an undigested blob".to_string()))
     };
 
-    // Config blob = extension.toml (our publishing convention), with
-    // layer1 as the fallback a two-layer artifact would use.
+    // Config blob = extension.toml (our publishing convention), with layer1 as
+    // the fallback a two-layer artifact would use.
+    //
+    // Each path verifies against **its own** descriptor (gh #631). The fallback
+    // used to verify layer1's bytes against `config_digest` afterwards, which no
+    // two-layer artifact can ever satisfy: the config digest does not describe
+    // layer1's bytes, so the fallback failed with `DigestMismatch` 100% of the
+    // time. One verification per arm, with the digest that arm actually fetched.
     let config_digest = blob_digest(
         manifest_json
             .get("config")
@@ -658,7 +664,10 @@ pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
     )
     .await
     {
-        Ok(found) => found,
+        Ok(found) => {
+            verify_digest(&config_digest, &found.0)?;
+            found
+        }
         Err(config_err) => {
             let layer = manifest_json
                 .get("layers")
@@ -679,7 +688,6 @@ pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
             found
         }
     };
-    verify_digest(&config_digest, &extension_toml)?;
     let extension_toml = String::from_utf8(extension_toml)
         .map_err(|_| Error::Invalid("the manifest blob is not UTF-8".to_string()))?;
 

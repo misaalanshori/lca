@@ -128,6 +128,101 @@ pub(super) fn tree(name: &str) -> lca_registry::InstallTree {
     lca_registry::InstallTree::new(root)
 }
 
+/// A **two-layer** artifact (gh #631): `extension.toml` rides in `layers[1]` and
+/// the config blob is not served at all - the layout the resolver's fallback
+/// exists for, and the one no row exercised.
+///
+/// `broken_second_layer` claims a digest that does not describe the bytes it
+/// serves, so a row can prove the fallback *verifies* rather than accepts.
+pub(super) async fn mock_oci_two_layer(
+    broken_second_layer: bool,
+) -> (String, tokio::task::JoinHandle<()>) {
+    use sha2::{Digest, Sha256};
+    let manifest_toml = MANIFEST.as_bytes().to_vec();
+    let component_bytes = component();
+    let layer_digest = format!("sha256:{:x}", Sha256::digest(&component_bytes));
+    let toml_digest = format!("sha256:{:x}", Sha256::digest(&manifest_toml));
+    let claimed_toml = if broken_second_layer {
+        format!("sha256:{:x}", Sha256::digest(b"not the manifest"))
+    } else {
+        toml_digest
+    };
+    // A config digest nothing serves: a two-layer artifact has no config blob,
+    // which is exactly the `404` that puts the resolver on the fallback.
+    let absent_config = format!("sha256:{:x}", Sha256::digest(b"no config blob"));
+    let image_manifest = serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {
+            "mediaType": "text/plain",
+            "digest": absent_config,
+            "size": 0,
+        },
+        "layers": [{
+            "mediaType": "application/wasm",
+            "digest": layer_digest,
+            "size": component_bytes.len(),
+        }, {
+            "mediaType": "text/plain",
+            "digest": claimed_toml,
+            "size": manifest_toml.len(),
+        }],
+    })
+    .to_string();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let handle = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buf = vec![0u8; 16384];
+            let mut read = 0;
+            loop {
+                match stream.read(&mut buf[read..]).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        read += n;
+                        if buf[..read].windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let request = String::from_utf8_lossy(&buf[..read]).into_owned();
+            let target = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let answer: Option<(Vec<u8>, &str)> = if target.contains("/manifests/") {
+                Some((
+                    image_manifest.clone().into_bytes(),
+                    "application/vnd.oci.image.manifest.v1+json",
+                ))
+            } else if target.contains(&layer_digest) {
+                Some((component_bytes.clone(), "application/wasm"))
+            } else if target.contains(&claimed_toml) {
+                Some((manifest_toml.clone(), "text/plain"))
+            } else {
+                None
+            };
+            let (status, body, content_type) = match answer {
+                Some((body, content_type)) => ("200 OK", body, content_type),
+                None => ("404 Not Found", Vec::new(), "text/plain"),
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+        }
+    });
+    (format!("{addr}/example/word-count"), handle)
+}
+
 /// A local anonymous OCI registry: config blob carries the manifest,
 /// layer0 the component, digests honored (our publishing convention).
 pub(super) async fn mock_oci(broken_digests: bool) -> (String, tokio::task::JoinHandle<()>) {
