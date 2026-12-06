@@ -5,7 +5,7 @@
 //! roots, prompt, grant store, and engine as every other conformance row.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use lca_ext_abi::ExtensionDispatch;
 
@@ -113,8 +113,9 @@ async fn the_serve_http_world_answers_identically_in_both_delivery_modes() {
 
     // And the whole thing over a real socket, so the host's own gate is proven
     // to be in front of the guest rather than around it.
-    let listing: Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>> =
-        Arc::new(Mutex::new(vec![mounts[0].clone()]));
+    let listing = Arc::new(lca_tools::serve_http::StaticMounts::new(vec![
+        mounts[0].clone(),
+    ]));
     let listener = lca_tools::serve_http::bind(
         listing,
         lca_tools::serve_http::SessionToken::from_known("conformance-token"),

@@ -279,6 +279,29 @@ compared in constant time, never logged, never written to the session record,
 never shown by `ext info`. It is displayed once, in the session's notice line,
 which is the only place it belongs.
 
+**`/` is the host's own page, and the token travels in a cookie** (gh #626). The
+notice's URL is `http://127.0.0.1:<port>/?token=…`, and `GET /` answers a small
+host-written shell: what is mounted in this session, a link to each, and the
+shell's own stylesheet and script. It is not a dashboard (ADR-0049 defers that);
+it exists because `/` used to answer `404` - it has no session and extension
+segment - so the URL the product prints opened nothing.
+
+A page's own sub-resources (`link rel=stylesheet`, `script src`, a relative
+`fetch`) are requested by the **browser**, and no one in the design can add
+`?token=` to those URLs: the host does not emit the guest's HTML, and the guest
+must never hold the token. So every authenticated response sets `lca_token`
+(`HttpOnly`, so a page's script cannot read it; `SameSite=Strict`, so no other
+site's page can make the browser send it; `Path=/`, so it reaches the
+namespaces), and the gate accepts it beside `?token=` and the bearer header. The
+`cookie` header is stripped before a guest sees the request — a guest that could
+read it would hold the secret that guards its own port.
+
+Two bounds keep a hostile local client from pinning threads: the request line
+plus headers are capped at 16 KiB, a connection is capped at 30 s of wall clock
+(reads in 100 ms slices, so a stop is noticed), and at most 32 connections are
+served at once — a request beyond that gets `503` without a thread being spawned.
+`stop()` joins every connection thread, so nothing survives the session.
+
 **Bind failures degrade.** A port in use moves to the next one; no free port in
 the range means the capability reports unavailable and the session continues. The
 agent never fails to start because a web UI could not listen, and the notice names

@@ -18,7 +18,7 @@
 //!   renderer, and it is what the interface displays; nothing here writes the
 //!   token to a file, a session record, or a diagnostic stream.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use lca_protocol::http::ServeHttpNamespace;
 use lca_tools::serve_http::{self, Listener, SessionToken};
@@ -103,7 +103,7 @@ impl SessionHttp {
                 };
             }
         };
-        let namespaces: Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>> = Arc::new(Mutex::new(mounts));
+        let namespaces = Arc::new(serve_http::StaticMounts::new(mounts));
         match serve_http::bind(namespaces, token) {
             Ok(listener) => SessionHttp {
                 listener: Some(listener),

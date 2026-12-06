@@ -22,8 +22,40 @@
 //! CSPRNG, held in this struct, compared in constant time, and never written
 //! to a log, a session record, or `ext info`. `Debug` is implemented by hand
 //! so an accidental `{:?}` cannot print it either.
+//!
+//! # The shell, and where the token travels (gh #626)
+//!
+//! `GET /` is the host's own page: it lists the mounted namespaces and links to
+//! them. It was a `404` before, because `/` has no session and extension
+//! segment, so the URL the notice prints (`browser_url()`) opened nothing.
+//!
+//! The token travels in a **cookie** on the resources a page loads. The
+//! alternative - appending `?token=` to every sub-resource URL - cannot be
+//! implemented by anyone in this design: the host does not emit the guest's
+//! HTML, and the guest must never see the token (it guards the guest's own
+//! port). A cookie is the one transport the browser adds to requests the host
+//! never sees being formed. Every authenticated response therefore sets
+//! `lca_token` (`HttpOnly` so a page's script cannot read it, `SameSite=Strict`
+//! so no other site's page can make the browser send it, `Path=/` so it reaches
+//! the namespaces), and the gate accepts it beside `?token=` and the bearer
+//! header. The query form stays: it is how the notice's URL works and how a
+//! script authenticates.
+//!
+//! # Two bounds, and why each is a number (gh #626)
+//!
+//! - `MAX_HEAD_BYTES` caps the request line plus headers. Without it a single
+//!   `read_line` could grow to gigabytes, and a client that dribbles a byte per
+//!   read kept a thread alive for as long as it liked.
+//! - `MAX_CONNECTIONS` caps concurrent handlers. The accept loop used to spawn
+//!   one thread per connection with nothing counting them, so a burst was a
+//!   thread-count denial of service on a port any local program can reach.
+//!
+//! A connection also has a wall-clock budget (`CONNECTION_BUDGET`) and reads in
+//! `READ_SLICE` slices, which is what lets `stop()` **join** every connection
+//! thread instead of detaching them: a handler notices the stop flag within one
+//! slice.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,6 +63,12 @@ use std::sync::{Arc, Mutex};
 use lca_protocol::CapabilityError;
 
 use super::Capabilities;
+
+mod shell;
+use shell::host_response;
+// Re-exported so every path a caller names is unchanged (`serve_http::SHELL_PATH`,
+// `…::TOKEN_COOKIE`), which is what makes the split invisible from outside.
+pub use shell::{SHELL_CSS_PATH, SHELL_JS_PATH, SHELL_PATH, TOKEN_COOKIE};
 
 /// The port the listener tries first (the issue's default).
 pub const DEFAULT_PORT: u16 = 8080;
@@ -49,6 +87,28 @@ pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// The token length in bytes. 32 bytes of CSPRNG output rendered as hex is
 /// 64 characters: short enough to paste, far past guessing.
 const TOKEN_BYTES: usize = 32;
+
+/// The most a request line plus its headers may occupy (gh #626). A browser's
+/// largest realistic head is under 8 KiB (Safari allows 8 KiB per header line);
+/// 16 KiB leaves room for a fat `Cookie` header and still bounds one connection's
+/// memory with no per-line accounting.
+pub const MAX_HEAD_BYTES: usize = 16 * 1024;
+
+/// How many connections the listener serves at once (gh #626). A browser opens
+/// about six per origin and the shell's page needs three; 32 covers several tabs
+/// plus a `curl`, and past it the listener answers `503` rather than spawning.
+pub const MAX_CONNECTIONS: usize = 32;
+
+/// How long one connection may take, from accept to close (gh #626). A local
+/// browser is not slow, and a request that has not finished in half a minute is
+/// not going to: the budget is what makes "a request that never sends a newline"
+/// a bounded thread rather than a pinned one.
+pub const CONNECTION_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long one read waits before the handler re-checks the stop flag (gh #626).
+/// This is the bound `stop()` joins within: a handler in a read notices a stop
+/// after at most one slice.
+pub const READ_SLICE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The contract types live in `lca-protocol` so the listener, the guest call,
 /// and the dispatch trait share one definition (see that module's docs).
@@ -84,6 +144,9 @@ pub enum Refusal {
     /// The client asked to upgrade (WebSocket), which this phase refuses
     /// rather than bridging (ADR-0049's deferral, stated cleanly).
     UpgradeNotSupported,
+    /// [`MAX_CONNECTIONS`] handlers are already live (gh #626): refused without
+    /// spawning a thread, so a burst cannot grow the thread count.
+    Busy,
 }
 
 impl Refusal {
@@ -101,6 +164,7 @@ impl Refusal {
             Refusal::BodyTooLarge => 413,
             Refusal::Malformed(_) => 400,
             Refusal::UpgradeNotSupported => 501,
+            Refusal::Busy => 503,
         }
     }
 
@@ -117,6 +181,7 @@ impl Refusal {
             Refusal::BodyTooLarge => "request body too large",
             Refusal::Malformed(_) => "bad request",
             Refusal::UpgradeNotSupported => "websocket upgrades are not bridged yet",
+            Refusal::Busy => "the listener is at its connection limit; try again",
         }
     }
 
@@ -133,6 +198,9 @@ impl Refusal {
             Refusal::BodyTooLarge => Some(("serve-http", "body".to_string())),
             Refusal::Malformed(reason) => Some(("serve-http", format!("request: {reason}"))),
             Refusal::UpgradeNotSupported => Some(("serve-http", "upgrade: websocket".to_string())),
+            // A burst is a load signal, not a denial worth journaling per
+            // request: the journal is the extension's own denial log.
+            Refusal::Busy => None,
         }
     }
 }
@@ -147,6 +215,7 @@ impl std::fmt::Display for Refusal {
             Refusal::BodyTooLarge => write!(f, "request body over {MAX_BODY_BYTES} bytes"),
             Refusal::Malformed(reason) => write!(f, "malformed request: {reason}"),
             Refusal::UpgradeNotSupported => write!(f, "websocket upgrade refused"),
+            Refusal::Busy => write!(f, "at the {MAX_CONNECTIONS}-connection limit"),
         }
     }
 }
@@ -229,6 +298,41 @@ pub struct Bound {
     pub origin: String,
 }
 
+/// Where the listener's mounts come from (gh #626).
+///
+/// Asked **per request**, so the listener never serves a snapshot: a table
+/// captured at bind time goes stale on the first session switch, `/reload` or
+/// `/ext disable` - and a stale mount is a revoked extension still reachable
+/// over HTTP. The implementor owns whatever freshness it needs; the listener
+/// only ever reads.
+pub trait MountSource: Send + Sync {
+    /// The namespaces mounted right now.
+    fn mounts(&self) -> Vec<Arc<dyn ServeHttpNamespace>>;
+}
+
+/// A fixed set of mounts: a test fixture, or a caller with no live source.
+pub struct StaticMounts(Vec<Arc<dyn ServeHttpNamespace>>);
+
+impl StaticMounts {
+    /// Wrap a fixed list.
+    #[must_use]
+    pub fn new(mounts: Vec<Arc<dyn ServeHttpNamespace>>) -> StaticMounts {
+        StaticMounts(mounts)
+    }
+
+    /// Whether the list is empty (the start-time "nothing to serve" answer).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl MountSource for StaticMounts {
+    fn mounts(&self) -> Vec<Arc<dyn ServeHttpNamespace>> {
+        self.0.clone()
+    }
+}
+
 /// A running listener. Dropping it stops the accept loop and frees the port,
 /// which is the shutdown contract (`serve-http` stops with the session).
 pub struct Listener {
@@ -236,6 +340,10 @@ pub struct Listener {
     token: SessionToken,
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
+    /// The live connection threads (gh #626): `stop()` joins them, so no thread
+    /// outlives the listener. The accept loop prunes finished entries as it
+    /// goes, so this tracks `MAX_CONNECTIONS` plus whatever finished since.
+    connections: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
 }
 
 impl std::fmt::Debug for Listener {
@@ -270,8 +378,15 @@ impl Listener {
         format!("{}/?token={}", self.bound.origin, self.token.expose())
     }
 
-    /// Stop the accept loop and wait for the thread. Also runs on drop, so a
-    /// caller that forgets still leaves no bound port.
+    /// Stop the accept loop, then **join every connection it started**. Also
+    /// runs on drop, so a caller that forgets still leaves no bound port and no
+    /// thread behind.
+    ///
+    /// The joins are bounded: a handler checks the stop flag on every
+    /// [`READ_SLICE`] (100 ms) while reading, and a write is bounded by the
+    /// socket's write timeout, so a stop costs at most one slice plus one write.
+    /// The accept thread is joined **first**, so no new connection can join the
+    /// list while it is being drained.
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         // Unblock `accept`: it is blocking with no timeout, so one loopback
@@ -280,6 +395,13 @@ impl Listener {
         let _ = TcpStream::connect_timeout(&self.bound.addr, std::time::Duration::from_millis(50));
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
+        }
+        let live: Vec<std::thread::JoinHandle<()>> = {
+            let mut connections = lock(&self.connections);
+            connections.drain(..).collect()
+        };
+        for connection in live {
+            let _ = connection.join();
         }
     }
 }
@@ -301,7 +423,7 @@ impl Drop for Listener {
 /// UI is a convenience, and the agent must not fail to start because of a port
 /// collision (ADR-0049's decision 5).
 pub fn bind(
-    namespaces: Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>>,
+    source: Arc<dyn MountSource>,
     token: SessionToken,
 ) -> Result<Listener, CapabilityError> {
     let mut last_err = String::new();
@@ -335,6 +457,9 @@ pub fn bind(
     let stop_for_thread = stop.clone();
     let token_for_thread = token.clone();
     let origin = bound.origin.clone();
+    let connections: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let connections_for_thread = connections.clone();
     let handle = std::thread::Builder::new()
         .name("lca-serve-http".to_string())
         .spawn(move || {
@@ -342,8 +467,9 @@ pub fn bind(
                 listener,
                 stop_for_thread,
                 token_for_thread,
-                namespaces,
+                source,
                 origin,
+                connections_for_thread,
             );
         })
         .map_err(|err| CapabilityError::Io(format!("cannot start the listener: {err}")))?;
@@ -352,6 +478,7 @@ pub fn bind(
         token,
         stop,
         handle: Some(handle),
+        connections,
     })
 }
 
@@ -359,44 +486,88 @@ fn accept_loop(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
     token: SessionToken,
-    namespaces: Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>>,
+    source: Arc<dyn MountSource>,
     origin: String,
+    connections: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>>,
 ) {
+    let live = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for stream in listener.incoming() {
         if stop.load(Ordering::SeqCst) {
             break;
         }
         let Ok(stream) = stream else { continue };
+        // Finished connections are reaped here, so the list tracks the live
+        // ones (plus the last `MAX_CONNECTIONS` that ended since this ran).
+        lock(&connections).retain(|handle| !handle.is_finished());
+        // The cap is checked **before** spawning: a burst is refused with 503
+        // instead of growing the thread count (gh #626).
+        if live.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            refuse_busy(stream);
+            continue;
+        }
+        live.fetch_add(1, Ordering::SeqCst);
         let token = token.clone();
-        let namespaces = namespaces.clone();
+        let source = source.clone();
         let origin = origin.clone();
-        // One thread per connection, unpooled: a browser opens a handful of
-        // connections and each is short-lived. A connection that outlives its
-        // read timeouts is closed by the handler, so this cannot grow without
-        // bound in practice.
-        // `shortcut: one thread per connection, revisit if a real consumer
-        // needs concurrency past a browser's connection fan-out.`
-        let _ = std::thread::Builder::new()
+        let stop = stop.clone();
+        let live_for_conn = live.clone();
+        let spawned = std::thread::Builder::new()
             .name("lca-serve-http-conn".to_string())
-            .spawn(move || handle_connection(stream, &token, &namespaces, &origin));
+            .spawn(move || {
+                handle_connection(stream, &token, source.as_ref(), &origin, &stop);
+                live_for_conn.fetch_sub(1, Ordering::SeqCst);
+            });
+        match spawned {
+            // One thread per live connection, capped: a browser's fan-out is
+            // ~6, so `MAX_CONNECTIONS` covers several tabs and a `curl`.
+            Ok(handle) => lock(&connections).push(handle),
+            // A machine out of threads answers the one request and keeps
+            // serving; the counter must not be left holding the slot.
+            Err(_) => {
+                live.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// Answer [`Refusal::Busy`] and close **without a reset** (gh #626).
+///
+/// The client's request is already in the socket's buffer. Closing with unread
+/// data makes the kernel send `RST`, which turns a legible `503` into a "connection
+/// reset" for the client - measured: the burst row read `ECONNRESET` instead of the
+/// status. So the request is drained first, on 1 ms slices: a client that sent
+/// nothing (the burst case) returns immediately, and one that did gets its answer.
+fn refuse_busy(mut stream: TcpStream) {
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(1)));
+    write_response(&mut stream, &refuse(Refusal::Busy));
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(1)));
+    let mut sink = [0u8; 1024];
+    for _ in 0..8 {
+        match stream.read(&mut sink) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
     }
 }
 
 fn handle_connection(
     mut stream: TcpStream,
     token: &SessionToken,
-    namespaces: &Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>>,
+    source: &dyn MountSource,
     origin: &str,
+    stop: &AtomicBool,
 ) {
-    // A client that connects and then says nothing must not pin this thread
-    // for ever. Both timeouts are small: a local browser is not slow.
+    let deadline = std::time::Instant::now() + CONNECTION_BUDGET;
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    // Reads take [`READ_SLICE`] so the handler can notice a stop; the wall-clock
+    // budget ([`CONNECTION_BUDGET`]) is what bounds the whole connection, and a
+    // slow-drip client that keeps every slice alive still runs out of budget.
+    let _ = stream.set_read_timeout(Some(READ_SLICE));
     let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
-    let response = match read_request(&mut stream, origin) {
+    let response = match read_request(&mut stream, stop, deadline) {
         Ok(request) => {
             let authority = authority_of(origin);
-            route_and_answer(request, token, namespaces, &authority)
+            route_and_answer(request, token, source, &authority)
         }
         Err(refusal) => refuse(refusal),
     };
@@ -411,21 +582,102 @@ fn authority_of(origin: &str) -> String {
 /// Read one request: request line, headers, then a `Content-Length`-bounded
 /// body. Chunked bodies are refused (`411`-adjacent: this listener answers a
 /// browser and a `curl`, both of which send a length).
-fn read_request(stream: &mut TcpStream, origin: &str) -> Result<IncomingRequest, Refusal> {
-    let mut reader = BufReader::new(
-        stream
-            .try_clone()
-            .map_err(|err| Refusal::Malformed(format!("cannot read the connection: {err}")))?,
-    );
-    let mut line = String::new();
-    if reader
-        .read_line(&mut line)
-        .map_err(|err| Refusal::Malformed(err.to_string()))?
-        == 0
-    {
-        return Err(Refusal::Malformed("empty request".into()));
+///
+/// Bounded three ways (gh #626): [`MAX_HEAD_BYTES`] of head, [`READ_SLICE`] per
+/// read (so a stop is noticed), and `deadline` for the whole connection. The
+/// shipped reader used `BufReader::read_line`, which grew one line without limit
+/// and let a client that dripped a byte per read keep the thread alive for as
+/// long as it wanted.
+fn read_request(
+    stream: &mut TcpStream,
+    stop: &AtomicBool,
+    deadline: std::time::Instant,
+) -> Result<IncomingRequest, Refusal> {
+    let (head, leftover) = read_head(stream, stop, deadline)?;
+    parse_request(&head, leftover, stream, stop, deadline)
+}
+
+/// Read until the head's terminator (`\r\n\r\n`, or a bare `\n\n` from a
+/// hand-written client), bounded by [`MAX_HEAD_BYTES`]. Returns the head bytes
+/// and any bytes that arrived in the same read past the terminator.
+fn read_head(
+    stream: &mut TcpStream,
+    stop: &AtomicBool,
+    deadline: std::time::Instant,
+) -> Result<(Vec<u8>, Vec<u8>), Refusal> {
+    let mut buffer: Vec<u8> = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 4096];
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return Err(Refusal::Malformed("the listener is stopping".into()));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(Refusal::Malformed(
+                "the request head did not arrive in time".into(),
+            ));
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => {
+                return Err(Refusal::Malformed(if buffer.is_empty() {
+                    "empty request".into()
+                } else {
+                    "the connection closed before the headers ended".into()
+                }));
+            }
+            Ok(read) => {
+                buffer.extend_from_slice(&chunk[..read]);
+                if let Some(end) = head_end(&buffer) {
+                    let leftover = buffer[end..].to_vec();
+                    buffer.truncate(end);
+                    return Ok((buffer, leftover));
+                }
+                if buffer.len() > MAX_HEAD_BYTES {
+                    return Err(Refusal::Malformed(format!(
+                        "the request head is over {MAX_HEAD_BYTES} bytes"
+                    )));
+                }
+            }
+            // The read slice elapsed with nothing to read: re-check the stop
+            // flag and the budget.
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock
+                    || err.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(err) => return Err(Refusal::Malformed(err.to_string())),
+        }
     }
-    let mut parts = line.split_whitespace();
+}
+
+/// Where the head ends: the offset just past `\r\n\r\n` (or `\n\n`).
+fn head_end(buffer: &[u8]) -> Option<usize> {
+    buffer
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|at| at + 4)
+        .or_else(|| {
+            buffer
+                .windows(2)
+                .position(|window| window == b"\n\n")
+                .map(|at| at + 2)
+        })
+}
+
+/// Parse the head into a method, a target, and headers, then read the body.
+fn parse_request(
+    head: &[u8],
+    leftover: Vec<u8>,
+    stream: &mut TcpStream,
+    stop: &AtomicBool,
+    deadline: std::time::Instant,
+) -> Result<IncomingRequest, Refusal> {
+    let text = String::from_utf8_lossy(head);
+    let mut lines = text.split('\n').map(|line| line.trim_end_matches('\r'));
+    let request_line = lines
+        .next()
+        .ok_or_else(|| Refusal::Malformed("no request line".into()))?;
+    let mut parts = request_line.split_whitespace();
     let method = parts
         .next()
         .ok_or_else(|| Refusal::Malformed("no method".into()))?
@@ -441,19 +693,11 @@ fn read_request(stream: &mut TcpStream, origin: &str) -> Result<IncomingRequest,
     };
 
     let mut headers: Vec<(String, String)> = Vec::new();
-    loop {
-        let mut header = String::new();
-        let read = reader
-            .read_line(&mut header)
-            .map_err(|err| Refusal::Malformed(err.to_string()))?;
-        if read == 0 {
+    for line in lines {
+        if line.is_empty() {
             break;
         }
-        let trimmed = header.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some((name, value)) = trimmed.split_once(':') {
+        if let Some((name, value)) = line.split_once(':') {
             headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
         }
         if headers.len() > 128 {
@@ -483,17 +727,38 @@ fn read_request(stream: &mut TcpStream, origin: &str) -> Result<IncomingRequest,
     if length > MAX_BODY_BYTES {
         return Err(Refusal::BodyTooLarge);
     }
-    let mut body = vec![0u8; length];
-    if length > 0 {
-        reader
-            .read_exact(&mut body)
-            .map_err(|err| Refusal::Malformed(format!("short body: {err}")))?;
+    // Whatever arrived with the head is the body's start; a pipelined request
+    // after it is dropped, because this listener answers one request per
+    // connection (`connection: close`).
+    let mut body = leftover;
+    body.truncate(length);
+    let mut chunk = [0u8; 4096];
+    while body.len() < length {
+        if stop.load(Ordering::SeqCst) {
+            return Err(Refusal::Malformed("the listener is stopping".into()));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(Refusal::Malformed(
+                "the request body did not arrive in time".into(),
+            ));
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => {
+                return Err(Refusal::Malformed("short body".into()));
+            }
+            Ok(read) => {
+                let room = length - body.len();
+                body.extend_from_slice(&chunk[..read.min(room)]);
+            }
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock
+                    || err.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(err) => return Err(Refusal::Malformed(format!("short body: {err}"))),
+        }
     }
-
-    // `origin` is passed for symmetry with the `Host` check below, which the
-    // caller performs; keeping the parameter here documents that a request
-    // cannot influence it.
-    let _ = origin;
 
     Ok(IncomingRequest {
         method,
@@ -506,9 +771,9 @@ fn read_request(stream: &mut TcpStream, origin: &str) -> Result<IncomingRequest,
 
 /// The auth and routing gate, then the extension's own answer.
 fn route_and_answer(
-    request: IncomingRequest,
+    mut request: IncomingRequest,
     token: &SessionToken,
-    namespaces: &Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>>,
+    source: &dyn MountSource,
     authority: &str,
 ) -> HttpResponse {
     // (1) `Host`. Checked first, before the token, because a rebinding attempt
@@ -519,7 +784,12 @@ fn route_and_answer(
         Some(host) if !host_matches(host, authority) => {
             let refusal = Refusal::Rebinding(host.to_string());
             if let Some((capability, parameter)) = refusal.record() {
-                record_on_all(namespaces, capability, &parameter, &refusal.to_string());
+                record_on_all(
+                    &source.mounts(),
+                    capability,
+                    &parameter,
+                    &refusal.to_string(),
+                );
             }
             return refuse(refusal);
         }
@@ -540,33 +810,47 @@ fn route_and_answer(
         || request
             .header("authorization")
             .and_then(|value| value.strip_prefix("Bearer "))
-            .is_some_and(|candidate| token.matches(candidate.trim()));
+            .is_some_and(|candidate| token.matches(candidate.trim()))
+        // Gh #626: the cookie a page's own sub-resource requests carry. This is
+        // what makes `link rel=stylesheet` and `script src` work: the browser
+        // forms those requests, and the host never sees the guest's HTML to add
+        // a query parameter to them.
+        || request
+            .header("cookie")
+            .is_some_and(|header| cookie_tokens(header).any(|value| token.matches(value)));
     if !authorized {
         return refuse(Refusal::Unauthorized);
     }
 
-    // (3) Routing: `/<session>/<extension>/<rest>`.
+    // (3a) The host's own paths: the shell and its two assets. Before the
+    // namespace route, because `/` has no session segment and the assets belong
+    // to the host, not to any extension (gh #626).
+    if let Some(response) = host_response(&request.path, source) {
+        return with_token_cookie(response, token);
+    }
+
+    // (3b) Routing: `/<session>/<extension>/<rest>`.
     let routed = match route(&request.path) {
         Ok(routed) => routed,
-        Err(refusal) => return refuse(refusal),
+        Err(refusal) => return with_token_cookie(refuse(refusal), token),
     };
 
-    // (4) Resolve the namespace. An unknown one answers 404 with the same body
-    // as "not found", so the port cannot be walked to enumerate extensions.
-    let namespace = {
-        let listing = lock(namespaces);
-        listing
-            .iter()
-            .find(|candidate| {
-                candidate.extension() == routed.extension && candidate.session() == routed.session
-            })
-            .cloned()
-    };
+    // (4) Resolve the namespace from the **live** source (gh #626). An unknown
+    // one answers 404 with the same body as "not found", so the port cannot be
+    // walked to enumerate extensions - and a disabled or unloaded extension's
+    // route is exactly this case.
+    let namespace = source.mounts().iter().find_map(|candidate| {
+        (candidate.extension() == routed.extension && candidate.session() == routed.session)
+            .then(|| Arc::clone(candidate))
+    });
     let Some(namespace) = namespace else {
-        return refuse(Refusal::UnknownNamespace(format!(
-            "{}/{}",
-            routed.session, routed.extension
-        )));
+        return with_token_cookie(
+            refuse(Refusal::UnknownNamespace(format!(
+                "{}/{}",
+                routed.session, routed.extension
+            ))),
+            token,
+        );
     };
 
     // The guest sees the stripped path, which is the contract that lets
@@ -577,26 +861,67 @@ fn route_and_answer(
         routed.session,
         routed.extension
     );
-    let mut request = request;
     request.path = routed.rest;
-    match namespace.answer(&base_url, request) {
+    // The guest must never see the token (it guards the guest's own port), and
+    // the cookie header can only carry this listener's token in this phase.
+    request
+        .headers
+        .retain(|(name, _)| name.as_str() != "cookie");
+    let response = match namespace.answer(&base_url, request) {
         Ok(response) => response,
+        // `NotFound` is the mount saying it is gone (an unloaded extension, or a
+        // revoked grant): the route no longer exists, so answer the same 404 an
+        // unmounted namespace would give rather than a 500 (gh #626).
+        Err(CapabilityError::NotFound(reason)) => {
+            return with_token_cookie(
+                refuse(Refusal::UnknownNamespace(format!(
+                    "{}/{}: {reason}",
+                    routed.session, routed.extension
+                ))),
+                token,
+            );
+        }
         Err(err) => {
             // One bad handler must not take the listener down: answer 500,
             // record it, and keep accepting (FR-EXT-3/4).
             namespace.record_refusal("handler", &err.to_string());
             HttpResponse::text(500, format!("the extension failed: {err}"))
         }
-    }
+    };
+    with_token_cookie(response, token)
 }
 
-/// `authority` is `host:port`; the base URL needs the scheme back.
+/// The tokens a `Cookie` header carries under [`TOKEN_COOKIE`].
+fn cookie_tokens(header: &str) -> impl Iterator<Item = &str> {
+    header.split(';').filter_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name.trim() == TOKEN_COOKIE).then(|| value.trim())
+    })
+}
+
+/// Set the token cookie on an authenticated response (gh #626).
+///
+/// Every authenticated response sets it, not only the shell's: a browser that
+/// lands directly on `/<session>/<extension>/?token=` then loads that page's
+/// sub-resources with no token in their URLs, which is the property the shell was
+/// needed for.
+fn with_token_cookie(mut response: HttpResponse, token: &SessionToken) -> HttpResponse {
+    response.headers.push((
+        "set-cookie".to_string(),
+        format!(
+            "{TOKEN_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
+            token.expose()
+        ),
+    ));
+    response
+}
+
 fn origin_origin(authority: &str) -> String {
     format!("http://{authority}")
 }
 
 fn record_on_all(
-    namespaces: &Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>>,
+    namespaces: &[Arc<dyn ServeHttpNamespace>],
     capability: &str,
     parameter: &str,
     reason: &str,
@@ -605,8 +930,7 @@ fn record_on_all(
     // owns it. Journal it against every mounted extension: the user reading
     // `ext info` should see that something probed the listener, and the
     // alternative - a port-wide record with no home - would be invisible.
-    let listing = lock(namespaces);
-    for namespace in listing.iter() {
+    for namespace in namespaces {
         namespace.record_refusal(&format!("{capability}/{parameter}"), reason);
     }
 }

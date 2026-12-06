@@ -19,6 +19,18 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **The web interface's own page could not load** (gh #626). The URL the session
+  notice prints (`http://127.0.0.1:<port>/?token=…`) hit `/`, which has no session
+  and extension segment and answered `404`, and a page's CSS/JS sub-resources
+  carried no `?token=` and answered `401` - so the served UI was broken for a real
+  browser while its unit rows passed. `GET /` now answers a host-written shell
+  listing what is mounted, and every authenticated response sets an `HttpOnly;
+  SameSite=Strict` token cookie so a page's own sub-resources authenticate with no
+  query string (they are requested by the browser; neither the host nor the guest
+  can rewrite them). The request head is capped at 16 KiB, a connection at 30 s
+  with 100 ms read slices, and at most 32 connections are served at once beyond
+  which the answer is `503`; `stop()` joins every connection thread instead of
+  detaching them.
 - **`--attach` was silently dropped in the interface** (gh #626). `run.rs` handed
   the interactive path the images that `@path` tokens expanded to, where it meant
   the run's attachments, so every `--attach` image was thrown away with no message

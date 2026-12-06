@@ -35,6 +35,9 @@ struct Stub {
     /// Answers with an error instead of a response when set, which is the
     /// "one bad handler must not take the listener down" row.
     fails: Arc<AtomicBool>,
+    /// Answers with several megabytes when set, so the host's write blocks on a
+    /// client that is not reading (gh #626's stop-joins row).
+    huge: Arc<AtomicBool>,
 }
 
 impl Stub {
@@ -45,6 +48,7 @@ impl Stub {
             called: Arc::new(AtomicBool::new(false)),
             seen: Arc::new(Mutex::new(Vec::new())),
             fails: Arc::new(AtomicBool::new(false)),
+            huge: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -72,6 +76,16 @@ impl ServeHttpNamespace for Stub {
         self.seen.lock().expect("lock").push(rest.clone());
         if self.fails.load(Ordering::SeqCst) {
             return Err(CapabilityError::Invalid("handler exploded".into()));
+        }
+        if self.huge.load(Ordering::SeqCst) {
+            return Ok(HttpResponse {
+                status: 200,
+                headers: vec![(
+                    "content-type".to_string(),
+                    "application/octet-stream".to_string(),
+                )],
+                body: vec![b'x'; 4 * 1024 * 1024],
+            });
         }
         Ok(HttpResponse {
             status: 200,
@@ -120,18 +134,34 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
 /// machine resource, contention is legitimate, and `serve_http::bind` is itself
 /// a bounded retry loop — the test models the same thing it tests. A row that
 /// still cannot bind after a second of retries is a real failure, not a race.
-fn start(extension: &str, session: &str) -> (Listener, Arc<Stub>) {
+/// A mount table the row can change **under a running listener** (gh #626): the
+/// production source follows the registry and the current session, and this is
+/// the same shape - the listener reads it per request, so a change lands on the
+/// next one with no restart.
+struct Table(Mutex<Vec<Arc<dyn ServeHttpNamespace>>>);
+
+impl Table {
+    fn new(mounts: Vec<Arc<dyn ServeHttpNamespace>>) -> Arc<Table> {
+        Arc::new(Table(Mutex::new(mounts)))
+    }
+}
+
+impl serve_http::MountSource for Table {
+    fn mounts(&self) -> Vec<Arc<dyn ServeHttpNamespace>> {
+        self.0.lock().expect("table").clone()
+    }
+}
+
+fn start(extension: &str, session: &str) -> (Listener, Arc<Stub>, Arc<Table>) {
     let stub = Stub::new(extension, session);
     let token = SessionToken::from_known("test-token-0123456789");
-    // `bind` takes the listing by value, so a retry rebuilds it; the stub is an
-    // `Arc`, so the rebuilt listing drives the same recorded state.
+    let table = Table::new(vec![stub.clone() as Arc<dyn ServeHttpNamespace>]);
+    // `bind` takes the source by value, so a retry rebuilds it; the stub is an
+    // `Arc`, so the rebuilt table drives the same recorded state.
     let mut attempt = 0;
     let listener = loop {
-        let listing: Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>> =
-            Arc::new(Mutex::new(
-                vec![stub.clone() as Arc<dyn ServeHttpNamespace>],
-            ));
-        match serve_http::bind(listing, token.clone()) {
+        let source: Arc<dyn serve_http::MountSource> = table.clone();
+        match serve_http::bind(source, token.clone()) {
             Ok(listener) => break listener,
             Err(err) if attempt < 20 => {
                 assert!(
@@ -144,7 +174,7 @@ fn start(extension: &str, session: &str) -> (Listener, Arc<Stub>) {
             Err(err) => panic!("the listener never found a free port: {err}"),
         }
     };
-    (listener, stub)
+    (listener, stub, table)
 }
 
 /// Send a raw HTTP/1.1 request and return `(status line, headers, body)`.
@@ -181,7 +211,7 @@ fn the_listener_binds_loopback_and_never_a_wildcard() {
     // The one invariant that a manifest cannot argue with: there is no
     // address parameter to get wrong, so the assertion is that the bound
     // address is literally a loopback address on the port we were told.
-    let (listener, _stub) = start("ui-example", "sess-1");
+    let (listener, _stub, _table) = start("ui-example", "sess-1");
     let bound = listener.bound().addr;
     assert_eq!(bound.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
     assert!(
@@ -195,7 +225,7 @@ fn the_listener_binds_loopback_and_never_a_wildcard() {
 fn a_request_with_the_token_is_served_and_reaches_the_extension() {
     // One listener at a time per machine (see `serial`).
     let _serial = serial();
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let (status, headers, body) = raw(
         listener.bound().addr,
         &get_with_token(&listener, "/sess-1/ui-example/index.html"),
@@ -212,7 +242,7 @@ fn a_request_with_the_token_is_served_and_reaches_the_extension() {
 fn a_request_without_the_token_is_refused_before_the_extension_is_called() {
     // One listener at a time per machine (see `serial`).
     let _serial = serial();
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let request = format!(
         "GET /sess-1/ui-example/index.html HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
         listener.bound().addr.port()
@@ -233,7 +263,7 @@ fn a_request_without_the_token_is_refused_before_the_extension_is_called() {
 fn a_wrong_token_is_refused_exactly_like_no_token() {
     // One listener at a time per machine (see `serial`).
     let _serial = serial();
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let request = format!(
         "GET /sess-1/ui-example/ HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
         listener.bound().addr.port()
@@ -259,7 +289,7 @@ fn a_bearer_header_authenticates_where_a_query_token_cannot_be_set() {
     let _serial = serial();
     // A `fetch` cannot put the token in the URL of a navigation but can set a
     // header; both forms are accepted so a page can call its own backend.
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let request = format!(
         "POST /sess-1/ui-example/api HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
         listener.bound().addr.port(),
@@ -277,7 +307,7 @@ fn a_foreign_host_header_is_refused_as_a_rebinding_attempt() {
     let _serial = serial();
     // The DNS-rebinding case: an attacker's name resolves to 127.0.0.1, so
     // the loopback bind has already passed and only this check is left.
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let request = format!(
         "GET /sess-1/ui-example/index.html?token={} HTTP/1.1\r\nHost: evil.example:8080\r\nConnection: close\r\n\r\n",
         listener.token().expose()
@@ -301,7 +331,7 @@ fn the_extension_receives_a_stripped_path_so_relative_assets_work() {
     // The requirement that makes a static UI possible: the guest is told
     // `/style.css`, not `/<session>/<ext>/style.css`, so its own HTML can say
     // `./style.css` and it works wherever it is mounted.
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     for asset in ["/index.html", "/style.css", "/bundle.js"] {
         let (status, _, _) = raw(
             listener.bound().addr,
@@ -322,7 +352,7 @@ fn the_extension_is_told_its_own_base_url_with_the_trailing_slash() {
     // `base-url` is what lets an extension build an absolute link without
     // guessing the port; the trailing slash is what makes `base + "app.js"`
     // work by concatenation.
-    let (listener, _stub) = start("ui-example", "sess-1");
+    let (listener, _stub, _table) = start("ui-example", "sess-1");
     let (_, _, body) = raw(
         listener.bound().addr,
         &get_with_token(&listener, "/sess-1/ui-example/index.html"),
@@ -338,7 +368,7 @@ fn the_extension_is_told_its_own_base_url_with_the_trailing_slash() {
 fn the_query_string_arrives_separately_from_the_path() {
     // One listener at a time per machine (see `serial`).
     let _serial = serial();
-    let (listener, _stub) = start("ui-example", "sess-1");
+    let (listener, _stub, _table) = start("ui-example", "sess-1");
     let (_, _, body) = raw(
         listener.bound().addr,
         &get_with_token(&listener, "/sess-1/ui-example/search?q=hello&page=2"),
@@ -351,7 +381,7 @@ fn the_query_string_arrives_separately_from_the_path() {
 fn an_unknown_namespace_is_a_404_that_does_not_enumerate() {
     // One listener at a time per machine (see `serial`).
     let _serial = serial();
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let (status, _, body) = raw(
         listener.bound().addr,
         &get_with_token(&listener, "/sess-1/not-installed/index.html"),
@@ -367,7 +397,7 @@ fn an_unknown_namespace_is_a_404_that_does_not_enumerate() {
 fn the_session_segment_must_match_so_a_stale_tab_cannot_reach_a_new_session() {
     // One listener at a time per machine (see `serial`).
     let _serial = serial();
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let (status, _, _) = raw(
         listener.bound().addr,
         &get_with_token(&listener, "/sess-OLD/ui-example/index.html"),
@@ -383,7 +413,7 @@ fn a_failing_handler_answers_500_and_the_listener_keeps_serving() {
     // One bad handler must not take the port down: the agent's web UI is a
     // convenience, and a single trapped request turning off the listener would
     // make every other extension's UI vanish too.
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     stub.fails.store(true, Ordering::SeqCst);
     let (status, _, body) = raw(
         listener.bound().addr,
@@ -409,7 +439,7 @@ fn a_websocket_upgrade_is_refused_cleanly_rather_than_bridged() {
     let _serial = serial();
     // ADR-0049 defers bridging. The honest answer is a refusal a client can
     // read, not a hang or a 200 the client will misread as an upgrade.
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let request = format!(
         "GET /sess-1/ui-example/ws?token={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
         listener.token().expose(),
@@ -425,7 +455,7 @@ fn a_websocket_upgrade_is_refused_cleanly_rather_than_bridged() {
 fn an_oversized_body_is_refused_by_its_declared_length() {
     // One listener at a time per machine (see `serial`).
     let _serial = serial();
-    let (listener, stub) = start("ui-example", "sess-1");
+    let (listener, stub, _table) = start("ui-example", "sess-1");
     let request = format!(
         "POST /sess-1/ui-example/upload?token={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: {}\r\n\r\n",
         listener.token().expose(),
@@ -468,9 +498,8 @@ fn a_guest_cannot_inject_a_header_or_lie_about_the_length() {
         }
         fn record_refusal(&self, _parameter: &str, _reason: &str) {}
     }
-    let listing: Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>> = Arc::new(Mutex::new(vec![
-        Arc::new(Liar) as Arc<dyn ServeHttpNamespace>,
-    ]));
+    let listing: Arc<dyn serve_http::MountSource> =
+        Table::new(vec![Arc::new(Liar) as Arc<dyn ServeHttpNamespace>]);
     let listener = serve_http::bind(listing, SessionToken::from_known("test-token-0123456789"))
         .expect("binds");
     let (status, headers, body) = raw(
@@ -495,10 +524,10 @@ fn a_distinct_session_id_gets_its_own_namespace_so_two_agents_can_share_a_port()
     // path is the only thing separating them, so it must actually separate.
     let first = Stub::new("ui-example", "sess-1");
     let second = Stub::new("ui-example", "sess-2");
-    let listing: Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>> = Arc::new(Mutex::new(vec![
+    let listing: Arc<dyn serve_http::MountSource> = Table::new(vec![
         first.clone() as Arc<dyn ServeHttpNamespace>,
         second.clone() as Arc<dyn ServeHttpNamespace>,
-    ]));
+    ]);
     let listener = serve_http::bind(listing, SessionToken::from_known("test-token-0123456789"))
         .expect("binds");
     let (status, _, _) = raw(
@@ -537,7 +566,7 @@ fn a_port_in_use_falls_back_to_the_next_one_and_the_bound_address_says_so() {
     let squatter = squatter.expect("a free port in the default range");
     let blocked = expected_first.expect("the squatted port");
 
-    let (listener, _stub) = start("ui-example", "sess-1");
+    let (listener, _stub, _table) = start("ui-example", "sess-1");
     let bound = listener.bound().addr.port();
     assert_ne!(bound, blocked, "the listener took the occupied port");
     assert_eq!(
@@ -562,7 +591,7 @@ fn dropping_the_listener_frees_the_port_so_no_process_exits_with_it_bound() {
     // which is the property that keeps a crashed or exited session from
     // leaving a socket behind for the next one to trip over.
     let port = {
-        let (listener, _stub) = start("ui-example", "sess-1");
+        let (listener, _stub, _table) = start("ui-example", "sess-1");
         listener.bound().addr.port()
     };
     // Give the accept thread a moment to notice and exit after the drop.
@@ -585,7 +614,7 @@ fn dropping_the_listener_frees_the_port_so_no_process_exits_with_it_bound() {
 fn the_browser_url_carries_the_token_so_the_notice_has_one_thing_to_show() {
     // One listener at a time per machine (see `serial`).
     let _serial = serial();
-    let (listener, _stub) = start("ui-example", "sess-1");
+    let (listener, _stub, _table) = start("ui-example", "sess-1");
     let url = listener.browser_url();
     assert!(url.starts_with("http://127.0.0.1:"), "got {url}");
     assert!(url.contains("?token="), "got {url}");
@@ -609,7 +638,7 @@ fn no_port_free_reports_unavailable_instead_of_panicking_or_hanging() {
     }
     // Only meaningful if we actually hold every port in the range; on a machine
     // where something else already holds one, holding the rest is enough.
-    let listing: Arc<Mutex<Vec<Arc<dyn ServeHttpNamespace>>>> = Arc::new(Mutex::new(Vec::new()));
+    let listing: Arc<dyn serve_http::MountSource> = Table::new(Vec::new());
     let result = serve_http::bind(listing, SessionToken::from_known("test-token-0123456789"));
     match result {
         Err(err) => {
@@ -667,4 +696,292 @@ fn the_default_port_is_reachable_on_this_machine() {
     // something already holds it, in which case the fallback rows carry the
     // evidence. Nothing to assert beyond "we looked".
     assert!(probes.load(Ordering::SeqCst) <= 1);
+}
+
+// ---------------------------------------------------------------------------
+// Gh #626: `/` serves the shell, the token travels in a cookie, and the two
+// bounds that keep a hostile local client from pinning threads.
+// ---------------------------------------------------------------------------
+
+/// A GET carrying the token as the browser's cookie instead of in the URL: the
+/// shape every sub-resource request takes after the shell set it.
+fn get_with_cookie(listener: &Listener, path: &str, cookie: &str) -> String {
+    format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nCookie: {cookie}\r\nConnection: close\r\n\r\n",
+        listener.bound().addr.port()
+    )
+}
+
+/// The `set-cookie` value a response sent, if any.
+fn set_cookie(headers: &str) -> Option<String> {
+    headers
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("set-cookie:"))
+        .map(|line| line.split_once(':').expect("a header").1.trim().to_string())
+}
+
+/// The URLs a page references: `href="..."` and `src="..."`.
+fn referenced_urls(html: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    for (marker, rest) in [("href=\"", html), ("src=\"", html)] {
+        let mut cursor = rest;
+        while let Some(at) = cursor.find(marker) {
+            cursor = &cursor[at + marker.len()..];
+            if let Some(end) = cursor.find('"') {
+                urls.push(cursor[..end].to_string());
+                cursor = &cursor[end..];
+            }
+        }
+    }
+    urls
+}
+
+// Verifies: gh #626 defect 3 - **the page the notice prints can load itself.**
+//
+// `browser_url()` is `/?token=…`, and `/` used to answer `404 NoRoute` because it
+// has no session and extension segment; the shell's own CSS and JS then answered
+// `401` because a sub-resource URL carries no query string. The row drives the
+// real listener: `GET /` with the token, then **every URL the shell emits** with
+// only the cookie - no token in any of them - and asserts each is a 2xx.
+#[test]
+fn the_served_shell_loads_its_own_sub_resources() {
+    // One listener at a time per machine (see `serial`).
+    let _serial = serial();
+    let (listener, _stub, _table) = start("ui-example", "sess-1");
+
+    let (status, headers, shell) = raw(listener.bound().addr, &get_with_token(&listener, "/"));
+    assert!(status.contains("200"), "the shell is served: {status}");
+    assert!(
+        headers.to_lowercase().contains("content-type: text/html"),
+        "the shell is HTML: {headers}"
+    );
+    assert!(
+        shell.contains("/sess-1/ui-example/"),
+        "the shell links to the mounted namespace: {shell}"
+    );
+
+    let cookie = set_cookie(&headers).expect("the shell sets the token cookie");
+    assert!(
+        cookie.starts_with(serve_http::TOKEN_COOKIE),
+        "the cookie is the listener's: {cookie}"
+    );
+    assert!(
+        cookie.contains("HttpOnly"),
+        "a script cannot read it: {cookie}"
+    );
+    assert!(
+        cookie.contains("SameSite=Strict"),
+        "another site cannot make the browser send it: {cookie}"
+    );
+    assert!(
+        cookie.contains("Path=/"),
+        "it reaches the namespaces: {cookie}"
+    );
+
+    let urls = referenced_urls(&shell);
+    for expected in [
+        serve_http::SHELL_CSS_PATH,
+        serve_http::SHELL_JS_PATH,
+        "/sess-1/ui-example/",
+    ] {
+        assert!(
+            urls.iter().any(|url| url == expected),
+            "the shell references {expected}: {urls:?}"
+        );
+    }
+    for url in &urls {
+        assert!(
+            !url.contains("token"),
+            "no sub-resource URL carries the token: {url}"
+        );
+        // The cookie alone authenticates it - the property the shell exists for.
+        let (status, _, body) = raw(
+            listener.bound().addr,
+            &get_with_cookie(&listener, url, &cookie),
+        );
+        assert!(status.contains("200"), "{url} answered {status}");
+        if url == serve_http::SHELL_JS_PATH {
+            assert!(
+                body.contains("dataset.lca"),
+                "the script is the host's own: {body}"
+            );
+        }
+    }
+}
+
+// Verifies: gh #626 defect 3, the pre-auth bound - **a request that never sends a
+// newline cannot pin a thread for ever.**
+//
+// The shipped reader was unbounded (`BufReader::read_line`), so a client that
+// connected and said nothing - or dripped bytes - held its handler indefinitely.
+// The row measures the wall clock against `CONNECTION_BUDGET` and then proves the
+// slot came back: the next request is served normally.
+#[test]
+fn a_request_that_never_sends_a_newline_times_out() {
+    // One listener at a time per machine (see `serial`).
+    let _serial = serial();
+    let (listener, _stub, _table) = start("ui-example", "sess-1");
+    let addr = listener.bound().addr;
+
+    let mut stream = TcpStream::connect(addr).expect("connect");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(45)))
+        .expect("timeout");
+    // A request line and one header, never terminated.
+    stream
+        .write_all(b"GET /sess-1/ui-example/ HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+        .expect("write");
+    stream.flush().expect("flush");
+
+    let started = std::time::Instant::now();
+    let mut sink = Vec::new();
+    let _ = stream.read_to_end(&mut sink);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < serve_http::CONNECTION_BUDGET + std::time::Duration::from_secs(5),
+        "the connection is bounded by CONNECTION_BUDGET ({:?}), took {elapsed:?}",
+        serve_http::CONNECTION_BUDGET
+    );
+    assert!(
+        elapsed > std::time::Duration::from_secs(1),
+        "the budget is a budget, not an instant refusal: {elapsed:?}"
+    );
+
+    // The handler's slot is free again: the next request is served.
+    let (status, _, _) = raw(addr, &get_with_token(&listener, "/sess-1/ui-example/"));
+    assert!(
+        status.contains("200"),
+        "the listener kept serving: {status}"
+    );
+}
+
+// Verifies: gh #626 defect 3, the concurrency bound - **a burst does not spawn
+// unbounded threads.**
+//
+// `MAX_CONNECTIONS` idle connections occupy every slot; the next request is
+// answered `503` **without spawning a thread for it**, and the moment the burst
+// lets go the listener serves normally again. The cap is the assertion's subject,
+// so its number comes from the constant rather than a literal.
+#[test]
+fn a_burst_of_connections_is_bounded() {
+    // One listener at a time per machine (see `serial`).
+    let _serial = serial();
+    let (listener, _stub, _table) = start("ui-example", "sess-1");
+    let addr = listener.bound().addr;
+
+    // Idle connections: each is accepted and then waits for its request head.
+    let mut idle: Vec<TcpStream> = Vec::new();
+    for _ in 0..serve_http::MAX_CONNECTIONS {
+        idle.push(TcpStream::connect(addr).expect("connect"));
+    }
+    // Give the accept loop time to spawn a handler per connection.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let (status, _, body) = raw(addr, &get_with_token(&listener, "/sess-1/ui-example/"));
+    assert!(
+        status.contains("503"),
+        "at the {}-connection cap the listener refuses instead of spawning: {status}",
+        serve_http::MAX_CONNECTIONS
+    );
+    assert!(body.contains("connection limit"), "body was {body}");
+
+    // Release the burst: the slots come back.
+    drop(idle);
+    let mut served = false;
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let (status, _, _) = raw(addr, &get_with_token(&listener, "/sess-1/ui-example/"));
+        if status.contains("200") {
+            served = true;
+            break;
+        }
+    }
+    assert!(served, "the listener served again once the burst released");
+}
+
+// Verifies: gh #626 defect 3, shutdown - **`stop()` joins its connection
+// threads.** The shipped `stop()` joined the accept loop and detached every
+// handler, so a thread could outlive the listener. Two halves, because a thread
+// that is about to exit anyway is hard to catch:
+//
+// (a) a handler sitting mid-head must have **finished** when `stop()` returns:
+//     its `400` is already in the socket's buffer, so a non-blocking read finds
+//     data and then EOF rather than `WouldBlock`;
+// (b) a handler blocked **writing** a body nobody is reading must be waited for.
+//     The client never reads, so the write parks until the 5 s write timeout -
+//     and a joining `stop()` therefore cannot return immediately. That elapsed
+//     time is the observable difference between joining and detaching.
+#[test]
+fn stopping_the_server_joins_its_connections() {
+    // One listener at a time per machine (see `serial`).
+    let _serial = serial();
+
+    // (a) Mid-head: the answer is already there.
+    let (mut listener, _stub, _table) = start("ui-example", "sess-1");
+    let addr = listener.bound().addr;
+    let mut stream = TcpStream::connect(addr).expect("connect");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("timeout");
+    stream
+        .write_all(b"GET / HTTP/1.1\r\n")
+        .expect("partial request");
+    stream.flush().expect("flush");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+
+    let started = std::time::Instant::now();
+    listener.stop();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < serve_http::CONNECTION_BUDGET,
+        "stop joined inside the connection budget ({:?}), took {elapsed:?}",
+        serve_http::CONNECTION_BUDGET
+    );
+    // Non-blocking: with the join, the handler's `400` and its close are already
+    // on the socket. Without it, this read would have nothing to read yet.
+    stream.set_nonblocking(true).expect("non-blocking");
+    let mut sink = Vec::new();
+    let mut saw_would_block = false;
+    loop {
+        let mut chunk = [0u8; 1024];
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => sink.extend_from_slice(&chunk[..read]),
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                saw_would_block = true;
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    assert!(
+        !saw_would_block,
+        "the handler had not finished when stop returned: \n{}",
+        String::from_utf8_lossy(&sink)
+    );
+    assert!(
+        String::from_utf8_lossy(&sink).contains("400"),
+        "an unterminated head is answered 400: {:?}",
+        String::from_utf8_lossy(&sink)
+    );
+
+    // (b) A blocked write: `stop()` waits for it.
+    let (mut listener, stub, _table) = start("ui-example", "sess-2");
+    stub.huge.store(true, Ordering::SeqCst);
+    let addr = listener.bound().addr;
+    let mut slow = TcpStream::connect(addr).expect("connect");
+    // Ask for the page, then never read: the host's write fills the socket
+    // buffers and parks on the write timeout.
+    slow.write_all(get_with_token(&listener, "/sess-2/ui-example/").as_bytes())
+        .expect("write");
+    slow.flush().expect("flush");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    listener.stop();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= std::time::Duration::from_secs(1),
+        "stop waited for the handler's blocked write (a detached one returns at \
+         once): {elapsed:?}"
+    );
 }
