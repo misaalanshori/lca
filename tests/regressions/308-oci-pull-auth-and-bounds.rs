@@ -365,7 +365,7 @@ async fn an_oversized_response_is_refused_at_the_cap_mid_read() {
         &format!("http://{addr}/v2/x/y/manifests/v1"),
         "*",
         "x/y",
-        std::time::Duration::from_secs(5),
+        lca_registry::Deadlines::uniform(std::time::Duration::from_secs(5)),
         8192,
     )
     .await
@@ -392,7 +392,7 @@ async fn a_stalled_response_fails_inside_the_deadline() {
         &format!("{}/v2/x/y/manifests/v1", registry.base),
         "*",
         "x/y",
-        std::time::Duration::from_millis(200),
+        lca_registry::Deadlines::uniform(std::time::Duration::from_millis(200)),
         1024 * 1024,
     )
     .await
