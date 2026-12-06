@@ -504,6 +504,64 @@ fn a_name_the_unstable_channel_does_not_publish_names_the_release_line() {
     );
 }
 
+/// The other refusal shape: a `403` with **no challenge at all**. A registry
+/// that answers that has said "readable by someone else" before any token
+/// exists, so the sentence is the refusal one and not the absence one - the
+/// same split as above, reached through the arm that runs *before* the token
+/// dance. Measured gap (2026-12-06): `cargo mutants` flipped that arm's guard to
+/// `true`, to `false`, and to `!=` and the suite stayed green, because every
+/// other row enters the refusal path after a `401`.
+#[tokio::test]
+async fn a_manifest_forbidden_without_a_challenge_names_the_refusal_not_the_absence() {
+    let (base, server) = super::support::mock_statuses(vec!["403 Forbidden"]).await;
+    let tag = format!("abi-{}", lca_ext_abi::ABI_VERSION);
+    let err = resolve_oci(&format!("{base}/example/word-count:{tag}"))
+        .await
+        .expect_err("a refused read cannot resolve");
+    let text = err.to_string();
+    assert!(
+        text.contains(&format!("refused to pull word-count:{tag}")),
+        "names the refusal and the ref: {text}"
+    );
+    assert!(
+        !text.contains("no artifact"),
+        "a refusal is not an absence: {text}"
+    );
+    server.abort();
+}
+
+/// A status that is neither absence nor refusal keeps the transport sentence.
+/// The two sentence arms exist to say what a *user* can do, and a `500` has no
+/// user-side fix - dressing it as "not published yet" would send them to the
+/// wrong channel. Measured (2026-12-06): without this row the arms' guards could
+/// be widened to `true` and the suite stayed green, so an unrelated failure
+/// would have worn the absence or refusal copy.
+#[tokio::test]
+async fn a_manifest_error_that_is_neither_absence_nor_refusal_stays_a_transport_error() {
+    let tag = format!("abi-{}", lca_ext_abi::ABI_VERSION);
+    for statuses in [
+        // No challenge: the first attempt's non-success arm.
+        vec!["500 Internal Server Error"],
+        // A token was issued and the registry then failed the read.
+        vec!["401 Unauthorized", "200 OK", "500 Internal Server Error"],
+    ] {
+        let (base, server) = super::support::mock_statuses(statuses.clone()).await;
+        let err = resolve_oci(&format!("{base}/example/word-count:{tag}"))
+            .await
+            .expect_err("a failed read cannot resolve");
+        let text = err.to_string();
+        assert!(
+            text.contains("HTTP 500"),
+            "keeps the status the registry sent ({statuses:?}): {text}"
+        );
+        assert!(
+            !text.contains("no artifact") && !text.contains("refused to pull"),
+            "a failure is neither an absence nor a refusal ({statuses:?}): {text}"
+        );
+        server.abort();
+    }
+}
+
 /// A token *was* issued and the pull was still refused: a different sentence,
 /// because the fix is different. Reaching this wire shape takes a registry that
 /// authenticates and then denies the artifact, which is what a private package
