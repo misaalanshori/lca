@@ -19,6 +19,21 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A `Shift+Enter` on Windows made the next `Ctrl+M` or fast-typed line insert a
+  newline instead of submitting** (gh #638). The console latch that records
+  "Shift was held on this Enter" was recomputed only when the queue head was
+  `VK_RETURN` and read without being consumed, so after one `Shift+Enter` it stayed
+  set for every keystroke whose head was something else — `Ctrl+M` (whose virtual
+  key is the letter `M`) and the `'o'` of a batched `ok\r`. The latch now belongs to
+  **one keystroke**: reading it consumes it, and any non-Enter record clears it, so
+  an Enter consumed elsewhere (a picker) cannot leak either.
+- **Clicking a tab's `×` never closed it, and clicking its title could close it**
+  (gh #638). The close region was measured in a cell's **own** coordinates and then
+  compared against the bar's column, so every tab after the first answered at the
+  wrong place; and a hit on an elided bar reported the painted position instead of
+  the tab's index. The two coordinate spaces are now distinct types
+  (`GlobalCol`/`CellLocal`) with one conversion at layout time, a cell carries the
+  item it paints, and a `×` in a title is text rather than a close button.
 - **A bracketed paste whose end marker never arrived froze the keyboard for ever**
   (gh #638). The parser entered paste mode on `\x1b[200~`, moved every later byte
   into a paste buffer, and cleared its own buffer — so it reported no pending

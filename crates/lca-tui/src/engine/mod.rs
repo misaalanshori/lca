@@ -9,6 +9,7 @@ pub mod alt_screen;
 pub mod colors;
 pub mod core;
 pub mod crash;
+mod enter_latch;
 pub mod fake_terminal;
 pub mod keybindings;
 pub mod keys;

@@ -90,6 +90,34 @@ pub struct TabsWidget {
     pub hovered: Option<usize>,
 }
 
+/// A column **on the bar**: what a pointer reports and [`TabsWidget::tab_at`]
+/// receives (gh #638).
+///
+/// The hit test compares one of these against a painted cell's own columns. The
+/// shipped code mixed the two spaces: `rendered_close_region` measures a column
+/// inside **one cell's text**, while `tab_at` compares against the bar's
+/// `col` - so every tab after the first answered as if its `×` sat at the
+/// first tab's coordinates, and clicking the middle of a title closed the tab
+/// instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct GlobalCol(usize);
+
+/// A column **inside one cell's painted text**, which is what
+/// [`rendered_close_region`] can measure: it walks that cell's own row and knows
+/// nothing about where the cell starts on the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CellLocal(usize);
+
+impl CellLocal {
+    /// Where this column lands on the bar, given the cell it was measured in.
+    ///
+    /// **The one conversion**, so a region measured in one space cannot be
+    /// compared in the other without naming both.
+    fn on_bar(self, start: GlobalCol) -> GlobalCol {
+        GlobalCol(start.0 + self.0)
+    }
+}
+
 /// The cell the `×` occupies in a **painted** rail row (gh #326).
 ///
 /// Measured by walking the row to the glyph rather than by a rule like "the last
@@ -97,7 +125,7 @@ pub struct TabsWidget {
 /// was a title character or the ellipsis whenever the glyph had been truncated
 /// away. `None` when the row draws no glyph, so a host can never dispatch a close
 /// for a button the user cannot see.
-fn rendered_close_region(row: &str, closable: bool) -> Option<(usize, usize)> {
+fn rendered_close_region(row: &str, closable: bool) -> Option<(CellLocal, CellLocal)> {
     if !closable {
         return None;
     }
@@ -106,9 +134,13 @@ fn rendered_close_region(row: &str, closable: bool) -> Option<(usize, usize)> {
     // are zero cells on screen but four bytes in the string. A per-character walk
     // counts each one and lands the region three cells past the glyph - the same
     // drift, reintroduced in the fix for it.
-    let bytes_before = row.find('×')?;
+    // `rfind`, not `find`: the glyph is the **last** thing the cell paints, and a
+    // title that itself contains a `×` must not become the close button (gh
+    // #638). The `closable` gate above is what keeps a non-closable tab with a
+    // `×` in its title from reporting one at all.
+    let bytes_before = row.rfind('×')?;
     let col = visible_width(&row[..bytes_before]);
-    Some((col, col + 1))
+    Some((CellLocal(col), CellLocal(col + 1)))
 }
 
 /// One laid-out tab cell: where it paints and where its `×` sits.
@@ -120,10 +152,14 @@ fn rendered_close_region(row: &str, closable: bool) -> Option<(usize, usize)> {
 /// stopped closing the tab.
 struct TabCell {
     row: usize,
-    start: usize,
-    end: usize,
+    start: GlobalCol,
+    end: GlobalCol,
+    /// The **item** this cell paints (gh #638): the horizontal layout drops
+    /// slots, so a painted cell's position and its item's index stop agreeing and
+    /// a hit test that answered the position selected the wrong tab.
+    item: usize,
     text: String,
-    close: Option<(usize, usize)>,
+    close: Option<(GlobalCol, GlobalCol)>,
 }
 
 /// The laid-out widget: every reader (render, hit-test, spans) walks
@@ -341,22 +377,27 @@ impl TabsWidget {
             remaining = remaining.saturating_sub(visible_width(&text));
             tabs.push(TabCell {
                 row: 0,
-                start: 0,
-                end: visible_width(&text),
+                start: GlobalCol(0),
+                end: GlobalCol(visible_width(&text)),
+                item: slot.index,
                 text,
                 close: None,
             });
         }
 
         // Positions, and a close region per painted glyph.
-        let mut col = 0usize;
+        let mut col = GlobalCol(0);
         for cell in tabs.iter_mut() {
             cell.start = col;
-            cell.end = col + visible_width(&cell.text);
-            cell.close = rendered_close_region(&cell.text, cell.text.contains('×'));
-            col = cell.end + 2;
+            cell.end = GlobalCol(col.0 + visible_width(&cell.text));
+            // The item's own `closable`, not "the painted text contains a `×`"
+            // (gh #638): a title may contain one, and a tab that cannot be closed
+            // must not report a close region.
+            cell.close = rendered_close_region(&cell.text, self.items[cell.item].closable)
+                .map(|(start, end)| (start.on_bar(cell.start), end.on_bar(cell.start)));
+            col = GlobalCol(cell.end.0 + 2);
         }
-        let add = (show_add && col + 3 <= width).then(|| (0, col, col + 3));
+        let add = (show_add && col.0 + 3 <= width).then(|| (0, col.0, col.0 + 3));
         (tabs, add)
     }
 
@@ -365,7 +406,7 @@ impl TabsWidget {
         index: usize,
         active: bool,
         width: usize,
-    ) -> (String, Option<(usize, usize)>) {
+    ) -> (String, Option<(CellLocal, CellLocal)>) {
         let marker = if active { "▶ " } else { "  " };
         let head = format!("{marker}[{}] ", index + 1);
         // The state flags **without** the close glyph: `flags` paints the glyph as
@@ -428,10 +469,15 @@ impl TabsWidget {
                 let (cell, close) = Self::vertical_cell(item, index, Some(index) == active, width);
                 tabs.push(TabCell {
                     row: index,
-                    start: 0,
-                    end: visible_width(&cell),
+                    start: GlobalCol(0),
+                    end: GlobalCol(visible_width(&cell)),
+                    item: index,
                     text: cell,
-                    close,
+                    // The rail's cells start at column 0, so the conversion is the
+                    // identity - written out because the type is what keeps the
+                    // two spaces apart (gh #638).
+                    close: close
+                        .map(|(start, end)| (start.on_bar(GlobalCol(0)), end.on_bar(GlobalCol(0)))),
                 });
             }
             let add = self.show_add_button.then(|| {
@@ -487,7 +533,7 @@ impl TabsWidget {
         layout
             .tabs
             .get(index)
-            .map(|cell| (cell.row, cell.start, cell.end))
+            .map(|cell| (cell.row, cell.start.0, cell.end.0))
     }
 
     /// The span of the `[+]` cell for host styling (gh #208).
@@ -498,22 +544,28 @@ impl TabsWidget {
     /// Which cell a widget-local pointer cell hits (gh #208).
     pub fn tab_at(&self, col: u16, row: u16, width: u16) -> Option<TabHit> {
         let layout = self.layout(width);
-        let (col, row) = (col as usize, row as usize);
-        for (index, cell) in layout.tabs.iter().enumerate() {
+        let col = GlobalCol(col as usize);
+        let row = row as usize;
+        for cell in &layout.tabs {
+            // Both sides of every comparison below are [`GlobalCol`]: the close
+            // region was measured in the cell and converted once, at layout time
+            // (gh #638).
             if cell.row == row && col >= cell.start && col < cell.end {
                 if let Some((start, end)) = cell.close
                     && col >= start
                     && col < end
                 {
-                    return Some(TabHit::Close(index));
+                    return Some(TabHit::Close(cell.item));
                 }
-                return Some(TabHit::Tab(index));
+                return Some(TabHit::Tab(cell.item));
             }
         }
+        // The `[+]` span is a bar span too; it is stored as plain `usize` because
+        // that is what `add_span` promises its host, so it is wrapped here.
         if let Some((add_row, start, end)) = layout.add
             && add_row == row
-            && col >= start
-            && col < end
+            && col >= GlobalCol(start)
+            && col < GlobalCol(end)
         {
             return Some(TabHit::Add);
         }

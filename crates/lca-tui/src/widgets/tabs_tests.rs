@@ -550,7 +550,7 @@ fn the_region_is_measured_by_finding_the_glyph_not_the_row_end() {
     let observed = rendered_close_region("▶ [1] se × ··", true);
     assert_eq!(
         observed,
-        Some((9, 10)),
+        Some((CellLocal(9), CellLocal(10))),
         "the region is the glyph's own cell, wherever it sits: {observed:?}"
     );
     // No glyph painted, nothing to close - even though the row has a last column.
@@ -840,4 +840,208 @@ fn flags_are_given_up_badge_first_then_markers_never_the_active_star() {
         lost_star.map(|star| star < markers).unwrap_or(true),
         "and the `*` only after them, if ever (star at {lost_star:?}, markers at {markers})"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Gh #638: the horizontal bar's hit test mixed coordinate spaces.
+//
+// `rendered_close_region` measures a column **inside one cell's text**;
+// `tab_at` compared it against the **bar's** column. So every tab after the first
+// answered as if its `×` sat at the first tab's coordinates: clicking the middle
+// of a title closed the tab, and clicking the real `×` closed nothing. The rows
+// below click at columns measured from the *rendered* bar, which is what a pointer
+// reports, so they fail on the shipped code by construction.
+// ---------------------------------------------------------------------------
+
+/// A horizontal bar of `count` closable tabs named `session-N`, plus `[+]`.
+fn horizontal_bar(count: usize) -> TabsWidget {
+    TabsWidget {
+        orientation: TabOrientation::Horizontal,
+        items: (1..=count)
+            .map(|n| TabItem {
+                id: format!("t{n}"),
+                title: format!("session-{n}"),
+                badge: None,
+                is_generating: false,
+                is_dirty: false,
+                closable: true,
+            })
+            .collect(),
+        active_index: 0,
+        show_add_button: true,
+        hovered: None,
+    }
+}
+
+/// Every column of the painted bar and what it hits, as one row of the table.
+fn bar_hits(tabs: &TabsWidget, width: u16) -> Vec<(u16, Option<TabHit>)> {
+    (0..width)
+        .map(|col| (col, tabs.tab_at(col, 0, width)))
+        .collect()
+}
+
+// Verifies: gh #638 - **clicking the second tab's title selects it.** The title's
+// columns are read from the painted bar itself, so the row cannot pass by
+// agreeing with a wrong assumption about where the cell starts.
+#[test]
+fn clicking_the_second_tabs_title_selects_it() {
+    let tabs = horizontal_bar(2);
+    let width = 80u16;
+    let row = tabs.render(width)[0].clone();
+    // The second cell's text starts after the first cell plus the two-cell gap.
+    let second = "[ 2. session-2 × ]";
+    let at = row.find(second).expect("the second tab is painted whole");
+    // Cells, not bytes: the cell's start is the **visible width** of everything
+    // painted before it (the two-cell gap included).
+    let title_col = (visible_width(&row[..at]) + second.find("session").expect("a title")) as u16;
+    assert_eq!(
+        tabs.tab_at(title_col, 0, width),
+        Some(TabHit::Tab(1)),
+        "a click on the second title selects the second tab: {:?}",
+        bar_hits(&tabs, width)
+    );
+    // And the first tab's own title still selects the first: the rows pin both
+    // sides of the mapping, not just the one that was broken.
+    let first_col = (row.find("session").expect("a title")) as u16;
+    assert_eq!(tabs.tab_at(first_col, 0, width), Some(TabHit::Tab(0)));
+}
+
+// Verifies: gh #638 - **clicking the second tab's `×` closes it** - and it is the
+// only column in that cell that does.
+#[test]
+fn clicking_the_second_tabs_close_closes_it() {
+    let tabs = horizontal_bar(2);
+    let width = 80u16;
+    let row = tabs.render(width)[0].clone();
+    let second = row.find("[ 2. session-2 × ]").expect("painted whole");
+    let glyph_col = (visible_width(&row[..second])
+        + char_column_of(&row[second..], '×').expect("a glyph")) as u16;
+    assert_eq!(
+        tabs.tab_at(glyph_col, 0, width),
+        Some(TabHit::Close(1)),
+        "the second tab's own `×` closes it: {:?}",
+        bar_hits(&tabs, width)
+    );
+    // The cell to its left is still the tab (not a close), which is what "the
+    // region is the glyph's own column" means.
+    assert_eq!(
+        tabs.tab_at(glyph_col - 1, 0, width),
+        Some(TabHit::Tab(1)),
+        "the column before the glyph selects rather than closes"
+    );
+}
+
+// Verifies: gh #638 - **an elided bar keeps each painted cell's item index.** The
+// layout drops tabs to fit; when the *active* tab is the last one the victim is
+// the second-to-last, so the survivors are `[0, 3]` - and a hit test that
+// answered the painted position selected item 1 for the second cell. The table
+// walks every column and names what it hits, so the row states the whole mapping
+// rather than one sample.
+#[test]
+fn an_elided_tab_range_still_hit_tests() {
+    let mut tabs = horizontal_bar(4);
+    // The active tab is the last one: that is the case that elides from the
+    // middle rather than the right (see `layout_horizontal`'s step 3).
+    tabs.active_index = 3;
+    // Find the width whose painted set is exactly items 1 and 4 - the issue's
+    // `[0, 3]` shape - so the row cannot pass on a prefix, where position and
+    // item agree and the defect is invisible.
+    let mut found = None;
+    for width in 12u16..80 {
+        let row = tabs.render(width)[0].clone();
+        let painted: Vec<usize> = (1..=4)
+            .filter(|n| row.contains(&format!("[ {n}. ")))
+            .collect();
+        if painted == vec![1, 4] {
+            found = Some((width, row));
+            break;
+        }
+    }
+    let (width, row) = found.unwrap_or_else(|| {
+        panic!(
+            "no width elides to items [1, 4]: {}",
+            (12u16..80)
+                .map(|width| format!("{width}:{:?}", tabs.render(width)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    });
+    assert!(
+        !row.contains("[ 2. ") && !row.contains("[ 3. "),
+        "the middle tabs are elided: {row:?}"
+    );
+
+    let mut seen: Vec<(u16, TabHit)> = Vec::new();
+    for (col, hit) in bar_hits(&tabs, width) {
+        if let Some(hit) = hit
+            && !seen.iter().any(|(_, existing)| *existing == hit)
+        {
+            seen.push((col, hit));
+        }
+    }
+    for item in [0usize, 3] {
+        assert!(
+            seen.iter().any(|(_, hit)| *hit == TabHit::Tab(item)),
+            "item {item} is hit-testable: {seen:?}\n{row:?}"
+        );
+        assert!(
+            seen.iter().any(|(_, hit)| *hit == TabHit::Close(item)),
+            "and its `×` is: {seen:?}\n{row:?}"
+        );
+    }
+    for (col, hit) in &seen {
+        let index = match hit {
+            TabHit::Tab(index) | TabHit::Close(index) => *index,
+            TabHit::Add => continue,
+        };
+        assert!(
+            index == 0 || index == 3,
+            "column {col} claims item {index}, which the bar does not paint: {row:?}"
+        );
+    }
+}
+
+// Verifies: gh #638 - **a `×` in a title is not a close button.** The shipped
+// code asked whether the *painted text* contained the glyph, so a tab titled
+// `a × b` reported a close region even when it could not be closed, and a
+// closable one pointed at the title's glyph rather than the suffix's.
+#[test]
+fn a_title_containing_the_glyph_does_not_become_the_close_button() {
+    let mut tabs = horizontal_bar(1);
+    tabs.items[0].title = "a × b".to_string();
+
+    // Closable: the region is the **last** glyph - the trailing suffix - not the
+    // one the title painted.
+    let row = tabs.render(80)[0].clone();
+    let glyphs: Vec<usize> = row.match_indices('×').map(|(at, _)| at).collect();
+    assert_eq!(
+        glyphs.len(),
+        2,
+        "the title and the suffix both paint one: {row:?}"
+    );
+    let suffix_col = visible_width(&row[..*glyphs.last().expect("a suffix")]) as u16;
+    assert_eq!(tabs.tab_at(suffix_col, 0, 80), Some(TabHit::Close(0)));
+    let title_col = visible_width(&row[..glyphs[0]]) as u16;
+    assert_eq!(
+        tabs.tab_at(title_col, 0, 80),
+        Some(TabHit::Tab(0)),
+        "the title's own glyph is text"
+    );
+
+    // Not closable: no close region at all, even with a `×` painted in the title.
+    tabs.items[0].closable = false;
+    let row = tabs.render(80)[0].clone();
+    let glyph_col = visible_width(&row[..row.find('×').expect("the title's glyph")]) as u16;
+    assert_eq!(
+        tabs.tab_at(glyph_col, 0, 80),
+        Some(TabHit::Tab(0)),
+        "a `×` in a non-closable title is text: {row:?}"
+    );
+    for col in 0..80u16 {
+        assert_ne!(
+            tabs.tab_at(col, 0, 80),
+            Some(TabHit::Close(0)),
+            "column {col} reports a close the tab does not have"
+        );
+    }
 }
