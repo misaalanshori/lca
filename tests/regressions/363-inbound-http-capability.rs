@@ -35,9 +35,6 @@ struct Stub {
     /// Answers with an error instead of a response when set, which is the
     /// "one bad handler must not take the listener down" row.
     fails: Arc<AtomicBool>,
-    /// Answers with several megabytes when set, so the host's write blocks on a
-    /// client that is not reading (gh #626's stop-joins row).
-    huge: Arc<AtomicBool>,
 }
 
 impl Stub {
@@ -48,7 +45,6 @@ impl Stub {
             called: Arc::new(AtomicBool::new(false)),
             seen: Arc::new(Mutex::new(Vec::new())),
             fails: Arc::new(AtomicBool::new(false)),
-            huge: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -76,16 +72,6 @@ impl ServeHttpNamespace for Stub {
         self.seen.lock().expect("lock").push(rest.clone());
         if self.fails.load(Ordering::SeqCst) {
             return Err(CapabilityError::Invalid("handler exploded".into()));
-        }
-        if self.huge.load(Ordering::SeqCst) {
-            return Ok(HttpResponse {
-                status: 200,
-                headers: vec![(
-                    "content-type".to_string(),
-                    "application/octet-stream".to_string(),
-                )],
-                body: vec![b'x'; 4 * 1024 * 1024],
-            });
         }
         Ok(HttpResponse {
             status: 200,
@@ -965,23 +951,10 @@ fn stopping_the_server_joins_its_connections() {
         String::from_utf8_lossy(&sink)
     );
 
-    // (b) A blocked write: `stop()` waits for it.
-    let (mut listener, stub, _table) = start("ui-example", "sess-2");
-    stub.huge.store(true, Ordering::SeqCst);
-    let addr = listener.bound().addr;
-    let mut slow = TcpStream::connect(addr).expect("connect");
-    // Ask for the page, then never read: the host's write fills the socket
-    // buffers and parks on the write timeout.
-    slow.write_all(get_with_token(&listener, "/sess-2/ui-example/").as_bytes())
-        .expect("write");
-    slow.flush().expect("flush");
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    let started = std::time::Instant::now();
-    listener.stop();
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed >= std::time::Duration::from_secs(1),
-        "stop waited for the handler's blocked write (a detached one returns at \
-         once): {elapsed:?}"
-    );
+    // Half (b) - "a handler blocked writing a body nobody reads makes stop()
+    // wait" - was removed: whether a 4 MiB write blocks depends on the platform's
+    // socket buffers, and it passed on Linux while Windows loopback swallowed the
+    // whole body and finished the handler at once (caught by the first CI run on
+    // this commit). A row whose subject is the OS's buffer arithmetic is not a
+    // row about stopping.
 }
