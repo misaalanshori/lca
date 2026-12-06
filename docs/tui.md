@@ -78,3 +78,29 @@ strand a turn. Its rules:
   once; nothing was clicked, and the session log records it as an automatic
   approval, not a decision you made"*. An approval nobody gave must never read
   like one somebody gave.
+
+## Handing the terminal to a child
+
+`$EDITOR` (`Ctrl+X Ctrl+E`), an interactive `!cmd` and `Ctrl+Z` all give the
+terminal to another process. The handoff is a **state on the renderer**
+(`TerminalOwnership::{Ours, HandedOff}`), and the function that performs it hands
+back a guard whose `Drop` is the restore - so a child that exits zero, one that
+exits non-zero or fails to spawn, and a panic inside the child's wait all come
+back to a working terminal, because unwinding runs `Drop` too.
+
+- **Away:** the caret is shown (`?7h?25h` - the frame parks it hidden, and a child
+  that draws its own caret is unusable otherwise), mouse and focus reports are
+  released, and the main screen **parks below its last painted row** so the child
+  starts past the frame rather than on the caret's row inside it. The alt screen
+  leaves with its own sequence and restores the scrollback.
+- **The bookkeeping is invalidated, not restored.** Row indices measured against
+  our last frame mean nothing after a child has written to that screen, so the
+  next frame is a fresh append instead of a relative cursor move. Restoring them
+  is the bug - it paints over the child's output.
+- **Back:** the main screen repaints from scratch below whatever the child left;
+  the alt screen re-enters and recaptures the mouse. An in-flight pointer gesture
+  (a scrollbar drag, a hover, a tooltip) is dropped: the release event that would
+  have ended it is never coming.
+- **The transcript says so**: "handed the terminal to `$EDITOR`; restored". A
+  user whose screen came back mangled needs the name of the program that did it,
+  and this is the only place that knows it.

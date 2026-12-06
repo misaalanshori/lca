@@ -48,6 +48,21 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **Handing the terminal to `$EDITOR` or an interactive `!cmd` mangled the screen**
+  (gh #638). The main screen's away/back pair was a no-op, so: the caret stayed
+  hidden (`?25l` from the last frame) for a child that draws its own; nothing
+  released mouse capture; the child was started **on the caret's row, inside the
+  frame**, because the away wrote no line; and the renderer kept its bookkeeping,
+  so the first frame after the return computed its cursor move relative to a screen
+  the child had written to and painted over the child's output. The handoff is now
+  one state (`TerminalOwnership` on the renderer) with an RAII guard: away shows
+  the caret, releases the mouse, parks the main screen below its last painted row;
+  the return invalidates the bookkeeping (a fresh append, never a relative move)
+  and re-enters the alt screen with the mouse recaptured; and a child that exits
+  non-zero, fails to spawn, or panics in its wait still restores, because the
+  restore is a `Drop`. An alt↔main switch mid-drag now ends the gesture instead of
+  leaving a grab offset aimed at a screen that is no longer there. `docs/tui.md`
+  carries the contract.
 - **A click on a panel row acted on the previous row** (gh #636). The five
   panel-shaped surfaces (`/ext`, the `/extensions` hub, the stepped wizard,
   install consent, the `/mcp` manager) got a hit-box in slice 1, so a click no
