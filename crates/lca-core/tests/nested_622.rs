@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use common::CollectingSink;
-use common::hooks::{harness_shared, turn};
+use common::hooks::{harness_shared, turn, turn_answering};
 use lca_core::{ExtensionRegistry, TurnEvent};
 use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, ToolsRegistryView, World};
 use lca_protocol::{CommandEffect, CommandSpec, DispatchError, ToolExposure, ToolResult, ToolSpec};
@@ -322,4 +322,221 @@ fn a_nested_call_belongs_to_the_turn_that_started_it() {
             .any(|result| result.content.contains("nested said: TARGET-RAN")),
         "A's own result carries the nested answer: {results:?}"
     );
+}
+
+/// An orchestrator whose nested call meets an **end-of-turn** failure: it breaks
+/// the grant store, then asks for a nested `shell` call whose answer would have
+/// to be persisted. The nested `run_call_full` therefore reaches `authorize`,
+/// which is *after* the child's `ToolStarted`, and the store failure ends the
+/// turn there - the shape the shipped code answered and swallowed.
+struct FatalOrchestrator {
+    /// The grant store to break, set once the harness exists.
+    grants: Mutex<Option<std::path::PathBuf>>,
+    /// What the nested call answered, as text.
+    reply: Mutex<Option<String>>,
+}
+
+impl Default for FatalOrchestrator {
+    fn default() -> FatalOrchestrator {
+        FatalOrchestrator {
+            grants: Mutex::new(None),
+            reply: Mutex::new(None),
+        }
+    }
+}
+
+impl FatalOrchestrator {
+    fn break_grants_at(&self, grants: std::path::PathBuf) {
+        *self
+            .grants
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(grants);
+    }
+}
+
+impl ExtensionDispatch for FatalOrchestrator {
+    fn name(&self) -> &str {
+        "fatal-orch"
+    }
+    fn delivery(&self) -> DeliveryMode {
+        DeliveryMode::Native
+    }
+    fn worlds(&self) -> Vec<World> {
+        vec![World::Tool]
+    }
+    fn tool_specs(&self) -> Result<Vec<ToolSpec>, DispatchError> {
+        Ok(vec![ToolSpec {
+            name: "orchestrate".to_string(),
+            description: "nests into a failing turn".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+            output_schema: None,
+            exposure: ToolExposure::Direct,
+            namespace: None,
+            annotations: None,
+            extras: Default::default(),
+        }])
+    }
+    fn execute_tool<'a>(
+        &'a self,
+        call: &'a lca_protocol::ToolCall,
+    ) -> DispatchFuture<'a, Result<ToolResult, DispatchError>> {
+        Box::pin(std::future::ready(Ok(ToolResult::error(
+            call.call_id.clone(),
+            "this call needs a turn's tools surface".to_string(),
+        ))))
+    }
+    fn execute_tool_for_turn<'a>(
+        &'a self,
+        call: &'a lca_protocol::ToolCall,
+        view: Arc<dyn ToolsRegistryView>,
+    ) -> DispatchFuture<'a, Result<ToolResult, DispatchError>> {
+        let call_id = call.call_id.clone();
+        Box::pin(async move {
+            // The grants file is a directory from here on, so the nested call's
+            // `Always` answer cannot be persisted - and a permission-store write
+            // failure is an end-of-turn failure, not a tool result.
+            let grants = self
+                .grants
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take();
+            if let Some(grants) = grants {
+                let _ = std::fs::remove_file(&grants);
+                std::fs::create_dir_all(&grants).expect("block the grant store");
+            }
+            let Some(slot) = view.nested_slot() else {
+                return Ok(ToolResult::error(call_id, "NO-TURN".to_string()));
+            };
+            let (reply_tx, reply_rx) = mpsc::channel();
+            let request = lca_ext_abi::NestedCall {
+                parent_call_id: call_id.clone(),
+                name: "shell".to_string(),
+                arguments: r#"{"command":"echo hi"}"#.to_string(),
+                reply: reply_tx,
+            };
+            if slot.send(request).is_err() {
+                return Ok(ToolResult::error(call_id, "DROPPED".to_string()));
+            }
+            let answer = match tokio::task::spawn_blocking(move || reply_rx.recv()).await {
+                Ok(Ok(result)) => result.content,
+                _ => "DROPPED".to_string(),
+            };
+            *self
+                .reply
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = Some(answer.clone());
+            // The turn propagates the nested failure, so this future is dropped
+            // before it returns; the value is here for a design that lets the
+            // parent finish first.
+            Ok(ToolResult::ok(call_id, format!("nested said: {answer}")))
+        })
+    }
+    fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
+        Ok(Vec::new())
+    }
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Ok(Vec::new())
+    }
+}
+
+// Verifies: gh #622 - **a nested call that ends the turn is still finished.** The
+// child's `tool-call` pair is closed where the failure happened, through the same
+// sink the start went through, and the turn ends because the failure was real.
+// The shipped code answered the waiting guest and dropped the `TurnStep::End`, so
+// the pair was only closed by the turn's safety net at the end ("the turn ended
+// before this tool call finished") and the loop carried on from a failure it had
+// swallowed.
+#[tokio::test]
+async fn a_nested_call_that_ends_the_turn_still_finishes() {
+    let orchestrator = Arc::new(FatalOrchestrator::default());
+    let registry = Arc::new({
+        let mut registry = ExtensionRegistry::new();
+        registry.register(orchestrator.clone());
+        registry
+    });
+    let mut h = harness_shared("nested-fatal", calling("orchestrate"), registry);
+    orchestrator.break_grants_at(h.root.join("grants.json"));
+
+    let mut sink = CollectingSink::default();
+    // `Always` is what makes the nested call write to the grant store; the store
+    // is a directory by then, so that write is the turn's failure.
+    let outcome = turn_answering(&mut h, "go", &mut sink, lca_permissions::Decision::Always).await;
+    let started: Vec<String> = sink
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::ToolStarted(call) => Some(call.call_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        started.iter().any(|id| id.contains('/')),
+        "the nested call was announced: {started:?}"
+    );
+    let nested_id = started
+        .iter()
+        .find(|id| id.contains('/'))
+        .expect("a nested id")
+        .clone();
+
+    let finishes: Vec<ToolResult> = sink
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::ToolFinished(result) if result.call_id == nested_id => Some(result.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        finishes.len(),
+        1,
+        "the nested call is finished exactly once"
+    );
+    assert!(
+        finishes[0]
+            .content
+            .contains("the turn failed while serving the nested call"),
+        "paired where the failure happened: {}",
+        finishes[0].content
+    );
+    assert!(
+        !finishes[0]
+            .content
+            .contains("the turn ended before this tool call finished"),
+        "not left to the turn-end safety net: {}",
+        finishes[0].content
+    );
+    assert_eq!(
+        finishes[0].status,
+        lca_protocol::ToolResultStatus::Error,
+        "the call failed before the tool could run"
+    );
+
+    assert_eq!(
+        outcome.status,
+        lca_core::TurnStatus::Error,
+        "and the turn ends: a store failure inside a nested call is not a tool result"
+    );
+
+    // Every announced call is closed. The parent's own pair is the safety net's
+    // (the turn abandoned it), and the nested one is closed before it.
+    let mut open: Vec<String> = Vec::new();
+    for event in &sink.events {
+        match event {
+            TurnEvent::ToolStarted(call) => open.push(call.call_id.clone()),
+            TurnEvent::ToolFinished(result) => {
+                let position = open
+                    .iter()
+                    .position(|id| id == &result.call_id)
+                    .unwrap_or_else(|| panic!("a finish with no start: {}", result.call_id));
+                open.remove(position);
+            }
+            _ => {}
+        }
+    }
+    assert!(open.is_empty(), "unpaired calls: {open:?}");
 }

@@ -261,7 +261,14 @@ impl Agent<'_> {
     /// Serve one nested request (gh #77): assign `<parent>/<n>`, run
     /// the full path at the next depth, emit its events with the
     /// parent attached, keep the bounded record, and reply. Never
-    /// rejects: every failure mode answers as an error result.
+    /// rejects a *call*: every tool-level failure answers as an error result.
+    ///
+    /// Gh #622: an end-of-**turn** failure (the store, not the tool) is not a tool
+    /// failure, so it closes the child's `tool-call` pair through the same sink
+    /// the start went through and then ends the turn. The shipped code answered
+    /// the waiting guest and dropped the `TurnStep::End` on the floor, so a
+    /// failure that stopped the turn looked to the UI like a call that never
+    /// finished and to the loop like nothing had happened.
     async fn serve_nested(
         &mut self,
         request: lca_ext_abi::NestedCall,
@@ -269,7 +276,7 @@ impl Agent<'_> {
         sink: &mut dyn TurnSink,
         cancel: &CancelFlag,
         server: &mut NestedServer,
-    ) {
+    ) -> TurnStep<()> {
         let lca_ext_abi::NestedCall {
             parent_call_id,
             name,
@@ -289,18 +296,18 @@ impl Agent<'_> {
             refused(format!(
                 "tool `{name}` nests deeper than {MAX_NESTED_DEPTH} levels; refusing"
             ));
-            return;
+            return TurnStep::Continue(());
         }
         if cancel.is_cancelled() {
             refused("the turn was cancelled".to_string());
-            return;
+            return TurnStep::Continue(());
         }
         let registry = self.config.extensions.clone();
         // Gh #622: the orchestrator's origin, through the one predicate. The
         // refusal names the rule, because the orchestrator (a model too) reads it.
         if let Err(refusal) = registry.callable(&name, DispatchOrigin::Nested) {
             refused(refusal.to_string());
-            return;
+            return TurnStep::Continue(());
         }
         let call = ToolCall {
             call_id: child_id,
@@ -310,11 +317,19 @@ impl Agent<'_> {
         };
         let result = match Box::pin(self.run_call_full(&call, depth, sink, cancel, server)).await {
             TurnStep::Continue((_, result)) => result,
-            TurnStep::End(_) => {
-                // The turn itself failed (the store, not the tool):
-                // answer the error and let the top-level path surface it.
-                refused("the turn failed while serving the nested call".to_string());
-                return;
+            TurnStep::End(end) => {
+                // The turn itself failed (the store, not the tool). The child's
+                // start is paired through the sink before the turn ends, the
+                // waiting guest is answered with the same result, and the end is
+                // returned so the loop stops instead of carrying on from a
+                // failure it swallowed (gh #622).
+                let failed = ToolResult::error(
+                    refused_id.clone(),
+                    "the turn failed while serving the nested call".to_string(),
+                );
+                sink.on_event(TurnEvent::ToolFinished(failed.clone()));
+                let _ = reply.send(failed);
+                return TurnStep::End(end);
             }
         };
         sink.on_event(TurnEvent::ToolFinished(result.clone()));
@@ -331,6 +346,7 @@ impl Agent<'_> {
         }
         registry.on_post_tool_use(&call, &result).await;
         let _ = reply.send(result);
+        TurnStep::Continue(())
     }
 
     /// Run the parent tool while serving nested requests (gh #77):
@@ -344,7 +360,7 @@ impl Agent<'_> {
         sink: &mut dyn TurnSink,
         cancel: &CancelFlag,
         server: &mut NestedServer,
-    ) -> Result<ToolResult, DispatchError> {
+    ) -> TurnStep<Result<ToolResult, DispatchError>> {
         let mut parent = parent;
         // Gh #622: a closed channel disables the select arm. The shipped loop
         // matched `Some(request)` and fell through on `None`, so a closed channel
@@ -354,11 +370,14 @@ impl Agent<'_> {
         let mut nested_open = true;
         loop {
             tokio::select! {
-                result = &mut parent => return result,
+                // Gh #622: the parent's own result is `Continue`; only a nested
+                // call's end-of-turn failure leaves this loop as an `End`, and it
+                // leaves through the caller's `step!`.
+                result = &mut parent => return TurnStep::Continue(result),
                 request = server.rx.recv(), if nested_open => {
                     match request {
                         Some(request) => {
-                            self.serve_nested(request, depth + 1, sink, cancel, server).await;
+                            step!(self.serve_nested(request, depth + 1, sink, cancel, server).await);
                         }
                         None => nested_open = false,
                     }
@@ -573,15 +592,16 @@ impl Agent<'_> {
             // their own stamp (native handles); self-stamped results
             // (WASM, built-ins) keep theirs.
             let started = std::time::Instant::now();
-            let executed = self
-                .execute_with_nested(
+            let executed = step!(
+                self.execute_with_nested(
                     handle.execute_tool_for_turn(call, server.view.clone()),
                     depth,
                     sink,
                     cancel,
                     server,
                 )
-                .await;
+                .await
+            );
             return TurnStep::Continue(match executed {
                 Ok(result) => stamp_duration(result, started),
                 Err(err) => {

@@ -56,6 +56,15 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A nested tool call that failed the turn was left open, and the failure was
+  swallowed** (gh #622). `serve_nested` answered the waiting guest with an error
+  result and dropped the `TurnStep::End` on the floor: the child's `tool-call`
+  pair was only closed by the turn's own safety net, and the loop carried on as
+  if a store failure had not happened. The end now travels up through the same
+  return path every other fatal does, and the child's pair is closed at the
+  failure through the sink its start went through — so a consumer sees one
+  `tool-result` with the real reason instead of a synthesised "the turn ended
+  before this tool call finished", and a turn that cannot record anything stops.
 - **A `pre-tool-use` hook that renamed a tool call corrupted the session log for
   good** (gh #622). The turn announced `ToolStarted { call_id: "c1" }` before it
   looked at the hook's replacement, so a replacement carrying `"c2"` persisted a

@@ -249,6 +249,8 @@ impl ExtensionDispatch for PolicyExt {
 }
 
 pub struct Harness {
+    /// The scratch root: `grants.json` and the session data live under it.
+    pub root: PathBuf,
     pub store: lca_session::SessionStore,
     pub session: lca_session::Session,
     pub grants: Arc<Mutex<GrantStore>>,
@@ -260,6 +262,36 @@ pub struct Harness {
 
 pub fn harness(name: &str, provider: FakeProvider, registry: ExtensionRegistry) -> Harness {
     harness_shared(name, provider, Arc::new(registry))
+}
+
+/// [`turn`] whose permission prompt answers `answer` for every action.
+///
+/// `turn` builds the prompt the agent sees (the harness's `PromptSpy` only
+/// records), so this is where a row chooses an answer other than the default
+/// denial.
+pub async fn turn_answering(
+    h: &mut Harness,
+    input: &str,
+    sink: &mut CollectingSink,
+    answer: Decision,
+) -> TurnOutcome {
+    let mut prompt = PromptSpy::answering(answer);
+    let mut agent = Agent::new(
+        &h.store,
+        &h.session,
+        h.provider.as_ref(),
+        &mut h.tools,
+        h.grants.clone(),
+        &mut prompt,
+        None,
+        h.config.clone(),
+    );
+    let outcome = agent
+        .run_turn(input, sink, &lca_tools::CancelFlag::new())
+        .await;
+    let answered = prompt.asked.into_inner().expect("unlocked");
+    h.prompt.asked.lock().expect("spy").extend(answered);
+    outcome
 }
 
 /// A harness over a registry two sessions **share** (gh #622): the shape
@@ -292,6 +324,7 @@ pub fn harness_shared(
     };
     config.extensions = registry;
     Harness {
+        root,
         store,
         session,
         grants,

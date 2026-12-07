@@ -97,7 +97,11 @@ cancelled, or hits the iteration limit:
 - every `tool-call` closes with a `tool-result`. A call whose card was emitted
   and whose turn then failed closes with `status: "error"` and the reason "the
   turn ended before this tool call finished" — a settled card, never a call that
-  looks like it is still running.
+  looks like it is still running. A **nested** call whose own failure is what
+  ended the turn is closed where the failure happened, with that failure's reason
+  ("the turn failed while serving the nested call"), and the turn does end: a
+  nested store failure is not a tool result to answer and carry on from
+  (gh #622).
 - every `retry-scheduled` closes with a `retry-end` before the turn's own
   `turn-end` — including a retry cancelled during its backoff (`success: false`).
 - a **stream that has committed is not retried.** Once an attempt has emitted a
