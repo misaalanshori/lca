@@ -795,6 +795,7 @@ fn an_aborted_turn_restores_the_queue_through_the_reap_path() {
         stop_reason: lca_protocol::StopReason::Cancelled,
         usage: lca_protocol::Usage::default(),
         error: None,
+        error_class: None,
     });
     turns.active = Some(handle);
     turns.aborted = true;

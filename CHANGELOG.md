@@ -48,6 +48,27 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **`--fork <parent> --session-id <taken>` left an orphaned copy of the session on
+  disk** (gh #626). The clone ran first and `reid` failed afterwards, so a whole
+  fork directory remained that nothing referenced or could delete. The target id
+  is now validated before anything is written, and the fork directory is owned by
+  a guard until the clone (title write and rename included) is committed: a
+  failure in that window removes the partial copy. A failed fork leaves nothing.
+- **A headless run's error class leaked from one prompt into the next** (gh #626).
+  The sink kept one `last_error_class` for the whole run, so a non-fatal class
+  from the first prompt could be read as the second prompt's verdict and map a
+  later internal failure to a provider exit code. The class now lives on the
+  turn's own outcome (`TurnOutcome::error_class`); the sink has no latch, and a
+  multi-message run reports the failing prompt's class.
+- **A fork of a truncated session lost that provenance** (gh #626). The child's
+  `meta.json` now records `truncated_session` from the parent's resolved history
+  at fork time, so the fact survives a parent that is later repaired, moved, or
+  deleted, and the resolved read reports it through the chain.
+- **Switching sessions left the previous session's temp directory behind**
+  (gh #626). The run held one exit guard for the directory it started with, and
+  every session switched to created a new one with no owner. The directory is now
+  owned by the session (`SessionTemp`): a switch creates the next directory and
+  removes the previous one, and the owner removes the last on drop.
 - **A tool with no parameters could not run at all** (gh #641). An Anthropic
   `tool_use` with no `input_json_delta` closed with an empty argument string, so
   the host's own validation refused it with `EOF while parsing a value` - every

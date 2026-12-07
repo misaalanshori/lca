@@ -11,6 +11,9 @@ fn outcome(status: TurnStatus, stop: StopReason, class: Option<&str>) -> TurnOut
         stop_reason: stop,
         usage: Usage::default(),
         error: class.map(|c| format!("{c} failure")),
+        // Gh #626: the class is the turn's own, so the mapping under test reads
+        // it from here rather than from a shared sink.
+        error_class: class.map(str::to_string),
     }
 }
 
@@ -20,44 +23,33 @@ fn outcome(status: TurnStatus, stop: StopReason, class: Option<&str>) -> TurnOut
 #[test]
 fn pi_parity_headless_exit_code_map() {
     assert_eq!(
-        exit_code(
-            &outcome(TurnStatus::Ok, StopReason::Stop, None),
-            false,
-            None
-        ),
+        exit_code(&outcome(TurnStatus::Ok, StopReason::Stop, None), false),
         exit::OK
     );
     assert_eq!(
-        exit_code(
-            &outcome(TurnStatus::Error, StopReason::Stop, None),
-            true,
-            None
-        ),
+        exit_code(&outcome(TurnStatus::Error, StopReason::Stop, None), true),
         exit::PERMISSION,
         "a needed approval outranks every other signal"
     );
     assert_eq!(
         exit_code(
             &outcome(TurnStatus::Error, StopReason::IterationLimit, None),
-            false,
-            None
+            false
         ),
         exit::ABORTED
     );
     assert_eq!(
         exit_code(
             &outcome(TurnStatus::Error, StopReason::Cancelled, None),
-            false,
-            None
+            false
         ),
         exit::ABORTED
     );
     for class in ["transport", "auth", "invalid"] {
         assert_eq!(
             exit_code(
-                &outcome(TurnStatus::Error, StopReason::Error, None),
-                false,
-                Some(class)
+                &outcome(TurnStatus::Error, StopReason::Error, Some(class)),
+                false
             ),
             exit::PROVIDER,
             "class {class} is a provider error"
@@ -65,26 +57,20 @@ fn pi_parity_headless_exit_code_map() {
     }
     assert_eq!(
         exit_code(
-            &outcome(TurnStatus::Error, StopReason::Error, None),
-            false,
-            Some("internal")
+            &outcome(TurnStatus::Error, StopReason::Error, Some("internal")),
+            false
         ),
         exit::INTERNAL
     );
     assert_eq!(
         exit_code(
-            &outcome(TurnStatus::Error, StopReason::Error, None),
-            false,
-            Some("other")
+            &outcome(TurnStatus::Error, StopReason::Error, Some("other")),
+            false
         ),
         exit::ABORTED
     );
     assert_eq!(
-        exit_code(
-            &outcome(TurnStatus::Error, StopReason::Error, None),
-            false,
-            None
-        ),
+        exit_code(&outcome(TurnStatus::Error, StopReason::Error, None), false),
         exit::INTERNAL
     );
 }

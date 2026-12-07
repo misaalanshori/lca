@@ -65,6 +65,7 @@ fn turn_worker(
                 stop_reason: lca_core::StopReason::Error,
                 usage: Default::default(),
                 error: Some(format!("cannot start the async runtime: {err}")),
+                error_class: Some("internal".to_string()),
             };
         }
     };
@@ -145,6 +146,7 @@ fn turn_worker(
                 stop_reason: lca_core::StopReason::Error,
                 usage: Default::default(),
                 error: Some(crate::net_consent::denied_message(&host)),
+                error_class: None,
             };
         }
         // gh #418 Phase E: the first turn waits (bounded) for servers whose

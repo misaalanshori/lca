@@ -180,55 +180,53 @@ fn exit_codes_follow_the_documented_table() {
     use lca_core::{StopReason, TurnOutcome, TurnStatus};
     use lca_protocol::Usage;
 
-    let turn = |status, reason| TurnOutcome {
+    // Gh #626: the class lives on the turn's outcome; nothing reads a sink.
+    let turn = |status, reason, class: Option<&str>| TurnOutcome {
         status,
         stop_reason: reason,
         usage: Usage::default(),
         error: None,
+        error_class: class.map(str::to_string),
     };
     assert_eq!(
-        exit_code(&turn(TurnStatus::Ok, StopReason::Stop), false, None),
+        exit_code(&turn(TurnStatus::Ok, StopReason::Stop, None), false),
         exit::OK
     );
     assert_eq!(
-        exit_code(&turn(TurnStatus::Ok, StopReason::Cancelled), false, None),
+        exit_code(&turn(TurnStatus::Ok, StopReason::Cancelled, None), false),
         exit::OK
     );
     assert_eq!(
         exit_code(
-            &turn(TurnStatus::Error, StopReason::IterationLimit),
-            false,
-            None
+            &turn(TurnStatus::Error, StopReason::IterationLimit, None),
+            false
         ),
         exit::ABORTED
     );
     assert_eq!(
         exit_code(
-            &turn(TurnStatus::Error, StopReason::Error),
-            false,
-            Some("transport")
+            &turn(TurnStatus::Error, StopReason::Error, Some("transport")),
+            false
         ),
         exit::PROVIDER
     );
     assert_eq!(
         exit_code(
-            &turn(TurnStatus::Error, StopReason::Error),
-            false,
-            Some("auth")
+            &turn(TurnStatus::Error, StopReason::Error, Some("auth")),
+            false
         ),
         exit::PROVIDER
     );
     assert_eq!(
         exit_code(
-            &turn(TurnStatus::Error, StopReason::Error),
-            false,
-            Some("internal")
+            &turn(TurnStatus::Error, StopReason::Error, Some("internal")),
+            false
         ),
         exit::INTERNAL
     );
     // A needed approval wins over everything: headless cannot prompt.
     assert_eq!(
-        exit_code(&turn(TurnStatus::Ok, StopReason::Stop), true, None),
+        exit_code(&turn(TurnStatus::Ok, StopReason::Stop, None), true),
         exit::PERMISSION
     );
 }

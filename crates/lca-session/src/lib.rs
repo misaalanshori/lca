@@ -109,6 +109,13 @@ pub enum Error {
         /// The id that was sought.
         id: String,
     },
+    /// The id chosen for a new session is already held by another one (gh #626):
+    /// a refused `--session-id`, not a missing session.
+    #[error("session id `{id}` is already taken; choose another with --session-id")]
+    IdTaken {
+        /// The id that was sought.
+        id: String,
+    },
     /// A fork chain loops back on itself.
     #[error("fork cycle detected at session {session}")]
     ForkCycle {

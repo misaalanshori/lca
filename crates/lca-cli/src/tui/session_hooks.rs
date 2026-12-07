@@ -59,6 +59,7 @@ impl Ui {
         let store = self.store.clone();
         let cwd = self.cwd.clone();
         let data = self.data.clone();
+        let temp = self.temp.clone();
         let session_cell = self.current_session.clone();
         let opened = self.opened_sessions.clone();
         Arc::new(move |id: &str| -> Option<Vec<lca_protocol::Record>> {
@@ -66,7 +67,9 @@ impl Ui {
             // entering it replays nothing instead of refusing.
             let session = store.open_or_pending(&cwd, id).ok()?;
             let read = store.read_with(&session, ViewMode::Display).ok()?;
-            if let Err(err) = crate::ensure_session_temp(&data, session.id()) {
+            // Gh #626: the owner moves with the session; the previous session's
+            // temp directory is removed as the new one lands.
+            if let Err(err) = temp.swap(&data, session.id()) {
                 eprintln!("error: cannot create the session temp dir: {err}");
                 return None;
             }
@@ -92,13 +95,15 @@ impl Ui {
         let store = self.store.clone();
         let cwd = self.cwd.clone();
         let data = self.data.clone();
+        let temp = self.temp.clone();
         let session_cell = self.current_session.clone();
         let opened = self.opened_sessions.clone();
         Arc::new(move |id: &str| -> bool {
             let Ok(session) = store.open_or_pending(&cwd, id) else {
                 return false;
             };
-            if crate::ensure_session_temp(&data, session.id()).is_err() {
+            // Gh #626: same owner, same lifetime rule as the switch.
+            if temp.swap(&data, session.id()).is_err() {
                 return false;
             }
             *session_cell.lock().unwrap_or_else(|p| p.into_inner()) = session;

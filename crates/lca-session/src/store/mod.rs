@@ -182,11 +182,18 @@ impl SessionStore {
         self.session(project_dir, reference)
     }
 
-    /// Rename a session's id (gh #69: `--fork X --session-id Y`
-    /// chooses the fork's id): meta carries no self-id and records
-    /// reference parents, so moving the directory and rebuilding the
-    /// index is the whole move.
-    pub fn reid(&self, session: &Session, new_id: &str) -> Result<Session> {
+    /// The directory `reid` would move `session` to, after checking that the id
+    /// is well-formed and that no session already holds it (gh #626).
+    ///
+    /// A pure predicate: it reads the project directory and writes nothing, so a
+    /// caller can refuse a target **before** it clones a session into a
+    /// directory nobody names.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidId`] for a malformed id, and
+    /// [`crate::Error::UnknownSession`] when the target already exists.
+    pub fn reid_target(&self, session: &Session, new_id: &str) -> Result<PathBuf> {
         if !crate::valid_session_id(new_id) {
             return Err(crate::Error::InvalidId {
                 id: new_id.to_string(),
@@ -198,10 +205,20 @@ impl SessionStore {
             .unwrap_or_else(|| std::path::Path::new(""))
             .join(new_id);
         if target.exists() {
-            return Err(crate::Error::UnknownSession {
+            return Err(crate::Error::IdTaken {
                 id: new_id.to_string(),
             });
         }
+        Ok(target)
+    }
+
+    /// Rename a session's id (gh #69: `--fork X --session-id Y`
+    /// chooses the fork's id): meta carries no self-id and records
+    /// reference parents, so moving the directory and rebuilding the
+    /// index is the whole move.
+    pub fn reid(&self, session: &Session, new_id: &str) -> Result<Session> {
+        let target = self.reid_target(session, new_id)?;
+        let dir = session.dir().to_path_buf();
         std::fs::rename(&dir, &target)?;
         let project = target
             .parent()

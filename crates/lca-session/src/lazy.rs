@@ -145,6 +145,7 @@ impl SessionStore {
             title: spec.title,
             parent_session: None,
             parent_record: None,
+            truncated_session: false,
         };
         super::store::write_atomic(&session.meta_path(), &serde_json::to_vec_pretty(&meta)?)?;
         // The header is written through the line path, not `append`: `append`

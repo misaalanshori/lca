@@ -49,7 +49,7 @@ impl Ui {
             &self.grants,
             &self.store,
             &self.current_session,
-            &self.temp_dir,
+            &self.temp_dir(),
             &self.flags,
             // Gh #628: a reload keeps the session's freshness record, so the
             // freshly loaded engines share the table the tools already use.
@@ -71,7 +71,7 @@ impl Ui {
             &self.cwd,
             self.shared_prompt.clone(),
             &self.grants,
-            &self.temp_dir,
+            &self.temp_dir(),
         );
         let fresh = std::sync::Arc::new(fresh);
         // Gh #594: `/reload` rebuilds the backend, so it re-derives the budget

@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
 use crate::headless::*;
-use lca_protocol::TurnEvent;
+use lca_protocol::{StopReason, TurnEvent, TurnOutcome, TurnStatus, Usage};
 
 /// A sink over a buffer, so an assertion can read the emitted JSONL.
 ///
@@ -180,4 +180,48 @@ fn every_documented_event_type_has_a_producer() {
         missing.is_empty(),
         "documented event types with no producer in `on_event`: {missing:?}"
     );
+}
+
+// Verifies: gh #626 item 2 - the error class belongs to the turn that produced
+// it. A non-fatal error from the first prompt stays with that turn; the second
+// prompt's exit code comes from the second prompt's own outcome, so an internal
+// failure is internal and a fatal class is that class.
+//
+// Before the fix the sink kept one `last_error_class` for the whole run; a
+// first-prompt "transport" could be read as the second prompt's verdict.
+#[test]
+fn the_second_prompt_of_a_headless_run_reports_its_own_error_class() {
+    fn outcome(status: TurnStatus, stop: StopReason, class: Option<&str>) -> TurnOutcome {
+        TurnOutcome {
+            status,
+            stop_reason: stop,
+            usage: Usage::default(),
+            error: class.map(|class| format!("{class} failure")),
+            error_class: class.map(str::to_string),
+        }
+    }
+
+    // Turn 1: a non-fatal error event, then a clean end. The sink sees the
+    // class, but it is the turn's, not the run's.
+    let mut sink = HeadlessSink::new(true, false);
+    sink.on_event(TurnEvent::Error {
+        message: "a non-fatal note".to_string(),
+        class: "transport".to_string(),
+        retryable: true,
+    });
+    let first = outcome(TurnStatus::Ok, StopReason::Stop, None);
+    assert_eq!(exit_code(&first, false), crate::exit::OK);
+
+    // Turn 2: an internal failure that emitted no error event of its own. The
+    // old latch would report turn 1's "transport" here (a provider error).
+    let second = outcome(TurnStatus::Error, StopReason::Error, Some("internal"));
+    assert_eq!(
+        exit_code(&second, false),
+        crate::exit::INTERNAL,
+        "the first prompt's class must not decide the second prompt's code"
+    );
+
+    // The inverse: a fatal class on the second turn is reported as that class.
+    let third = outcome(TurnStatus::Error, StopReason::Error, Some("auth"));
+    assert_eq!(exit_code(&third, false), crate::exit::PROVIDER);
 }

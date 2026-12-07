@@ -15,6 +15,40 @@ use crate::{ABI_VERSION, Result};
 use super::lines::{project_dir_of, write_atomic};
 use super::{Session, SessionStore};
 
+/// Owns a fork's directory until the clone is committed (gh #626).
+///
+/// A fork creates its directory before it can fail - a missing parent meta, a
+/// title write, a fork-point append, a rename - and every `?` on those used to
+/// leave a complete-looking copy behind with nothing naming it. Drop removes
+/// the directory unless the operation reached its end, so "a failed fork leaves
+/// nothing" is a property of the owner rather than a cleanup call a future exit
+/// cannot forget.
+struct ForkDirGuard {
+    dir: PathBuf,
+    armed: bool,
+}
+
+impl ForkDirGuard {
+    fn new(dir: PathBuf) -> ForkDirGuard {
+        ForkDirGuard { dir, armed: true }
+    }
+
+    /// The fork landed; the directory is no longer this guard's to remove.
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ForkDirGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            // Best effort: the caller is already returning the error that made
+            // this necessary, and a leftover directory must not mask it.
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
 impl SessionStore {
     /// Every session sharing `session`'s fork root: the ancestors, the
     /// session, and every descendant in the project. The GC and the export
@@ -159,11 +193,19 @@ impl SessionStore {
         let project_dir = project_dir_of(parent)?;
         let dir = project_dir.join(&id);
         std::fs::create_dir_all(&dir)?;
+        // Every fallible write below is inside the guard's lifetime: a fork that
+        // cannot finish removes its own directory (gh #626).
+        let guard = ForkDirGuard::new(dir.clone());
 
         let mut meta = self.meta(parent)?;
         meta.created_ms = now;
         meta.parent_session = Some(parent.id().to_string());
         meta.parent_record = Some(record_id.to_string());
+        // Gh #626: a fork inherits its parent's **resolved** history, so a
+        // truncated ancestor is part of what it inherited. Recording that in the
+        // fork's own meta keeps the provenance after the parent is repaired,
+        // moved, or deleted.
+        meta.truncated_session = self.resolved(parent, ViewMode::Audit)?.truncated;
         write_atomic(&dir.join("meta.json"), &serde_json::to_vec_pretty(&meta)?)?;
 
         let session = Session::new(id, dir)?;
@@ -192,6 +234,7 @@ impl SessionStore {
         // The parent's project entry now holds a child; refresh the cache.
         let project = project_dir.to_path_buf();
         self.rebuild_index_from_key(&project)?;
+        guard.disarm();
         Ok(session)
     }
 
@@ -210,12 +253,56 @@ impl SessionStore {
         };
         let tip = tip.to_string();
         let session = self.fork(parent, &tip)?;
+        // `fork` guarded its own writes; the title may still fail, and that
+        // failure must not leave the untitled copy behind either (gh #626).
+        let guard = ForkDirGuard::new(session.dir().to_path_buf());
         let title = match title.map(str::trim).filter(|name| !name.is_empty()) {
             Some(name) => name.to_string(),
             None => format!("Clone of {}", self.meta(parent)?.title),
         };
         self.rename(&session, &title)?;
+        guard.disarm();
         Ok(session)
+    }
+
+    /// Clone at the tip **under a chosen id** (gh #69, gh #626).
+    ///
+    /// The id check is a pure predicate run **before** anything is written: a
+    /// taken or malformed id is refused while the tree is still untouched, so a
+    /// fork cannot be cloned and then fail to be re-identified. The clone and
+    /// the rename are both owned by a directory guard, so a mid-operation failure
+    /// removes the partial copy instead of orphaning it.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidId`] for a malformed id, and [`crate::Error::IdTaken`]
+    /// when another session already holds it.
+    /// A clone failure is returned as it came from [`Self::clone_session`].
+    pub fn clone_session_as(
+        &self,
+        parent: &Session,
+        title: Option<&str>,
+        new_id: Option<&str>,
+    ) -> Result<Session> {
+        // The predicate first: no directory exists yet, so refusing here is
+        // the whole fix for the taken-id case.
+        let target = match new_id {
+            Some(id) => Some(self.reid_target(parent, id)?),
+            None => None,
+        };
+        let child = self.clone_session(parent, title)?;
+        let (Some(id), Some(target)) = (new_id, target) else {
+            return Ok(child);
+        };
+        if child.dir() == target {
+            return Ok(child);
+        }
+        // A guard for the window between the clone and the rename: if the
+        // rename cannot land, the fork directory it would have moved is removed.
+        let guard = ForkDirGuard::new(child.dir().to_path_buf());
+        let renamed = self.reid(&child, id)?;
+        guard.disarm();
+        Ok(renamed)
     }
 
     /// Navigate to `record_id` and continue in this same log (gh #37,

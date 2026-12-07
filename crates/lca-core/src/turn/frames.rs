@@ -50,6 +50,8 @@ pub(crate) struct TurnEnd {
     pub(crate) status: TurnStatus,
     pub(crate) stop_reason: StopReason,
     pub(crate) error: Option<String>,
+    /// The class that belongs to **this** end (gh #626).
+    pub(crate) error_class: Option<String>,
 }
 
 impl TurnEnd {
@@ -59,15 +61,21 @@ impl TurnEnd {
             status: TurnStatus::Ok,
             stop_reason,
             error: None,
+            error_class: None,
         }
     }
 
-    /// The turn ended in an error the user should see.
-    pub(crate) fn failed(stop_reason: StopReason, message: String) -> TurnEnd {
+    /// The turn ended in an error that carries its class (gh #626).
+    pub(crate) fn failed_with_class(
+        stop_reason: StopReason,
+        message: String,
+        class: impl Into<String>,
+    ) -> TurnEnd {
         TurnEnd {
             status: TurnStatus::Error,
             stop_reason,
             error: Some(message),
+            error_class: Some(class.into()),
         }
     }
 }
@@ -233,7 +241,11 @@ mod tests {
             let mut frame = TurnFrame::start(&mut sink);
             frame.on_event(TurnEvent::MessageStarted { role: "assistant" });
             frame.on_event(TurnEvent::TextDelta("partial".to_string()));
-            frame.finish(&TurnEnd::failed(StopReason::Error, "boom".to_string()));
+            frame.finish(&TurnEnd::failed_with_class(
+                StopReason::Error,
+                "boom".to_string(),
+                "protocol",
+            ));
         }
         assert_eq!(sink.events.len(), 5, "{:?}", sink.events);
         assert!(matches!(sink.events[0], TurnEvent::TurnStarted));
@@ -253,7 +265,11 @@ mod tests {
         {
             let mut frame = TurnFrame::start(&mut sink);
             frame.on_event(TurnEvent::ToolStarted(call("call-1")));
-            frame.finish(&TurnEnd::failed(StopReason::Error, "boom".to_string()));
+            frame.finish(&TurnEnd::failed_with_class(
+                StopReason::Error,
+                "boom".to_string(),
+                "protocol",
+            ));
         }
         let finished: Vec<&ToolResult> = sink
             .events
@@ -335,7 +351,11 @@ mod tests {
         {
             let mut frame = TurnFrame::start(&mut sink);
             frame.finish(&TurnEnd::ok(StopReason::Stop));
-            frame.finish(&TurnEnd::failed(StopReason::Error, "again".to_string()));
+            frame.finish(&TurnEnd::failed_with_class(
+                StopReason::Error,
+                "again".to_string(),
+                "protocol",
+            ));
         }
         let ends = sink
             .events

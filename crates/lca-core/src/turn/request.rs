@@ -123,9 +123,10 @@ impl Agent<'_> {
                     class: "invalid".to_string(),
                     retryable: false,
                 });
-                return TurnStep::End(crate::turn::frames::TurnEnd::failed(
+                return TurnStep::End(crate::turn::frames::TurnEnd::failed_with_class(
                     StopReason::Error,
                     reason,
+                    "invalid",
                 ));
             }
         };
@@ -431,9 +432,10 @@ impl Agent<'_> {
             class: "protocol".to_string(),
             retryable: false,
         });
-        TurnStep::End(crate::turn::frames::TurnEnd::failed(
+        TurnStep::End(crate::turn::frames::TurnEnd::failed_with_class(
             StopReason::Error,
             message,
+            "protocol",
         ))
     }
 }

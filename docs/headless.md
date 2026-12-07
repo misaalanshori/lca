@@ -214,6 +214,8 @@ refresh).
 | 6 | Session error: the named session is missing, malformed, or belongs to another project. |
 | 129 | The terminal went away: its pty hung up, or the process received `SIGHUP` (gh #403 gap 4). `128 + SIGHUP`, the shell's own convention for a signal death, but here it is a real exit - the session is flushed and a `session-end` is written, because the whole point is that a closed terminal is not a crash. Both directions earn the same number: they are one event. |
 
+The class behind codes 1, 3, and 5 is taken from the **failing turn's own outcome** (gh #626): a multi-message run reports the class of the prompt that failed, never one a successful earlier prompt happened to surface (a retried request, a skipped compaction).
+
 A run that ends non-zero still writes its session records; whatever completed before the failure is durable (FR-CONC-3). 129 is the one non-zero code that is **not** a failure: the terminal left, nothing went wrong, and the records and the clean-exit `session-end` are written exactly as on a quit. A script that treats every non-zero code as an error should treat 129 as "the terminal closed", not "the run failed".
 
 For `auth check` the codes are pi's credential table — 0/1/2 is

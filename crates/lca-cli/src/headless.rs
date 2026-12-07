@@ -18,7 +18,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// Maps a turn outcome onto the documented exit codes.
-pub fn exit_code(outcome: &TurnOutcome, needed_approval: bool, error_class: Option<&str>) -> i32 {
+///
+/// Gh #626: the error class is read from the **turn's own outcome**, never from
+/// a sink that outlives it, so a class from an earlier prompt cannot decide a
+/// later prompt's code.
+pub fn exit_code(outcome: &TurnOutcome, needed_approval: bool) -> i32 {
     if needed_approval {
         return exit::PERMISSION;
     }
@@ -26,7 +30,7 @@ pub fn exit_code(outcome: &TurnOutcome, needed_approval: bool, error_class: Opti
         TurnStatus::Ok => exit::OK,
         TurnStatus::Error => match outcome.stop_reason {
             StopReason::IterationLimit | StopReason::Cancelled => exit::ABORTED,
-            StopReason::Error => match error_class {
+            StopReason::Error => match outcome.error_class.as_deref() {
                 Some("transport") | Some("auth") | Some("invalid") => exit::PROVIDER,
                 Some("internal") => exit::INTERNAL,
                 Some(_) => exit::ABORTED,
@@ -53,7 +57,6 @@ pub struct HeadlessSink {
     /// The session loaded with a truncation warning.
     pub session_truncated: bool,
     pub(crate) plain: String,
-    last_error_class: Option<String>,
     out: Box<dyn std::io::Write + Send>,
 }
 
@@ -64,7 +67,6 @@ impl HeadlessSink {
             json,
             session_truncated,
             plain: String::new(),
-            last_error_class: None,
             out: Box::new(std::io::stdout()),
         }
     }
@@ -79,14 +81,8 @@ impl HeadlessSink {
             json,
             session_truncated,
             plain: String::new(),
-            last_error_class: None,
             out,
         }
-    }
-
-    /// The class of the last error event, for exit-code mapping.
-    pub fn error_class(&self) -> Option<&str> {
-        self.last_error_class.as_deref()
     }
 
     /// One JSONL record (an event or, in RPC mode, a command response).
@@ -300,7 +296,6 @@ impl TurnSink for HeadlessSink {
                 class,
                 retryable,
             } => {
-                self.last_error_class = Some(class.clone());
                 if self.json {
                     self.emit(serde_json::json!({
                         "type": "error",
@@ -414,24 +409,21 @@ fn resolve_fork(
             Err(_) => return Err(exit::SESSION),
         },
     };
-    let child = match store.clone_session(&parent, Some(&title)) {
+    // Gh #626: the target id is a pure predicate, checked before the fork
+    // writes anything; the store repeats it and owns the cleanup.
+    if let Some(new_id) = new_id
+        && let Err(err) = store.reid_target(&parent, new_id)
+    {
+        eprintln!("error: cannot identify the fork as `{new_id}`: {err}");
+        return Err(exit::SESSION);
+    }
+    let child = match store.clone_session_as(&parent, Some(&title), new_id) {
         Ok(child) => child,
         Err(err) => {
             eprintln!("error: cannot fork session `{parent_id}`: {err}");
             return Err(exit::SESSION);
         }
     };
-    if let Some(new_id) = new_id
-        && child.id() != new_id
-    {
-        return match store.reid(&child, new_id) {
-            Ok(renamed) => Ok(renamed),
-            Err(err) => {
-                eprintln!("error: cannot identify the fork as `{new_id}`: {err}");
-                Err(exit::SESSION)
-            }
-        };
-    }
     Ok(child)
 }
 
@@ -841,11 +833,10 @@ pub async fn headless(
     // `store.close`, because the await is what drives it to the end.
     close_registry.on_session_close().await;
     let _ = store.close(&session);
-    let class = sink.error_class().map(str::to_string);
     if !json && !sink.plain.is_empty() {
         println!("{}", sink.plain);
     }
-    exit_code(&outcome, prompt_impl.needed_approval(), class.as_deref())
+    exit_code(&outcome, prompt_impl.needed_approval())
 }
 
 /// Stage `--attach` images onto the turn: the message text plus the

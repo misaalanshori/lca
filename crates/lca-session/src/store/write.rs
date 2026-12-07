@@ -60,6 +60,7 @@ impl SessionStore {
             title: title.to_string(),
             parent_session: None,
             parent_record: None,
+            truncated_session: false,
         };
         write_atomic(&dir.join("meta.json"), &serde_json::to_vec_pretty(&meta)?)?;
 

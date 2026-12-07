@@ -55,6 +55,13 @@ pub struct SessionMeta {
     /// Record in the parent the fork was taken at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_record: Option<String>,
+    /// Whether the history this session was forked from was **truncated** when
+    /// the fork was taken (gh #626). A fork inherits its parent's resolved
+    /// history; recording the fact in the fork's own meta keeps the provenance
+    /// even after the parent is repaired, moved, or deleted. Old metas load
+    /// with `false` (the unknown-fields rule).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated_session: bool,
 }
 
 /// One line of `index.json`; a cache rebuilt from the directories.

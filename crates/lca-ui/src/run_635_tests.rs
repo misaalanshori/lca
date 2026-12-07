@@ -49,6 +49,7 @@ fn turns_with_a_finished_turn() -> TurnState {
         stop_reason: lca_protocol::StopReason::Stop,
         usage: lca_protocol::Usage::default(),
         error: None,
+        error_class: None,
     });
     for _ in 0..200 {
         if handle.is_finished() {

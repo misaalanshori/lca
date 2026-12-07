@@ -495,6 +495,7 @@ impl<'a> Agent<'a> {
                 stop_reason: StopReason::Error,
                 usage: Default::default(),
                 error: Some(format!("cannot update the session metadata: {err}")),
+                error_class: Some("internal".to_string()),
             };
         }
         let handles: Vec<Arc<dyn lca_ext_abi::ExtensionDispatch>> =
@@ -589,7 +590,10 @@ impl<'a> Agent<'a> {
     /// has no usage field: the wrapper attaches the accumulator's total, so the
     /// erasure is not expressible any more.
     fn fail(&self, reason: StopReason, message: String) -> crate::turn::frames::TurnEnd {
-        crate::turn::frames::TurnEnd::failed(reason, message)
+        // Gh #626: an internal failure names its class on the turn's own end, so
+        // headless maps it to the internal exit code without consulting any
+        // earlier turn's events.
+        crate::turn::frames::TurnEnd::failed_with_class(reason, message, "internal")
     }
 
     /// Append an extension lifecycle record and surface it (FR-EXT-3's

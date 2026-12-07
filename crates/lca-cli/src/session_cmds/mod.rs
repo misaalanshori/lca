@@ -684,16 +684,17 @@ pub fn resolve_session(
         let child_title = name
             .map(str::to_string)
             .unwrap_or_else(|| format!("Fork of {parent_title}"));
-        let child = store
-            .clone_session(&parent, Some(&child_title))
-            .map_err(|err| format!("cannot fork session `{parent_id}`: {err}"))?;
-        if let Some(new_id) = session_id
-            && child.id() != new_id
-        {
-            return store
-                .reid(&child, new_id)
-                .map_err(|err| format!("cannot identify the fork as `{new_id}`: {err}"));
+        // Gh #626: the target id is a pure predicate, checked **before** the
+        // fork writes anything. The store repeats it (and owns the cleanup), but
+        // this is where the refusal can name the id the user asked for.
+        if let Some(new_id) = session_id {
+            store
+                .reid_target(&parent, new_id)
+                .map_err(|err| format!("cannot identify the fork as `{new_id}`: {err}"))?;
         }
+        let child = store
+            .clone_session_as(&parent, Some(&child_title), session_id)
+            .map_err(|err| format!("cannot fork session `{parent_id}`: {err}"))?;
         return Ok(child);
     }
     if let Some(id) = session_id {

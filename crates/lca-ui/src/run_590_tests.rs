@@ -67,6 +67,7 @@ fn failed_outcome() -> lca_protocol::TurnOutcome {
         stop_reason: lca_protocol::StopReason::Error,
         usage: lca_protocol::Usage::default(),
         error: Some(FAILURE.to_string()),
+        error_class: Some("internal".to_string()),
     }
 }
 
@@ -167,6 +168,7 @@ fn a_recovered_turn_paints_nothing_terminal() {
         stop_reason: lca_protocol::StopReason::Stop,
         usage: lca_protocol::Usage::default(),
         error: None,
+        error_class: None,
     }));
     settle(&mut turns);
     assert!(turns.reap(&mut chat), "the turn reaped");

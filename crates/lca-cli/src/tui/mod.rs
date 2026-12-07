@@ -151,8 +151,8 @@ pub(crate) struct Ui {
     cwd: PathBuf,
     /// The data directory (grant store, credentials, sessions).
     data: PathBuf,
-    /// This session's temp dir (gh #160).
-    temp_dir: PathBuf,
+    /// This session's temp dir (gh #160), owned by the session (gh #626).
+    temp: crate::SessionTemp,
     /// The command line's flag layer (gh #30): re-read with the config
     /// whenever the `/settings` selector asks for rows, so a flag-set
     /// value keeps its `flag` source after a write.
@@ -392,9 +392,6 @@ pub fn run(
         ui.close();
         return Ok(crate::exit::OK);
     }
-    // Gh #160: the guard owns this session's temp dir (resolved and
-    // validated inside `Ui::new`); a switch resolves the next one.
-    let _temp_guard = crate::SessionTempGuard(ui.temp_dir().to_path_buf());
     let options = ui.options();
     let runner = ui.turn_runner();
     // Gh #575: `lca_ui::run` is infallible, so there is no error arm to write
@@ -560,7 +557,10 @@ impl Ui {
 
         // Gh #160: this session's temp dir resolves here, from this
         // session - creation failures fail startup, never silently.
-        let temp_dir = crate::ensure_session_temp(&session_data_root, &session_id)?;
+        // Gh #626: the owner, not a one-shot guard, owns the directory. A
+        // session switch swaps it; the last one is removed when `Ui` drops.
+        let temp = crate::SessionTemp::new(&session_data_root, &session_id)?;
+        let temp_dir = temp.path();
         let (mut registry, mcp_manager, mcp_warnings) = startup::load_registry(
             cwd,
             &config,
@@ -773,7 +773,7 @@ impl Ui {
         Ok(Ui {
             cwd: cwd.to_path_buf(),
             data,
-            temp_dir: temp_dir.clone(),
+            temp,
             flags: flags.clone(),
             store,
             config: Mutex::new(config),

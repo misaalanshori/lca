@@ -110,7 +110,7 @@ mod secrets;
 mod version;
 
 pub use exec::{native_ops, resolve_shell};
-pub(crate) use paths::SessionTempGuard;
+pub(crate) use paths::{SessionTemp, SessionTempGuard};
 pub use paths::{config_dir, config_file, data_dir, ensure_session_temp, load_user_keybindings};
 pub(crate) use policy::no_model_message;
 pub use policy::{HeadlessPrompt, YOLO_BANNER, apply_permission_mode, configured_tool_timeout};

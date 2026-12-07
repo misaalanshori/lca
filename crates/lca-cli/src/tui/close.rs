@@ -6,9 +6,9 @@ use super::Ui;
 
 impl Ui {
     /// This session's temp dir (gh #160), resolved and validated at
-    /// construction; the guard in `run` owns it.
-    pub(super) fn temp_dir(&self) -> &std::path::Path {
-        &self.temp_dir
+    /// construction; the session's owner in `Ui` owns it (gh #626).
+    pub(super) fn temp_dir(&self) -> std::path::PathBuf {
+        self.temp.path()
     }
 
     /// The resume command for the session this run ended in (gh #403 gap 2).

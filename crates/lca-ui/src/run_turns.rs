@@ -76,6 +76,7 @@ impl TurnState {
             stop_reason: StopReason::Error,
             usage: Usage::default(),
             error: Some("the turn worker panicked".to_string()),
+            error_class: Some("internal".to_string()),
         });
         if let Some(rx) = &self.turn_rx {
             while let Ok(event) = rx.try_recv() {

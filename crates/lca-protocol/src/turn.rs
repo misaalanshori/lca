@@ -60,6 +60,14 @@ pub struct TurnOutcome {
     pub usage: Usage,
     /// The surfaced error, when the turn ended in one.
     pub error: Option<String>,
+    /// The error's class, when the turn ended in one (gh #626).
+    ///
+    /// This lives on the turn's own outcome, not on a sink: a class describes
+    /// **this** turn's failure, so a later turn can never inherit it. Headless
+    /// exit-code mapping and a scripting client read it from here. `None` on a
+    /// clean turn, and on an error whose producer named no class (which the
+    /// exit map reads as internal).
+    pub error_class: Option<String>,
 }
 
 /// How a message submitted while a turn runs behaves (ADR-0038).

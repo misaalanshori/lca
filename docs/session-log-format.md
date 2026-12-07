@@ -25,7 +25,7 @@ Sessions live under the user data directory, grouped by project.
 
 `index.json` holds a summary of each session in the project: identifier, title, creation time, last modification time, message count, and parent session for a fork. It is a cache. It is rebuilt from the session directories when it is missing or unreadable, and nothing depends on it being correct.
 
-`meta.json` holds session metadata: format version, creation time, the model and provider last used, the working directory, a title, and the fork origin when there is one.
+`meta.json` holds session metadata: format version, creation time, the model and provider last used, the working directory, a title, and the fork origin when there is one. A fork also carries `truncated_session` (gh #626): `true` when the history it inherited was already truncated when the fork was taken, so the provenance outlives a parent that is later repaired, moved, or deleted. Old metas load with the field absent, which reads as `false`.
 
 A fresh session is lazy (gh #122): resolving one yields a handle plus creation intent, and no directory exists until the first record lands (an attachment stage counts as content). The pending title, rename, and model choice apply at materialize; reads over an unmaterialized session are empty, never errors; closing one writes nothing, so **a launch-and-quit leaves nothing behind**. Forks and clones always write records at creation, so they stay eager.
 
@@ -139,6 +139,10 @@ A record id is therefore resolvable **through the ancestry**, not from one file 
 Attachments follow the same rule. A forked session's records reference the content the home session wrote, so resolution walks the fork chain to find `attachments/<hash>`, and an export names the ancestor's path (`../<owner>/attachments/<hash>`) rather than copying the bytes. `lca session gc <id>` is the mark-and-sweep: it walks the session's whole fork tree, marks every hash any member's resolved record list references, and deletes the rest. The mark set comes from one shared walker (`lca_session::attachments::referenced_attachments`) that enumerates all three hash-bearing record shapes — `user` message `attachments`, a `tool-result`'s oversized-text `attachment`, and a `tool-result`'s `images` (gh #113) — and the export uses the same walker, so "gc keeps it" and "export resolves it" cannot drift apart (gh #311). Compaction only ever drops references, so an orphan is collected and a referenced attachment is never deleted; the tree-wide scope is what keeps a sibling branch's content safe when one member is swept.
 
 A parent that is deleted leaves the child with a broken chain. The reader reports a truncated session and shows what it has, which is the same behavior as a corrupt record.
+
+A fork of a session whose history was **truncated** records that on the child's own `meta.json` (`truncated_session`), and the resolved read reports it through the chain (gh #626). The marker is written from the parent's resolved history at fork time, so it survives a parent that is later repaired, moved, or deleted - the child still says what it was forked from.
+
+A failed fork leaves nothing (gh #626). The requested `--session-id` is validated **before** any directory is created (a malformed or already-taken id is refused while the tree is untouched), and the fork's directory is owned by a guard until the clone - including its title write and its rename - is committed. A failure in that window removes the partial copy instead of leaving a directory no command can name or delete.
 
 ## Durability
 

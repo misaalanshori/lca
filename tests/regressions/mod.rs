@@ -135,6 +135,9 @@ mod typed_command_effects;
 // reports its cost, and two thinking signatures both survive.
 #[path = "gh641-residue-of-624.rs"]
 mod gh641_residue_of_624;
+// Gh #626 slice 2: the fork lifecycle and a turn's own error class.
+#[path = "gh626b-fork-and-turn-state.rs"]
+mod gh626b_fork_and_turn_state;
 
 /// Every implementation file a module is spread across, as
 /// `(path, source)` pairs in declaration order.

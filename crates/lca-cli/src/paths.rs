@@ -97,6 +97,82 @@ impl Drop for SessionTempGuard {
     }
 }
 
+/// The **current session's** temp directory, owned for as long as that session
+/// is the interface's write target (gh #626 slice 2).
+///
+/// The directory used to be created at each switch with no owner: the run's one
+/// exit guard held only the **first** session's dir, so every session switched to
+/// left its temp directory behind until the OS cleaned `/tmp`. Here the lifetime
+/// is the session's: [`SessionTemp::swap`] creates the next session's directory
+/// first and then removes the previous one, and the owner's drop removes the
+/// last. A switch site calls `swap` and cannot forget a cleanup, because there
+/// is no separate cleanup to call.
+///
+/// A clone shares the owner (the interface's `Ui` and the switch closures); the
+/// directory is removed exactly once, when the last clone drops.
+#[derive(Clone)]
+pub(crate) struct SessionTemp {
+    state: std::sync::Arc<TempState>,
+}
+
+struct TempState {
+    path: std::sync::Mutex<PathBuf>,
+}
+
+impl Drop for TempState {
+    fn drop(&mut self) {
+        let path = self
+            .path
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cleanup_session_temp(&path);
+    }
+}
+
+impl SessionTemp {
+    /// Create `session_id`'s directory and own it.
+    pub(crate) fn new(data_dir: &Path, session_id: &str) -> std::io::Result<SessionTemp> {
+        let path = ensure_session_temp(data_dir, session_id)?;
+        Ok(SessionTemp {
+            state: std::sync::Arc::new(TempState {
+                path: std::sync::Mutex::new(path),
+            }),
+        })
+    }
+
+    /// The directory this owner is responsible for.
+    pub(crate) fn path(&self) -> PathBuf {
+        self.state
+            .path
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Point the owner at `session_id`, removing the previous session's
+    /// directory.
+    ///
+    /// The next directory is created **before** the old one is removed, so a
+    /// failed creation leaves the current session with its temp intact.
+    /// Switching to the same session is a no-op (it must not delete the
+    /// directory tools are using).
+    pub(crate) fn swap(&self, data_dir: &Path, session_id: &str) -> std::io::Result<()> {
+        let next = ensure_session_temp(data_dir, session_id)?;
+        let mut held = self
+            .state
+            .path
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *held == next {
+            return Ok(());
+        }
+        let previous = std::mem::replace(&mut *held, next);
+        drop(held);
+        cleanup_session_temp(&previous);
+        Ok(())
+    }
+}
+
 /// The platform configuration directory `home-config` resolves to. This is
 /// the directory an extension reads *another tool's* saved login from, not
 /// the agent's own subdirectory; the state-directory exclusion keeps the
@@ -136,6 +212,34 @@ pub fn config_file() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Verifies: gh #626 item 4 - the temp directory's lifetime is the
+    // session's. A switch replaces the owner (removing the previous session's
+    // directory), and the last owner removes its own on drop; there is no
+    // cleanup call at a switch site to forget.
+    #[test]
+    fn switching_sessions_does_not_leave_the_previous_temp_dir() {
+        let data = std::env::temp_dir().join(format!("lca-temp-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let temp = SessionTemp::new(&data, "first").expect("first temp");
+        let first = temp.path();
+        assert!(first.is_dir(), "the current session's dir exists");
+
+        temp.swap(&data, "second").expect("swap");
+        let second = temp.path();
+        assert!(second.is_dir(), "the next session's dir exists");
+        assert!(
+            !first.exists(),
+            "the previous session's temp dir is gone after the switch"
+        );
+
+        drop(temp);
+        assert!(
+            !second.exists(),
+            "and the owner removes the session it still held"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
 
     // Verifies: gh #66 - a missing key file is silent defaults; a broken
     // one is a loud string for the startup notice.

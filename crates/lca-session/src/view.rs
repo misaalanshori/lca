@@ -87,6 +87,10 @@ impl SessionStore {
                 continue;
             }
             let meta = self.meta(&handle)?;
+            // Gh #626: a fork records that the history it inherited was
+            // truncated, so the fact survives a repaired, moved, or deleted
+            // parent - the chain still reports what the fork was taken from.
+            outcome.truncated |= meta.truncated_session;
             let own = self.read(&handle)?;
             outcome.truncated |= own.truncated;
             outcome.skipped_unknown += own.skipped_unknown;

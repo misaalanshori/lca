@@ -176,6 +176,8 @@ impl Agent<'_> {
                 stop_reason: StopReason::Error,
                 usage: Usage::default(),
                 error: Some(format!("cannot write to the session log: {err}")),
+                // Gh #626: the failure class belongs to this turn's own record.
+                error_class: Some("internal".to_string()),
             };
         }
 
@@ -204,6 +206,7 @@ impl Agent<'_> {
             stop_reason: end.stop_reason,
             usage: turn_usage,
             error: end.error,
+            error_class: end.error_class,
         }
     }
 
@@ -347,7 +350,7 @@ impl Agent<'_> {
                         class: class.clone(),
                         retryable,
                     });
-                    return TurnEnd::failed(StopReason::Error, message);
+                    return TurnEnd::failed_with_class(StopReason::Error, message, class);
                 }
             };
 
@@ -402,7 +405,7 @@ impl Agent<'_> {
                         class: "protocol".to_string(),
                         retryable: true,
                     });
-                    return TurnEnd::failed(StopReason::Error, message);
+                    return TurnEnd::failed_with_class(StopReason::Error, message, "protocol");
                 }
                 return TurnEnd::ok(StopReason::Length);
             }
@@ -488,7 +491,11 @@ impl Agent<'_> {
                     class: "iteration-limit".to_string(),
                     retryable: false,
                 });
-                return TurnEnd::failed(StopReason::IterationLimit, message);
+                return TurnEnd::failed_with_class(
+                    StopReason::IterationLimit,
+                    message,
+                    "iteration-limit",
+                );
             }
 
             // Sequential execution inside one turn (FR-CONC-2).
