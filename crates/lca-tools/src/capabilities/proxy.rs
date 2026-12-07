@@ -455,8 +455,7 @@ mod tests {
             }),
             no_proxy: Vec::new(),
         };
-        let pins: Arc<Mutex<HashMap<String, Vec<SocketAddr>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let pins: Arc<Mutex<HashMap<String, PinnedAddress>>> = Arc::new(Mutex::new(HashMap::new()));
         let mut http = HttpConnector::new_with_resolver(PinnedResolver {
             inner: GaiResolver::new(),
             pins,

@@ -178,6 +178,55 @@ fn oauth_without_a_grant_never_binds() {
     assert_eq!(caps.denial_count(), 1, "recorded");
 }
 
+// Verifies: gh #629 §3 - an idle pre-connect does not stall the callback. The
+// listener used to read each connection's request line inline, so a socket that
+// connected and sent nothing held `accept()` for the full 60 s patience while
+// the real callback waited in the backlog. Each connection is served on its own
+// (capped) thread now: the preconnect still gets its patience, but it costs no
+// other connection its turn.
+#[test]
+fn an_idle_connection_does_not_stall_the_callback() {
+    let sandbox = Sandbox::new("oauth-idle-connection");
+    let caps = sandbox.caps(CapabilityGrants {
+        oauth: Some(OAuthSettings {
+            redirect_path: "/callback".to_string(),
+            timeout_seconds: 5,
+        }),
+        ..CapabilityGrants::default()
+    });
+    let (redirect, flow) = caps.oauth_begin("/callback", "idle-state").expect("begin");
+    let (hostport, path) = bound_parts(&redirect);
+
+    // A browser preconnect, or anyone on the box: connected, silent.
+    let idle = std::net::TcpStream::connect(&hostport).expect("idle connect");
+    std::thread::sleep(Duration::from_millis(150));
+
+    let callback_host = hostport.clone();
+    let callback = std::thread::spawn(move || {
+        let (status, _) = hit(
+            &callback_host,
+            &format!("{path}?code=real-code&state=idle-state"),
+        );
+        status
+    });
+    let started = std::time::Instant::now();
+    let params = caps
+        .oauth_await(flow)
+        .expect("the real callback still arrives");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the idle socket stalled accept: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        params.contains(&("code".to_string(), "real-code".to_string())),
+        "{params:?}"
+    );
+    assert_eq!(callback.join().expect("callback client"), "HTTP/1.1 200 OK");
+    drop(idle);
+    caps.oauth_end(flow).expect("end");
+}
+
 /// The `host:port` and path a bound flow listens on.
 fn bound_parts(redirect: &str) -> (String, String) {
     let rest = redirect.trim_start_matches("http://").to_string();

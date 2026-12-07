@@ -366,9 +366,15 @@ impl ExtensionRegistry {
     pub fn set_enabled(&self, name: &str, enabled: bool) {
         for entry in &self.entries {
             if entry.handle.name() == name {
-                entry
+                let was = entry
                     .enabled
-                    .store(enabled, std::sync::atomic::Ordering::SeqCst);
+                    .swap(enabled, std::sync::atomic::Ordering::SeqCst);
+                // Gh #629 §3: the transition enabled -> disabled is when the
+                // handle releases call-owned OS handles. Enabling does not
+                // sweep, and a repeated disable is not a second sweep.
+                if was && !enabled {
+                    entry.handle.on_disabled();
+                }
             }
         }
     }

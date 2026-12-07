@@ -624,12 +624,23 @@ struct TempScript {
 impl TempScript {
     /// Write `command` in `shell`'s script dialect under the system temp
     /// directory.
+    ///
+    /// **Owner-only, and created fresh** (gh #629 §3): the script is a command
+    /// the agent is about to execute, so another local user must neither read
+    /// it nor plant a file at its path. The name carries random bytes, and
+    /// `create_new` refuses an existing path rather than following it; Unix
+    /// creates it `0o600` in the same `open`, and Windows replaces the inherited
+    /// DACL with an owner-only one (NFR-14) **before** the command text is
+    /// written.
     fn write(shell: &crate::shell::Shell, command: &str) -> std::io::Result<TempScript> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        use std::io::Write as _;
+        let mut entropy = [0u8; 12];
+        getrandom::fill(&mut entropy).map_err(|err| {
+            std::io::Error::other(format!("cannot name the command script: {err}"))
+        })?;
+        let suffix: String = entropy.iter().map(|byte| format!("{byte:02x}")).collect();
         let path = std::env::temp_dir().join(format!(
-            "lca-cmd-{}-{seq}.{}",
+            "lca-cmd-{}-{suffix}.{}",
             std::process::id(),
             shell.script_extension()
         ));
@@ -647,7 +658,33 @@ impl TempScript {
             bytes.extend_from_slice(b"\xef\xbb\xbf");
         }
         bytes.extend_from_slice(shell.script_text(command).as_bytes());
-        std::fs::write(&path, bytes)?;
+
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&path)?;
+        #[cfg(windows)]
+        {
+            // NFR-14: `%TEMP%` is per-user, but that is an inherited ACL, not a
+            // guarantee. Apply the explicit owner-only DACL before any command
+            // text exists in the file.
+            if let Err(err) = crate::set_owner_only(&path) {
+                let _ = std::fs::remove_file(&path);
+                return Err(std::io::Error::other(format!(
+                    "cannot restrict the command script: {err}"
+                )));
+            }
+        }
+        let outcome = file.write_all(&bytes).and_then(|()| file.flush());
+        drop(file);
+        if let Err(err) = outcome {
+            let _ = std::fs::remove_file(&path);
+            return Err(err);
+        }
         Ok(TempScript { path })
     }
 
@@ -839,5 +876,28 @@ mod script_transport_tests {
         };
         assert_eq!(sh.script_text("a\nb"), "a\nb");
         let _ = Os::Unix;
+    }
+    // Verifies: gh #629 §3 - the Windows script transport's file is a command
+    // the agent is about to execute, so it is created owner-only (`0o600`) and
+    // a planted path is refused rather than followed. Windows' equivalent is
+    // the explicit owner-only DACL `set_owner_only` applies before the command
+    // text is written; its row is `lca-permissions/tests/owner_only_windows.rs`
+    // and CI's windows-latest leg is the evidence.
+    #[cfg(unix)]
+    #[test]
+    fn a_temp_script_is_owner_only() {
+        use crate::shell::{Kind, Shell, Transport};
+        use std::os::unix::fs::PermissionsExt as _;
+        let shell = Shell {
+            program: "shell.exe".to_string(),
+            kind: Kind::Bash,
+            explicit: false,
+            transport: Transport::ScriptFile,
+            command_prefix: None,
+        };
+        let script = TempScript::write(&shell, "echo hi").expect("write");
+        let path = std::path::PathBuf::from(script.path());
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the command script is owner-only: {mode:o}");
     }
 }

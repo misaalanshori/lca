@@ -194,108 +194,41 @@ impl Capabilities {
         listener
             .set_nonblocking(true)
             .map_err(|err| CapabilityError::Io(err.to_string()))?;
+        // Gh #629 §3: each accepted connection is served on its own thread.
+        // The listener used to read the request line inline, so one idle
+        // pre-connect (a browser's, or anyone's) stalled `accept()` for the
+        // full 60 s patience. The read keeps that patience - a client may
+        // legitimately connect and type 5.5 s later - but it no longer holds
+        // the accept loop. The worker count is capped; beyond it a connection
+        // is refused without touching the flow.
+        let live = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         std::thread::spawn(move || {
-            use std::io::{Read, Write};
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
             while !stop_for_thread.load(std::sync::atomic::Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        // Read until a full request line arrives, the peer
-                        // goes away, or patience runs out - one read is not
-                        // enough: a client can connect and then sit on the
-                        // socket for a beat (a descheduled test thread, a
-                        // browser's preconnect), and answering the empty
-                        // read would close the connection under it and
-                        // fail its write with EPIPE, which is exactly how
-                        // this flaked on macOS CI. A connection that never
-                        // sends a query-carrying request line is a probe or
-                        // a stray; it does not consume the flow, the loop
-                        // just goes back to accepting.
-                        // BSD and Linux disagree about whether an
-                        // accepted socket inherits the listener's
-                        // nonblocking flag: macOS it does, so the first
-                        // read would come back WouldBlock before the
-                        // client had typed, get treated as "peer gone",
-                        // and close the connection under it. Explicitly
-                        // blocking, the read_timeout below is the only
-                        // clock in play on both platforms.
-                        let _ = stream.set_nonblocking(false);
-                        // Unchanged on purpose: the row
-                        // `oauth_callback_survives_a_client_that_connects_before_it_writes`
-                        // pins the listener's patience for a client that
-                        // connects and then waits 5.5s before writing (a
-                        // descheduled thread, a preconnect). Shortening this
-                        // window would trade that guarantee for the
-                        // single-thread stall the issue records, which is a
-                        // separate change with its own rows.
-                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(60)));
-                        let mut buf = vec![0u8; 8192];
-                        let mut filled = 0usize;
-                        let mut target: Option<String> = None;
-                        while filled < buf.len() {
-                            match stream.read(&mut buf[filled..]) {
-                                Ok(0) => break,
-                                Ok(n) => {
-                                    filled += n;
-                                    let text = String::from_utf8_lossy(&buf[..filled]);
-                                    if let Some(line) = text.lines().next()
-                                        && let Some(t) = line.split_whitespace().nth(1)
-                                    {
-                                        target = Some(t.to_string());
-                                        break;
-                                    }
-                                }
-                                Err(_) => break,
+                    Ok((stream, _)) => {
+                        if live.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                            >= MAX_OAUTH_CONNECTIONS
+                        {
+                            live.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                            refuse_callback_connection(stream);
+                            continue;
+                        }
+                        let slot = ConnectionSlot(live.clone());
+                        let tx = tx.clone();
+                        let cell = Arc::clone(&cell_for_thread);
+                        let path = path_for_thread.clone();
+                        let state = state_for_thread.clone();
+                        let stop = stop_for_thread.clone();
+                        std::thread::spawn(move || {
+                            // The slot outlives every return and a panic: the
+                            // cap cannot leak a permit by unwinding.
+                            let _slot = slot;
+                            if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                                return;
                             }
-                        }
-                        let Some(target) = target else {
-                            continue;
-                        };
-                        // The routing key: this flow's own path, then the
-                        // query, then the `state` inside it. A request that
-                        // fails any of these is answered without touching the
-                        // flow, and the listener keeps waiting.
-                        let (path, query) = match target.split_once('?') {
-                            Some((path, query)) => (path, Some(query)),
-                            None => (target.as_str(), None),
-                        };
-                        if path != path_for_thread {
-                            reply(&mut stream, "404 Not Found", "not this flow's callback");
-                            continue;
-                        }
-                        let params = query.map(super::parse_callback_query).unwrap_or_default();
-                        let state = params
-                            .iter()
-                            .find(|(key, _)| key == "state")
-                            .map(|(_, value)| value.as_str())
-                            .unwrap_or_default();
-                        if state != state_for_thread {
-                            reply(
-                                &mut stream,
-                                "404 Not Found",
-                                "this callback does not belong to the flow",
-                            );
-                            continue;
-                        }
-                        if !cell_for_thread.complete() {
-                            // Already answered: a replayed callback, a second
-                            // tab, a refresh. The code it carried is not
-                            // forwarded a second time.
-                            reply(
-                                &mut stream,
-                                "409 Conflict",
-                                "this sign-in has already completed",
-                            );
-                            continue;
-                        }
-                        let page = super::loopback_oauth_page();
-                        let _ = stream.write_all(page.as_bytes());
-                        let _ = tx.send(params);
-                        // The listener stays up until the flow is **ended**, so
-                        // a second tab gets the `409` above rather than a
-                        // connection reset, and the port closes the moment the
-                        // extension ends the flow (every in-tree caller does,
-                        // right after the wait returns).
+                            serve_callback_connection(stream, &path, &state, &cell, &tx);
+                        });
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -750,6 +683,130 @@ impl Drop for OAuthHostScope {
             caps.oauth_flow_clear(self.id);
         }
     }
+}
+
+/// The most callback connections one flow serves at once (gh #629 §3).
+///
+/// A loopback port is reachable by any local process, so the per-connection
+/// threads need a ceiling. Past it a connection is refused with `503` and no
+/// flow state is touched; the flow keeps waiting.
+const MAX_OAUTH_CONNECTIONS: usize = 32;
+
+/// One live worker's permit: dropping it (on return **or** unwind) gives the
+/// slot back, so the cap cannot leak itself closed.
+struct ConnectionSlot(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Refuse one connection over the cap without reading it.
+fn refuse_callback_connection(mut stream: std::net::TcpStream) {
+    use std::io::Write as _;
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(500)));
+    let _ = stream.write_all(
+        b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+    );
+}
+
+/// Serve one callback connection: read the request line (with the flow's
+/// patience), route it by path then state, and complete the flow once.
+///
+/// Runs on its own thread so an idle pre-connect cannot stall `accept()`
+/// (gh #629 §3). Every early return leaves the flow untouched, which is what
+/// makes a probe, a favicon request, or a wrong-state callback harmless.
+fn serve_callback_connection(
+    mut stream: std::net::TcpStream,
+    path_for_thread: &str,
+    state_for_thread: &str,
+    cell_for_thread: &FlowCell,
+    tx: &std::sync::mpsc::Sender<Vec<(String, String)>>,
+) {
+    use std::io::{Read, Write};
+    // Read until a full request line arrives, the peer goes away, or patience
+    // runs out - one read is not enough: a client can connect and then sit on
+    // the socket for a beat (a descheduled test thread, a browser's
+    // preconnect), and answering the empty read would close the connection
+    // under it and fail its write with EPIPE, which is exactly how this
+    // flaked on macOS CI. A connection that never sends a query-carrying
+    // request line is a probe or a stray; it does not consume the flow.
+    //
+    // BSD and Linux disagree about whether an accepted socket inherits the
+    // listener's nonblocking flag: on macOS it does, so the first read would
+    // come back WouldBlock before the client had typed. Explicitly blocking,
+    // the read_timeout below is the only clock in play on both platforms.
+    let _ = stream.set_nonblocking(false);
+    // The row `oauth_callback_survives_a_client_that_connects_before_it_writes`
+    // pins this patience for a client that connects and then waits 5.5s
+    // before writing. The accept loop is free now, so the patience no longer
+    // costs another connection its turn.
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(60)));
+    let mut buf = vec![0u8; 8192];
+    let mut filled = 0usize;
+    let mut target: Option<String> = None;
+    while filled < buf.len() {
+        match stream.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                filled += n;
+                let text = String::from_utf8_lossy(&buf[..filled]);
+                if let Some(line) = text.lines().next()
+                    && let Some(t) = line.split_whitespace().nth(1)
+                {
+                    target = Some(t.to_string());
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let Some(target) = target else {
+        return;
+    };
+    // The routing key: this flow's own path, then the query, then the `state`
+    // inside it. A request that fails any of these is answered without
+    // touching the flow.
+    let (path, query) = match target.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (target.as_str(), None),
+    };
+    if path != path_for_thread {
+        reply(&mut stream, "404 Not Found", "not this flow's callback");
+        return;
+    }
+    let params = query.map(super::parse_callback_query).unwrap_or_default();
+    let state = params
+        .iter()
+        .find(|(key, _)| key == "state")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or_default();
+    if state != state_for_thread {
+        reply(
+            &mut stream,
+            "404 Not Found",
+            "this callback does not belong to the flow",
+        );
+        return;
+    }
+    if !cell_for_thread.complete() {
+        // Already answered: a replayed callback, a second tab, a refresh. The
+        // code it carried is not forwarded a second time.
+        reply(
+            &mut stream,
+            "409 Conflict",
+            "this sign-in has already completed",
+        );
+        return;
+    }
+    let page = super::loopback_oauth_page();
+    let _ = stream.write_all(page.as_bytes());
+    let _ = tx.send(params);
+    // The listener stays up until the flow is **ended**, so a second tab gets
+    // the `409` above rather than a connection reset, and the port closes the
+    // moment the extension ends the flow.
 }
 
 /// The `scheme://host:port` prefix of a URL, for matching a pasted callback to

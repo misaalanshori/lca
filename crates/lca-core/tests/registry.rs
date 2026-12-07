@@ -19,6 +19,8 @@ struct FakeExt {
     commands: Vec<CommandSpec>,
     slots: Vec<String>,
     patch: Option<lca_protocol::ToolCallPatch>,
+    /// How many times the registry told this handle it was disabled (gh #629 §3).
+    disabled_calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl FakeExt {
@@ -31,6 +33,7 @@ impl FakeExt {
             commands: Vec::new(),
             slots: Vec::new(),
             patch: None,
+            disabled_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -161,6 +164,10 @@ impl ExtensionDispatch for FakeExt {
     }
     fn builtin_command_slots(&self) -> Vec<String> {
         self.slots.clone()
+    }
+    fn on_disabled(&self) {
+        self.disabled_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -809,6 +816,25 @@ fn preferred_compaction_strategy_wins_and_falls_back() {
         Some("first".to_string()),
         "a disabled preferred strategy falls back"
     );
+}
+
+// Verifies: gh #629 §3 - disabling tells the handle once per enabled -> disabled
+// transition; enabling, or disabling twice, is not a second sweep.
+#[test]
+fn disabling_an_extension_sweeps_its_handles_once() {
+    let ext = FakeExt::new("sweep").with_tool("t");
+    let calls = Arc::clone(&ext.disabled_calls);
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(ext));
+    let seen = || calls.load(std::sync::atomic::Ordering::SeqCst);
+    registry.set_enabled("sweep", false);
+    assert_eq!(seen(), 1, "the transition told the handle");
+    registry.set_enabled("sweep", false);
+    assert_eq!(seen(), 1, "a repeated disable is not a sweep");
+    registry.set_enabled("sweep", true);
+    assert_eq!(seen(), 1, "enabling does not sweep");
+    registry.set_enabled("sweep", false);
+    assert_eq!(seen(), 2, "a new transition sweeps again");
 }
 
 // ---------------------------------------------------------------------------

@@ -22,6 +22,15 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         DeliveryMode::Wasm
     }
 
+    /// Gh #629 §3: a disabled extension releases the OS handles its calls
+    /// created. A trap's scope already released its own generation, so this
+    /// never double-releases another concurrent call's handles in the trap
+    /// path; this method is only reached from the registry's administrative
+    /// toggle.
+    fn on_disabled(&self) {
+        self.inner.cap.release_call_handles();
+    }
+
     fn worlds(&self) -> Vec<World> {
         // Gh #288: the string→`World` mapping is `lca_ext_abi::WORLDS`, not a
         // `match` here. It used to be this `match`, plus a `==` chain in the

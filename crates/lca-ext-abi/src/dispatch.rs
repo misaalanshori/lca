@@ -143,6 +143,18 @@ pub trait ExtensionDispatch: Send + Sync {
         None
     }
 
+    /// An **administrative disable** happened (gh #629 §3).
+    ///
+    /// Called by [`ExtensionRegistry::set_enabled`] on the enabled → disabled
+    /// transition, never by the trap path: a trap releases the handles of the
+    /// call that trapped (through its scope), while a disable ends every call
+    /// the extension made. The default is a no-op; the WASM host releases its
+    /// call-owned OS handles here so a disabled extension's children and ptys
+    /// do not outlive the decision.
+    ///
+    /// [`ExtensionRegistry::set_enabled`]: https://docs.rs/lca-core
+    fn on_disabled(&self) {}
+
     /// Install the tool registry surface (gh #77): the running
     /// turn calls this per handle so the `tools` import serves
     /// through it. The default ignores (handles without tool

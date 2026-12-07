@@ -171,8 +171,14 @@ impl Capabilities {
                 err
             })?;
         let mut table = lock(&self.handles);
-        let id = table.next;
-        table.next += 1;
+        let id = match table.allocate() {
+            Ok(id) => id,
+            Err(err) => {
+                drop(table);
+                self.record("process", &display, &err.to_string());
+                return Err(err);
+            }
+        };
         table.entries.insert(
             id,
             HandleEntry::Process {
@@ -402,8 +408,14 @@ impl Capabilities {
                 err
             })?;
         let mut table = lock(&self.handles);
-        let id = table.next;
-        table.next += 1;
+        let id = match table.allocate() {
+            Ok(id) => id,
+            Err(err) => {
+                drop(table);
+                self.record("pty", &display, &err.to_string());
+                return Err(err);
+            }
+        };
         table.entries.insert(
             id,
             HandleEntry::Pty {

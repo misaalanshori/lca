@@ -34,6 +34,8 @@ mod child;
 mod errors;
 // gh #570: the vocabulary and free helpers, split for the ceiling.
 mod fs;
+#[cfg(test)]
+mod handle_tests;
 mod model;
 mod net;
 mod oauth_page;
@@ -98,8 +100,38 @@ type HttpClient = Client<hyper_rustls::HttpsConnector<proxy::ProxyTcp>, Full<hyp
 #[derive(Clone)]
 struct PinnedResolver {
     inner: GaiResolver,
-    pins: Arc<Mutex<HashMap<String, Vec<SocketAddr>>>>,
+    pins: Arc<Mutex<HashMap<String, PinnedAddress>>>,
 }
+
+/// One host's checked addresses and when the check was made (gh #629 §3).
+///
+/// The addresses are what the capability's rebinding/range check saw; the
+/// resolver returns exactly them for [`PIN_TTL`] so the connect cannot be
+/// re-resolved behind that check. After the TTL the resolver **refuses** the
+/// stale pin instead of resolving on its own: a fresh resolution has no grant
+/// check attached to it, so silently connecting to whatever DNS now answers
+/// would be the TOCTOU the pin exists to close. The next capability request
+/// re-resolves and re-checks the host, then overwrites the pin - which is how a
+/// provider that moved behind its CDN recovers without a restart.
+#[derive(Clone)]
+pub(super) struct PinnedAddress {
+    pub(super) addrs: Vec<SocketAddr>,
+    pub(super) at: std::time::Instant,
+}
+
+impl PinnedAddress {
+    pub(super) fn fresh(addrs: Vec<SocketAddr>) -> PinnedAddress {
+        PinnedAddress {
+            addrs,
+            at: std::time::Instant::now(),
+        }
+    }
+}
+
+/// How long a checked address may be used without a fresh capability check
+/// (gh #629 §3). Five minutes: longer than a provider's usual DNS TTL turnover
+/// and shorter than a session, and a normal request re-pins long before it.
+pub(super) const PIN_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 
 impl Service<Name> for PinnedResolver {
     type Response = std::vec::IntoIter<SocketAddr>;
@@ -111,14 +143,26 @@ impl Service<Name> for PinnedResolver {
     }
 
     fn call(&mut self, name: Name) -> Self::Future {
+        let host = name.as_str().to_ascii_lowercase();
         let pinned = self
             .pins
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&name.as_str().to_ascii_lowercase())
+            .get(&host)
             .cloned();
-        if let Some(addrs) = pinned {
-            return Box::pin(async move { Ok(addrs.into_iter()) });
+        if let Some(pin) = pinned {
+            if pin.at.elapsed() <= PIN_TTL {
+                return Box::pin(async move { Ok(pin.addrs.into_iter()) });
+            }
+            // Deliberately no fall-through to `inner`: this host was pinned
+            // because its addresses were checked, and a resolver-level
+            // re-resolution would bypass that check.
+            let message = format!(
+                "the checked address for `{host}` expired after {}s; the request was refused \
+                 rather than re-resolved without its grant check - retry it",
+                PIN_TTL.as_secs()
+            );
+            return Box::pin(async move { Err(std::io::Error::other(message)) });
         }
         let future = self.inner.call(name);
         Box::pin(async move {
@@ -244,6 +288,30 @@ struct HandleTable {
     entries: HashMap<u32, HandleEntry>,
 }
 
+impl HandleTable {
+    /// Allocate a **vacant** id, wrapping without panicking (gh #629 §3).
+    ///
+    /// The old `next += 1` panicked in debug and wrapped in release at
+    /// `u32::MAX`; a wrapped id could name a live entry, so `process_kill` or
+    /// `net_read_body` would act on somebody else's handle. This probes at most
+    /// one full cycle's worth of ids (bounded by the entry count, since a table
+    /// with more holes than that always finds one), never returns a live id, and
+    /// refuses with a named error when every candidate is taken instead of
+    /// reusing one.
+    fn allocate(&mut self) -> Result<u32, CapabilityError> {
+        for _ in 0..=self.entries.len() {
+            let id = self.next;
+            self.next = self.next.wrapping_add(1);
+            if !self.entries.contains_key(&id) {
+                return Ok(id);
+            }
+        }
+        Err(CapabilityError::Io(
+            "the handle table is full; close some handles".to_string(),
+        ))
+    }
+}
+
 /// The engine: one per loaded extension.
 pub struct Capabilities {
     name: String,
@@ -307,7 +375,7 @@ pub struct Capabilities {
     client: HttpClient,
     /// Addresses already checked for a hostname, consulted by
     /// [`PinnedResolver`] so the connect uses the checked address.
-    pins: Arc<Mutex<HashMap<String, Vec<SocketAddr>>>>,
+    pins: Arc<Mutex<HashMap<String, PinnedAddress>>>,
     flows: Arc<Mutex<HashMap<u32, net::OAuthFlow>>>,
     next_flow: std::sync::atomic::AtomicU32,
     /// The extension's read-only resource bag (ADR-0030, ADR-0032).
@@ -354,8 +422,7 @@ impl Capabilities {
         // directory exclusion sanctions; create it up front so the first
         // read resolves against a real root rather than a dangling path.
         let _ = std::fs::create_dir_all(&roots.private);
-        let pins: Arc<Mutex<HashMap<String, Vec<SocketAddr>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let pins: Arc<Mutex<HashMap<String, PinnedAddress>>> = Arc::new(Mutex::new(HashMap::new()));
         let https = hyper_rustls::HttpsConnectorBuilder::new()
             .with_webpki_roots()
             .https_or_http()
@@ -635,7 +702,7 @@ impl Capabilities {
         self.pins
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(host.to_ascii_lowercase(), entries);
+            .insert(host.to_ascii_lowercase(), PinnedAddress::fresh(entries));
     }
 
     /// Note a `ui` ask for a region the manifest never declared
@@ -817,23 +884,40 @@ impl Capabilities {
             // must not become a hammer.
             return;
         }
-        let mut doomed = Vec::new();
+        self.release_where(|entry| entry.owner() == owner);
+    }
+
+    /// Release every **call-owned** handle (gh #629 §3's disable half).
+    ///
+    /// Administrative disable is not a trap: a trap knows its own call and must
+    /// not touch another call's handles, but disabling an extension ends every
+    /// call that extension made, so every non-engine owner goes. `owner == 0`
+    /// (the engine's own lifetime, a host-side use) stays. Removal is under the
+    /// table lock and the drops are outside it, for the same reason as the
+    /// per-call sweep: a child tree's `Drop` kills and reaps processes.
+    pub fn release_call_handles(&self) {
+        self.release_where(|entry| entry.owner() != 0);
+    }
+
+    /// Remove and drop the entries `doomed` selects, outside the table lock.
+    fn release_where(&self, doomed: impl Fn(&HandleEntry) -> bool) {
+        let mut removed = Vec::new();
         {
             let mut table = lock(&self.handles);
-            let owned: Vec<u32> = table
+            let ids: Vec<u32> = table
                 .entries
                 .iter()
-                .filter(|(_, entry)| entry.owner() == owner)
+                .filter(|(_, entry)| doomed(entry))
                 .map(|(id, _)| *id)
                 .collect();
-            for id in owned {
+            for id in ids {
                 if let Some(entry) = table.entries.remove(&id) {
-                    doomed.push(entry);
+                    removed.push(entry);
                 }
             }
         }
         // Outside the lock: this is where a child tree is killed and reaped.
-        drop(doomed);
+        drop(removed);
     }
 
     /// How many handles the engine holds (gh #629 §3's row seam).

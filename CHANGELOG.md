@@ -7,6 +7,14 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Security
+- **The Windows command script was world-readable and its path was predictable**
+  (gh #629 §3). A command reaches the child through a temp script; `%TEMP%` is
+  per-user but the file was created with default permissions and a
+  pid-and-counter name, so on a shared box another user could read a command the
+  agent was about to execute or pre-create the path. The script is now created
+  `create_new` under a 96-bit random name, `0o600` on Unix in the same `open`,
+  and with the owner-only DACL on Windows applied **before** the command text is
+  written.
 - **`lca -r` in an untrusted folder trusted it on the keystroke that opened a
   session** (gh #636). `Chat::new` raised the trust prompt and the launch then
   raised the session picker over it: the paint chain drew the session list while
@@ -48,6 +56,29 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A checked DNS address was pinned for the life of the process** (gh #629 §3).
+  The resolver that keeps a request on the address the grant check approved had
+  no expiry, so a provider that moved behind its CDN kept being dialled at its
+  old address. A pin now lives five minutes; after that the resolver refuses the
+  stale answer rather than resolving on its own (that lookup would have no grant
+  check), and the next request re-resolves, re-checks and pins. A pin-protected
+  host therefore never silently moves to an unchecked address.
+- **Launching a browser leaked a zombie child on macOS** (gh #629 §3).
+  `open_url` spawned `open`/`xdg-open` and never waited, so the exited launcher
+  stayed `<defunct>` for the session. A detached waiter now reaps it, killing a
+  launcher that has not exited in 30 seconds so the waiter itself is bounded.
+- **A wrapped handle id could name another call's live handle** (gh #629 §3).
+  The table's `next += 1` panicked in debug and wrapped in release, where the id
+  could collide with a live entry. Allocation now probes the vacant side with a
+  wrapping counter and refuses rather than reusing an id. Disabling an extension
+  also releases every call-owned handle (its children, ptys and response bodies)
+  on the enabled → disabled transition, while the engine's own handles stay.
+- **An idle pre-connect could stall the OAuth callback** (gh #629 §3). The
+  loopback listener read each connection's request line inline, so one browser
+  preconnect - or any local socket that sent nothing - held `accept()` for the
+  full 60-second patience while the real callback waited in the backlog. Each
+  connection is served on its own thread (capped at 32, `503` past it), so the
+  patience and the callback both survive.
 - **`--fork <parent> --session-id <taken>` left an orphaned copy of the session on
   disk** (gh #626). The clone ran first and `reid` failed afterwards, so a whole
   fork directory remained that nothing referenced or could delete. The target id

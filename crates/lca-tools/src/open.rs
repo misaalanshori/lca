@@ -18,7 +18,8 @@
 //! structural — the URL is a single argument to a directly-executed
 //! program, and no candidate takes a shell.
 
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// One URL launcher: the program and its fixed arguments. The URL is
 /// appended as the final argument by [`open_url`], never interpolated.
@@ -67,9 +68,24 @@ pub fn url_launchers() -> Vec<UrlLauncher> {
     }
 }
 
-/// Open `url` in the platform browser. Fire-and-forget: `Ok` once a
-/// launcher process has spawned, `Err` with the reason when no candidate
-/// could start.
+/// How long the reaper waits for a launcher to exit before killing it
+/// (gh #629 §3).
+///
+/// `xdg-open`, macOS's `open`, and `rundll32` normally return within a second.
+/// A launcher that has not returned in 30 seconds is stuck; killing it and
+/// reaping is better than leaving the child (and the waiter) for the life of a
+/// long session.
+const OPENER_REAP_BUDGET: Duration = Duration::from_secs(30);
+
+/// Open `url` in the platform browser. `Ok` once a launcher process has spawned,
+/// `Err` with the reason when no candidate could start.
+///
+/// The launcher is **reaped on a detached thread** (gh #629 §3): nothing awaited
+/// `xdg-open`/`open` before, so on macOS the exited process stayed a
+/// `<defunct>` entry in a long session. The waiter polls `try_wait` and kills the
+/// launcher at the 30-second budget, so even an opener that never exits costs
+/// one bounded thread rather than a permanent zombie. Opening returns as soon as
+/// the launcher spawns; the browser itself is the launcher's child, not ours.
 pub fn open_url(url: &str) -> Result<(), String> {
     let mut tried: Vec<String> = Vec::new();
     for launcher in url_launchers() {
@@ -80,12 +96,38 @@ pub fn open_url(url: &str) -> Result<(), String> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if command.spawn().is_ok() {
+        if let Ok(child) = command.spawn() {
+            let _ = reap_in_background(child, OPENER_REAP_BUDGET);
             return Ok(());
         }
         tried.push(launcher.program.to_string());
     }
     Err("no web browser found to open link".to_string())
+}
+
+/// Wait for `child` on a detached thread, killing it once `budget` has passed.
+///
+/// Returns the waiter's handle so a test can join it; `open_url` drops it (the
+/// waiter must not keep the caller waiting).
+fn reap_in_background(mut child: Child, budget: Duration) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + budget;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(None) | Err(_) => {
+                    // The opener is stuck (or its status is unreadable): kill
+                    // it and reap what is left, so no zombie survives.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return;
+                }
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -139,5 +181,41 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert_eq!(args.last().map(String::as_str), Some(TRICKY));
+    }
+    // Verifies: gh #629 §3 - a launched opener is reaped, not left as a
+    // `<defunct>` child in a long session (macOS was where the zombie showed).
+    // A launcher that never exits is killed at the budget, so the waiter is
+    // bounded instead of living for the process.
+    #[cfg(unix)]
+    #[test]
+    fn the_browser_opener_does_not_linger() {
+        let quick = Command::new("sh")
+            .arg("-c")
+            .arg("exit 0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn a quick opener");
+        reap_in_background(quick, Duration::from_secs(5))
+            .join()
+            .expect("the quick opener is reaped");
+
+        let stuck = Command::new("sh")
+            .arg("-c")
+            .arg("sleep 3")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn a stuck opener");
+        let started = Instant::now();
+        reap_in_background(stuck, Duration::from_millis(100))
+            .join()
+            .expect("the stuck opener is killed and reaped");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "an opener that never exits does not keep the waiter alive"
+        );
     }
 }

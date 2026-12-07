@@ -5,23 +5,20 @@
 //! single owner.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::GaiResolver;
 
-use super::{Capabilities, PinnedResolver, proxy};
+use super::{Capabilities, PinnedAddress, PinnedResolver, proxy};
 use lca_protocol::CapabilityError;
 
 /// The pinned-DNS HTTP connector under the proxy layer (gh #145): one
 /// builder for the engine's own client and for trust-anchor rebuilds,
 /// so the two can never disagree about pins, `enforce_http`, or proxy
 /// discipline.
-pub(super) fn proxied_stack(
-    pins: &Arc<Mutex<HashMap<String, Vec<SocketAddr>>>>,
-) -> proxy::ProxyTcp {
+pub(super) fn proxied_stack(pins: &Arc<Mutex<HashMap<String, PinnedAddress>>>) -> proxy::ProxyTcp {
     let mut http = HttpConnector::new_with_resolver(PinnedResolver {
         inner: GaiResolver::new(),
         pins: pins.clone(),
