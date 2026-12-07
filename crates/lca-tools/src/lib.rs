@@ -69,7 +69,10 @@ pub use ops::{Entry, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat, ToolOp
 pub use paths::{
     ScreenshotLookup, ScreenshotMiss, is_inside, resolve_target, screenshot_candidates, sha256_hex,
 };
-pub use process::{TreeChild, read_buffered, read_up_to, spawn_direct, spawn_inherited, write_all};
+pub use process::{
+    TreeChild, read_buffered, read_up_to, spawn_direct, spawn_direct_with_env, spawn_inherited,
+    write_all,
+};
 pub use pty::{DrainDiagnostic, PtyChild};
 pub use shell::{Kind as ShellKind, Os as ShellOs, Probe as ShellProbe, Shell, Transport};
 

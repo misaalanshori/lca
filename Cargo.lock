@@ -1712,6 +1712,7 @@ dependencies = [
  "lca-debug",
  "lca-ext-abi",
  "lca-testkit",
+ "lca-tools",
  "serde",
  "serde_json",
  "sha2",

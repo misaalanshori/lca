@@ -53,6 +53,20 @@ zip = { version = "9.8", default-features = false, features = ["deflate-flate2"]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 lca-ext-abi = { path = "../lca-ext-abi" }
 
+# lca-tools - `spawn_direct_with_env`, the house process-tree spawn, for the git
+# fetch (gh #631). A timed-out clone leaves the transport helper git spawned
+# (`git-remote-http`, `git-remote-https`, the ssh command) running, holding the
+# connection, the credential in its environment and the pipes - it is a
+# *grandchild*, so `Child::kill` cannot reach it. Reaching it means a process
+# group, and a process group means the gh #617 death-of-owner floor: a group the
+# caller can kill but that outlives a killed LCA is exactly the orphan #617
+# removed. `spawn_direct_with_env` is that pair already (group + `DeathWatch` on
+# POSIX, a kill-on-close Job Object on Windows), so the registry reuses it
+# instead of owning a second copy of the watchdog - and the structural row that
+# pins every `process_group(0)` does not need a fifth seam. The edge costs no
+# package: every crate that depends on this one also depends on `lca-tools`.
+lca-tools = { path = "../lca-tools" }
+
 [dev-dependencies]
 lca-testkit = { path = "../lca-testkit" }
 tracing.workspace = true

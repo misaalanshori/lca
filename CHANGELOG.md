@@ -74,6 +74,15 @@ Dates are UTC.
   destination and publishes it with one rename, so a reader sees the old complete
   document or the new one, and a failed publish leaves the old document and no
   temp behind.
+- **A git fetch that timed out left the transport helper running** (gh #631).
+  The timeout stopped `git` itself, but the helper git spawns (`git-remote-http`,
+  `git-remote-https`, the ssh command) is a grandchild: it kept the connection
+  open, the credential in its environment, and the pipes. The fetch now spawns
+  through the house process-tree seam, so the timeout stops the **group** (a
+  kill-on-close Job Object on Windows) and reaps it, and the spawn carries the
+  gh #617 death-of-owner floor for free. The scratch checkout is owned by a
+  `Drop` guard, so a partially cloned directory is removed on every path out,
+  including the timeout.
 - **A checked DNS address was pinned for the life of the process** (gh #629 §3).
   The resolver that keeps a request on the address the grant check approved had
   no expiry, so a provider that moved behind its CDN kept being dialled at its
