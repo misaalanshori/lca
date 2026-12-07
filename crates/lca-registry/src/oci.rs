@@ -232,6 +232,28 @@ fn resolve_location(base: &str, location: &str) -> Option<String> {
     Some(format!("{}{location}", &path[..=directory_end]))
 }
 
+/// Percent-encode one query value (gh #631).
+///
+/// The token endpoint's `service` comes from an untrusted `401` challenge and the
+/// `scope` carries the requested image name, and both are concatenated into a
+/// URL. `#` would truncate the query, `&`/`=` would invent parameters, and a
+/// space is not even legal there - so everything outside RFC 3986's unreserved
+/// set is escaped. `:` and `/` stay readable because every real scope
+/// (`repository:org/name:pull`) uses them and they are legal in a query.
+fn query_encode(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b':' | b'/') {
+            out.push(char::from(byte));
+        } else {
+            // Writing to a `String` cannot fail.
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 /// Registries whose token endpoint legitimately lives on another host.
 ///
 /// Docker Hub is the one real case: the registry is `registry-1.docker.io` and
@@ -475,9 +497,14 @@ async fn fetch_oci_once(
     let realm_origin = trusted_realm(url, &realm)?;
     let service = field("service").unwrap_or_default();
     let scope = format!("repository:{image}:pull");
+    // Gh #631: both values are pasted into a URL. A `#` in a challenge's service
+    // would end the query and silently drop our scope; an `&` would add a
+    // parameter nobody asked for. Encoded, each stays the one value it is.
     let token_url = format!(
-        "{realm}{}service={service}&scope={scope}",
-        if realm.contains('?') { "&" } else { "?" }
+        "{realm}{}service={}&scope={}",
+        if realm.contains('?') { "&" } else { "?" },
+        query_encode(&service),
+        query_encode(&scope),
     );
     let mut token_request = hyper::Request::builder().method("GET").uri(&token_url);
     // A cached bearer is presented only to the realm that issued it: the token
@@ -659,6 +686,27 @@ pub(super) async fn fetch_bytes(
 #[cfg(test)]
 mod realm_and_location_tests {
     use super::*;
+
+    // Verifies: gh #631 - a `service` from an untrusted challenge and a `scope`
+    // carrying the image name are single query values. `#` truncating the query
+    // (dropping our scope) and `&` inventing a parameter are the two failures.
+    #[test]
+    fn token_query_values_are_encoded_as_single_parameters() {
+        assert_eq!(query_encode("ghcr.io"), "ghcr.io");
+        assert_eq!(
+            query_encode("repository:misaalanshori/lca:tool:pull"),
+            "repository:misaalanshori/lca:tool:pull",
+            "the scope grammar stays readable"
+        );
+        assert_eq!(query_encode("a#b"), "a%23b", "`#` cannot end the query");
+        assert_eq!(
+            query_encode("a&b=c"),
+            "a%26b%3Dc",
+            "`&`/`=` stay in the value"
+        );
+        assert_eq!(query_encode("a b"), "a%20b", "a space is not legal there");
+        assert_eq!(query_encode("é"), "%C3%A9", "non-ASCII is the UTF-8 bytes");
+    }
 
     /// Verifies: gh #631 - a realm on the registry's own origin is what every
     /// registry the project pulls from uses, and it is always accepted (the

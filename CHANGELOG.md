@@ -83,6 +83,11 @@ Dates are UTC.
   gh #617 death-of-owner floor for free. The scratch checkout is owned by a
   `Drop` guard, so a partially cloned directory is removed on every path out,
   including the timeout.
+- **A registry challenge could bend the token request's query** (gh #631). The
+  token URL was built by concatenating the challenge's `service` and the pull
+  `scope`: a `service` containing `#` truncated the query and silently dropped the
+  scope, and one containing `&` added parameters nobody asked for. Both are now
+  percent-encoded as single values.
 - **A checked DNS address was pinned for the life of the process** (gh #629 §3).
   The resolver that keeps a request on the address the grant check approved had
   no expiry, so a provider that moved behind its CDN kept being dialled at its

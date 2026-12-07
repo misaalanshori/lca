@@ -828,3 +828,69 @@ fn proxy_environment_is_read_into_the_route_decision() {
         "NO_PROXY is a list, not a switch"
     );
 }
+
+// ---------------------------------------------------------------------------
+// gh #631: the token request's query values
+// ---------------------------------------------------------------------------
+
+/// The challenge's `service` and our `scope` are concatenated into the token
+/// URL, so both are percent-encoded as single values: a hostile `service` with
+/// `#` cannot truncate the query (which silently dropped our scope, because the
+/// old code built `...?service=a#b&scope=...`) and one with `&` cannot add a
+/// parameter. The mock sees exactly one `service` and one `scope`, with the
+/// hostile value carried literally.
+#[tokio::test]
+async fn a_token_request_encodes_the_challenge_and_scope() {
+    let (listener, base) = bind().await;
+    let hostile = Reply::Answer {
+        status: "401 Unauthorized",
+        headers: vec![(
+            "www-authenticate",
+            format!(
+                "Bearer realm=\"{base}/token\",service=\"evil#frag&scope=repository:other:pull\""
+            ),
+        )],
+        body: Vec::new(),
+    };
+    let log = serve(
+        listener,
+        vec![hostile, token_json(br#"{"token":"tok-abc"}"#), ok(PAYLOAD)],
+    );
+
+    let (bytes, _) = before_the_ceiling(lca_registry::fetch_oci_public(
+        &format!("{base}/v2/x/y/manifests/v1"),
+        "*",
+        "x/y",
+    ))
+    .await
+    .expect("a challenge naming a reserved character still authenticates");
+    assert_eq!(bytes, PAYLOAD);
+
+    let requests = request_lines(&log);
+    let token = requests
+        .iter()
+        .find(|line| line.contains("/token"))
+        .unwrap_or_else(|| panic!("a token request was made: {requests:?}"));
+    assert_eq!(
+        token.matches("service=").count(),
+        1,
+        "one service parameter: {token}"
+    );
+    assert_eq!(
+        token.matches("scope=").count(),
+        1,
+        "one scope parameter: {token}"
+    );
+    assert!(
+        token.contains("service=evil%23frag%26scope%3Drepository:other:pull"),
+        "the hostile value is carried literally, not parsed: {token}"
+    );
+    assert!(
+        token.contains("scope=repository:x/y:pull"),
+        "our own scope is still asked for: {token}"
+    );
+    assert!(
+        !token.contains('#'),
+        "no fragment was left in the request line: {token}"
+    );
+}
