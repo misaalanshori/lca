@@ -131,6 +131,10 @@ mod every_group_spawn_arms_the_floor;
 // Gh #123: command specs carry typed completions and guests answer with ordered plans.
 #[path = "123-typed-command-effects.rs"]
 mod typed_command_effects;
+// Gh #641: the residue of #624 - a parameterless tool runs, a cached turn
+// reports its cost, and two thinking signatures both survive.
+#[path = "gh641-residue-of-624.rs"]
+mod gh641_residue_of_624;
 
 /// Every implementation file a module is spread across, as
 /// `(path, source)` pairs in declaration order.

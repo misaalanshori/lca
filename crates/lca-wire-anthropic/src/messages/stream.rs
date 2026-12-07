@@ -5,28 +5,35 @@
 //! the one-shot [`parse_sse`] for complete bodies. Grammar port from pi's
 //! `anthropic-messages.ts` event table.
 //!
-//! Thinking signatures accumulate off `signature_delta` and emit as a
-//! [`THINKING_SIGNATURE_KIND`] vendor event when the block closes, so multi-turn
-//! continuity (#41) has the bytes even though the host does not resend them yet;
-//! nothing is dropped, nothing is invented.
+//! Thinking blocks are bracketed by two vendor events (gh #641): `thinking-start`
+//! when the block opens, carrying its vendor `index` and whether it is redacted,
+//! and `thinking-signature` when it closes, carrying the same index beside the
+//! accumulated signature. The host uses the boundary to keep one reasoning block
+//! per wire block, so a response with two thinking blocks resends both signatures
+//! in order instead of keeping only the last. Text still streams as
+//! [`StreamEvent::ReasoningDelta`].
 
-use lca_protocol::{StreamEvent, THINKING_SIGNATURE_KIND, Usage};
+use lca_protocol::{StreamEvent, THINKING_SIGNATURE_KIND, THINKING_START_KIND, Usage};
 
 /// One open content block tracked by stream index.
 struct OpenBlock {
     index: u64,
     call_id: String,
     signature: String,
+    /// The block was `redacted_thinking`: its text is the display marker, not
+    /// replayable thinking, so the signature travels back as `redacted_thinking`
+    /// (`data`) rather than as a signed `thinking` block (gh #641).
+    redacted: bool,
 }
 
 /// The Messages SSE mapper: feed decoded `data:` payloads, collect
 /// typed events. Text and thinking deltas stream by block index, tool
 /// input assembles from `input_json_delta` fragments, and usage lands
 /// off `message_start` (full counts) and `message_delta` (output).
-/// Thinking signatures accumulate off `signature_delta` and emit as a
-/// [`THINKING_SIGNATURE_KIND`] vendor event when the block closes, so
-/// multi-turn continuity (#41) has the bytes even though the host does
-/// not resend them yet.
+/// A thinking block opens with [`THINKING_START_KIND`] and closes with
+/// [`THINKING_SIGNATURE_KIND`]; both carry the vendor's index, so the host
+/// keeps one reasoning block per wire block and resends every signature with
+/// its own text (gh #641).
 pub struct AnthropicStream {
     open: Vec<OpenBlock>,
 }
@@ -70,6 +77,13 @@ impl AnthropicStream {
                         }
                     }
                     (Some(index), Some("thinking")) => {
+                        // Gh #641: the start carries the vendor block index, so
+                        // the host can pair this block's text with its signature
+                        // when a later thinking block arrives.
+                        out.push(StreamEvent::VendorEvent {
+                            kind: THINKING_START_KIND.to_string(),
+                            payload: serde_json::json!({"index": index}),
+                        });
                         let thinking = block
                             .and_then(|b| b.get("thinking"))
                             .and_then(|t| t.as_str())
@@ -88,11 +102,18 @@ impl AnthropicStream {
                             index,
                             call_id: String::new(),
                             signature,
+                            redacted: false,
                         });
                     }
                     (Some(index), Some("redacted_thinking")) => {
                         // pi surfaces the redaction marker as the thinking
-                        // content and keeps the bytes for continuity.
+                        // content and keeps the bytes for continuity. The marker
+                        // is display-only: a replay sends the bytes back as
+                        // `redacted_thinking` (gh #641).
+                        out.push(StreamEvent::VendorEvent {
+                            kind: THINKING_START_KIND.to_string(),
+                            payload: serde_json::json!({"index": index, "redacted": true}),
+                        });
                         out.push(StreamEvent::ReasoningDelta {
                             delta: "[Reasoning redacted]".to_string(),
                         });
@@ -105,6 +126,7 @@ impl AnthropicStream {
                             index,
                             call_id: String::new(),
                             signature,
+                            redacted: true,
                         });
                     }
                     (Some(index), Some("tool_use")) => {
@@ -119,6 +141,7 @@ impl AnthropicStream {
                                 index,
                                 call_id: id.to_string(),
                                 signature: String::new(),
+                                redacted: false,
                             });
                             out.push(StreamEvent::ToolCallStart {
                                 call_id: id.to_string(),
@@ -193,10 +216,17 @@ impl AnthropicStream {
                         out.push(StreamEvent::ToolCallEnd {
                             call_id: open.call_id,
                         });
-                    } else if !open.signature.is_empty() {
+                    } else {
+                        // Gh #641: always close the block, even unsigned, so the
+                        // host's run ends where the vendor's block does. The index
+                        // is what pairs a signature with its text.
                         out.push(StreamEvent::VendorEvent {
                             kind: THINKING_SIGNATURE_KIND.to_string(),
-                            payload: serde_json::json!({"signature": open.signature}),
+                            payload: serde_json::json!({
+                                "index": open.index,
+                                "signature": open.signature,
+                                "redacted": open.redacted,
+                            }),
                         });
                     }
                 }
@@ -255,6 +285,14 @@ impl Default for AnthropicStream {
 
 /// The token counts off a `message_start` message object, including
 /// both cache buckets.
+///
+/// Gh #641: `None` means **no bucket at all** is non-zero. It used to mean
+/// "no fresh input and no output", which is exactly a 100%-cache-hit prompt -
+/// so the `cache_read_input_tokens` the turn paid for was dropped with the
+/// record, and the cost accounting read as free. The buckets are `input_tokens`,
+/// `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`,
+/// and `cache_creation.ephemeral_1h_input_tokens`; any one of them keeps the
+/// record.
 pub fn message_usage(message: &serde_json::Value) -> Option<Usage> {
     let usage = message.get("usage")?;
     let input = usage
@@ -265,25 +303,28 @@ pub fn message_usage(message: &serde_json::Value) -> Option<Usage> {
         .get("output_tokens")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
-    if input == 0 && output == 0 {
+    let cache_read = usage
+        .get("cache_read_input_tokens")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let cache_write = usage
+        .get("cache_creation_input_tokens")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let cache_write_1h = usage
+        .get("cache_creation")
+        .and_then(|creation| creation.get("ephemeral_1h_input_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 && cache_write_1h == 0 {
         return None;
     }
     Some(Usage {
         input,
         output,
-        cache_read: usage
-            .get("cache_read_input_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        cache_write: usage
-            .get("cache_creation_input_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        cache_write_1h: usage
-            .get("cache_creation")
-            .and_then(|creation| creation.get("ephemeral_1h_input_tokens"))
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
+        cache_read,
+        cache_write,
+        cache_write_1h,
         cost: 0.0,
         cost_input: 0.0,
         cost_cache_read: 0.0,

@@ -221,3 +221,72 @@ fn a_cached_only_usage_still_reports() {
     assert_eq!(usage.cache_read, 500);
     assert_eq!(usage.input, 0);
 }
+
+fn tool_result(blocks: Vec<ContentBlock>) -> ChatMessage {
+    ChatMessage {
+        role: MessageRole::Tool,
+        content: blocks,
+        tool_calls: Vec::new(),
+        tool_call_id: Some("c1".to_string()),
+        usage: None,
+        extras: Default::default(),
+    }
+}
+
+// Verifies: gh #641 - a tool result that carries an image reaches the Responses
+// wire as `function_call_output.output` content parts (`input_text` then
+// `input_image`), the shape pi's `convertToolResultOutput` emits. The old
+// serializer filtered `Text` only, so a screenshot vanished.
+#[test]
+fn a_tool_result_image_rides_the_function_call_output() {
+    let body = build_responses_body(
+        &request(vec![tool_result(vec![
+            text("screenshot"),
+            image("image/png", &[1, 2, 3]),
+        ])]),
+        "sys",
+        "m",
+        None,
+    );
+    let item = &body["input"][0];
+    assert_eq!(item["type"], "function_call_output");
+    assert_eq!(item["call_id"], "c1");
+    let output = item["output"]
+        .as_array()
+        .expect("an image result carries a parts array");
+    assert_eq!(output.len(), 2, "text then image: {output:?}");
+    assert_eq!(output[0]["type"], "input_text");
+    assert_eq!(output[0]["text"], "screenshot");
+    assert_eq!(output[1]["type"], "input_image");
+    assert_eq!(output[1]["image_url"], "data:image/png;base64,AQID");
+    assert_eq!(output[1]["detail"], "auto");
+}
+
+// Verifies: gh #641 - an image-only tool result still produces the parts array
+// (no empty `input_text`), and a text-only result keeps the plain string form
+// the API already accepted.
+#[test]
+fn tool_result_output_keeps_its_string_form_without_images() {
+    let body = build_responses_body(
+        &request(vec![tool_result(vec![image("image/jpeg", &[9, 9])])]),
+        "sys",
+        "m",
+        None,
+    );
+    let output = body["input"][0]["output"]
+        .as_array()
+        .expect("an image-only result is still a parts array");
+    assert_eq!(output.len(), 1, "no empty text part: {output:?}");
+    assert_eq!(output[0]["type"], "input_image");
+
+    let body = build_responses_body(
+        &request(vec![tool_result(vec![text("plain")])]),
+        "sys",
+        "m",
+        None,
+    );
+    assert_eq!(
+        body["input"][0]["output"], "plain",
+        "a text-only result keeps the string form"
+    );
+}

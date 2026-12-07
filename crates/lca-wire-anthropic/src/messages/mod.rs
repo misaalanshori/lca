@@ -27,3 +27,6 @@ pub use lca_protocol::StreamFailure;
 /// Thinking-signature vendor-event kind: re-exported from [`lca_protocol`], where
 /// the host matches it.
 pub use lca_protocol::THINKING_SIGNATURE_KIND;
+/// Thinking-block start vendor-event kind (gh #641): re-exported from
+/// [`lca_protocol`], where the host matches it.
+pub use lca_protocol::THINKING_START_KIND;

@@ -173,15 +173,26 @@ impl ResponsesStream {
                 }
             }
             "response.failed" | "error" => {
-                let message = value
+                // Gh #641: `response.failed` nests its envelope one level down,
+                // under `response.error`; reading only `value.error`/`value.message`
+                // turned every rate limit or overflow into "vendor error", which
+                // read as permanent and told the user nothing. A top-level `error`
+                // frame keeps its shape (and may carry `code` beside the message).
+                let envelope = value
                     .get("error")
+                    .or_else(|| value.pointer("/response/error"));
+                let message = envelope
                     .and_then(|error| error.get("message"))
                     .and_then(|message| message.as_str())
                     .or_else(|| value.get("message").and_then(|message| message.as_str()))
                     .unwrap_or("vendor error");
+                let code = envelope
+                    .and_then(|error| error.get("code"))
+                    .and_then(|code| code.as_str())
+                    .or_else(|| value.get("code").and_then(|code| code.as_str()));
                 out.push(StreamEvent::Error {
                     message: message.to_string(),
-                    retryable: lca_protocol::is_capacity_error(message),
+                    retryable: crate::error::stream_error_is_retryable(code, message),
                 });
             }
             _ => {}
@@ -203,8 +214,12 @@ pub(super) fn single_error(value: &serde_json::Value) -> Option<lca_protocol::St
         .get("message")
         .and_then(|message| message.as_str())
         .unwrap_or("vendor error");
+    let code = error
+        .get("code")
+        .and_then(|code| code.as_str())
+        .or_else(|| value.get("code").and_then(|code| code.as_str()));
     Some(lca_protocol::StreamEvent::Error {
         message: message.to_string(),
-        retryable: lca_protocol::is_capacity_error(message),
+        retryable: crate::error::stream_error_is_retryable(code, message),
     })
 }

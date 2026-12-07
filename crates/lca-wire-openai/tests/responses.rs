@@ -134,6 +134,83 @@ fn a_failed_response_naming_capacity_is_retryable() {
     assert!(retryable, "capacity clears itself on retry");
 }
 
+// Verifies: gh #641 - `response.failed` nests its envelope under
+// `response.error`, so the old read produced "vendor error" for every rate limit
+// or overflow. The message now survives, and the retry verdict follows the same
+// table the HTTP path uses (`429`/`5xx` retry, `4xx`/auth not, terminal quota
+// not).
+#[test]
+fn a_failed_response_reads_the_nested_error_and_its_class() {
+    use lca_protocol::StreamEvent;
+    let failed = |code: &str, message: &str| {
+        let mut stream = ResponsesStream::new();
+        let events = stream.feed(&serde_json::json!({
+            "type": "response.failed",
+            "response": {"error": {"code": code, "message": message}},
+        }));
+        events
+            .iter()
+            .find_map(|event| match event {
+                StreamEvent::Error { message, retryable } => Some((message.clone(), *retryable)),
+                _ => None,
+            })
+            .expect("the failed response is surfaced")
+    };
+
+    let (message, retryable) = failed(
+        "rate_limit_exceeded",
+        "Rate limit reached for requests per minute",
+    );
+    assert!(
+        message.contains("Rate limit reached"),
+        "the nested message survives: {message}"
+    );
+    assert!(retryable, "a rate limit clears itself on retry");
+
+    assert!(
+        failed("server_error", "The server had an error").1,
+        "a server error is retried"
+    );
+    assert!(
+        !failed(
+            "context_length_exceeded",
+            "Your input exceeds the context window"
+        )
+        .1,
+        "a request-shape refusal is not retried"
+    );
+    assert!(
+        !failed("insufficient_quota", "You exceeded your current quota").1,
+        "a terminal quota answer is not retried, even as a rate limit"
+    );
+    assert!(
+        !failed("invalid_api_key", "Incorrect API key provided").1,
+        "an auth refusal is not retried"
+    );
+}
+
+// Verifies: gh #641 - a top-level `error` frame carries its `code` too, so the
+// same classification reaches the other Responses error shape.
+#[test]
+fn a_top_level_error_frame_uses_its_code() {
+    use lca_protocol::StreamEvent;
+    let mut stream = ResponsesStream::new();
+    let events = stream.feed(&serde_json::json!({
+        "type": "error",
+        "code": "rate_limit_exceeded",
+        "message": "Rate limit reached",
+    }));
+    let (message, retryable) = events
+        .iter()
+        .find_map(|event| match event {
+            StreamEvent::Error { message, retryable } => Some((message.clone(), *retryable)),
+            _ => None,
+        })
+        .expect("the error frame is surfaced");
+    assert!(message.contains("Rate limit reached"), "{message}");
+    assert!(retryable, "the code classifies the frame");
+}
+
 // Gh #624 §2: the Responses driver runs on the same shared parser, so a CRLF
 // stream parses. The driver owns a socket, so this drives the parser the driver
 // uses through the mapper the driver owns - the pairing that was broken when

@@ -105,10 +105,42 @@ pub fn build_responses_body(
                     })
                     .collect::<Vec<_>>()
                     .join("");
+                // Gh #641: a tool that returns an image (the read tool's
+                // screenshot path, gh #113) must reach the Responses wire. The
+                // API's `function_call_output.output` takes the same content
+                // array as a user message - `input_text` then `input_image` -
+                // which is pi's `convertToolResultOutput` shape. A text-only
+                // result keeps the plain string form, so nothing else moves.
+                let images: Vec<&ContentBlock> = message
+                    .content
+                    .iter()
+                    .filter(|block| matches!(block, ContentBlock::Image { .. }))
+                    .collect();
+                let output = if images.is_empty() {
+                    serde_json::Value::String(text)
+                } else {
+                    let mut parts = Vec::new();
+                    if !text.is_empty() {
+                        parts.push(serde_json::json!({"type": "input_text", "text": text}));
+                    }
+                    for block in images {
+                        if let ContentBlock::Image { media_type, bytes } = block {
+                            parts.push(serde_json::json!({
+                                "type": "input_image",
+                                "detail": "auto",
+                                "image_url": format!(
+                                    "data:{media_type};base64,{}",
+                                    lca_protocol::base64_encode(bytes)
+                                ),
+                            }));
+                        }
+                    }
+                    serde_json::Value::Array(parts)
+                };
                 input.push(serde_json::json!({
                     "type": "function_call_output",
                     "call_id": message.tool_call_id.as_deref().unwrap_or(""),
-                    "output": text,
+                    "output": output,
                 }));
             }
         }

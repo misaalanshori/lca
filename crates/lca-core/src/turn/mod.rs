@@ -54,8 +54,12 @@ use super::{Agent, TurnSink};
 pub(super) struct CallResponse {
     pub(super) text: String,
     pub(super) reasoning: Option<String>,
-    /// The latest thinking signature the stream carried (gh #41).
-    pub(super) signature: Option<String>,
+    /// One `ContentBlock::Reasoning` per thinking block the stream carried, in
+    /// arrival order, each with its own replay signature (gh #641). The single
+    /// `reasoning` string above is the display text (the blocks joined); these
+    /// are what replay resends, because a response with two thinking blocks has
+    /// two signatures and the old `Option<String>` kept only the last.
+    pub(super) reasoning_blocks: Vec<lca_protocol::ContentBlock>,
     pub(super) calls: Vec<ToolCall>,
     pub(super) protocol_errors: Vec<ProtocolError>,
     pub(super) usage: Usage,

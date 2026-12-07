@@ -51,6 +51,25 @@ fn discards_a_delta_with_no_open_start() {
     );
 }
 
+// Verifies: gh #641 - a parameterless call closes with the wire's own empty
+// object, so the host can validate and run it instead of failing on `EOF while
+// parsing a value`.
+#[test]
+fn a_parameterless_call_closes_with_an_empty_object() {
+    let mut acc = ToolCallAccumulator::default();
+    acc.handle(start("c1", "list"));
+    acc.handle(StreamEvent::ToolCallEnd {
+        call_id: "c1".into(),
+    });
+    let done = acc.finish();
+    assert!(done.errors.is_empty(), "a normal close is not a violation");
+    assert_eq!(done.calls.len(), 1);
+    assert_eq!(
+        done.calls[0].arguments, "{}",
+        "the empty argument string defaults to the wire's empty object"
+    );
+}
+
 #[test]
 fn end_without_a_start_is_a_protocol_error() {
     let mut acc = ToolCallAccumulator::default();

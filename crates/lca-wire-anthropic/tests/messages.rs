@@ -7,6 +7,10 @@
 use lca_protocol::{CompletionRequest, ContentBlock, MessageRole, StreamEvent, ToolSpec};
 use lca_wire_anthropic::messages::{AnthropicStream, build_messages_body, parse_sse};
 
+// Gh #641's wire rows, beside the engine's own contract rows.
+#[path = "messages/wire_gh641.rs"]
+mod wire_gh641;
+
 fn user_request() -> CompletionRequest {
     CompletionRequest {
         messages: vec![lca_protocol::ChatMessage {

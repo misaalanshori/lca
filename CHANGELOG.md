@@ -48,6 +48,47 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A tool with no parameters could not run at all** (gh #641). An Anthropic
+  `tool_use` with no `input_json_delta` closed with an empty argument string, so
+  the host's own validation refused it with `EOF while parsing a value` - every
+  parameterless tool was dead on that path. The accumulator now closes an empty
+  argument string as `{}`, the wire's own spelling for the empty object, and the
+  call validates and executes like any other.
+- **A fully cached prompt reported no usage, so its cache read was free** (gh
+  #641). `message_usage` returned `None` when `input_tokens` and `output_tokens`
+  were both zero - exactly a 100%-cache-hit `message_start` - dropping the
+  `cache_read_input_tokens` (and both cache-write buckets) the turn had paid for.
+  `None` now means every bucket is zero; a cache-only turn keeps its usage and is
+  priced, `cost_cache_read` included.
+- **A second thinking block overwrote the first signature** (gh #641). The turn
+  kept one `Option<String>`, so a response with two thinking blocks resent only
+  the last signature and the first block's text travelled unsigned. Thinking
+  blocks are now opened (`thinking-start`) and closed (`thinking-signature`) by
+  their vendor block index, the host keeps one reasoning block per wire block,
+  and replay resends every block with its own signature in order. A
+  `redacted_thinking` block replays its opaque bytes, not its display marker.
+- **A Responses `response.failed` surfaced as an opaque "vendor error"** (gh
+  #641). The mapper read `error.message` and `message`, but the Responses
+  envelope nests the message under `response.error`; every rate limit or
+  overflow arrived as unactionable text and looked non-retryable. The nested
+  message and code are read, and the retry verdict follows the HTTP-status table:
+  rate limits / server failures retry, auth and request-shape refusals do not,
+  and a terminal quota answer is not retried even when it wears a rate-limit
+  code.
+- **A tool result's image never reached the Responses wire** (gh #641). The tool
+  branch filtered `Text` only, so a screenshot or chart a tool returned vanished.
+  A result with images now serializes `function_call_output.output` as the API's
+  content parts (`input_text` then `input_image`, `detail: auto`); a text-only
+  result keeps the plain string form.
+- **A thinking budget below Anthropic's 1024 floor was sent and rejected** (gh
+  #641). `min(budget, max_tokens - 1024)` produced 0..1023 whenever `max_tokens`
+  was under 2048. The budget is never sent below 1024, and a smaller ceiling is
+  raised to the smallest legal thinking request so the answer keeps its room.
+- **A parallel Chat Completions call that omitted `index` stole slot 0** (gh
+  #641). The decoder defaulted a missing index to 0, so a second call evicted the
+  first and one call was lost. A call is now keyed by `index` when the vendor
+  sends one and by its `id` otherwise; a fragment carrying neither is not
+  attributed to any call.
 - **Handing the terminal to `$EDITOR` or an interactive `!cmd` mangled the screen**
   (gh #638). The main screen's away/back pair was a no-op, so: the caret stayed
   hidden (`?25l` from the last frame) for a child that draws its own; nothing

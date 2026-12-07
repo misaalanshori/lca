@@ -28,6 +28,161 @@ struct Span {
     last: Option<std::time::Instant>,
 }
 
+/// One thinking block's text, signature, and vendor identity (gh #641).
+#[derive(Debug)]
+struct ReasoningRun {
+    /// The vendor's `content_block` index when the stream declared one. It is the
+    /// block's identity: text and signature are paired by it, never by position.
+    index: Option<u64>,
+    text: String,
+    signature: Option<String>,
+    /// `redacted_thinking`: the text is the display marker, and the signature
+    /// replays as `redacted_thinking` (`data`), not as signed thinking.
+    redacted: bool,
+}
+
+/// The thinking blocks one response produced, in arrival order (gh #641).
+///
+/// Reasoning arrives as one run of text plus one signature event per block, so a
+/// single `Option<String>` could only ever keep the last signature - and a second
+/// thinking block overwrote the first. The boundary comes from
+/// [`lca_protocol::THINKING_START_KIND`]; a provider that never sends it keeps one
+/// implicit run, which is exactly the old single-block behaviour.
+#[derive(Debug, Default)]
+struct ReasoningRuns {
+    runs: Vec<ReasoningRun>,
+    open: Option<usize>,
+}
+
+impl ReasoningRuns {
+    /// Append a reasoning delta, opening an implicit run for a provider that
+    /// sends no block-start event.
+    fn delta(&mut self, delta: &str) {
+        let at = match self.open {
+            Some(at) => at,
+            None => {
+                self.runs.push(ReasoningRun {
+                    index: None,
+                    text: String::new(),
+                    signature: None,
+                    redacted: false,
+                });
+                let at = self.runs.len() - 1;
+                self.open = Some(at);
+                at
+            }
+        };
+        self.runs[at].text.push_str(delta);
+    }
+
+    /// A thinking block opened; the vendor's index identifies it.
+    fn start(&mut self, index: Option<u64>, redacted: bool) {
+        self.runs.push(ReasoningRun {
+            index,
+            text: String::new(),
+            signature: None,
+            redacted,
+        });
+        self.open = Some(self.runs.len() - 1);
+    }
+
+    /// A thinking block closed with its signature (which may be absent for a
+    /// provider that emits none).
+    fn close(&mut self, index: Option<u64>, signature: Option<&str>, redacted: bool) {
+        // An indexed close pairs only with its own block (or with the implicit
+        // run a legacy provider has): falling back to "the last run" could
+        // attach a signature to a different block, which is the silent
+        // mis-pairing this identity exists to prevent.
+        let at = match index {
+            Some(wanted) => self
+                .runs
+                .iter()
+                .position(|run| run.index == Some(wanted))
+                .or_else(|| self.runs.iter().position(|run| run.index.is_none())),
+            None => self.open.or_else(|| self.runs.len().checked_sub(1)),
+        };
+        let at = match at {
+            Some(at) => at,
+            // A signature with no block at all is still bytes worth keeping:
+            // an empty-text block replays as `redacted_thinking` (gh #41).
+            None => {
+                self.runs.push(ReasoningRun {
+                    index,
+                    text: String::new(),
+                    signature: None,
+                    redacted,
+                });
+                self.runs.len() - 1
+            }
+        };
+        if let Some(signature) = signature.filter(|signature| !signature.is_empty()) {
+            self.runs[at].signature = Some(signature.to_string());
+        }
+        self.runs[at].redacted |= redacted;
+        if self.open == Some(at) {
+            self.open = None;
+        }
+    }
+
+    /// The display text (blocks joined) and the replay blocks, in arrival order.
+    fn into_parts(self) -> (Option<String>, Vec<lca_protocol::ContentBlock>) {
+        let display = self
+            .runs
+            .iter()
+            .map(|run| run.text.as_str())
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let blocks = self
+            .runs
+            .into_iter()
+            .filter_map(|run| {
+                let signature = run.signature;
+                if run.redacted {
+                    // The marker was display-only; the opaque bytes are what
+                    // the vendor accepts back.
+                    signature.map(|signature| lca_protocol::ContentBlock::Reasoning {
+                        reasoning: String::new(),
+                        signature: Some(signature),
+                    })
+                } else if run.text.is_empty() && signature.is_none() {
+                    None
+                } else {
+                    Some(lca_protocol::ContentBlock::Reasoning {
+                        reasoning: run.text,
+                        signature,
+                    })
+                }
+            })
+            .collect();
+        let display = if display.is_empty() {
+            None
+        } else {
+            Some(display)
+        };
+        (display, blocks)
+    }
+}
+
+/// Fold a vendor event into the reasoning runs when it is a thinking boundary
+/// (gh #641); every other kind is somebody else's.
+fn note_reasoning_vendor(runs: &mut ReasoningRuns, kind: &str, payload: &serde_json::Value) {
+    let index = payload.get("index").and_then(serde_json::Value::as_u64);
+    let redacted = payload
+        .get("redacted")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    match kind {
+        lca_protocol::THINKING_START_KIND => runs.start(index, redacted),
+        lca_protocol::THINKING_SIGNATURE_KIND => runs.close(
+            index,
+            payload.get("signature").and_then(serde_json::Value::as_str),
+            redacted,
+        ),
+        _ => {}
+    }
+}
+
 impl Span {
     /// A generation delta arrived.
     fn note(&mut self, at: std::time::Instant) {
@@ -331,11 +486,9 @@ impl Agent<'_> {
         tokio::pin!(producer);
 
         let mut text = String::new();
-        let mut reasoning = String::new();
-        // gh #41: the latest thinking signature (one reasoning run
-        // carries one; a later block replaces an earlier one, matching
-        // the transcript order replay resends).
-        let mut signature: Option<String> = None;
+        // Gh #641: one run per thinking block, so every block keeps its own
+        // signature. The old single `Option<String>` kept only the last one.
+        let mut reasoning = ReasoningRuns::default();
         let mut acc = ToolCallAccumulator::default();
         // Gh #390 gap 1: set when the provider reported an output-limit stop.
         // Carried out on `CallResponse` so the turn can end as `Length` rather
@@ -396,7 +549,7 @@ impl Agent<'_> {
                         accepted = true;
                         committed = true;
                         stream_log.push(StreamEvent::ReasoningDelta { delta: delta.clone() });
-                        reasoning.push_str(&delta);
+                        reasoning.delta(&delta);
                         span.note(std::time::Instant::now());
                         sink.on_event(TurnEvent::ReasoningDelta(delta));
                     }
@@ -411,14 +564,14 @@ impl Agent<'_> {
                         stream_log.push(event.clone());
                         acc.handle(event)
                     }
-                    Some(StreamEvent::VendorEvent { kind, payload })
-                        if kind == lca_protocol::THINKING_SIGNATURE_KIND =>
-                    {
-                        stream_log.push(StreamEvent::VendorEvent {
-                            kind: kind.clone(),
-                            payload: payload.clone(),
-                        });
-                        note_signature(&mut signature, &payload);
+                    Some(StreamEvent::VendorEvent { kind, payload }) => {
+                        stream_log.push(StreamEvent::VendorEvent { kind: kind.clone(), payload: payload.clone() });
+                        note_reasoning_vendor(&mut reasoning, &kind, &payload);
+                        if kind != lca_protocol::THINKING_SIGNATURE_KIND
+                            && kind != lca_protocol::THINKING_START_KIND
+                        {
+                            tracing::debug!(%kind, %payload, "vendor event");
+                        }
                     }
                     Some(StreamEvent::Usage { usage: reported }) => {
                         accepted = true;
@@ -439,10 +592,6 @@ impl Agent<'_> {
                     Some(StreamEvent::Truncated) => {
                         stream_log.push(StreamEvent::Truncated);
                         truncated = true;
-                    }
-                    Some(StreamEvent::VendorEvent { kind, payload }) => {
-                        stream_log.push(StreamEvent::VendorEvent { kind: kind.clone(), payload: payload.clone() });
-                        tracing::debug!(%kind, %payload, "vendor event");
                     }
                     None => break,
                 },
@@ -466,7 +615,7 @@ impl Agent<'_> {
                             StreamEvent::ReasoningDelta { delta } => {
                                 committed = true;
                                 stream_log.push(StreamEvent::ReasoningDelta { delta: delta.clone() });
-                                reasoning.push_str(&delta);
+                                reasoning.delta(&delta);
                                 span.note(std::time::Instant::now());
                                 sink.on_event(TurnEvent::ReasoningDelta(delta));
                             }
@@ -492,10 +641,12 @@ impl Agent<'_> {
                             }
                             StreamEvent::VendorEvent { kind, payload } => {
                                 stream_log.push(StreamEvent::VendorEvent { kind: kind.clone(), payload: payload.clone() });
-                                if kind == lca_protocol::THINKING_SIGNATURE_KIND {
-                                    note_signature(&mut signature, &payload);
+                                note_reasoning_vendor(&mut reasoning, &kind, &payload);
+                                if kind != lca_protocol::THINKING_SIGNATURE_KIND
+                                    && kind != lca_protocol::THINKING_START_KIND
+                                {
+                                    tracing::debug!(%kind, %payload, "vendor event");
                                 }
-                                tracing::debug!(%kind, %payload, "vendor event");
                             }
                         }
                     }
@@ -546,15 +697,12 @@ impl Agent<'_> {
                 .extras
                 .insert(GENERATION_US_EXTRA.to_string(), micros.to_string());
         }
+        let (reasoning, reasoning_blocks) = reasoning.into_parts();
         Attempt {
             response: Ok(CallResponse {
                 text,
-                reasoning: if reasoning.is_empty() {
-                    None
-                } else {
-                    Some(reasoning)
-                },
-                signature,
+                reasoning,
+                reasoning_blocks,
                 calls,
                 protocol_errors,
                 usage,
@@ -564,15 +712,6 @@ impl Agent<'_> {
             committed,
             accepted,
         }
-    }
-}
-
-// gh #41: the latest thinking signature (one reasoning run carries
-// one; a later block replaces an earlier one, matching the transcript
-// order replay resends).
-fn note_signature(signature: &mut Option<String>, payload: &serde_json::Value) {
-    if let Some(bytes) = payload.get("signature").and_then(|value| value.as_str()) {
-        *signature = Some(bytes.to_string());
     }
 }
 

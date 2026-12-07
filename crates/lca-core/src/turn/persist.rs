@@ -37,7 +37,10 @@ impl Agent<'_> {
         response: &CallResponse,
         sink: &mut dyn TurnSink,
     ) -> TurnStep<()> {
-        let mut blocks: Vec<ContentBlock> = Vec::new();
+        // Gh #641: the thinking blocks the stream carried, one per wire block and
+        // in order, so the record replays every signature - not just the last.
+        // The record's single `reasoning` field below is their display text.
+        let mut blocks: Vec<ContentBlock> = response.reasoning_blocks.clone();
         if !response.text.is_empty() {
             blocks.push(ContentBlock::Text {
                 text: response.text.clone(),
@@ -81,7 +84,15 @@ impl Agent<'_> {
                 // gh #41: the signature the model issued (if any) and
                 // the level it ran at persist for replay; compaction
                 // carries both (append-only markers never rewrite).
-                reasoning_signature: response.signature.clone(),
+                // Gh #641: with several thinking blocks, the per-block
+                // signatures ride `content` above; this field keeps the last
+                // for a reader that predates the per-block shape.
+                reasoning_signature: response.reasoning_blocks.iter().rev().find_map(|block| {
+                    match block {
+                        ContentBlock::Reasoning { signature, .. } => signature.clone(),
+                        _ => None,
+                    }
+                }),
                 provider_thinking_level: self.config.reasoning_effort.clone(),
                 model: Some(self.config.model.clone()),
                 provider: Some(self.config.provider.clone()),

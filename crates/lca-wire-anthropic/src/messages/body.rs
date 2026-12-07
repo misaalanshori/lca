@@ -11,8 +11,9 @@
 //!
 //! Image blocks map to Anthropic's base64 source blocks like the OpenAI kit's
 //! vision parts. Thinking signatures are the decoder's business (see
-//! [`super::stream`]): they ride [`StreamEvent::VendorEvent`] with kind
-//! `"thinking-signature"` until #41 teaches the host to resend them.
+//! [`super::stream`]): each thinking block opens and closes through the
+//! `thinking-start` / `thinking-signature` vendor events, and replay resends one
+//! block per signature (gh #641).
 
 use lca_protocol::{CompletionRequest, ContentBlock, MessageRole, ToolSpec};
 
@@ -180,15 +181,28 @@ pub fn build_messages_body(
     // as `thinking.enabled`, clamped so at least 1024 tokens remain
     // for the answer under the shared ceiling (pi's `MIN_ANSWER_TOKENS`
     // rule). No budget extra means no `thinking` key.
+    //
+    // gh #641: the vendor's own floor is 1024, so a request whose ceiling left
+    // less room than that (`max_tokens < 2048`) used to send `budget_tokens` of
+    // 0..1023 and be rejected. The budget now never drops below the API floor,
+    // and the ceiling is raised to the smallest legal thinking request (2048)
+    // when the caller's was smaller - the answer keeps its 1024-token room, and
+    // a legal budget is never silently dropped.
     if let Some(budget) = request
         .extras
         .get("thinking-budget-tokens")
         .and_then(|value| value.parse::<u64>().ok())
     {
-        let room = max_tokens.saturating_sub(1024);
+        const MIN_THINKING_BUDGET: u64 = 1024;
+        const MIN_ANSWER_TOKENS: u64 = 1024;
+        let ceiling = u64::from(max_tokens).max(MIN_THINKING_BUDGET + MIN_ANSWER_TOKENS);
+        let budget = budget
+            .max(MIN_THINKING_BUDGET)
+            .min(ceiling - MIN_ANSWER_TOKENS);
+        body["max_tokens"] = serde_json::json!(ceiling);
         body["thinking"] = serde_json::json!({
             "type": "enabled",
-            "budget_tokens": budget.min(u64::from(room)),
+            "budget_tokens": budget,
         });
     }
     body

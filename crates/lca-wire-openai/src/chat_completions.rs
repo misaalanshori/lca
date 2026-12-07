@@ -8,6 +8,29 @@ use std::collections::BTreeMap;
 
 use lca_protocol::{ChatMessage, ContentBlock, MessageRole, StreamEvent, ToolSpec, Usage};
 
+/// One tool call the stream has opened, and how to find it again: the vendor's
+/// `index` when it sent one, else the call id (gh #641).
+///
+/// Keying only by a `usize` index meant a parallel call that omitted `index`
+/// collapsed onto 0 and evicted the first call's slot, so the first call's later
+/// fragments were attributed to the second call's id and one call was lost.
+struct OpenCall {
+    index: Option<u64>,
+    call_id: String,
+}
+
+impl OpenCall {
+    /// Whether this slot is the one a fragment names: its `index` wins when the
+    /// fragment carried one, else its call id.
+    fn matches(&self, index: Option<u64>, call_id: Option<&str>) -> bool {
+        match (index, call_id) {
+            (Some(index), _) => self.index == Some(index),
+            (None, Some(call_id)) => self.call_id == call_id,
+            (None, None) => false,
+        }
+    }
+}
+
 /// Streaming response decoder: feed it bytes, it emits typed events.
 #[derive(Default)]
 pub struct SseDecoder {
@@ -15,7 +38,7 @@ pub struct SseDecoder {
     /// exists, so a codepoint straddling a chunk boundary cannot be corrupted
     /// (gh #337) and a CRLF or multi-line frame parses like any other.
     buffer: crate::sse::SseParser,
-    open_calls: Vec<(usize, String, String)>, // (index, call_id, name)
+    open_calls: Vec<OpenCall>,
     finished: bool,
     /// Whether any well-formed frame (or `[DONE]`) was seen: a body with
     /// none is not an empty answer, it is not an SSE stream.
@@ -119,15 +142,21 @@ impl SseDecoder {
             });
         }
         // Gh #202: a mid-stream error object has no `choices`; without
-        // this it drops silently. Capacity names retry at the source.
+        // this it drops silently. Capacity names retry at the source; gh #641
+        // routes the verdict through the one streamed-error rule so a rate limit
+        // or a terminal quota answer classifies like its HTTP status would.
         if let Some(error) = value.get("error") {
             let message = error
                 .get("message")
                 .and_then(|message| message.as_str())
                 .unwrap_or("vendor error");
+            let code = error
+                .get("code")
+                .and_then(|code| code.as_str())
+                .or_else(|| value.get("code").and_then(|code| code.as_str()));
             emit(StreamEvent::Error {
                 message: message.to_string(),
-                retryable: lca_protocol::is_capacity_error(message),
+                retryable: crate::error::stream_error_is_retryable(code, message),
             });
             return;
         }
@@ -156,7 +185,12 @@ impl SseDecoder {
             }
             if let Some(calls) = delta.get("tool_calls").and_then(|c| c.as_array()) {
                 for call in calls {
-                    let index = call.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
+                    // Gh #641: never default a missing `index` to 0. A vendor
+                    // that omits it still sends the call id on later fragments,
+                    // so the id is the key; a fragment carrying neither cannot
+                    // be attributed to any call and is dropped (which the
+                    // accumulator would report if it had an id to report).
+                    let index = call.get("index").and_then(|i| i.as_u64());
                     let id = call.get("id").and_then(|i| i.as_str());
                     let name = call
                         .get("function")
@@ -173,9 +207,14 @@ impl SseDecoder {
                             call_id: id.to_string(),
                             name: name.to_string(),
                         });
-                        self.open_calls.retain(|(i, _, _)| *i != index);
-                        self.open_calls
-                            .push((index, id.to_string(), name.to_string()));
+                        self.open_calls.retain(|open| {
+                            let same_index = index.is_some() && open.index == index;
+                            !(same_index || open.call_id == id)
+                        });
+                        self.open_calls.push(OpenCall {
+                            index,
+                            call_id: id.to_string(),
+                        });
                         if !args.is_empty() {
                             emit(StreamEvent::ToolCallArgDelta {
                                 call_id: id.to_string(),
@@ -185,11 +224,11 @@ impl SseDecoder {
                     } else {
                         // FR-PROV-8: only emit a delta for an open call.
                         if !args.is_empty()
-                            && let Some((_, call_id, _)) =
-                                self.open_calls.iter().find(|(i, _, _)| *i == index)
+                            && let Some(open) =
+                                self.open_calls.iter().find(|open| open.matches(index, id))
                         {
                             emit(StreamEvent::ToolCallArgDelta {
-                                call_id: call_id.clone(),
+                                call_id: open.call_id.clone(),
                                 delta: args.to_string(),
                             });
                         }
@@ -199,8 +238,10 @@ impl SseDecoder {
         }
         match choice.get("finish_reason").and_then(|f| f.as_str()) {
             Some("tool_calls") => {
-                for (_, call_id, _) in std::mem::take(&mut self.open_calls) {
-                    emit(StreamEvent::ToolCallEnd { call_id });
+                for open in std::mem::take(&mut self.open_calls) {
+                    emit(StreamEvent::ToolCallEnd {
+                        call_id: open.call_id,
+                    });
                 }
             }
             // gh #169: a budgeted request (the completion capability's

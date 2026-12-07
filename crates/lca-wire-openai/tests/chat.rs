@@ -486,3 +486,81 @@ fn a_multiline_data_frame_decodes() {
         .collect();
     assert_eq!(text, "joined", "the joined payload parsed: {events:?}");
 }
+
+// Verifies: gh #641 - a mid-stream rate limit is retryable, by the same table
+// the HTTP path uses, and a terminal quota answer is not.
+#[test]
+fn a_mid_stream_rate_limit_and_terminal_quota_classify_by_code() {
+    let retryable = |body: &str| {
+        events_of(body)
+            .iter()
+            .find_map(|event| match event {
+                StreamEvent::Error { retryable, .. } => Some(*retryable),
+                _ => None,
+            })
+            .expect("the mid-stream error is surfaced")
+    };
+    assert!(
+        retryable(
+            "data: {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached for requests per minute\"}}\n\n"
+        ),
+        "a rate limit clears itself on retry"
+    );
+    assert!(
+        !retryable(
+            "data: {\"error\":{\"code\":\"insufficient_quota\",\"message\":\"You exceeded your current quota\"}}\n\n"
+        ),
+        "a terminal quota answer is not retried, even as a rate limit"
+    );
+}
+
+// Verifies: gh #641 - a parallel call that omits `index` keeps its own slot:
+// keying on `id` when the vendor omits the index means the first call's
+// fragments are not attributed to the second call, and neither start evicts the
+// other. Before the fix both starts collapsed onto slot 0.
+#[test]
+fn a_parallel_call_without_an_index_does_not_steal_the_first_slot() {
+    let body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-a\",\"function\":{\"name\":\"read\",\"arguments\":\"\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call-b\",\"function\":{\"name\":\"list\",\"arguments\":\"\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"path\\\":\\\"a\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call-b\",\"function\":{\"arguments\":\"{}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let events = events_of(body);
+    let starts: Vec<(&str, &str)> = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ToolCallStart { call_id, name } => Some((call_id.as_str(), name.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        starts,
+        vec![("call-a", "read"), ("call-b", "list")],
+        "both starts survive: {events:?}"
+    );
+    let deltas: Vec<(&str, &str)> = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ToolCallArgDelta { call_id, delta } => {
+                Some((call_id.as_str(), delta.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        vec![("call-a", "{\"path\":\"a\"}"), ("call-b", "{}")],
+        "each fragment reaches its own call: {events:?}"
+    );
+    let ends: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ToolCallEnd { call_id } => Some(call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends, vec!["call-a", "call-b"], "both calls close");
+}

@@ -318,6 +318,17 @@ impl ToolCallAccumulator {
                 };
                 match taken {
                     Some((name, arguments, false)) => {
+                        // Gh #641: a tool with no parameters streams no
+                        // `input_json_delta`, so the joined string is empty - and
+                        // the wire's own spelling for an empty argument object is
+                        // `{}`. Without this the closed call carried `""` and
+                        // `validate_arguments` refused every parameterless tool
+                        // with `EOF while parsing a value`.
+                        let arguments = if arguments.is_empty() {
+                            "{}".to_string()
+                        } else {
+                            arguments
+                        };
                         self.closed.push(ToolCall {
                             call_id: call_id.clone(),
                             name,

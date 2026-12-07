@@ -33,6 +33,8 @@ Two notes against the September spec this replaces: `worlds` is `provider` only 
 
 Messages bodies over `POST {api_base}/v1/messages` with cache breakpoints on: `x-api-key` (the key or the subscription access token — pi sends both as `x-api-key`), `anthropic-version: 2023-06-01`, and the cache + thinking betas (plus pi's `claude-code-20250219,oauth-2025-04-20` pair on a subscription token). The token budget is the turn's explicit budget, then the model's table ceiling. Thinking signatures and budgets ride the shared wire kit (P5A); the frozen tool list from #201 stays future work (no turn-state store yet — the betas above do not include it).
 
+A response with more than one thinking block resends **one `thinking` block per block, in order**, each with the signature that arrived with it (gh #641); a redacted block replays its opaque bytes as `redacted_thinking`, never its display marker as signed thinking. The wire kit opens a block with `thinking-start` and closes it with `thinking-signature`, both carrying the vendor's block index, so the host pairs text and signature by identity rather than by arrival order.
+
 Two request-shape rules the API enforces, both fixed in gh #334/#335. **Cache breakpoints are three fixed anchors and never more**: the system prompt, the last tool declaration, and the final content block of the last message — whatever role that message has, so a turn ending in a tool result is covered. Anthropic caps a request at four `cache_control` breakpoints and rejects the rest with `invalid_request_error`, so the count must not scale with history length. **Thinking blocks come first**: `thinking` and `redacted_thinking` must precede every other assistant content block, so a replayed thinking turn serializes reasoning (signatures verbatim), then the merged text, then `tool_use`; anything else fails with "thinking blocks must precede all other content blocks".
 
 ## Usage reporting
@@ -44,6 +46,14 @@ absent. The two are merged per field (`Usage::absorb`, gh #276): a later
 non-zero value wins, zero means "not reported in this event", so the
 prompt count that auto-compaction reads survives the delta. Taking the last
 event alone would read a zero prompt count on every Anthropic turn.
+
+A **100%-cache-hit** prompt reports `input_tokens: 0` and `output_tokens: 0`
+with a non-zero `cache_read_input_tokens`; that is still usage and must reach
+the footer and the record, because the cache read is exactly what the turn paid
+for (gh #641). The mapping returns no usage only when **every** bucket — fresh
+input, output, cache read, 5-minute cache write, and the 1-hour cache write —
+is zero. A cache-only turn is then priced from the model catalog like any other
+(`cost_cache_read`, gh #621).
 
 ## login, logout, usage
 

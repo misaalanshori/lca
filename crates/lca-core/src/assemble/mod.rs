@@ -253,7 +253,18 @@ pub fn assemble_with(
                 // signatures reject transcripts that drop them (gh #41:
                 // empty+signature travels as redacted_thinking where
                 // that shape exists, and is inert elsewhere).
-                if reasoning.is_some() || reasoning_signature.is_some() {
+                //
+                // Gh #641: when the record carries its thinking blocks in
+                // `content` (one per wire block, each with its own signature),
+                // those are authoritative - inserting the record's single
+                // legacy pair as well would resend the last block twice. The
+                // legacy insert remains for records written before the
+                // per-block shape.
+                let replay_blocks = message
+                    .content
+                    .iter()
+                    .any(|block| matches!(block, ContentBlock::Reasoning { .. }));
+                if !replay_blocks && (reasoning.is_some() || reasoning_signature.is_some()) {
                     message.content.insert(
                         0,
                         ContentBlock::Reasoning {

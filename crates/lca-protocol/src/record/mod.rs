@@ -86,12 +86,20 @@ pub enum Record {
         /// Message content blocks.
         content: Vec<crate::message::ContentBlock>,
         /// Reasoning text, when the model produced one.
+        ///
+        /// With several thinking blocks this is their display text joined (gh
+        /// #641); `content` carries one `Reasoning` block per wire block, in
+        /// order, and that is what replay resends.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning: Option<String>,
         /// The thinking signature the model issued with its reasoning
         /// (gh #41, pi's `thinkingSignature`): resent verbatim on
         /// replay, preserved across compaction. Absent for vendors
         /// without signatures and on old records.
+        ///
+        /// Gh #641: with several thinking blocks the per-block signatures live on
+        /// the `Reasoning` content blocks; this field keeps the **last** one for a
+        /// reader written before the per-block shape.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_signature: Option<String>,
         /// The thinking level the provider ran at (gh #41, pi's

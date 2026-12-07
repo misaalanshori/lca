@@ -48,7 +48,8 @@ pub use record::{
 };
 pub use response_guard::ResponseGuard;
 pub use stream::{
-    StreamEvent, THINKING_SIGNATURE_KIND, TOOL_CALL_ARGS_REPLACE_KIND, TRUNCATED_KIND,
+    StreamEvent, THINKING_SIGNATURE_KIND, THINKING_START_KIND, TOOL_CALL_ARGS_REPLACE_KIND,
+    TRUNCATED_KIND,
 };
 pub use stream_failure::{AttemptFailure, StreamFailure};
 pub use tool::{

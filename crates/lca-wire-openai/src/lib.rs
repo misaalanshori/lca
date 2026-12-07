@@ -34,5 +34,8 @@ pub mod responses;
 pub mod sse;
 
 pub use chat_completions::{SseDecoder, map_usage, parse_sse, to_wire, tools_wire};
-pub use error::{StreamFailure, classify_status, failure_for_status, json_error_message};
+pub use error::{
+    StreamFailure, classify_status, failure_for_status, json_error_message,
+    stream_error_is_retryable,
+};
 pub use responses::{ResponseStreamDriver, ResponsesStream, build_responses_body, responses_usage};

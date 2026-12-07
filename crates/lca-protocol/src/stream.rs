@@ -23,7 +23,22 @@ use crate::usage::Usage;
 /// that require signatures reject transcripts that drop them. The kind
 /// lives here (not in the kit) so the host matches it without
 /// depending on any wire crate.
+///
+/// Gh #641: the payload carries the vendor's block `index` beside the
+/// `signature`, and it is always emitted at a block's close, so a response with
+/// several thinking blocks pairs each signature with its own text.
 pub const THINKING_SIGNATURE_KIND: &str = "thinking-signature";
+
+/// A thinking block's **start** (gh #641): payload `{"index": n}`, emitted by a
+/// kit that tracks vendor block indices before that block's reasoning deltas.
+///
+/// The signature event alone was enough for one block and silently mis-paired a
+/// second: reasoning deltas arrive as one run of text, so without a boundary the
+/// first signature could only be attached to whatever text had arrived so far.
+/// The index identifies the block (order alone cannot, because a block may carry
+/// no signature at all); the host opens a run here and closes it by index.
+/// A provider that never sends the kind keeps the old single-run behavior.
+pub const THINKING_START_KIND: &str = "thinking-start";
 
 /// The vendor-event kind a guest uses to replace a tool call's arguments (gh
 /// #624) with `{"call_id": ..., "arguments": ...}`.
