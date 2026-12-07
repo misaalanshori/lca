@@ -32,7 +32,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
@@ -60,7 +60,7 @@ pub use consent::{
     Consent, authority, consent_lines, grant_hash, update_consent, update_widens_grants,
     validate_extension_name,
 };
-pub use git::{parse_git_source, resolve_git};
+pub use git::{parse_git_source, resolve_git, resolve_git_within};
 use http::http_client;
 pub use http::{
     PLAIN_GET_MAX_BYTES, PLAIN_GET_TIMEOUT, plain_get, plain_get_within, plain_get_within_capped,
@@ -396,6 +396,37 @@ pub(crate) fn valid_archive_path(path: &str) -> bool {
         && path
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+// ---------------------------------------------------------------------------
+// Shared write plumbing
+// ---------------------------------------------------------------------------
+
+/// A process-unique suffix for a staging/temp name. Two writes in one process
+/// (a test, `--all`) must not collide; the pid keeps two processes apart, and
+/// the counter is enough because a name collision only costs a staging failure,
+/// never a published one (gh #631).
+pub(crate) fn next_seq() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+/// A staging directory (or tree) that removes itself on every path out.
+///
+/// A `Drop` guard rather than cleanup at each return: the install transaction
+/// has six fallible steps and the git clone has four, and a row that checks for
+/// leftovers must not depend on a future step remembering to clean up (gh #631,
+/// slice 1's `ForkDirGuard` precedent).
+pub(crate) struct RemoveOnDrop(pub(crate) PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Read a package's `resources/` directory into `(relative path, bytes)`.
@@ -754,4 +785,37 @@ pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
         // third-party OCI package needs a bag.
         resources: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod sequencing {
+    //! The shared temp/staging name rule (gh #631).
+
+    use super::next_seq;
+
+    /// Verifies: gh #631 - a temp name is unique **per call**, not only per
+    /// destination. Two writes in one process must not be able to stage through
+    /// the same file (their bytes would interleave into one document neither of
+    /// them wrote), and two processes must not share one either, which is what
+    /// the pid is for.
+    ///
+    /// A constant suffix passes every sequential write a test can do - the
+    /// staging file is renamed away before the next write starts - so this pins
+    /// the property the name exists for rather than the writes that happen to
+    /// hide it.
+    #[test]
+    fn a_temp_suffix_is_unique_per_call_and_names_its_process() {
+        let first = next_seq();
+        let second = next_seq();
+        assert_ne!(first, second, "two calls must not stage through one file");
+        let pid = std::process::id().to_string();
+        assert!(
+            first.starts_with(&format!("{pid}-")),
+            "the pid keeps two processes apart: {first}"
+        );
+        assert!(
+            second.starts_with(&format!("{pid}-")),
+            "the pid keeps two processes apart: {second}"
+        );
+    }
 }

@@ -27,12 +27,12 @@
 //! every install in this product is user-initiated and serial.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::Error;
 use super::Resolved;
 use super::consent::{grant_hash, validate_extension_name};
 use super::lockfile::{LockEntry, Lockfile};
+use super::{RemoveOnDrop, next_seq};
 
 // ---------------------------------------------------------------------------
 // The install tree (SRDD's extension-tree paragraph)
@@ -307,30 +307,4 @@ impl InstallTree {
 /// The file name a component is stored under (`sha256-<hex>.wasm`).
 fn component_file(digest: &str) -> String {
     format!("{}.wasm", digest.replace(':', "-"))
-}
-
-/// A staging directory that removes itself unless it was published.
-///
-/// A `Drop` guard rather than cleanup at each return: the transaction has six
-/// fallible steps, and the row that checks for leftovers must not depend on a
-/// future step remembering to clean up.
-struct RemoveOnDrop(PathBuf);
-
-impl Drop for RemoveOnDrop {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A process-unique suffix for a staging/backup directory name. Two installs
-/// in one process (a test, `--all`) must not collide; the pid keeps two
-/// processes apart, and the counter is enough because a name collision only
-/// costs a staging failure, never a published one.
-fn next_seq() -> String {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-    format!(
-        "{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    )
 }

@@ -224,3 +224,79 @@ fn catalog_cache_distinguishes_fresh_from_stale() {
         "past the TTL is stale"
     );
 }
+
+/// The entries in `dir` whose names start with `prefix`, sorted.
+fn entries_starting_with(dir: &std::path::Path, prefix: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("read the cache directory")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(prefix))
+        .collect();
+    names.sort();
+    names
+}
+
+// Verifies: gh #631 - the cache is published atomically, so a reader never sees
+// a partial document. Two observations, in the two places the difference is
+// visible from outside:
+//
+//   * a failure at the publish point (a non-empty directory sits where the
+//     rename must land) leaves the previous cache untouched and no temp behind -
+//     the old code wrote the destination first and would have had nothing to
+//     fall back on;
+//   * a successful write **replaces** the destination's file identity, which is
+//     what makes a reader that already opened the old copy keep reading it
+//     whole. An in-place `write` keeps the identity and truncates the bytes the
+//     reader is holding.
+#[test]
+fn a_catalog_cache_is_written_atomically() {
+    let dir = lca_testkit::scratch_path("lca-catalog-cache-atomic");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("official.toml");
+    let old = "[version]\nformat = 1\n[[extension]]\nname = \"old\"\nversion = \"1.0.0\"\nabi = \"0.6\"\ncategory = \"tool\"\ndescription = \"Old.\"\noci_ref = \"ghcr.io/example/old:abi-0.6\"\n";
+    lca_registry::write_cache(&path, old).expect("the first write");
+
+    // Inject the failure where the publish must go: a non-empty directory on the
+    // destination path makes the rename fail. Everything else still holds.
+    let blocked = dir.join("blocked.toml");
+    std::fs::create_dir_all(blocked.join("keep")).expect("block the publish");
+    std::fs::write(blocked.join("keep/old.txt"), b"old").expect("previous content");
+    let err = lca_registry::write_cache(&blocked, old).expect_err("the publish cannot land");
+    assert!(!err.to_string().is_empty(), "the failure is reported");
+    assert!(
+        blocked.join("keep/old.txt").is_file(),
+        "the previous cache survived the failed publish"
+    );
+    assert!(
+        entries_starting_with(&dir, "blocked.tmp-").is_empty(),
+        "no temp file was left behind: {:?}",
+        entries_starting_with(&dir, "blocked.")
+    );
+
+    // The atomic half: a publish is a rename of a *different* file, so the
+    // destination's identity changes. On Windows the identity API differs, so
+    // the cross-platform assertion is the weaker "no temp survived".
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let before = std::fs::metadata(&path).expect("metadata").ino();
+        let new = "[version]\nformat = 1\n[[extension]]\nname = \"new\"\nversion = \"2.0.0\"\nabi = \"0.6\"\ncategory = \"tool\"\ndescription = \"New.\"\noci_ref = \"ghcr.io/example/new:abi-0.6\"\n";
+        lca_registry::write_cache(&path, new).expect("replace the cache");
+        let after = std::fs::metadata(&path).expect("metadata").ino();
+        assert_ne!(
+            before, after,
+            "the new document was published by rename, not written over the old inode"
+        );
+    }
+    assert!(
+        entries_starting_with(&dir, "official.tmp-").is_empty(),
+        "a successful publish leaves no temp: {:?}",
+        entries_starting_with(&dir, "official.")
+    );
+    assert!(
+        lca_registry::read_cache(&path).is_some(),
+        "what is there parses, which a torn write would not"
+    );
+}

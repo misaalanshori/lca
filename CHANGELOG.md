@@ -66,6 +66,14 @@ Dates are UTC.
   caches nothing, and `user_home_is_known()` lets a startup caller tell "nothing
   read yet" from "the file has no row". A drop-in that does not parse now names
   its path in the debug trace instead of costing its rates silently.
+- **A catalog-refresh cache was written in place, so one interruption left an
+  unreadable catalog for the session** (gh #631). `~/.lca/catalogs/<id>.toml` is
+  the `/extensions` hub's TTL copy; a failed or interrupted `lca update --models`
+  could leave a half-written document that `parse_catalog` rightly refuses, which
+  the hub reads as "no cache". The write now stages a unique temp file beside the
+  destination and publishes it with one rename, so a reader sees the old complete
+  document or the new one, and a failed publish leaves the old document and no
+  temp behind.
 - **A checked DNS address was pinned for the life of the process** (gh #629 §3).
   The resolver that keeps a request on the address the grant check approved had
   no expiry, so a provider that moved behind its CDN kept being dialled at its

@@ -176,12 +176,27 @@ pub fn cache_fresh(age: Duration) -> bool {
     age < CATALOG_TTL
 }
 
-/// Write a fetched catalog copy for the TTL cache.
+/// Write a fetched catalog copy for the TTL cache, **atomically** (gh #631).
+///
+/// The bytes are staged in a unique temp file beside the destination and
+/// published with one rename, so a reader - `read_cache`, the hub, a second
+/// `lca update --models` - sees either the previous complete document or the new
+/// one. A half-written file is not a stale cache: `parse_catalog` refuses it, so
+/// one interruption would cost the whole catalog for the session.
+///
+/// The temp name is unique because two refreshes can race; a shared name would
+/// let their bytes interleave into a document neither of them wrote. A failed
+/// publish removes the temp and leaves the previous document in place.
 pub fn write_cache(path: &Path, text: &str) -> Result<(), Error> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, text)?;
+    let temp = path.with_extension(format!("tmp-{}", super::next_seq()));
+    let published = std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, path));
+    if let Err(err) = published {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err.into());
+    }
     Ok(())
 }
 
