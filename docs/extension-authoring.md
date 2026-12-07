@@ -768,6 +768,58 @@ What it is not: this is not a WIT world and there is no WASM-facing export yet. 
 
 A provider extension lists models, streams completions, and handles authentication.
 
+**The guest half is one adapter, and your file is a declaration.** Every in-tree
+provider - and every third-party one should - declares
+`lca_subscription::wasm_provider_guest!` rather than writing the component guest
+itself. The macro owns the parts that are the same for every provider: the
+`wit_bindgen` binding for the `provider` world, the capability view over the host
+imports (net, credentials, oauth, resources, log - **including**
+`net_response_headers` and `resource_read`, the two the trait's defaults answer
+wrongly), the WIT-to-protocol request conversion with `extras` copied on messages,
+tools, the request and model rows, the `completion-stream` resource (with a failed
+open delivered as the stream's own typed error, so `retryable` survives), the event
+mapping table, and the identity/login/model shells. Seven copies of that shell is
+what gh #633 removed, along with the drift they had grown.
+
+What is left in your `wasm_mode.rs` is a declaration of **what is yours**:
+
+```rust
+lca_subscription::wasm_provider_guest! {
+    struct AcmeWasm,
+    driver: lca_subscription::ChatDriver<'static>,   // the stream type you speak
+    open: |cap: &'static dyn ProviderCap, request: &CompletionRequest| {
+        crate::open_stream(cap, request)             // the ONE function both modes call
+    },
+    models: |cap: &dyn ProviderCap, settings: &[(String, String)]| crate::list_models(cap),
+    login: |cap: &dyn ProviderCap, oauth: &dyn OauthCap| crate::run_login(cap, oauth),
+    logout: |cap: &dyn ProviderCap, _oauth: &dyn OauthCap| crate::run_logout(cap),
+    usage: |cap: &dyn ProviderCap| {
+        crate::run_usage(cap).map_err(|err| IdentityOutcome::Failed(err.0))
+    },
+    options: |_cap: &dyn ProviderCap| Vec::<LoginOption>::new(),
+    submit: |_cap: &dyn ProviderCap, _oauth: &dyn OauthCap, _answer: &LoginAnswer| {
+        Ok(Vec::new())
+    },
+}
+```
+
+`open` must be **the function the native delivery calls** (`open_stream`, which
+takes the capability and returns your driver). That is the point of the seam: a
+guest path that differs from the native one is how the two modes drifted apart
+before, and no provider in the tree has one. The one 401 rule
+(`lca_subscription::with_401_retry`) lives in that function, not in the
+declaration, because it needs the status the driver reports.
+
+**Do not write the shell yourself.** `tests/regressions/633-one-adapter.rs` fails on
+a guest file that generates its own `wit_bindgen` bindings, implements
+`ProviderCap`, owns an `SseDecoder`/`SseParser` or a `ResponseGuard`, calls
+`with_401_retry`, maps protocol events to WIT itself, or grows past 70 lines. That
+is not a style rule: each of those shapes was a bug that landed in one provider and
+not the others (a lost `retry-after`, a hardcoded `retryable: false`, dropped
+message `extras`, and one provider that never reported a truncation at all). If your
+provider has logic, it belongs in `lib.rs` beside the native twin, where both modes
+run it.
+
 Streaming is a pull resource. The host calls a next function repeatedly and gets one typed event each time.
 
 **A handle from a capability is a resource, and a driver built later does not own it.** When your guest calls `net.request`, the host hands back a handle that stays in its table until `net.close-response` (or the response's own end). Everything between the request and the object that will eventually "own" the handle is **fallible** — a status read, an error-body read — so a `?` there returns with the handle still open, once per failed request. Take ownership on the line after the request with the shared guard, then pass it into the driver:

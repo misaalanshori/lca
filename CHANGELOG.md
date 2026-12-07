@@ -43,6 +43,22 @@ Dates are UTC.
   once; nothing was clicked"*: an approval nobody gave can no longer be read as
   one somebody gave.
 
+### Changed
+- **One WASM provider guest, not seven** (gh #633). Each of `antigravity`,
+  `anthropic`, `github-copilot`, `kimi-coding`, `openai-compatible`, `openrouter`,
+  `llama`, `meta`, `codex` and `grok` carried its own copy of the same component
+  guest - capability view, request conversion, pull stream, event mapping, identity
+  shells - and the copies had drifted. They are now a declaration of
+  `lca_subscription::wasm_provider_guest!`, and the differences that had accumulated
+  are gone with them: a throttled WASM call sees the server's `retry-after` again
+  (seven of eight capability views omitted `net_response_headers`), a mid-stream
+  failure keeps the kit's `retryable` instead of a hardcoded `false`, a WASM turn
+  sees per-message `extras` (ADR-0038's steering marker), `meta` no longer drops a
+  throttle's delay, and `antigravity` finally reports a `MAX_TOKENS` cut as
+  `truncated` instead of a clean answer. One adapter also means one place for the
+  next fix. `docs/extension-authoring.md`'s provider section states what a provider
+  now declares.
+
 ### Added
 - **`ultrathink` works** (gh #198, gh #634). It declared a `hooks` world and shipped
   a hook body that did nothing, because the pre-turn point carried neither the turn's
