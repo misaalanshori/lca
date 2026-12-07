@@ -90,9 +90,11 @@ fn a_failed_clone_leaves_no_directory() {
     // (b) The ceiling stops a clone mid-write: nothing half-written survives.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
     let address = listener.local_addr().expect("the bound address");
+    // Long enough for git to start and connect on every platform (see
+    // `git_helper_timeout.rs`: 400 ms was shorter than a cold Windows start).
     let err = lca_registry::resolve_git_within(
         &format!("git+http://{address}/pack.git"),
-        Duration::from_millis(400),
+        Duration::from_secs(5),
     )
     .expect_err("a server that never answers cannot produce a package");
     assert!(err.to_string().contains("timed out"), "{err}");

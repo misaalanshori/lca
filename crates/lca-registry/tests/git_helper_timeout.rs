@@ -76,8 +76,14 @@ fn a_timed_out_git_fetch_does_not_leave_a_helper_running() {
     let (listener, address) = silent_server();
     let source = format!("git+http://{address}/pack.git");
 
+    // Five seconds, not four hundred milliseconds: the ceiling has to outlive
+    // git's own start-up *and* the helper's spawn, and on a cold Windows runner
+    // that is slower than one might guess (measured: the 400 ms version killed
+    // the clone before it ever connected, and the row failed on a server that
+    // had accepted nothing).
+    let ceiling = Duration::from_secs(5);
     let resolver = std::thread::spawn(move || {
-        lca_registry::resolve_git_within(&source, Duration::from_millis(400))
+        lca_registry::resolve_git_within(&source, ceiling)
             .map(|_| ())
             .map_err(|err| err.to_string())
     });
