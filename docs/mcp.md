@@ -642,6 +642,15 @@ never re-read, so the request's tools stay byte-identical from turn to turn and 
 prompt cache is not busted. A late **removal** — a server that goes away, a
 reconnect that drops tools, a shutdown — un-declares them the same way.
 
+A re-plan is a **transition, not an append** (gh #622): the plan replaces that
+handle's own previous collision reports instead of adding a second copy of them, so
+a server that loses a name reports it once rather than once per reconnect; the
+watermark is written at registration, so a handle that was just planned is not
+re-planned by the first read; and a re-plan that changes which tools can run bumps
+the active-set revision, which is what makes the turn write a `tool-set-change`
+record before its next request. Enabling or disabling an extension that owns tools
+is the same kind of change, and records the same way.
+
 ---
 
 ## Where things are

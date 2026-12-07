@@ -112,6 +112,34 @@ impl Table {
         self.planned[entry] = version;
     }
 
+    /// The tool names one entry owns, sorted.
+    ///
+    /// A re-plan compares this before and after: that difference **is** whether
+    /// the entry's callable set changed, which is what the active-set revision
+    /// tracks (gh #622).
+    pub(crate) fn tools_of(&self, entry: usize) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|(_, index)| **index == entry)
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Drop the collision reports this entry's **plan** produced.
+    ///
+    /// A re-plan replaces its own reports; appending them again made every
+    /// version bump log the same collision a second time, so `/ext` showed one
+    /// lost name twice and again after every turn (gh #622). The
+    /// duplicate-identity report is left alone: that one is decided before a
+    /// handle is planned at all (`register`), not by a plan.
+    pub(crate) fn forget_planned_collisions(&mut self, name: &str) {
+        self.collisions
+            .retain(|report| !(report.extension == name && report.kind != "extension"));
+    }
+
     /// Install one handle's planned names.
     pub(crate) fn install(&mut self, entry: usize, planned: Planned) {
         for spec in planned.tools {

@@ -56,6 +56,16 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A registry refresh could log the same lost name twice and leave the tool set
+  stale** (gh #622). `register` never recorded the specs version it planned from,
+  so the first read re-planned every versioned handle and appended its collision
+  reports a second time; `withdraw` never cleared them, so each later version bump
+  appended them again; and neither a re-plan that changed the tool set nor
+  enabling/disabling an extension bumped the active-set revision, so the turn had
+  no `tool-set-change` record to read back from and the next request could serve
+  a set the model had already been told was runnable. A re-plan now replaces its
+  own reports, the watermark is written with the install, and a change that
+  alters callability bumps the revision.
 - **A nested tool call that failed the turn was left open, and the failure was
   swallowed** (gh #622). `serve_nested` answered the waiting guest with an error
   result and dropped the `TurnStep::End` on the floor: the child's `tool-call`

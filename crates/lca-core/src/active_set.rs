@@ -180,6 +180,17 @@ impl ExtensionRegistry {
             .revision
     }
 
+    /// Note a change that alters **what may run**, without touching the set
+    /// itself (gh #622): a disabled extension's tools, or a re-plan that landed
+    /// or withdrew names. The turn compares the revision across requests and
+    /// records `tool-set-change` when it moved (gh #77).
+    pub(crate) fn bump_active_revision(&self) {
+        self.active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .revision += 1;
+    }
+
     /// Record `tool_search` hits as discovered (#55): only registered
     /// names take effect. Bumps the revision when anything is newly
     /// added, so the turn's per-request check records the change.

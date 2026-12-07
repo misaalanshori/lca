@@ -220,6 +220,7 @@ impl ExtensionRegistry {
         // inside it), so it happens with no lock held; the install is a pure
         // function of what came back and the table as it stands.
         let fetched = plan::fetch(handle.as_ref(), &worlds);
+        let version = handle.specs_version();
         let entry_index = self.entries.len();
         let planned = {
             let table = self
@@ -243,6 +244,13 @@ impl ExtensionRegistry {
                 .unwrap_or_else(|poison| poison.into_inner());
             table.insert_collisions(planned.reports.clone());
             table.install(entry_index, planned);
+            // Gh #622: the watermark is written with the install. Without it the
+            // first refresh re-planned every versioned handle and appended its
+            // collision reports a second time - for a handle that had just been
+            // planned from the same version.
+            if let Some(version) = version {
+                table.note_planned(entry_index, version);
+            }
         }
         self.entries.push(Registered {
             handle,
@@ -286,6 +294,7 @@ impl ExtensionRegistry {
             if table.planned.get(index).copied() == Some(version) {
                 continue;
             }
+            let before = table.tools_of(index);
             drop(table);
             let worlds = entry.handle.worlds();
             let native_claim = entry.handle.delivery() == DeliveryMode::Native;
@@ -299,6 +308,9 @@ impl ExtensionRegistry {
                 continue;
             }
             table.withdraw(index);
+            // Gh #622: the re-plan **replaces** this entry's reports rather than
+            // appending to them, so a settled handle reports its lost names once.
+            table.forget_planned_collisions(&names[index]);
             let planned = plan::plan(
                 &table,
                 &self.entries,
@@ -313,6 +325,14 @@ impl ExtensionRegistry {
             // Written with the install, so a reader either sees the new names
             // and the new version, or neither.
             table.note_planned(index, version);
+            let after = table.tools_of(index);
+            drop(table);
+            // Gh #622: a re-plan that changed what the entry can run is a mid-turn
+            // callability change, so the turn records `tool-set-change` before its
+            // next request. A version bump that changed nothing stays quiet.
+            if before != after {
+                self.bump_active_revision();
+            }
         }
     }
 
@@ -364,6 +384,7 @@ impl ExtensionRegistry {
     /// (FR-PROV-9's disable knob; enablement itself lives in the grant
     /// store, per `docs/configuration.md`).
     pub fn set_enabled(&self, name: &str, enabled: bool) {
+        let mut callability_changed = false;
         for entry in &self.entries {
             if entry.handle.name() == name {
                 let was = entry
@@ -375,7 +396,20 @@ impl ExtensionRegistry {
                 if was && !enabled {
                     entry.handle.on_disabled();
                 }
+                // Gh #622: a real flip on a handle that owns tools changes what
+                // may run, so the turn records `tool-set-change` before its next
+                // request. A provider or hooks-only handle changes no tool, and a
+                // repeated call with the same value changes nothing at all.
+                let owns_tools = entry
+                    .handle
+                    .worlds()
+                    .iter()
+                    .any(|world| matches!(world, World::Tool | World::ToolCatalog));
+                callability_changed |= was != enabled && owns_tools;
             }
+        }
+        if callability_changed {
+            self.bump_active_revision();
         }
     }
 
