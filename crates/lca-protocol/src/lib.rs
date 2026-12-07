@@ -31,7 +31,8 @@ pub mod utf8;
 pub use capability::CapabilityError;
 pub use dispatch::{
     CommandEffect, CommandSpec, CompactVerdict, Completion, DispatchError, HookAction,
-    PostToolObservation, SettleDecision, ToolCallPatch, ToolResultPatch, TrustVote,
+    PostToolObservation, SettleDecision, ToolCallPatch, ToolReplacement, ToolResultPatch,
+    TrustVote,
 };
 pub use login::{LoginAnswer, LoginOption};
 pub use message::{ChatMessage, ContentBlock, MessageRole, base64_encode, sniff_image_media_type};

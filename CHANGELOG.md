@@ -56,6 +56,20 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A `pre-tool-use` hook that renamed a tool call corrupted the session log for
+  good** (gh #622). The turn announced `ToolStarted { call_id: "c1" }` before it
+  looked at the hook's replacement, so a replacement carrying `"c2"` persisted a
+  `ToolResult("c2")` and orphaned `"c1"`. The next turn synthesised a crash result
+  for the orphan and sent a result no assistant `tool_calls` entry answered — an
+  HTTP `400` on every subsequent round, for the rest of the session. A
+  replacement is now `ToolReplacement { name, arguments }` in the WIT and in
+  `lca_protocol` (`wit/world-hooks.wit`'s `tool-replacement`), with **no call id
+  and no parent**, which the host stamps from the model's request; a guest that
+  tries to rename a call does not compile. The start event is also emitted
+  *after* the verdict now, so the card, the persisted result and the post-tool
+  hook all describe the call that actually ran. Breaking on the open 0.7 ABI line
+  (`wit/CHANGELOG.md`, `docs/abi-versioning.md`, the committed conformance
+  fixture refreshed), and `docs/extension-authoring.md` states the contract.
 - **A model lookup that ran before the data home was known lost the user's
   price catalog for the whole process, silently** (gh #631). The user drop-in was
   a second cell filled on the *first* lookup, so anything that priced a model

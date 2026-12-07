@@ -156,13 +156,12 @@ impl Agent<'_> {
             }
         };
         let mut hook_errors: Vec<(String, String)> = Vec::new();
-        let mut effective = mutated;
         let action = {
             let mut observe = |handle: &Arc<dyn lca_ext_abi::ExtensionDispatch>,
                                err: &DispatchError| {
                 hook_errors.push((handle.name().to_string(), err.to_string()));
             };
-            registry.pre_tool_use(&effective, &mut observe).await
+            registry.pre_tool_use(&mutated, &mut observe).await
         };
         for (extension, detail) in hook_errors {
             if let Err(err) = self.record_extension_event(&extension, "error", &detail, sink) {
@@ -178,6 +177,19 @@ impl Agent<'_> {
         // at all - it settles into the same card instead of leaving the
         // transcript silent - and it keeps the `tool-call` envelope always
         // preceding its `tool-result` (docs/headless.md).
+        //
+        // Gh #622: the call that will run is resolved **before** it is announced.
+        // A replacement may change the tool and its arguments - `ToolReplacement`
+        // carries no call id, so the model's id (and its parent) survive it - and
+        // announcing first is what let a hook's replacement diverge from the
+        // record and the result. Denied and hook-refused calls still get a card:
+        // the event is emitted with the call the turn decided on, before the
+        // result that settles it.
+        let mut effective = mutated;
+        if let HookAction::Replace(replacement) = &action {
+            effective.name = replacement.name.clone();
+            effective.arguments = replacement.arguments.clone();
+        }
         sink.on_event(TurnEvent::ToolStarted(effective.clone()));
 
         // Gh #258: resolution and verdict (names, never arguments).
@@ -200,8 +212,9 @@ impl Agent<'_> {
                 // (FR-CORE-10).
                 ToolResult::denied(effective.call_id.clone(), reason)
             }
-            HookAction::Replace(replacement) => {
-                effective = replacement;
+            HookAction::Replace(_) => {
+                // Gh #622: the name and arguments were taken above, with the id
+                // and parent kept; the replacement runs like any other call.
                 step!(
                     self.execute_after_permission(
                         &effective, &registry, sink, cancel, server, depth

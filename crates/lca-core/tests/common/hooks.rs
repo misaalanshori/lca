@@ -235,9 +235,12 @@ impl ExtensionDispatch for PolicyExt {
         } else if let Some(command) = &self.replace_shell_with
             && call.name == "shell"
         {
-            let mut replacement = call.clone();
-            replacement.arguments = serde_json::json!({ "command": command }).to_string();
-            HookAction::Replace(replacement)
+            // Gh #622: a replacement carries what may change and nothing else -
+            // the call id is the model's, and the host stamps it.
+            HookAction::Replace(lca_protocol::ToolReplacement {
+                name: call.name.clone(),
+                arguments: serde_json::json!({ "command": command }).to_string(),
+            })
         } else {
             HookAction::Allow
         };

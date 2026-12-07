@@ -47,7 +47,8 @@ use lca_permissions::{
 };
 use lca_protocol::{
     CapabilityError, CommandEffect, CompletionRequest, DispatchError, EventSink, HookAction,
-    IdentityOutcome, ModelInfo, PostToolObservation, ToolCall, ToolResultStatus, ToolSpec, Usage,
+    IdentityOutcome, ModelInfo, PostToolObservation, ToolCall, ToolReplacement, ToolResultStatus,
+    ToolSpec, Usage,
 };
 use lca_tools::{Capabilities, Denial, ResourceSource};
 use std::collections::BTreeMap;

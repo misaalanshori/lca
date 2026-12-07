@@ -12,7 +12,9 @@ use exports::lca::ext::hook_post_tool_use::{
     Guest as PostToolGuest, ToolCall as PostCall, ToolResult as PostResult,
 };
 use exports::lca::ext::hook_post_turn_end::Guest as PostTurnGuest;
-use exports::lca::ext::hook_pre_tool_use::{Action, Guest as PreToolGuest, ToolCall};
+use exports::lca::ext::hook_pre_tool_use::{
+    Action, Guest as PreToolGuest, ToolCall, ToolReplacement,
+};
 use exports::lca::ext::hook_pre_turn::Guest as PreTurnGuest;
 use exports::lca::ext::hook_session_close::Guest as CloseGuest;
 
@@ -35,14 +37,11 @@ impl PreToolGuest for HooksComponent {
         match crate::pre_tool_action(&call.name) {
             lca_protocol::HookAction::Allow => Action::Allow,
             lca_protocol::HookAction::Deny(reason) => Action::Deny(reason),
-            lca_protocol::HookAction::Replace(replacement) => Action::Replace(ToolCall {
-                call_id: replacement.call_id,
+            // Gh #622: the replacement record has no call id to carry - the host
+            // keeps the model's, so a hook cannot orphan the call it replaced.
+            lca_protocol::HookAction::Replace(replacement) => Action::Replace(ToolReplacement {
                 name: replacement.name,
                 arguments: replacement.arguments,
-                // Gh #149: the guest's record carries the link, and a replacement
-                // keeps it - a nested call stays nested through the hook.
-                parent: replacement.parent_call_id,
-                extras: Vec::new(),
             }),
         }
     }

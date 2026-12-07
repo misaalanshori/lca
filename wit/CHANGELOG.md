@@ -2,7 +2,7 @@
 
 ## 0.7 line
 
-Eleven interface changes on this line: gh #634 (the questionnaire's answer shape,
+Twelve interface changes on this line: gh #634 (the questionnaire's answer shape,
 below) is a **breaking** one that touches no guest export, gh #581 and gh #352 add
 cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
@@ -12,6 +12,44 @@ six closed vocabularies, gh #634 (below) gives a context transform the host's tr
 answer **and** gives `command` and `hooks-tool-result` the `state` import (the
 entry below), gh #629 (below) adds a parameter to the `oauth` import, and gh #407
 (below) opened the line with a host-import addition.
+
+### gh #622 (slice 2): a replacement may not rename a call
+
+`hook-pre-tool-use`'s `replace` case carries a new record instead of the whole
+call: the tool name and its argument string, and nothing else.
+
+```wit
+interface hook-pre-tool-use {
+  record tool-replacement {
+    name: string,
+    arguments: string,
+  }
+
+  variant action {
+    allow,
+    deny(string),
+    replace(tool-replacement),
+  }
+
+  on-pre-tool-use: func(call: tool-call) -> action;
+}
+```
+
+**What an author must do.** A guest that builds a replacement now fills in two
+fields, and a guest that tried to change `call-id` (or `parent`) no longer
+compiles. That is the fix: those two values belong to the model's request, and
+the host stamps them onto whatever runs. A replacement that carried its own id
+orphaned the call it replaced - the persisted `ToolResult` answered a call the
+assistant never made - and the next turn's read turned that into a permanent
+`400` (gh #622's trace). A replacement may still name a **different tool**; the
+host re-checks that name through the same callability predicate the model's call
+went through, so a hook cannot smuggle in a disabled or hidden tool.
+
+**Why a payload change and not a runtime refusal.** A refusal can only fire for
+a shape the interface still allows, so the rename would stay expressible and a
+later refactor could re-open it. `docs/abi-versioning.md` carries the line
+annotation (the tenth change on the 0.7 line, no label bump); the alternative
+design and why it was rejected are in the cycle report.
 
 ### gh #629: a cancelled `process.wait` / `pty.wait` keeps its child
 

@@ -400,11 +400,12 @@ pub(super) fn pre_tool_work(inner: &Inner, call: ToolCall) -> Result<HookAction,
     Ok(match action {
         Action::Allow => HookAction::Allow,
         Action::Deny(reason) => HookAction::Deny(reason),
-        Action::Replace(replacement) => HookAction::Replace(ToolCall {
-            call_id: replacement.call_id,
+        // Gh #622: the WIT payload carries no call id (`tool-replacement`), so the
+        // host has nothing to preserve here - the core stamps the model's id and
+        // parent onto whatever runs.
+        Action::Replace(replacement) => HookAction::Replace(ToolReplacement {
             name: replacement.name,
             arguments: replacement.arguments,
-            parent_call_id: None,
         }),
     })
 }

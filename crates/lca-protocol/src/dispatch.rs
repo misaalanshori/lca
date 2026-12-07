@@ -101,7 +101,34 @@ pub enum HookAction {
     Deny(String),
     /// Replace the call; the replacement passes through the permission
     /// layer like any other call and is not re-hooked (SRDD hooks).
-    Replace(ToolCall),
+    ///
+    /// What may change is [`ToolReplacement`]'s two fields and nothing else:
+    /// the call id is the model's and the host's (gh #622).
+    Replace(ToolReplacement),
+}
+
+/// What a `pre-tool-use` hook may replace in a call (gh #622).
+///
+/// **No call id, and no parent, on purpose.** A call id is the *provider's* name
+/// for a call it emitted: the persisted `Record::ToolCall`, the
+/// `ToolStarted`/`ToolFinished` pair and every `Record::ToolResult` key on it, so
+/// a replacement that could carry its own would orphan the call it replaced —
+/// the next turn's read would synthesise a crash result for the old id and leave
+/// a result with no matching `tool_calls` entry, which providers answer with a
+/// permanent `400` (gh #622's trace).
+///
+/// The host stamps the original id (and its parent) onto whatever runs, and the
+/// WIT record carries no id either (`wit/world-hooks.wit`), so a guest that tries
+/// to rename a call does not compile rather than being refused at run time. A
+/// replacement *may* name a different tool: that is host-side policy, and the
+/// host gates the replacement's name through the same callability predicate the
+/// model's call went through.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolReplacement {
+    /// The tool that will run.
+    pub name: String,
+    /// Its argument string (JSON object text).
+    pub arguments: String,
 }
 
 /// A hook that observes a completed tool call.
