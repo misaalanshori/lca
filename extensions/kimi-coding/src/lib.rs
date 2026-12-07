@@ -331,16 +331,19 @@ pub fn build_request(
 
 /// One streamed completion over capabilities. `emit` returning `false`
 /// stops the read (FR-CONC-3).
-pub fn run_provider_stream(
-    cap: &dyn ProviderCap,
+/// Open one stream over capabilities (gh #633 slice 3): **the one function both
+/// delivery modes call.** The native path drains it through
+/// [`run_provider_stream`]; the WASM guest stores it in its `completion-stream`
+/// resource, so the 401 rule below is the same code in both.
+pub fn open_stream<'a>(
+    cap: &'a dyn ProviderCap,
     request: &CompletionRequest,
-    emit: &mut dyn FnMut(StreamEvent) -> bool,
-) -> Result<(), StreamFailure> {
+) -> Result<lca_subscription::ChatDriver<'a>, StreamFailure> {
     let token = access_token(cap).map_err(StreamFailure::from)?;
     // Gh #633 §2: the one 401 rule. A rejected bearer buys one refresh and one
     // retry; a second refusal asks the user to sign in again and keeps the
     // login. The rule lives in `lca-subscription`, not in this provider.
-    let mut driver = lca_subscription::with_401_retry(
+    lca_subscription::with_401_retry(
         "kimi-coding",
         Some(&token),
         |bearer| {
@@ -353,10 +356,21 @@ pub fn run_provider_stream(
                 .iter()
                 .map(|(key, value)| (key.as_str(), value.as_str()))
                 .collect();
-            ChatDriver::open(cap, &url, &refs, &body_bytes)
+            lca_subscription::ChatDriver::open(cap, &url, &refs, &body_bytes)
         },
         || force_refresh(cap),
-    )?;
+    )
+}
+
+/// One streamed completion over capabilities: authenticate, build the chat body on
+/// the shared kit, send it, and map the SSE frames. `emit` returning `false` stops
+/// the read (FR-CONC-3).
+pub fn run_provider_stream(
+    cap: &dyn ProviderCap,
+    request: &CompletionRequest,
+    emit: &mut dyn FnMut(StreamEvent) -> bool,
+) -> Result<(), StreamFailure> {
+    let mut driver = open_stream(cap, request)?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;
@@ -364,104 +378,6 @@ pub fn run_provider_stream(
     }
     Ok(())
 }
-
-/// The SSE driver over capabilities: the openrouter chunk loop over
-/// the shared chat decoder (provenance noted, not forked).
-pub struct ChatDriver<'a> {
-    cap: &'a dyn ProviderCap,
-    /// Owns the host handle from the line after `net_request`: closed in `Drop`,
-    /// or early by `close()` on the non-2xx path (gh #577).
-    guard: lca_protocol::ResponseGuard<'a>,
-    decoder: lca_wire_openai::SseDecoder,
-    pending: std::collections::VecDeque<StreamEvent>,
-    finished: bool,
-}
-
-impl<'a> ChatDriver<'a> {
-    /// Send the request and check the status. A non-2xx response is
-    /// read (bounded) and classified by the kit.
-    pub fn open(
-        cap: &'a dyn ProviderCap,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: &[u8],
-    ) -> Result<ChatDriver<'a>, AttemptFailure> {
-        // Gh #577: **the guard goes on the line after the fallible call that
-        // produced the handle.** The status read and the error-body read below can
-        // both return early, and a handle outliving a failed request is a leak.
-        let handle = cap.net_request("POST", url, headers, Some(body))?;
-        let guard = lca_protocol::ResponseGuard::new(cap, handle);
-        let handle = guard.handle();
-        let status = cap.net_response_status(handle)?;
-        if !(200..300).contains(&status) {
-            let mut detail = Vec::new();
-            while let Some(chunk) = cap.net_read_body(handle, 64 * 1024)? {
-                detail.extend_from_slice(&chunk);
-                if detail.len() > 1024 * 1024 {
-                    break;
-                }
-            }
-            // The guard closes it here, before the failure is built; `close`
-            // consumes the guard, so `Drop` cannot close it a second time.
-            guard.close();
-            let text = String::from_utf8_lossy(&detail);
-            let message = format!(
-                "provider returned HTTP {status}: {}",
-                lca_wire_openai::json_error_message(&text)
-            );
-            let classified = lca_wire_openai::failure_for_status(status, &message);
-            return Err(AttemptFailure::answered(
-                status,
-                StreamFailure {
-                    message,
-                    class: classified.class,
-                    retryable: classified.retryable,
-                },
-            ));
-        }
-        Ok(ChatDriver {
-            cap,
-            guard,
-            decoder: lca_wire_openai::SseDecoder::default(),
-            pending: std::collections::VecDeque::new(),
-            finished: false,
-        })
-    }
-
-    /// The next typed event, reading more of the body when the buffer is
-    /// empty; `None` at end of stream.
-    pub fn next_event(&mut self) -> Option<Result<StreamEvent, StreamFailure>> {
-        loop {
-            if let Some(event) = self.pending.pop_front() {
-                return Some(Ok(event));
-            }
-            if self.finished {
-                return None;
-            }
-            match self.cap.net_read_body(self.guard.handle(), 64 * 1024) {
-                Ok(Some(chunk)) => {
-                    let mut events = Vec::new();
-                    self.decoder.feed(&chunk, &mut |event| events.push(event));
-                    self.pending.extend(events);
-                }
-                Ok(None) => {
-                    self.finished = true;
-                    let mut events = Vec::new();
-                    self.decoder.finish(&mut |event| events.push(event));
-                    self.pending.extend(events);
-                }
-                Err(err) => {
-                    self.finished = true;
-                    return Some(Err(StreamFailure::from(err)));
-                }
-            }
-        }
-    }
-}
-
-// Gh #577: no `Drop` of its own - the guard's `Drop` closes the handle, and one
-// owner is the point (a second close would be a counted double close rather than
-// "closed exactly once").
 
 /// The static table (the issue's rows): the vendor publishes no
 /// windows for these ids, so both read unknown (0 — never compacts)

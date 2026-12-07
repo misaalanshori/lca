@@ -107,11 +107,12 @@ fn a_throttled_response_carries_its_retry_after() {
         Err(err) => err,
         Ok(_) => panic!("the 429 surfaces"),
     };
-    assert!(err.retryable, "a 429 stays retryable");
+    assert_eq!(err.status, Some(429), "the status rides the attempt");
+    assert!(err.failure.retryable, "a 429 stays retryable");
     assert!(
-        err.message.contains("retry-after: 5"),
+        err.failure.message.contains("retry-after: 5"),
         "the server delay rides the message: {}",
-        err.message
+        err.failure.message
     );
     assert!(
         cap.closed.load(std::sync::atomic::Ordering::SeqCst),
@@ -133,5 +134,9 @@ fn a_throttle_without_the_header_carries_no_delay() {
         Err(err) => err,
         Ok(_) => panic!("the 429 surfaces"),
     };
-    assert!(!err.message.contains("retry-after"), "{}", err.message);
+    assert!(
+        !err.failure.message.contains("retry-after"),
+        "{}",
+        err.failure.message
+    );
 }

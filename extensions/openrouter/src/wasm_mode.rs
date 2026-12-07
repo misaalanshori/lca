@@ -12,12 +12,19 @@ lca_subscription::wasm_provider_guest! {
     driver: lca_subscription::ChatDriver<'static>,
     open: |cap: &'static dyn lca_protocol::ProviderCap,
            request: &lca_protocol::CompletionRequest| crate::open_stream(cap, request),
-    models: |cap: &dyn lca_protocol::ProviderCap| crate::list_models(cap),
+    models: |cap: &dyn lca_protocol::ProviderCap, _settings: &[(String, String)]| {
+        crate::list_models(cap)
+    },
     login: |cap: &dyn lca_protocol::ProviderCap, oauth: &dyn lca_protocol::OauthCap| {
         crate::run_login(cap, oauth)
     },
-    logout: |cap: &dyn lca_protocol::ProviderCap| crate::run_logout(cap),
-    usage: |cap: &dyn lca_protocol::ProviderCap| crate::run_usage(cap),
+    logout: |cap: &dyn lca_protocol::ProviderCap, _oauth: &dyn lca_protocol::OauthCap| {
+        crate::run_logout(cap)
+    },
+    usage: |cap: &dyn lca_protocol::ProviderCap| {
+        crate::run_usage(cap)
+            .map_err(|err| lca_protocol::IdentityOutcome::Failed(err.0))
+    },
     // No picker presets: the identity flow runs directly (the host routes an
     // option-less provider to it, ADR-0033).
     options: |_cap: &dyn lca_protocol::ProviderCap| Vec::<lca_protocol::LoginOption>::new(),

@@ -176,11 +176,14 @@ fn every_guest_that_maps_the_stream_forwards_the_typed_case() {
             missing.push(path);
         }
     }
-    // The two shared kits (subscription, conformance is a fixture not a kit) plus the
-    // eight provider copies. A lower number means the marker changed and the row went
-    // vacuous, which is the failure mode a scan like this has.
+    // **The mappers are the shared ones now** (gh #633 slice 3): the subscription
+    // kit's one guest macro and the conformance fixture (the Responses
+    // specialisation is a declaration of the same macro, so it maps nothing). That
+    // is why the floor moved from eleven to two *and* why the per-provider half
+    // below exists - the count alone would stop meaning "every provider" the moment
+    // the copies went.
     assert!(
-        mappers >= 10,
+        mappers >= 2,
         "only {mappers} stream mappers found; the marker ({}) stopped matching, so this \
          row proves nothing",
         "P::Error { message, retryable } => WasmEvent::Error"
@@ -189,6 +192,19 @@ fn every_guest_that_maps_the_stream_forwards_the_typed_case() {
         missing.is_empty(),
         "these guests map the stream but do not forward the typed truncation (gh #581): \
          {missing:?}"
+    );
+    // Every provider that ships a guest must get its mapping from a shared macro, or
+    // it kept a private one and this row would be looking in the wrong place.
+    let mut private = Vec::new();
+    for (provider, path, text) in crate::provider_guest_modules() {
+        if crate::guest_macro_in(&text).is_none() {
+            private.push(format!("{provider}: {path}"));
+        }
+    }
+    assert!(
+        private.is_empty(),
+        "these providers own a private guest and so never reach the typed truncation \
+         mapping (gh #581, gh #633): {private:?}"
     );
 }
 

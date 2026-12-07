@@ -135,6 +135,9 @@ mod typed_command_effects;
 // reports its cost, and two thinking signatures both survive.
 #[path = "gh641-residue-of-624.rs"]
 mod gh641_residue_of_624;
+// Gh #633 slice 3: one WASM provider adapter, and every provider's file is a declaration.
+#[path = "633-one-adapter.rs"]
+mod one_adapter;
 // Gh #626 slice 2: the fork lifecycle and a turn's own error class.
 #[path = "gh626b-fork-and-turn-state.rs"]
 mod gh626b_fork_and_turn_state;
@@ -197,6 +200,59 @@ pub fn text_of(roots: &[&str]) -> String {
         .map(|root| module_text(root))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Every provider extension's WASM guest module, as `(extension, path, text)`.
+///
+/// Gh #633 slice 3: a provider's guest is a **declaration** now
+/// (`lca_subscription::wasm_provider_guest!`), so a row that guards an event mapping has two
+/// halves to check - the one macro that owns the mapping, and the fact that every
+/// provider goes through it. This walks the extensions that ship a
+/// `src/wasm_mode.rs` or `src/wasm_provider.rs` and returns it, with its path
+/// normalised to `/` so a Windows run matches the same literals.
+pub fn provider_guest_modules() -> Vec<(String, String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("extensions"))
+        .expect("extensions/")
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    dirs.sort();
+    let mut out = Vec::new();
+    for dir in dirs {
+        for name in ["src/wasm_mode.rs", "src/wasm_provider.rs"] {
+            let path = dir.join(name);
+            if !path.is_file() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+            let extension = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            out.push((extension, rel, text));
+        }
+    }
+    out
+}
+
+/// The macro a provider's guest declaration invokes, if it invokes one.
+///
+/// Gh #633 slice 3's seam: `wasm_provider_guest!` is **the one adapter**, for all
+/// ten providers - the Responses specialisation that `codex` and `grok` shared was
+/// folded into it, so there is one macro and one mapping. A guest file that does
+/// not invoke it is a private adapter - the shape that produced the seventh copy -
+/// and the scan row that owns this question lives in `633-one-adapter.rs`.
+pub fn guest_macro_in(text: &str) -> Option<&'static str> {
+    text.contains("wasm_provider_guest!")
+        .then_some("wasm_provider_guest!")
 }
 
 /// The text after `mod ` in a module declaration, whatever its visibility.

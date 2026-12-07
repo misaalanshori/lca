@@ -917,21 +917,35 @@ fn percent(value: &str) -> String {
 /// The whole completion call over capabilities: refresh if needed
 /// (FR-PROV-5), then stream the SSE body chunk by chunk. `emit` returning
 /// `false` stops the read (FR-CONC-3).
+/// Open one stream over capabilities (gh #633 slice 3): **the one function both
+/// delivery modes call.** The native path drains it through
+/// [`run_provider_stream`]; the WASM guest stores it in its `completion-stream`
+/// resource, so the 401 rule is the same code in both.
+pub fn open_stream<'a>(
+    cap: &'a dyn ProviderCap,
+    request: &lca_protocol::CompletionRequest,
+) -> Result<StreamDriver<'a>, StreamFailure> {
+    let token = access_token(cap).map_err(StreamFailure::from)?;
+    // Gh #633 §2: the one 401 rule. A rejected bearer buys one refresh and one
+    // retry; a second refusal asks the user to sign in again and keeps the
+    // login (the old code purged on the first 401).
+    lca_subscription::with_401_retry(
+        "antigravity",
+        Some(&token),
+        |bearer| StreamDriver::open(cap, request, bearer.unwrap_or(token.as_str())),
+        || force_refresh(cap).map_err(|err| lca_subscription::IdentityFailure(err.0)),
+    )
+}
+
+/// One streamed completion over capabilities: authenticate, build the Gemini
+/// body, send it, and map the frames. `emit` returning `false` stops the read
+/// (FR-CONC-3).
 pub fn run_provider_stream(
     cap: &dyn ProviderCap,
     request: &lca_protocol::CompletionRequest,
     emit: &mut dyn FnMut(lca_protocol::StreamEvent) -> bool,
 ) -> Result<(), StreamFailure> {
-    let token = access_token(cap).map_err(StreamFailure::from)?;
-    // Gh #633 §2: the one 401 rule. A rejected bearer buys one refresh and one
-    // retry; a second refusal asks the user to sign in again and keeps the
-    // login (the old code purged on the first 401).
-    let mut driver = lca_subscription::with_401_retry(
-        "antigravity",
-        Some(&token),
-        |bearer| StreamDriver::open(cap, request, bearer.unwrap_or(token.as_str())),
-        || force_refresh(cap).map_err(|err| lca_subscription::IdentityFailure(err.0)),
-    )?;
+    let mut driver = open_stream(cap, request)?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;

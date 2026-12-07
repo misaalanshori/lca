@@ -76,7 +76,7 @@ impl Target {
                 &[],
                 b"{}",
             ) {
-                Err(err) => err.message,
+                Err(attempt) => attempt.failure.message,
                 Ok(_) => panic!("openrouter: the 429 must surface"),
             },
             Target::OpenAiCompatible => {
@@ -366,7 +366,7 @@ fn an_auth_failure_carries_no_delay() {
                 &[],
                 b"{}",
             ) {
-                Err(err) => err.message,
+                Err(attempt) => attempt.failure.message,
                 Ok(_) => panic!("openrouter: the 401 surfaces"),
             },
             Target::OpenAiCompatible => {

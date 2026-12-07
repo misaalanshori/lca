@@ -271,15 +271,25 @@ fn the_truncation_survives_the_guest_boundary() {
     );
     // Every guest that maps the stream forwards the typed case now. The subscription
     // kit is the shared one (most providers), so it is asserted first and separately.
+    // Gh #633 slice 3: the mapping is one macro (`provider_guest.rs`); the
+    // Responses specialisation is a declaration of it. Every provider's guest is a
+    // declaration of one of the two, so this list is where the mapping can live and
+    // `provider_guest_modules()` below is the proof that they all reach it.
     for guest in [
-        "crates/lca-subscription/src/wasm.rs",
-        "extensions/llama/src/wasm_provider.rs",
+        "crates/lca-subscription/src/provider_guest.rs",
         "extensions/conformance/src/provider_world.rs",
     ] {
         let source = read(guest);
         assert!(
             source.contains("P::Truncated => WasmEvent::Truncated"),
             "{guest} must forward the typed case, or its providers lose the cut"
+        );
+    }
+    for (provider, path, text) in crate::provider_guest_modules() {
+        assert!(
+            crate::guest_macro_in(&text).is_some(),
+            "{provider}'s guest ({path}) must declare a shared macro, or it maps the \
+             stream on its own and this row is looking in the wrong place"
         );
     }
     // ...and the host must map it back, or the round trip preserves nothing.

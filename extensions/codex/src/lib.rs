@@ -119,60 +119,39 @@ pub(crate) fn headers(account_id: &str, token: &str) -> Vec<(String, String)> {
 /// One streamed completion over capabilities: authenticate, build the
 /// Responses body, send it, and map the SSE frames. `emit` returning
 /// `false` stops the read (FR-CONC-3).
+/// Open one stream over capabilities (gh #633 slice 3): **the one function both
+/// delivery modes call.** The native path drains it through
+/// [`run_provider_stream`]; the WASM guest stores it in its `completion-stream`
+/// resource. The Responses body, the account header and the one 401 rule are the
+/// shared kit's ([`lca_subscription::responses_open`]) - this is the declaration.
+pub fn open_stream<'a>(
+    cap: &'a dyn ProviderCap,
+    request: &lca_protocol::CompletionRequest,
+) -> Result<lca_wire_openai::ResponseStreamDriver<'a>, StreamFailure> {
+    lca_subscription::responses_open(
+        cap,
+        request,
+        &lca_subscription::ResponsesParams {
+            spec: &SPEC,
+            responses_path: RESPONSES_PATH,
+            account_error: "no Codex account stored; run /login codex",
+            headers: |account_id: &str, _model: &str, token: &str| {
+                crate::headers(account_id, token)
+            },
+            stored: crate::stored,
+            endpoint: crate::endpoint,
+        },
+    )
+}
+
+/// One streamed completion over capabilities. `emit` returning `false` stops the
+/// read (FR-CONC-3).
 pub fn run_provider_stream(
     cap: &dyn ProviderCap,
     request: &lca_protocol::CompletionRequest,
     emit: &mut dyn FnMut(lca_protocol::StreamEvent) -> bool,
 ) -> Result<(), StreamFailure> {
-    let token = lca_subscription::access_token(cap, &SPEC).map_err(StreamFailure::from)?;
-    let account_id = stored(cap, "account_id");
-    if account_id.is_empty() {
-        return Err(StreamFailure {
-            message: "no Codex account stored; run /login codex".to_string(),
-            class: "invalid",
-            retryable: false,
-        });
-    }
-    let system: String = request
-        .messages
-        .iter()
-        .filter(|message| message.role == lca_protocol::MessageRole::System)
-        .flat_map(|message| {
-            message.content.iter().filter_map(|block| match block {
-                lca_protocol::ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let effort = request.extras.get("reasoning-effort").map(String::as_str);
-    let body = lca_wire_openai::build_responses_body(request, &system, &request.model, effort);
-    let body_bytes = serde_json::to_vec(&body).map_err(|err| StreamFailure {
-        message: format!("cannot build request: {err}"),
-        class: "invalid",
-        retryable: false,
-    })?;
-    let url = format!(
-        "{}{RESPONSES_PATH}",
-        endpoint(cap, "api_base", SPEC.api_base).trim_end_matches('/')
-    );
-    // Gh #633 §2: the one 401 rule. A rejected bearer buys one refresh and one
-    // retry; a second refusal asks the user to sign in again and keeps the
-    // login (the old shape purged the credential on the first 401).
-    let mut driver = lca_subscription::with_401_retry(
-        "codex",
-        Some(&token),
-        |bearer| {
-            let token = bearer.unwrap_or(&token);
-            let headers = crate::headers(&account_id, token);
-            let refs: Vec<(&str, &str)> = headers
-                .iter()
-                .map(|(key, value)| (key.as_str(), value.as_str()))
-                .collect();
-            lca_wire_openai::ResponseStreamDriver::open(cap, &url, &refs, &body_bytes)
-        },
-        || lca_subscription::force_refresh(cap, &SPEC),
-    )?;
+    let mut driver = open_stream(cap, request)?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;

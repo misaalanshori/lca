@@ -382,8 +382,12 @@ macro_rules! wasm_provider_guest {
         }
 
         impl ModelsGuest for $wasm {
-            fn list_models(_settings: Vec<ExtraPair>) -> Vec<WasmModel> {
-                ($models)(&GuestCap)
+            fn list_models(settings: Vec<ExtraPair>) -> Vec<WasmModel> {
+                let settings: Vec<(String, String)> = settings
+                    .into_iter()
+                    .map(|pair| (pair.key, pair.value))
+                    .collect();
+                ($models)(&GUEST_CAP, &settings)
                     .into_iter()
                     .map(|model| WasmModel {
                         id: model.id,
@@ -533,18 +537,18 @@ macro_rules! wasm_provider_guest {
 
         impl IdentityGuest for $wasm {
             fn login() -> WasmOutcome {
-                match ($login)(&GuestCap, &GuestCap) {
+                match ($login)(&GUEST_CAP, &GUEST_CAP) {
                     Ok(outcome) => to_wit_outcome(outcome),
                     Err(err) => WasmOutcome::Failed(err.0),
                 }
             }
 
             fn logout() -> WasmOutcome {
-                to_wit_outcome(($logout)(&GuestCap))
+                to_wit_outcome(($logout)(&GUEST_CAP, &GUEST_CAP))
             }
 
             fn usage() -> Result<TokenUsage, WasmOutcome> {
-                match ($usage)(&GuestCap) {
+                match ($usage)(&GUEST_CAP) {
                     Ok(usage) => Ok(TokenUsage {
                         input: usage.input,
                         output: usage.output,
@@ -561,7 +565,10 @@ macro_rules! wasm_provider_guest {
                             })
                             .collect(),
                     }),
-                    Err(err) => Err(WasmOutcome::Failed(err.0)),
+                    // The declaration answers a **protocol** outcome, so a provider
+                    // with no usage endpoint says `NotSupported` rather than a
+                    // failure with an invented reason; the shell maps it to WIT.
+                    Err(outcome) => Err(to_wit_outcome(outcome)),
                 }
             }
         }

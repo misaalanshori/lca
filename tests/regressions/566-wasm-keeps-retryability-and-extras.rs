@@ -60,7 +60,9 @@ fn read(rel: &str) -> String {
     std::fs::read_to_string(root.join(rel)).unwrap_or_else(|err| panic!("read {rel}: {err}"))
 }
 
-const WASM: &str = "crates/lca-subscription/src/wasm.rs";
+// Gh #633 slice 3: the one guest macro. `wasm.rs` is the Responses
+// specialisation, which is a declaration of this macro now.
+const WASM: &str = "crates/lca-subscription/src/provider_guest.rs";
 
 /// The body of one `fn`, from its signature to the next item at column zero.
 fn item(source: &str, signature: &str) -> String {
@@ -492,9 +494,14 @@ fn open_stream_keeps_the_failure_type_and_delivers_it_as_an_event() {
         !open.contains("-> Result<::lca_wire_openai::ResponseStreamDriver<'static>, String>"),
         "no `Result<_, String>` helper signature survives here"
     );
+    // Gh #633 slice 3: the failure is built once, in the driver (or in the
+    // provider's own `open_stream`), so the constructors are asserted where they
+    // live - the driver's own rows pin `retryable` and the status. What this row
+    // keeps is the guest half: a mid-stream failure crosses with its own
+    // `retryable`, not a hardcoded `false`.
     assert!(
-        open.contains("class: \"invalid\"") && open.contains("retryable: false"),
-        "the failure constructors state their class and retryability explicitly:\n{open}"
+        source.contains("WasmEvent::Error((failure.message, failure.retryable))"),
+        "a mid-stream failure keeps the kit's retryability across the boundary"
     );
     // The stream is returned with the failure seeded, and `next` yields it first.
     assert!(

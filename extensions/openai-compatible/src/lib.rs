@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 
 use lca_protocol::CompletionRequest;
-use lca_protocol::{IdentityOutcome, StreamEvent};
+use lca_protocol::{IdentityOutcome, ModelInfo, StreamEvent};
 use lca_wire_openai::{SseDecoder, StreamFailure, to_wire, tools_wire};
 
 // The capability traits live with the protocol types now that more than
@@ -358,13 +358,116 @@ impl<'a, C: ProviderCap + ?Sized> StreamDriver<'a, C> {
 
 /// The whole completion call, over capabilities only. `emit` returning
 /// `false` stops the read (the receiver went away, FR-CONC-3).
+/// The model picker rows for a **sandboxed** guest (gh #633 slice 3): the same
+/// profile/extras resolution the native path runs, over the settings pairs the host
+/// sends instead of a configured `Settings`.
+///
+/// Moved out of `wasm_mode.rs` verbatim: it is OpenAI-compatible's own logic (the
+/// presets, the curated windows, the per-model overrides), so it belongs where the
+/// native twin is, not inside a guest shell that seven providers share.
+pub fn list_models_from(cap: &dyn ProviderCap, pairs: &[(String, String)]) -> Vec<ModelInfo> {
+    let settings = Settings::default();
+    // ADR-0035: the passed settings carry the discovered list - and the `model` a
+    // login just persisted, so it is offered immediately (G3, issue #2):
+    // environment first (documented precedence), then the pair, then this
+    // extension's credential namespace. Never an empty row.
+    let configured = if !settings.model.is_empty() {
+        settings.model.clone()
+    } else {
+        pairs
+            .iter()
+            .find(|(key, _)| key == "model")
+            .map(|(_, value)| value.clone())
+            .filter(|value| !value.is_empty())
+            .or_else(|| cap.credentials_get("model").filter(|v| !v.is_empty()))
+            .unwrap_or_default()
+    };
+    // The list `login-submit` discovered (or the preset's short list): the pairs
+    // the host passes first, the extension's own namespace the fallback - the same
+    // read `native.rs` makes, so both delivery modes answer from one shape (NFR-25).
+    let stored = pairs
+        .iter()
+        .find(|(key, _)| key == "models")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_else(|| cap.credentials_get("models").unwrap_or_default());
+    // No live discovery here (gh #31 review): a sandboxed guest sees no
+    // environment, so it cannot tell "the host configured an endpoint and no list
+    // yet" from "nothing is configured" - and guessing turns every picker call into
+    // a refused request. Its endpoint comes from credentials, which a login writes,
+    // and that login's discovery - consented, and re-run after the grant - fills
+    // this list.
+    //
+    // gh #34's window resolution and gh #31's per-model profile both come from
+    // `profiles`: one resolver, no drift (NFR-25).
+    let windows = load_context_windows(cap);
+    let image_limits = load_image_limits(cap);
+    // gh #64: the guest honors a `models.toml` pair the same way native honors its
+    // settings field. The host sends none today (no user-file channel into the
+    // sandbox; documented divergence), so this parses empty - the wiring stays for
+    // the day it does.
+    let overrides = pairs
+        .iter()
+        .find(|(key, _)| key == "models.toml")
+        .map(|(_, value)| parse_model_overrides(value))
+        .unwrap_or_default();
+    profiles::picker_models(cap, &settings, &stored, &configured)
+        .into_iter()
+        .map(|picked| {
+            let user = override_for(&overrides, "openai-compatible", &picked.id)
+                .and_then(|item| item.context_window);
+            let context_window = context_window_for(
+                &picked.id,
+                settings.context_window,
+                user.or(picked.window),
+                &windows,
+            );
+            // #39: image behavior rides the non-structural extras, so unknown
+            // models simply carry nothing. Override keys replace same-named
+            // entries (a map keeps one per key).
+            let mut extras: std::collections::BTreeMap<String, String> =
+                profiles::row_extras(&picked)
+                    .into_iter()
+                    .chain(image_extras(&picked.id, &image_limits))
+                    .collect();
+            if let Some(item) = override_for(&overrides, "openai-compatible", &picked.id) {
+                for (key, value) in override_extras(item) {
+                    extras.insert(key, value);
+                }
+            }
+            ModelInfo {
+                context_window,
+                id: picked.id.clone(),
+                name: picked.id,
+                max_tokens: 0,
+                extras,
+            }
+        })
+        .collect()
+}
+
+/// Open one stream over capabilities (gh #633 slice 3): **the one function both
+/// delivery modes call.** The native path passes the host's `Settings`; the WASM
+/// guest passes `Settings::default()` (a sandboxed guest sees no environment, so
+/// its endpoint comes from credentials a login wrote - gh #31's documented
+/// divergence, now visible in the declaration instead of buried in a copy).
+pub fn open_stream<'a>(
+    cap: &'a dyn ProviderCap,
+    settings: &Settings,
+    request: &CompletionRequest,
+) -> Result<StreamDriver<'a, dyn ProviderCap + 'a>, StreamFailure> {
+    StreamDriver::open(cap, settings, request)
+}
+
+/// One streamed completion over capabilities: authenticate, build the chat body,
+/// send it, and map the SSE frames. `emit` returning `false` stops the read
+/// (FR-CONC-3).
 pub fn run_provider_stream(
     cap: &dyn ProviderCap,
     settings: &Settings,
     request: &CompletionRequest,
     emit: &mut dyn FnMut(StreamEvent) -> bool,
 ) -> Result<(), StreamFailure> {
-    let mut driver = StreamDriver::open(cap, settings, request)?;
+    let mut driver = open_stream(cap, settings, request)?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;

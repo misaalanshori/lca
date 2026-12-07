@@ -277,7 +277,10 @@ pub fn open_stream<'a>(
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
+    // No refreshable bearer here: the status is not needed, and the lossy
+    // conversion is spelled out so a future 401 rule has to notice it.
     lca_subscription::ChatDriver::open(cap, &url, &refs, &body_bytes)
+        .map_err(|attempt| attempt.failure)
 }
 
 /// One streamed completion over capabilities: authenticate, build the

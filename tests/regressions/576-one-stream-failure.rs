@@ -230,8 +230,10 @@ fn the_subscription_kit_takes_the_type_from_the_protocol_crate() {
         !lib.contains("lca_wire_openai::StreamFailure"),
         "and no longer from the wire kit"
     );
-    // Walk the whole module: the `wasm` sibling builds one with a struct literal.
-    let wasm = crate::module_text("crates/lca-subscription/src/wasm.rs");
+    // Walk the whole module: the guest adapter builds one with a struct literal.
+    // Gh #633 slice 3 replaced the `wasm` sibling with `provider_guest`; the rule
+    // is about every file in the kit, not one filename (gh #574's lesson).
+    let wasm = crate::module_text("crates/lca-subscription/src/lib.rs");
     assert!(
         !wasm.contains("lca_wire_openai::StreamFailure"),
         "no file in the kit names the type through the wire kit: {wasm}"

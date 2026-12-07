@@ -338,3 +338,324 @@ fn the_canonical_fixture_carries_every_framing_case() {
     // not exercise the split-codepoint case it claims to.
     assert!(TEXT.contains('🌍') && TEXT.contains('é'));
 }
+
+// ---------------------------------------------------------------------------
+// Gh #633 slice 3: the one adapter, per provider
+// ---------------------------------------------------------------------------
+
+/// One provider's stream, pulled rather than pushed: the shape the guest resource
+/// uses, over the same `open_stream` the guest calls.
+///
+/// The four driver families are different types, so the row boxes them behind this
+/// trait - which is the only place in the tree that knows there are four.
+trait Pull {
+    fn next_event(&mut self) -> Option<Result<StreamEvent, StreamFailure>>;
+}
+
+impl Pull for lca_subscription::ChatDriver<'_> {
+    fn next_event(&mut self) -> Option<Result<StreamEvent, StreamFailure>> {
+        lca_subscription::ChatDriver::next_event(self)
+    }
+}
+
+impl Pull for anthropic::MessagesDriver<'_> {
+    fn next_event(&mut self) -> Option<Result<StreamEvent, StreamFailure>> {
+        anthropic::MessagesDriver::next_event(self)
+    }
+}
+
+impl Pull for antigravity::StreamDriver<'_> {
+    fn next_event(&mut self) -> Option<Result<StreamEvent, StreamFailure>> {
+        antigravity::StreamDriver::next_event(self)
+    }
+}
+
+impl<'a> Pull for openai_compatible::StreamDriver<'a, dyn ProviderCap + 'a> {
+    fn next_event(&mut self) -> Option<Result<StreamEvent, StreamFailure>> {
+        openai_compatible::StreamDriver::next_event(self)
+    }
+}
+
+impl Pull for lca_wire_openai::ResponseStreamDriver<'_> {
+    fn next_event(&mut self) -> Option<Result<StreamEvent, StreamFailure>> {
+        lca_wire_openai::ResponseStreamDriver::next_event(self)
+    }
+}
+
+/// One provider's opener: **the function its WASM guest declares**
+/// (`open_stream`), so this table and the component cross the same seam.
+///
+/// A higher-ranked fn pointer rather than a closure: the boxed driver borrows the
+/// capability for as long as the stream lives, and a closure cannot be generic over
+/// that lifetime.
+type OpenFn = for<'a> fn(
+    &'a dyn ProviderCap,
+    &CompletionRequest,
+) -> Result<Box<dyn Pull + 'a>, StreamFailure>;
+
+macro_rules! opener {
+    ($name:ident, $call:expr) => {
+        fn $name<'a>(
+            cap: &'a dyn ProviderCap,
+            request: &CompletionRequest,
+        ) -> Result<Box<dyn Pull + 'a>, StreamFailure> {
+            let driver = $call(cap, request)?;
+            Ok(Box::new(driver))
+        }
+    };
+}
+
+opener!(open_codex, codex::open_stream);
+opener!(open_grok, grok::open_stream);
+opener!(open_anthropic, anthropic::open_stream);
+opener!(open_antigravity, antigravity::open_stream);
+opener!(open_kimi_coding, kimi_coding::open_stream);
+opener!(open_github_copilot, github_copilot::open_stream);
+opener!(open_llama, llama::open_stream);
+opener!(open_meta, meta::open_stream);
+opener!(open_openrouter, openrouter::open_stream);
+
+/// `openai-compatible`'s opener takes its `Settings` too, so it is its own function.
+fn open_openai_compatible<'a>(
+    cap: &'a dyn ProviderCap,
+    request: &CompletionRequest,
+) -> Result<Box<dyn Pull + 'a>, StreamFailure> {
+    let settings = openai_compatible::Settings {
+        base_url: "https://api.example.test/v1".to_string(),
+        api_key: Some("live-key".to_string()),
+        model: "gpt-4o".to_string(),
+        ..Default::default()
+    };
+    Ok(Box::new(openai_compatible::open_stream(
+        cap, &settings, request,
+    )?))
+}
+
+/// Every provider's opener, by name.
+fn openers() -> Vec<(&'static str, OpenFn)> {
+    vec![
+        ("codex", open_codex),
+        ("grok", open_grok),
+        ("anthropic", open_anthropic),
+        ("antigravity", open_antigravity),
+        ("kimi-coding", open_kimi_coding),
+        ("github-copilot", open_github_copilot),
+        ("llama", open_llama),
+        ("meta", open_meta),
+        ("openrouter", open_openrouter),
+        ("openai-compatible", open_openai_compatible),
+    ]
+}
+
+/// Pull a provider's stream to the end, returning the text it assembled.
+fn pull(cap: &dyn ProviderCap, model: &str, open: OpenFn) -> String {
+    let request = request(model);
+    let mut driver = open(cap, &request).unwrap_or_else(|err| panic!("open: {err}"));
+    let mut text = String::new();
+    while let Some(event) = driver.next_event() {
+        if let StreamEvent::TextDelta { delta } =
+            event.unwrap_or_else(|err| panic!("stream: {err}"))
+        {
+            text.push_str(&delta);
+        }
+    }
+    text
+}
+
+/// The model each opener needs (the same ids the table above uses).
+fn model_for(provider: &str) -> &'static str {
+    rows()
+        .into_iter()
+        .find(|row| row.provider == provider)
+        .map(|row| row.model)
+        .unwrap_or("gpt-4o")
+}
+
+/// The credentials each opener needs - the same seed the pushed table uses, plus
+/// openai-compatible's settings (which its opener supplies itself).
+fn seed_for(provider: &str) -> &'static [(&'static str, &'static str)] {
+    rows()
+        .into_iter()
+        .find(|row| row.provider == provider)
+        .map(|row| row.seed)
+        .unwrap_or(&[])
+}
+
+/// The `data:` payload that says "the answer was cut" in each provider's spelling.
+fn truncated_body(encoding: Encoding) -> Vec<u8> {
+    let payload = match encoding {
+        Encoding::Chat => r#"{"choices":[{"delta":{},"finish_reason":"length"}]}"#,
+        Encoding::Responses => r#"{"type":"response.incomplete","response":{}}"#,
+        Encoding::Messages => r#"{"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#,
+        Encoding::Gemini => r#"{"candidates":[{"finishReason":"MAX_TOKENS"}]}"#,
+    };
+    format!("data: {payload}\r\n\r\n").into_bytes()
+}
+
+/// The encoding the provider speaks, from the pushed table.
+fn encoding_for(provider: &str) -> Encoding {
+    rows()
+        .into_iter()
+        .find(|row| row.provider == provider)
+        .map(|row| row.encoding)
+        .unwrap_or(Encoding::Chat)
+}
+
+// Verifies: gh #633 slice 3 - **every provider streams through the one adapter.**
+// Each row opens its provider through the very function its WASM guest declares
+// (`open_stream`), pulls the stream the way the guest resource does, and assembles
+// the same canonical text. A provider that kept a private path cannot pass this and
+// the scan row together.
+#[test]
+fn every_provider_streams_through_one_adapter() {
+    for (provider, open) in openers() {
+        let body = canonical_body(encoding_for(provider));
+        let cap = ServeCap::seeded(body, seed_for(provider));
+        let text = pull(&cap, model_for(provider), open);
+        assert_eq!(
+            text, TEXT,
+            "`{provider}` must assemble the canonical text through `open_stream`"
+        );
+    }
+}
+
+// Verifies: gh #633 §3 - **a cut is a cut for every provider.** The same fact has
+// four spellings on the wire (`length`, `response.incomplete`, `max_tokens`,
+// `MAX_TOKENS`), and the mapping from each to the ABI's `truncated` event is the one
+// most likely to have drifted per provider - it had, in `antigravity`, whose driver
+// never read `finishReason` at all, so a truncated answer ended as a clean one and
+// the turn could not report `Length`.
+#[test]
+fn a_truncated_stream_is_a_truncation_for_every_provider() {
+    for (provider, open) in openers() {
+        let cap = ServeCap::seeded(truncated_body(encoding_for(provider)), seed_for(provider));
+        let request = request(model_for(provider));
+        let mut driver = open(&cap, &request).unwrap_or_else(|err| panic!("{provider}: {err}"));
+        let mut truncated = false;
+        while let Some(event) = driver.next_event() {
+            if matches!(
+                event.unwrap_or_else(|err| panic!("{provider}: {err}")),
+                StreamEvent::Truncated
+            ) {
+                truncated = true;
+            }
+        }
+        assert!(
+            truncated,
+            "`{provider}` must report the cut as `StreamEvent::Truncated` (gh #390/#581)"
+        );
+    }
+}
+
+// Verifies: gh #633 §3 - **a throttle's delay reaches the failure for every
+// Chat-Completions provider.** Five providers each carried a copy of its driver, and
+// `meta`'s copy had already lost the `retry-after` the kit appends (gh #278's fix
+// landed in the copy that had a row). One driver, one place for the token, and this
+// row is the proof that all five reach it.
+#[test]
+fn a_throttled_failure_carries_the_servers_delay_for_every_chat_provider() {
+    for (provider, open) in openers() {
+        if !matches!(encoding_for(provider), Encoding::Chat) {
+            continue;
+        }
+        let cap = ThrottleCap::seeded(Some("5"), seed_for(provider));
+        let request = request(model_for(provider));
+        let err = match open(&cap, &request) {
+            Err(err) => err,
+            Ok(_) => panic!("`{provider}`: the 429 must surface"),
+        };
+        assert!(
+            err.message.contains("retry-after: 5"),
+            "`{provider}` dropped the server's delay: {}",
+            err.message
+        );
+        assert!(err.retryable, "`{provider}`: a 429 stays retryable");
+    }
+}
+
+/// A capability that answers `429` with (or without) `retry-after`, and models the
+/// handle lifecycle: a header read after the close is `NotFound`.
+struct ThrottleCap {
+    retry_after: Option<&'static str>,
+    /// The credential namespace this provider needs to reach a request at all.
+    credentials: Mutex<HashMap<String, String>>,
+    /// Whether the error envelope has been served (one bounded read, then EOF).
+    served: Mutex<bool>,
+}
+
+impl ThrottleCap {
+    fn seeded(retry_after: Option<&'static str>, pairs: &[(&str, &str)]) -> ThrottleCap {
+        ThrottleCap {
+            retry_after,
+            credentials: Mutex::new(
+                pairs
+                    .iter()
+                    .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                    .collect(),
+            ),
+            served: Mutex::new(false),
+        }
+    }
+}
+
+impl ProviderCap for ThrottleCap {
+    fn net_request(
+        &self,
+        _method: &str,
+        _url: &str,
+        _headers: &[(&str, &str)],
+        _body: Option<&[u8]>,
+    ) -> Result<u32, CapabilityError> {
+        Ok(1)
+    }
+    fn net_response_status(&self, _handle: u32) -> Result<u16, CapabilityError> {
+        Ok(429)
+    }
+    fn net_read_body(&self, handle: u32, _max: usize) -> Result<Option<Vec<u8>>, CapabilityError> {
+        // One bounded read of the error envelope, then EOF (a second read would mean
+        // the driver kept going).
+        let mut served = self
+            .served
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if *served {
+            return Ok(None);
+        }
+        *served = true;
+        let _ = handle;
+        Ok(Some(
+            br#"{"error":{"message":"rate limited","code":429}}"#.to_vec(),
+        ))
+    }
+    fn net_close_response(&self, handle: u32) -> Result<(), CapabilityError> {
+        let _ = handle;
+        Ok(())
+    }
+    fn net_response_headers(&self, _handle: u32) -> Result<Vec<(String, String)>, CapabilityError> {
+        Ok(self
+            .retry_after
+            .map(|value| vec![("retry-after".to_string(), value.to_string())])
+            .unwrap_or_default())
+    }
+    fn credentials_get(&self, key: &str) -> Option<String> {
+        self.credentials
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(key)
+            .cloned()
+    }
+    fn credentials_set(&self, key: &str, value: &str) -> Result<(), CapabilityError> {
+        self.credentials
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+    fn credentials_delete(&self, key: &str) -> Result<(), CapabilityError> {
+        self.credentials
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(key);
+        Ok(())
+    }
+}

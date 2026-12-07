@@ -25,12 +25,20 @@
 /// suite. It was invisible to it for exactly that reason.
 #[test]
 fn the_shipped_component_forwards_a_rows_extras() {
-    let source = include_str!("../../extensions/github-copilot/src/wasm_mode.rs");
-    let start = source
-        .find("impl ModelsGuest for GitHubCopilotWasm")
+    // Gh #633 slice 3: `list_models` is the **shared guest's** now, so the mapping
+    // lives in one place and a provider cannot drop `extras` on its own. Copilot
+    // ships as a WASM component built from this macro; the row asserts both halves -
+    // the hand-off, and that this provider still goes through it.
+    let guest = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("crates/lca-subscription/src/provider_guest.rs"),
+    )
+    .expect("the shared guest exists");
+    let start = guest
+        .find("impl ModelsGuest for $wasm")
         .expect("the guest's model export exists");
-    let body = &source[start..];
-    let end = body.find("\nimpl ").unwrap_or(body.len());
+    let body = &guest[start..];
+    let end = body.find("\n        impl ").unwrap_or(body.len());
     let export = &body[..end];
     assert!(
         !export.contains("extras: Vec::new()"),
@@ -40,6 +48,15 @@ fn the_shipped_component_forwards_a_rows_extras() {
     assert!(
         export.contains("extras: model"),
         "the guest must forward `model.extras` across the WIT boundary: {export}"
+    );
+    let copilot = crate::provider_guest_modules()
+        .into_iter()
+        .find(|(name, _, _)| name == "github-copilot")
+        .map(|(_, _, text)| text)
+        .expect("copilot still ships a guest module");
+    assert!(
+        crate::guest_macro_in(&copilot).is_some(),
+        "copilot's guest must be a declaration of the shared adapter, not a copy"
     );
 }
 

@@ -668,6 +668,22 @@ fn handle_chunk(
             }
         }
     }
+    // Gh #633 §3: Google spells the output-token cut `MAX_TOKENS` - the same fact
+    // the OpenAI kits call `length` and Anthropic calls `max_tokens`. This handler
+    // never read `finishReason`, so a truncated Antigravity answer ended as a clean
+    // one and the turn could not report `Length`; the shared parser fixed the
+    // framing, not this mapping, and the per-provider truncation row is what found
+    // it still live.
+    if data
+        .get("candidates")
+        .and_then(|candidates| candidates.get(0))
+        .and_then(|candidate| candidate.get("finishReason"))
+        .and_then(|reason| reason.as_str())
+        == Some("MAX_TOKENS")
+        && !emit(E::Truncated)
+    {
+        return false;
+    }
     if let Some(usage) = data
         .get("usageMetadata")
         .or_else(|| value.get("usageMetadata"))

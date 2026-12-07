@@ -149,11 +149,13 @@ fn every_content_block_mapper_carries_the_reasoning_case() {
             missing.push(path);
         }
     }
-    // The host's two bridges, the kit, and eleven guests carried the arm when this
-    // row was written. A number that drops means the marker stopped matching and the
-    // row went vacuous, which is the failure mode a scan like this has.
+    // The host's two bridges and the one shared guest macro carry the arm now
+    // (gh #633 slice 3): the eleven per-provider copies this row counted are
+    // declarations. A number that drops means the marker stopped matching and the
+    // row went vacuous, which is the failure mode a scan like this has - which is
+    // why the per-provider half below exists.
     assert!(
-        mappers >= 13,
+        mappers >= 3,
         "only {mappers} content-block mappers found; the marker stopped matching, so \
          this row proves nothing"
     );
@@ -161,6 +163,17 @@ fn every_content_block_mapper_carries_the_reasoning_case() {
         missing.is_empty(),
         "these guests map content blocks but drop the reasoning block (gh #352): \
          {missing:?}"
+    );
+    let mut private = Vec::new();
+    for (provider, path, text) in crate::provider_guest_modules() {
+        if crate::guest_macro_in(&text).is_none() {
+            private.push(format!("{provider}: {path}"));
+        }
+    }
+    assert!(
+        private.is_empty(),
+        "these providers own a private guest and so never reach the shared \
+         content-block mapping (gh #352, gh #633): {private:?}"
     );
 }
 

@@ -674,17 +674,20 @@ pub fn build_request(
 /// Messages body (cache breakpoints on, thinking budgets and
 /// signatures from P5A riding the kit), send it, and map the SSE
 /// frames. `emit` returning `false` stops the read (FR-CONC-3).
-pub fn run_provider_stream(
-    cap: &dyn ProviderCap,
+/// Open one stream over capabilities (gh #633 slice 3): **the one function both
+/// delivery modes call.** The native path drains it through
+/// [`run_provider_stream`]; the WASM guest stores it in its `completion-stream`
+/// resource, so the 401 rule and the key-refused remap are the same code in both.
+pub fn open_stream<'a>(
+    cap: &'a dyn ProviderCap,
     request: &CompletionRequest,
-    emit: &mut dyn FnMut(StreamEvent) -> bool,
-) -> Result<(), StreamFailure> {
+) -> Result<MessagesDriver<'a>, StreamFailure> {
     let (token, oauth) = access_token(cap).map_err(identity_failure)?;
     // Gh #633 §2: the one 401 rule. An API key cannot be refreshed, so it
     // passes `None` and a 401 surfaces unchanged; a subscription token gets one
     // refresh and one retry, and a second 401 asks the user to sign in again
     // without deleting the login.
-    let mut driver = with_401_retry(
+    with_401_retry(
         "anthropic",
         oauth.then_some(token.as_str()),
         |bearer| {
@@ -699,7 +702,18 @@ pub fn run_provider_stream(
         },
         || force_refresh(cap),
     )
-    .map_err(|failure| if oauth { failure } else { key_refused(failure) })?;
+    .map_err(|failure| if oauth { failure } else { key_refused(failure) })
+}
+
+/// One streamed completion over capabilities: authenticate, build the Messages
+/// body, send it, and map the SSE frames. `emit` returning `false` stops the read
+/// (FR-CONC-3).
+pub fn run_provider_stream(
+    cap: &dyn ProviderCap,
+    request: &CompletionRequest,
+    emit: &mut dyn FnMut(StreamEvent) -> bool,
+) -> Result<(), StreamFailure> {
+    let mut driver = open_stream(cap, request)?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;
