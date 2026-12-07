@@ -135,6 +135,27 @@ async fn a_replacement_hook_cannot_orphan_a_call_id() {
         .cloned()
         .expect("the second turn's request");
     assert_the_wire_has_no_orphan(&request.messages);
+
+    // The receipt: the ids the log holds, and the ids the second turn sent.
+    let called: Vec<&str> = request
+        .messages
+        .iter()
+        .flat_map(|message| message.tool_calls.iter().map(|call| call.call_id.as_str()))
+        .collect();
+    let answered: Vec<&str> = request
+        .messages
+        .iter()
+        .filter_map(|message| message.tool_call_id.as_deref())
+        .collect();
+    eprintln!(
+        "log: model asked {} -> result answered {}",
+        calls.join(","),
+        results.join(",")
+    );
+    eprintln!(
+        "turn 2 sent {} message(s): tool_calls={called:?} results={answered:?}",
+        request.messages.len()
+    );
 }
 
 // Verifies: gh #622 - the id is **not expressible** in a replacement. The WIT
