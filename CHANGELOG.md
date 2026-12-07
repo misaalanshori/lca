@@ -56,6 +56,16 @@ Dates are UTC.
   status-line region it never drew.
 
 ### Fixed
+- **A model lookup that ran before the data home was known lost the user's
+  price catalog for the whole process, silently** (gh #631). The user drop-in was
+  a second cell filled on the *first* lookup, so anything that priced a model
+  before `lca-core` handed the home over latched "no user catalog" permanently
+  while the setter still reported success. The data home is now a prerequisite of
+  the catalog: `set_user_data_dir` reads `<data>/catalogs/models.json` and stores
+  the catalog it parsed, an early lookup answers from the embedded catalog and
+  caches nothing, and `user_home_is_known()` lets a startup caller tell "nothing
+  read yet" from "the file has no row". A drop-in that does not parse now names
+  its path in the debug trace instead of costing its rates silently.
 - **A checked DNS address was pinned for the life of the process** (gh #629 §3).
   The resolver that keeps a request on the address the grant check approved had
   no expiry, so a provider that moved behind its CDN kept being dialled at its

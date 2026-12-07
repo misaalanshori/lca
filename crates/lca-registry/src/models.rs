@@ -16,6 +16,19 @@
 //! 4. Nothing: [`lookup`] returns `None`, and the caller records tokens only.
 //!    A rate nobody verified is never invented.
 //!
+//! ## Initialization order (gh #631)
+//!
+//! The data home is a **prerequisite** of the user drop-in: [`set_user_data_dir`]
+//! parses `<home>/catalogs/models.json` and stores the result, so the catalog is
+//! built from the home rather than assembled from two cells set at different
+//! times. A lookup made before the home is known answers from the embedded
+//! catalog and caches nothing, so it can never latch "no user catalog" for the
+//! rest of the process. [`user_home_is_known`] lets an early caller say which of
+//! the two `None`s it got.
+//!
+//! The first `set_user_data_dir` wins: a session's home does not change mid-run,
+//! and a silently swapped catalog would change prices under the user.
+//!
 //! ## Lookup key
 //!
 //! [`lookup`] takes a *provider id* (`openai`, `groq`, `opencode-go`) and a
@@ -182,33 +195,80 @@ pub fn user_catalog_path(data_dir: &Path) -> PathBuf {
     data_dir.join("catalogs").join("models.json")
 }
 
-/// The data home a lookup reads a user catalog from, or `None` for the
-/// embedded catalog alone.
+/// The user drop-in, **built from the data home it names** (gh #631).
 ///
-/// `lca-core` sets this once per session from its own `data_dir`, so the
-/// registry never guesses a home directory and a sandboxed host (or the SDK)
-/// controls exactly which file wins. An unset cell is the embedded catalog
-/// and nothing else, which is the right answer for a test.
-static USER_DATA_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// The home is a *prerequisite* of the catalog, not a field set later: this
+/// value is produced by [`set_user_data_dir`] and by nothing else, so a lookup
+/// that runs before the home is known cannot latch "there is no user catalog"
+/// for the rest of the process. It reads the embedded catalog, which is the
+/// honest answer at that moment, and the next lookup - after the home arrives -
+/// includes the drop-in.
+///
+/// `catalog` is `None` when the home holds no readable `catalogs/models.json`;
+/// that is "there is no user row", a fact about the file, not "not yet".
+struct UserCatalog {
+    catalog: Option<Catalog>,
+}
+
+/// The user drop-in for this process, if a data home has been established.
+///
+/// Only [`set_user_data_dir`] writes this, and it writes the catalog it parsed
+/// from the home it was given (gh #631: the old shape cached a second
+/// `OnceLock` over a *late* home, so a lookup before the home was set latched
+/// `None` permanently while `set_user_data_dir` still reported success).
+static USER: OnceLock<UserCatalog> = OnceLock::new();
 
 /// Point the user-catalog lookup at `data_dir` for the life of the process.
 ///
 /// The first call wins: the later ones are ignored, because a session's data
 /// home does not change mid-run and a silently swapped catalog would make
 /// costs change under the user. Returns whether this call set the home.
+///
+/// **Call this before anything prices a model** if the drop-in matters: the
+/// catalog is read here, from this home, so the order is not something a later
+/// caller can repair. It is not lost if a lookup ran first, though - see
+/// [`user_catalog`].
+///
+/// A malformed drop-in is not fatal (the embedded catalog still answers) and is
+/// named in the debug trace, so a typo costs a user their rates visibly rather
+/// than silently.
 pub fn set_user_data_dir(data_dir: impl Into<PathBuf>) -> bool {
-    USER_DATA_DIR.set(Some(data_dir.into())).is_ok()
+    let path = user_catalog_path(&data_dir.into());
+    let catalog = parse_catalog_file(&path);
+    let summary = if catalog.is_some() {
+        "loaded"
+    } else {
+        "absent or unparsable"
+    };
+    if USER.set(UserCatalog { catalog }).is_err() {
+        return false;
+    }
+    lca_debug::emit(
+        lca_debug::Domain::Registry,
+        "models.user_catalog",
+        &format!("{}: {summary}", path.display()),
+    );
+    true
+}
+
+/// Whether a data home has been established for this process yet.
+///
+/// A caller that looks a model up at startup can tell "the drop-in is not there"
+/// from "the drop-in cannot be read yet" with this, instead of reading a `None`
+/// as the final answer (gh #631).
+#[must_use]
+pub fn user_home_is_known() -> bool {
+    USER.get().is_some()
 }
 
 /// The user catalog this process reads, if any.
+///
+/// `None` means "no data home yet, or the home holds no readable drop-in"; it is
+/// **never cached as a miss**, so a call made before [`set_user_data_dir`]
+/// answers `None` and the call made after it answers with the file (gh #631).
 #[must_use]
 pub fn user_catalog() -> Option<&'static Catalog> {
-    static USER: OnceLock<Option<Catalog>> = OnceLock::new();
-    USER.get_or_init(|| {
-        let path = USER_DATA_DIR.get()?.as_ref()?;
-        parse_catalog_file(&user_catalog_path(path))
-    })
-    .as_ref()
+    USER.get()?.catalog.as_ref()
 }
 
 fn parse_catalog_file(path: &Path) -> Option<Catalog> {
@@ -224,6 +284,11 @@ fn parse_catalog_file(path: &Path) -> Option<Catalog> {
 /// free in *where* it happens: a caller that prices its first turn pays it inside
 /// that turn. A front end that resolves a model at startup should call this
 /// once there, so the first turn's timing is predictable.
+///
+/// Call it **after** [`set_user_data_dir`] for the drop-in to be included; the
+/// user catalog is read then, so a `warm()` that runs first warms only the
+/// embedded catalog and leaves the drop-in to be read when the home arrives
+/// (nothing is latched, gh #631).
 ///
 /// Idempotent and cheap after the first call (both catalogs are cached in
 /// `OnceLock`s). A caller that never prices anything pays nothing.

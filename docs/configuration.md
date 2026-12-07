@@ -502,6 +502,18 @@ ones (`openai`, `anthropic`, `groq`, `opencode-go`, `openrouter`, ...).
 There is no runtime fetch: the catalog is build-time data only, which is
 what keeps FR-CFG-3 true. Refreshing it means a new build.
 
+**Initialization order (gh #631).** The data home is a *prerequisite* of the
+drop-in, not a setting applied afterwards. `set_user_data_dir` reads
+`<data>/catalogs/models.json` and stores the parsed catalog with it, so a lookup
+made before the home is known answers from the embedded catalog and caches
+nothing - it cannot latch "there is no user catalog" for the rest of the
+process, which the old two-cell shape did permanently while still reporting the
+home as set. The first home wins (a session's home does not change mid-run, and
+a swap would change prices under the user). A drop-in that does not parse is not
+fatal: the embedded rows still answer, and the debug trace names the file and
+says it was unusable, so a typo costs its own rates visibly rather than
+silently.
+
 
 ## Calibrated accents
 

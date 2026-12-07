@@ -37,3 +37,34 @@ fn parses_and_resolutions_emit() {
         assert!(log.contains(event), "registry emits {event}:\n{log}");
     }
 }
+
+// Verifies: gh #631 - a user drop-in that does not parse is **visible**: the
+// initialisation emits the path and says the file was unusable, so a typo that
+// costs a user their rates is not silent (the embedded catalog still answers,
+// which is the documented fallback).
+#[test]
+fn an_unusable_model_drop_in_is_named_in_the_trace() {
+    let root = lca_testkit::scratch_path("debug-registry-models");
+    let _ = std::fs::remove_dir_all(&root);
+    let data = root.join("data");
+    std::fs::create_dir_all(data.join("catalogs")).expect("mkdir");
+    std::fs::write(data.join("catalogs/models.json"), "{not json").expect("write");
+    let log = capture("lca_registry=trace", || {
+        assert!(
+            lca_registry::models::set_user_data_dir(&data),
+            "the first home is accepted even when its file is junk"
+        );
+    });
+    assert!(
+        log.contains("models.user_catalog"),
+        "the emit fires:\n{log}"
+    );
+    assert!(
+        log.contains("absent or unparsable"),
+        "the emit says the file was unusable:\n{log}"
+    );
+    assert!(
+        log.contains(&data.join("catalogs/models.json").display().to_string()),
+        "the emit names the path the user must fix:\n{log}"
+    );
+}
