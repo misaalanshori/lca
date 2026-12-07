@@ -943,6 +943,11 @@ mod auth_url_tests;
 #[path = "chat_login_trail_tests.rs"]
 mod login_trail_tests;
 
+// Gh #637: one login surface at a time - a step applies to the surface that
+// owns it, and an ending step spills the trail.
+#[path = "chat_login_surface_tests.rs"]
+mod login_surface_tests;
+
 #[path = "chat_bug_tests.rs"]
 mod bug_tests;
 

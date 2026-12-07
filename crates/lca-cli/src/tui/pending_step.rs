@@ -11,12 +11,18 @@ use lca_ui::LoginNext;
 /// work off, and keeps painting. The result lands in the poll slot for
 /// `poll_login` iff no newer step or cancel intervened - the same shape
 /// `/compact` and the namespaced `.login` path already use, factored so
-/// the slow `/login` discovery and the generic identity commands share
-/// it instead of each joining `drive_blocking` on the interface thread.
+/// every writer shares it instead of each writing the slot directly.
+///
+/// **Every writer carries a ticket** (gh #637): `/login`'s discovery, a
+/// `Step::Submit`'s blocking half, a provider's identity `login`, and
+/// `/model`'s endpoint consent all run through [`PendingStep::run`]. Before
+/// this, three of the four wrote the slot raw, so a cancelled attempt's late
+/// error - or its modal - landed on whatever the user had opened since.
 ///
 /// The slot and counter are caller-owned Arcs (the interface passes its
 /// own `login_pending` generation pair), so this stays testable without
 /// a whole `Ui`.
+#[derive(Clone)]
 pub(super) struct PendingStep {
     slot: Arc<std::sync::Mutex<Option<LoginNext>>>,
     generation: Arc<std::sync::atomic::AtomicU64>,
@@ -38,49 +44,71 @@ impl PendingStep {
             + 1
     }
 
-    /// Run `work` for a generation ticket, delivering its answer unless a
-    /// newer step or a cancel superseded it meanwhile.
-    pub(super) fn run(&self, ticket: u64, work: impl FnOnce() -> LoginNext + Send + 'static) {
-        let step = PendingStep {
-            slot: self.slot.clone(),
-            generation: self.generation.clone(),
-        };
+    /// Run `work` for a generation ticket, delivering its answer (when it has
+    /// one) unless a newer step or a cancel superseded it meanwhile.
+    ///
+    /// `work` gets the step so a closure with a **side effect** of its own (the
+    /// endpoint consent's discovered model rows) can ask
+    /// [`is_current`](Self::is_current) before writing it: a side effect that
+    /// outlives its ticket is the same stale-latch class as a late toast.
+    pub(super) fn run(
+        &self,
+        ticket: u64,
+        work: impl FnOnce(&PendingStep) -> Option<LoginNext> + Send + 'static,
+    ) {
+        let step = self.clone();
         // Its own thread: the caller never joins it (QA-016 - a slow
         // provider call must not freeze the interface thread).
         std::thread::spawn(move || {
-            let next = work();
-            step.deliver(ticket, next);
+            if let Some(next) = work(&step) {
+                step.deliver(ticket, next);
+            }
         });
     }
 
     /// Deliver a finished step unless it is stale.
+    ///
+    /// The generation is read **under the slot's lock**, the same lock
+    /// [`cancel`](Self::cancel) takes: a delivery that raced a cancel cannot
+    /// slip its value in after the cancel cleared the slot.
     pub(super) fn deliver(&self, ticket: u64, next: LoginNext) {
+        let mut slot = lock(&self.slot);
         if self.generation.load(std::sync::atomic::Ordering::SeqCst) != ticket {
             return;
         }
-        *self
-            .slot
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(next);
+        *slot = Some(next);
     }
 
-    /// Cancel: any in-flight step's delivery is dropped on arrival, so
-    /// Escape during a slow discovery reports the cancel, never a
-    /// stale picker.
+    /// Whether `ticket` is still the live generation: the guard a work closure
+    /// uses before a side effect of its own.
+    pub(super) fn is_current(&self, ticket: u64) -> bool {
+        let _slot = lock(&self.slot);
+        self.generation.load(std::sync::atomic::Ordering::SeqCst) == ticket
+    }
+
+    /// Cancel: any in-flight step's delivery is dropped on arrival, and a step
+    /// that already landed is cleared - so Escape during a slow discovery
+    /// reports the cancel, never a stale picker or a stale error.
     pub(super) fn cancel(&self) {
+        let mut slot = lock(&self.slot);
         self.generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *slot = None;
     }
 
     /// Take a landed step (tests use this; the interface polls the slot
     /// itself through `poll_login`).
     #[cfg(test)]
     pub(super) fn take(&self) -> Option<LoginNext> {
-        self.slot
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
+        lock(&self.slot).take()
     }
+}
+
+/// Lock a mutex, recovering a poisoned guard rather than panicking.
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]
@@ -207,14 +235,18 @@ mod tests {
     /// The discovery work the `/login` step runs: gather the fake's
     /// options off-thread (a `drive_blocking` bridge like [`Ui::gather`]
     /// uses) and open the picker over them.
-    fn discovery(fake: Arc<SlowFake>) -> impl FnOnce() -> lca_ui::LoginNext + Send + 'static {
-        move || {
+    fn discovery(
+        fake: Arc<SlowFake>,
+    ) -> impl FnOnce(&PendingStep) -> Option<lca_ui::LoginNext> + Send + 'static {
+        move |_| {
             let options = lca_core::drive_blocking(async move { fake.login_options().await })
                 .unwrap_or_default();
             if options.is_empty() {
-                return lca_ui::LoginNext::Message("nothing to sign in to".to_string());
+                return Some(lca_ui::LoginNext::Message(
+                    "nothing to sign in to".to_string(),
+                ));
             }
-            lca_ui::LoginNext::Picker {
+            Some(lca_ui::LoginNext::Picker {
                 options: options
                     .into_iter()
                     .map(|option| lca_ui::PickerOption {
@@ -224,7 +256,7 @@ mod tests {
                         hint: option.host,
                     })
                     .collect(),
-            }
+            })
         }
     }
 
@@ -287,6 +319,73 @@ mod tests {
         step.cancel();
         step.deliver(ticket, lca_ui::LoginNext::Message("stale".to_string()));
         assert!(step.take().is_none(), "stale delivery is dropped");
+    }
+
+    // Verifies: gh #637 item 2 - **a cancelled attempt's late error cannot pop
+    // over the live one.** The reachable sequence: `/codex.login`, `Esc`,
+    // `/login`; the first attempt's worker finishes after the second started,
+    // and before gh #637 it wrote the slot directly (no generation), so its
+    // error became a toast over the new picker.
+    //
+    // Mutation: dropping the generation check from `deliver` (or writing the
+    // slot directly from a writer) reddens this row.
+    #[test]
+    fn a_cancelled_login_attempt_cannot_pop_its_error() {
+        let step = step();
+        let abandoned = step.issue();
+        step.cancel(); // Esc: supersede the attempt and clear what it landed.
+        let live = step.issue(); // `/login` again: a new ticket.
+        step.deliver(
+            abandoned,
+            lca_ui::LoginNext::Message("login failed: 401 unauthorized".to_string()),
+        );
+        assert!(
+            step.take().is_none(),
+            "the abandoned attempt's error must not answer the live one"
+        );
+        step.deliver(live, lca_ui::LoginNext::Message("picker".to_string()));
+        match step.take() {
+            Some(lca_ui::LoginNext::Message(text)) => assert_eq!(text, "picker"),
+            other => panic!("the live attempt still answers, got {other:?}"),
+        }
+    }
+
+    // Verifies: gh #637 item 2 - **a cancel clears a step that already landed.**
+    // The other half of the race: the worker finished and wrote the slot before
+    // the Escape arrived, but the interface had not polled it yet. Without the
+    // clear, the cancelled flow's modal pops on the next tick.
+    //
+    // Mutation: `cancel` bumping the generation without clearing the slot
+    // reddens this row.
+    #[test]
+    fn cancel_clears_a_step_that_already_landed() {
+        let step = step();
+        let ticket = step.issue();
+        step.deliver(
+            ticket,
+            lca_ui::LoginNext::Message("landed, not polled".to_string()),
+        );
+        step.cancel();
+        assert!(
+            step.take().is_none(),
+            "a cancel clears a landed step, so it cannot pop after Escape"
+        );
+    }
+
+    // Verifies: gh #637 item 2 - a writer's own side effect is gated by the same
+    // ticket. `/model`'s endpoint consent writes the discovered rows beside its
+    // step; rows that outlived their attempt would pop the model picker later.
+    #[test]
+    fn a_side_effect_is_gated_by_its_ticket_too() {
+        let step = step();
+        let abandoned = step.issue();
+        step.cancel();
+        assert!(
+            !step.is_current(abandoned),
+            "a cancelled ticket is not current, so a side effect is skipped"
+        );
+        let live = step.issue();
+        assert!(step.is_current(live), "and a fresh ticket is");
     }
 
     // Verifies: #102 - generations order overlapping steps: only the

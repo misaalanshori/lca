@@ -6,6 +6,32 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Fixed
+- **After one `/reload`, `/compact` summarised with a model and budget the
+  session no longer used** (gh #637). The reload built a fresh
+  `ProviderBackend` for the reloaded `CompactionDefault` engine while the
+  interface kept the startup `Arc`, so every later `/model` moved the dead copy:
+  the summary was written by the pre-reload model at the pre-reload token limit,
+  forever. The session's compaction backend now has one owner
+  (`lca_core::ext_provider::BackendSlot`): the engine's `completion` import reads
+  it at call time, the turn's nested-completion backend is the same slot, and
+  `/model`, a provider switch, a login's model refresh and `/reload` all go
+  through it, so a reload replaces the value instead of leaving one behind.
+  `docs/tui.md` carries the rule.
+- **A cancelled login attempt could answer the next one, and a login step could
+  land on another modal** (gh #637). Three background writers (`Step::Submit`,
+  a provider's identity `login`, and `/model`'s endpoint consent) assigned the
+  shared login slot directly, with no generation, so `/codex.login` -> `Esc` ->
+  `/login` could land the first attempt's late error over the second - and
+  `login_options` clearing a `login_cancelled` latch made that stale result read
+  as live. Every writer now carries a `PendingStep` ticket, a cancel supersedes
+  the ticket *and* clears a step that already landed, and the latch is gone.
+  `apply_login_next` also closes every login surface a step does not own, so a
+  step cannot leave a `picker` open under a `grant` or stack one over another,
+  while a continuation keeps the trail and an ending step spills it. Separately,
+  an API key typed after the "paste the callback URL" hint was offered is
+  accepted as an API key: the manual branch now tests the input's shape (does it
+  parse as a redirect?) instead of a latch about the UI.
 ### Security
 - **The Windows command script was world-readable and its path was predictable**
   (gh #629 §3). A command reaches the child through a temp script; `%TEMP%` is

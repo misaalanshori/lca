@@ -104,3 +104,56 @@ back to a working terminal, because unwinding runs `Drop` too.
 - **The transcript says so**: "handed the terminal to `$EDITOR`; restored". A
   user whose screen came back mangled needs the name of the program that did it,
   and this is the only place that knows it.
+
+## Login: one generation, one surface (gh #637)
+
+A `/login` step may finish long after the user moved on - an OAuth submit waits
+out a browser callback, a provider's identity `login` polls, a discovery asks
+every installed provider. Two rules keep a finished step from answering a live
+one.
+
+- **Every writer carries a generation.** `/login` discovery, a `Step::Submit`'s
+  blocking half, a provider's identity `login`, `/usage` and `/logout`, and
+  `/model`'s endpoint consent all run through `PendingStep`: they claim a ticket,
+  and the answer lands only if that ticket is still the newest. A cancel (Escape)
+  supersedes the ticket **and** clears a step that already landed but was not
+  polled yet, so a cancelled attempt can neither pop its modal nor its error over
+  what the user opened since. There is no `login_cancelled` latch to reset: the
+  interface already says "login cancelled" itself when Escape is pressed, and a
+  latch could only misreport a later attempt's result. A work closure's own side
+  effect (the endpoint consent's discovered model rows) is gated by the same
+  ticket.
+- **A step applies to the surface that owns it.** `apply_login_next` closes every
+  login surface (`login_waiting`, `secret`, `picker`, `grant`,
+  `switch_confirm`) before the new step opens its own, so a step can neither land
+  on a picker from another attempt nor stack a grant over the flow that asked for
+  it. A step that **ends** the flow (`Message`) also drops the copy target and
+  spills the trail to the transcript; a step that **continues** it keeps the
+  trail (the multi-field journey and the manual-callback field are continuations,
+  not endings). A continuation closes surfaces at the state level rather than
+  through `overlays::dismiss`, because the host flow is not being cancelled - the
+  manual-callback field supersedes the waiting screen while the OAuth wait is
+  still live. A user-driven end (Escape, a tab switch) goes through the
+  dispatcher, which runs `cancel_login` and `end_login`.
+
+One consequence of the generation rule: two login-family commands cannot both
+answer. `/usage` issued before `/login` is dropped when the picker opens, and
+`/login`'s wait is never answered by an earlier attempt's command.
+
+## `/reload`: the value every consumer reads (gh #637)
+
+`/reload` re-runs discovery without restarting (gh #130). It rebuilds the
+registry, the agent config, the compaction backend, the keybindings and the theme
+list - and the compaction backend has **one owner**,
+`lca_core::ext_provider::BackendSlot`. The engine's `completion` import reads the
+slot at call time, the turn's nested-completion backend is the same slot, and
+every consumer that moves the backend (`/model`, a provider switch, a login's
+model refresh, `/reload`'s own budget derivation) reads it through that owner.
+A reload **replaces the value**, so it reaches an engine a running turn still
+holds; it never leaves a second `Arc` for a consumer to keep moving. Before this,
+a reload wired the fresh backend into the reloaded `CompactionDefault` while the
+interface kept the startup one, and every later `/model` moved the dead copy -
+the summary stayed on the pre-reload model and token budget forever. The
+receipt is `crates/lca-cli/tests/e2e_reload_backend_637.rs`: `/reload`, then
+`/model`, then `/compact`, asserting the summarization request carries the new
+model.

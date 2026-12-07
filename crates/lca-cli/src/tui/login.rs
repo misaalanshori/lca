@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use lca_ui::LoginNext;
 
-use super::{Ui, pending_step::PendingStep};
+use super::Ui;
 
 /// What the waiting modal shows while a background login step runs (R4).
 /// Gh #200: the waiting screen names the copy key, because over SSH
@@ -214,6 +214,11 @@ impl Ui {
     /// That runs on a background thread and the interface shows a
     /// cancellable `Waiting` state; the result arrives through
     /// [`Ui::poll_login`].
+    ///
+    /// Gh #637: the background half runs through [`PendingStep`], so it carries
+    /// the generation it belongs to. A submit cancelled with Escape (or replaced
+    /// by a new flow) can therefore never pop its own result over the live one -
+    /// `PendingStep::cancel` both bumps the generation and clears a landed step.
     fn login_apply(self: &Arc<Self>, step: crate::login::Step) -> LoginNext {
         use crate::login::Step;
         match step {
@@ -231,9 +236,10 @@ impl Ui {
                 };
                 self.begin_wait(&target);
                 let ui = self.clone();
-                std::thread::spawn(move || {
-                    let next = ui.finish_login(target, choice, kind, values);
-                    *ui.login_pending.lock().unwrap_or_else(|p| p.into_inner()) = Some(next);
+                let step = self.login_step();
+                let ticket = step.issue();
+                step.run(ticket, move |_| {
+                    Some(ui.finish_login(target, choice, kind, values))
                 });
                 LoginNext::Waiting {
                     label: WAIT_LABEL.to_string(),
@@ -254,10 +260,6 @@ impl Ui {
             .login_url_shown
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
-        *self
-            .login_cancelled
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = false;
         *self
             .login_wait_since
             .lock()
@@ -403,6 +405,12 @@ impl Ui {
 
     /// Poll the background login/identity step (R4): the interface calls
     /// this every loop tick. `Some` applies a step, `None` keeps waiting.
+    ///
+    /// Gh #637: a cancelled or superseded step is dropped by
+    /// [`PendingStep`] before it reaches here, so this no longer needs a
+    /// "was that a cancel?" flag - the interface has already said "login
+    /// cancelled" when the user pressed Escape (`Chat::end_login_with`), and a
+    /// latch here could only misreport a *later* attempt's result.
     pub(super) fn poll_login(&self) -> Option<LoginNext> {
         // A finished background step wins; clearing the handle ends the
         // wait (its manual offer and URL state go with it).
@@ -417,20 +425,6 @@ impl Ui {
                 .login_wait_since
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()) = None;
-            // A cancel the user asked for reports as a cancel; the thread's
-            // own error (`call cancelled`) would read as a failure.
-            let cancelled = {
-                let mut flag = self
-                    .login_cancelled
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                let was = *flag;
-                *flag = false;
-                was
-            };
-            if cancelled {
-                return Some(LoginNext::Message("login cancelled".to_string()));
-            }
             return Some(next);
         }
         let handle = self
@@ -438,17 +432,8 @@ impl Ui {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        let Some(handle) = handle else {
-            // #102: no step in flight and none landed - a leftover
-            // cancel flag is stale (a dropped discovery's Escape, whose
-            // delivery never arrives by design). Clear it so the next
-            // step starts clean instead of misreporting a cancel.
-            *self
-                .login_cancelled
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = false;
-            return None;
-        };
+        // No step in flight and none landed: nothing to report.
+        let handle = handle?;
         // R3: fold the auth URL into the waiting label as soon as the
         // extension asks the host to open it, so a failed auto-open still
         // leaves a copyable URL on screen.
@@ -517,16 +502,20 @@ impl Ui {
 
     /// Cancel the background step (R4): interrupt the extension, which
     /// releases a blocked `oauth_await` through the capability engine's
-    /// cancel flag (NFR-21).
+    /// cancel flag (NFR-21), and supersede the step's generation so a result
+    /// that lands later is dropped (gh #637).
     pub(super) fn cancel_login(&self) {
-        *self
-            .login_cancelled
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = true;
         // Supersede any recording step, so a slow discovery landing
         // after this Escape is dropped instead of popping a stale
-        // picker (#102).
-        PendingStep::wrap(self.login_pending.clone(), self.login_generation.clone()).cancel();
+        // picker (#102), and clear one that already landed.
+        self.login_step().cancel();
+        // The manual-offer window is over with the wait it belonged to; a
+        // hint left armed would make the *next* login look like a paste
+        // field (gh #637 item 3).
+        *self
+            .login_manual_offered
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = false;
         let handle = self
             .login_handle
             .lock()
@@ -587,7 +576,8 @@ impl Ui {
     /// Run one provider's `login` identity command on a background thread
     /// (R4): the namespaced `/antigravity.login` path is the owner's
     /// freeze. Answer with a waiting step; the result arrives through
-    /// [`Ui::poll_login`].
+    /// [`Ui::poll_login`]. Gh #637: the step carries a ticket, so a cancelled
+    /// attempt cannot answer a later one.
     pub(super) fn spawn_identity_login(self: &Arc<Self>, handle: lca_ext_native::NativeHandle) {
         *self.login_pending.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *self
@@ -599,21 +589,18 @@ impl Ui {
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
         *self
-            .login_cancelled
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = false;
-        *self
             .login_wait_since
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
         *self.login_handle.lock().unwrap_or_else(|p| p.into_inner()) = Some(handle.clone());
-        let pending = self.login_pending.clone();
         let ui = self.clone();
-        std::thread::spawn(move || {
+        let step = self.login_step();
+        let ticket = step.issue();
+        step.run(ticket, move |_| {
             use lca_core::drive_blocking;
             let name = handle.name().to_string();
             let outcome = drive_blocking(async move { handle.identity_login().await });
-            let next = match outcome {
+            Some(match outcome {
                 Ok(lca_protocol::IdentityOutcome::Ok) => {
                     // G3: the same refresh the submit flow runs - the
                     // model list is read now, not at the next startup.
@@ -629,8 +616,7 @@ impl Ui {
                     LoginNext::Message(format!("login failed: {reason}"))
                 }
                 Err(err) => LoginNext::Message(format!("login failed: {err}")),
-            };
-            *pending.lock().unwrap_or_else(|p| p.into_inner()) = Some(next);
+            })
         });
     }
 
@@ -655,14 +641,13 @@ impl Ui {
             } else {
                 names.clone()
             };
-            let step = PendingStep::wrap(ui.login_pending.clone(), ui.login_generation.clone());
+            let step = ui.login_step();
             let ticket = step.issue();
-            // A fresh step clears a stale cancel, so an Escape from an
-            // older wait never misreports this one's result.
-            *ui.login_cancelled.lock().unwrap_or_else(|p| p.into_inner()) = false;
             let worker = ui.clone();
             let argument = argument.to_string();
-            step.run(ticket, move || worker.discover_login(scope, &argument));
+            step.run(ticket, move |_| {
+                Some(worker.discover_login(scope, &argument))
+            });
             LoginNext::Waiting {
                 label: "discovering login options… (esc cancels)".to_string(),
             }
@@ -758,12 +743,17 @@ impl Ui {
     pub(super) fn login_complete(self: &Arc<Self>) -> lca_ui::LoginComplete {
         let ui = self.clone();
         Arc::new(move |provider: &str, value: &str| -> LoginNext {
-            // R4(c): while the manual fallback is open the field collects a
-            // pasted callback URL, not the next flow field.
-            if *ui
+            // R4(c): while the manual fallback is open a pasted **redirect**
+            // goes to the waiting flow. Gh #637 item 3: the test is the input's
+            // shape, not the hint's latch - an API key typed after the hint was
+            // offered is the flow's next field, not "that is not a callback
+            // URL".
+            let manual_offered = *ui
                 .login_manual_offered
                 .lock()
-                .unwrap_or_else(|p| p.into_inner())
+                .unwrap_or_else(|p| p.into_inner());
+            if crate::login::route_login_input(manual_offered, value)
+                == crate::login::LoginInputRoute::Callback
             {
                 return ui.deliver_manual_callback(value);
             }

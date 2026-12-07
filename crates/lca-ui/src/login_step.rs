@@ -18,15 +18,40 @@ use super::state::{
 /// says something (gh #239: the dock catch-all is gone, so login
 /// progress lands in the transcript).
 pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> {
+    // Whether this step is the manual-callback field of a wait that is still
+    // live. Read **before** the promotion below, which takes `login_waiting`
+    // into the trail: the field continues that wait, so its URL must stay the
+    // copy target (and the host flow must not be cancelled).
+    let manual_continuation =
+        matches!(next, LoginNext::Secret { .. }) && state.login_waiting.is_some();
     // Gh #398 gap 2: a step that is still on screen is finished by the arrival
     // of the next one, so it becomes history before the new step takes over.
     // Appending here - at the one place a step enters the interface - is what
     // makes the trail complete rather than best-effort: no step can clear
     // another without first being recorded.
     promote_pending_step(state);
-    // One step owns the screen at a time: entering one clears the others.
-    // `Waiting` is the exception that must not clear a manual-callback
-    // secret field, so it only sets the waiting label.
+    // Gh #637 item 4: **one** login surface at a time, and it is the surface
+    // this step opens. Each variant below installs its own; every other one is
+    // closed first, so a step can neither land on a surface from another attempt
+    // (a `picker` left open under a `Secret`) nor stack (`secret` + `grant`).
+    //
+    // This is state-level closing, not a user dismissal: a step superseding a
+    // surface is the *same* flow continuing, so the host's flow must keep
+    // running. The manual-callback field is exactly that case - it supersedes
+    // the waiting screen while the OAuth wait is still live, and calling
+    // `cancel_login` here would interrupt the wait the user is completing. A
+    // user-driven end goes through `overlays::dismiss` instead, which runs
+    // `cancel_login` and [`end_login`].
+    close_login_surfaces(state);
+    // The step's sign-in URL belongs to the wait on screen: a new `Waiting`
+    // installs its own, the manual-callback field keeps the one the user is
+    // about to paste against, and anything else has ended that wait - so the
+    // copy target goes rather than hijacking Ctrl+X in every other tab (gh
+    // #636 §3's leak, reached from the continuation side).
+    if !manual_continuation && !matches!(next, LoginNext::Waiting { .. }) {
+        state.auth_url = None;
+        state.url_copied_at = None;
+    }
     match next {
         LoginNext::Message(text) => {
             // Gh #398 gap 2: a `Message` ends the flow. The trail is left in
@@ -34,7 +59,6 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             // ([`take_login_trail`]) rather than concatenated onto this text:
             // the trail is what happened, this message is what it amounted to,
             // and a reader wants them as two lines.
-            state.login_waiting = None;
             Some(sanitize_block(&text))
         }
         LoginNext::Secret {
@@ -42,7 +66,6 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             label,
             masked,
         } => {
-            state.login_waiting = None;
             state.secret = Some(SecretPrompt {
                 provider,
                 label,
@@ -52,7 +75,6 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             None
         }
         LoginNext::Picker { options } => {
-            state.login_waiting = None;
             if options.is_empty() {
                 Some("nothing to sign in to".to_string())
             } else {
@@ -64,7 +86,6 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             }
         }
         LoginNext::ConfirmSwitch { provider, prompt } => {
-            state.login_waiting = None;
             state.switch_confirm = Some(SwitchPrompt { provider, prompt });
             None
         }
@@ -73,7 +94,6 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             host,
             prompt,
         } => {
-            state.login_waiting = None;
             state.grant = Some(GrantPrompt {
                 provider,
                 host,
@@ -232,10 +252,24 @@ pub fn end_login(state: &mut UiState) -> Option<String> {
     // joins the trail before the spill - otherwise cancelling a `Waiting` step
     // would lose exactly the URL the user was looking at.
     promote_pending_step(state);
-    state.secret = None;
+    close_login_surfaces(state);
     state.auth_url = None;
     state.url_copied_at = None;
     take_login_trail(state)
+}
+
+/// Close every login surface (gh #637 item 4).
+///
+/// One list for the two ways a flow's surfaces go away: a step replacing them
+/// (a continuation) and [`end_login`] (Esc, a tab switch, an answered grant).
+/// Adding a surface to [`UiState`] without adding it here would let it stack,
+/// which is the defect this exists for.
+fn close_login_surfaces(state: &mut UiState) {
+    state.login_waiting = None;
+    state.secret = None;
+    state.picker = None;
+    state.switch_confirm = None;
+    state.grant = None;
 }
 
 impl crate::chat::Chat {

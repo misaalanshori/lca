@@ -320,8 +320,8 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
 }
 
 /// End a login flow the way its own `escape` does (gh #636 §3): the host's
-/// `cancel_login`, then `login_step::end_login` (which spills the trail and, the
-/// important half, clears `world.auth_url`).
+/// `cancel_login`, then `login_step::end_login` (which spills the trail, clears
+/// `world.auth_url`, and closes every login surface at once - gh #637 item 4).
 fn end_login(chat: &mut Chat) {
     if let Some(cancel) = chat.world.options.hooks.cancel_login.clone() {
         cancel();
@@ -329,10 +329,6 @@ fn end_login(chat: &mut Chat) {
     if let Some(trail) = crate::state::end_login(&mut chat.world) {
         chat.say(trail);
     }
-    chat.world.secret = None;
-    chat.world.grant = None;
-    chat.world.switch_confirm = None;
-    chat.world.picker = None;
 }
 
 impl Chat {

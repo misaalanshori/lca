@@ -59,6 +59,10 @@ mod tab_ownership;
 // launch's trust question is answered before anything opens.
 #[path = "636-auto-approve-record.rs"]
 mod auto_approve_record;
+// Gh #637 slice 2: one login generation for every writer, and one owner for
+// the compaction backend `/reload` replaces.
+#[path = "637-login-generation.rs"]
+mod login_generation;
 // The README's ABI line and ADR count drifted while the docs gate stayed green
 // (2026-12-03, no issue): the rows that pin the current-state facts a reader
 // meets first, read against the constant and the directory rather than a

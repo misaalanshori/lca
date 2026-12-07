@@ -391,24 +391,25 @@ impl Ui {
                 .unwrap_or_else(|poison| poison.into_inner())
                 .clear();
         }
-        let step = super::pending_step::PendingStep::wrap(
-            self.login_pending.clone(),
-            self.login_generation.clone(),
-        );
+        let step = self.login_step();
         let ticket = step.issue();
         let registry = self.registry();
         let command = name.to_string();
         let argument = argument.to_string();
         let live = self.live_name();
-        step.run(ticket, move || {
-            match registry
-                .invoke_generic(&command, &argument, &live)
-                .as_deref()
-            {
-                Some([CommandEffect::ShowWidget(text)]) => lca_ui::LoginNext::Message(text.clone()),
-                Some(_) => lca_ui::LoginNext::Message(format!("{command} done")),
-                None => lca_ui::LoginNext::Message(crate::no_model_message(&live)),
-            }
+        step.run(ticket, move |_| {
+            Some(
+                match registry
+                    .invoke_generic(&command, &argument, &live)
+                    .as_deref()
+                {
+                    Some([CommandEffect::ShowWidget(text)]) => {
+                        lca_ui::LoginNext::Message(text.clone())
+                    }
+                    Some(_) => lca_ui::LoginNext::Message(format!("{command} done")),
+                    None => lca_ui::LoginNext::Message(crate::no_model_message(&live)),
+                },
+            )
         });
         CommandEffect::ShowWidget(
             match name {
@@ -690,7 +691,13 @@ impl Ui {
             return true; // already asking
         }
         let ui = self.clone();
-        std::thread::spawn(move || {
+        // Gh #637: the consent step carries a ticket like every other login
+        // writer. Its side effects (the discovered rows) are written only while
+        // the ticket is live - rows that outlived their attempt would pop the
+        // model picker over whatever the user is doing now.
+        let step = self.login_step();
+        let ticket = step.issue();
+        step.run(ticket, move |step| {
             let session = ui.session();
             let mut prompt = super::SessionPrompt {
                 slot: ui.prompt_slot.clone(),
@@ -743,18 +750,18 @@ impl Ui {
                         // `--allow-host` uses): say what that granted.
                         let session_only =
                             crate::lock(&ui.grants).session_net_pattern(&ui.cwd, &host);
-                        *ui.pending_models.lock().unwrap_or_else(|p| p.into_inner()) = Some(rows);
+                        if step.is_current(ticket) {
+                            *ui.pending_models.lock().unwrap_or_else(|p| p.into_inner()) =
+                                Some(rows);
+                        }
                         session_only.then(|| {
                             format!("{host} allowed for this session - a new run asks again")
                         })
                     }
                 }
             };
-            if let Some(message) = message {
-                *ui.login_pending.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some(lca_ui::LoginNext::Message(message));
-            }
             in_flight.store(false, std::sync::atomic::Ordering::SeqCst);
+            message.map(lca_ui::LoginNext::Message)
         });
         true
     }

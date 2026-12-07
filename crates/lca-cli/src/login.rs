@@ -58,6 +58,34 @@ pub fn split_device_code(url: &str) -> (String, Option<String>) {
     (page.to_string(), Some(code.to_string()))
 }
 
+/// What a `/login` field's Enter does while the manual-callback hint is up
+/// (gh #637 item 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginInputRoute {
+    /// A pasted OAuth redirect: deliver it to the waiting flow.
+    Callback,
+    /// Anything else: the flow's own next field, whatever the user typed.
+    Flow,
+}
+
+/// Route a typed `/login` value by its **shape**, not by whether the hint is on
+/// screen (gh #637 item 3).
+///
+/// The defect this replaces: `login_complete` branched on
+/// `login_manual_offered` (a latch about the UI) *before* the flow, so once the
+/// 8-second "nothing in the browser?" hint had been offered - even for a wait
+/// the user then abandoned - the next login's API key was rejected as "that is
+/// not a callback URL", and the latch stayed set. A hint being shown must not
+/// change what input is accepted: a value that parses as a redirect is a
+/// callback, and anything else is the flow's business.
+pub fn route_login_input(manual_offered: bool, value: &str) -> LoginInputRoute {
+    if manual_offered && parse_callback(value).is_some() {
+        LoginInputRoute::Callback
+    } else {
+        LoginInputRoute::Flow
+    }
+}
+
 /// Parse an OAuth redirect callback (R4(c)'s manual fallback): the query
 /// of a pasted callback URL, or a bare query string, into the `(name,
 /// value)` pairs `oauth_await` would have delivered from the loopback
@@ -345,6 +373,67 @@ mod tests {
             fields: fields.iter().map(|f| (*f).to_string()).collect(),
             extras: BTreeMap::new(),
         }
+    }
+
+    // Verifies: gh #637 item 3 - **an API key is accepted after the manual hint
+    // was offered.** The defect: `login_complete` branched on
+    // `login_manual_offered` before the flow, so a hint left over from an
+    // abandoned wait rejected `sk-...` as "that is not a callback URL" - and kept
+    // the latch set. The branch now tests the input's shape, so a key is the
+    // flow's next field and the flow takes it.
+    //
+    // Mutation: routing on the latch (`if manual_offered { callback }`)
+    // reddens this row.
+    #[test]
+    fn an_api_key_is_accepted_after_the_manual_hint_was_offered() {
+        assert_eq!(
+            route_login_input(true, "sk-live-0123456789"),
+            LoginInputRoute::Flow,
+            "a key is not a redirect, so it is the flow's own next field"
+        );
+        // And the flow really accepts it: the route the host takes is
+        // `flow.push`, which fills the pending option's declared field.
+        let mut flow = LoginFlow::new();
+        let _ = flow.offer(vec![(
+            "openai-compatible".to_string(),
+            option("openai", &["api-key"]),
+        )]);
+        let _ = flow.pick("openai-compatible", "openai");
+        match flow.push("openai-compatible", "sk-live-0123456789") {
+            Step::Submit { values, .. } => assert_eq!(
+                values.get("api-key").map(String::as_str),
+                Some("sk-live-0123456789"),
+                "the typed key reached the submit, not a callback error"
+            ),
+            Step::Next(other) => panic!("the key must complete the field list, got {other:?}"),
+        }
+    }
+
+    // Verifies: gh #637 item 3 - **a pasted callback is still accepted there.**
+    // The inverse of the row above, so the fix cannot be "accept everything":
+    // while the hint is up, a redirect is delivered to the waiting flow, and
+    // without the hint the same text is an ordinary value (typing a base URL
+    // must not be mistaken for a callback).
+    //
+    // Mutation: dropping `parse_callback` from the route reddens this row.
+    #[test]
+    fn a_pasted_callback_is_still_accepted_there() {
+        let redirect = "http://127.0.0.1:1455/callback?code=abc123&state=xyz";
+        assert_eq!(
+            route_login_input(true, redirect),
+            LoginInputRoute::Callback,
+            "a redirect is the manual fallback's input"
+        );
+        assert_eq!(
+            route_login_input(false, redirect),
+            LoginInputRoute::Flow,
+            "without the hint the same text is a normal field value"
+        );
+        assert_eq!(
+            route_login_input(true, "https://api.example.test/v1"),
+            LoginInputRoute::Flow,
+            "a bare endpoint is not a callback: there is no query to deliver"
+        );
     }
 
     // Gh #188: the host synthesizes nothing. An empty option set

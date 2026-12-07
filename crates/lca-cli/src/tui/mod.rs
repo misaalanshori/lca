@@ -46,6 +46,7 @@ mod model_select;
 // view, the registry adapters).
 mod open;
 mod pending_step;
+use pending_step::PendingStep;
 mod persona;
 // Gh #543: the CLI's own prompt surfaces (`SessionPrompt`, `SessionDialogs`).
 mod prompt_dialogs;
@@ -325,9 +326,6 @@ pub(crate) struct Ui {
     /// R4: when the current wait began (the manual offer follows a quiet
     /// period).
     login_wait_since: Arc<Mutex<Option<std::time::Instant>>>,
-    /// R4: Escape cancelled the current wait, so its background result is
-    /// ours to report as a cancel rather than as a failure.
-    login_cancelled: Arc<Mutex<bool>>,
     /// The MCP session manager (gh #53): files, bridge, and actions.
     /// The cell swaps on `/reload`; the bridge rebuilds in place.
     mcp: Arc<Mutex<Arc<lca_mcp::manager::McpManager>>>,
@@ -428,6 +426,18 @@ impl Ui {
     /// The current extension registry (gh #130).
     fn registry(&self) -> Arc<ExtensionRegistry> {
         crate::lock(&self.registry).clone()
+    }
+
+    /// The session's one pending login/identity step (gh #637).
+    ///
+    /// **Every** writer issues a ticket and delivers through this - `/login`'s
+    /// discovery, a `Step::Submit`'s blocking half, a provider's identity
+    /// `login`, `/usage`/`/logout`, and `/model`'s endpoint consent. A writer
+    /// that assigns `login_pending` directly has no generation, so its late
+    /// answer lands on whatever the user opened since; this is the only seam
+    /// that prevents it.
+    fn login_step(&self) -> PendingStep {
+        PendingStep::wrap(self.login_pending.clone(), self.login_generation.clone())
     }
 
     /// Whether the user asked to quit while startup was still loading
@@ -693,10 +703,9 @@ impl Ui {
         // The turn's nested-completion backend (#49) is the same owner: a tool
         // guest asking for a completion follows the live model too, so `/model`
         // after `/reload` moves both readers with one `set_model`.
-        let completion_backend: Option<Arc<dyn lca_tools::CompletionBackend>> =
-            backend.current().map(|_| {
-                Arc::new(backend.clone()) as Arc<dyn lca_tools::CompletionBackend>
-            });
+        let completion_backend: Option<Arc<dyn lca_tools::CompletionBackend>> = backend
+            .current()
+            .map(|_| Arc::new(backend.clone()) as Arc<dyn lca_tools::CompletionBackend>);
         crate::apply_enablement(&mut registry, |name| {
             lock(&grants).extension_enabled(cwd, name) == Some(false)
         });
@@ -859,7 +868,6 @@ impl Ui {
             login_manual_offered: Arc::new(Mutex::new(false)),
             login_url_shown: Arc::new(Mutex::new(None)),
             login_wait_since: Arc::new(Mutex::new(None)),
-            login_cancelled: Arc::new(Mutex::new(false)),
             mcp: Arc::new(Mutex::new(mcp_manager)),
             mcp_warnings: Arc::new(mcp_warnings),
         })
