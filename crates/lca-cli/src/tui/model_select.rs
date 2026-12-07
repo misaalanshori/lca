@@ -172,6 +172,7 @@ impl Ui {
             .unwrap_or_else(|p| p.into_inner())
             .id
             .clone();
+        let current_backend = self.backend.current();
         let effect = model_effect_on(
             &models,
             &identity,
@@ -179,7 +180,7 @@ impl Ui {
             argument,
             Some(&self.model_cell),
             Some(&self.label_cell),
-            self.provider_backend.as_ref(),
+            current_backend.as_ref(),
         );
         // Keep the footer's window in step with the choice.
         let chosen = self
@@ -194,13 +195,13 @@ impl Ui {
         // Gh #594: the compaction backend's budget follows the model this pick
         // landed on. A same-provider switch reaches here (the cross-provider one
         // is re-derived in `apply_provider_switch`, which moves the provider too).
-        if resolves && let Some(backend) = self.provider_backend.as_ref() {
+        if resolves && let Some(backend) = self.backend.current() {
             let max_output = models
                 .iter()
                 .find(|model| model.id == chosen.id)
                 .map_or(0, |model| model.max_tokens);
             super::apply_summarization_budget(
-                backend,
+                &backend,
                 &crate::lock(&self.config),
                 chosen.window,
                 max_output,
@@ -348,14 +349,14 @@ impl Ui {
             .unwrap_or_else(|p| p.into_inner()) = u64::from(window);
         *self.label_cell.lock().unwrap_or_else(|p| p.into_inner()) =
             format!("{identity}/{model_id}");
-        if let Some(backend) = self.provider_backend.as_ref() {
+        if let Some(backend) = self.backend.current() {
             backend.set_provider(provider.clone());
             backend.set_model(model_id.to_string());
             // Gh #594: a pick from another provider moves the model window too,
             // so the summarization budget is re-derived from the window this
             // switch resolved (never inherited from the provider it left).
             super::apply_summarization_budget(
-                backend,
+                &backend,
                 &crate::lock(&self.config),
                 window,
                 max_output,

@@ -306,6 +306,61 @@ pub fn summarization_budget(
     }
 }
 
+/// The one owner of the session's compaction backend (gh #637).
+///
+/// A slot, not an `Arc<ProviderBackend>` captured at registration: the
+/// compaction engine's `completion` import reads the value **at call time**,
+/// and every consumer that moves the backend (`/model`, a provider switch, a
+/// login's model refresh, `/reload`) reads it from here too. `/reload`
+/// **replaces** the value; it never leaves a second `Arc` alive for a consumer
+/// to keep moving. The defect this exists for: a reload built a fresh backend
+/// for the reloaded engine while the interface kept the startup one, so every
+/// later `/model` moved a backend nothing read - the summarization stayed
+/// frozen on the pre-reload model and budget forever.
+///
+/// `Clone` is cheap and shared: every holder sees the same value.
+#[derive(Clone, Default)]
+pub struct BackendSlot(Arc<std::sync::Mutex<Option<Arc<ProviderBackend>>>>);
+
+impl BackendSlot {
+    /// An owner with nothing installed yet (before registration, or in a
+    /// build without the bundled compaction strategy).
+    pub fn new() -> BackendSlot {
+        BackendSlot::default()
+    }
+
+    /// Make `backend` the value the slot answers with. Replacing a value is a
+    /// reload or a switch, never a second owner.
+    pub fn install(&self, backend: Arc<ProviderBackend>) {
+        *lock(&self.0) = Some(backend);
+    }
+
+    /// The backend consumers move now, if any. The `Arc` is a read of the
+    /// owner, not a copy of it: a later `install` supersedes it.
+    pub fn current(&self) -> Option<Arc<ProviderBackend>> {
+        lock(&self.0).clone()
+    }
+}
+
+impl lca_tools::CompletionBackend for BackendSlot {
+    fn complete(
+        &self,
+        messages: &[lca_protocol::ChatMessage],
+    ) -> Result<(String, lca_protocol::Usage), lca_tools::CompletionError> {
+        // Clone under the lock and call outside it: `complete` runs a provider
+        // round trip, and holding the slot for it would make a `/reload` wait
+        // on the summarization it is replacing.
+        match self.current() {
+            Some(backend) => backend.complete(messages),
+            None => Err(lca_tools::CompletionError::NoProvider),
+        }
+    }
+
+    fn take_usage(&self) -> Option<lca_protocol::Usage> {
+        self.current().and_then(|backend| backend.take_usage())
+    }
+}
+
 impl ProviderBackend {
     /// Adapt the provider the agent itself talks to. `model` follows
     /// the session's configured model; `session_id` rides as the

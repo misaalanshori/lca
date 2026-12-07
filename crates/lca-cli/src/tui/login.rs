@@ -572,10 +572,10 @@ impl Ui {
                 format!("{identity}/{}", model.id);
             // Gh #594: a login resolves this session's model, so the compaction
             // backend follows it - the same rule every other model landing runs.
-            if let Some(backend) = self.provider_backend.as_ref() {
+            if let Some(backend) = self.backend.current() {
                 backend.set_model(model.id.clone());
                 super::apply_summarization_budget(
-                    backend,
+                    &backend,
                     &crate::lock(&self.config),
                     model.context_window,
                     model.max_tokens,

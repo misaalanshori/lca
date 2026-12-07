@@ -212,8 +212,10 @@ pub(crate) struct Ui {
     /// The live theme setting (E2): the committed `/theme` pick, so
     /// `/settings` agrees with it the way it agrees on `thinking`.
     theme_cell: Arc<Mutex<String>>,
-    /// The compaction provider backend, when the bundled strategy is on.
-    provider_backend: Option<Arc<lca_core::ext_provider::ProviderBackend>>,
+    /// The compaction provider backend, behind the one owner every consumer
+    /// reads (gh #637). `/reload` installs the fresh value here; nothing keeps
+    /// a second `Arc` to move.
+    backend: lca_core::ext_provider::BackendSlot,
 
     /// Images staged for the next turn (`/attach`).
     /// Whether the interface is going away (gh #635): the same flag the
@@ -671,8 +673,15 @@ impl Ui {
             }
             None => resolve_model_id(&config, provider_is_ready, provider.as_ref()),
         };
-        let provider_backend = crate::registry::register_compaction(
+        // Gh #637: the session's **one** compaction backend owner. The
+        // registration below installs into it; every later consumer
+        // (`/model`, a login's model refresh, `/reload`'s budget) reads the
+        // value through the same slot, so a reload replaces it rather than
+        // leaving a dead copy to move.
+        let backend = lca_core::ext_provider::BackendSlot::new();
+        crate::registry::register_compaction(
             &mut registry,
+            &backend,
             &provider,
             &model_id,
             &session_id,
@@ -681,9 +690,13 @@ impl Ui {
             &grants,
             &temp_dir,
         );
-        let completion_backend: Option<Arc<dyn lca_tools::CompletionBackend>> = provider_backend
-            .clone()
-            .map(|backend| backend as Arc<dyn lca_tools::CompletionBackend>);
+        // The turn's nested-completion backend (#49) is the same owner: a tool
+        // guest asking for a completion follows the live model too, so `/model`
+        // after `/reload` moves both readers with one `set_model`.
+        let completion_backend: Option<Arc<dyn lca_tools::CompletionBackend>> =
+            backend.current().map(|_| {
+                Arc::new(backend.clone()) as Arc<dyn lca_tools::CompletionBackend>
+            });
         crate::apply_enablement(&mut registry, |name| {
             lock(&grants).extension_enabled(cwd, name) == Some(false)
         });
@@ -715,8 +728,8 @@ impl Ui {
         let max_output = model_max_output(provider.as_ref(), &model_id);
         // Gh #594: the interactive backend carries the budget its model window
         // earns, not the 4096-token stopgap the headless path already avoided.
-        if let Some(backend) = &provider_backend {
-            apply_summarization_budget(backend, &config, context_window, max_output);
+        if let Some(backend) = backend.current() {
+            apply_summarization_budget(&backend, &config, context_window, max_output);
         }
         // #39: the resolved model's image behavior reaches the tools.
         let image_policy = crate::models::image_policy_for(&provider.list_models(), &model_id);
@@ -802,7 +815,7 @@ impl Ui {
             context_window_cell: cells.context_window,
             thinking_cell: cells.thinking,
             theme_cell: Arc::new(Mutex::new(theme_setting)),
-            provider_backend,
+            backend,
             shutdown: shutdown_flag.clone(),
             pending_attachments: Arc::new(Mutex::new(
                 staged_attachments

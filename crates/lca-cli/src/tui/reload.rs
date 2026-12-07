@@ -63,8 +63,13 @@ impl Ui {
         let window = super::model_context_window(live.provider.as_ref(), &model_id);
         let image_policy = crate::models::image_policy_for(&live.provider.list_models(), &model_id);
         let session_id = crate::lock(&self.current_session).id().to_string();
-        let backend = crate::registry::register_compaction(
+        // Gh #637: `/reload` installs the freshly built backend into the one
+        // owner every consumer reads (the engine's `completion` import is the
+        // same slot), instead of wiring the new one into the extension and
+        // leaving the interface holding the startup `Arc` forever.
+        crate::registry::register_compaction(
             &mut fresh,
+            &self.backend,
             &live.provider,
             &model_id,
             &session_id,
@@ -77,6 +82,7 @@ impl Ui {
         // Gh #594: `/reload` rebuilds the backend, so it re-derives the budget
         // for the model that is live now (the config it re-read may have moved
         // the threshold or the reserve too).
+        let backend = self.backend.current();
         if let Some(backend) = &backend {
             let max_output = super::model_max_output(live.provider.as_ref(), &model_id);
             super::apply_summarization_budget(backend, &config, window, max_output);
@@ -88,7 +94,12 @@ impl Ui {
             window,
             image_policy,
             &fresh,
-            backend.map(|backend| backend as std::sync::Arc<dyn lca_tools::CompletionBackend>),
+            // #49: the nested-completion backend is the same owner, so a
+            // `/model` after this reload moves it too.
+            backend.map(|_| {
+                std::sync::Arc::new(self.backend.clone())
+                    as std::sync::Arc<dyn lca_tools::CompletionBackend>
+            }),
             &self.cwd,
             &self.flags,
             trusted,

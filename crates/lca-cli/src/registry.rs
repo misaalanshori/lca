@@ -271,11 +271,14 @@ fn extension_capabilities_for_tests(data: &Path) -> Arc<lca_tools::Capabilities>
     ))
 }
 
-/// Register the bundled compaction strategy and return its backend.
+/// Register the bundled compaction strategy against the session's backend
+/// owner (gh #637): the engine reads the slot at call time, so `/reload` can
+/// replace the value without leaving a dead copy behind.
 #[cfg(feature = "bundled-compaction-default")]
 #[allow(clippy::too_many_arguments)] // one more explicit than a regroup: every arg is used once, at one call site.
 pub(crate) fn register_compaction(
     registry: &mut ExtensionRegistry,
+    owner: &lca_core::ext_provider::BackendSlot,
     provider: &Arc<dyn Provider>,
     model_id: &str,
     session_id: &str,
@@ -283,12 +286,16 @@ pub(crate) fn register_compaction(
     shared_prompt: SharedPrompt,
     grants: &Arc<Mutex<GrantStore>>,
     temp: &Path,
-) -> Option<Arc<lca_core::ext_provider::ProviderBackend>> {
+) {
     let backend = Arc::new(lca_core::ext_provider::ProviderBackend::new(
         provider.clone(),
         model_id.to_string(),
         session_id.to_string(),
     ));
+    // Gh #637: the slot owns the value every consumer reads; the engine below
+    // gets the slot, not this `Arc`, so a reload's replacement reaches an
+    // engine a running turn still holds.
+    owner.install(backend);
     let cap = crate::extension_capabilities(
         cwd,
         "compaction-default",
@@ -299,7 +306,7 @@ pub(crate) fn register_compaction(
         lca_tools::ResourceSource::None,
         temp,
     );
-    cap.set_completion(backend.clone());
+    cap.set_completion(Arc::new(owner.clone()));
     // Gh #97: note the engine for the host-side turn-boundary reset.
     registry.note_engine("compaction-default", &cap);
     // Gh #266's seam: this runs both after `assemble`'s sweep (`Ui::new`) and on
@@ -310,13 +317,13 @@ pub(crate) fn register_compaction(
         Arc::new(compaction_default::CompactionDefault::new(cap)),
         &|name| crate::lock(grants).extension_enabled(cwd, name) == Some(false),
     );
-    Some(backend)
 }
 
 /// No bundled compaction: no backend.
 #[cfg(not(feature = "bundled-compaction-default"))]
 pub(crate) fn register_compaction(
     _registry: &mut ExtensionRegistry,
+    _owner: &lca_core::ext_provider::BackendSlot,
     _provider: &Arc<dyn Provider>,
     _model_id: &str,
     _session_id: &str,
@@ -324,8 +331,7 @@ pub(crate) fn register_compaction(
     _shared_prompt: SharedPrompt,
     _grants: &Arc<Mutex<GrantStore>>,
     _temp: &Path,
-) -> Option<Arc<lca_core::ext_provider::ProviderBackend>> {
-    None
+) {
 }
 
 #[cfg(test)]
