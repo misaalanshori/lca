@@ -371,22 +371,32 @@ fn a_refresh_that_would_duplicate_a_tool_leaves_one_entry() {
     // The collision exists at registration (version 1, planned and lost), which is
     // the case the missing watermark re-planned a second time.
     late.land_tool("shared");
+    // A second loser, on a name it also does not own: re-planning `late` must
+    // leave *this* entry's report alone (the replace is per entry, not a sweep).
+    let second = LateExt::new("second");
+    second.land_tool("shared");
     let mut registry = ExtensionRegistry::new();
     registry.register(Arc::clone(&first) as Arc<dyn ExtensionDispatch>);
     registry.register(Arc::clone(&late) as Arc<dyn ExtensionDispatch>);
+    registry.register(Arc::clone(&second) as Arc<dyn ExtensionDispatch>);
 
-    let reports = |registry: &ExtensionRegistry| -> Vec<String> {
+    let reports = |registry: &ExtensionRegistry, extension: &str| -> Vec<String> {
         registry
             .collisions()
             .into_iter()
-            .filter(|report| report.name == "shared" && report.extension == "late")
+            .filter(|report| report.name == "shared" && report.extension == extension)
             .map(|report| report.winner)
             .collect()
     };
     assert_eq!(
-        reports(&registry),
+        reports(&registry, "late"),
         vec!["first".to_string()],
         "the loss is reported once at registration"
+    );
+    assert_eq!(
+        reports(&registry, "second"),
+        vec!["first".to_string()],
+        "and once for the other entry that lost the same name"
     );
 
     // Version bumps that change no tool: the plan is the same, so its report must
@@ -396,9 +406,15 @@ fn a_refresh_that_would_duplicate_a_tool_leaves_one_entry() {
     late.land_command("probe2");
     let _ = registry.declared_tool_specs();
     assert_eq!(
-        reports(&registry),
+        reports(&registry, "late"),
         vec!["first".to_string()],
         "still one report after two re-plans"
+    );
+    assert_eq!(
+        reports(&registry, "second"),
+        vec!["first".to_string()],
+        "and the neighbour's report survived `late`'s re-plans - the replace is \
+         per entry, not a sweep of every planned report"
     );
 
     let declared: Vec<String> = registry
