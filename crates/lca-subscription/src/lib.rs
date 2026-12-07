@@ -13,6 +13,8 @@
 //! 8628. Every public path is re-exported from the crate root below, so a
 //! caller's `lca_subscription::run_login` did not move.
 
+pub mod chat_driver;
+pub mod provider_guest;
 pub mod wasm;
 
 mod credentials;
@@ -32,6 +34,7 @@ pub use lca_protocol::IdentityOutcome;
 /// The kit's error helpers, still used by the token calls below.
 pub use lca_wire_openai::json_error_message;
 
+pub use chat_driver::{ChatDriver, retry_after_of, with_retry_after};
 pub use credentials::{CredentialKind, Credentials, REFRESH_SKEW_SECS, RotationNotStored};
 pub use crypto::{percent_encode, pkce_pair};
 pub use device::{

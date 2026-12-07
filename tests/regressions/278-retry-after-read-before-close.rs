@@ -70,7 +70,7 @@ impl Target {
                     Ok(_) => panic!("anthropic: the 429 must surface"),
                 }
             }
-            Target::OpenRouter => match openrouter::ChatDriver::open(
+            Target::OpenRouter => match lca_subscription::ChatDriver::open(
                 cap,
                 "https://mock/v1/chat/completions",
                 &[],
@@ -314,7 +314,7 @@ fn a_successful_status_is_unchanged() {
                 drop(driver);
             }
             Target::OpenRouter => {
-                let driver = openrouter::ChatDriver::open(
+                let driver = lca_subscription::ChatDriver::open(
                     &cap,
                     "https://mock/v1/chat/completions",
                     &[],
@@ -360,7 +360,7 @@ fn an_auth_failure_carries_no_delay() {
                     Ok(_) => panic!("anthropic: the 401 surfaces"),
                 }
             }
-            Target::OpenRouter => match openrouter::ChatDriver::open(
+            Target::OpenRouter => match lca_subscription::ChatDriver::open(
                 &cap,
                 "https://mock/v1/chat/completions",
                 &[],

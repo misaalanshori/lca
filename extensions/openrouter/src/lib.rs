@@ -263,17 +263,32 @@ pub fn build_request(
 /// One streamed completion over capabilities: authenticate, build the
 /// chat body on the shared kit, send it, and map the SSE frames.
 /// `emit` returning `false` stops the read (FR-CONC-3).
-pub fn run_provider_stream(
-    cap: &dyn ProviderCap,
+/// Open one stream over capabilities (gh #633 slice 3): **the one function both
+/// delivery modes call.** The native path drains it through
+/// [`run_provider_stream`]; the WASM guest stores it in its `completion-stream`
+/// resource. A provider's guest and native halves cannot drift because there is
+/// only one of this.
+pub fn open_stream<'a>(
+    cap: &'a dyn ProviderCap,
     request: &CompletionRequest,
-    emit: &mut dyn FnMut(StreamEvent) -> bool,
-) -> Result<(), StreamFailure> {
+) -> Result<lca_subscription::ChatDriver<'a>, StreamFailure> {
     let (url, headers, body_bytes) = build_request(cap, request)?;
     let refs: Vec<(&str, &str)> = headers
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
-    let mut driver = ChatDriver::open(cap, &url, &refs, &body_bytes)?;
+    lca_subscription::ChatDriver::open(cap, &url, &refs, &body_bytes)
+}
+
+/// One streamed completion over capabilities: authenticate, build the
+/// chat body on the shared kit, send it, and map the SSE frames.
+/// `emit` returning `false` stops the read (FR-CONC-3).
+pub fn run_provider_stream(
+    cap: &dyn ProviderCap,
+    request: &CompletionRequest,
+    emit: &mut dyn FnMut(StreamEvent) -> bool,
+) -> Result<(), StreamFailure> {
+    let mut driver = open_stream(cap, request)?;
     while let Some(event) = driver.next_event() {
         if !emit(event?) {
             break;
@@ -281,112 +296,6 @@ pub fn run_provider_stream(
     }
     Ok(())
 }
-
-/// The SSE driver over capabilities: the openai-compatible chunk loop
-/// over the shared chat decoder.
-pub struct ChatDriver<'a> {
-    cap: &'a dyn ProviderCap,
-    /// Owns the host handle from the line after `net_request`: closed in `Drop`,
-    /// or early by `close()` on the non-2xx path (gh #577).
-    guard: lca_protocol::ResponseGuard<'a>,
-    decoder: lca_wire_openai::SseDecoder,
-    pending: std::collections::VecDeque<StreamEvent>,
-    finished: bool,
-}
-
-impl<'a> ChatDriver<'a> {
-    /// Send the request and check the status. A non-2xx response is
-    /// read (bounded) and classified by the kit.
-    pub fn open(
-        cap: &'a dyn ProviderCap,
-        url: &str,
-        headers: &[(&str, &str)],
-        body: &[u8],
-    ) -> Result<ChatDriver<'a>, StreamFailure> {
-        // Gh #577: **the guard goes on the line after the fallible call that
-        // produced the handle.** The status read and the error-body read below can
-        // both return early, and a handle outliving a failed request is a leak.
-        let handle = cap.net_request("POST", url, headers, Some(body))?;
-        let guard = lca_protocol::ResponseGuard::new(cap, handle);
-        let handle = guard.handle();
-        let status = cap.net_response_status(handle)?;
-        if !(200..300).contains(&status) {
-            let mut detail = Vec::new();
-            while let Some(chunk) = cap.net_read_body(handle, 64 * 1024)? {
-                detail.extend_from_slice(&chunk);
-                if detail.len() > 1024 * 1024 {
-                    break;
-                }
-            }
-            // Gh #278: headers before close - the host drops a response from
-            // its handle table on close, so a later read is `NotFound` and the
-            // server's `retry-after` is lost.
-            let headers = retry_after_of(cap, handle);
-            // The guard closes it here, before the failure is built; `close`
-            // consumes the guard, so `Drop` cannot close it a second time.
-            guard.close();
-            let text = String::from_utf8_lossy(&detail);
-            let message = format!(
-                "provider returned HTTP {status}: {}",
-                lca_wire_openai::json_error_message(&text)
-            );
-            let classified = lca_wire_openai::failure_for_status(status, &message);
-            return Err(StreamFailure {
-                // Only a throttle carries the token: a 401's answer is to
-                // re-authenticate, not to wait (the anthropic gating, one
-                // status set for the OpenAI-shaped family).
-                message: if matches!(status, 429 | 500 | 502 | 503 | 529) {
-                    with_retry_after(message, headers.as_deref())
-                } else {
-                    message
-                },
-                class: classified.class,
-                retryable: classified.retryable,
-            });
-        }
-        Ok(ChatDriver {
-            cap,
-            guard,
-            decoder: lca_wire_openai::SseDecoder::default(),
-            pending: std::collections::VecDeque::new(),
-            finished: false,
-        })
-    }
-
-    /// The next typed event, reading more of the body when the buffer is
-    /// empty; `None` at end of stream.
-    pub fn next_event(&mut self) -> Option<Result<StreamEvent, StreamFailure>> {
-        loop {
-            if let Some(event) = self.pending.pop_front() {
-                return Some(Ok(event));
-            }
-            if self.finished {
-                return None;
-            }
-            match self.cap.net_read_body(self.guard.handle(), 64 * 1024) {
-                Ok(Some(chunk)) => {
-                    let mut events = Vec::new();
-                    self.decoder.feed(&chunk, &mut |event| events.push(event));
-                    self.pending.extend(events);
-                }
-                Ok(None) => {
-                    self.finished = true;
-                    let mut events = Vec::new();
-                    self.decoder.finish(&mut |event| events.push(event));
-                    self.pending.extend(events);
-                }
-                Err(err) => {
-                    self.finished = true;
-                    return Some(Err(StreamFailure::from(err)));
-                }
-            }
-        }
-    }
-}
-
-// Gh #577: no `Drop` of its own - the guard's `Drop` closes the handle, and one
-// owner is the point (a second close would be a counted double close rather than
-// "closed exactly once").
 
 /// The curated fallback table: the `openai-compatible` preset's three
 /// rows, with windows from the endpoint's own `/models` answer where
@@ -553,35 +462,6 @@ fn discover_models(cap: &dyn ProviderCap) -> Option<(Vec<lca_protocol::ModelInfo
         });
     }
     Some((models, dropped))
-}
-
-/// The response's `retry-after`, read while the handle is still live
-/// (gh #278): `net_close_response` drops the response from the host's table,
-/// so a read afterwards is `NotFound` and the server's backoff intent is
-/// lost. Called before the close, on the error path only.
-///
-/// Returns the value verbatim - the host's retry parser accepts seconds and
-/// an IMF-fixdate (`crates/lca-core/src/turn/stream.rs`), so the extension
-/// forwards the server's words rather than reinterpreting them.
-fn retry_after_of(cap: &dyn ProviderCap, handle: u32) -> Option<String> {
-    cap.net_response_headers(handle)
-        .ok()?
-        .iter()
-        .find_map(|(key, value)| {
-            key.eq_ignore_ascii_case("retry-after")
-                .then(|| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-        })
-}
-
-/// Append the gh #52 token the host's retry engine reads. Absent or empty is
-/// silence, never a zero delay: an unparseable header must fall back to the
-/// exponential schedule, not to "retry immediately".
-fn with_retry_after(message: String, retry_after: Option<&str>) -> String {
-    match retry_after.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) => format!("{message} retry-after: {value}"),
-        None => message,
-    }
 }
 
 /// The catalog read, with the skip count: the rows actually discovered and
