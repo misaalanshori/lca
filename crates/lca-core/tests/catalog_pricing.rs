@@ -1,7 +1,17 @@
 //! The live check gh #260's brief asks for, at the level the file boundary
-//! allows: a turn on a model the *old* hand-curated eight did not carry
-//! (`o3-mini`) must persist catalog-priced `cost_*` buckets and a context
-//! window from `limit.context`, with the provider reporting zero cost.
+//! allows: a turn on a model the *old* hand-curated eight did not carry must
+//! persist catalog-priced `cost_*` buckets and a context window from
+//! `limit.context`, with the provider reporting zero cost.
+//!
+//! **The model is chosen to exist in the checked-in stub *and* in a fresh
+//! `models.dev` document.** The row used to name `o3-mini`, which models.dev has
+//! since dropped: CI stayed green (a CI build embeds the stub) while a cold
+//! local build - and every `cargo-mutants` scratch build, which has no cache and
+//! therefore refetches - priced it at `$0.00` and failed. `claude-haiku-4-5` is
+//! outside the deleted table and published identically by both sources today.
+//! That is still a dependency on published data, and the stand-in for it is
+//! named in the report: derive the expected rates from the catalog under test
+//! when this drifts again.
 //!
 //! This drives `lca-core` end to end over the fake provider rather than the
 //! `lca` binary: the binary crate is outside this change's file boundary, so
@@ -105,15 +115,15 @@ fn run_turn(provider: &str, model: &str, input: u64, output: u64) -> lca_protoco
 // (the gh #274 contract, now fed by the catalog).
 #[test]
 fn a_model_outside_the_old_table_prices_from_the_catalog() {
-    // o3-mini: $1.10/M in, $4.40/M out, $0.55/M cache read.
-    let usage = run_turn("openai", "o3-mini", 1_000_000, 1_000_000);
+    // claude-haiku-4-5: $1.00/M in, $5.00/M out, $0.10/M cache read.
+    let usage = run_turn("anthropic", "claude-haiku-4-5", 1_000_000, 1_000_000);
     assert!(
-        (usage.cost - 5.50).abs() < 1e-9,
-        "1M in @1.10 + 1M out @4.40 = 5.50, got {}",
+        (usage.cost - 6.00).abs() < 1e-9,
+        "1M in @1.00 + 1M out @5.00 = 6.00, got {}",
         usage.cost
     );
     assert!(
-        (usage.cost_input - 1.10).abs() < 1e-9,
+        (usage.cost_input - 1.00).abs() < 1e-9,
         "cost_input persisted: {}",
         usage.cost_input
     );
@@ -165,7 +175,7 @@ fn the_same_model_bills_differently_per_provider() {
 #[test]
 fn the_catalog_supplies_the_context_window() {
     assert_eq!(
-        lca_core::catalog_context_window("openai", "o3-mini"),
+        lca_core::catalog_context_window("anthropic", "claude-haiku-4-5"),
         Some(200_000)
     );
 }
