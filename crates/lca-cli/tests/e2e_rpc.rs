@@ -6,6 +6,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 mod common;
 
+// gh #643's lifecycle rows live beside this root; the module segment in
+// their reported paths is `lifecycle::<row>`.
+#[path = "e2e_rpc/lifecycle.rs"]
+mod lifecycle;
+
 use common::{Reply, json_lines, rt, sandbox, sse_text, sse_tool_call, start_mock, stderr};
 
 /// Drive `--mode rpc` with **interleaved** writes: each element of `lines` is

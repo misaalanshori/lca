@@ -51,7 +51,7 @@ fn read(path: &str) -> String {
 /// file. The writer task's `select!` above it is a different loop and is fine.
 fn select_loop(source: &str) -> &str {
     let start = source
-        .find("    loop {\n        if run.is_none() {")
+        .find("    loop {\n        if matches!(lifecycle, Lifecycle::Closed) {")
         .expect("the command loop is where the fix lives");
     &source[start..]
 }
@@ -66,19 +66,24 @@ fn code_only(text: &str) -> String {
 }
 
 // Verifies: gh #489 - **the fix is the borrow, not a retry.** The select arm must
-// poll the run future in place, through a borrow of the loop's own `Option`.
+// poll the run future in place, through a borrow of the lifecycle arm that owns
+// it (gh #643 moved the run from a bare `Option` into `Streaming`/`Draining`;
+// the borrow is the same promise).
 //
-// Deliberately checks the *shape* (`&mut run`, and no `take`) rather than one
-// spelling: the fix went through `run.as_mut()` and a small `poll_run(&mut run)`
-// helper, and a guard keyed to either identifier would break on the other while
-// the behaviour stayed correct.
+// Deliberately checks the *shape* (a borrow of the state, `run.as_mut()`, and no
+// `take`) rather than one spelling: a guard keyed to one identifier would break
+// on the next refactor while the behaviour stayed correct.
 #[test]
 fn the_run_future_is_polled_in_place_not_taken_into_a_branch() {
     let source = read("crates/lca-cli/src/rpc.rs");
     let body = code_only(select_loop(&source));
     assert!(
-        body.contains("&mut run"),
-        "the select must borrow the loop's run (as_mut/poll_run(&mut run)): {body}"
+        body.contains("&mut lifecycle"),
+        "the select must borrow the state that owns the run: {body}"
+    );
+    assert!(
+        body.contains("run.as_mut()"),
+        "and poll the run in place: {body}"
     );
     assert!(
         !body.contains("run.take()"),
@@ -86,43 +91,32 @@ fn the_run_future_is_polled_in_place_not_taken_into_a_branch() {
          branch futures each iteration, so the taken run is dropped whenever the \
          stdin branch wins (gh #489)"
     );
-    // The helper itself must not take ownership either.
-    let helper = code_only(&source);
-    let helper_start = helper
-        .find("async fn poll_run")
-        .expect("the borrowing poll helper exists");
-    let helper_body = &helper[helper_start..];
-    let helper_end = helper_body.find("\n    }\n").unwrap_or(helper_body.len());
-    assert!(
-        !helper_body[..helper_end].contains(".take()"),
-        "the helper borrows, it does not move the future out"
-    );
 }
 
 // Verifies: gh #489 design point 2 - the future owns `turn_state`, so it must be
-// guaranteed not to be dropped. `run = None` has to sit **after** the await, in
-// the completion arm.
+// guaranteed not to be dropped. The completion arm is the only place the run
+// leaves its state, and it runs after the await has handed `turn_state` back.
 #[test]
 fn the_run_is_cleared_only_after_the_turn_completes() {
     let source = read("crates/lca-cli/src/rpc.rs");
     let body = code_only(select_loop(&source));
     let arm = body
-        .find("outcome = poll_run(")
-        .expect("the borrowing arm exists");
+        .find("Input::RunDone(done)")
+        .expect("the completion arm exists");
     let tail = &body[arm..];
-    let clear = tail
-        .find("run = None;")
-        .expect("the arm clears the run once the turn has finished");
-    let await_arm_end = tail.find("let (outcome, state) = outcome;").unwrap_or(0);
     assert!(
-        clear < await_arm_end || await_arm_end == 0,
-        "`run = None` belongs after the turn's output is destructured, not before \
-         the await: clearing it early is what dropped `turn_state`"
+        tail.contains("let (outcome, state) = *done;"),
+        "the arm destructures the finished turn's output"
     );
-    // And `turn_state` returns from the finished future.
     assert!(
         tail.contains("turn_state = Some(state);"),
         "the state the future owned must come back to the loop"
+    );
+    // The select branch only wraps the output; it does not clear the state.
+    let select = &body[..arm];
+    assert!(
+        !select.contains("turn_state = None"),
+        "the select must not take the turn's state before the future hands it back"
     );
 }
 
@@ -192,7 +186,7 @@ fn the_documented_promises_are_unchanged() {
     let docs = read("docs/headless.md");
     for promise in [
         "(a run began)",
-        "(drains queued follow-ups first, then exits 0)",
+        "(refuses new work, drains queued follow-ups, then exits 0)",
         "(submits after the run ends, even a cancelled one)",
     ] {
         assert!(

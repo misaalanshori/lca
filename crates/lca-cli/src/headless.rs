@@ -114,6 +114,23 @@ impl HeadlessSink {
         }
     }
 
+    /// The drain half of the steering queue (gh #643).
+    ///
+    /// A message the loop accepted is announced by [`HeadlessSink::emit_queue_queued`];
+    /// when the loop actually hands it to a turn, this line says which message
+    /// that was. `mode` is the ADR-0038 marker the caller used, never a
+    /// default. Both halves go through this one sink, so accept and drain
+    /// cannot fork a second vocabulary between `-p --mode json` and RPC.
+    pub fn emit_queue_flushed(&mut self, mode: &str, text: &str) {
+        if self.json {
+            self.emit(serde_json::json!({
+                "type": "queue-flushed",
+                "mode": mode,
+                "text": text,
+            }));
+        }
+    }
+
     /// The session header pi's JSON mode opens with (our `session-start`
     /// record shape, not pi's file shape).
     pub fn emit_session_start(&mut self, id: &str) {
@@ -285,11 +302,7 @@ impl TurnSink for HeadlessSink {
                 }
             }
             TurnEvent::UserInjected { text, mode } if self.json => {
-                self.emit(serde_json::json!({
-                    "type": "queue-flushed",
-                    "mode": mode,
-                    "text": text,
-                }));
+                self.emit_queue_flushed(&mode, &text);
             }
             TurnEvent::Error {
                 message,

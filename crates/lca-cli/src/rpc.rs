@@ -119,11 +119,18 @@ pub async fn rpc(
         }
         let _ = out.flush();
     });
-    // The turn's event stream reuses the headless taxonomy verbatim.
+    // The turn's event stream reuses the headless taxonomy verbatim. The
+    // truncation flag comes from the session the startup flags selected, the
+    // same read the one-shot path does (gh #643): a resumed session that was
+    // cut must say so on every `turn-end`.
+    let session_truncated = store
+        .read(&session)
+        .map(|read| read.truncated)
+        .unwrap_or(false);
     let event_sink = || {
         HeadlessSink::with_writer(
             true,
-            false,
+            session_truncated,
             Box::new(ChanWriter::new(event_tx.clone())) as Box<dyn std::io::Write + Send>,
         )
     };
@@ -150,21 +157,82 @@ pub async fn rpc(
     // `turn_state`, which had moved into the same future, died with it. The
     // session then answered `"started"` to prompts it could never run.
     //
-    // The invariant that keeps it safe: `run` is cleared only in the arm that
-    // observed completion, and `turn_state` only leaves `Some` when a future
-    // that actually finished hands it back.
+    // The invariant that keeps it safe: a run is moved out of the lifecycle
+    // only in the arm that observed completion, and `turn_state` only leaves
+    // `Some` when a future that actually finished hands it back.
     type RunFuture<'a> =
         std::pin::Pin<Box<dyn std::future::Future<Output = (TurnOutcome, TurnState)> + 'a>>;
-    let mut run: Option<RunFuture<'_>> = None;
+
+    /// The messages accepted for the run in the same arm (gh #643).
+    ///
+    /// Follow-ups wait for the run to end; steer joins it at its next
+    /// model-call boundary (ADR-0038). Keeping both inside the lifecycle arm
+    /// is what makes "run finished, queue non-empty, nothing to run it"
+    /// unrepresentable.
+    struct Pending {
+        follow_ups: Vec<String>,
+        steer: lca_protocol::SteerQueue,
+    }
+
+    impl Pending {
+        fn new() -> Pending {
+            Pending {
+                follow_ups: Vec::new(),
+                steer: lca_protocol::steer_queue(),
+            }
+        }
+
+        /// Pop the next submission per `queue.follow_up_mode` (gh #268):
+        /// `one-at-a-time` yields one message per turn end; `all` joins every
+        /// message still queued into one submission.
+        fn take_follow_up(&mut self, mode: lca_protocol::QueueMode) -> Option<String> {
+            if self.follow_ups.is_empty() {
+                return None;
+            }
+            Some(match mode {
+                lca_protocol::QueueMode::All => std::mem::take(&mut self.follow_ups).join("\n\n"),
+                lca_protocol::QueueMode::OneAtATime => self.follow_ups.remove(0),
+            })
+        }
+    }
+
+    /// The RPC loop's lifecycle (gh #643).
+    ///
+    /// Before this type the loop encoded the same facts as `run`,
+    /// `turn_state`, `follow_ups`, `shutdown_after_run` and `stdin_open`, and
+    /// no pair of them had an invariant: `Idle` could accept a follow-up into a
+    /// queue no run would drain, and `Streaming` had no state to refuse work
+    /// after `shutdown`. Here the queues live in the arm that owns the run, so
+    /// the illegal combinations have no spelling.
+    enum Lifecycle<'a> {
+        /// No run in flight. Nothing is queued: an accepted follow-up/steer
+        /// starts a run in the same command handling (gh #643).
+        Idle { queued: Pending },
+        /// A turn is running; the queue feeds it.
+        Streaming { run: RunFuture<'a>, queued: Pending },
+        /// `shutdown`/EOF arrived: refuse new work, finish the inherited queue.
+        Draining { run: RunFuture<'a>, queued: Pending },
+        /// The loop is done; nothing can be accepted.
+        Closed,
+    }
+
+    /// One of the two inputs the running loop waits on.
+    enum Input {
+        Line(Option<String>),
+        RunDone(Box<(TurnOutcome, TurnState)>),
+    }
+
+    let mut lifecycle = Lifecycle::Idle {
+        queued: Pending::new(),
+    };
     let mut cancel_flag: Option<CancelFlag> = None;
-    let mut follow_ups: Vec<String> = Vec::new();
-    let mut shutdown_after_run = false;
     // Stdin rides a detached thread into a channel, never tokio's
     // stdin reader: its blocking read would otherwise hold runtime
     // shutdown until EOF, and an RPC session must exit on `shutdown`
     // with stdin still open. A thread blocked in `read` dies with the
-    // process; the runtime never waits for it.
-    let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    // process; the runtime never waits for it. `None` is EOF: the branch is
+    // disabled rather than spinning on a closed channel.
+    let (stdin_tx, stdin_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     std::thread::spawn(move || {
         use std::io::BufRead as _;
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -173,28 +241,47 @@ pub async fn rpc(
             }
         }
     });
-    let mut stdin_open = true;
+    let mut stdin_rx = Some(stdin_rx);
 
-    // Start one turn on the shared state (mirrors the one-shot path: a
-    // fresh agent per turn, borrowing tools for exactly one run). The
-    // text moves into the future, so nothing dangles across commands.
+    /// One stdin line, or `None` at EOF. With the receiver gone the branch
+    /// future never resolves, which is unreachable because the select guards
+    /// on `stdin_rx.is_some()`.
+    async fn recv_line(
+        rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+    ) -> Option<String> {
+        match rx {
+            Some(rx) => rx.recv().await,
+            None => std::future::pending().await,
+        }
+    }
+
+    // Build one turn's future (mirrors the one-shot path: a fresh agent per
+    // turn, borrowing tools for exactly one run). The text moves into the
+    // future, so nothing dangles across commands. Returns `None` only when
+    // `turn_state` is gone, which the lifecycle invariant forbids; the caller
+    // answers the command rather than pretending a run began.
     //
-    // gh #489: the future still owns `turn_state` (it moves in here and is
-    // handed back by the outcome arm), which is only safe because the `select!`
-    // below polls the future **in place** - nothing but the completion arm can
-    // clear `run`, so the future is never dropped mid-turn. Design point 2's
-    // second clause: "the future owns it *and* is guaranteed not to be
-    // dropped". Previously the `take()` lived inside a select branch future,
-    // which `select!` rebuilds each iteration, so the drop was routine.
-    macro_rules! start_run {
-        ($text:expr, $queue:expr) => {{
+    // gh #489: the future owns `turn_state` (it moves in here and is handed
+    // back by the outcome arm), which is only safe because the loop polls the
+    // future **in place** - nothing but the completion arm can move it out, so
+    // the future is never dropped mid-turn. Design point 2's second clause:
+    // "the future owns it *and* is guaranteed not to be dropped". Previously
+    // the `take()` lived inside a select branch future, which `select!`
+    // rebuilds each iteration, so the drop was routine.
+    //
+    // gh #643: `$pending` is the arm's queue. The agent drains this same steer
+    // Arc at its model-call boundaries, and the arm keeps ownership of the
+    // queue for the whole run.
+    macro_rules! spawn_run {
+        ($text:expr, $queue:expr, $pending:expr) => {{
             if let Some(mut state) = turn_state.take() {
                 let flag = CancelFlag::new();
                 cancel_flag = Some(flag.clone());
                 let text_owned: String = $text.to_string();
                 let grants = grants.clone();
                 let proposals = proposals.as_ref();
-                let agent_config = agent_config.clone();
+                let mut agent_config = agent_config.clone();
+                agent_config.steer = $pending.steer.clone();
                 let provider = provider.clone();
                 // Owned clones, not frame borrows: the future outlives
                 // the iteration that built it, and `finish` still needs
@@ -219,7 +306,7 @@ pub async fn rpc(
                         ),
                     });
                 }
-                run = Some(Box::pin(async move {
+                Some(Box::pin(async move {
                     let mut agent = Agent::new(
                         &store_ref,
                         &session_ref,
@@ -246,7 +333,9 @@ pub async fn rpc(
                         .run_turn_queued(&text_owned, $queue, &[], &mut turn_sink, &flag)
                         .await;
                     (outcome, state)
-                }));
+                }) as RunFuture<'_>)
+            } else {
+                None
             }
         }};
     }
@@ -287,97 +376,101 @@ pub async fn rpc(
         }};
     }
 
-    // Queue one message by mode (steer drains at turn boundaries through
-    // the shared queue; follow-ups submit after the run).
+    // Queue one message by mode into the arm that owns the run (steer drains
+    // at turn boundaries through the shared queue; follow-ups submit after the
+    // run).
     macro_rules! enqueue {
-        ($command:expr, $message:expr) => {{
+        ($pending:expr, $command:expr, $message:expr) => {{
             // Gh #426: the accept, emitted the moment the queue takes the
             // message and before anything can drain it - so a client sees
             // `queue-queued` (accepted) ahead of `queue-flushed` (drained),
             // and "accepted but never injected" is distinguishable from
             // "never arrived". The mode is the one actually used.
             if $command == "steer" {
-                super::lock(&agent_config.steer).push(lca_protocol::QueuedMessage {
+                super::lock(&$pending.steer).push(lca_protocol::QueuedMessage {
                     text: $message,
                     mode: lca_protocol::SubmitMode::Steer,
                 });
                 queue_sink.emit_queue_queued(lca_protocol::SubmitMode::Steer);
             } else {
-                follow_ups.push($message);
+                $pending.follow_ups.push($message);
                 queue_sink.emit_queue_queued(lca_protocol::SubmitMode::FollowUp);
             }
         }};
     }
 
-    /// Poll an active run future in place (gh #489).
-    ///
-    /// Takes `&mut Option<..>` rather than the `Option` itself so the future is
-    /// never moved out: `select!` rebuilds branch futures every iteration, and a
-    /// moved run would be dropped whenever the stdin branch won. The `None` arm
-    /// yields a future that never resolves, which is unreachable because the
-    /// caller's `if run.is_some()` guard disables the branch first.
-    async fn poll_run(run: &mut Option<RunFuture<'_>>) -> (TurnOutcome, TurnState) {
-        match run.as_mut() {
-            Some(future) => future.await,
-            None => std::future::pending().await,
-        }
+    /// The reason a `Draining` session refuses new work. One string, so the
+    /// response, the docs table, and the rows cannot drift apart.
+    const SHUTTING_DOWN: &str = "the session is shutting down";
+    /// The v1 refusal, checked at ingress for every state (gh #643).
+    const IMAGES_UNSUPPORTED: &str = "images are not supported in rpc v1";
+
+    /// Whether a command carries a turn's input. Those are the commands the
+    /// lifecycle gates; `cancel` and `shutdown` are control and stay available.
+    fn command_carries_work(command: &str) -> bool {
+        matches!(command, "prompt" | "steer" | "follow_up")
     }
 
     loop {
-        if run.is_none() {
-            if !stdin_open {
-                break;
+        if matches!(lifecycle, Lifecycle::Closed) {
+            break;
+        }
+        if matches!(lifecycle, Lifecycle::Idle { .. }) {
+            if stdin_rx.is_none() {
+                // EOF while idle: the invariant says nothing is queued here,
+                // so there is nothing to drain before exiting.
+                lifecycle = Lifecycle::Closed;
+                continue;
             }
-            match stdin_rx.recv().await {
-                None => break,
-                Some(line) => {
-                    let value: serde_json::Value = match serde_json::from_str(&line) {
-                        Ok(value) => value,
-                        Err(err) => {
-                            respond_parse_error!(err);
-                            continue;
-                        }
+            let Some(line) = recv_line(&mut stdin_rx).await else {
+                stdin_rx = None;
+                lifecycle = Lifecycle::Closed;
+                continue;
+            };
+            let value: serde_json::Value = match serde_json::from_str(&line) {
+                Ok(value) => value,
+                Err(err) => {
+                    respond_parse_error!(err);
+                    continue;
+                }
+            };
+            let id = value
+                .get("id")
+                .and_then(|id| id.as_str())
+                .map(str::to_string);
+            let command = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            if command_carries_work(command) && value.get("images").is_some() {
+                respond!(
+                    id,
+                    command,
+                    false,
+                    serde_json::Value::String(IMAGES_UNSUPPORTED.to_string())
+                );
+                continue;
+            }
+            match command {
+                "prompt" | "steer" | "follow_up" => {
+                    let Some(message) = value.get("message").and_then(|m| m.as_str()) else {
+                        respond!(
+                            id,
+                            command,
+                            false,
+                            serde_json::Value::String(format!("{command} needs a message"))
+                        );
+                        continue;
                     };
-                    let id = value
-                        .get("id")
-                        .and_then(|id| id.as_str())
-                        .map(str::to_string);
-                    let command = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                    match command {
-                        "prompt" => {
-                            if shutdown_after_run {
-                                respond!(
-                                    id,
-                                    command,
-                                    false,
-                                    serde_json::Value::String(
-                                        "the session is shutting down".to_string()
-                                    )
-                                );
-                                continue;
-                            }
-                            let Some(message) = value.get("message").and_then(|m| m.as_str())
-                            else {
-                                respond!(
-                                    id,
-                                    command,
-                                    false,
-                                    serde_json::Value::String("prompt needs a message".to_string())
-                                );
-                                continue;
-                            };
-                            if value.get("images").is_some() {
-                                respond!(
-                                    id,
-                                    command,
-                                    false,
-                                    serde_json::Value::String(
-                                        "images are not supported in rpc v1".to_string()
-                                    )
-                                );
-                                continue;
-                            }
-                            start_run!(message, None);
+                    // Gh #643: an idle `follow_up`/`steer` used to answer
+                    // "queued" into a queue no run would ever drain. With no
+                    // run in flight the message starts one, so the accept is
+                    // an execution, not a promise for later.
+                    let Lifecycle::Idle { queued } =
+                        std::mem::replace(&mut lifecycle, Lifecycle::Closed)
+                    else {
+                        continue;
+                    };
+                    match spawn_run!(message, None, &queued) {
+                        Some(run) => {
+                            lifecycle = Lifecycle::Streaming { run, queued };
                             respond!(
                                 id,
                                 command,
@@ -385,6 +478,176 @@ pub async fn rpc(
                                 serde_json::json!({"disposition": "started"})
                             );
                         }
+                        None => {
+                            lifecycle = Lifecycle::Idle { queued };
+                            respond!(
+                                id,
+                                command,
+                                false,
+                                serde_json::Value::String(
+                                    "the session cannot start a turn".to_string()
+                                )
+                            );
+                        }
+                    }
+                }
+                "cancel" => {
+                    respond!(id, command, true, serde_json::json!({}));
+                }
+                "shutdown" => {
+                    respond!(id, command, true, serde_json::json!({}));
+                    lifecycle = Lifecycle::Closed;
+                }
+                _ => {
+                    respond!(
+                        id,
+                        command,
+                        false,
+                        serde_json::Value::String(format!("unknown command: {command}"))
+                    );
+                }
+            }
+            continue;
+        }
+
+        // Running: wait for the next stdin line or the run's completion.
+        // Only the run is borrowed here; the command and completion handlers
+        // below own the whole state, so a transition (Streaming -> Draining,
+        // run end -> Idle/next run/Closed) is a move, not a flag.
+        let input = {
+            let (Lifecycle::Streaming { run, .. } | Lifecycle::Draining { run, .. }) =
+                &mut lifecycle
+            else {
+                continue;
+            };
+            let stdin_ready = stdin_rx.is_some();
+            tokio::select! {
+                biased;
+                line = recv_line(&mut stdin_rx), if stdin_ready => Input::Line(line),
+                // gh #489: a borrow of the lifecycle's own run, never a
+                // `take()` inside the branch. `select!` rebuilds branch
+                // futures every iteration, so a future that owned the taken
+                // run was dropped whenever the biased stdin branch won -
+                // destroying the turn, and `turn_state` (which that future
+                // owned) with it. Polling the pinned future where it lives
+                // means a stdin line mid-turn costs a poll, not a turn.
+                outcome = run.as_mut() => Input::RunDone(Box::new(outcome)),
+            }
+        };
+        match input {
+            Input::Line(None) => {
+                // EOF is `shutdown`: finish what is running, then drain the
+                // queue it inherited, and exit 0. A second EOF while already
+                // draining must leave the run alone.
+                stdin_rx = None;
+                if matches!(lifecycle, Lifecycle::Streaming { .. })
+                    && let Lifecycle::Streaming { run, queued } =
+                        std::mem::replace(&mut lifecycle, Lifecycle::Closed)
+                {
+                    lifecycle = Lifecycle::Draining { run, queued };
+                }
+            }
+            Input::Line(Some(line)) => {
+                let value: serde_json::Value = match serde_json::from_str(&line) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        respond_parse_error!(err);
+                        continue;
+                    }
+                };
+                let id = value
+                    .get("id")
+                    .and_then(|id| id.as_str())
+                    .map(str::to_string);
+                let command = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                let draining = matches!(lifecycle, Lifecycle::Draining { .. });
+                let streaming = matches!(lifecycle, Lifecycle::Streaming { .. });
+                // The two ingress refusals are checked once, before the
+                // state-specific handling, so they cannot diverge between
+                // Idle, Streaming and Draining (gh #643). Draining wins over
+                // the image refusal: the session is not taking work at all.
+                if command_carries_work(command) {
+                    if draining {
+                        respond!(
+                            id,
+                            command,
+                            false,
+                            serde_json::Value::String(SHUTTING_DOWN.to_string())
+                        );
+                        continue;
+                    }
+                    if value.get("images").is_some() {
+                        respond!(
+                            id,
+                            command,
+                            false,
+                            serde_json::Value::String(IMAGES_UNSUPPORTED.to_string())
+                        );
+                        continue;
+                    }
+                }
+                let mut start_draining = false;
+                {
+                    let (Lifecycle::Streaming { queued, .. } | Lifecycle::Draining { queued, .. }) =
+                        &mut lifecycle
+                    else {
+                        continue;
+                    };
+                    match command {
+                        "prompt" => match value.get("streamingBehavior").and_then(|b| b.as_str()) {
+                            Some("steer") => {
+                                let Some(message) = value.get("message").and_then(|m| m.as_str())
+                                else {
+                                    respond!(
+                                        id,
+                                        command,
+                                        false,
+                                        serde_json::Value::String(
+                                            "prompt needs a message".to_string()
+                                        )
+                                    );
+                                    continue;
+                                };
+                                enqueue!(queued, "steer", message.to_string());
+                                respond!(
+                                    id,
+                                    command,
+                                    true,
+                                    serde_json::json!({"disposition": "queued"})
+                                );
+                            }
+                            Some("followUp") => {
+                                let Some(message) = value.get("message").and_then(|m| m.as_str())
+                                else {
+                                    respond!(
+                                        id,
+                                        command,
+                                        false,
+                                        serde_json::Value::String(
+                                            "prompt needs a message".to_string()
+                                        )
+                                    );
+                                    continue;
+                                };
+                                enqueue!(queued, "follow_up", message.to_string());
+                                respond!(
+                                    id,
+                                    command,
+                                    true,
+                                    serde_json::json!({"disposition": "queued"})
+                                );
+                            }
+                            _ => {
+                                respond!(
+                                    id,
+                                    command,
+                                    false,
+                                    serde_json::Value::String(
+                                        "the agent is streaming; pass streamingBehavior \"steer\" or \"followUp\"".to_string()
+                                    )
+                                );
+                            }
+                        },
                         "steer" | "follow_up" => {
                             let Some(message) = value.get("message").and_then(|m| m.as_str())
                             else {
@@ -396,7 +659,7 @@ pub async fn rpc(
                                 );
                                 continue;
                             };
-                            enqueue!(command, message.to_string());
+                            enqueue!(queued, command, message.to_string());
                             respond!(
                                 id,
                                 command,
@@ -405,11 +668,19 @@ pub async fn rpc(
                             );
                         }
                         "cancel" => {
+                            if let Some(flag) = cancel_flag.take() {
+                                flag.cancel();
+                            }
                             respond!(id, command, true, serde_json::json!({}));
                         }
                         "shutdown" => {
                             respond!(id, command, true, serde_json::json!({}));
-                            break;
+                            // A second `shutdown` while already draining is
+                            // idempotent; it must not move the run out of the
+                            // arm that owns it.
+                            if streaming {
+                                start_draining = true;
+                            }
                         }
                         _ => {
                             respond!(
@@ -421,118 +692,57 @@ pub async fn rpc(
                         }
                     }
                 }
-            }
-            continue;
-        }
-        tokio::select! {
-            biased;
-            line = stdin_rx.recv(), if stdin_open => {
-                match line {
-                    None => {
-                        stdin_open = false;
-                        if run.is_none() {
-                            break;
-                        }
-                        shutdown_after_run = true;
-                    }
-                    Some(line) => {
-                        let value: serde_json::Value = match serde_json::from_str(&line) {
-                            Ok(value) => value,
-                            Err(err) => {
-                                respond_parse_error!(err);
-                                continue;
-                            }
-                        };
-                        let id = value
-                            .get("id")
-                            .and_then(|id| id.as_str())
-                            .map(str::to_string);
-                        let command = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                        match command {
-                            "prompt" => match value.get("streamingBehavior").and_then(|b| b.as_str()) {
-                                Some("steer") => {
-                                    let Some(message) = value.get("message").and_then(|m| m.as_str()) else {
-                                        respond!(id, command, false, serde_json::Value::String("prompt needs a message".to_string()));
-                                        continue;
-                                    };
-                                    enqueue!("steer", message.to_string());
-                                    respond!(id, command, true, serde_json::json!({"disposition": "queued"}));
-                                }
-                                Some("followUp") => {
-                                    let Some(message) = value.get("message").and_then(|m| m.as_str()) else {
-                                        respond!(id, command, false, serde_json::Value::String("prompt needs a message".to_string()));
-                                        continue;
-                                    };
-                                    enqueue!("follow_up", message.to_string());
-                                    respond!(id, command, true, serde_json::json!({"disposition": "queued"}));
-                                }
-                                _ => {
-                                    respond!(id, command, false, serde_json::Value::String("the agent is streaming; pass streamingBehavior \"steer\" or \"followUp\"".to_string()));
-                                }
-                            },
-                            "steer" | "follow_up" => {
-                                let Some(message) = value.get("message").and_then(|m| m.as_str()) else {
-                                    respond!(id, command, false, serde_json::Value::String(format!("{command} needs a message")));
-                                    continue;
-                                };
-                                enqueue!(command, message.to_string());
-                                respond!(id, command, true, serde_json::json!({"disposition": "queued"}));
-                            }
-                            "cancel" => {
-                                if let Some(flag) = cancel_flag.take() {
-                                    flag.cancel();
-                                }
-                                respond!(id, command, true, serde_json::json!({}));
-                            }
-                            "shutdown" => {
-                                respond!(id, command, true, serde_json::json!({}));
-                                shutdown_after_run = true;
-                            }
-                            _ => {
-                                respond!(id, command, false, serde_json::Value::String(format!("unknown command: {command}")));
-                            }
-                        }
-                    }
+                if start_draining
+                    && let Lifecycle::Streaming { run, queued } =
+                        std::mem::replace(&mut lifecycle, Lifecycle::Closed)
+                {
+                    lifecycle = Lifecycle::Draining { run, queued };
                 }
             }
-            // gh #489: a borrow of the loop's own `run`, never `run.take()`
-            // inside the branch. `select!` rebuilds branch futures every
-            // iteration, so a future that owned the taken run was dropped
-            // whenever the biased stdin branch won - destroying the turn, and
-            // `turn_state` (which that future owned) with it. Polling the pinned
-            // future where it lives means a stdin line mid-turn costs a poll,
-            // not a turn.
-            //
-            // The guard is what makes the `None` arm in `poll_run` unreachable:
-            // `select!` checks `if run.is_some()` before constructing the future.
-            outcome = poll_run(&mut run), if run.is_some() => {
+            Input::RunDone(done) => {
+                let (outcome, state) = *done;
                 cancel_flag = None;
-                // Cleared only here, after the await finished: that is the
-                // guarantee that keeps `turn_state` (which the future owns)
-                // from ever being dropped.
-                run = None;
-                let (outcome, state) = outcome;
+                // Handed back by the future that owned it: `turn_state` only
+                // ever leaves `Some` for a run that actually finished.
                 turn_state = Some(state);
                 let _ = outcome;
-                // Follow-ups run after the run ends, whatever ended it:
-                // cancelling a turn drops the turn, never the queue - and
-                // a shutdown drains them before exiting, so nothing
-                // accepted is silently dropped.
-                if !follow_ups.is_empty() {
-                    // gh #268: drain per `queue.follow_up_mode`, the same rule TUI
-                    // and `lca-ui`'s queue follow. `all` hands every queued message
-                    // over as one joined submission (TUI's `texts.join("\n\n")`),
-                    // so one turn answers them together; `one-at-a-time` yields them
-                    // serially, one per run end.
-                    let next = match follow_up_mode {
-                        lca_protocol::QueueMode::All => {
-                            std::mem::take(&mut follow_ups).join("\n\n")
+                let was_draining = matches!(lifecycle, Lifecycle::Draining { .. });
+                let (Lifecycle::Streaming { mut queued, .. }
+                | Lifecycle::Draining { mut queued, .. }) =
+                    std::mem::replace(&mut lifecycle, Lifecycle::Closed)
+                else {
+                    continue;
+                };
+                // A steer belongs to the turn it was accepted during. If that
+                // turn ended before a model-call boundary, the message never
+                // lands - and it must not hijack a later prompt (gh #643).
+                // No `queue-flushed` was emitted for it, so "accepted, never
+                // injected" stays a distinct fact.
+                super::lock(&queued.steer).clear();
+                match queued.take_follow_up(follow_up_mode) {
+                    Some(next) => {
+                        // Gh #643: the drain is visible to a JSON client, the
+                        // same way the steer's drain is (gh #426).
+                        queue_sink
+                            .emit_queue_flushed(lca_protocol::SubmitMode::FollowUp.marker(), &next);
+                        match spawn_run!(next, Some(lca_protocol::SubmitMode::FollowUp), &queued) {
+                            Some(run) => {
+                                lifecycle = if was_draining {
+                                    Lifecycle::Draining { run, queued }
+                                } else {
+                                    Lifecycle::Streaming { run, queued }
+                                };
+                            }
+                            None => {
+                                // `turn_state` was just handed back, so this is
+                                // unreachable; end rather than loop with work
+                                // nobody can run.
+                                lifecycle = Lifecycle::Closed;
+                            }
                         }
-                        lca_protocol::QueueMode::OneAtATime => follow_ups.remove(0),
-                    };
-                    start_run!(next, Some(lca_protocol::SubmitMode::FollowUp));
-                } else if shutdown_after_run {
-                    break;
+                    }
+                    None if was_draining => lifecycle = Lifecycle::Closed,
+                    None => lifecycle = Lifecycle::Idle { queued },
                 }
             }
         }
