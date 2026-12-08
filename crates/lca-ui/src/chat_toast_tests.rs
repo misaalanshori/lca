@@ -68,7 +68,7 @@ fn the_permission_modal_badges_sensitive_reads() {
         ("cargo build", false),
     ] {
         let mut chat = chat();
-        chat.world.permission = Some(crate::state::PermissionModal {
+        chat.world.overlays.set(crate::state::PermissionModal {
             action: action.into(),
             respond: None,
             remaining_auto_approve: None,

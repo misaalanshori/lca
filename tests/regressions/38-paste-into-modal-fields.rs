@@ -99,8 +99,8 @@ fn a_paste_into_the_masked_secret_field_lands_and_masks() {
     chat.handle_key(&paste(secret));
     assert_eq!(
         chat.world
-            .secret
-            .as_ref()
+            .overlays
+            .get::<lca_ui::state::SecretPrompt>()
             .expect("the prompt is open")
             .input,
         secret,
@@ -130,8 +130,8 @@ fn a_multi_line_paste_into_a_single_line_field_flattens() {
     chat.handle_key(&paste("https://api.example.com/v1\r\nsecond\ttab"));
     assert_eq!(
         chat.world
-            .secret
-            .as_ref()
+            .overlays
+            .get::<lca_ui::state::SecretPrompt>()
             .expect("the prompt is open")
             .input,
         "https://api.example.com/v1second    tab"

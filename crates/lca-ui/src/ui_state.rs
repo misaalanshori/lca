@@ -88,10 +88,11 @@ pub struct UiState {
     /// out its tick. `None` until the loop installs it, which is what a test or an
     /// embedder with no loop looks like - the tick then covers everything.
     pub waker: Option<crate::run_wake::Waker>,
-    /// The open permission modal, if any.
-    pub permission: Option<PermissionModal>,
-    /// The open masked secret prompt, if any (`/login`).
-    pub secret: Option<SecretPrompt>,
+    /// The open surfaces, one per kind, ordered by the overlay table (gh #636
+    /// slice 3). A kind is open at most once by construction; "is anything
+    /// open" is `overlays.is_empty()`, and closing the top restores the one
+    /// below.
+    pub overlays: crate::overlay_stack::OverlayStack,
     /// The open list picker, if any (`/login`).
     pub picker: Option<PickerPrompt>,
     /// The open ad hoc-grant confirm, if any (`/login`).
@@ -147,9 +148,6 @@ pub struct UiState {
     /// An extension modal is open (one at a time, user-dismissible:
     /// capability catalog `ui`).
     pub modal_open: bool,
-    /// A host-rendered dialog is open (gh #124): one modal at a time,
-    /// so this and `permission` never stack (the drains check both).
-    pub dialog: Option<DialogModal>,
     /// Scroll offsets by region (gh #172): the wheel moves them, and
     /// scroll containers clip from them on the next frame.
     pub ext_scroll: std::collections::HashMap<String, usize>,
@@ -170,8 +168,7 @@ impl UiState {
         UiState {
             options,
             waker: None,
-            permission: None,
-            secret: None,
+            overlays: crate::overlay_stack::OverlayStack::new(),
             picker: None,
             grant: None,
             switch_confirm: None,
@@ -185,7 +182,6 @@ impl UiState {
             wizard: None,
             panel_open: false,
             modal_open: false,
-            dialog: None,
             ext_scroll: std::collections::HashMap::new(),
             size: (80, 24),
         }
@@ -198,7 +194,7 @@ impl UiState {
 
     /// Open the permission modal (FR-UI-4).
     pub fn show_permission(&mut self, action: String) {
-        self.permission = Some(PermissionModal {
+        self.overlays.set(PermissionModal {
             action,
             respond: None,
             remaining_auto_approve: None,
@@ -211,9 +207,9 @@ impl UiState {
     pub fn modal_active(&self) -> bool {
         self.picker.is_some()
             || self.grant.is_some()
-            || self.secret.is_some()
+            || self.overlays.has::<SecretPrompt>()
             || self.login_waiting.is_some()
-            || self.permission.is_some()
+            || self.overlays.has::<PermissionModal>()
             || self.modal_open
     }
 }
@@ -339,7 +335,7 @@ mod tests {
                 masked: true,
             },
         );
-        assert!(state.secret.is_some());
+        assert!(state.overlays.has::<SecretPrompt>());
         assert!(state.modal_active());
     }
 

@@ -227,7 +227,7 @@ fn lca_ui_entry(install_consent: bool, subject: &str, detail: &str) -> crate::st
 fn the_permission_modal_can_trust_the_folder() {
     let mut chat = chat();
     let (respond, response) = std::sync::mpsc::sync_channel(1);
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: "cargo build".into(),
         respond: Some(respond),
         remaining_auto_approve: None,

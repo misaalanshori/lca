@@ -15,6 +15,7 @@ use crate::transcript::EntryHit;
 use lca_tui::engine::core::{OverlayOptions, Rect, SizeValue, resolve_overlay_layout};
 use lca_tui::engine::text::visible_width;
 use std::time::Instant;
+use crate::state::{DialogModal};
 
 /// What a click did: swallowed by chrome with no owner, or an input for
 /// the region's extension.
@@ -62,7 +63,7 @@ impl Chat {
         }
         // A host dialog owns the screen outright (gh #124): clicks land
         // on host chrome, never on an extension.
-        if self.world.dialog.is_some() {
+        if self.world.overlays.has::<DialogModal>() {
             return Some(ExtClick::Swallowed);
         }
         if self.world.modal_open
@@ -257,11 +258,11 @@ impl Chat {
         }
         // The dialog's own select scrolls its highlight (gh #124): the
         // wheel is keys the loop never saw.
-        if self.world.dialog.is_some() {
+        if self.world.overlays.has::<DialogModal>() {
             if matches!(
                 self.world
-                    .dialog
-                    .as_ref()
+                    .overlays
+                    .get::<DialogModal>()
                     .map(|modal| &modal.exchange.dialog),
                 // A questionnaire's active tab scrolls its own option list the
                 // same way (gh #407): the wheel is keys the loop never saw.

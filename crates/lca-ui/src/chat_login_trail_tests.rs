@@ -15,6 +15,7 @@
 //! Verifies: gh #398 gap 2, FR-UI-5, NFR-24.
 
 use super::*;
+use crate::state::{SecretPrompt};
 use super::{chat, strip};
 
 /// A URL long enough to wrap several rows at 80 columns.
@@ -66,7 +67,7 @@ fn a_secret_step_stays_masked_after_the_flow_advances() {
         chat.handle_key(&character.to_string());
     }
     assert_eq!(
-        chat.world.secret.as_ref().expect("the field is open").input,
+        chat.world.overlays.get::<SecretPrompt>().expect("the field is open").input,
         secret,
         "the field took the value"
     );
@@ -397,7 +398,7 @@ fn the_url_copy_is_unaffected_by_the_trail() {
 #[test]
 fn the_permission_countdown_is_untouched() {
     let mut chat = chat();
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: "net: connect to example.test".into(),
         respond: None,
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),

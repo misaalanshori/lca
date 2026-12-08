@@ -245,7 +245,11 @@ fn the_viewport_padding_is_conditioned_on_an_open_overlay() {
     let pred_body = &source[predicate..];
     let pred_end = pred_body.find("\n    }\n").unwrap_or(pred_body.len());
     let pred_body = &pred_body[..pred_end];
-    for overlay in ["picker_open", "modal_active", "dialog", "wizard"] {
+    // Gh #636 slice 3: the modal kinds are asked of the overlay stack, so the
+    // predicate names the *payload type* (`DialogModal`) where it used to name the
+    // field (`dialog`). The claim is unchanged: every surface `compose_overlays`
+    // paints appears in the predicate.
+    for overlay in ["picker_open", "modal_active", "DialogModal", "wizard"] {
         assert!(
             pred_body.contains(overlay),
             "the predicate must know about `{overlay}`"

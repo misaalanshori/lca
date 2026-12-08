@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::{PermissionModal};
 use lca_protocol::CommandEffect;
 use lca_protocol::{StopReason, ToolCall, ToolResult, TurnStatus};
 
@@ -375,7 +376,7 @@ fn escape_cancels_a_running_shell_command() {
 fn modal_focus_returns_to_the_editor_and_keeps_the_responder() {
     let mut chat = chat();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: "rm -rf /tmp/x".into(),
         respond: Some(tx),
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
@@ -386,11 +387,11 @@ fn modal_focus_returns_to_the_editor_and_keeps_the_responder() {
     for c in "xyz".chars() {
         chat.handle_key(&c.to_string());
     }
-    assert!(chat.world.permission.is_some(), "the modal stays open");
+    assert!(chat.world.overlays.has::<PermissionModal>(), "the modal stays open");
     assert_eq!(chat.editor.text(), "", "the modal owns the keys");
     // Deny closes the modal and reaches the waiting worker.
     chat.handle_key("d");
-    assert!(chat.world.permission.is_none());
+    assert!(!chat.world.overlays.has::<PermissionModal>());
     assert_eq!(rx.try_recv().ok(), Some(lca_permissions::Decision::Denied));
     // The editor receives keys again.
     for c in "hi".chars() {
@@ -550,7 +551,7 @@ fn the_arrow_chords_jump_between_prompts() {
 #[test]
 fn permission_modal_shows_a_countdown() {
     let mut chat = chat();
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: "rm -rf /tmp/x".into(),
         respond: None,
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),

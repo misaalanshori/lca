@@ -66,7 +66,7 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             label,
             masked,
         } => {
-            state.secret = Some(SecretPrompt {
+            state.overlays.set(SecretPrompt {
                 provider,
                 label,
                 input: String::new(),
@@ -229,7 +229,7 @@ fn promote_pending_step(state: &mut UiState) {
     }
     // A masked field is discarded without being recorded; an unmasked one is a
     // base URL, a model id, or a pasted callback URL, which the user needs back.
-    if let Some(secret) = state.secret.take() {
+    if let Some(secret) = state.overlays.take::<SecretPrompt>() {
         state.login_history.push(LoginHistoryEntry::Answer {
             prompt: secret.label,
             value: if secret.masked {
@@ -266,7 +266,7 @@ pub fn end_login(state: &mut UiState) -> Option<String> {
 /// which is the defect this exists for.
 fn close_login_surfaces(state: &mut UiState) {
     state.login_waiting = None;
-    state.secret = None;
+    state.overlays.clear::<SecretPrompt>();
     state.picker = None;
     state.switch_confirm = None;
     state.grant = None;

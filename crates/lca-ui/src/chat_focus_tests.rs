@@ -159,7 +159,7 @@ fn hub_chat() -> crate::chat::Chat {
 fn input_dialog_chat() -> crate::chat::Chat {
     let mut chat = colored_chat();
     let (respond, _rx) = std::sync::mpsc::sync_channel(1);
-    chat.world.dialog = Some(DialogModal {
+    chat.world.overlays.set(DialogModal {
         exchange: DialogExchange {
             dialog: UiDialog::Input {
                 label: "Your name".into(),
@@ -180,7 +180,7 @@ fn input_dialog_chat() -> crate::chat::Chat {
 fn select_dialog_chat() -> crate::chat::Chat {
     let mut chat = colored_chat();
     let (respond, _rx) = std::sync::mpsc::sync_channel(1);
-    chat.world.dialog = Some(DialogModal {
+    chat.world.overlays.set(DialogModal {
         exchange: DialogExchange {
             dialog: UiDialog::Select {
                 title: "Pick one".into(),
@@ -317,7 +317,7 @@ fn the_tree_bookmark_field_owns_the_single_marker() {
 #[test]
 fn the_masked_secret_field_owns_the_single_marker_without_leaking_it() {
     let mut chat = colored_chat();
-    chat.world.secret = Some(SecretPrompt {
+    chat.world.overlays.set(SecretPrompt {
         provider: "example".into(),
         label: "Paste the API key".into(),
         input: String::new(),
@@ -547,7 +547,7 @@ fn every_keyboard_owning_surface_keeps_the_marker_count_at_one() {
     surfaces.push(("tree label", tree));
 
     let mut secret = colored_chat();
-    secret.world.secret = Some(SecretPrompt {
+    secret.world.overlays.set(SecretPrompt {
         provider: "example".into(),
         label: "API key".into(),
         input: String::new(),
@@ -600,7 +600,7 @@ fn every_keyboard_owning_surface_keeps_the_marker_count_at_one() {
 fn a_fieldless_surface_keeps_the_composers_marker_by_design() {
     let mut chat = colored_chat();
     let (respond, _rx) = std::sync::mpsc::sync_channel(1);
-    chat.world.dialog = Some(DialogModal {
+    chat.world.overlays.set(DialogModal {
         exchange: DialogExchange {
             dialog: UiDialog::Confirm {
                 title: "Continue?".into(),

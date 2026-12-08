@@ -46,7 +46,7 @@ fn open(
     questions: &[UiQuestion],
 ) -> std::sync::mpsc::Receiver<DialogAnswer> {
     let (respond, response) = std::sync::mpsc::sync_channel(1);
-    chat.world.dialog = Some(DialogModal {
+    chat.world.overlays.set(DialogModal {
         exchange: DialogExchange {
             dialog: UiDialog::Questionnaire {
                 title: "Setup".to_string(),
@@ -346,7 +346,7 @@ fn submit_refuses_while_a_question_is_unanswered_and_jumps_to_it() {
         "every answer, in the asker's order"
     );
     assert!(
-        chat.world.dialog.is_none(),
+        !chat.world.overlays.has::<DialogModal>(),
         "the submitted ask closes its modal"
     );
 }
@@ -408,10 +408,10 @@ fn a_dismissal_answers_nothing_and_the_tool_reports_it() {
     chat.handle_key("\x1b[B");
     chat.handle_key("\x1b[B");
     chat.handle_key("\r"); // into the editor
-    assert!(chat.world.dialog.is_some());
+    assert!(chat.world.overlays.has::<DialogModal>());
     chat.handle_key("\x1b"); // stage one: back to the options
     assert!(
-        chat.world.dialog.is_some(),
+        chat.world.overlays.has::<DialogModal>(),
         "the first escape must not close the modal"
     );
     assert!(
@@ -428,7 +428,7 @@ fn a_dismissal_answers_nothing_and_the_tool_reports_it() {
         Some(DialogAnswer::Questionnaire(None)),
         "the dismissal answers nothing"
     );
-    assert!(chat.world.dialog.is_none(), "and closes the modal");
+    assert!(!chat.world.overlays.has::<DialogModal>(), "and closes the modal");
 }
 
 // ---------------------------------------------------------------------------

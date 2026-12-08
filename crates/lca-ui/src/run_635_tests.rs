@@ -370,7 +370,7 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
     let mut chat = chat();
     // The modal the loop would be showing, with its responder.
     let (respond, response) = sync_channel(1);
-    chat.world.permission = Some(PermissionModal {
+    chat.world.overlays.set(PermissionModal {
         action: "run `cat /etc/hostname`".to_string(),
         respond: Some(respond),
         remaining_auto_approve: None,
@@ -392,7 +392,7 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
         "the modal's waiter is answered `Denied`, the decision the worker records"
     );
     // And the loop owns no modal afterwards.
-    assert!(chat.world.permission.is_none(), "the modal is dismissed");
+    assert!(!chat.world.overlays.has::<PermissionModal>(), "the modal is dismissed");
 
     // The same for a request that reached the channel and was never shown: the
     // worker is blocked on *its* response, and no loop is left to show it.

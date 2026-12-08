@@ -17,6 +17,7 @@
 
 use super::tests_support::{chat, strip};
 use super::*;
+use crate::state::{SecretPrompt};
 
 #[test]
 fn a_large_bracketed_paste_becomes_a_marker() {
@@ -51,7 +52,7 @@ fn paste_into_the_masked_secret_field_is_masked() {
     });
     let secret = "sk-super-secret-value";
     chat.handle_key(&bracketed(secret));
-    assert_eq!(chat.world.secret.as_ref().expect("prompt").input, secret);
+    assert_eq!(chat.world.overlays.get::<SecretPrompt>().expect("prompt").input, secret);
     let text = strip(&chat.viewport(80, 24, 0)).join("\n");
     assert!(
         !text.contains(secret),
@@ -75,7 +76,7 @@ fn paste_into_a_base_url_field_is_flattened() {
     });
     chat.handle_key(&bracketed("https://api.example.com/v1\r\nnext\ttab"));
     assert_eq!(
-        chat.world.secret.as_ref().expect("prompt").input,
+        chat.world.overlays.get::<SecretPrompt>().expect("prompt").input,
         "https://api.example.com/v1next    tab"
     );
 }
@@ -91,7 +92,7 @@ fn paste_into_the_secret_field_decodes_the_csi_u_dialect() {
         masked: true,
     });
     chat.handle_key(&bracketed("sk-a\x1b[106;5ub"));
-    assert_eq!(chat.world.secret.as_ref().expect("prompt").input, "sk-ab");
+    assert_eq!(chat.world.overlays.get::<SecretPrompt>().expect("prompt").input, "sk-ab");
 }
 
 // Verifies: R1 - the model picker's search box takes a paste.

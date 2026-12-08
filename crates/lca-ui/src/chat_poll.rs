@@ -4,6 +4,7 @@
 
 use super::chat::Chat;
 use crate::ModelPicker;
+use crate::state::{PermissionModal};
 
 pub(crate) fn poll_login(chat: &mut Chat) -> bool {
     let Some(poll) = chat.world.options.hooks.poll_login.clone() else {
@@ -52,13 +53,13 @@ pub(crate) fn tick_permission(chat: &mut Chat) -> bool {
     // the one thing a dead call must never receive. This clock is the *asker's*
     // and stays wall-clock on purpose: the caller refuses on its own schedule
     // whether or not the question was ever visible.
-    let withdrawn = chat.world.permission.as_ref().is_some_and(|modal| {
+    let withdrawn = chat.world.overlays.get::<PermissionModal>().is_some_and(|modal| {
         modal
             .ask_deadline
             .is_some_and(|d| std::time::Instant::now() >= d)
     });
     if withdrawn {
-        chat.world.permission = None;
+        chat.world.overlays.clear::<PermissionModal>();
         return true;
     }
 
@@ -70,7 +71,7 @@ pub(crate) fn tick_permission(chat: &mut Chat) -> bool {
     // human decision nobody made.
     let top = chat.top_overlay();
     let now = std::time::Instant::now();
-    let Some(modal) = chat.world.permission.as_mut() else {
+    let Some(modal) = chat.world.overlays.get_mut::<PermissionModal>() else {
         return false;
     };
     if !modal.counts_down(top) {
@@ -104,7 +105,7 @@ pub(crate) fn tick_permission(chat: &mut Chat) -> bool {
     // Expired. The answer is `AutoOnce`, not `Once`: the worker's outcome and
     // the session record both name it, so the audit trail cannot report an
     // approval nobody gave (gh #636 §3).
-    if let Some(modal) = chat.world.permission.take()
+    if let Some(modal) = chat.world.overlays.take::<PermissionModal>()
         && let Some(respond) = modal.respond
     {
         let _ = respond.send(lca_permissions::Decision::AutoOnce);
@@ -126,7 +127,7 @@ impl Chat {
     /// Called by the three handoff sites in `run` - the external editor, an
     /// interactive command, and a suspend - before the child takes the terminal.
     pub(crate) fn pause_permission_countdown(&mut self) {
-        if let Some(modal) = self.world.permission.as_mut() {
+        if let Some(modal) = self.world.overlays.get_mut::<PermissionModal>() {
             modal.countdown_seen = None;
         }
     }

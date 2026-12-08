@@ -7,6 +7,7 @@ use std::sync::mpsc::Receiver;
 use crate::chat::Chat;
 use crate::chat_commands::{paste_text, printable};
 use crate::state::{Action, DialogExchange, DialogModal};
+use crate::state::{PermissionModal};
 
 /// Drain one dialog exchange into the chat (true when anything changed):
 /// a notification notices and answers without chrome, anything else opens
@@ -15,8 +16,8 @@ pub fn drain_dialog(chat: &mut Chat, dialog_rx: &Receiver<DialogExchange>) -> bo
     // A host-rendered question (gh #124): one modal at a time, so
     // this waits for both the permission modal and any open dialog.
     // A notification never opens chrome: it notices and answers.
-    if chat.world.permission.is_none()
-        && chat.world.dialog.is_none()
+    if !chat.world.overlays.has::<PermissionModal>()
+        && !chat.world.overlays.has::<DialogModal>()
         && let Ok(exchange) = dialog_rx.try_recv()
     {
         if let lca_protocol::UiDialog::Notify { message, .. } = &exchange.dialog {
@@ -36,7 +37,7 @@ pub fn drain_dialog(chat: &mut Chat, dialog_rx: &Receiver<DialogExchange>) -> bo
                 }
                 _ => None,
             };
-            chat.world.dialog = Some(DialogModal {
+            chat.world.overlays.set(DialogModal {
                 exchange,
                 query: String::new(),
                 matches,
@@ -93,7 +94,7 @@ fn refilter_dialog(
 /// always denies (dismisses); the worker is never left hanging.
 pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<Action> {
     use lca_protocol::{DialogAnswer, UiDialog};
-    let mut modal = chat.world.dialog.take()?;
+    let mut modal = chat.world.overlays.take::<DialogModal>()?;
     // A questionnaire owns its keys through its own module (gh #407): the
     // state machine and the paint live beside each other, and this dispatch
     // stays a dispatch.
@@ -104,7 +105,7 @@ pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<A
                 let _ = modal.exchange.respond.send(answer);
             }
             None => {
-                chat.world.dialog = Some(modal);
+                chat.world.overlays.set(modal);
             }
         }
         return Some(Action::Continue);
@@ -192,7 +193,7 @@ pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<A
             let _ = modal.exchange.respond.send(answer);
         }
         None => {
-            chat.world.dialog = Some(modal);
+            chat.world.overlays.set(modal);
         }
     }
     Some(Action::Continue)

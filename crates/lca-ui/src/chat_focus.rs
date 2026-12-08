@@ -26,6 +26,7 @@
 use lca_tui::engine::core::CURSOR_MARKER;
 
 use super::chat::Chat;
+use crate::state::{DialogModal, SecretPrompt};
 
 /// Whether the caret is painted, from the two facts that decide it (gh #371
 /// bug 4).
@@ -175,7 +176,7 @@ impl Chat {
     /// The open modal's text field, in `compose_modals` order (`None` for a
     /// modal that takes keys and paints no field).
     fn modal_field(&self) -> Option<Field> {
-        if let Some(dialog) = &self.world.dialog {
+        if let Some(dialog) = self.world.overlays.get::<DialogModal>() {
             use lca_protocol::UiDialog;
             return match &dialog.exchange.dialog {
                 UiDialog::Input { .. } => Some(Field::DialogInput),
@@ -197,7 +198,7 @@ impl Chat {
                 }
             };
         }
-        if self.world.secret.is_some() {
+        if self.world.overlays.has::<SecretPrompt>() {
             return Some(Field::Secret);
         }
         None

@@ -10,6 +10,7 @@ use super::chat::Chat;
 use super::chat_overlays::{HINT_LOGIN, modal_title_line, sensitive_read_name};
 use super::ext_widgets::widget_lines;
 use crate::render::overlay_box;
+use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
 impl Chat {
     /// Whether the extension panel is actually on screen this frame (gh #373 gap 6).
@@ -140,7 +141,7 @@ impl Chat {
         // is exactly the "one surface, two answers" fault this cycle removes - caught
         // by the wizard's own paint row.
         self.world.modal_active()
-            || self.world.dialog.is_some()
+            || self.world.overlays.has::<DialogModal>()
             // Painted by `compose_modals` and dispatched by `handle_modal_key`, but
             // absent from `modal_active`.
             || self.world.bug_review.is_some()
@@ -208,9 +209,9 @@ impl Chat {
         // under a `/login` step or a `/bug` review was invisible while its
         // countdown ran - and an invisible question that approves itself is the
         // failure FR-UI-18 exists to prevent. Everything else resumes after.
-        if let Some(modal) = &self.world.permission {
+        if let Some(modal) = self.world.overlays.get::<PermissionModal>() {
             self.compose_permission(viewport, width, height, modal);
-        } else if let Some(modal) = &self.world.dialog {
+        } else if let Some(modal) = self.world.overlays.get::<DialogModal>() {
             self.compose_host_dialog(viewport, width, height, modal);
         } else if let Some(label) = &self.world.login_waiting {
             // R4: a cancellable waiting state, so a slow OAuth callback is
@@ -316,7 +317,7 @@ impl Chat {
                 &body,
                 &self.theme,
             );
-        } else if let Some(secret) = &self.world.secret {
+        } else if let Some(secret) = self.world.overlays.get::<SecretPrompt>() {
             // Gh #371 bug 3: the marker sits at the **typed value's** insertion
             // point, which for a masked field is the end of the asterisks - not
             // the end of the secret. The mask is built first and the caret is

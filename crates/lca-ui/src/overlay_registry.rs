@@ -78,8 +78,6 @@ pub const CHAT_OVERLAYS: &[&str] = &[
 /// and `modal_open` are flags rather than `Option`s and have their own row; `dialog`
 /// belongs to a host modal, which is the host's to withdraw.
 pub const WORLD_OVERLAYS: &[&str] = &[
-    "permission",
-    "secret",
     "picker",
     "grant",
     "switch_confirm",

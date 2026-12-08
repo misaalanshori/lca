@@ -5,6 +5,7 @@ use super::chat::Chat;
 use super::ext_widgets::widget_lines;
 use super::render::{overlay_box_picker, side_panel};
 use crate::chat_pickers::TRUST_OPTIONS;
+use crate::state::{DialogModal};
 
 // E3: a picker owns the keyboard while open, so a slash command typed into
 // one lands in its search box. The shared hint row says what the keys do,
@@ -209,7 +210,7 @@ impl Chat {
             // shows.
             || self.modal_raised_by_fields()
             || self.panel_shown_now()
-            || self.world.dialog.is_some()
+            || self.world.overlays.has::<DialogModal>()
             || self.world.wizard.is_some()
     }
 

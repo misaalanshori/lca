@@ -9,6 +9,7 @@ use lca_tui::engine::program_status::ProgramState;
 use lca_tui::engine::terminal::Terminal;
 
 use crate::chat::Chat;
+use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
 /// Every modal that means "the agent is waiting on you" (gh #369).
 ///
@@ -93,14 +94,14 @@ pub fn worlds(chat: &Chat) -> Vec<(&'static str, bool)> {
         .iter()
         .map(|&name| {
             let open = match name {
-                "permission" => chat.world.permission.is_some(),
-                "secret" => chat.world.secret.is_some(),
+                "permission" => chat.world.overlays.has::<PermissionModal>(),
+                "secret" => chat.world.overlays.has::<SecretPrompt>(),
                 "picker" => chat.world.picker.is_some(),
                 "grant" => chat.world.grant.is_some(),
                 "switch_confirm" => chat.world.switch_confirm.is_some(),
                 "command_confirm" => chat.world.command_confirm.is_some(),
                 "bug_review" => chat.world.bug_review.is_some(),
-                "dialog" => chat.world.dialog.is_some(),
+                "dialog" => chat.world.overlays.has::<DialogModal>(),
                 "modal_open" => chat.world.modal_open,
                 "login_waiting" => chat.world.login_waiting.is_some(),
                 "install_consent" => chat.install_consent.is_some(),

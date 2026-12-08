@@ -68,7 +68,7 @@ fn chat() -> Chat {
 fn cancelling_the_countdown_keeps_the_responder() {
     let mut chat = chat();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    chat.world.permission = Some(PermissionModal {
+    chat.world.overlays.set(PermissionModal {
         action: "rm -rf /tmp/x".into(),
         respond: Some(tx),
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
@@ -77,10 +77,13 @@ fn cancelling_the_countdown_keeps_the_responder() {
     });
     // A key that is not a decision only cancels the countdown.
     chat.handle_key("x");
-    assert!(chat.world.permission.is_some(), "the modal stays open");
+    assert!(
+        chat.world.overlays.has::<PermissionModal>(),
+        "the modal stays open"
+    );
     // Deny still reaches the waiting worker.
     chat.handle_key("d");
-    assert!(chat.world.permission.is_none());
+    assert!(!chat.world.overlays.has::<PermissionModal>());
     assert_eq!(
         rx.try_recv().ok(),
         Some(lca_permissions::Decision::Denied),

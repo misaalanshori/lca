@@ -99,7 +99,7 @@ fn the_pointer_and_the_keyboard_agree_on_the_top_surface() {
     assert_eq!(chat.top_overlay(), Some(OverlayKind::Model));
 
     // The prompt is the answer for both, and it is above the picker for both.
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: "write a.txt".to_string(),
         respond: None,
         remaining_auto_approve: None,
@@ -133,7 +133,7 @@ fn a_right_click_does_not_paste_behind_a_secret_prompt() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.world.size = (80, 24);
-    chat.world.secret = Some(crate::state::SecretPrompt {
+    chat.world.overlays.set(crate::state::SecretPrompt {
         provider: "p".to_string(),
         label: "API key".to_string(),
         input: String::new(),

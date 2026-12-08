@@ -20,6 +20,7 @@
 use crate::state::PickerOption;
 
 use super::*;
+use crate::state::{SecretPrompt};
 use super::{chat, strip};
 
 /// One picker row, enough to raise the login picker.
@@ -62,7 +63,7 @@ fn a_pending_step_does_not_land_in_another_modal() {
         "the picker is not the surface this step owns, so it is closed"
     );
     assert!(
-        chat.world.secret.is_none(),
+        !chat.world.overlays.has::<SecretPrompt>(),
         "and no other login surface stacks"
     );
     assert!(chat.world.grant.is_none());
@@ -135,7 +136,7 @@ fn a_continuation_keeps_the_trail_and_replaces_only_the_surface() {
         label: "Nothing in the browser? Paste the callback URL:".to_string(),
         masked: false,
     });
-    assert!(chat.world.secret.is_some());
+    assert!(chat.world.overlays.has::<SecretPrompt>());
     assert!(
         chat.world.login_waiting.is_none(),
         "one surface at a time: the paste field replaced the waiting screen"

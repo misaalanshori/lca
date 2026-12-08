@@ -231,7 +231,7 @@ fn a_prompt_over_a_picker_takes_the_click_not_the_picker() {
 
     let (mut chat, mut screen, _term) = picker_chat();
     let (col, row) = item_cell(&chat, 3);
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: "shell cargo test".to_string(),
         respond: None,
         remaining_auto_approve: None,

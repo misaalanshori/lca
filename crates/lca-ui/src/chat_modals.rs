@@ -7,6 +7,7 @@ use super::chat::Chat;
 use crate::chat_commands::{paste_text, printable};
 use crate::state::Action;
 use lca_tui::engine::keys;
+use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
 impl Chat {
     /// Handle a key while a modal or the panel owns the keyboard.
@@ -22,7 +23,7 @@ impl Chat {
         // first in `compose_modals` means the surface that receives a key is the
         // surface on screen, which is also what the countdown's visibility rule
         // reads.
-        if self.world.permission.is_some() {
+        if self.world.overlays.has::<PermissionModal>() {
             return self.handle_permission(key);
         }
         // R4: while a background login step runs, the waiting state owns
@@ -39,7 +40,7 @@ impl Chat {
         }
         // A host-rendered dialog owns the keyboard outright (gh #124):
         // nothing behind it hears a key while it is open.
-        if self.world.dialog.is_some() {
+        if self.world.overlays.has::<DialogModal>() {
             return crate::dialogs::handle_dialog(self, data, key);
         }
         // The panel toggle is a host binding (gh #172): it works while
@@ -99,13 +100,13 @@ impl Chat {
 
     /// The `/login` masked single-line prompt, while open.
     fn handle_login_secret(&mut self, data: &str, key: Option<&str>) -> Option<Action> {
-        let mut prompt = self.world.secret.take()?;
+        let mut prompt = self.world.overlays.take::<SecretPrompt>()?;
         // R1: paste is a primitive of every text input. A pasted key,
         // base URL, or model id lands in the same buffer the typist
         // fills, so it is masked when the field is masked.
         if let Some(text) = paste_text(data) {
             prompt.input.push_str(&text);
-            self.world.secret = Some(prompt);
+            self.world.overlays.set(prompt);
             return Some(Action::Continue);
         }
         match key {
@@ -129,14 +130,16 @@ impl Chat {
             }
             Some("backspace") => {
                 prompt.input.pop();
-                self.world.secret = Some(prompt);
+                self.world.overlays.set(prompt);
             }
             _ => match printable(data) {
                 Some(text) => {
                     prompt.input.push_str(&text);
-                    self.world.secret = Some(prompt);
+                    self.world.overlays.set(prompt);
                 }
-                None => self.world.secret = Some(prompt),
+                None => {
+                    self.world.overlays.set(prompt);
+                }
             },
         }
         Some(Action::Continue)
@@ -151,7 +154,7 @@ impl Chat {
             remaining_auto_approve,
             countdown_seen,
             ask_deadline,
-        } = self.world.permission.take()?;
+        } = self.world.overlays.take::<PermissionModal>()?;
         let _ = (remaining_auto_approve, countdown_seen);
         let decision = match key {
             Some("o") => Some(Decision::Once),
@@ -172,7 +175,7 @@ impl Chat {
                 // Any other key cancels the countdown but keeps the modal -
                 // and its responder, so a later answer still reaches the
                 // waiting worker (R11).
-                self.world.permission = Some(crate::state::PermissionModal {
+                self.world.overlays.set(crate::state::PermissionModal {
                     action,
                     respond,
                     // Any key cancels the countdown (FR-UI-18). The clock is

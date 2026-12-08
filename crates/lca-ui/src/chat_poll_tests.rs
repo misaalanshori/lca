@@ -18,6 +18,7 @@
 
 use super::chat;
 use crate::chat_poll::{AUTO_APPROVED_NOTICE, tick_permission};
+use crate::state::{PermissionModal};
 
 /// A chat with a permission modal open, its responder live, the asker's
 /// deadline at `asker`, and `countdown` of the countdown left.
@@ -30,7 +31,7 @@ fn chat_with_modal(
 ) {
     let mut chat = chat();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: "connect to example.com".to_string(),
         respond: Some(tx),
         remaining_auto_approve: countdown,
@@ -56,7 +57,7 @@ fn a_modal_whose_asker_gave_up_is_withdrawn_unanswered() {
         tick_permission(&mut chat),
         "the tick reports a change, so the frame repaints"
     );
-    assert!(chat.world.permission.is_none(), "the modal is withdrawn");
+    assert!(!chat.world.overlays.has::<PermissionModal>(), "the modal is withdrawn");
     assert!(
         rx.try_recv().is_err(),
         "and no decision was sent into a call that gave up"
@@ -78,7 +79,7 @@ fn the_visible_permission_modal_still_expires_and_approves() {
     // The first tick arms the clock (a fresh countdown charges nothing); a
     // countdown that is already at zero fires on that same tick.
     assert!(tick_permission(&mut chat));
-    assert!(chat.world.permission.is_none(), "the countdown fired");
+    assert!(!chat.world.overlays.has::<PermissionModal>(), "the countdown fired");
     assert_eq!(
         rx.try_recv().ok(),
         Some(lca_permissions::Decision::AutoOnce),
@@ -125,7 +126,7 @@ fn an_auto_approved_permission_says_so_in_the_transcript() {
 fn a_hidden_permission_modal_does_not_count_down() {
     let (mut chat, rx) = chat_with_modal(None, Some(std::time::Duration::from_secs(30)));
     {
-        let modal = chat.world.permission.as_ref().expect("open");
+        let modal = chat.world.overlays.get::<PermissionModal>().expect("open");
         assert!(
             !modal.counts_down(Some(crate::overlays::OverlayKind::Model)),
             "a surface above the question means no countdown"
@@ -149,8 +150,8 @@ fn a_hidden_permission_modal_does_not_count_down() {
     tick_permission(&mut chat);
     let spent = chat
         .world
-        .permission
-        .as_ref()
+        .overlays
+        .get::<PermissionModal>()
         .expect("open")
         .remaining_auto_approve
         .expect("counting");
@@ -172,7 +173,7 @@ fn a_hidden_permission_modal_does_not_count_down() {
     for _ in 0..1_200 {
         tick_permission(&mut chat);
     }
-    assert!(chat.world.permission.is_some(), "and it was not answered");
+    assert!(chat.world.overlays.has::<PermissionModal>(), "and it was not answered");
     assert!(rx.try_recv().is_err(), "nothing reached the worker");
 }
 
@@ -221,12 +222,12 @@ fn a_permission_modal_pauses_during_a_handoff_and_resumes_after() {
     std::thread::sleep(std::time::Duration::from_millis(50));
 
     tick_permission(&mut chat);
-    assert!(chat.world.permission.is_some(), "the question survives");
+    assert!(chat.world.overlays.has::<PermissionModal>(), "the question survives");
     assert!(rx.try_recv().is_err(), "and the countdown did not fire");
     let left = chat
         .world
-        .permission
-        .as_ref()
+        .overlays
+        .get::<PermissionModal>()
         .expect("open")
         .remaining_auto_approve
         .expect("counting");
@@ -240,14 +241,14 @@ fn a_permission_modal_pauses_during_a_handoff_and_resumes_after() {
     // version of this pause capped each tick at one loop step, which made a
     // loaded runner's countdown crawl (macOS CI, 2026-12-06: `9s` left after
     // 75 s) and turned 30 s into minutes.
-    if let Some(modal) = chat.world.permission.as_mut() {
+    if let Some(modal) = chat.world.overlays.get_mut::<PermissionModal>() {
         modal.countdown_seen = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
     }
     tick_permission(&mut chat);
     let left = chat
         .world
-        .permission
-        .as_ref()
+        .overlays
+        .get::<PermissionModal>()
         .expect("open")
         .remaining_auto_approve
         .expect("counting");
@@ -266,7 +267,7 @@ fn a_modal_before_its_deadline_stays_open() {
 
     tick_permission(&mut chat);
     assert!(
-        chat.world.permission.is_some(),
+        chat.world.overlays.has::<PermissionModal>(),
         "the question is still being asked"
     );
     assert!(rx.try_recv().is_err(), "and nothing was answered");

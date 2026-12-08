@@ -56,12 +56,13 @@
 
 use crate::chat::Chat;
 use crate::layer_stack::Layer;
+use crate::state::{DialogModal, PermissionModal, PickerPrompt, SecretPrompt};
 
 /// One overlay surface that can sit above the transcript.
 ///
 /// Finer than [`Layer`] on purpose: the rung answers "does this own the keyboard",
 /// and the kind answers "which surface, and is it above that one".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OverlayKind {
     /// The transcript search readout (FR-UI-12).
     Search,
@@ -85,6 +86,13 @@ pub enum OverlayKind {
     Fork,
     /// The `/scoped-models` checklist.
     ScopedModels,
+    /// The `/login` list picker: the provider/option chooser (gh #636 slice 3).
+    ///
+    /// It was storage without a kind before the stack - an `Option` field the
+    /// key chain knew and the table did not, so `top_overlay()` answered `None`
+    /// while the picker owned the keyboard. The stack needs the kind to give it
+    /// a slot, and the table now names it.
+    LoginPicker,
     /// The stepped settings wizard (gh #397).
     Wizard,
     /// The install-consent step (gh #227).
@@ -115,6 +123,35 @@ pub enum OverlayKind {
     Secret,
     /// The permission prompt. **The top**: see the module docs.
     Permission,
+}
+
+/// Where `kind` sits in [`OVERLAYS`]: the one order authority, used by
+/// [`OverlayKind`]'s `Ord` so that a `BTreeMap<OverlayKind, _>` (the overlay
+/// stack) is ordered by the table **by construction** (gh #636 slice 3).
+///
+/// A kind missing from the table sorts last here; the table's own row and
+/// `raises`' exhaustive match are what refuse a missing variant, so this cannot
+/// silently pick an order.
+fn rank(kind: OverlayKind) -> usize {
+    OVERLAYS
+        .iter()
+        .position(|candidate| *candidate == kind)
+        .unwrap_or(usize::MAX)
+}
+
+/// The table is the order, so `Ord` reads it rather than the declaration
+/// order (the two disagreed for `Panel`, and a stack keyed by the declaration
+/// order would have painted a panel above an extension modal).
+impl Ord for OverlayKind {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        rank(*self).cmp(&rank(*other))
+    }
+}
+
+impl PartialOrd for OverlayKind {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl OverlayKind {
@@ -178,6 +215,7 @@ pub const OVERLAYS: &[OverlayKind] = &[
     OverlayKind::Model,
     OverlayKind::Fork,
     OverlayKind::ScopedModels,
+    OverlayKind::LoginPicker,
     OverlayKind::Wizard,
     OverlayKind::InstallConsent,
     OverlayKind::ExtensionHub,
@@ -213,20 +251,21 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
         OverlayKind::Model => chat.model_picker.is_some(),
         OverlayKind::Fork => chat.fork_picker.is_some(),
         OverlayKind::ScopedModels => chat.scoped_models_picker.is_some(),
+        OverlayKind::LoginPicker => chat.world.overlays.has::<PickerPrompt>(),
         OverlayKind::Wizard => chat.world.wizard.is_some(),
         OverlayKind::InstallConsent => chat.install_consent.is_some(),
         OverlayKind::ExtensionHub => chat.extension_hub.is_some(),
         OverlayKind::McpManager => chat.mcp_manager.is_some(),
         OverlayKind::ExtensionManager => chat.extension_manager.is_some(),
-        OverlayKind::Dialog => chat.world.dialog.is_some(),
+        OverlayKind::Dialog => chat.world.overlays.has::<DialogModal>(),
         OverlayKind::ExtensionModal => chat.world.modal_open,
         OverlayKind::LoginWaiting => chat.world.login_waiting.is_some(),
         OverlayKind::Grant => chat.world.grant.is_some(),
         OverlayKind::BugReview => chat.world.bug_review.is_some(),
         OverlayKind::CommandConfirm => chat.world.command_confirm.is_some(),
         OverlayKind::SwitchConfirm => chat.world.switch_confirm.is_some(),
-        OverlayKind::Secret => chat.world.secret.is_some(),
-        OverlayKind::Permission => chat.world.permission.is_some(),
+        OverlayKind::Secret => chat.world.overlays.has::<SecretPrompt>(),
+        OverlayKind::Permission => chat.world.overlays.has::<PermissionModal>(),
     }
 }
 
@@ -278,7 +317,8 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
         OverlayKind::Secret
         | OverlayKind::Grant
         | OverlayKind::LoginWaiting
-        | OverlayKind::SwitchConfirm => {
+        | OverlayKind::SwitchConfirm
+        | OverlayKind::LoginPicker => {
             end_login(chat);
         }
         OverlayKind::Theme => {
@@ -292,13 +332,15 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
             // A background tab's tool call is waiting on this answer. Dropping the
             // modal without one left the worker blocked until its timeout; a deny is
             // the safe answer and the one the modal's own `escape` gives.
-            if let Some(mut modal) = chat.world.permission.take()
+            if let Some(mut modal) = chat.world.overlays.take::<PermissionModal>()
                 && let Some(respond) = modal.respond.take()
             {
                 let _ = respond.send(lca_permissions::Decision::Denied);
             }
         }
-        OverlayKind::Dialog => chat.world.dialog = None,
+        OverlayKind::Dialog => {
+            chat.world.overlays.clear::<DialogModal>();
+        }
         OverlayKind::ExtensionModal => chat.world.modal_open = false,
         OverlayKind::CommandConfirm => chat.world.command_confirm = None,
         OverlayKind::Search => chat.close_search(),

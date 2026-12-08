@@ -11,6 +11,7 @@
 //! exists to close.
 
 use super::*;
+use crate::state::{PermissionModal};
 use super::{chat, strip};
 
 // ===========================================================================
@@ -186,7 +187,7 @@ fn picker_up(chat: &mut Chat) {
 
 /// A permission prompt over whatever is already up.
 fn permission_up(chat: &mut Chat, action: &str) {
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: action.to_string(),
         respond: None,
         remaining_auto_approve: None,
@@ -213,7 +214,7 @@ fn a_permission_prompt_over_a_picker_owns_the_keyboard() {
     // picker had the key instead it would be typed into its search box.
     chat.handle_key("d");
     assert!(
-        chat.world.permission.is_none(),
+        !chat.world.overlays.has::<PermissionModal>(),
         "the prompt took the key and resolved"
     );
     assert!(
@@ -270,7 +271,7 @@ fn a_prompt_over_a_picker_hands_the_key_back_when_it_closes() {
     permission_up(&mut chat, "shell cargo test");
 
     chat.handle_key("d");
-    assert!(chat.world.permission.is_none(), "the prompt resolved");
+    assert!(!chat.world.overlays.has::<PermissionModal>(), "the prompt resolved");
     assert_eq!(
         chat.top_layer(),
         Some(crate::layer_stack::Layer::Picker),
@@ -294,7 +295,7 @@ fn closing_a_modal_over_a_search_leaves_the_search_in_charge() {
     assert_eq!(chat.top_layer(), Some(crate::layer_stack::Layer::Modal));
 
     chat.handle_key("d");
-    assert!(chat.world.permission.is_none());
+    assert!(!chat.world.overlays.has::<PermissionModal>());
     assert_eq!(
         chat.top_layer(),
         Some(crate::layer_stack::Layer::Search),

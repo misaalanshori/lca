@@ -41,7 +41,7 @@ fn a_click_does_not_toggle_a_tool_card_behind_a_permission_modal() {
         chat.click_at(4, card, 0, w, h),
         crate::chat_render::ClickOutcome::ToolToggled
     ));
-    chat.world.permission = Some(crate::state::PermissionModal {
+    chat.world.overlays.set(crate::state::PermissionModal {
         action: "write a.txt".to_string(),
         respond: None,
         remaining_auto_approve: None,

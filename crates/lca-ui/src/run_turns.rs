@@ -17,6 +17,7 @@ use lca_protocol::{StopReason, TurnOutcome, TurnStatus, Usage};
 
 use crate::chat::Chat;
 use crate::state::{DialogExchange, PermissionModal, PromptRequest, TurnChannels, TurnRunner};
+use crate::state::{DialogModal};
 
 /// The running turn's mutable state (R16), so the loop body stays a loop.
 pub(crate) struct TurnState {
@@ -244,11 +245,11 @@ impl TurnState {
         if chat.poll_shell() {
             changed = true;
         }
-        if chat.world.permission.is_none()
-            && chat.world.dialog.is_none()
+        if !chat.world.overlays.has::<PermissionModal>()
+            && !chat.world.overlays.has::<DialogModal>()
             && let Ok(request) = self.prompt_rx.try_recv()
         {
-            chat.world.permission = Some(PermissionModal {
+            chat.world.overlays.set(PermissionModal {
                 action: request.action,
                 respond: Some(request.respond),
                 // FR-UI-18: an auto-approve countdown, visible and
@@ -290,12 +291,12 @@ impl TurnState {
     ///    the record, and stops at its next cancellation check.
     pub(crate) fn shutdown(&mut self, chat: &mut Chat) {
         chat.world.options.hooks.shutdown.cancel();
-        if let Some(mut modal) = chat.world.permission.take()
+        if let Some(mut modal) = chat.world.overlays.take::<PermissionModal>()
             && let Some(respond) = modal.respond.take()
         {
             let _ = respond.send(lca_permissions::Decision::Denied);
         }
-        if let Some(modal) = chat.world.dialog.take() {
+        if let Some(modal) = chat.world.overlays.take::<DialogModal>() {
             let _ = modal
                 .exchange
                 .respond
