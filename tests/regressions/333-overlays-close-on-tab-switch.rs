@@ -236,9 +236,14 @@ fn the_generated_clearing_matches_the_registry_lists() {
     // row has always made is unchanged: **every name in the lists is closed**. It is
     // now checked against the dispatcher.
     let dispatch = format!(
-        "{}{}",
+        "{}{}{}",
         source("crates/lca-ui/src/overlays.rs"),
-        source("crates/lca-ui/src/overlay_registry.rs")
+        source("crates/lca-ui/src/overlay_registry.rs"),
+        // Gh #637: the five login surfaces are closed by `login_step`'s
+        // `close_login_surfaces`, which `dismiss`'s login arm reaches through
+        // `end_login` - one handler, one module over. Its fields are `UiState`
+        // fields, hence the `state.<field>` spelling below.
+        source("crates/lca-ui/src/login_step.rs")
     );
     for name in lca_ui::overlay_registry::CHAT_OVERLAYS
         .iter()
@@ -249,6 +254,7 @@ fn the_generated_clearing_matches_the_registry_lists() {
         assert!(
             dispatch.contains(&format!("chat.{field}"))
                 || dispatch.contains(&format!("chat.world.{field}"))
+                || dispatch.contains(&format!("state.{field}"))
                 // The search's selection state is cleared through the
                 // identifier-naming macro, so the bare name is its spelling.
                 || dispatch.contains(&format!("        {field},")),

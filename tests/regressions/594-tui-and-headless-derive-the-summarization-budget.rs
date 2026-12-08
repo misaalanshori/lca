@@ -198,15 +198,20 @@ fn both_front_ends_derive_the_summarization_budget() {
     // deleting the call reddens this row even though the `use` line and the
     // `for_tests` re-export still spell the name.
     let tui = module_text("crates/lca-cli/src/tui/mod.rs");
+    // Gh #637: the backend is now installed into the session's one owner
+    // (`BackendSlot`), so the assembly region starts at the slot and the budget
+    // is applied to the value read back through it.
     let assembly = tui
-        .split("let provider_backend = crate::registry::register_compaction(")
+        .split("let backend = lca_core::ext_provider::BackendSlot::new();")
         .nth(1)
         .and_then(|rest| rest.split("let agent_config = agent_config_for(").next())
         .expect("the interface's assembly site is still shaped that way");
     assert!(
-        assembly.contains("apply_summarization_budget(backend"),
-        "the interface derives the budget where it builds the backend and hands it \
-         to the agent config:\n{assembly}"
+        assembly.contains("register_compaction(")
+            && assembly.contains("if let Some(backend) = backend.current()")
+            && assembly.contains("apply_summarization_budget(&backend"),
+        "the interface derives the budget where it installs the backend and hands \
+         the owner to the agent config:\n{assembly}"
     );
     let cells = module_text("crates/lca-cli/src/tui/cells.rs");
     assert!(
