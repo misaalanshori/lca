@@ -150,10 +150,33 @@ Commands (`id` optional, echoed on the response):
 | `type` | Fields | Response `data` |
 |---|---|---|
 | `prompt` | `message`, `streamingBehavior` (`steer`/`followUp`, when streaming), no `images` in v1 | `{"disposition": "started"}` (a run began) or `"queued"` (accepted mid-run) |
-| `steer` | `message` | `{"disposition": "queued"}` (drains at the next model-call boundary, ADR-0038) |
-| `follow_up` | `message` | `{"disposition": "queued"}` (submits after the run ends, even a cancelled one) |
+| `steer` | `message` | `{"disposition": "started"}` when idle (there is no turn to steer, so the message starts one) or `"queued"` when streaming (drains at the next model-call boundary, ADR-0038) |
+| `follow_up` | `message` | `{"disposition": "started"}` when idle (the accept executes) or `"queued"` when streaming (submits after the run ends, even a cancelled one) |
 | `cancel` | | `{}` (fires the turn's cancellation; a no-op when idle) |
-| `shutdown` | | `{}` (drains queued follow-ups first, then exits 0) |
+| `shutdown` | | `{}` (refuses new work, drains queued follow-ups, then exits 0) |
+
+**The lifecycle is a state, and a command's disposition is a function of it**
+(gh #643). The server is in exactly one of these states at a time; a command
+that is not accepted answers `success: false` with the reason below.
+
+| state | what it means | accepted | refused |
+|---|---|---|---|
+| `Idle` | no run in flight; the queue is empty | `prompt` (starts a run); `steer`/`follow_up` (start a run with that message); `cancel` (no-op); `shutdown` (exits 0) | `images` |
+| `Streaming` | a turn is running; the queue feeds it | `prompt` with `streamingBehavior` (`queued`); `steer`/`follow_up` (`queued`); `cancel`; `shutdown` (moves to `Draining`) | a `prompt` without `streamingBehavior` (`the agent is streaming; pass streamingBehavior "steer" or "followUp"`); `images` |
+| `Draining` | `shutdown` or stdin EOF arrived | `cancel`; `shutdown` (idempotent) | `prompt`, `steer`, `follow_up` (`the session is shutting down`); `images` (the state reason wins) |
+| `Closed` | the loop has ended | nothing (the process is exiting) | everything |
+
+`images` on any work command (`prompt`, `steer`, `follow_up`) is refused in
+`Idle` and `Streaming` with `images are not supported in rpc v1`; v1 does not
+carry images. The check is at command ingress, not per branch, so the states
+cannot diverge.
+
+**A `Draining` session exits 0 only after the queue it inherited is empty.**
+Follow-ups accepted before `shutdown` still run, one per turn end (or joined,
+per the mode below), and a cancelled turn drops the turn, never the queue. A
+steer that the finished turn never drained is **not** carried into a later
+prompt: it was accepted for that turn, and no `queue-flushed` was emitted for
+it - "accepted, never injected" stays a distinct fact from "never arrived".
 
 **Queued follow-ups drain per `queue.follow_up_mode`** (gh #268), the same rule the
 terminal interface follows: `one-at-a-time` (the default) submits one per turn end, and
@@ -162,20 +185,30 @@ terminal interface follows: `one-at-a-time` (the default) submits one per turn e
 once at startup from the user or project config, so an embedder sees the same ordering a
 user of the same session would, rather than a mode of RPC's own.
 
+A drained message is announced on the event stream as `queue-flushed` with the mode it
+was accepted under and the text the turn was submitted with (`all` joins them, so one
+drain carries the joined text). The accept (`queue-queued`) precedes its drain, both go
+through the same sink, and a message that never drained never claims one (gh #426,
+gh #643).
+
 Rejections (`success: false`): unknown commands, missing `message`,
 a `prompt` with no `streamingBehavior` while streaming, `images` in
-v1, prompts after `shutdown`, and malformed lines (`command:
-"parse"`, no id). A failure after acceptance surfaces as events, not
-as a second response.
+v1 (every state), any work command while `Draining`, and malformed
+lines (`command: "parse"`, no id). A failure after acceptance surfaces
+as events, not as a second response.
 
 **Commands may arrive at any time, including mid-turn** (gh #489). A line
 written while a turn is streaming is handled without disturbing it: `steer` and
-`follow_up` queue, `cancel` fires the flag, `shutdown` waits for the turn, and
-`prompt` is refused as "streaming" with the `streamingBehavior` hint rather than
-replacing the run. A client that writes a command per turn-completion boundary,
-and one that writes the whole script up front, see the same behaviour — the loop
-polls the turn in place rather than handing it to a branch that a competing
-stdin line could discard.
+`follow_up` queue, `cancel` fires the flag, `shutdown` moves to `Draining` and
+waits for the turn, and `prompt` is refused as "streaming" with the
+`streamingBehavior` hint rather than replacing the run. A client that writes a
+command per turn-completion boundary, and one that writes the whole script up
+front, see the same behaviour — the loop polls the turn in place rather than
+handing it to a branch that a competing stdin line could discard.
+
+`shutdown` and stdin EOF are the same event: the state becomes `Draining`, new
+work is refused from that point, and the run plus the queue it inherited finish
+before the process exits 0. A second `shutdown` is idempotent.
 
 The RPC Extension UI sub-protocol is out: extension-UI-over-RPC needs
 the ui@0.6.0 world work (#172's train).

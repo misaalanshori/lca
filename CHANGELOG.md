@@ -50,7 +50,21 @@ Dates are UTC.
   costs its own call and the row stays connected. Separately, a `/mcp disable`
   during a call no longer lets the resolved call reach the server: the row's
   session is told it is no longer active, and the caller reads *"the MCP server
-  was disabled; the call was not sent"*.
+  was disabled; the call was not sent"*.- **An RPC `follow_up`/`steer` accepted while idle was dropped, and `shutdown`
+  did not stop new work** (gh #643). The RPC loop encoded its lifecycle as six
+  independent flags (`run`, `turn_state`, `follow_ups`, `steer`,
+  `shutdown_after_run`, `stdin_open`) with no invariant between them: `Idle`
+  accepted a follow-up, answered `"queued"`, and a later `shutdown`/EOF dropped
+  it; `Streaming` accepted `prompt`/`images` after `shutdown`; a follow-up that
+  started the next run emitted no `queue-flushed`; a stale steer could hijack the
+  next prompt; and the sink reported `truncated_session: false` for every resumed
+  session. The lifecycle is now one state (`Idle`/`Streaming`/`Draining`/`Closed`)
+  with the queues inside the arm that owns the run, so an acknowledged message
+  executes before exit, `Draining` refuses work and exits 0 only after the
+  inherited queue is empty, `images` is refused at ingress in every state, a
+  follow-up drain is announced, a finished run clears its stale steer, and the
+  truncation flag comes from the resumed session.
+
 ### Security
 - **The Windows command script was world-readable and its path was predictable**
   (gh #629 §3). A command reaches the child through a temp script; `%TEMP%` is
@@ -103,6 +117,14 @@ Dates are UTC.
   `truncated` instead of a clean answer. One adapter also means one place for the
   next fix. `docs/extension-authoring.md`'s provider section states what a provider
   now declares.
+- **RPC `steer`/`follow_up` while idle now start a turn and answer
+  `{"disposition": "started"}`** (gh #643). They used to answer `"queued"` into a
+  queue no run would drain (and `shutdown` dropped it). A client that treated
+  `queued` as "accepted, will run" gets the stronger `started`; both are
+  documented in `docs/headless.md`'s lifecycle table. Work commands sent after
+  `shutdown`/EOF are now refused with `success: false` and
+  `"the session is shutting down"`, and a streaming `prompt` carrying `images` is
+  now refused like the idle one (previously accepted).
 
 ### Added
 - **`ultrathink` works** (gh #198, gh #634). It declared a `hooks` world and shipped
