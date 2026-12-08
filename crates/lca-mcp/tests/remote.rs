@@ -332,3 +332,46 @@ fn a_401_on_notify_refreshes_once_and_does_not_loop() {
     let token = store.load().expect("store reads").expect("still stored");
     assert_eq!(token.access_token, "refreshed-access");
 }
+
+// Verifies: gh #632 §3 (**the runtime-401 row**) - an HTTP call answered 401
+// moves its row from `connected` to `needs-sign-in`, so `/mcp` and `/login` say
+// what to do instead of offering tools the token no longer reaches.
+#[test]
+fn a_runtime_401_moves_the_row_to_needs_sign_in() {
+    let mock = mock_server();
+    let caps = sandbox("remote-runtime-401", lca_mcp::manifest_grants());
+    let bridge = lca_mcp::McpBridge::connect_http(caps, vec![remote_server(&mock, "/mcp")])
+        .expect("connect");
+    // Scripted **after** the handshake, so the next request - the call - gets it.
+    mock.fail_once(
+        "/mcp",
+        401,
+        None,
+        vec![(
+            "www-authenticate".to_string(),
+            r#"Bearer scope="tokens""#.to_string(),
+        )],
+    );
+    let result = runtime().block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+        call_id: "call-1".to_string(),
+        name: "mcp__remote__echo".to_string(),
+        arguments: r#"{"text":"hello"}"#.to_string(),
+        parent_call_id: None,
+    }));
+    let err = result.expect_err("the 401 fails the call");
+    assert!(
+        err.to_string().contains("requires sign-in"),
+        "the transport names the sign-in requirement: {err}"
+    );
+    let status = bridge.statuses().into_iter().next().expect("one row");
+    match &status.state {
+        lca_mcp::ServerStateKind::NeedsSignIn(detail) => {
+            assert!(detail.contains("tokens"), "the scopes ride: {detail:?}")
+        }
+        other => panic!("a runtime 401 is needs-sign-in, not {other:?}"),
+    }
+    assert!(
+        bridge.tool_specs().expect("specs").is_empty(),
+        "a needs-sign-in row offers no tools"
+    );
+}

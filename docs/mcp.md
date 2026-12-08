@@ -630,6 +630,20 @@ the new `connecting` one, never a row whose session is gone. A handshake that fa
 at any step (`initialize`, `tools/list`, the qualification pass) kills the child it
 spawned, so a server that refuses the handshake leaves no process behind.
 
+**A session that stops answering moves its row out of `connected`** (gh #632). A
+child that crashes mid-call, or an HTTP endpoint that answers `401` to a call,
+changes what the row *is*: it becomes `failed` (with the session's own terminal
+text) or `needs-auth` (with the scopes the challenge named), and the tools it
+offered stop being declared. Before this, the row kept saying `connected` until
+the next restart, and every call against it failed. A **timeout** is deliberately
+different - it costs only the call that timed out, and the row stays `connected`,
+because a slow server is not a broken one. And a server you disable while a call
+is already resolved no longer receives it: the call fails with *"the MCP server
+was disabled; the call was not sent"* rather than reaching a server you just
+switched off. A reconnect settles **on its own**: the table's version moves when a
+row lands or fails, and the interface re-reads `/mcp` and repaints on that change,
+so a landing is never left showing `connecting` until you happen to press a key.
+
 **A server that lands after the first request is still declared** (gh #584). The
 bridge is registered before any connection exists, and a server may connect long
 after that — on a slow machine, or after a `/mcp` reconnect or exposure change. The

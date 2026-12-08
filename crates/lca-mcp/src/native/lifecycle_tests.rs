@@ -182,3 +182,106 @@ impl KindName for ServerStateKind {
         }
     }
 }
+
+// Verifies: gh #632 §2 (**the stale landing's child**) - a generation-1 worker
+// that lands after the table moved to generation 2 is refused **and its child is
+// killed**. The state half is `a_stale_generation_cannot_land`; this is the leak
+// half: a refused row carries a live session, and refusing it by dropping the
+// `ManagedServer` on the floor would leave the process running with pipes nobody
+// reads.
+#[test]
+fn a_stale_generation_landing_kills_its_child() {
+    if !python3_available() {
+        eprintln!("skip: python3 is not installed");
+        return;
+    }
+    let pidfile = lca_testkit::scratch_path("lca-mcp-stale-landing").join("child.pid");
+    let _ = std::fs::remove_dir_all(pidfile.parent().expect("parent"));
+    std::fs::create_dir_all(pidfile.parent().expect("parent")).expect("mkdir");
+    let caps = capabilities("native-lifecycle-stale");
+    let mut stale_entry = entry("srv");
+    if let crate::config::EntryKind::Stdio { args, .. } = &mut stale_entry.kind {
+        args.push("--pidfile".to_string());
+        args.push(pidfile.to_string_lossy().into_owned());
+    }
+    let config = stale_entry.stdio_config().expect("stdio config");
+    let live = connect_one_stdio(&caps, &stale_entry, &config).expect("the fixture connects");
+    let stale_row = ManagedServer {
+        entry: stale_entry,
+        state: ServerState::Connected { live },
+    };
+    let pid: u32 = std::fs::read_to_string(&pidfile)
+        .expect("the fixture wrote its pid")
+        .trim()
+        .parse()
+        .expect("a pid");
+
+    // Generation 2 has already installed its own row for the same name.
+    let bridge = placeholders_bridge(vec![entry("srv")], 2);
+    {
+        let mut rows = bridge.locked_mut();
+        rows[0].state = ServerState::NeedsSignIn("server wants a token".to_string());
+    }
+    assert!(
+        !bridge.land(1, stale_row),
+        "a generation-1 landing must not install into a generation-2 table"
+    );
+    let status = bridge.statuses().into_iter().next().expect("one row");
+    assert!(
+        matches!(&status.state, ServerStateKind::NeedsSignIn(detail) if detail.contains("token")),
+        "the newer row survives untouched: {:?}",
+        status.state
+    );
+    // The refused row's child was killed, not leaked.
+    let mut alive = true;
+    for _ in 0..20 {
+        alive = std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !alive {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(!alive, "the stale landing's child process is still running");
+}
+
+// Verifies: gh #632 §3 (the queued-call half) - a **disabled** HTTP row refuses
+// a call that was resolved from the table before the disable. The live session
+// survives the row (there is no process to kill), so without the flag the call
+// reaches a server the user just switched off.
+#[test]
+fn a_disabled_http_session_refuses_a_queued_call() {
+    let caps = capabilities("native-http-disabled");
+    let live = LiveServer::Http {
+        session: Arc::new(Mutex::new(crate::remote::HttpSession::new(
+            caps,
+            crate::HttpServerConfig {
+                name: "remote".to_string(),
+                // Port 1 is never contacted: the flag must refuse first.
+                url: "http://127.0.0.1:1/mcp".to_string(),
+                headers: Default::default(),
+                timeout_secs: 5,
+                oauth: None,
+            },
+        ))),
+        active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        specs: Vec::new(),
+        calls: Default::default(),
+        listing: Vec::new(),
+        exposure: lca_protocol::ToolExposure::Direct,
+        resources: false,
+    };
+    let handle = live.session();
+    live.shutdown();
+    let err = handle
+        .call("echo", &serde_json::json!({}))
+        .expect_err("a disabled row refuses the call");
+    assert!(
+        err.contains("disabled") && err.contains("not sent"),
+        "the refusal names the disable and says nothing was sent: {err}"
+    );
+}

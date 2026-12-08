@@ -297,3 +297,93 @@ fn the_listing_is_the_unfiltered_plan_and_specs_are_its_hidden_free_subset() {
         "the callable subset drops exactly the hidden one: {reachable:?}"
     );
 }
+
+// Verifies: gh #632 §3 (**the runtime-crash row**) - a stdio child that dies
+// during a `tools/call` moves its row from `connected` to `failed`, so the `/mcp`
+// list stops offering tools every call will fail. A timeout is *not* this: it
+// costs its own call and the row stays connected.
+#[test]
+fn a_runtime_crash_moves_the_row_to_failed() {
+    if !python3_available() {
+        eprintln!("skip: python3 is not installed");
+        return;
+    }
+    let pidfile = lca_testkit::scratch_path("lca-mcp-runtime-crash").join("child.pid");
+    let _ = std::fs::remove_dir_all(pidfile.parent().expect("parent"));
+    std::fs::create_dir_all(pidfile.parent().expect("parent")).expect("mkdir");
+    let caps = sandbox("managed-crash", lca_mcp::manifest_grants());
+    let entry = ServerEntry {
+        name: "srv".to_string(),
+        kind: EntryKind::Stdio {
+            command: "python3".to_string(),
+            args: vec![
+                fixture(),
+                "--crash-on-call".to_string(),
+                "--pidfile".to_string(),
+                pidfile.to_string_lossy().into_owned(),
+            ],
+            cwd: None,
+            env: Default::default(),
+        },
+        enabled: true,
+        exposure: McpExposure::Direct,
+        tool_exposure: Vec::new(),
+        description: String::new(),
+        source: ServerSource::User,
+    };
+    let bridge = lca_mcp::McpBridge::connect_managed(caps, vec![entry]);
+    let tool = bridge
+        .tool_specs()
+        .expect("specs")
+        .into_iter()
+        .find(|spec| spec.name.contains("echo"))
+        .expect("the fixture lists its tool")
+        .name;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let version_before = bridge.specs_version();
+    let result = runtime.block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+        call_id: "call-1".to_string(),
+        name: tool,
+        arguments: r#"{"text":"hello"}"#.to_string(),
+        parent_call_id: None,
+    }));
+    assert!(result.is_err(), "the crashed call fails: {result:?}");
+    assert!(
+        bridge.specs_version() > version_before,
+        "the failure moved the table's version, which is what repaints /mcp"
+    );
+    let status = bridge.statuses().into_iter().next().expect("one row");
+    match &status.state {
+        lca_mcp::ServerStateKind::Failed(detail) => assert!(
+            !detail.is_empty(),
+            "the row names why the session stopped: {detail:?}"
+        ),
+        other => panic!("a runtime crash is a failure, not {other:?}"),
+    }
+    assert!(
+        bridge.tool_specs().expect("specs").is_empty(),
+        "a failed row offers no tools"
+    );
+    let pid: u32 = std::fs::read_to_string(&pidfile)
+        .expect("the fixture wrote its pid")
+        .trim()
+        .parse()
+        .expect("a pid");
+    let mut alive = true;
+    for _ in 0..20 {
+        alive = std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !alive {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(!alive, "the crashed child is not left running");
+}

@@ -12,6 +12,9 @@ Knobs for the lifecycle rows (gh #632), all optional:
   `--fail-initialize`  answer `initialize` with a JSON-RPC error, then keep
                        running (the handshake-failure leak receipt: the child
                        must be killed, so the pid must be gone).
+  `--crash-on-call`    handshake and list normally, then **exit** when a
+                       `tools/call` arrives without answering it (the runtime
+                       crash receipt: the row must stop claiming connected).
 """
 import json
 import os
@@ -26,6 +29,7 @@ if "--delay" in ARGS:
 if "--tag" in ARGS:
     TAG = ARGS[ARGS.index("--tag") + 1]
 FAIL_INIT = "--fail-initialize" in ARGS
+CRASH_ON_CALL = "--crash-on-call" in ARGS
 if "--pidfile" in ARGS:
     with open(ARGS[ARGS.index("--pidfile") + 1], "w", encoding="utf-8") as handle:
         handle.write(str(os.getpid()))
@@ -142,6 +146,10 @@ def main():
                 "result": {"contents": content},
             })
         elif method == "tools/call":
+            if CRASH_ON_CALL:
+                # Die the way a crashing server does: the reply never comes and
+                # the pipe closes (gh #632's runtime terminal class).
+                os._exit(1)
             params = request.get("params", {})
             arguments = params.get("arguments", {})
             text = arguments.get("text", "")

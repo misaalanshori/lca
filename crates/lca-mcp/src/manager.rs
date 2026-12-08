@@ -194,7 +194,7 @@ impl McpManager {
     /// `wait_for_startup`) so a finished connection becomes visible the next
     /// time anyone looks, and from the turn boundary so the first request
     /// sees the tools a fast server already produced.
-    pub fn drain_landed(&self) {
+    pub fn drain_landed(&self) -> bool {
         // Hold the receiver lock only while draining, never across `land`
         // (which takes the bridge's own lock).
         let mut rows = Vec::new();
@@ -207,9 +207,12 @@ impl McpManager {
                 rows.push(row);
             }
         }
+        let mut landed = false;
         for (generation, row) in rows {
-            self.bridge.land(generation, row);
+            let ok = self.bridge.land(generation, row);
+            landed |= ok;
         }
+        landed
     }
 
     /// Wait until every background connection has finished (or the budget

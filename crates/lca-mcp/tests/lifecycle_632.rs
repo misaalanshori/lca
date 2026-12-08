@@ -280,3 +280,69 @@ fn no_code_compares_state_and_live_separately() {
         }
     }
 }
+
+// Verifies: gh #632 §1 (**the reconnect storm**) - a burst of reconnects never
+// leaves a `connecting` row behind. Each rebuild installs its placeholders
+// before spawning, so the last generation's worker is the one that lands; every
+// earlier worker is refused **with its child killed**. The slow fixture widens
+// the window the old `rebuild_connecting` closed and reopened around its
+// shutdown/install pair.
+#[test]
+fn a_reconnect_storm_always_settles() {
+    if !python3_available() {
+        eprintln!("skip: python3 is not installed");
+        return;
+    }
+    let manager = manager(
+        "lifecycle-storm",
+        vec![entry("srv", vec!["--delay".to_string(), "0.2".to_string()])],
+    );
+    for _ in 0..20 {
+        manager.act("reconnect", "");
+    }
+    let pending = manager.wait_until_settled(std::time::Duration::from_secs(30));
+    assert!(
+        pending.is_empty(),
+        "every reconnect round settles; these rows were left connecting: {pending:?}"
+    );
+    let states: Vec<_> = manager
+        .bridge()
+        .statuses()
+        .into_iter()
+        .map(|status| status.state)
+        .collect();
+    assert!(
+        matches!(&states[0], ServerStateKind::Connected),
+        "and the surviving row is connected: {states:?}"
+    );
+}
+
+// Verifies: gh #632 §1 (**the version the interface watches**) - a landing moves
+// the table's specs version, which is what `Chat::tick` compares to re-read the
+// `/mcp` modal's snapshot and ask for the frame that paints it. A read that
+// drained the landing first (a paint, the login poll) cannot hide it, because the
+// version moves with the row itself.
+#[test]
+fn a_landing_moves_the_version_the_interface_watches() {
+    if !python3_available() {
+        eprintln!("skip: python3 is not installed");
+        return;
+    }
+    let manager = manager(
+        "lifecycle-version",
+        vec![entry("srv", vec!["--delay".to_string(), "0.3".to_string()])],
+    );
+    let bridge = manager.bridge();
+    let before = bridge.specs_version();
+    assert!(
+        manager
+            .wait_until_settled(std::time::Duration::from_secs(20))
+            .is_empty(),
+        "the fixture connects"
+    );
+    assert!(
+        bridge.specs_version() > before,
+        "the landing moved the version ({before} -> {})",
+        bridge.specs_version()
+    );
+}

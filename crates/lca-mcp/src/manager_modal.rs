@@ -188,7 +188,12 @@ impl McpManager {
     /// architecture test forbids the `lca-ui` edge that rendering here would
     /// need. So this returns the facts a row is made of and nothing more.
     pub fn modal_rows(&self, warnings: &[String]) -> ModalSnapshot {
-        self.drain_landed();
+        // Gh #632 §1: **this is a read, not a drain.** Draining here used to
+        // consume a landing during a paint, before the interface had re-read the
+        // snapshot it paints from - so the row stayed `connecting` on screen
+        // while the table had it connected. The tick is the one drainer
+        // (`McpManager::connecting_activity`), and it refreshes the modal's
+        // snapshots in the same frame.
         let rows = self
             .bridge()
             .statuses()
@@ -231,7 +236,7 @@ impl McpManager {
     /// exposure. `None` for an unknown name, so the modal can say so rather than
     /// paint a blank screen.
     pub fn modal_detail(&self, server: &str) -> Option<ModalServerDetail> {
-        self.drain_landed();
+        // A read: see `modal_rows` (gh #632 §1).
         let entry = self
             .entries()
             .into_iter()

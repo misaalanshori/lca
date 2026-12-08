@@ -90,6 +90,11 @@ pub(crate) enum LiveServer {
     Http {
         /// Same rule as the stdio session above (gh #554).
         session: Arc<Mutex<crate::remote::HttpSession>>,
+        /// Whether this row still owns the session (gh #632 §3). A disabled row
+        /// is shut down by clearing this, so a call that was resolved from the
+        /// table **before** the disable refuses instead of reaching the server
+        /// afterwards - the queued-call half of the defect table.
+        active: Arc<std::sync::atomic::AtomicBool>,
         specs: Vec<lca_protocol::ToolSpec>,
         /// Qualified name back to the server-side tool name.
         calls: BTreeMap<String, String>,
@@ -104,8 +109,15 @@ pub(crate) enum LiveServer {
 
 impl LiveServer {
     fn shutdown(&self) {
-        if let LiveServer::Stdio { caps, handle, .. } = self {
-            let _ = caps.process_kill(*handle);
+        match self {
+            LiveServer::Stdio { caps, handle, .. } => {
+                let _ = caps.process_kill(*handle);
+            }
+            LiveServer::Http { active, .. } => {
+                // No process to kill: the flag is what makes the row's session
+                // refuse a call resolved before the disable (gh #632 §3).
+                active.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
         }
     }
 
@@ -457,6 +469,7 @@ fn connect_one_http(
     let qualified = qualify_listed(&entry.name, listed, entry).map_err(ServerStateKind::Failed)?;
     Ok(LiveServer::Http {
         session: Arc::new(Mutex::new(session)),
+        active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         specs: qualified.specs,
         calls: qualified.calls,
         listing: qualified.listing,
@@ -717,6 +730,32 @@ impl McpBridge {
         };
         *slot = row;
         true
+    }
+
+    /// Move one **connected** row to the state a runtime terminal error implies
+    /// (gh #632 §3): a crashed stdio child or an HTTP 401 must stop the row
+    /// claiming `connected`, or the `/mcp` list keeps offering tools every call
+    /// will fail.
+    ///
+    /// Only a `Connected` row moves: a stale report from a call resolved before
+    /// a rebuild must not rewrite the newer row. The version bumps because the
+    /// tools this bridge declares just changed.
+    pub(crate) fn mark_terminal(&self, name: &str, state: ServerStateKind) {
+        let mut servers = self.locked_mut();
+        let Some(row) = servers.iter_mut().find(|server| server.entry.name == name) else {
+            return;
+        };
+        if !matches!(row.state, ServerState::Connected { .. }) {
+            return;
+        }
+        row.shutdown();
+        row.state = match state {
+            ServerStateKind::Failed(err) => ServerState::Failed(err),
+            ServerStateKind::NeedsSignIn(detail) => ServerState::NeedsSignIn(detail),
+            // The caller only classifies those two; anything else means the
+            // session stopped without a name, which is a failure.
+            _ => ServerState::Failed("the MCP server stopped answering".to_string()),
+        };
     }
 
     /// Whether any row is still connecting (the startup wait's question).

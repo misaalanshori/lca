@@ -309,6 +309,15 @@ impl<T: Stdio + 'static> Session<T> {
         }
     }
 
+    /// The stream's terminal error, once the reader has stopped (gh #632).
+    ///
+    /// A timeout is *not* terminal and leaves this `None`: it costs only its own
+    /// call. A closed pipe, a framing corruption or a reader that died are the
+    /// terminal class, and they are what `Connected -> Failed` needs to name.
+    pub(crate) fn terminal_error(&self) -> Option<String> {
+        lock_waiting(&self.waiting).terminal()
+    }
+
     /// One request whose answer is the `result` member.
     fn rpc(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
         match self.request(method, params)? {

@@ -571,3 +571,42 @@ fn a_host_without_the_modal_hooks_falls_back_to_the_notice() {
     assert_eq!(chat.last_notice().as_deref(), Some("status block"));
     assert!(!chat.mcp_manager_open());
 }
+
+// Verifies: gh #632 §1 (**the tick**) - a landing repaints the `/mcp` modal.
+//
+// The modal paints from a snapshot taken when it opened, and a finished worker
+// lands on whichever thread looks next (a paint, the login poll), so the
+// interface cannot rely on a flag it set itself. The table's version is the one
+// signal that survives: `Chat::tick` compares it, re-reads the snapshot when it
+// moved, and asks for the frame that paints it.
+#[test]
+fn an_mcp_landing_repaints_the_modal() {
+    let mut chat = chat();
+    assert!(!chat.tick(), "an idle interface does not repaint");
+
+    let version = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let reader = version.clone();
+    chat.world.options.hooks.mcp_version = Some(std::sync::Arc::new(move || {
+        reader.load(std::sync::atomic::Ordering::SeqCst)
+    }));
+    chat.world
+        .overlays
+        .set(crate::chat_mcp::McpManager::ready(Vec::new(), Vec::new()));
+    // The first tick records the version it finds (the interface starts with no
+    // table at all), so the comparison below is the second look.
+    assert!(chat.tick(), "the first look sees a table it has never read");
+    assert!(
+        !chat.tick(),
+        "then the same version is not a reason to repaint: {}",
+        chat.mcp_version_seen
+    );
+    version.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        chat.tick(),
+        "a landing (the version moved) asks for a frame"
+    );
+    assert!(
+        !chat.tick(),
+        "and the tick settles once it has seen that version"
+    );
+}

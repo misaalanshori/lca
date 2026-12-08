@@ -32,6 +32,25 @@ Dates are UTC.
   an API key typed after the "paste the callback URL" hint was offered is
   accepted as an API key: the manual branch now tests the input's shape (does it
   parse as a redirect?) instead of a latch about the UI.
+- **A reconnect's landing could be left on screen as `connecting` until the next
+  keypress** (gh #632). A finished worker lands on whichever thread next looks at
+  the table (a paint, the login poll), while the `/mcp` modal paints from a
+  snapshot taken when it opened - so the landing was consumed without the modal
+  re-reading it, and an idle screen kept showing `connecting`. The table's
+  version is now the signal: it moves when a row lands or fails, the interface's
+  tick compares it, re-reads the modal's snapshot on a change, and asks for the
+  frame that paints it.
+- **A crashed MCP server kept claiming `connected`, and a disabled one still
+  answered queued calls** (gh #632). A stdio child that died during a `tools/call`
+  left its row `connected`, so `/mcp` kept offering tools every call would fail;
+  an HTTP `401` at call time did the same instead of saying `needs-auth`. Both are
+  now a **state change**: a runtime terminal error moves the row to `failed` (the
+  session's own terminal text) or `needs-auth` (the transport's sign-in text), and
+  the row offers no tools afterwards. A timeout is deliberately not this - it
+  costs its own call and the row stays connected. Separately, a `/mcp disable`
+  during a call no longer lets the resolved call reach the server: the row's
+  session is told it is no longer active, and the caller reads *"the MCP server
+  was disabled; the call was not sent"*.
 ### Security
 - **The Windows command script was world-readable and its path was predictable**
   (gh #629 §3). A command reaches the child through a temp script; `%TEMP%` is

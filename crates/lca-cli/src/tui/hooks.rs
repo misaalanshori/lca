@@ -178,6 +178,14 @@ impl Ui {
                 persist_ui_setting(key, value);
             });
         UiHooks {
+            // Gh #632 §1: the `/mcp` modal paints from a snapshot, and a landing
+            // arrives on whichever thread looks next - the tick compares the
+            // table's version, re-reads the snapshot when it moved, and asks for
+            // the frame that paints it.
+            mcp_version: {
+                let ui = self.clone();
+                Some(Arc::new(move || ui.mcp_manager().bridge().specs_version()) as Arc<_>)
+            },
             run_shell: Some(self.shell_runner()),
             external_editor: Some(Arc::new(external_editor)),
             // Gh #407: an interactive `!` command inherits the terminal, the

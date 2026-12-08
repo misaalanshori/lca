@@ -298,6 +298,11 @@ pub struct Chat {
     /// The last hover cell and when it landed (gh #210): the 250 ms
     /// debounce clock. Tests set it directly to fake time.
     pub(crate) hover_at: Option<(u16, u16, std::time::Instant)>,
+    /// The MCP table's version at the last tick (gh #632 §1): a change means a
+    /// row landed or failed, so the `/mcp` modal's snapshot is re-read and a
+    /// frame is asked for. Without it the modal kept the snapshot it opened with
+    /// and read `connecting` on an idle screen.
+    pub(crate) mcp_version_seen: u64,
     /// The transcript's line count at the last frame (gh #35): scroll is
     /// measured from the live bottom, so growth is what tells a new line
     /// from a re-wrap when holding the reader's place.
@@ -601,6 +606,7 @@ impl Chat {
             drawer_hover: false,
             tooltip: None,
             hover_at: None,
+            mcp_version_seen: 0,
             last_transcript_len: None,
             last_render_width: 0,
             last_frame_size: std::cell::Cell::new(None),
@@ -770,7 +776,42 @@ impl Chat {
             self.footer
                 .git
                 .refresh_if_stale(&self.footer.cwd, std::time::Instant::now(), None);
-        separator || loading || ticking || branch || self.expire_toasts()
+        // Gh #632 §1: a landing arrives on a worker thread and the `/mcp` rows
+        // drain it while they paint, so an idle screen would keep showing
+        // `connecting`. The host answers whether one is in flight (or just
+        // landed); the tick is what gives it a frame.
+        let mcp = self
+            .world
+            .options
+            .hooks
+            .mcp_version
+            .as_ref()
+            .is_some_and(|version| {
+                let now = version();
+                let changed = now != self.mcp_version_seen;
+                self.mcp_version_seen = now;
+                changed
+            });
+        // The modal paints from a snapshot taken when it opened, so the tick
+        // that keeps it painting must also re-read it - otherwise the landing
+        // would be drained (the hook does that) but never shown (gh #632 §1).
+        if mcp && self.mcp_manager_open() {
+            self.refresh_mcp_rows();
+            // The detail screen is the other snapshot; refresh it in place so a
+            // server that settles while the reader watches flips to connected.
+            let open = self
+                .world
+                .overlays
+                .get::<crate::chat_mcp::McpManager>()
+                .and_then(|manager| match &manager.screen {
+                    crate::chat_mcp::McpScreen::Detail { server } => Some(server.clone()),
+                    _ => None,
+                });
+            if let Some(server) = open {
+                self.open_mcp_detail(&server);
+            }
+        }
+        separator || loading || ticking || branch || mcp || self.expire_toasts()
     }
 
     /// Revoke one grant (S8): the store's own write path for an ad hoc

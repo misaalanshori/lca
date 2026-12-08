@@ -648,6 +648,15 @@ pub struct UiHooks {
     pub mcp_action: Option<McpAction>,
     /// Poll a background `/mcp login` (gh #53); absent with the rest.
     pub poll_mcp: Option<McpPoll>,
+    /// The MCP server table's version (gh #632 §1): a landing, a failure, or a
+    /// re-plan moves it.
+    ///
+    /// The `/mcp` modal paints from a snapshot taken when it opened, and a
+    /// finished worker lands on whichever thread happens to look next (a paint,
+    /// the login poll). A version is the one signal that survives all of those:
+    /// `Chat::tick` compares it, re-reads the snapshot when it moved, and asks
+    /// for the frame that paints it.
+    pub mcp_version: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
     /// The `/mcp` modal's server list (gh #418 Phase G). Absent where the modal
     /// cannot exist (headless), which is what keeps the verb form working there.
     pub mcp_list: Option<McpList>,

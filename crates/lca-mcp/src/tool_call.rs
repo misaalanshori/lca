@@ -36,9 +36,16 @@ use crate::native::{LiveServer, McpBridge};
 /// duration of one exchange. The `Arc` is not a second registry: it is the very
 /// session the row owns, reachable after the row's lock is gone. That is what
 /// lets a long call run with the table unlocked.
+#[derive(Clone)]
 pub(crate) enum SessionHandle {
     Stdio(Arc<crate::Session<crate::native::ChildPipe>>),
-    Http(Arc<Mutex<crate::remote::HttpSession>>),
+    /// The session plus the row's "still mine" flag (gh #632 §3): a call that
+    /// was resolved before a `/mcp disable` must refuse rather than reach a
+    /// server the user just switched off.
+    Http(
+        Arc<Mutex<crate::remote::HttpSession>>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ),
 }
 
 impl SessionHandle {
@@ -49,17 +56,44 @@ impl SessionHandle {
     /// One `tools/call`. The stdio session needs no lock (its pending table is
     /// the synchronisation, gh #632); the HTTP session's lock is bounded by its
     /// own per-request timeout.
-    fn call(
+    pub(crate) fn call(
         &self,
         name: &str,
         arguments: &serde_json::Value,
     ) -> Result<crate::ToolOutcome, String> {
         match self {
             SessionHandle::Stdio(session) => session.call(name, arguments),
-            SessionHandle::Http(session) => session
-                .lock()
-                .map_err(|_| Self::poisoned())?
-                .call(name, arguments),
+            SessionHandle::Http(session, active) => {
+                Self::still_active(active)?;
+                session
+                    .lock()
+                    .map_err(|_| Self::poisoned())?
+                    .call(name, arguments)
+            }
+        }
+    }
+
+    /// Refuse an exchange whose row was disabled after this handle was resolved
+    /// (gh #632 §3). Named, so the caller reads why rather than a transport
+    /// error from a server it no longer owns.
+    fn still_active(active: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        if active.load(std::sync::atomic::Ordering::SeqCst) {
+            Ok(())
+        } else {
+            Err("the MCP server was disabled; the call was not sent".to_string())
+        }
+    }
+
+    /// The state a **runtime** terminal error implies (gh #632 §3), asked after
+    /// an exchange failed. The stdio session knows when its stream died; the
+    /// HTTP transport has no terminal latch (each exchange is its own request),
+    /// so a 401 is classified from the error text by the caller.
+    fn terminal_state(&self) -> Option<crate::native::ServerStateKind> {
+        match self {
+            SessionHandle::Stdio(session) => session
+                .terminal_error()
+                .map(crate::native::ServerStateKind::Failed),
+            SessionHandle::Http(..) => None,
         }
     }
 
@@ -69,30 +103,39 @@ impl SessionHandle {
     ) -> Result<(Vec<crate::McpResource>, Option<String>), String> {
         match self {
             SessionHandle::Stdio(session) => session.resource_list(cursor),
-            SessionHandle::Http(session) => session
-                .lock()
-                .map_err(|_| Self::poisoned())?
-                .resource_list(cursor),
+            SessionHandle::Http(session, active) => {
+                Self::still_active(active)?;
+                session
+                    .lock()
+                    .map_err(|_| Self::poisoned())?
+                    .resource_list(cursor)
+            }
         }
     }
 
     fn resource_templates(&self) -> Result<Vec<crate::McpResourceTemplate>, String> {
         match self {
             SessionHandle::Stdio(session) => session.resource_templates(),
-            SessionHandle::Http(session) => session
-                .lock()
-                .map_err(|_| Self::poisoned())?
-                .resource_templates(),
+            SessionHandle::Http(session, active) => {
+                Self::still_active(active)?;
+                session
+                    .lock()
+                    .map_err(|_| Self::poisoned())?
+                    .resource_templates()
+            }
         }
     }
 
     fn resource_read(&self, uri: &str) -> Result<Vec<crate::ResourceContent>, String> {
         match self {
             SessionHandle::Stdio(session) => session.resource_read(uri),
-            SessionHandle::Http(session) => session
-                .lock()
-                .map_err(|_| Self::poisoned())?
-                .resource_read(uri),
+            SessionHandle::Http(session, active) => {
+                Self::still_active(active)?;
+                session
+                    .lock()
+                    .map_err(|_| Self::poisoned())?
+                    .resource_read(uri)
+            }
         }
     }
 }
@@ -105,7 +148,9 @@ impl LiveServer {
     pub(crate) fn session(&self) -> SessionHandle {
         match self {
             LiveServer::Stdio { session, .. } => SessionHandle::Stdio(Arc::clone(session)),
-            LiveServer::Http { session, .. } => SessionHandle::Http(Arc::clone(session)),
+            LiveServer::Http {
+                session, active, ..
+            } => SessionHandle::Http(Arc::clone(session), Arc::clone(active)),
         }
     }
 }
@@ -135,22 +180,55 @@ impl McpBridge {
             return self.execute_resource(call).await;
         }
         // Step 1: a lookup, under the lock, that ends when the guard drops.
-        let (name, session) = {
+        // The **row** name travels with the handle so a runtime terminal error
+        // can move the row it belongs to (gh #632 §3).
+        let (row_name, name, session) = {
             let servers = self.locked();
-            let server = servers
+            let (row, live) = servers
                 .iter()
-                .filter_map(|server| server.state.live())
-                .find(|live| live.calls().contains_key(&call.name))
+                .find_map(|row| {
+                    let live = row.state.live()?;
+                    live.calls().contains_key(&call.name).then_some((row, live))
+                })
                 .ok_or_else(|| {
                     lca_protocol::DispatchError::Failed(format!("unknown MCP tool {:?}", call.name))
                 })?;
-            (server.calls()[&call.name].clone(), server.session())
+            (
+                row.entry.name.clone(),
+                live.calls()[&call.name].clone(),
+                live.session(),
+            )
         };
         let arguments: serde_json::Value = serde_json::from_str(&call.arguments)
             .map_err(|err| lca_protocol::DispatchError::Failed(format!("bad arguments: {err}")))?;
         // Step 2: the exchange, with no table lock at all (step 3 is the
         // blocking pool: a pipe/HTTP round trip is synchronous by design).
-        let outcome = run_blocking("tools/call", move || session.call(&name, &arguments)).await?;
+        // The handle is cloned for the blocking pool: the caller keeps its own
+        // copy so a runtime terminal error can be classified after the exchange
+        // (gh #632 §3).
+        let call_session = session.clone();
+        let outcome =
+            match run_blocking("tools/call", move || call_session.call(&name, &arguments)).await {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    // Gh #632 §3: a runtime terminal error is a **state change**, not
+                    // only a failed call. The stdio session names its own terminal
+                    // error; an HTTP 401 is the transport's `requires sign-in` text.
+                    let detail = match &err {
+                        lca_protocol::DispatchError::Failed(detail) => detail.clone(),
+                        other => other.to_string(),
+                    };
+                    let classified = session.terminal_state().or_else(|| {
+                        detail
+                            .contains(crate::remote::NEEDS_AUTH_MARKER)
+                            .then(|| crate::ServerStateKind::NeedsSignIn(detail.clone()))
+                    });
+                    if let Some(state) = classified {
+                        self.mark_terminal(&row_name, state);
+                    }
+                    return Err(err);
+                }
+            };
         Ok(if outcome.error {
             lca_protocol::ToolResult::error(call.call_id.clone(), outcome.text)
         } else {
