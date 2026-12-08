@@ -245,6 +245,27 @@ The thirteen argued survivors, in one line each: a network's `network | mask` wh
 
 **Adding an exclusion is a measured act**, not a convenience: the reason goes on the exclusion's line, the measurement goes in the commit that adds it, and the row in `tests/regressions/414-*.rs` is what keeps the entry honest afterwards.
 
+**A survivor is one of three things, and the report says which (gh #620).** An
+*untested promise* gets the row; an *equivalent mutant* gets the equivalence
+named in one line **and** a row pinning the property that makes it equivalent
+(`NoProvider::list_models`'s `Vec::new()` mutated to `vec![]` is the same empty
+value - the row asserting the list is empty is what would redden if the body
+started inventing a model); a *real gap* gets the code fixed. The middle case is
+not "unreachable" without that row, and the classification is the deliverable,
+not a note beside it. `lca-provider`'s first remediation measured 13 survivors
+(12 killed by rows, 1 the `Vec::new()`/`vec![]` equivalence), with the crate's
+10 unviable mutants unchanged.
+
+**A row outside the mutated package cannot kill its mutant** (`test_workspace =
+false`). The zero-provider screen row
+(`the_interface_opens_in_the_zero_provider_state_and_recovers_through_login`)
+pins the user-visible promise, and now reads the provider object's own name
+(`NoProvider::name`) rather than a separately carried string; but `lca-provider`'s
+sweep runs only `lca-provider`'s tests, so the in-crate rows are the kills and
+the screen row is the promise. Say which is which: a report that credits the
+screen row with a kill the harness never ran is the "a row that kills by
+accident" failure in its other direction.
+
 **A cancellation row asserts delivery, not a clock (gh #190).** The row that sat quarantined for two months claimed its property with a stop reason and a three-second bound, and neither proves it: a cancelled turn ends the same way whether the guest trapped or the cancel arrived before the guest started, and a wall-clock bound on a row that compiles a component measures the machine. The restatement is the rule for the class: **handshake** the canceller against the fact being cancelled (`WasmExtension::in_flight` for a running call), and assert the **receipt** the product can produce (`WasmExtension::interrupt_traps` counts `Trap::Interrupt` in `classify`), leaving the hang guard as the only clock. `tests/regressions/190-cancel-asserts-the-trap.rs` pins the row's handshake, its receipt, its non-ignored state, and the absence of a promptness bound, so the next edit cannot quietly put any of them back.
 
 ## 14. Real-terminal testing in depth
