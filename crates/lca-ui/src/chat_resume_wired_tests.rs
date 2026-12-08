@@ -7,6 +7,7 @@
 
 use super::*;
 use super::{chat, strip};
+use crate::resume::ResumePicker;
 
 #[test]
 fn resume_picker_searches_sessions() {
@@ -37,11 +38,14 @@ fn resume_picker_searches_sessions() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.resume_picker.is_some());
+    assert!(chat.world.overlays.has::<ResumePicker>());
     for c in "docs".chars() {
         chat.handle_key(&c.to_string());
     }
-    assert_eq!(chat.resume_picker.as_ref().unwrap().matches, vec![1]);
+    assert_eq!(
+        chat.world.overlays.get::<ResumePicker>().unwrap().matches,
+        vec![1]
+    );
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
     assert!(viewport.contains("docs pass"), "{viewport}");
     chat.handle_key("\r");
@@ -54,5 +58,5 @@ fn resume_picker_searches_sessions() {
         chat.last_notice()
     );
     chat.handle_key("\x1b");
-    assert!(chat.resume_picker.is_none());
+    assert!(!chat.world.overlays.has::<ResumePicker>());
 }

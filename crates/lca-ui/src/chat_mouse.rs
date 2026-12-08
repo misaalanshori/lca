@@ -11,11 +11,17 @@ use super::chat::Chat;
 use super::chat_pickers::TRUST_OPTIONS;
 use super::ext_widgets::{ButtonHit, widget_render};
 use super::render::{TOOLTIP_MAX_WIDTH, paint_tooltip, tooltip_lines, tooltip_place};
+use crate::chat_pickers::{
+    ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, ThemePicker,
+    ThinkingPicker, TrustPicker,
+};
+use crate::chat_tree::TreePicker;
+use crate::resume::ResumePicker;
+use crate::state::DialogModal;
 use crate::transcript::EntryHit;
 use lca_tui::engine::core::{OverlayOptions, Rect, SizeValue, resolve_overlay_layout};
 use lca_tui::engine::text::visible_width;
 use std::time::Instant;
-use crate::state::{DialogModal};
 
 /// What a click did: swallowed by chrome with no owner, or an input for
 /// the region's extension.
@@ -547,11 +553,12 @@ impl Chat {
         if !self.screen_mode {
             return None;
         }
-        let map: Vec<Option<usize>> = if let Some(picker) = &self.tree_picker {
+        let map: Vec<Option<usize>> = if let Some(picker) = self.world.overlays.get::<TreePicker>()
+        {
             std::iter::repeat_n(None, 2)
                 .chain((0..picker.visible_len()).map(Some))
                 .collect()
-        } else if let Some(picker) = &self.resume_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ResumePicker>() {
             let mut map = vec![None, None];
             if picker.matches.is_empty() {
                 map.push(None);
@@ -559,31 +566,31 @@ impl Chat {
                 map.extend((0..picker.matches.len()).map(Some));
             }
             map
-        } else if let Some(picker) = &self.fork_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ForkPicker>() {
             std::iter::repeat_n(None, 2)
                 .chain((0..picker.messages.len()).flat_map(|index| [Some(index); 3]))
                 .collect()
-        } else if let Some(picker) = &self.scoped_models_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ScopedModelsPicker>() {
             std::iter::repeat_n(None, 2)
                 .chain((0..picker.rows.len()).map(Some))
                 .collect()
-        } else if let Some(picker) = &self.grants_picker {
+        } else if let Some(picker) = self.world.overlays.get::<GrantPicker>() {
             picker.mouse_rows()
-        } else if let Some(picker) = &self.theme_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ThemePicker>() {
             let _ = picker;
             std::iter::repeat_n(None, 2)
                 .chain((0..self.theme_names.len()).map(Some))
                 .collect()
-        } else if let Some(picker) = &self.trust_picker {
+        } else if let Some(picker) = self.world.overlays.get::<TrustPicker>() {
             let _ = picker;
             std::iter::repeat_n(None, 4)
                 .chain((0..TRUST_OPTIONS.len()).map(Some))
                 .collect()
-        } else if let Some(picker) = &self.thinking_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ThinkingPicker>() {
             std::iter::repeat_n(None, 2)
                 .chain((0..picker.offered.len() + 1).map(Some))
                 .collect()
-        } else if let Some(picker) = &self.settings_picker {
+        } else if let Some(picker) = self.world.overlays.get::<SettingsPicker>() {
             // A `VisibleIdx` is already the drawn position; the shared map is
             // `usize` because nine other pickers carry their own item space.
             picker
@@ -591,7 +598,7 @@ impl Chat {
                 .into_iter()
                 .map(|item| item.map(|at| at.0))
                 .collect()
-        } else if let Some(picker) = &self.model_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ModelPicker>() {
             let mut map = vec![None, None];
             if picker.matches.is_empty() {
                 map.push(None);
@@ -759,27 +766,27 @@ impl Chat {
         if let Some(hub) = &self.extension_hub {
             return hub.selected;
         }
-        if let Some(picker) = &self.tree_picker {
+        if let Some(picker) = self.world.overlays.get::<TreePicker>() {
             picker.selected
-        } else if let Some(picker) = &self.resume_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ResumePicker>() {
             picker.selected
-        } else if let Some(picker) = &self.fork_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ForkPicker>() {
             picker.selected
-        } else if let Some(picker) = &self.scoped_models_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ScopedModelsPicker>() {
             picker.selected
-        } else if let Some(picker) = &self.grants_picker {
+        } else if let Some(picker) = self.world.overlays.get::<GrantPicker>() {
             picker.selected
-        } else if let Some(picker) = &self.theme_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ThemePicker>() {
             picker.selected
-        } else if let Some(picker) = &self.trust_picker {
+        } else if let Some(picker) = self.world.overlays.get::<TrustPicker>() {
             picker.selected
-        } else if let Some(picker) = &self.thinking_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ThinkingPicker>() {
             picker.selected
-        } else if let Some(picker) = &self.settings_picker {
+        } else if let Some(picker) = self.world.overlays.get::<SettingsPicker>() {
             // The press/release contract compares *item* positions, so the
             // settings picker reports where its selection is drawn (gh #637).
             picker.selected_position().unwrap_or_default().0
-        } else if let Some(picker) = &self.model_picker {
+        } else if let Some(picker) = self.world.overlays.get::<ModelPicker>() {
             picker.selected
         } else {
             0
@@ -815,31 +822,31 @@ impl Chat {
             hub.selected = item.min(hub.matches.len().saturating_sub(1));
             return;
         }
-        if let Some(picker) = self.tree_picker.as_mut() {
+        if let Some(picker) = self.world.overlays.get_mut::<TreePicker>() {
             picker.selected = item.min(picker.visible_len().saturating_sub(1));
-        } else if let Some(picker) = self.resume_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
             picker.selected = item.min(picker.matches.len().saturating_sub(1));
-        } else if let Some(picker) = self.fork_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ForkPicker>() {
             picker.selected = item.min(picker.messages.len().saturating_sub(1));
-        } else if let Some(picker) = self.scoped_models_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ScopedModelsPicker>() {
             picker.selected = item.min(picker.rows.len().saturating_sub(1));
-        } else if let Some(picker) = self.grants_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<GrantPicker>() {
             picker.selected = item.min(picker.entries.len().saturating_sub(1));
-        } else if self.theme_picker.is_some() {
+        } else if self.world.overlays.has::<ThemePicker>() {
             let selected = item.min(self.theme_names.len().saturating_sub(1));
-            if let Some(picker) = self.theme_picker.as_mut() {
+            if let Some(picker) = self.world.overlays.get_mut::<ThemePicker>() {
                 picker.selected = selected;
             }
             self.preview_theme(selected);
-        } else if let Some(picker) = self.trust_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<TrustPicker>() {
             picker.selected = item.min(TRUST_OPTIONS.len().saturating_sub(1));
-        } else if let Some(picker) = self.thinking_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ThinkingPicker>() {
             picker.selected = item.min(picker.offered.len());
-        } else if let Some(picker) = self.settings_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>() {
             // Gh #637: the item is a **drawn** position (the hit box was built
             // from the visible rows), so it goes through the one conversion.
             picker.select_visible(crate::chat_pickers::VisibleIdx(item));
-        } else if let Some(picker) = self.model_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ModelPicker>() {
             picker.selected = item.min(picker.matches.len().saturating_sub(1));
         }
     }
@@ -860,56 +867,57 @@ impl Chat {
         fn step(selected: usize, max: usize, delta: i8) -> usize {
             (selected as i64 + delta as i64).clamp(0, max as i64) as usize
         }
-        if let Some(picker) = self.tree_picker.as_mut() {
+        if let Some(picker) = self.world.overlays.get_mut::<TreePicker>() {
             picker.selected = step(
                 picker.selected,
                 picker.visible_len().saturating_sub(1),
                 delta,
             );
-        } else if let Some(picker) = self.resume_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
             picker.selected = step(
                 picker.selected,
                 picker.matches.len().saturating_sub(1),
                 delta,
             );
-        } else if let Some(picker) = self.fork_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ForkPicker>() {
             picker.selected = step(
                 picker.selected,
                 picker.messages.len().saturating_sub(1),
                 delta,
             );
-        } else if let Some(picker) = self.scoped_models_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ScopedModelsPicker>() {
             picker.selected = step(picker.selected, picker.rows.len().saturating_sub(1), delta);
-        } else if let Some(picker) = self.grants_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<GrantPicker>() {
             picker.selected = step(
                 picker.selected,
                 picker.entries.len().saturating_sub(1),
                 delta,
             );
-        } else if self.theme_picker.is_some() {
+        } else if self.world.overlays.has::<ThemePicker>() {
             let selected = step(
-                self.theme_picker
-                    .as_ref()
+                self.world
+                    .overlays
+                    .get::<ThemePicker>()
                     .map(|picker| picker.selected)
                     .unwrap_or(0),
                 self.theme_names.len().saturating_sub(1),
                 delta,
             );
-            if let Some(picker) = self.theme_picker.as_mut() {
+            if let Some(picker) = self.world.overlays.get_mut::<ThemePicker>() {
                 picker.selected = selected;
             }
             self.preview_theme(selected);
-        } else if let Some(picker) = self.trust_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<TrustPicker>() {
             picker.selected = step(
                 picker.selected,
                 TRUST_OPTIONS.len().saturating_sub(1),
                 delta,
             );
-        } else if let Some(picker) = self.thinking_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ThinkingPicker>() {
             picker.selected = step(picker.selected, picker.offered.len(), delta);
-        } else if let Some(picker) = self.settings_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>() {
             picker.move_selection(isize::from(delta));
-        } else if let Some(picker) = self.model_picker.as_mut() {
+        } else if let Some(picker) = self.world.overlays.get_mut::<ModelPicker>() {
             picker.selected = step(
                 picker.selected,
                 picker.matches.len().saturating_sub(1),
@@ -925,7 +933,7 @@ impl Chat {
         if !self.picker_open() {
             return;
         }
-        if self.scoped_models_picker.is_some() {
+        if self.world.overlays.has::<ScopedModelsPicker>() {
             let _ = self.handle_scoped_models_key("", Some("space"));
         } else {
             let _ = self.handle_picker_key("", Some("enter"));

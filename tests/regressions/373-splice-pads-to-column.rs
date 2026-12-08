@@ -390,7 +390,7 @@ fn the_ownership_predicates_are_derived_from_one_stack() {
         "picker_open asks the stack, not its own field list: {body}"
     );
     assert!(
-        !body.contains("self.model_picker.is_some()"),
+        !body.contains("self.world.overlays.has::<ModelPicker>()"),
         "and no longer enumerates pickers itself: {body}"
     );
 

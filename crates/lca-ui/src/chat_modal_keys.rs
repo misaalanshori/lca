@@ -16,6 +16,12 @@ use super::chat::Chat;
 use super::chat_commands::{paste_text, printable};
 use super::chat_pickers::TRUST_OPTIONS;
 use super::state::{Action, TrustChoice};
+use crate::chat_pickers::{
+    ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, ThemePicker,
+    ThinkingPicker, TrustPicker,
+};
+use crate::chat_tree::TreePicker;
+use crate::resume::ResumePicker;
 
 impl Chat {
     /// Page/home/end for pickers (gh #226): the rolling window follows
@@ -86,25 +92,25 @@ impl Chat {
         // The `/tree` navigator owns the keyboard while open (FR-UI-16,
         // gh #231): Up/Down walk, Left/Right fold, `f` cycles filters,
         // `e` edits the bookmark, Enter branches in place.
-        if let Some(mut picker) = self.tree_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<TreePicker>() {
             // A label edit owns every key until it commits (gh #231).
             if picker.editing.is_some() {
                 match key {
                     Some("escape") => {
                         picker.editing = None;
-                        self.tree_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                     Some("enter") => {
                         let name = picker.editing.take().unwrap_or_default();
                         let id = picker.selected_id().unwrap_or_default();
-                        self.tree_picker = Some(picker);
+                        self.world.overlays.set(picker);
                         self.commit_tree_label(&id, name.trim());
                     }
                     Some("backspace") => {
                         if let Some(buffer) = picker.editing.as_mut() {
                             buffer.pop();
                         }
-                        self.tree_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                     _ => {
                         if let Some(text) = printable(data).or_else(|| paste_text(data))
@@ -112,7 +118,7 @@ impl Chat {
                         {
                             buffer.push_str(&text);
                         }
-                        self.tree_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                 }
                 return Some(Action::Continue);
@@ -126,12 +132,12 @@ impl Chat {
             let word_right = self.keybindings.matches(data, "tui.editor.cursorWordRight");
             if word_left {
                 picker.fold_or_up();
-                self.tree_picker = Some(picker);
+                self.world.overlays.set(picker);
                 return Some(Action::Continue);
             }
             if word_right {
                 picker.unfold_or_down();
-                self.tree_picker = Some(picker);
+                self.world.overlays.set(picker);
                 return Some(Action::Continue);
             }
             match key {
@@ -143,17 +149,17 @@ impl Chat {
                     if let Some(id) = picker.selected_id() {
                         self.branch_and_replay(&id);
                     } else {
-                        self.tree_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                 }
                 Some("up") | Some("k") => {
                     picker.selected = picker.selected.saturating_sub(1);
-                    self.tree_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") | Some("j") => {
                     picker.selected =
                         (picker.selected + 1).min(picker.visible_len().saturating_sub(1));
-                    self.tree_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 // gh #231: Left folds (or climbs to the parent),
                 // Right unfolds (or drops to the first child).
@@ -162,19 +168,19 @@ impl Chat {
                     if !picker.toggle_fold_at(at) {
                         picker.move_to_parent();
                     }
-                    self.tree_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("right") => {
                     if !picker.move_to_first_child() {
                         let at = picker.selected;
                         picker.toggle_fold_at(at);
                     }
-                    self.tree_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 // gh #231: `f` cycles the filter forward, wrapping.
                 Some("f") => {
                     picker.set_filter(picker.filter.cycle_forward());
-                    self.tree_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 // Gh #601: `s` summarizes the branch being left, then leaves - the
                 // explicit trigger the owner's decision names (an explicit key, never
@@ -184,14 +190,14 @@ impl Chat {
                     if let Some(id) = picker.selected_id() {
                         self.summarize_branch_and_replay(&id);
                     } else {
-                        self.tree_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                 }
                 // gh #231: `e` edits the selected row's bookmark.
                 Some("e") => {
                     let current = picker.visible_label(picker.selected).unwrap_or_default();
                     picker.editing = Some(current);
-                    self.tree_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -203,9 +209,11 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.tree_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
-                _ => self.tree_picker = Some(picker),
+                _ => {
+                    self.world.overlays.set(picker);
+                }
             }
             return Some(Action::Continue);
         }
@@ -213,7 +221,7 @@ impl Chat {
         // The `/grants` view owns the keyboard while open (S8): Up/Down
         // move, Enter revokes a revocable row (or names the manual path for
         // an install-consent one), Esc closes.
-        if let Some(mut picker) = self.grants_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<GrantPicker>() {
             match key {
                 Some("escape") => {}
                 Some("enter") => {
@@ -231,16 +239,16 @@ impl Chat {
                             picker.entries = entries;
                         }
                     }
-                    self.grants_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("up") | Some("k") => {
                     picker.selected = picker.selected.saturating_sub(1);
-                    self.grants_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") | Some("j") => {
                     picker.selected =
                         (picker.selected + 1).min(picker.entries.len().saturating_sub(1));
-                    self.grants_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -252,15 +260,17 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.grants_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
-                _ => self.grants_picker = Some(picker),
+                _ => {
+                    self.world.overlays.set(picker);
+                }
             }
             return Some(Action::Continue);
         }
 
         // The `/theme` picker previews live and restores on cancel (FR-UI-17).
-        if let Some(mut picker) = self.theme_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<ThemePicker>() {
             match key {
                 Some("escape") => {
                     self.set_theme(&picker.original);
@@ -281,13 +291,13 @@ impl Chat {
                 Some("up") | Some("k") => {
                     picker.selected = picker.selected.saturating_sub(1);
                     self.preview_theme(picker.selected);
-                    self.theme_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") | Some("j") => {
                     picker.selected =
                         (picker.selected + 1).min(self.theme_names.len().saturating_sub(1));
                     self.preview_theme(picker.selected);
-                    self.theme_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -300,15 +310,17 @@ impl Chat {
                         picker.selected = next;
                     }
                     self.preview_theme(picker.selected);
-                    self.theme_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
-                _ => self.theme_picker = Some(picker),
+                _ => {
+                    self.world.overlays.set(picker);
+                }
             }
             return Some(Action::Continue);
         }
 
         // The `/trust` picker owns the keyboard while open (ADR-0039).
-        if let Some(mut picker) = self.trust_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<TrustPicker>() {
             match key {
                 Some("escape") => {
                     // Gh #636 §2: the **startup** question cannot be closed
@@ -332,11 +344,11 @@ impl Chat {
                 }
                 Some("up") | Some("k") => {
                     picker.selected = picker.selected.saturating_sub(1);
-                    self.trust_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") | Some("j") => {
                     picker.selected = (picker.selected + 1).min(TRUST_OPTIONS.len() - 1);
-                    self.trust_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -344,15 +356,17 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.trust_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
-                _ => self.trust_picker = Some(picker),
+                _ => {
+                    self.world.overlays.set(picker);
+                }
             }
             return Some(Action::Continue);
         }
 
         // The `/thinking` picker owns the keyboard while open (R1).
-        if let Some(mut picker) = self.thinking_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<ThinkingPicker>() {
             match key {
                 // Gh #396: pi's `app.thinking.save` - the highlighted level
                 // becomes the default for new sessions, mirroring the `/model`
@@ -371,7 +385,7 @@ impl Chat {
                             .to_string(),
                     };
                     self.say(crate::state::sanitize_block(&notice));
-                    self.thinking_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("escape") => {}
                 Some("enter") => {
@@ -414,11 +428,11 @@ impl Chat {
                 }
                 Some("up") | Some("k") => {
                     picker.selected = picker.selected.saturating_sub(1);
-                    self.thinking_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") | Some("j") => {
                     picker.selected = (picker.selected + 1).min(picker.offered.len());
-                    self.thinking_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -426,9 +440,11 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.thinking_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
-                _ => self.thinking_picker = Some(picker),
+                _ => {
+                    self.world.overlays.set(picker);
+                }
             }
             return Some(Action::Continue);
         }
@@ -454,7 +470,7 @@ impl Chat {
                     // back where it started, so the reader is not dumped.
                     wizard.cancel();
                     let opener = wizard.opener_key.clone();
-                    if let Some(picker) = self.settings_picker.as_mut()
+                    if let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>()
                         && let Some(index) = picker.rows.iter().position(|row| row.key == opener)
                     {
                         picker.selected = crate::chat_pickers::RawIdx(index);
@@ -480,7 +496,7 @@ impl Chat {
                     // what the writes actually did (the borrow checker is
                     // pointing at the same ordering `/settings` uses).
                     let refreshed = self.settings_rows();
-                    if let Some(picker) = self.settings_picker.as_mut() {
+                    if let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>() {
                         picker.selected = crate::chat_pickers::RawIdx(
                             refreshed
                                 .iter()
@@ -525,12 +541,12 @@ impl Chat {
             return Some(Action::Continue);
         }
 
-        if let Some(mut picker) = self.settings_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<SettingsPicker>() {
             if picker.editing.is_some() {
                 match key {
                     Some("escape") => {
                         picker.editing = None;
-                        self.settings_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                     Some("enter") => {
                         let buffer = picker.editing.take().unwrap_or_default();
@@ -549,13 +565,13 @@ impl Chat {
                         // source show what actually won.
                         picker.rows = self.settings_rows();
                         picker.clamp_selection();
-                        self.settings_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                     Some("backspace") => {
                         if let Some(buffer) = picker.editing.as_mut() {
                             buffer.pop();
                         }
-                        self.settings_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                     _ => {
                         if let Some(text) = printable(data).or_else(|| paste_text(data))
@@ -563,7 +579,7 @@ impl Chat {
                         {
                             buffer.push_str(&text);
                         }
-                        self.settings_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                 }
                 return Some(Action::Continue);
@@ -582,7 +598,7 @@ impl Chat {
                     // hid (the memory), and only then is the row set clamped.
                     picker.after_query_change();
                     picker.clamp_selection();
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("escape") | Some("q") => {}
                 // Gh #637: navigation moves through the **drawn** list, and the
@@ -590,11 +606,11 @@ impl Chat {
                 // here would be a drawn position stored as a row position.
                 Some("up") => {
                     picker.move_selection(-1);
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") => {
                     picker.move_selection(1);
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     let from = picker.selected_position().unwrap_or_default().0;
@@ -603,13 +619,13 @@ impl Chat {
                     }) {
                         picker.select_visible(crate::chat_pickers::VisibleIdx(next));
                     }
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("backspace") if !picker.query.is_empty() => {
                     picker.query.pop();
                     picker.after_query_change();
                     picker.clamp_selection();
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 // Gh #386 gap 3: `Space` has two jobs in this list and pi's rule is
                 // the **precedence** between them, not a special case for one of
@@ -624,7 +640,7 @@ impl Chat {
                 // a third behaviour, so the two keys cannot drift apart.
                 Some("space") if picker.space_activates_row() => {
                     picker = self.activate_setting_row(picker, true);
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 // Gh #397: `Tab` cycles the **project override**, the
                 // three-state control (`inherit → on → off → inherit`) that a
@@ -634,22 +650,22 @@ impl Chat {
                 // project* - a different file with different consequences.
                 Some("tab") => {
                     if picker.selected_position().is_none() {
-                        self.settings_picker = Some(picker);
+                        self.world.overlays.set(picker);
                         return Some(Action::Continue);
                     }
                     let row = picker.selected_row().cloned();
                     if row.as_ref().is_some_and(|row| row.project.is_none()) {
-                        self.settings_picker = Some(picker);
+                        self.world.overlays.set(picker);
                         return Some(Action::Continue);
                     }
                     let notice = self.cycle_project_override(&mut picker, true);
                     self.say(crate::state::sanitize_block(&notice));
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("enter") | Some("right") | Some("left") => {
                     let forward = key != Some("left");
                     picker = self.activate_setting_row(picker, forward);
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 _ => {
                     // A printable keystroke is a search term, not a dead
@@ -662,7 +678,7 @@ impl Chat {
                         // on - and the row it left is remembered for the clear.
                         picker.after_query_change();
                     }
-                    self.settings_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
             }
             return Some(Action::Continue);
@@ -711,18 +727,18 @@ impl Chat {
         _data: &str,
         key: Option<&str>,
     ) -> Option<Action> {
-        if let Some(mut picker) = self.scoped_models_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<ScopedModelsPicker>() {
             match key {
                 Some("escape") => {}
                 Some("up") => {
                     picker.selected = picker.selected.saturating_sub(1);
-                    self.scoped_models_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") => {
                     if !picker.rows.is_empty() {
                         picker.selected = (picker.selected + 1).min(picker.rows.len() - 1);
                     }
-                    self.scoped_models_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -734,20 +750,20 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.scoped_models_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("space") => {
                     picker.toggle_selected();
-                    self.scoped_models_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("a") => {
                     picker.toggle_all();
-                    self.scoped_models_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("enter") => {
                     if picker.checked.is_empty() {
                         self.say("keep at least one model in rotation".to_string());
-                        self.scoped_models_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     } else if let Some(save) = self.world.options.hooks.save_scoped_models.clone() {
                         // gh #233: the rotation scope shapes the offered set.
                         self.invalidate_models();
@@ -757,7 +773,7 @@ impl Chat {
                     }
                 }
                 _ => {
-                    self.scoped_models_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
             }
             return Some(Action::Continue);
@@ -773,7 +789,7 @@ impl Chat {
         _data: &str,
         key: Option<&str>,
     ) -> Option<Action> {
-        if let Some(mut picker) = self.fork_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<ForkPicker>() {
             match key {
                 Some("escape") => {}
                 Some("enter") => {
@@ -785,13 +801,13 @@ impl Chat {
                         .selected
                         .checked_sub(1)
                         .unwrap_or_else(|| picker.messages.len().saturating_sub(1));
-                    self.fork_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") => {
                     if !picker.messages.is_empty() {
                         picker.selected = (picker.selected + 1) % picker.messages.len();
                     }
-                    self.fork_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -803,10 +819,10 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.fork_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 _ => {
-                    self.fork_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
             }
             return Some(Action::Continue);
@@ -822,21 +838,21 @@ impl Chat {
     ) -> Option<Action> {
         // The `/resume` picker owns the keyboard while open (R2): a search
         // box where up/down navigate and printable keys edit the query.
-        if let Some(mut picker) = self.resume_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<ResumePicker>() {
             // A delete confirm owns every key until it resolves (gh #75).
             if picker.confirming.is_some() {
                 match key {
                     Some("escape") | Some("n") => {
                         picker.confirming = None;
-                        self.resume_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                     Some("y") => {
                         let at = picker.confirming.take();
-                        self.resume_picker = Some(picker);
+                        self.world.overlays.set(picker);
                         self.commit_resume_delete(at);
                     }
                     _ => {
-                        self.resume_picker = Some(picker);
+                        self.world.overlays.set(picker);
                     }
                 }
                 return Some(Action::Continue);
@@ -851,13 +867,13 @@ impl Chat {
                 }
                 Some("up") => {
                     picker.selected = picker.selected.saturating_sub(1);
-                    self.resume_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") => {
                     if !picker.matches.is_empty() {
                         picker.selected = (picker.selected + 1).min(picker.matches.len() - 1);
                     }
-                    self.resume_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -869,12 +885,12 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.resume_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("backspace") => {
                     picker.query.pop();
                     picker.refilter();
-                    self.resume_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 // gh #75: Ctrl+D trashes (with a confirm); the live
                 // session refuses - trash it and the transcript loses
@@ -882,7 +898,7 @@ impl Chat {
                 Some("ctrl+d") => {
                     if self.world.options.hooks.delete_session.is_none() {
                         self.say("deleting sessions is not available in this host".to_string());
-                        self.resume_picker = Some(picker);
+                        self.world.overlays.set(picker);
                         return Some(Action::Continue);
                     }
                     let current = self
@@ -899,14 +915,14 @@ impl Chat {
                     match target {
                         Some(entry) if current.as_deref() == Some(entry.id.as_str()) => {
                             self.say("that session is open here - switch away first".to_string());
-                            self.resume_picker = Some(picker);
+                            self.world.overlays.set(picker);
                         }
                         Some(_) => {
                             picker.confirming = Some(picker.selected);
-                            self.resume_picker = Some(picker);
+                            self.world.overlays.set(picker);
                         }
                         None => {
-                            self.resume_picker = Some(picker);
+                            self.world.overlays.set(picker);
                         }
                     }
                 }
@@ -915,7 +931,7 @@ impl Chat {
                         picker.query.push_str(&text);
                         picker.refilter();
                     }
-                    self.resume_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
             }
             return Some(Action::Continue);
@@ -931,7 +947,7 @@ impl Chat {
     ) -> Option<Action> {
         // The `/model` picker owns the keyboard while open (R9): a search box
         // where up/down navigate and printable keys edit the query.
-        if let Some(mut picker) = self.model_picker.take() {
+        if let Some(mut picker) = self.world.overlays.take::<ModelPicker>() {
             match key {
                 // pi's `app.models.save`: the highlighted row becomes the
                 // default every new session resolves (gh #8). The host
@@ -947,7 +963,7 @@ impl Chat {
                         };
                         self.say(crate::state::sanitize_block(&notice));
                     }
-                    self.model_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("escape") => {}
                 Some("enter") => {
@@ -974,13 +990,13 @@ impl Chat {
                 }
                 Some("up") => {
                     picker.selected = picker.selected.saturating_sub(1);
-                    self.model_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("down") => {
                     if !picker.matches.is_empty() {
                         picker.selected = (picker.selected + 1).min(picker.matches.len() - 1);
                     }
-                    self.model_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -992,19 +1008,19 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.model_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 Some("backspace") => {
                     picker.query.pop();
                     picker.refilter();
-                    self.model_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
                 _ => {
                     if let Some(text) = printable(data).or_else(|| paste_text(data)) {
                         picker.query.push_str(&text);
                         picker.refilter();
                     }
-                    self.model_picker = Some(picker);
+                    self.world.overlays.set(picker);
                 }
             }
             return Some(Action::Continue);

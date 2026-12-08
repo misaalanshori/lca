@@ -11,8 +11,8 @@
 //! exists to close.
 
 use super::*;
-use crate::state::{PermissionModal};
 use super::{chat, strip};
+use crate::state::PermissionModal;
 
 // ===========================================================================
 // gh #373 gap 6: the side panel's visibility predicate, and the focus trap.
@@ -182,7 +182,10 @@ fn picker_up(chat: &mut Chat) {
         "alpha".to_string(),
     ))];
     chat.open_model_picker();
-    assert!(chat.model_picker.is_some(), "the picker is open");
+    assert!(
+        chat.world.overlays.has::<ModelPicker>(),
+        "the picker is open"
+    );
 }
 
 /// A permission prompt over whatever is already up.
@@ -218,7 +221,7 @@ fn a_permission_prompt_over_a_picker_owns_the_keyboard() {
         "the prompt took the key and resolved"
     );
     assert!(
-        chat.model_picker.is_some(),
+        chat.world.overlays.has::<ModelPicker>(),
         "and the picker beneath it is still open, not dismissed by the answer"
     );
 }
@@ -271,7 +274,10 @@ fn a_prompt_over_a_picker_hands_the_key_back_when_it_closes() {
     permission_up(&mut chat, "shell cargo test");
 
     chat.handle_key("d");
-    assert!(!chat.world.overlays.has::<PermissionModal>(), "the prompt resolved");
+    assert!(
+        !chat.world.overlays.has::<PermissionModal>(),
+        "the prompt resolved"
+    );
     assert_eq!(
         chat.top_layer(),
         Some(crate::layer_stack::Layer::Picker),
@@ -311,7 +317,10 @@ fn closing_the_only_layer_returns_the_editor() {
     picker_up(&mut chat);
     assert_eq!(chat.top_layer(), Some(crate::layer_stack::Layer::Picker));
     let _ = chat.handle_picker_key("", Some("escape"));
-    assert!(chat.model_picker.is_none(), "the picker closed");
+    assert!(
+        !chat.world.overlays.has::<ModelPicker>(),
+        "the picker closed"
+    );
     assert!(editor_owns(&chat), "and the editor has the keyboard again");
     chat.handle_key("w");
     assert_eq!(chat.editor.text(), "w");

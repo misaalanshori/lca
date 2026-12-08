@@ -77,7 +77,7 @@ fn caret_prefix(lines: &[String]) -> Option<String> {
 /// A chat with a `/model` picker open on two rows.
 fn model_chat() -> crate::chat::Chat {
     let mut chat = colored_chat();
-    chat.model_picker = Some(ModelPicker::new(vec![
+    chat.world.overlays.set(ModelPicker::new(vec![
         crate::ModelRow::from(("alpha".into(), "alpha".into())),
         crate::ModelRow::from(("beta".into(), "beta".into())),
     ]));
@@ -87,33 +87,35 @@ fn model_chat() -> crate::chat::Chat {
 /// A chat with a `/resume` picker open on two sessions.
 fn resume_chat() -> crate::chat::Chat {
     let mut chat = colored_chat();
-    chat.resume_picker = Some(crate::resume::ResumePicker::new(vec![
-        crate::resume::SessionEntry {
-            id: "s1".into(),
-            title: "first session".into(),
-            messages: 2,
-            age: "today".into(),
-            labels: Vec::new(),
-            modified_ms: 2,
-            parent: None,
-        },
-        crate::resume::SessionEntry {
-            id: "s2".into(),
-            title: "second session".into(),
-            messages: 4,
-            age: "yesterday".into(),
-            labels: Vec::new(),
-            modified_ms: 1,
-            parent: None,
-        },
-    ]));
+    chat.world
+        .overlays
+        .set(crate::resume::ResumePicker::new(vec![
+            crate::resume::SessionEntry {
+                id: "s1".into(),
+                title: "first session".into(),
+                messages: 2,
+                age: "today".into(),
+                labels: Vec::new(),
+                modified_ms: 2,
+                parent: None,
+            },
+            crate::resume::SessionEntry {
+                id: "s2".into(),
+                title: "second session".into(),
+                messages: 4,
+                age: "yesterday".into(),
+                labels: Vec::new(),
+                modified_ms: 1,
+                parent: None,
+            },
+        ]));
     chat
 }
 
 /// A chat with the `/settings` picker open, one free-text row.
 fn settings_chat() -> crate::chat::Chat {
     let mut chat = colored_chat();
-    chat.settings_picker = Some(SettingsPicker {
+    chat.world.overlays.set(SettingsPicker {
         prior_selection: None,
         rows: vec![SettingRow {
             section: "Test".to_string(),
@@ -137,7 +139,7 @@ fn settings_chat() -> crate::chat::Chat {
 /// A chat with the `/tree` navigator open on two rows.
 fn tree_chat() -> crate::chat::Chat {
     let mut chat = colored_chat();
-    chat.tree_picker = Some(TreePicker::new(
+    chat.world.overlays.set(TreePicker::new(
         vec![
             super::tree_row("u1", 0, "first prompt"),
             super::tree_row("u2", 1, "second prompt"),
@@ -275,8 +277,9 @@ fn the_settings_inline_edit_owns_the_single_marker() {
     // Enter opens the inline editor on a free-text row.
     chat.handle_key("\r");
     assert!(
-        chat.settings_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
             .is_some_and(|picker| picker.editing.is_some()),
         "the row is being edited"
     );
@@ -300,8 +303,9 @@ fn the_tree_bookmark_field_owns_the_single_marker() {
     let mut chat = tree_chat();
     chat.handle_picker_key("", Some("e"));
     assert!(
-        chat.tree_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<TreePicker>()
             .is_some_and(|picker| picker.editing.is_some()),
         "the label field is open"
     );
@@ -492,10 +496,12 @@ fn the_active_field_paints_the_composers_caret_form() {
 fn plain_theme_keeps_the_bare_marker() {
     let mut chat = chat();
     type_keys(&mut chat, "pl");
-    chat.model_picker = Some(ModelPicker::new(vec![crate::ModelRow::from((
-        "alpha".into(),
-        "alpha".into(),
-    ))]));
+    chat.world
+        .overlays
+        .set(ModelPicker::new(vec![crate::ModelRow::from((
+            "alpha".into(),
+            "alpha".into(),
+        ))]));
     type_keys(&mut chat, "al");
     let frame = paint(&mut chat);
     assert_eq!(markers(&frame).0, 1);

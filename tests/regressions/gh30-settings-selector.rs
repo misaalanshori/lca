@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use lca_protocol::CommandEffect;
 use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::engine::text::strip_terminal_sequences;
+use lca_ui::overlays::{SettingsPicker, ThemePicker, ThinkingPicker};
 use lca_ui::state::{SettingRow, UiHooks};
 use lca_ui::{Chat, UiOptions};
 
@@ -147,8 +148,9 @@ fn the_selector_shows_key_value_and_source_and_q_closes_it() {
     let mut selector = chat(rows_hook(writes));
     open_settings(&mut selector);
     let picker = selector
-        .settings_picker
-        .as_ref()
+        .world
+        .overlays
+        .get::<SettingsPicker>()
         .expect("the selector opened");
     assert_eq!(picker.rows.len(), 5, "the curated rows: {:?}", picker.rows);
     assert_eq!(picker.rows[0].key, "ui.theme");
@@ -170,7 +172,7 @@ fn the_selector_shows_key_value_and_source_and_q_closes_it() {
 
     selector.handle_key("q");
     assert!(
-        selector.settings_picker.is_none(),
+        !selector.world.overlays.has::<SettingsPicker>(),
         "`q` closes the selector"
     );
 
@@ -183,7 +185,10 @@ fn the_selector_shows_key_value_and_source_and_q_closes_it() {
         )]
     });
     open_settings(&mut plain);
-    assert!(plain.settings_picker.is_none(), "no rows, no selector");
+    assert!(
+        !plain.world.overlays.has::<SettingsPicker>(),
+        "no rows, no selector"
+    );
     assert!(
         plain
             .last_notice()
@@ -204,7 +209,11 @@ fn cycling_a_row_persists_through_the_one_seam_and_the_source_moves() {
     let mut chat = chat(rows_hook(writes.clone()));
     open_settings(&mut chat);
     assert_eq!(
-        chat.settings_picker.as_ref().expect("open").selected,
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
+            .expect("open")
+            .selected,
         lca_ui::RawIdx(0),
         "the first row is highlighted"
     );
@@ -216,7 +225,11 @@ fn cycling_a_row_persists_through_the_one_seam_and_the_source_moves() {
         vec![("ui.color".to_string(), Some("never".to_string()))],
         "the write went through the persist seam"
     );
-    let picker = chat.settings_picker.as_ref().expect("still open");
+    let picker = chat
+        .world
+        .overlays
+        .get::<SettingsPicker>()
+        .expect("still open");
     assert_eq!(picker.rows[1].value, "never", "the row shows what landed");
     assert_eq!(
         picker.rows[1].source, "user file",
@@ -240,11 +253,11 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
     // Row 0 is `ui.theme`: Enter opens the theme picker, selector under it.
     chat.handle_key("\r");
     assert!(
-        chat.theme_picker.is_some(),
+        chat.world.overlays.has::<ThemePicker>(),
         "the theme row opens the theme picker"
     );
     assert!(
-        chat.settings_picker.is_some(),
+        chat.world.overlays.has::<SettingsPicker>(),
         "and the selector stays open underneath it"
     );
     // The theme picker's own Enter applies and persists.
@@ -256,12 +269,13 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
         .any(|(key, value)| key == "ui.theme" && value.is_some());
     assert!(persisted_theme, "the theme pick persisted: {:?}", writes);
     assert!(
-        chat.theme_picker.is_none(),
+        !chat.world.overlays.has::<ThemePicker>(),
         "and the theme picker closed on Enter"
     );
     assert_eq!(
-        chat.settings_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
             .expect("the selector is back")
             .rows[0]
             .source,
@@ -275,18 +289,22 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
     // group a flat list cannot express. This row previously asserted
     // `thinking_picker.is_some()`.
     // Gh #637: the selection is a row index (`RawIdx`), not a drawn position.
-    chat.settings_picker.as_mut().expect("open").selected = lca_ui::RawIdx(2);
+    chat.world
+        .overlays
+        .get_mut::<SettingsPicker>()
+        .expect("open")
+        .selected = lca_ui::RawIdx(2);
     chat.handle_key("\r");
     assert!(
         chat.world.wizard.is_some(),
         "the thinking row opens the stepped wizard"
     );
     assert!(
-        chat.thinking_picker.is_none(),
+        !chat.world.overlays.has::<ThinkingPicker>(),
         "and not the flat level picker, which the wizard replaces"
     );
     assert!(
-        chat.settings_picker.is_some(),
+        chat.world.overlays.has::<SettingsPicker>(),
         "the selector stays open underneath (pi's submenu shape)"
     );
     // Walk to the level step and confirm it: the wizard commits through the same
@@ -371,7 +389,10 @@ fn a_running_turn_still_cancels_with_the_selector_open() {
     let mut chat = chat(rows_hook(writes));
     chat.begin_turn(lca_protocol::steer_queue());
     open_settings(&mut chat);
-    assert!(chat.settings_picker.is_some(), "the selector is open");
+    assert!(
+        chat.world.overlays.has::<SettingsPicker>(),
+        "the selector is open"
+    );
     assert_eq!(
         chat.handle_key("\x03"),
         lca_ui::Action::CancelTurn,
@@ -400,10 +421,21 @@ fn sectioned_settings_render_dividers_and_skip_headers() {
     // Walk the whole list: every stop is a row, never a header. This
     // picker caps at the last row (no wrap); headers skip themselves
     // because selection is row-indexed.
-    let rows = selector.settings_picker.as_ref().expect("open").rows.len();
+    let rows = selector
+        .world
+        .overlays
+        .get::<SettingsPicker>()
+        .expect("open")
+        .rows
+        .len();
     selector.handle_key("\u{1b}[A"); // up at the top stays
     assert_eq!(
-        selector.settings_picker.as_ref().expect("open").selected,
+        selector
+            .world
+            .overlays
+            .get::<SettingsPicker>()
+            .expect("open")
+            .selected,
         lca_ui::RawIdx(0),
         "up saturates at the first row"
     );
@@ -411,7 +443,12 @@ fn sectioned_settings_render_dividers_and_skip_headers() {
         selector.handle_key("\u{1b}[B"); // down-arrow
     }
     assert_eq!(
-        selector.settings_picker.as_ref().expect("open").selected,
+        selector
+            .world
+            .overlays
+            .get::<SettingsPicker>()
+            .expect("open")
+            .selected,
         lca_ui::RawIdx(rows - 1),
         "down walks rows only and caps at the last"
     );
@@ -441,7 +478,13 @@ fn free_text_rows_edit_inline_and_escape_cancels() {
         editor.handle_key("\u{1b}[B");
     }
     assert_eq!(
-        editor.settings_picker.as_ref().expect("open").rows[4].key,
+        editor
+            .world
+            .overlays
+            .get::<SettingsPicker>()
+            .expect("open")
+            .rows[4]
+            .key,
         "shell.command_prefix"
     );
     editor.handle_key("\r"); // start editing (buffer holds the stored value)

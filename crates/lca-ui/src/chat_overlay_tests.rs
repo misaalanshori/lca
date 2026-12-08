@@ -8,6 +8,7 @@
 
 use super::*;
 use super::{chat, options, strip, tree_row};
+use crate::chat_pickers::ScopedModelsPicker;
 use lca_protocol::CommandEffect;
 
 // Verifies: FR-UI-16 - selecting a row in `/tree` branches there in
@@ -39,7 +40,7 @@ fn tree_selection_branches_in_place() {
     chat.handle_key("\r");
     chat.handle_key("j"); // move to r2
     chat.handle_key("\r");
-    assert!(chat.tree_picker.is_none());
+    assert!(!chat.world.overlays.has::<TreePicker>());
     let text = strip(&chat.render(80)).join("\n");
     assert!(text.contains("branched"), "{text}");
     assert!(
@@ -68,13 +69,16 @@ fn model_picker_searches_and_selects() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_some());
+    assert!(chat.world.overlays.has::<ModelPicker>());
     for c in "beta".chars() {
         chat.handle_key(&c.to_string());
     }
-    assert_eq!(chat.model_picker.as_ref().unwrap().matches, vec![1]);
+    assert_eq!(
+        chat.world.overlays.get::<ModelPicker>().unwrap().matches,
+        vec![1]
+    );
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_none());
+    assert!(!chat.world.overlays.has::<ModelPicker>());
     assert_eq!(
         *selected.lock().unwrap_or_else(|p| p.into_inner()),
         "model:beta"
@@ -198,7 +202,7 @@ fn edit_all_queued_restores_and_clears_the_boundary_queue() {
 #[test]
 fn the_grants_view_composites_both_groups() {
     let mut chat = chat();
-    chat.grants_picker = Some(GrantPicker {
+    chat.world.overlays.set(GrantPicker {
         entries: vec![
             lca_ui_entry(true, "openai-compatible", "enabled"),
             lca_ui_entry(false, "ad hoc", "echo tool-done"),
@@ -256,14 +260,14 @@ fn the_trust_picker_applies_a_choice() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.trust_picker.is_some());
+    assert!(chat.world.overlays.has::<TrustPicker>());
     chat.handle_key("j"); // move to "this session only"
     chat.handle_key("\r");
     assert_eq!(
         *seen.lock().unwrap(),
         Some(crate::state::TrustChoice::Session(true))
     );
-    assert!(chat.trust_picker.is_none());
+    assert!(!chat.world.overlays.has::<TrustPicker>());
 }
 
 // Verifies: FR-PERM-24 - the trust prompt opens at startup only when the
@@ -273,9 +277,9 @@ fn the_trust_prompt_opens_when_the_host_asks() {
     let mut opts = options();
     opts.hooks.trust_needed = Some(Arc::new(|| true));
     let chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
-    assert!(chat.trust_picker.is_some());
+    assert!(chat.world.overlays.has::<TrustPicker>());
     let quiet = Chat::new(options(), Arc::new(KeybindingsManager::new()));
-    assert!(quiet.trust_picker.is_none());
+    assert!(!quiet.world.overlays.has::<TrustPicker>());
 }
 
 // Verifies: R4 - a background login step renders as a cancellable waiting
@@ -654,7 +658,7 @@ fn the_model_picker_shows_its_position_and_size() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_some());
+    assert!(chat.world.overlays.has::<ModelPicker>());
     let viewport = strip(&chat.viewport(120, 30, 0)).join("\n");
     assert!(viewport.contains("(1/2)"), "{viewport}");
 }
@@ -1021,10 +1025,12 @@ fn model_picker_hover_highlights_and_click_confirms() {
     use crate::chat_mouse::PickerHit;
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.model_picker = Some(crate::chat_pickers::ModelPicker::new(vec![
-        crate::ModelRow::from(("a".to_string(), "a".to_string())),
-        crate::ModelRow::from(("b".to_string(), "b".to_string())),
-    ]));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::ModelPicker::new(vec![
+            crate::ModelRow::from(("a".to_string(), "a".to_string())),
+            crate::ModelRow::from(("b".to_string(), "b".to_string())),
+        ]));
     let (w, h) = (80u16, 24u16);
     let (rect, _) = chat.picker_layout(w, h).expect("the box maps");
     let col = rect.col + 4;
@@ -1039,12 +1045,15 @@ fn model_picker_hover_highlights_and_click_confirms() {
     // half is. The row's property is unchanged: clicking a row selects it.
     chat.picker_press(1);
     assert_eq!(
-        chat.model_picker.as_ref().unwrap().selected,
+        chat.world.overlays.get::<ModelPicker>().unwrap().selected,
         1,
         "the press previews the clicked row"
     );
     chat.confirm_picker_item();
-    assert!(chat.model_picker.is_none(), "click confirms and closes");
+    assert!(
+        !chat.world.overlays.has::<ModelPicker>(),
+        "click confirms and closes"
+    );
 }
 
 // Verifies: gh #167 - a click outside the picker box dismisses it
@@ -1054,10 +1063,12 @@ fn picker_backdrop_dismisses_without_confirming() {
     use crate::chat_mouse::PickerHit;
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.model_picker = Some(crate::chat_pickers::ModelPicker::new(vec![
-        crate::ModelRow::from(("a".to_string(), "a".to_string())),
-        crate::ModelRow::from(("b".to_string(), "b".to_string())),
-    ]));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::ModelPicker::new(vec![
+            crate::ModelRow::from(("a".to_string(), "a".to_string())),
+            crate::ModelRow::from(("b".to_string(), "b".to_string())),
+        ]));
     let (w, h) = (80u16, 24u16);
     assert_eq!(
         chat.picker_hit(0, 0, w, h),
@@ -1065,7 +1076,10 @@ fn picker_backdrop_dismisses_without_confirming() {
         "the top-left cell is outside the box"
     );
     let _ = chat.handle_picker_key("", Some("escape"));
-    assert!(chat.model_picker.is_none(), "backdrop dismisses");
+    assert!(
+        !chat.world.overlays.has::<ModelPicker>(),
+        "backdrop dismisses"
+    );
 }
 
 // Verifies: gh #167 - divider rows are chrome, not items: hovering one
@@ -1075,37 +1089,39 @@ fn settings_dividers_are_chrome() {
     use crate::chat_mouse::PickerHit;
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows: vec![
-            crate::state::SettingRow {
-                key: "a".to_string(),
-                label: "Aye".to_string(),
-                description: "First.".to_string(),
-                value: "1".to_string(),
-                source: "default".to_string(),
-                masked: false,
-                section: "One".to_string(),
-                values: vec![],
-                project: None,
-            },
-            crate::state::SettingRow {
-                key: "b".to_string(),
-                label: "Bee".to_string(),
-                description: "Second.".to_string(),
-                value: "2".to_string(),
-                source: "default".to_string(),
-                masked: false,
-                section: "Two".to_string(),
-                values: vec![],
-                project: None,
-            },
-        ],
-        selected: crate::chat_pickers::RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows: vec![
+                crate::state::SettingRow {
+                    key: "a".to_string(),
+                    label: "Aye".to_string(),
+                    description: "First.".to_string(),
+                    value: "1".to_string(),
+                    source: "default".to_string(),
+                    masked: false,
+                    section: "One".to_string(),
+                    values: vec![],
+                    project: None,
+                },
+                crate::state::SettingRow {
+                    key: "b".to_string(),
+                    label: "Bee".to_string(),
+                    description: "Second.".to_string(),
+                    value: "2".to_string(),
+                    source: "default".to_string(),
+                    masked: false,
+                    section: "Two".to_string(),
+                    values: vec![],
+                    project: None,
+                },
+            ],
+            selected: crate::chat_pickers::RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     let (w, h) = (80u16, 24u16);
     let (rect, _) = chat.picker_layout(w, h).expect("the box maps");
     // Two section dividers sit in the body: neither maps to an item.
@@ -1126,14 +1142,16 @@ fn tree_rows_map_one_to_one_with_branches() {
     use crate::chat_mouse::PickerHit;
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.tree_picker = Some(crate::chat_pickers::TreePicker::new(
-        vec![
-            tree_row("a", 0, "first"),
-            tree_row("b", 0, "second"),
-            tree_row("c", 0, "third"),
-        ],
-        crate::chat_pickers::TreeFilter::Default,
-    ));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::TreePicker::new(
+            vec![
+                tree_row("a", 0, "first"),
+                tree_row("b", 0, "second"),
+                tree_row("c", 0, "third"),
+            ],
+            crate::chat_pickers::TreeFilter::Default,
+        ));
     let (w, h) = (80u16, 24u16);
     let (rect, _) = chat.picker_layout(w, h).expect("the box maps");
     for item in 0..3usize {
@@ -1146,7 +1164,10 @@ fn tree_rows_map_one_to_one_with_branches() {
         );
         // Gh #386 gap 2 (sanctioned): a press previews, a move does not.
         chat.picker_press(item);
-        assert_eq!(chat.tree_picker.as_ref().unwrap().selected, item);
+        assert_eq!(
+            chat.world.overlays.get::<TreePicker>().unwrap().selected,
+            item
+        );
     }
 }
 
@@ -1156,24 +1177,27 @@ fn tree_rows_map_one_to_one_with_branches() {
 fn scoped_models_click_toggles_instead_of_saving() {
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.scoped_models_picker = Some(crate::chat_pickers::ScopedModelsPicker {
-        rows: vec![crate::state::ScopedModelRow {
-            id: "a".to_string(),
-            label: "a".to_string(),
-            context: 0,
-            enabled: true,
-        }],
-        checked: vec!["a".to_string()],
-        selected: 0,
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::ScopedModelsPicker {
+            rows: vec![crate::state::ScopedModelRow {
+                id: "a".to_string(),
+                label: "a".to_string(),
+                context: 0,
+                enabled: true,
+            }],
+            checked: vec!["a".to_string()],
+            selected: 0,
+        });
     chat.confirm_picker_item();
     assert!(
-        chat.scoped_models_picker.is_some(),
+        chat.world.overlays.has::<ScopedModelsPicker>(),
         "a click toggles, it does not save-and-close"
     );
     assert!(
-        chat.scoped_models_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<ScopedModelsPicker>()
             .unwrap()
             .checked
             .is_empty(),

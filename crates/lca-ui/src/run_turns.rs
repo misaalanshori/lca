@@ -16,8 +16,8 @@ use std::sync::mpsc::Receiver;
 use lca_protocol::{StopReason, TurnOutcome, TurnStatus, Usage};
 
 use crate::chat::Chat;
+use crate::state::DialogModal;
 use crate::state::{DialogExchange, PermissionModal, PromptRequest, TurnChannels, TurnRunner};
-use crate::state::{DialogModal};
 
 /// The running turn's mutable state (R16), so the loop body stays a loop.
 pub(crate) struct TurnState {

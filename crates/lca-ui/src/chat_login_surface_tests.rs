@@ -20,8 +20,9 @@
 use crate::state::PickerOption;
 
 use super::*;
-use crate::state::{SecretPrompt};
 use super::{chat, strip};
+use crate::state::PickerPrompt;
+use crate::state::SecretPrompt;
 
 /// One picker row, enough to raise the login picker.
 fn a_row() -> PickerOption {
@@ -53,13 +54,16 @@ fn a_pending_step_does_not_land_in_another_modal() {
     chat.apply_login_next(LoginNext::Picker {
         options: vec![a_row()],
     });
-    assert!(chat.world.picker.is_some(), "`/login` opened its picker");
+    assert!(
+        chat.world.overlays.has::<PickerPrompt>(),
+        "`/login` opened its picker"
+    );
 
     // A step from the older attempt lands (`/usage`'s answer, say).
     chat.apply_login_next(LoginNext::Message("usage: 42% of 1M tokens".to_string()));
 
     assert!(
-        chat.world.picker.is_none(),
+        !chat.world.overlays.has::<PickerPrompt>(),
         "the picker is not the surface this step owns, so it is closed"
     );
     assert!(
@@ -98,7 +102,7 @@ fn a_grant_does_not_stack_on_the_picker_that_opened_it() {
     chat.apply_login_next(LoginNext::Picker {
         options: vec![a_row()],
     });
-    assert!(chat.world.picker.is_some());
+    assert!(chat.world.overlays.has::<PickerPrompt>());
 
     chat.apply_login_next(LoginNext::Grant {
         provider: "example".into(),
@@ -108,7 +112,7 @@ fn a_grant_does_not_stack_on_the_picker_that_opened_it() {
 
     assert!(chat.world.grant.is_some(), "the grant owns the screen now");
     assert!(
-        chat.world.picker.is_none(),
+        !chat.world.overlays.has::<PickerPrompt>(),
         "the picker that opened the flow is closed, not stacked under the grant"
     );
 }

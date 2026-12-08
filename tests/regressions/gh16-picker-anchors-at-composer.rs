@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::engine::text::strip_terminal_sequences;
+use lca_ui::overlays::ModelPicker;
 use lca_ui::{Chat, UiOptions};
 
 fn chat() -> Chat {
@@ -92,7 +93,10 @@ fn the_picker_box_sits_directly_above_the_composer() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_some(), "the picker is open");
+    assert!(
+        chat.world.overlays.has::<ModelPicker>(),
+        "the picker is open"
+    );
 
     let rows: Vec<String> = chat
         .viewport(100, 30, 0)

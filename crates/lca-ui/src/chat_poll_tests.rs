@@ -18,7 +18,7 @@
 
 use super::chat;
 use crate::chat_poll::{AUTO_APPROVED_NOTICE, tick_permission};
-use crate::state::{PermissionModal};
+use crate::state::PermissionModal;
 
 /// A chat with a permission modal open, its responder live, the asker's
 /// deadline at `asker`, and `countdown` of the countdown left.
@@ -57,7 +57,10 @@ fn a_modal_whose_asker_gave_up_is_withdrawn_unanswered() {
         tick_permission(&mut chat),
         "the tick reports a change, so the frame repaints"
     );
-    assert!(!chat.world.overlays.has::<PermissionModal>(), "the modal is withdrawn");
+    assert!(
+        !chat.world.overlays.has::<PermissionModal>(),
+        "the modal is withdrawn"
+    );
     assert!(
         rx.try_recv().is_err(),
         "and no decision was sent into a call that gave up"
@@ -79,7 +82,10 @@ fn the_visible_permission_modal_still_expires_and_approves() {
     // The first tick arms the clock (a fresh countdown charges nothing); a
     // countdown that is already at zero fires on that same tick.
     assert!(tick_permission(&mut chat));
-    assert!(!chat.world.overlays.has::<PermissionModal>(), "the countdown fired");
+    assert!(
+        !chat.world.overlays.has::<PermissionModal>(),
+        "the countdown fired"
+    );
     assert_eq!(
         rx.try_recv().ok(),
         Some(lca_permissions::Decision::AutoOnce),
@@ -162,9 +168,11 @@ fn a_hidden_permission_modal_does_not_count_down() {
 
     // A picker cannot hide it any more (the paint chain paints the question
     // first); this asserts the two rules agree rather than assuming it.
-    chat.model_picker = Some(crate::chat_pickers::ModelPicker::new(vec![
-        crate::chat_model_search::ModelEntry::without_provider("p/m", "p/m"),
-    ]));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::ModelPicker::new(vec![
+            crate::chat_model_search::ModelEntry::without_provider("p/m", "p/m"),
+        ]));
     assert_eq!(
         chat.top_overlay(),
         Some(crate::overlays::OverlayKind::Permission),
@@ -173,7 +181,10 @@ fn a_hidden_permission_modal_does_not_count_down() {
     for _ in 0..1_200 {
         tick_permission(&mut chat);
     }
-    assert!(chat.world.overlays.has::<PermissionModal>(), "and it was not answered");
+    assert!(
+        chat.world.overlays.has::<PermissionModal>(),
+        "and it was not answered"
+    );
     assert!(rx.try_recv().is_err(), "nothing reached the worker");
 }
 
@@ -187,9 +198,11 @@ fn a_hidden_permission_modal_does_not_count_down() {
 #[test]
 fn no_overlay_can_hide_a_permission_question() {
     let (mut chat, _rx) = chat_with_modal(None, Some(std::time::Duration::from_secs(30)));
-    chat.model_picker = Some(crate::chat_pickers::ModelPicker::new(vec![
-        crate::chat_model_search::ModelEntry::without_provider("p/m", "p/m"),
-    ]));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::ModelPicker::new(vec![
+            crate::chat_model_search::ModelEntry::without_provider("p/m", "p/m"),
+        ]));
     chat.world.modal_open = true;
     let text = chat
         .viewport(120, 30, 0)
@@ -222,7 +235,10 @@ fn a_permission_modal_pauses_during_a_handoff_and_resumes_after() {
     std::thread::sleep(std::time::Duration::from_millis(50));
 
     tick_permission(&mut chat);
-    assert!(chat.world.overlays.has::<PermissionModal>(), "the question survives");
+    assert!(
+        chat.world.overlays.has::<PermissionModal>(),
+        "the question survives"
+    );
     assert!(rx.try_recv().is_err(), "and the countdown did not fire");
     let left = chat
         .world

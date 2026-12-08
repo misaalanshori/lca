@@ -15,6 +15,7 @@
 
 use super::chat::Chat;
 use crate::chat_pickers::TreePicker;
+use crate::resume::ResumePicker;
 
 impl Chat {
     /// Commit a tree label edit (gh #231): the hook bookmarks (or
@@ -37,8 +38,8 @@ impl Chat {
                     .map(|tree| tree())
                     .unwrap_or_default();
                 if rows.is_empty() {
-                    self.tree_picker = None;
-                } else if let Some(picker) = self.tree_picker.as_mut() {
+                    self.world.overlays.clear::<TreePicker>();
+                } else if let Some(picker) = self.world.overlays.get_mut::<TreePicker>() {
                     let selected = picker.selected_id();
                     picker.rows = rows;
                     picker.rebuild();
@@ -72,7 +73,7 @@ impl Chat {
                 .as_ref()
                 .map(|read| read())
                 .unwrap_or_default();
-            self.tree_picker = Some(TreePicker::new(
+            self.world.overlays.set(TreePicker::new(
                 rows,
                 crate::chat_pickers::TreeFilter::parse(&mode),
             ));
@@ -88,7 +89,7 @@ impl Chat {
             return;
         };
         let id = at.and_then(|selected| {
-            let picker = self.resume_picker.as_ref()?;
+            let picker = self.world.overlays.get::<ResumePicker>()?;
             let index = picker.matches.get(selected)?;
             picker.entries.get(*index).map(|entry| entry.id.clone())
         });
@@ -100,7 +101,7 @@ impl Chat {
                 self.say(notice);
                 if let Some(list) = self.world.options.hooks.session_list.clone() {
                     let rows = list();
-                    if let Some(picker) = self.resume_picker.as_mut() {
+                    if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
                         picker.entries = rows;
                         picker.refilter();
                         picker.selected =
@@ -126,7 +127,9 @@ impl Chat {
         if entries.is_empty() {
             self.say("no sessions yet".to_string());
         } else {
-            self.resume_picker = Some(crate::resume::ResumePicker::new(entries));
+            self.world
+                .overlays
+                .set(crate::resume::ResumePicker::new(entries));
         }
     }
 
@@ -145,7 +148,9 @@ impl Chat {
         if messages.is_empty() {
             self.say("No messages to fork from".to_string());
         } else {
-            self.fork_picker = Some(crate::chat_pickers::ForkPicker::new(messages));
+            self.world
+                .overlays
+                .set(crate::chat_pickers::ForkPicker::new(messages));
         }
     }
 

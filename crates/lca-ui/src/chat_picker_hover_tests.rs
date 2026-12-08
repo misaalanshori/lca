@@ -42,13 +42,17 @@ fn tall_chat() -> Chat {
             crate::ModelRow::from((format!("model-{index:02}"), format!("model-{index:02}")))
         })
         .collect();
-    chat.model_picker = Some(ModelPicker::new(models));
+    chat.world.overlays.set(ModelPicker::new(models));
     chat
 }
 
 /// The open model picker's `selected`.
 fn selected(chat: &Chat) -> usize {
-    chat.model_picker.as_ref().expect("open").selected
+    chat.world
+        .overlays
+        .get::<ModelPicker>()
+        .expect("open")
+        .selected
 }
 
 /// Paint one frame, so `picker_window` reflects the current selection.
@@ -157,7 +161,7 @@ fn a_press_previews_and_a_release_on_the_same_row_confirms() {
     // closure here instead would only re-test Enter.
     chat.confirm_picker_item();
     assert!(
-        chat.model_picker.is_none(),
+        !chat.world.overlays.has::<ModelPicker>(),
         "a confirming release closes the picker"
     );
 }
@@ -194,7 +198,7 @@ fn a_release_on_a_different_row_aborts_and_restores() {
         "and the selection is back where the user left it"
     );
     assert!(
-        chat.model_picker.is_some(),
+        chat.world.overlays.has::<ModelPicker>(),
         "an aborted click leaves the picker open"
     );
     assert!(chat.picker_press.is_none(), "and forgets the press");
@@ -218,7 +222,7 @@ fn a_release_off_the_items_aborts_and_restores() {
         crate::chat_mouse::ReleaseOutcome::Abort { restore: before }
     );
     assert_eq!(selected(&chat), before);
-    assert!(chat.model_picker.is_some());
+    assert!(chat.world.overlays.has::<ModelPicker>());
 }
 
 // ===========================================================================
@@ -358,11 +362,20 @@ fn every_picker_shape_previews_on_press() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.open_theme_picker();
-    let before = chat.theme_picker.as_ref().expect("open").selected;
+    let before = chat
+        .world
+        .overlays
+        .get::<ThemePicker>()
+        .expect("open")
+        .selected;
     let other = (before + 1) % chat.theme_names.len().max(1);
     chat.picker_press(other);
     assert_eq!(
-        chat.theme_picker.as_ref().expect("open").selected,
+        chat.world
+            .overlays
+            .get::<ThemePicker>()
+            .expect("open")
+            .selected,
         other,
         "the theme picker previews"
     );
@@ -373,7 +386,11 @@ fn every_picker_shape_previews_on_press() {
         crate::chat_mouse::ReleaseOutcome::Abort { restore: before }
     );
     assert_eq!(
-        chat.theme_picker.as_ref().expect("open").selected,
+        chat.world
+            .overlays
+            .get::<ThemePicker>()
+            .expect("open")
+            .selected,
         before,
         "a drag-off restores the theme picker's selection"
     );
@@ -397,7 +414,7 @@ fn chrome_press_selects_nothing_and_backdrop_still_dismisses() {
         crate::chat_mouse::ReleaseOutcome::Abort { restore: before }
     );
     assert!(
-        chat.model_picker.is_some(),
+        chat.world.overlays.has::<ModelPicker>(),
         "a chrome press/release leaves the picker open"
     );
 }

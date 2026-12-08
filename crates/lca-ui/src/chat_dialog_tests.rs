@@ -4,7 +4,7 @@
 
 use super::chat;
 use crate::state::Action;
-use crate::state::{DialogModal};
+use crate::state::DialogModal;
 
 // Verifies: gh #124 - a confirm dialog answers on y/n and closes, and
 // the worker hears it through the exchange channel.
@@ -29,7 +29,10 @@ fn a_confirm_dialog_answers_and_closes() {
     });
     chat.handle_key("n");
     assert_eq!(response.try_recv().ok(), Some(DialogAnswer::Confirm(false)));
-    assert!(!chat.world.overlays.has::<DialogModal>(), "answered dialogs close");
+    assert!(
+        !chat.world.overlays.has::<DialogModal>(),
+        "answered dialogs close"
+    );
 }
 
 // Verifies: gh #124 - a select filters on typing and picks the
@@ -55,7 +58,10 @@ fn a_select_dialog_filters_and_picks() {
         questionnaire: None,
     });
     chat.handle_key("b");
-    assert_eq!(chat.world.overlays.get::<DialogModal>().unwrap().matches, vec![1]);
+    assert_eq!(
+        chat.world.overlays.get::<DialogModal>().unwrap().matches,
+        vec![1]
+    );
     chat.handle_key("\r");
     assert_eq!(
         response.try_recv().ok(),

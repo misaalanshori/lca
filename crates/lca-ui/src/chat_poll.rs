@@ -4,7 +4,7 @@
 
 use super::chat::Chat;
 use crate::ModelPicker;
-use crate::state::{PermissionModal};
+use crate::state::PermissionModal;
 
 pub(crate) fn poll_login(chat: &mut Chat) -> bool {
     let Some(poll) = chat.world.options.hooks.poll_login.clone() else {
@@ -34,14 +34,18 @@ pub(crate) fn poll_pending_models(chat: &mut Chat) -> bool {
     // gh #232: consent rows replace a loading picker (the background
     // discovery it waited on is over); any other open picker keeps
     // the floor.
-    let loading = chat.model_picker.as_ref().is_some_and(|open| open.loading);
-    if chat.model_picker.is_some() && !loading {
+    let loading = chat
+        .world
+        .overlays
+        .get::<ModelPicker>()
+        .is_some_and(|open| open.loading);
+    if chat.world.overlays.has::<ModelPicker>() && !loading {
         return false;
     }
     // gh #233: consent grants landed with these rows; the snapshot
     // predates them.
     chat.invalidate_models();
-    chat.model_picker = Some(ModelPicker::new(rows));
+    chat.world.overlays.set(ModelPicker::new(rows));
     true
 }
 
@@ -53,11 +57,15 @@ pub(crate) fn tick_permission(chat: &mut Chat) -> bool {
     // the one thing a dead call must never receive. This clock is the *asker's*
     // and stays wall-clock on purpose: the caller refuses on its own schedule
     // whether or not the question was ever visible.
-    let withdrawn = chat.world.overlays.get::<PermissionModal>().is_some_and(|modal| {
-        modal
-            .ask_deadline
-            .is_some_and(|d| std::time::Instant::now() >= d)
-    });
+    let withdrawn = chat
+        .world
+        .overlays
+        .get::<PermissionModal>()
+        .is_some_and(|modal| {
+            modal
+                .ask_deadline
+                .is_some_and(|d| std::time::Instant::now() >= d)
+        });
     if withdrawn {
         chat.world.overlays.clear::<PermissionModal>();
         return true;

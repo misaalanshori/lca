@@ -305,7 +305,7 @@ fn the_escape_arm_cancels_instead_of_committing() {
         .split("self.world.wizard.take()")
         .nth(1)
         .and_then(|rest| {
-            rest.split("if let Some(mut picker) = self.settings_picker.take()")
+            rest.split("if let Some(mut picker) = self.world.overlays.take::<SettingsPicker>()")
                 .next()
         })
         .expect("the wizard key arm exists");

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
+use crate::chat_pickers::SettingsPicker;
 use crate::state::ProjectOverride;
 
 /// The writes a test's hook recorded: `(key, value)`, where `None` is a
@@ -36,14 +37,16 @@ fn row(key: &str, project: Option<ProjectOverride>, values: &[&str]) -> crate::s
 /// A chat with a picker open over `rows`, and recording hooks.
 fn chat_with(rows: Vec<crate::state::SettingRow>, writes: &Writes, trusted: bool) -> Chat {
     let mut chat = chat();
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows,
-        selected: crate::chat_pickers::RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows,
+            selected: crate::chat_pickers::RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     let log = writes.clone();
     chat.world.options.hooks.persist_project_setting =
         Some(Arc::new(move |key: &str, value: Option<String>| {
@@ -74,9 +77,9 @@ fn the_cycle_asks_for_removal_when_it_returns_to_inherit() {
     );
 
     for _ in 0..3 {
-        let mut picker = chat.settings_picker.take().expect("open");
+        let mut picker = chat.world.overlays.take::<SettingsPicker>().expect("open");
         let _ = chat.cycle_project_override(&mut picker, true);
-        chat.settings_picker = Some(picker);
+        chat.world.overlays.set(picker);
     }
     let log = writes.lock().unwrap_or_else(|p| p.into_inner()).clone();
     assert_eq!(
@@ -106,9 +109,9 @@ fn a_row_without_a_project_layer_is_not_written() {
         &writes,
         true,
     );
-    let mut picker = chat.settings_picker.take().expect("open");
+    let mut picker = chat.world.overlays.take::<SettingsPicker>().expect("open");
     let notice = chat.cycle_project_override(&mut picker, true);
-    chat.settings_picker = Some(picker);
+    chat.world.overlays.set(picker);
     assert!(
         writes.lock().unwrap_or_else(|p| p.into_inner()).is_empty(),
         "nothing was written for a non-overridable row"
@@ -131,9 +134,9 @@ fn an_untrusted_project_reports_that_the_override_is_not_live() {
         &writes,
         false,
     );
-    let mut picker = chat.settings_picker.take().expect("open");
+    let mut picker = chat.world.overlays.take::<SettingsPicker>().expect("open");
     let notice = chat.cycle_project_override(&mut picker, true);
-    chat.settings_picker = Some(picker);
+    chat.world.overlays.set(picker);
     assert!(
         notice.contains("not trusted"),
         "the notice names the reason the override is inert: {notice}"
@@ -159,9 +162,9 @@ fn a_trusted_project_applies_without_a_disclaimer() {
         &writes,
         true,
     );
-    let mut picker = chat.settings_picker.take().expect("open");
+    let mut picker = chat.world.overlays.take::<SettingsPicker>().expect("open");
     let notice = chat.cycle_project_override(&mut picker, true);
-    chat.settings_picker = Some(picker);
+    chat.world.overlays.set(picker);
     assert!(notice.contains("project on"), "{notice}");
     assert!(!notice.contains("not trusted"), "{notice}");
 }
@@ -172,18 +175,20 @@ fn a_trusted_project_applies_without_a_disclaimer() {
 #[test]
 fn a_failed_write_is_reported_not_faked() {
     let mut chat = chat();
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows: vec![row(
-            "tool.edit_requires_read",
-            Some(ProjectOverride::Inherit),
-            &["false", "true"],
-        )],
-        selected: crate::chat_pickers::RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows: vec![row(
+                "tool.edit_requires_read",
+                Some(ProjectOverride::Inherit),
+                &["false", "true"],
+            )],
+            selected: crate::chat_pickers::RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     let attempts = Arc::new(AtomicUsize::new(0));
     let counted = attempts.clone();
     chat.world.options.hooks.persist_project_setting =
@@ -193,9 +198,9 @@ fn a_failed_write_is_reported_not_faked() {
         }));
     chat.world.options.hooks.project_layer_trusted = Some(Arc::new(|| true));
 
-    let mut picker = chat.settings_picker.take().expect("open");
+    let mut picker = chat.world.overlays.take::<SettingsPicker>().expect("open");
     let notice = chat.cycle_project_override(&mut picker, true);
-    chat.settings_picker = Some(picker);
+    chat.world.overlays.set(picker);
     assert_eq!(attempts.load(Ordering::SeqCst), 1, "one attempt");
     assert!(
         notice.contains("could not write"),
@@ -218,9 +223,9 @@ fn the_backward_step_and_its_notice() {
         &writes,
         true,
     );
-    let mut picker = chat.settings_picker.take().expect("open");
+    let mut picker = chat.world.overlays.take::<SettingsPicker>().expect("open");
     let notice = chat.cycle_project_override(&mut picker, false);
-    chat.settings_picker = Some(picker);
+    chat.world.overlays.set(picker);
     assert!(
         notice.contains("project off") && notice.contains("was inherit"),
         "the notice says where it went and where it came from: {notice}"
@@ -246,18 +251,20 @@ fn the_rendered_row_names_the_project_state() {
         (ProjectOverride::Off, "project off, "),
     ] {
         let mut chat = chat();
-        chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-            prior_selection: None,
-            rows: vec![row(
-                "tool.edit_requires_read",
-                Some(state),
-                &["false", "true"],
-            )],
-            selected: crate::chat_pickers::RawIdx(0),
-            editing: None,
-            query: String::new(),
-            remembered: std::collections::BTreeMap::new(),
-        });
+        chat.world
+            .overlays
+            .set(crate::chat_pickers::SettingsPicker {
+                prior_selection: None,
+                rows: vec![row(
+                    "tool.edit_requires_read",
+                    Some(state),
+                    &["false", "true"],
+                )],
+                selected: crate::chat_pickers::RawIdx(0),
+                editing: None,
+                query: String::new(),
+                remembered: std::collections::BTreeMap::new(),
+            });
         // `viewport` is what the painter draws, including the picker overlay.
         let painted = strip(&chat.viewport(100, 30, 0));
         let text = painted.join("\n");

@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use crate::state::{
-    BugReview, CommandConfirm, DialogModal, GrantPrompt, LoginHistoryEntry, PermissionModal,
-    PickerPrompt, SecretPrompt, SwitchPrompt, UiOptions,
+    BugReview, CommandConfirm, GrantPrompt, LoginHistoryEntry, PermissionModal, PickerPrompt,
+    SecretPrompt, SwitchPrompt, UiOptions,
 };
 /// The double-`Ctrl+C` exit chord (gh #637).
 ///
@@ -93,8 +93,6 @@ pub struct UiState {
     /// open" is `overlays.is_empty()`, and closing the top restores the one
     /// below.
     pub overlays: crate::overlay_stack::OverlayStack,
-    /// The open list picker, if any (`/login`).
-    pub picker: Option<PickerPrompt>,
     /// The open ad hoc-grant confirm, if any (`/login`).
     pub grant: Option<GrantPrompt>,
     /// The open provider-switch confirm, if any (`/login`, gh #177).
@@ -169,7 +167,6 @@ impl UiState {
             options,
             waker: None,
             overlays: crate::overlay_stack::OverlayStack::new(),
-            picker: None,
             grant: None,
             switch_confirm: None,
             bug_review: None,
@@ -205,7 +202,7 @@ impl UiState {
 
     /// Whether any modal owns the screen this frame.
     pub fn modal_active(&self) -> bool {
-        self.picker.is_some()
+        self.overlays.has::<PickerPrompt>()
             || self.grant.is_some()
             || self.overlays.has::<SecretPrompt>()
             || self.login_waiting.is_some()

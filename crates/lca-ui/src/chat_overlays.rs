@@ -5,7 +5,13 @@ use super::chat::Chat;
 use super::ext_widgets::widget_lines;
 use super::render::{overlay_box_picker, side_panel};
 use crate::chat_pickers::TRUST_OPTIONS;
-use crate::state::{DialogModal};
+use crate::chat_pickers::{
+    ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, ThemePicker,
+    ThinkingPicker, TrustPicker,
+};
+use crate::chat_tree::TreePicker;
+use crate::resume::ResumePicker;
+use crate::state::DialogModal;
 
 // E3: a picker owns the keyboard while open, so a slash command typed into
 // one lands in its search box. The shared hint row says what the keys do,
@@ -302,7 +308,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(picker) = &self.tree_picker {
+        if let Some(picker) = self.world.overlays.get::<TreePicker>() {
             // gh #231: the DAG navigator paints connectors and role
             // markers on S37C's rolling-window chrome; the header
             // names the filter, the hint the navigator keys. Gh #248:
@@ -349,7 +355,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(picker) = &self.resume_picker {
+        if let Some(picker) = self.world.overlays.get::<ResumePicker>() {
             let mut body = vec![
                 self.caret_row(
                     "  search: ",
@@ -407,7 +413,7 @@ impl Chat {
         // Gh #203: the `/fork` user-message picker - pi's
         // `UserMessageSelector` shape (one-line preview + position) in
         // our picker chrome.
-        if let Some(picker) = &self.fork_picker {
+        if let Some(picker) = self.world.overlays.get::<ForkPicker>() {
             let mut body = vec![
                 "Select a user message to fork into a new session".to_string(),
                 String::new(),
@@ -438,7 +444,7 @@ impl Chat {
         }
         // Gh #204: the `/scoped-models` checklist - checkbox + label +
         // context, pi's `scoped-models-selector` rows in our chrome.
-        if let Some(picker) = &self.scoped_models_picker {
+        if let Some(picker) = self.world.overlays.get::<ScopedModelsPicker>() {
             let mut body = vec![
                 "Toggle the quick-cycle rotation (Ctrl+P):".to_string(),
                 String::new(),
@@ -469,7 +475,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(picker) = &self.grants_picker {
+        if let Some(picker) = self.world.overlays.get::<GrantPicker>() {
             let mut body = vec!["Grants for this project:".to_string(), String::new()];
             let mut group: Option<bool> = None;
             let mut selected_row = None;
@@ -503,7 +509,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(picker) = &self.theme_picker {
+        if let Some(picker) = self.world.overlays.get::<ThemePicker>() {
             let mut body = vec!["Theme (live preview):".to_string(), String::new()];
             for (index, name) in self.theme_names.iter().enumerate() {
                 let cur = if index == picker.selected { '>' } else { ' ' };
@@ -526,7 +532,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(picker) = &self.trust_picker {
+        if let Some(picker) = self.world.overlays.get::<TrustPicker>() {
             let mut body = vec![
                 "Trust this project folder?".to_string(),
                 String::new(),
@@ -553,7 +559,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(picker) = &self.thinking_picker {
+        if let Some(picker) = self.world.overlays.get::<ThinkingPicker>() {
             let current = self.thinking_level();
             let mut body = vec!["Thinking level:".to_string(), String::new()];
             let unset = if picker.selected == 0 { '>' } else { ' ' };
@@ -587,7 +593,7 @@ impl Chat {
         // Gh #174: categorized settings - consecutive rows sharing a
         // section share one divider; the cursor only ever sits on rows
         // (selection is row-indexed, so headers skip themselves).
-        if let Some(picker) = &self.settings_picker {
+        if let Some(picker) = self.world.overlays.get::<SettingsPicker>() {
             let mut body = vec!["key = value [source]; /grants for permissions".to_string()];
             // Gh #272 parity pass: pi's `ConfigSelector` carries a live
             // type-to-search line; ours becomes one row and only shows
@@ -695,7 +701,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(picker) = &self.model_picker {
+        if let Some(picker) = self.world.overlays.get::<ModelPicker>() {
             let active = self.model_label();
             let mut body = vec![
                 self.caret_row(

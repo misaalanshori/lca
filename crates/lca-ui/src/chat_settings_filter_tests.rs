@@ -12,6 +12,7 @@
 
 use super::*;
 use super::{chat, strip};
+use crate::chat_pickers::SettingsPicker;
 
 /// A picker over `(key, label, description)` triples.
 fn picker(rows: &[(&str, &str, &str)]) -> crate::chat_pickers::SettingsPicker {
@@ -41,7 +42,7 @@ fn picker(rows: &[(&str, &str, &str)]) -> crate::chat_pickers::SettingsPicker {
 fn chat_with(rows: &[(&str, &str, &str)]) -> Chat {
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.settings_picker = Some(picker(rows));
+    chat.world.overlays.set(picker(rows));
     chat
 }
 
@@ -130,11 +131,11 @@ fn a_filtered_picker_keeps_its_selection_when_the_query_clears() {
     // Select the last row (retry), then filter to something that excludes it.
     let _ = chat.handle_picker_key("", Some("down"));
     let _ = chat.handle_picker_key("", Some("down"));
-    let picker = chat.settings_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<SettingsPicker>().expect("open");
     assert_eq!(picker.selected, crate::chat_pickers::RawIdx(2));
 
     type_text(&mut chat, "theme");
-    let picker = chat.settings_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<SettingsPicker>().expect("open");
     assert_eq!(
         picker.prior_selection,
         Some(crate::chat_pickers::RawIdx(2)),
@@ -149,7 +150,7 @@ fn a_filtered_picker_keeps_its_selection_when_the_query_clears() {
 
     // Cleared with Escape (pi's rule: the query goes before the list does).
     let _ = chat.handle_picker_key("", Some("escape"));
-    let picker = chat.settings_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<SettingsPicker>().expect("open");
     assert_eq!(
         picker.selected_position(),
         Some(crate::chat_pickers::VisibleIdx(2)),
@@ -167,18 +168,26 @@ fn escape_clears_the_query_before_closing() {
     ]);
     type_text(&mut chat, "theme");
     assert!(
-        chat.settings_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
             .is_some_and(|picker| !picker.query.is_empty())
     );
 
     let _ = chat.handle_picker_key("", Some("escape"));
-    let picker = chat.settings_picker.as_ref().expect("still open");
+    let picker = chat
+        .world
+        .overlays
+        .get::<SettingsPicker>()
+        .expect("still open");
     assert!(picker.query.is_empty(), "the query is cleared");
     assert!(paint(&mut chat).contains("Color = v"), "every row is back");
 
     let _ = chat.handle_picker_key("", Some("escape"));
-    assert!(chat.settings_picker.is_none(), "the second Esc closes");
+    assert!(
+        !chat.world.overlays.has::<SettingsPicker>(),
+        "the second Esc closes"
+    );
 }
 
 // Verifies: gh #272 parity pass - backspace widens the filter, and an emptied
@@ -195,7 +204,7 @@ fn backspace_widens_the_filter_and_an_empty_query_shows_everything() {
     for _ in 0..5 {
         let _ = chat.handle_picker_key("", Some("backspace"));
     }
-    let picker = chat.settings_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<SettingsPicker>().expect("open");
     assert!(picker.query.is_empty(), "backspaced to empty");
     let text = paint(&mut chat);
     assert!(text.contains("Color = v"), "{text}");
@@ -213,7 +222,7 @@ fn backspace_widens_the_filter_and_an_empty_query_shows_everything() {
 fn a_query_matching_nothing_is_safe() {
     let mut chat = chat_with(&[("ui.color", "Color", "Terminal color policy")]);
     type_text(&mut chat, "zzzznomatch");
-    let picker = chat.settings_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<SettingsPicker>().expect("open");
     assert!(picker.visible().is_empty(), "nothing matches");
     assert_eq!(
         picker.selected,
@@ -227,7 +236,11 @@ fn a_query_matching_nothing_is_safe() {
 
     // Enter must be a no-op, not a panic and not an edit of a hidden row.
     let _ = chat.handle_picker_key("", Some("enter"));
-    let picker = chat.settings_picker.as_ref().expect("still open");
+    let picker = chat
+        .world
+        .overlays
+        .get::<SettingsPicker>()
+        .expect("still open");
     assert!(
         picker.editing.is_none(),
         "Enter on an empty list must not start an edit"
@@ -247,7 +260,7 @@ fn navigation_is_bounded_by_the_filtered_count() {
     for _ in 0..10 {
         let _ = chat.handle_picker_key("", Some("down"));
     }
-    let picker = chat.settings_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<SettingsPicker>().expect("open");
     assert_eq!(
         picker.selected_position(),
         Some(crate::chat_pickers::VisibleIdx(
@@ -338,14 +351,16 @@ fn cycling_row_chat() -> Chat {
         let value = read.lock().unwrap_or_else(|p| p.into_inner()).clone();
         rows_after_cycle(&value, "project file")
     }));
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows: rows_after_cycle("auto", "default"),
-        selected: crate::chat_pickers::RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows: rows_after_cycle("auto", "default"),
+            selected: crate::chat_pickers::RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     chat
 }
 
@@ -373,7 +388,10 @@ fn space_with_an_empty_filter_cycles_the_highlighted_row() {
         "and only the highlighted one moved:\n{after}"
     );
     assert_eq!(
-        chat.settings_picker.as_ref().map(|p| p.query.as_str()),
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
+            .map(|p| p.query.as_str()),
         Some(""),
         "nothing was typed into the filter"
     );
@@ -401,7 +419,10 @@ fn space_with_a_filter_types_a_space_into_the_search() {
         "the space landed in the filter:\n{after}"
     );
     assert_eq!(
-        chat.settings_picker.as_ref().map(|p| p.query.as_str()),
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
+            .map(|p| p.query.as_str()),
         Some("display "),
         "the query holds the space"
     );
@@ -454,15 +475,17 @@ fn space_opens_the_same_inline_editor_enter_does() {
     let with_space = {
         let mut chat = chat_with(&[("ui.autocomplete_max_visible", "Completion rows", "Rows")]);
         let _ = chat.handle_picker_key(" ", Some("space"));
-        chat.settings_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
             .and_then(|p| p.editing.clone())
     };
     let with_enter = {
         let mut chat = chat_with(&[("ui.autocomplete_max_visible", "Completion rows", "Rows")]);
         let _ = chat.handle_picker_key("", Some("enter"));
-        chat.settings_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
             .and_then(|p| p.editing.clone())
     };
     assert_eq!(with_space, Some("v".to_string()), "Space opens the buffer");
@@ -480,11 +503,11 @@ fn space_on_a_sub_picker_row_opens_that_picker_and_keeps_the_list() {
     let mut chat = chat_with(&[("ui.theme", "Theme", "The color palette")]);
     let _ = chat.handle_picker_key(" ", Some("space"));
     assert!(
-        chat.theme_picker.is_some(),
+        chat.world.overlays.has::<ThemePicker>(),
         "the row's picker opened through the activate arm"
     );
     assert!(
-        chat.settings_picker.is_some(),
+        chat.world.overlays.has::<SettingsPicker>(),
         "and the settings list stepped aside instead of closing"
     );
 }

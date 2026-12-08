@@ -17,7 +17,8 @@
 
 use super::tests_support::{chat, strip};
 use super::*;
-use crate::state::{SecretPrompt};
+use crate::resume::ResumePicker;
+use crate::state::SecretPrompt;
 
 #[test]
 fn a_large_bracketed_paste_becomes_a_marker() {
@@ -52,7 +53,14 @@ fn paste_into_the_masked_secret_field_is_masked() {
     });
     let secret = "sk-super-secret-value";
     chat.handle_key(&bracketed(secret));
-    assert_eq!(chat.world.overlays.get::<SecretPrompt>().expect("prompt").input, secret);
+    assert_eq!(
+        chat.world
+            .overlays
+            .get::<SecretPrompt>()
+            .expect("prompt")
+            .input,
+        secret
+    );
     let text = strip(&chat.viewport(80, 24, 0)).join("\n");
     assert!(
         !text.contains(secret),
@@ -76,7 +84,11 @@ fn paste_into_a_base_url_field_is_flattened() {
     });
     chat.handle_key(&bracketed("https://api.example.com/v1\r\nnext\ttab"));
     assert_eq!(
-        chat.world.overlays.get::<SecretPrompt>().expect("prompt").input,
+        chat.world
+            .overlays
+            .get::<SecretPrompt>()
+            .expect("prompt")
+            .input,
         "https://api.example.com/v1next    tab"
     );
 }
@@ -92,19 +104,26 @@ fn paste_into_the_secret_field_decodes_the_csi_u_dialect() {
         masked: true,
     });
     chat.handle_key(&bracketed("sk-a\x1b[106;5ub"));
-    assert_eq!(chat.world.overlays.get::<SecretPrompt>().expect("prompt").input, "sk-ab");
+    assert_eq!(
+        chat.world
+            .overlays
+            .get::<SecretPrompt>()
+            .expect("prompt")
+            .input,
+        "sk-ab"
+    );
 }
 
 // Verifies: R1 - the model picker's search box takes a paste.
 #[test]
 fn paste_into_the_model_picker_search_filters_the_list() {
     let mut chat = chat();
-    chat.model_picker = Some(ModelPicker::new(vec![
+    chat.world.overlays.set(ModelPicker::new(vec![
         crate::ModelRow::from(("alpha-1".into(), "alpha-1".into())),
         crate::ModelRow::from(("beta-2".into(), "beta-2".into())),
     ]));
     chat.handle_key(&bracketed("beta"));
-    let picker = chat.model_picker.as_ref().expect("picker");
+    let picker = chat.world.overlays.get::<ModelPicker>().expect("picker");
     assert_eq!(picker.query, "beta");
     assert_eq!(picker.matches, vec![1]);
 }
@@ -113,28 +132,30 @@ fn paste_into_the_model_picker_search_filters_the_list() {
 #[test]
 fn paste_into_the_resume_picker_search_filters_the_list() {
     let mut chat = chat();
-    chat.resume_picker = Some(crate::resume::ResumePicker::new(vec![
-        crate::resume::SessionEntry {
-            id: "a".into(),
-            title: "alpha".into(),
-            messages: 1,
-            age: "now".into(),
-            labels: Vec::new(),
-            modified_ms: 0,
-            parent: None,
-        },
-        crate::resume::SessionEntry {
-            id: "b".into(),
-            title: "beta".into(),
-            messages: 2,
-            age: "now".into(),
-            labels: Vec::new(),
-            modified_ms: 0,
-            parent: None,
-        },
-    ]));
+    chat.world
+        .overlays
+        .set(crate::resume::ResumePicker::new(vec![
+            crate::resume::SessionEntry {
+                id: "a".into(),
+                title: "alpha".into(),
+                messages: 1,
+                age: "now".into(),
+                labels: Vec::new(),
+                modified_ms: 0,
+                parent: None,
+            },
+            crate::resume::SessionEntry {
+                id: "b".into(),
+                title: "beta".into(),
+                messages: 2,
+                age: "now".into(),
+                labels: Vec::new(),
+                modified_ms: 0,
+                parent: None,
+            },
+        ]));
     chat.handle_key(&bracketed("beta"));
-    let picker = chat.resume_picker.as_ref().expect("picker");
+    let picker = chat.world.overlays.get::<ResumePicker>().expect("picker");
     assert_eq!(picker.query, "beta");
     assert_eq!(picker.matches, vec![1]);
 }

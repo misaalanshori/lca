@@ -6,8 +6,9 @@
 use super::chat::Chat;
 use crate::chat_commands::{paste_text, printable};
 use crate::state::Action;
-use lca_tui::engine::keys;
+use crate::state::PickerPrompt;
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
+use lca_tui::engine::keys;
 
 impl Chat {
     /// Handle a key while a modal or the panel owns the keyboard.
@@ -74,16 +75,16 @@ impl Chat {
 
     /// The `/login` list picker, while open.
     fn handle_login_picker(&mut self, key: Option<&str>) -> Option<Action> {
-        let mut prompt = self.world.picker.take()?;
+        let mut prompt = self.world.overlays.take::<PickerPrompt>()?;
         match key {
             Some("escape") => self.end_login_with("login cancelled"),
             Some("up" | "k") => {
                 prompt.selected = prompt.selected.saturating_sub(1);
-                self.world.picker = Some(prompt);
+                self.world.overlays.set(prompt);
             }
             Some("down" | "j") => {
                 prompt.selected = (prompt.selected + 1).min(prompt.options.len().saturating_sub(1));
-                self.world.picker = Some(prompt);
+                self.world.overlays.set(prompt);
             }
             Some("enter") => {
                 if let Some(option) = prompt.options.get(prompt.selected).cloned()
@@ -93,7 +94,9 @@ impl Chat {
                     self.apply_login_next(next);
                 }
             }
-            _ => self.world.picker = Some(prompt),
+            _ => {
+                self.world.overlays.set(prompt);
+            }
         }
         Some(Action::Continue)
     }

@@ -93,9 +93,11 @@ fn the_pointer_and_the_keyboard_agree_on_the_top_surface() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.world.size = (80, 24);
-    chat.model_picker = Some(crate::chat_pickers::ModelPicker::new(vec![
-        crate::ModelRow::from(("m".to_string(), "m".to_string())),
-    ]));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::ModelPicker::new(vec![
+            crate::ModelRow::from(("m".to_string(), "m".to_string())),
+        ]));
     assert_eq!(chat.top_overlay(), Some(OverlayKind::Model));
 
     // The prompt is the answer for both, and it is above the picker for both.
@@ -483,7 +485,7 @@ fn closing_a_tab_runs_every_overlay_handler() {
     chat.mcp_manager = Some(manager);
     chat.world.login_waiting = Some("signing in".to_string());
     chat.world.auth_url = Some("https://example.invalid/authorize".to_string());
-    chat.theme_picker = Some(crate::chat_pickers::ThemePicker {
+    chat.world.overlays.set(crate::chat_pickers::ThemePicker {
         original: "current".to_string(),
         selected: 1,
     });

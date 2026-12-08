@@ -11,6 +11,7 @@
 
 use super::*;
 use super::{options, strip};
+use crate::state::PickerPrompt;
 use std::sync::Arc;
 
 /// A two-session host, the shape `chat_tab_tests` uses.
@@ -159,7 +160,7 @@ fn the_mcp_manager_is_gone_after_a_tab_switch() {
 fn world_overlays_are_gone_after_a_tab_switch() {
     let mut chat = two_tabs();
     chat.world.login_waiting = Some("signing in to anthropic…".to_string());
-    chat.world.picker = Some(crate::state::PickerPrompt {
+    chat.world.overlays.set(crate::state::PickerPrompt {
         options: vec![crate::state::PickerOption {
             provider: "anthropic".to_string(),
             id: "pro".to_string(),
@@ -174,7 +175,10 @@ fn world_overlays_are_gone_after_a_tab_switch() {
         chat.world.login_waiting.is_none(),
         "a waiting step does not follow you to another tab"
     );
-    assert!(chat.world.picker.is_none(), "nor a provider picker");
+    assert!(
+        !chat.world.overlays.has::<PickerPrompt>(),
+        "nor a provider picker"
+    );
     assert!(!chat.world.panel_open, "nor the side panel's open flag");
 }
 

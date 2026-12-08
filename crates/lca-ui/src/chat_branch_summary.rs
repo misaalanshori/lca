@@ -14,6 +14,7 @@
 //! interface paints the running state, and a poll hands the result over once.
 
 use super::chat::Chat;
+use crate::chat_tree::TreePicker;
 
 impl Chat {
     /// Start a branch summary for the abandoned tip `record_id` (gh #601).
@@ -112,7 +113,7 @@ impl Chat {
     pub(crate) fn summarize_branch_and_replay(&mut self, record_id: &str) {
         // Close the navigator: the poll needs the separator's row, and the dock
         // is what paints it.
-        self.tree_picker = None;
+        self.world.overlays.clear::<TreePicker>();
         // A refusal (`cannot summarize …`) posts its own line, and the branch
         // stays where it is - the safe half of "then leave". There is nothing to
         // do with the boolean here: the branch happens in the poll, so a failure

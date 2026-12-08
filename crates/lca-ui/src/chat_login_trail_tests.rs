@@ -15,8 +15,8 @@
 //! Verifies: gh #398 gap 2, FR-UI-5, NFR-24.
 
 use super::*;
-use crate::state::{SecretPrompt};
 use super::{chat, strip};
+use crate::state::SecretPrompt;
 
 /// A URL long enough to wrap several rows at 80 columns.
 fn sign_in_url() -> String {
@@ -67,7 +67,11 @@ fn a_secret_step_stays_masked_after_the_flow_advances() {
         chat.handle_key(&character.to_string());
     }
     assert_eq!(
-        chat.world.overlays.get::<SecretPrompt>().expect("the field is open").input,
+        chat.world
+            .overlays
+            .get::<SecretPrompt>()
+            .expect("the field is open")
+            .input,
         secret,
         "the field took the value"
     );

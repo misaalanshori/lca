@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::{PermissionModal};
+use crate::state::PermissionModal;
 use lca_protocol::CommandEffect;
 use lca_protocol::{StopReason, ToolCall, ToolResult, TurnStatus};
 
@@ -387,7 +387,10 @@ fn modal_focus_returns_to_the_editor_and_keeps_the_responder() {
     for c in "xyz".chars() {
         chat.handle_key(&c.to_string());
     }
-    assert!(chat.world.overlays.has::<PermissionModal>(), "the modal stays open");
+    assert!(
+        chat.world.overlays.has::<PermissionModal>(),
+        "the modal stays open"
+    );
     assert_eq!(chat.editor.text(), "", "the modal owns the keys");
     // Deny closes the modal and reaches the waiting worker.
     chat.handle_key("d");
@@ -467,14 +470,16 @@ fn ctrl_x_names_the_sign_in_url_or_the_last_assistant_message() {
     );
 
     // While a picker owns the keyboard, Ctrl+X is the picker's key.
-    chat.model_picker = Some(crate::chat_pickers::ModelPicker::new(vec![
-        crate::ModelRow::from(("m".to_string(), "m".to_string())),
-    ]));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::ModelPicker::new(vec![
+            crate::ModelRow::from(("m".to_string(), "m".to_string())),
+        ]));
     assert!(
         !chat.message_copy_key("\x18"),
         "a picker owns the keyboard, so the key is not a copy"
     );
-    chat.model_picker = None;
+    chat.world.overlays.clear::<ModelPicker>();
 
     // On a waiting login screen the sign-in URL wins over the reply:
     // that is what the person is waiting on.
@@ -574,16 +579,16 @@ fn theme_picker_previews_and_restores() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.theme_picker.is_some());
-    let start = chat.theme_picker.as_ref().unwrap().selected;
+    assert!(chat.world.overlays.has::<ThemePicker>());
+    let start = chat.world.overlays.get::<ThemePicker>().unwrap().selected;
     chat.handle_key("j");
     assert_eq!(
-        chat.theme_picker.as_ref().unwrap().selected,
+        chat.world.overlays.get::<ThemePicker>().unwrap().selected,
         (start + 1).min(crate::theme::THEMES.len() - 1)
     );
     assert_eq!(chat.theme_name, original, "preview does not commit");
     chat.handle_key("\x1b"); // Escape restores
-    assert!(chat.theme_picker.is_none());
+    assert!(!chat.world.overlays.has::<ThemePicker>());
     assert_eq!(chat.theme_name, original);
 }
 
@@ -610,7 +615,7 @@ fn the_live_model_hook_feeds_the_picker() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_some());
+    assert!(chat.world.overlays.has::<ModelPicker>());
     // gh #232: the rows arrive on the background thread.
     chat.drain_model_refresh();
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
@@ -665,16 +670,20 @@ fn thinking_picker_sets_the_level() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.thinking_picker.is_some());
+    assert!(chat.world.overlays.has::<ThinkingPicker>());
     assert_eq!(
-        chat.thinking_picker.as_ref().unwrap().selected,
+        chat.world
+            .overlays
+            .get::<ThinkingPicker>()
+            .unwrap()
+            .selected,
         0,
         "unset is the current row"
     );
     chat.handle_key("j"); // move to `off`
     chat.handle_key("\r");
     assert_eq!(chat.thinking_level().as_deref(), Some("off"));
-    assert!(chat.thinking_picker.is_none());
+    assert!(!chat.world.overlays.has::<ThinkingPicker>());
     let text = strip(&chat.render(120)).join("\n");
     assert!(
         text.contains("\u{2022} off"),
@@ -1036,7 +1045,11 @@ fn a_model_without_high_thinking_does_not_offer_it() {
         vec!["off".to_string(), "low".to_string()]
     }));
     chat.open_thinking_picker();
-    let picker = chat.thinking_picker.expect("the picker opens");
+    let picker = chat
+        .world
+        .overlays
+        .get::<ThinkingPicker>()
+        .expect("the picker opens");
     assert_eq!(picker.offered, vec!["off".to_string(), "low".to_string()]);
     assert!(
         !picker.offered.iter().any(|level| level == "high"),
@@ -1051,7 +1064,11 @@ fn a_model_without_high_thinking_does_not_offer_it() {
 fn a_model_without_a_set_offers_every_level() {
     let mut chat = chat();
     chat.open_thinking_picker();
-    let picker = chat.thinking_picker.expect("the picker opens");
+    let picker = chat
+        .world
+        .overlays
+        .get::<ThinkingPicker>()
+        .expect("the picker opens");
     assert_eq!(picker.offered.len(), 7, "unset + six levels");
     assert!(picker.offered.contains(&"high".to_string()));
 }

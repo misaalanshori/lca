@@ -11,6 +11,7 @@
 //! are pinned: the value travels, and the value is used.
 
 use super::options;
+use crate::chat_pickers::SettingsPicker;
 use lca_tui::engine::keybindings::KeybindingsManager;
 use std::sync::Arc;
 
@@ -151,16 +152,20 @@ fn the_overlay_fields_follow_the_toggle_too() {
             chat.handle_key(&c.to_string());
         }
         chat.handle_key("\r");
-        assert!(chat.settings_picker.is_some(), "the selector opened");
+        assert!(
+            chat.world.overlays.has::<SettingsPicker>(),
+            "the selector opened"
+        );
         // Enter on a free-text row (`values` empty) opens its inline editor.
         chat.handle_key("\r");
         if !chat
-            .settings_picker
-            .as_ref()
+            .world
+            .overlays
+            .get::<SettingsPicker>()
             .is_some_and(|picker| picker.editing.is_some())
         {
             // Diagnostics for the report if this row ever starts failing again.
-            let picker = chat.settings_picker.as_ref().expect("picker");
+            let picker = chat.world.overlays.get::<SettingsPicker>().expect("picker");
             panic!(
                 "the row is being edited, so a field owns the caret; \
                  selected={} visible={} rows={:?}",
@@ -175,7 +180,10 @@ fn the_overlay_fields_follow_the_toggle_too() {
             panic!(
                 "the edit field carries the marker; owner={:?} editing={:?}\n{}",
                 chat.keyboard_owner(),
-                chat.settings_picker.as_ref().map(|p| p.editing.is_some()),
+                chat.world
+                    .overlays
+                    .get::<SettingsPicker>()
+                    .map(|p| p.editing.is_some()),
                 clean.join("\n")
             )
         };

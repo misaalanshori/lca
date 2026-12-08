@@ -56,7 +56,27 @@
 
 use crate::chat::Chat;
 use crate::layer_stack::Layer;
-use crate::state::{DialogModal, PermissionModal, PickerPrompt, SecretPrompt};
+
+// The stack and every payload type it can hold, re-exported at the public
+// `overlays` module so a caller can name what it asks for:
+// `chat.world.overlays.get::<SettingsPicker>()`. The payloads live in private
+// modules (the `Chat` surface they belong to); a re-export is what makes them
+// nameable without widening those modules or documenting their internals as
+// public API (gh #636 slice 3).
+pub use crate::chat_extman::ExtensionManager;
+pub use crate::chat_hub::{ExtensionHub, InstallConsent};
+pub use crate::chat_mcp::McpManager;
+pub use crate::chat_pickers::{
+    ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, SteppedWizard,
+    ThemePicker, ThinkingPicker, TrustPicker,
+};
+pub use crate::chat_tree::TreePicker;
+pub use crate::overlay_stack::{ExtensionModal, Overlay, OverlayPayload, OverlayStack};
+pub use crate::resume::ResumePicker;
+pub use crate::state::{
+    BugReview, CommandConfirm, DialogModal, GrantPrompt, PermissionModal, PickerPrompt,
+    SecretPrompt, SwitchPrompt,
+};
 
 /// One overlay surface that can sit above the transcript.
 ///
@@ -241,16 +261,16 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
     match kind {
         OverlayKind::Search => chat.search.is_some(),
         OverlayKind::Panel => chat.world.panel_open,
-        OverlayKind::Trust => chat.trust_picker.is_some(),
-        OverlayKind::Resume => chat.resume_picker.is_some(),
-        OverlayKind::Tree => chat.tree_picker.is_some(),
-        OverlayKind::Grants => chat.grants_picker.is_some(),
-        OverlayKind::Theme => chat.theme_picker.is_some(),
-        OverlayKind::Thinking => chat.thinking_picker.is_some(),
-        OverlayKind::Settings => chat.settings_picker.is_some(),
-        OverlayKind::Model => chat.model_picker.is_some(),
-        OverlayKind::Fork => chat.fork_picker.is_some(),
-        OverlayKind::ScopedModels => chat.scoped_models_picker.is_some(),
+        OverlayKind::Trust => chat.world.overlays.has::<TrustPicker>(),
+        OverlayKind::Resume => chat.world.overlays.has::<ResumePicker>(),
+        OverlayKind::Tree => chat.world.overlays.has::<TreePicker>(),
+        OverlayKind::Grants => chat.world.overlays.has::<GrantPicker>(),
+        OverlayKind::Theme => chat.world.overlays.has::<ThemePicker>(),
+        OverlayKind::Thinking => chat.world.overlays.has::<ThinkingPicker>(),
+        OverlayKind::Settings => chat.world.overlays.has::<SettingsPicker>(),
+        OverlayKind::Model => chat.world.overlays.has::<ModelPicker>(),
+        OverlayKind::Fork => chat.world.overlays.has::<ForkPicker>(),
+        OverlayKind::ScopedModels => chat.world.overlays.has::<ScopedModelsPicker>(),
         OverlayKind::LoginPicker => chat.world.overlays.has::<PickerPrompt>(),
         OverlayKind::Wizard => chat.world.wizard.is_some(),
         OverlayKind::InstallConsent => chat.install_consent.is_some(),
@@ -324,7 +344,7 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
         OverlayKind::Theme => {
             // A preview is not a choice: closing the picker puts the previous
             // theme back, exactly as `escape` does.
-            if let Some(picker) = chat.theme_picker.take() {
+            if let Some(picker) = chat.world.overlays.take::<ThemePicker>() {
                 chat.set_theme(&picker.original);
             }
         }
@@ -345,15 +365,33 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
         OverlayKind::CommandConfirm => chat.world.command_confirm = None,
         OverlayKind::Search => chat.close_search(),
         OverlayKind::Panel => chat.world.panel_open = false,
-        OverlayKind::Trust => chat.trust_picker = None,
-        OverlayKind::Resume => chat.resume_picker = None,
-        OverlayKind::Tree => chat.tree_picker = None,
-        OverlayKind::Grants => chat.grants_picker = None,
-        OverlayKind::Thinking => chat.thinking_picker = None,
-        OverlayKind::Settings => chat.settings_picker = None,
-        OverlayKind::Model => chat.model_picker = None,
-        OverlayKind::Fork => chat.fork_picker = None,
-        OverlayKind::ScopedModels => chat.scoped_models_picker = None,
+        OverlayKind::Trust => {
+            chat.world.overlays.clear::<TrustPicker>();
+        }
+        OverlayKind::Resume => {
+            chat.world.overlays.clear::<ResumePicker>();
+        }
+        OverlayKind::Tree => {
+            chat.world.overlays.clear::<TreePicker>();
+        }
+        OverlayKind::Grants => {
+            chat.world.overlays.clear::<GrantPicker>();
+        }
+        OverlayKind::Thinking => {
+            chat.world.overlays.clear::<ThinkingPicker>();
+        }
+        OverlayKind::Settings => {
+            chat.world.overlays.clear::<SettingsPicker>();
+        }
+        OverlayKind::Model => {
+            chat.world.overlays.clear::<ModelPicker>();
+        }
+        OverlayKind::Fork => {
+            chat.world.overlays.clear::<ForkPicker>();
+        }
+        OverlayKind::ScopedModels => {
+            chat.world.overlays.clear::<ScopedModelsPicker>();
+        }
         OverlayKind::Wizard => chat.world.wizard = None,
         OverlayKind::InstallConsent => chat.install_consent = None,
         OverlayKind::ExtensionHub => chat.extension_hub = None,
@@ -385,7 +423,7 @@ impl Chat {
         // only question. The gate already stops the launch from opening a
         // picker behind it; this is the second half - if some path still sets
         // a field, the pointer must still be answered by the trust picker.
-        if self.startup.is_awaiting() && self.trust_picker.is_some() {
+        if self.startup.is_awaiting() && self.world.overlays.has::<TrustPicker>() {
             return Some(OverlayKind::Trust);
         }
         OVERLAYS

@@ -6,6 +6,9 @@ use super::{chat, options, strip, tree_row};
 use lca_tui::engine::keybindings::KeybindingsManager;
 
 use super::super::Chat;
+use crate::chat_pickers::{ForkPicker, ModelPicker, ScopedModelsPicker, ThinkingPicker};
+use crate::chat_tree::TreePicker;
+use crate::resume::ResumePicker;
 use crate::state::LoginNext;
 use std::sync::Arc;
 
@@ -90,13 +93,19 @@ fn open_resume_picker_lists_sessions_or_says_none() {
     }));
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     chat.open_resume_picker();
-    assert!(chat.resume_picker.is_some(), "picker opens with entries");
+    assert!(
+        chat.world.overlays.has::<ResumePicker>(),
+        "picker opens with entries"
+    );
 
     let mut opts = options();
     opts.hooks.session_list = Some(Arc::new(Vec::new));
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     chat.open_resume_picker();
-    assert!(chat.resume_picker.is_none(), "no entries, no picker");
+    assert!(
+        !chat.world.overlays.has::<ResumePicker>(),
+        "no entries, no picker"
+    );
     assert_eq!(
         chat.last_notice().as_deref(),
         Some("no sessions yet"),
@@ -212,7 +221,11 @@ fn bare_fork_lists_user_messages_for_picking() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    let picker = chat.fork_picker.as_ref().expect("picker opens");
+    let picker = chat
+        .world
+        .overlays
+        .get::<ForkPicker>()
+        .expect("picker opens");
     assert_eq!(picker.messages.len(), 2, "every user message lists");
     assert_eq!(picker.selected, 1, "latest selected, pi's default");
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
@@ -241,7 +254,10 @@ fn fork_choice_switches_and_restores_the_text() {
     chat.handle_key("\r");
     chat.handle_key("\x1b[A"); // up-arrow: back to "branch me"
     chat.handle_key("\r"); // fork + switch
-    assert!(chat.fork_picker.is_none(), "the picker closes");
+    assert!(
+        !chat.world.overlays.has::<ForkPicker>(),
+        "the picker closes"
+    );
     assert_eq!(chat.editor.text(), "branch me", "the text restores");
     let notice = chat.last_notice().unwrap_or_default();
     assert!(
@@ -303,7 +319,10 @@ fn scoped_models_opens_the_checklist() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.scoped_models_picker.is_some(), "the checklist opens");
+    assert!(
+        chat.world.overlays.has::<ScopedModelsPicker>(),
+        "the checklist opens"
+    );
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
     assert!(
         viewport.contains("[x] aaa") && viewport.contains("[ ] bbb"),
@@ -347,7 +366,10 @@ fn scoped_models_toggle_saves_and_escape_discards() {
     chat.handle_key("\x1b[B"); // down to bbb
     chat.handle_key(" "); // check bbb
     chat.handle_key("\r"); // save
-    assert!(chat.scoped_models_picker.is_none(), "save closes");
+    assert!(
+        !chat.world.overlays.has::<ScopedModelsPicker>(),
+        "save closes"
+    );
     assert_eq!(
         saved.lock().unwrap().as_slice(),
         &[vec!["aaa".to_string(), "bbb".to_string()]],
@@ -365,7 +387,10 @@ fn scoped_models_toggle_saves_and_escape_discards() {
     chat.handle_key("\r");
     chat.handle_key(" ");
     chat.handle_key("\x1b");
-    assert!(chat.scoped_models_picker.is_none(), "escape closes");
+    assert!(
+        !chat.world.overlays.has::<ScopedModelsPicker>(),
+        "escape closes"
+    );
     assert_eq!(saved.lock().unwrap().len(), 1, "escape discards");
 }
 
@@ -391,7 +416,10 @@ fn scoped_models_empty_scope_refuses_to_save() {
     chat.handle_key("\r");
     chat.handle_key(" "); // uncheck the only row
     chat.handle_key("\r"); // refuse
-    assert!(chat.scoped_models_picker.is_some(), "the picker stays open");
+    assert!(
+        chat.world.overlays.has::<ScopedModelsPicker>(),
+        "the picker stays open"
+    );
     assert!(
         chat.last_notice()
             .as_deref()
@@ -434,7 +462,7 @@ fn scoped_models_a_flips_the_whole_list() {
     chat.handle_key("a");
     chat.handle_key("\r");
     assert!(
-        chat.scoped_models_picker.is_some(),
+        chat.world.overlays.has::<ScopedModelsPicker>(),
         "all off refuses like an empty set"
     );
 }
@@ -547,9 +575,15 @@ fn double_escape_opens_the_tree() {
     opts.hooks.double_escape_action = Some(Arc::new(|| "tree".to_string()));
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     chat.handle_key("\x1b");
-    assert!(chat.tree_picker.is_none(), "the first escape only arms");
+    assert!(
+        !chat.world.overlays.has::<TreePicker>(),
+        "the first escape only arms"
+    );
     chat.handle_key("\x1b");
-    assert!(chat.tree_picker.is_some(), "the second escape acts");
+    assert!(
+        chat.world.overlays.has::<TreePicker>(),
+        "the second escape acts"
+    );
 }
 
 // Verifies: gh #339 finding 7 - `ui.tree_filter_mode` is **not** inert, which is why
@@ -576,7 +610,11 @@ fn the_configured_tree_filter_mode_opens_the_navigator() {
         opts.hooks.tree_filter_mode = Some(Arc::new(move || mode.clone()));
         let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
         chat.open_tree_picker();
-        let picker = chat.tree_picker.as_ref().expect("the navigator opens");
+        let picker = chat
+            .world
+            .overlays
+            .get::<TreePicker>()
+            .expect("the navigator opens");
         assert_eq!(
             picker.filter, expected,
             "`ui.tree_filter_mode = {configured}` is the opening filter"
@@ -589,7 +627,11 @@ fn the_configured_tree_filter_mode_opens_the_navigator() {
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     chat.open_tree_picker();
     assert_eq!(
-        chat.tree_picker.as_ref().expect("opens").filter,
+        chat.world
+            .overlays
+            .get::<TreePicker>()
+            .expect("opens")
+            .filter,
         crate::chat_pickers::TreeFilter::Default
     );
 }
@@ -604,7 +646,10 @@ fn double_escape_fork_and_none() {
     chat.transcript.push_user("branch me");
     chat.handle_key("\x1b");
     chat.handle_key("\x1b");
-    assert!(chat.fork_picker.is_some(), "fork opens the message picker");
+    assert!(
+        chat.world.overlays.has::<ForkPicker>(),
+        "fork opens the message picker"
+    );
 
     let mut opts = options();
     opts.hooks.session_tree = Some(Arc::new(|| vec![tree_row("root", 0, "root (session)")]));
@@ -613,7 +658,7 @@ fn double_escape_fork_and_none() {
     chat.handle_key("\x1b");
     chat.handle_key("\x1b");
     assert!(
-        chat.tree_picker.is_none() && chat.fork_picker.is_none(),
+        !chat.world.overlays.has::<TreePicker>() && !chat.world.overlays.has::<ForkPicker>(),
         "none opens nothing"
     );
 }
@@ -665,10 +710,12 @@ fn tick_syncs_display_tuning_live() {
 #[test]
 fn tree_selection_and_rename_refuse_without_a_host() {
     let mut chat = chat();
-    chat.tree_picker = Some(crate::chat_pickers::TreePicker::new(
-        vec![tree_row("r1", 0, "first")],
-        crate::chat_pickers::TreeFilter::Default,
-    ));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::TreePicker::new(
+            vec![tree_row("r1", 0, "first")],
+            crate::chat_pickers::TreeFilter::Default,
+        ));
     chat.handle_key("\r");
     assert!(
         chat.last_notice()
@@ -772,7 +819,7 @@ fn model_catalog_snapshots_and_login_invalidates() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_some());
+    assert!(chat.world.overlays.has::<ModelPicker>());
     chat.drain_model_refresh();
     chat.handle_key("\x1b");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -939,7 +986,11 @@ fn model_picker_opens_instantly_while_discovery_runs() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    let picker = chat.model_picker.as_ref().expect("opens on the same frame");
+    let picker = chat
+        .world
+        .overlays
+        .get::<ModelPicker>()
+        .expect("opens on the same frame");
     assert!(picker.loading, "the loading state shows");
     assert!(picker.models.is_empty(), "no rows yet: nothing blocked");
     let frame = chat.viewport(80, 24, 0).join("\n");
@@ -949,7 +1000,11 @@ fn model_picker_opens_instantly_while_discovery_runs() {
     );
     gate.wait();
     chat.drain_model_refresh();
-    let picker = chat.model_picker.as_ref().expect("still open");
+    let picker = chat
+        .world
+        .overlays
+        .get::<ModelPicker>()
+        .expect("still open");
     assert!(!picker.loading, "loading clears");
     assert_eq!(picker.models.len(), 1, "the rows filled in");
     assert!(started.load(Ordering::SeqCst), "the hook ran off-thread");
@@ -980,7 +1035,7 @@ fn cached_catalog_opens_with_rows_and_no_refresh_thread() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    let picker = chat.model_picker.as_ref().expect("opens");
+    let picker = chat.world.overlays.get::<ModelPicker>().expect("opens");
     assert!(!picker.loading, "no refresh: the snapshot answers");
     assert_eq!(picker.models.len(), 1, "rows on the same frame");
     assert_eq!(calls.load(Ordering::SeqCst), 1, "still one enumeration");
@@ -1009,10 +1064,13 @@ fn empty_discovery_falls_through_to_consent() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_some(), "loading opens first");
+    assert!(
+        chat.world.overlays.has::<ModelPicker>(),
+        "loading opens first"
+    );
     chat.drain_model_refresh();
     assert!(
-        chat.model_picker.is_none(),
+        !chat.world.overlays.has::<ModelPicker>(),
         "empty discovery closes the loader"
     );
     assert_eq!(
@@ -1050,7 +1108,10 @@ fn a_model_without_reasoning_gets_a_notice_not_a_picker() {
     let mut chat = chat();
     chat.world.options.hooks.thinking_offered = Some(std::sync::Arc::new(Vec::new));
     chat.open_thinking_picker();
-    assert!(chat.thinking_picker.is_none(), "no picker opens");
+    assert!(
+        !chat.world.overlays.has::<ThinkingPicker>(),
+        "no picker opens"
+    );
     let notice = chat.last_notice().unwrap_or_default();
     assert!(
         notice.contains("does not support thinking"),
@@ -1088,7 +1149,11 @@ fn fork_enter_on_open_forks_the_latest_record() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    let picker = chat.fork_picker.as_ref().expect("picker opens");
+    let picker = chat
+        .world
+        .overlays
+        .get::<ForkPicker>()
+        .expect("picker opens");
     assert_eq!(picker.selected, 0, "the one record is the default");
     chat.handle_key("\r");
     assert_eq!(

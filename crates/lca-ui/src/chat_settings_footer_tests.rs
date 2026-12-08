@@ -17,6 +17,7 @@
 
 use super::*;
 use super::{chat, strip};
+use crate::chat_pickers::SettingsPicker;
 
 fn row(section: &str, key: &str, label: &str, description: &str) -> crate::state::SettingRow {
     crate::state::SettingRow {
@@ -35,14 +36,16 @@ fn row(section: &str, key: &str, label: &str, description: &str) -> crate::state
 fn chat_with(rows: Vec<crate::state::SettingRow>) -> Chat {
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows,
-        selected: crate::chat_pickers::RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows,
+            selected: crate::chat_pickers::RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     chat
 }
 
@@ -234,8 +237,9 @@ fn an_editing_row_has_no_footer() {
     assert!(before.contains("Alpha description."), "{before}");
     let _ = chat.handle_picker_key("", Some("enter"));
     assert!(
-        chat.settings_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
             .is_some_and(|picker| picker.editing.is_some()),
         "the row is editing"
     );

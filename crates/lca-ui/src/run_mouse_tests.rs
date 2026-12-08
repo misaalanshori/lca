@@ -8,6 +8,7 @@
 //! That is the wiring half of the bug, and it is where the self-scroll lived.
 
 use super::*;
+use crate::chat_pickers::ModelPicker;
 use crate::run::switch_screen;
 use crate::run_mouse::handle_picker_mouse;
 
@@ -25,7 +26,7 @@ fn picker_chat() -> (Chat, Screen, lca_tui::engine::terminal::FakeTerminal) {
             crate::ModelRow::from((format!("model-{index:02}"), format!("model-{index:02}")))
         })
         .collect();
-    chat.model_picker = Some(ModelPicker::new(models));
+    chat.world.overlays.set(ModelPicker::new(models));
     let (w, h) = (80u16, 24u16);
     let _ = chat.viewport(w, h, 0);
     (chat, screen, term)
@@ -102,7 +103,11 @@ fn up_at(chat: &mut Chat, screen: &mut Screen, col: u16, row: u16) {
 
 /// The open picker's `selected`.
 fn selected(chat: &Chat) -> usize {
-    chat.model_picker.as_ref().expect("open").selected
+    chat.world
+        .overlays
+        .get::<ModelPicker>()
+        .expect("open")
+        .selected
 }
 
 // Verifies: gh #386 gap 2 (the reported symptom, through the real dispatch) - a
@@ -135,7 +140,7 @@ fn a_press_and_same_row_release_through_the_dispatch_confirms() {
     assert!(chat.picker_press.is_some(), "and owns the gesture");
     up_at(&mut chat, &mut screen, col, row);
     assert!(
-        chat.model_picker.is_none(),
+        !chat.world.overlays.has::<ModelPicker>(),
         "a same-row release confirms and closes"
     );
 }
@@ -163,7 +168,7 @@ fn a_release_on_another_row_through_the_dispatch_restores() {
         "a drag-off restores the selection the press replaced"
     );
     assert!(
-        chat.model_picker.is_some(),
+        chat.world.overlays.has::<ModelPicker>(),
         "and leaves the picker open, because nothing was confirmed"
     );
 }
@@ -179,7 +184,7 @@ fn a_chrome_press_through_the_dispatch_selects_nothing() {
     assert_eq!(selected(&chat), before, "chrome moves nothing");
     up_at(&mut chat, &mut screen, col, row);
     assert_eq!(selected(&chat), before);
-    assert!(chat.model_picker.is_some(), "still open");
+    assert!(chat.world.overlays.has::<ModelPicker>(), "still open");
 }
 
 // Verifies: gh #386 gap 2 - the **popup** (autocomplete) is the other centered list,
@@ -192,7 +197,7 @@ fn a_chrome_press_through_the_dispatch_selects_nothing() {
 fn a_move_over_the_popup_does_not_select_an_offer() {
     use lca_tui::widgets::autocomplete::{AutocompleteItem, Origin, Suggestions};
     let (mut chat, mut screen, _term) = picker_chat();
-    chat.model_picker = None;
+    chat.world.overlays.clear::<ModelPicker>();
     let items: Vec<AutocompleteItem> = (0..30)
         .map(|i| AutocompleteItem {
             value: format!("value-{i}"),
@@ -240,7 +245,7 @@ fn a_prompt_over_a_picker_takes_the_click_not_the_picker() {
     });
     assert_eq!(chat.top_layer(), Some(crate::layer_stack::Layer::Modal));
 
-    let before = chat.model_picker.as_ref().map(|p| p.selected);
+    let before = chat.world.overlays.get::<ModelPicker>().map(|p| p.selected);
     let consumed = handle_mouse_event(
         MouseEvent::Down {
             col,
@@ -256,7 +261,7 @@ fn a_prompt_over_a_picker_takes_the_click_not_the_picker() {
         "the modal rung swallows the click rather than handing it to the picker"
     );
     assert_eq!(
-        chat.model_picker.as_ref().map(|p| p.selected),
+        chat.world.overlays.get::<ModelPicker>().map(|p| p.selected),
         before,
         "so the covered picker's selection did not move under the pointer"
     );

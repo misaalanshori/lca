@@ -20,9 +20,11 @@ use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::widgets::editor::Editor;
 
 use crate::chat_commands::provider_for;
-use crate::chat_pickers::{
-    GrantPicker, ModelPicker, ShellRun, ThemePicker, ThinkingPicker, TreePicker, TrustPicker,
-};
+use crate::chat_pickers::{ModelPicker, ShellRun};
+// The tests reach the picker payloads through this module's former imports
+// (the same test-side re-export as `LoginNext`/`Action` below).
+#[cfg(test)]
+use crate::chat_pickers::{GrantPicker, ThemePicker, ThinkingPicker, TreePicker, TrustPicker};
 
 use crate::footer::Footer;
 
@@ -392,15 +394,6 @@ pub struct Chat {
     color_support: crate::theme::ColorSupport,
     /// The startup colour query's lifecycle (gh #379 gap 1).
     theme_query: crate::theme_query::ThemeQuery,
-    /// The open `/theme` picker with live preview, when any.
-    pub theme_picker: Option<ThemePicker>,
-    /// The `/settings` selector (gh #30): open while it owns the
-    /// keyboard; a row's sub-picker replaces it (one picker at a time).
-    pub settings_picker: Option<crate::chat_pickers::SettingsPicker>,
-    /// The open `/thinking` level picker, when any (R1).
-    pub thinking_picker: Option<ThinkingPicker>,
-    /// The open `/model` picker, when any (R9).
-    pub model_picker: Option<ModelPicker>,
     /// The open `/extensions` hub, when any (#227).
     pub extension_hub: Option<crate::chat_hub::ExtensionHub>,
     /// The open `/ext` manager, when it owns the keyboard (gh #3).
@@ -409,24 +402,12 @@ pub struct Chat {
     pub mcp_manager: Option<crate::chat_mcp::McpManager>,
     /// A pending install-consent step (#227): the hub stays behind it.
     pub install_consent: Option<crate::chat_hub::InstallConsent>,
-    /// The open `/grants` view, when any (S8).
-    pub grants_picker: Option<GrantPicker>,
-    /// The open `/tree` branch selector, when any (FR-UI-16).
-    pub tree_picker: Option<TreePicker>,
-    /// The open `/trust` picker, when any (ADR-0039).
-    pub trust_picker: Option<TrustPicker>,
     /// Where the launch is in its sequence (gh #636 §2). `AwaitingTrust` means
     /// the folder-trust question is unanswered and everything the launch asked
     /// for is queued behind it, so a picker cannot be opened over the question.
     pub(crate) startup: crate::startup::StartupGate,
     /// The running `!`/`!!` command, when any (R4).
     pub shell: Option<ShellRun>,
-    /// The open `/resume` session picker (R2).
-    pub resume_picker: Option<crate::resume::ResumePicker>,
-    /// The `/fork` user-message picker while open (gh #203).
-    pub fork_picker: Option<crate::chat_pickers::ForkPicker>,
-    /// The `/scoped-models` checklist while open (gh #204).
-    pub scoped_models_picker: Option<crate::chat_pickers::ScopedModelsPicker>,
     /// The cached model catalog snapshot (gh #233): enumeration is
     /// per-provider WASM work, so dispatch reads this instead of the
     /// hook. `None` means unlisted; login, switch, grant, reload, and
@@ -652,39 +633,32 @@ impl Chat {
             color_support: session_support,
             terminal_bg: None,
             theme_query: crate::theme_query::ThemeQuery::new(),
-            theme_picker: None,
-            settings_picker: None,
-            thinking_picker: None,
-            model_picker: None,
             extension_hub: None,
             extension_manager: None,
             mcp_manager: None,
             install_consent: None,
-            grants_picker: None,
-            tree_picker: None,
-            // Gh #636 §2: the startup question opens on the **non-trusting**
-            // row. This picker appears unbidden, so `Enter` - the key a reader
-            // presses to get past a prompt - must not authorise anything,
-            // durable or otherwise; a trust decision is made deliberately or not
-            // at all. `/trust` (typed on purpose) still opens on row 0.
-            trust_picker: trust_prompt.then_some(TrustPicker {
-                selected: crate::chat_pickers::TRUST_STARTUP_DEFAULT,
-            }),
             startup: if trust_prompt {
                 crate::startup::StartupGate::awaiting()
             } else {
                 crate::startup::StartupGate::Ready
             },
             shell: None,
-            resume_picker: None,
-            fork_picker: None,
-            scoped_models_picker: None,
             model_rows_cache: None,
             model_refresh: None,
             hyperlinks: lca_tui::engine::terminal::supports_hyperlinks(),
             startup_header,
             document: std::cell::RefCell::new(Vec::new()),
         };
+        // Gh #636 §2: the startup question opens on the **non-trusting** row.
+        // This picker appears unbidden, so `Enter` - the key a reader presses to
+        // get past a prompt - must not authorise anything, durable or otherwise;
+        // a trust decision is made deliberately or not at all. `/trust` (typed on
+        // purpose) still opens on row 0.
+        if trust_prompt {
+            chat.world.overlays.set(crate::chat_pickers::TrustPicker {
+                selected: crate::chat_pickers::TRUST_STARTUP_DEFAULT,
+            });
+        }
         chat.transcript.set_thinking_visibility(thinking_visibility);
         // gh #12: the host's collected pre-parse transforms ride the
         // transcript's pipeline from the first render.
@@ -788,7 +762,7 @@ impl Chat {
         self.sync_display_tuning();
         let separator = self.separator.tick();
         // gh #232: the loading spinner rides the same repaint.
-        let loading = match self.model_picker.as_mut() {
+        let loading = match self.world.overlays.get_mut::<ModelPicker>() {
             Some(picker) => picker.tick(),
             None => false,
         };

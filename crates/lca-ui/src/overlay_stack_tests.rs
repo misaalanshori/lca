@@ -36,7 +36,10 @@ fn two_surfaces_of_one_kind_cannot_be_open() {
     let mut stack = OverlayStack::new();
     assert!(stack.is_empty());
 
-    assert!(stack.push(secret("first")).is_none(), "nothing displaced yet");
+    assert!(
+        stack.push(secret("first")).is_none(),
+        "nothing displaced yet"
+    );
     assert!(stack.has::<SecretPrompt>());
 
     let displaced = stack
@@ -48,7 +51,9 @@ fn two_surfaces_of_one_kind_cannot_be_open() {
     }
     assert_eq!(stack.len(), 1, "one kind, one slot");
     assert_eq!(
-        stack.get::<SecretPrompt>().map(|prompt| prompt.label.as_str()),
+        stack
+            .get::<SecretPrompt>()
+            .map(|prompt| prompt.label.as_str()),
         Some("second"),
         "the later push is the one that answers"
     );

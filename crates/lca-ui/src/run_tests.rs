@@ -2,6 +2,7 @@
 //! workspace's 1,200-line file ceiling. Behavior unchanged.
 
 use super::*;
+use crate::chat_pickers::ModelPicker;
 use crate::run_keybindings::keybinding_problems;
 use lca_tui::engine::terminal::FakeTerminal;
 
@@ -722,13 +723,16 @@ fn pending_models_delivery_invalidates_the_snapshot() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_some());
+    assert!(chat.world.overlays.has::<ModelPicker>());
     // gh #232: the drain makes the background arrival deterministic.
     chat.drain_model_refresh();
     chat.handle_key("\x1b");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(super::poll_pending_models(&mut chat), "rows deliver");
-    assert!(chat.model_picker.is_some(), "consent opens the picker");
+    assert!(
+        chat.world.overlays.has::<ModelPicker>(),
+        "consent opens the picker"
+    );
     chat.handle_key("\x1b");
     for c in "/model".chars() {
         chat.handle_key(&c.to_string());

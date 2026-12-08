@@ -5,6 +5,7 @@
 
 use super::options;
 use super::*;
+use crate::resume::ResumePicker;
 use std::sync::Arc;
 
 // Verifies: gh #75 - Ctrl+D in `/resume` asks on the row, `y`
@@ -53,7 +54,10 @@ fn resume_delete_confirms_and_trashes() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.resume_picker.is_some(), "the picker opens");
+    assert!(
+        chat.world.overlays.has::<ResumePicker>(),
+        "the picker opens"
+    );
     chat.handle_key("\x1b[B"); // to beta
     chat.handle_key("\x04"); // Ctrl+D on the live session refuses
     assert_eq!(
@@ -61,15 +65,19 @@ fn resume_delete_confirms_and_trashes() {
         Some("that session is open here - switch away first"),
         "the live session refuses"
     );
-    assert!(chat.resume_picker.is_some(), "the picker stays open");
+    assert!(
+        chat.world.overlays.has::<ResumePicker>(),
+        "the picker stays open"
+    );
     chat.handle_key("\x1b[A"); // back to alpha
     chat.handle_key("\x04");
-    let picker = chat.resume_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<ResumePicker>().expect("open");
     assert_eq!(picker.confirming, Some(0), "the row asks");
     chat.handle_key("n");
     assert!(
-        chat.resume_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<ResumePicker>()
             .expect("open")
             .confirming
             .is_none(),
@@ -88,7 +96,7 @@ fn resume_delete_confirms_and_trashes() {
         Some("trashed 'a'"),
         "the hook's notice shows"
     );
-    let picker = chat.resume_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<ResumePicker>().expect("open");
     assert_eq!(picker.entries.len(), 1, "the list rebuilds");
     assert_eq!(picker.entries[0].id, "b");
 }

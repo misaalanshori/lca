@@ -497,6 +497,8 @@ impl SettingsPicker {
     }
 }
 
+/// The `/settings` selector (gh #30): the key/value rows with a filter query,
+/// a value cycle, and a project-override toggle.
 pub struct SettingsPicker {
     /// The rows: key, current value, winning source, cycle values.
     pub rows: Vec<crate::state::SettingRow>,

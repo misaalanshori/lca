@@ -6,6 +6,7 @@ use super::{chat, options, strip, tree_row};
 use lca_tui::engine::keybindings::KeybindingsManager;
 
 use super::super::Chat;
+use crate::chat_tree::TreePicker;
 use std::sync::Arc;
 
 // Verifies: gh #231 - the DAG navigator paints branch connectors: a
@@ -154,24 +155,32 @@ fn tree_fold_and_filter_cycle_through_keys() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    let picker = chat.tree_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<TreePicker>().expect("open");
     assert_eq!(picker.visible_len(), 3);
     chat.handle_key("\x1b[D"); // Left: fold "a"
     assert_eq!(
-        chat.tree_picker.as_ref().expect("open").visible_len(),
+        chat.world
+            .overlays
+            .get::<TreePicker>()
+            .expect("open")
+            .visible_len(),
         1,
         "the children hide"
     );
     chat.handle_key("\x1b[C"); // Right on a folded node opens it
     assert_eq!(
-        chat.tree_picker.as_ref().expect("open").visible_len(),
+        chat.world
+            .overlays
+            .get::<TreePicker>()
+            .expect("open")
+            .visible_len(),
         3,
         "the children return"
     );
     chat.handle_key("j");
     chat.handle_key("j"); // on "c"
     chat.handle_key("f"); // default -> no-tools
-    let picker = chat.tree_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<TreePicker>().expect("open");
     assert_eq!(
         picker.filter,
         crate::chat_pickers::TreeFilter::NoTools,
@@ -213,7 +222,12 @@ fn tree_label_edit_commits_through_the_hook() {
     chat.handle_key("\r");
     chat.handle_key("e");
     assert!(
-        chat.tree_picker.as_ref().expect("open").editing.is_some(),
+        chat.world
+            .overlays
+            .get::<TreePicker>()
+            .expect("open")
+            .editing
+            .is_some(),
         "the buffer opens"
     );
     for c in "mine".chars() {
@@ -234,7 +248,12 @@ fn tree_label_edit_commits_through_the_hook() {
         "the hook's notice shows"
     );
     assert!(
-        chat.tree_picker.as_ref().expect("open").editing.is_none(),
+        chat.world
+            .overlays
+            .get::<TreePicker>()
+            .expect("open")
+            .editing
+            .is_none(),
         "the buffer closed"
     );
 }
@@ -274,7 +293,7 @@ fn tree_browses_entry_branches_and_selection_branches_there() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.tree_picker.is_some());
+    assert!(chat.world.overlays.has::<TreePicker>());
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
     assert!(viewport.contains("first question"), "{viewport}");
     assert!(viewport.contains("second question"), "{viewport}");
@@ -438,10 +457,12 @@ fn tree_modal_paints_styled_rows_with_cursor_on_live() {
     };
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.tree_picker = Some(crate::chat_pickers::TreePicker::new(
-        vec![row("a", 0, true), row("b", 1, true)],
-        crate::chat_pickers::TreeFilter::All,
-    ));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::TreePicker::new(
+            vec![row("a", 0, true), row("b", 1, true)],
+            crate::chat_pickers::TreeFilter::All,
+        ));
     let frame = chat.viewport(100, 30, 0);
     let raw = frame.join("\n");
     let text = strip(&frame).join("\n");
@@ -901,13 +922,21 @@ fn the_dual_action_fold_keys_are_bound_alongside_the_plain_arrows() {
     chat.handle_key("\r");
     // The Default filter hides tool rows (gh #231), so the bush is u1 with
     // its two branches: a2 is the last one.
-    assert_eq!(chat.tree_picker.as_ref().expect("open").visible_len(), 3);
+    assert_eq!(
+        chat.world
+            .overlays
+            .get::<TreePicker>()
+            .expect("open")
+            .visible_len(),
+        3
+    );
     // On the last branch (a2) alt+left walks to the topmost segment start.
     chat.handle_key("j");
     chat.handle_key("j");
     assert_eq!(
-        chat.tree_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<TreePicker>()
             .expect("open")
             .selected_id()
             .as_deref(),
@@ -915,8 +944,9 @@ fn the_dual_action_fold_keys_are_bound_alongside_the_plain_arrows() {
     );
     chat.handle_key("\x1b[1;3D"); // alt+left
     assert_eq!(
-        chat.tree_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<TreePicker>()
             .expect("open")
             .selected_id()
             .as_deref(),
@@ -926,14 +956,22 @@ fn the_dual_action_fold_keys_are_bound_alongside_the_plain_arrows() {
     // On the root, alt+left folds it.
     chat.handle_key("\x1b[1;3D");
     assert_eq!(
-        chat.tree_picker.as_ref().expect("open").visible_len(),
+        chat.world
+            .overlays
+            .get::<TreePicker>()
+            .expect("open")
+            .visible_len(),
         1,
         "alt+left folded the root"
     );
     // alt+right unfolds it again.
     chat.handle_key("\x1b[1;3C");
     assert_eq!(
-        chat.tree_picker.as_ref().expect("open").visible_len(),
+        chat.world
+            .overlays
+            .get::<TreePicker>()
+            .expect("open")
+            .visible_len(),
         3,
         "alt+right unfolded it"
     );
@@ -942,8 +980,9 @@ fn the_dual_action_fold_keys_are_bound_alongside_the_plain_arrows() {
     chat.handle_key("j"); // a2
     chat.handle_key("\x1b[D");
     assert_eq!(
-        chat.tree_picker
-            .as_ref()
+        chat.world
+            .overlays
+            .get::<TreePicker>()
             .expect("open")
             .selected_id()
             .as_deref(),

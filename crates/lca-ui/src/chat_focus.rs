@@ -26,6 +26,9 @@
 use lca_tui::engine::core::CURSOR_MARKER;
 
 use super::chat::Chat;
+use crate::chat_pickers::{ModelPicker, SettingsPicker};
+use crate::chat_tree::TreePicker;
+use crate::resume::ResumePicker;
 use crate::state::{DialogModal, SecretPrompt};
 
 /// Whether the caret is painted, from the two facts that decide it (gh #371
@@ -137,16 +140,17 @@ impl Chat {
     /// no field.
     fn picker_field(&self) -> Option<Field> {
         if self
-            .tree_picker
-            .as_ref()
+            .world
+            .overlays
+            .get::<TreePicker>()
             .is_some_and(|p| p.editing.is_some())
         {
             return Some(Field::TreeLabel);
         }
-        if self.resume_picker.is_some() {
+        if self.world.overlays.has::<ResumePicker>() {
             return Some(Field::ResumeSearch);
         }
-        if let Some(picker) = &self.settings_picker {
+        if let Some(picker) = self.world.overlays.get::<SettingsPicker>() {
             if picker.editing.is_some() {
                 return Some(Field::SettingsEdit);
             }
@@ -157,7 +161,7 @@ impl Chat {
             // screen - the same defect one layer over.
             return (!picker.query.is_empty()).then_some(Field::SettingsSearch);
         }
-        if self.model_picker.is_some() {
+        if self.world.overlays.has::<ModelPicker>() {
             return Some(Field::ModelSearch);
         }
         if self.extension_hub.is_some() {

@@ -25,7 +25,7 @@
 //! It was the other candidate and it is the tidier shape, but these fields are read by
 //! bare name at several hundred call sites across the crate. Moving them into a struct
 //! would be a mechanical rename of all of them inside a bug-fix cycle, and it would make
-//! every `self.model_picker` in the codebase say `self.overlays.model_picker`. The list
+//! every `self.model_picker` in the codebase say `self.world.overlays.model_picker`. The list
 //! plus the source-derived guard buys the same guarantee - forgetting is impossible, and
 //! a forgotten field fails a named row - without that churn. If the fields are ever
 //! consolidated for another reason, this module is the seam that makes it a small
@@ -45,16 +45,6 @@ use crate::chat::Chat;
 /// Order is the order the tab-switch path clears them, and it is grouped by owner:
 /// the pickers first, then the manager/modal overlays, then the transcript search.
 pub const CHAT_OVERLAYS: &[&str] = &[
-    "model_picker",
-    "tree_picker",
-    "resume_picker",
-    "fork_picker",
-    "scoped_models_picker",
-    "grants_picker",
-    "trust_picker",
-    "settings_picker",
-    "thinking_picker",
-    "theme_picker",
     "extension_hub",
     "extension_manager",
     "mcp_manager",
@@ -78,7 +68,6 @@ pub const CHAT_OVERLAYS: &[&str] = &[
 /// and `modal_open` are flags rather than `Option`s and have their own row; `dialog`
 /// belongs to a host modal, which is the host's to withdraw.
 pub const WORLD_OVERLAYS: &[&str] = &[
-    "picker",
     "grant",
     "switch_confirm",
     "command_confirm",

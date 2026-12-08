@@ -8,6 +8,7 @@
 //! fault line, a branch that did not move).
 
 use crate::chat::tests_support::{options, tree_row};
+use crate::chat_tree::TreePicker;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A chat with three tree rows and the two branch-summary hooks wired to
@@ -60,7 +61,10 @@ fn chat_with_summary_hooks() -> (crate::chat::Chat, std::sync::Arc<AtomicUsize>)
 fn only_s_starts_a_branch_summary() {
     let (mut chat, starts) = chat_with_summary_hooks();
     chat.open_tree_picker();
-    assert!(chat.tree_picker.is_some(), "the navigator opens");
+    assert!(
+        chat.world.overlays.has::<TreePicker>(),
+        "the navigator opens"
+    );
 
     // Every other key the navigator owns.
     for key in [
@@ -83,7 +87,7 @@ fn only_s_starts_a_branch_summary() {
     chat.handle_key("s");
     assert_eq!(starts.load(Ordering::SeqCst), 1, "`s` asks for the summary");
     assert!(
-        chat.tree_picker.is_none(),
+        !chat.world.overlays.has::<TreePicker>(),
         "and the navigator closes, because the running row lives in the dock"
     );
 }

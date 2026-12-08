@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use lca_protocol::CommandEffect;
 use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::engine::text::strip_terminal_sequences;
+use lca_ui::overlays::ModelPicker;
 use lca_ui::{Chat, UiHooks, UiOptions};
 
 fn options() -> UiOptions {
@@ -81,7 +82,7 @@ fn model_switch_confirmation_lands_in_the_transcript() {
         chat.handle_key(&c.to_string());
     }
     chat.handle_key("\r");
-    assert!(chat.model_picker.is_some(), "the picker opens");
+    assert!(chat.world.overlays.has::<ModelPicker>(), "the picker opens");
     chat.handle_key("\r");
     assert!(
         chat.last_notice()

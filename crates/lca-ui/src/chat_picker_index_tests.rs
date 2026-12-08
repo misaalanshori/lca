@@ -14,6 +14,7 @@
 //! indexing rows with a drawn position again.
 
 use super::*;
+use crate::chat_pickers::SettingsPicker;
 use crate::chat_pickers::{RawIdx, VisibleIdx};
 use std::sync::Arc;
 
@@ -51,14 +52,16 @@ fn rows() -> Vec<crate::state::SettingRow> {
 fn filtered_chat(query: &str) -> Chat {
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows: rows(),
-        selected: RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows: rows(),
+            selected: RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     for ch in query.chars() {
         let mut buf = [0u8; 4];
         let bytes = ch.encode_utf8(&mut buf).as_bytes();
@@ -69,8 +72,9 @@ fn filtered_chat(query: &str) -> Chat {
 
 /// The selected row's key.
 fn selected_key(chat: &Chat) -> Option<String> {
-    chat.settings_picker
-        .as_ref()
+    chat.world
+        .overlays
+        .get::<SettingsPicker>()
         .and_then(|picker| picker.selected_row().map(|row| row.key.clone()))
 }
 
@@ -98,7 +102,7 @@ fn click_visible_row(chat: &mut Chat, at: VisibleIdx) {
 #[test]
 fn clicking_a_filtered_row_selects_the_row_it_drew() {
     let mut chat = filtered_chat(".");
-    let picker = chat.settings_picker.as_ref().expect("open");
+    let picker = chat.world.overlays.get::<SettingsPicker>().expect("open");
     assert_eq!(picker.visible().len(), 3, "the query hides one row");
     assert_eq!(
         picker.visible().raw(VisibleIdx(1)),
@@ -107,7 +111,11 @@ fn clicking_a_filtered_row_selects_the_row_it_drew() {
     );
 
     click_visible_row(&mut chat, VisibleIdx(1));
-    let picker = chat.settings_picker.as_ref().expect("still open");
+    let picker = chat
+        .world
+        .overlays
+        .get::<SettingsPicker>()
+        .expect("still open");
     assert_eq!(
         selected_key(&chat).as_deref(),
         Some("beta.three"),

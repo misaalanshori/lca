@@ -85,11 +85,11 @@ mod login_trail;
 pub mod logo;
 mod mcp_types;
 pub mod overlay_registry;
-/// One ordered table of every overlay surface (gh #636).
-pub mod overlays;
 /// The one stack of overlay surfaces (gh #636 slice 3): `Chat` and `UiState`
 /// declare no overlay field of their own.
 mod overlay_stack;
+/// One ordered table of every overlay surface (gh #636).
+pub mod overlays;
 mod prompt_marker;
 pub mod render;
 pub mod resume;

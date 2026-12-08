@@ -39,7 +39,10 @@ fn open_thinking(chat: &mut Chat) {
 fn ctrl_s_in_the_thinking_picker_saves_the_highlighted_level() {
     let (mut chat, saved) = chat_with_thinking_save();
     open_thinking(&mut chat);
-    assert!(chat.thinking_picker.is_some(), "the picker opened");
+    assert!(
+        chat.world.overlays.has::<ThinkingPicker>(),
+        "the picker opened"
+    );
 
     // Row 0 is `unset`; row 1 is the first level. Move to it.
     chat.handle_key("\x1b[B"); // down
@@ -48,12 +51,17 @@ fn ctrl_s_in_the_thinking_picker_saves_the_highlighted_level() {
     assert_eq!(
         got,
         Some(Some(
-            chat.thinking_picker.as_ref().expect("still open").offered[0].clone()
+            chat.world
+                .overlays
+                .get::<ThinkingPicker>()
+                .expect("still open")
+                .offered[0]
+                .clone()
         )),
         "the highlighted level was saved, not the session's current one"
     );
     assert!(
-        chat.thinking_picker.is_some(),
+        chat.world.overlays.has::<ThinkingPicker>(),
         "the picker stays open, pi's shape (the model picker's save does too)"
     );
 }
@@ -221,7 +229,10 @@ fn the_two_save_actions_belong_to_mutually_exclusive_pickers() {
         first.handle_key(&c.to_string());
     }
     first.handle_key("\r");
-    assert!(first.model_picker.is_some(), "the model picker opened");
+    assert!(
+        first.world.overlays.has::<ModelPicker>(),
+        "the model picker opened"
+    );
 
     // `/thinking` typed into the open model picker does not open a second picker:
     // the keys belong to the one that is up.
@@ -229,16 +240,17 @@ fn the_two_save_actions_belong_to_mutually_exclusive_pickers() {
         first.handle_key(&c.to_string());
     }
     assert!(
-        first.thinking_picker.is_none(),
+        !first.world.overlays.has::<ThinkingPicker>(),
         "a command typed into an open picker does not open a second one"
     );
     assert!(
-        first.model_picker.is_some(),
+        first.world.overlays.has::<ModelPicker>(),
         "the model picker is still the one owning the keyboard"
     );
     // The two are never both live, which is what makes one key safe.
     assert!(
-        !(first.model_picker.is_some() && first.thinking_picker.is_some()),
+        !(first.world.overlays.has::<ModelPicker>()
+            && first.world.overlays.has::<ThinkingPicker>()),
         "two save pickers must never be open at once"
     );
     first.handle_key("\r");
@@ -250,18 +262,19 @@ fn the_two_save_actions_belong_to_mutually_exclusive_pickers() {
     }
     fresh.handle_key("\r");
     assert!(
-        fresh.thinking_picker.is_some(),
+        fresh.world.overlays.has::<ThinkingPicker>(),
         "the thinking picker opened"
     );
     for c in "/model".chars() {
         fresh.handle_key(&c.to_string());
     }
     assert!(
-        fresh.model_picker.is_none(),
+        !fresh.world.overlays.has::<ModelPicker>(),
         "and `/model` typed into it does not open a second picker"
     );
     assert!(
-        !(fresh.model_picker.is_some() && fresh.thinking_picker.is_some()),
+        !(fresh.world.overlays.has::<ModelPicker>()
+            && fresh.world.overlays.has::<ThinkingPicker>()),
         "two save pickers must never be open at once"
     );
 }

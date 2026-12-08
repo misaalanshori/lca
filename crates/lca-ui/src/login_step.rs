@@ -78,7 +78,7 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             if options.is_empty() {
                 Some("nothing to sign in to".to_string())
             } else {
-                state.picker = Some(PickerPrompt {
+                state.overlays.set(PickerPrompt {
                     options,
                     selected: 0,
                 });
@@ -267,7 +267,7 @@ pub fn end_login(state: &mut UiState) -> Option<String> {
 fn close_login_surfaces(state: &mut UiState) {
     state.login_waiting = None;
     state.overlays.clear::<SecretPrompt>();
-    state.picker = None;
+    state.overlays.clear::<PickerPrompt>();
     state.switch_confirm = None;
     state.grant = None;
 }

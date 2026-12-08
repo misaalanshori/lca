@@ -50,7 +50,7 @@ impl Chat {
                 // the host's `save_default_model` is what a user reaches for.
                 let current = self.model_label();
                 picker.reset_order(Some(&current), None);
-                self.model_picker = Some(picker);
+                self.world.overlays.set(picker);
                 return;
             }
             _ => {}
@@ -61,13 +61,13 @@ impl Chat {
                 let mut picker = ModelPicker::new(rows);
                 let current = self.model_label();
                 picker.reset_order(Some(&current), None);
-                self.model_picker = Some(picker);
+                self.world.overlays.set(picker);
             }
             return;
         };
         let mut picker = ModelPicker::new(Vec::new());
         picker.loading = true;
-        self.model_picker = Some(picker);
+        self.world.overlays.set(picker);
         if self.model_refresh.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
             self.model_refresh = Some(rx);
@@ -107,14 +107,14 @@ impl Chat {
         self.model_rows_cache = Some(rows.clone());
         // Read the active model before borrowing the picker (gh #396).
         let current = self.model_label();
-        let Some(picker) = self.model_picker.as_mut() else {
+        let Some(picker) = self.world.overlays.get_mut::<ModelPicker>() else {
             return;
         };
         if !picker.loading {
             return;
         }
         if rows.is_empty() {
-            self.model_picker = None;
+            self.world.overlays.clear::<ModelPicker>();
             self.dispatch_extension_command("model", "");
             return;
         }

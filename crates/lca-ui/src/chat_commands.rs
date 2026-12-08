@@ -9,6 +9,7 @@ use lca_tui::engine::keys;
 pub(crate) use crate::command_help_table::command_help;
 
 use super::chat::Chat;
+use crate::chat_pickers::ModelPicker;
 use crate::chat_pickers::{
     SettingsPicker, ThemePicker, ThinkingPicker, TrustPicker, thinking_offered_all,
 };
@@ -33,7 +34,7 @@ impl Chat {
     /// Open the theme picker on the current theme (the `/theme` command
     /// and the `/settings` selector's `ui.theme` row both land here).
     pub(super) fn open_theme_picker(&mut self) {
-        self.theme_picker = Some(ThemePicker {
+        self.world.overlays.set(ThemePicker {
             selected: self
                 .theme_names
                 .iter()
@@ -149,7 +150,9 @@ impl Chat {
                 .position(|name| name == level)
                 .map_or(0, |index| index + 1),
         };
-        self.thinking_picker = Some(ThinkingPicker { selected, offered });
+        self.world
+            .overlays
+            .set(ThinkingPicker { selected, offered });
     }
 
     /// Dispatch a slash command line.
@@ -277,7 +280,7 @@ impl Chat {
                 return Action::Continue;
             }
             "trust" => {
-                self.trust_picker = Some(TrustPicker { selected: 0 });
+                self.world.overlays.set(TrustPicker { selected: 0 });
                 return Action::Continue;
             }
             // gh #30 (EFG-030): the interactive selector, pi's shape on
@@ -286,7 +289,7 @@ impl Chat {
             // command half).
             "settings" if self.world.options.hooks.settings_rows.is_some() => {
                 let rows = self.settings_rows();
-                self.settings_picker = Some(SettingsPicker {
+                self.world.overlays.set(SettingsPicker {
                     prior_selection: None,
                     rows,
                     selected: crate::chat_pickers::RawIdx(0),
@@ -309,7 +312,7 @@ impl Chat {
                 // background thread runs. An empty discovery closes the
                 // loader and falls through to consent below.
                 self.open_model_picker();
-                if self.model_picker.is_some() {
+                if self.world.overlays.has::<ModelPicker>() {
                     return Action::Continue;
                 }
             }
@@ -342,7 +345,7 @@ impl Chat {
                 if entries.is_empty() {
                     self.say("no grants recorded for this project".to_string());
                 } else {
-                    self.grants_picker = Some(crate::chat_pickers::GrantPicker {
+                    self.world.overlays.set(crate::chat_pickers::GrantPicker {
                         entries,
                         selected: 0,
                     });
@@ -552,8 +555,9 @@ impl Chat {
                 if rows.is_empty() {
                     self.say("no models to scope".to_string());
                 } else {
-                    self.scoped_models_picker =
-                        Some(crate::chat_pickers::ScopedModelsPicker::new(rows));
+                    self.world
+                        .overlays
+                        .set(crate::chat_pickers::ScopedModelsPicker::new(rows));
                 }
                 return Action::Continue;
             }
@@ -831,7 +835,7 @@ impl Chat {
     /// it stepped aside. Value and source both come from the fresh read.
     pub(super) fn refresh_settings_rows(&mut self) {
         let rows = self.settings_rows();
-        if let Some(picker) = self.settings_picker.as_mut() {
+        if let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>() {
             picker.rows = rows;
             picker.clamp_selection();
         }

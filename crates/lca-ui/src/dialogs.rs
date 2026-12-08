@@ -6,8 +6,8 @@ use std::sync::mpsc::Receiver;
 
 use crate::chat::Chat;
 use crate::chat_commands::{paste_text, printable};
+use crate::state::PermissionModal;
 use crate::state::{Action, DialogExchange, DialogModal};
-use crate::state::{PermissionModal};
 
 /// Drain one dialog exchange into the chat (true when anything changed):
 /// a notification notices and answers without chrome, anything else opens

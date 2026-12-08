@@ -392,7 +392,10 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
         "the modal's waiter is answered `Denied`, the decision the worker records"
     );
     // And the loop owns no modal afterwards.
-    assert!(!chat.world.overlays.has::<PermissionModal>(), "the modal is dismissed");
+    assert!(
+        !chat.world.overlays.has::<PermissionModal>(),
+        "the modal is dismissed"
+    );
 
     // The same for a request that reached the channel and was never shown: the
     // worker is blocked on *its* response, and no loop is left to show it.

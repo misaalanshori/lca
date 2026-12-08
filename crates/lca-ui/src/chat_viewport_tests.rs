@@ -6,6 +6,8 @@
 use super::Chat;
 use super::chat;
 use crate::chat_mouse::ScrollbarHit;
+use crate::chat_pickers::SettingsPicker;
+use crate::chat_tree::TreePicker;
 
 // Verifies: gh #35 (the headline) - in fullscreen the dock pins: the
 // editor and footer occupy the same rows whatever the transcript's
@@ -731,14 +733,19 @@ fn clicking_the_editor_dismisses_an_open_picker() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.editor.set_text("hello");
-    chat.tree_picker = Some(crate::chat_pickers::TreePicker::new(
-        vec![super::tree_row("a", 0, "first")],
-        crate::chat_pickers::TreeFilter::Default,
-    ));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::TreePicker::new(
+            vec![super::tree_row("a", 0, "first")],
+            crate::chat_pickers::TreeFilter::Default,
+        ));
     let (w, h) = (80u16, 24u16);
     let (top, _) = chat.editor_rect(w, h).expect("the editor is on screen");
     assert!(chat.place_editor_caret(2, top, w, h), "the click lands");
-    assert!(chat.tree_picker.is_none(), "the picker dismissed");
+    assert!(
+        !chat.world.overlays.has::<TreePicker>(),
+        "the picker dismissed"
+    );
 }
 
 // Verifies: gh #165 - a click below the editor (footer rows) is not an
@@ -748,16 +755,21 @@ fn footer_clicks_are_not_editor_clicks() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.editor.set_text("hello");
-    chat.tree_picker = Some(crate::chat_pickers::TreePicker::new(
-        vec![super::tree_row("a", 0, "first")],
-        crate::chat_pickers::TreeFilter::Default,
-    ));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::TreePicker::new(
+            vec![super::tree_row("a", 0, "first")],
+            crate::chat_pickers::TreeFilter::Default,
+        ));
     let (w, h) = (80u16, 24u16);
     assert!(
         !chat.place_editor_caret(2, h - 1, w, h),
         "the footer row misses"
     );
-    assert!(chat.tree_picker.is_some(), "the picker stays open");
+    assert!(
+        chat.world.overlays.has::<TreePicker>(),
+        "the picker stays open"
+    );
 }
 
 // Verifies: gh #165 - the settings selector counts as an open picker,
@@ -767,19 +779,24 @@ fn clicking_the_editor_dismisses_settings() {
     let mut chat = chat();
     chat.screen_mode = true;
     chat.editor.set_text("hello");
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows: vec![],
-        selected: crate::chat_pickers::RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows: vec![],
+            selected: crate::chat_pickers::RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     assert!(chat.picker_open(), "settings owns the keyboard");
     let (w, h) = (80u16, 24u16);
     let (top, _) = chat.editor_rect(w, h).expect("the editor is on screen");
     assert!(chat.place_editor_caret(2, top, w, h), "the click lands");
-    assert!(chat.settings_picker.is_none(), "settings dismissed");
+    assert!(
+        !chat.world.overlays.has::<SettingsPicker>(),
+        "settings dismissed"
+    );
 }
 
 // Verifies: gh #166 - clicking a tool card's header row toggles that

@@ -7,6 +7,7 @@
 
 use super::*;
 use super::{chat, strip};
+use crate::chat_pickers::SettingsPicker;
 
 // Verifies: gh #226 - a 50-model picker on an 80x24 pane keeps a
 // closed frame and visible selection while paging: End lands on the
@@ -21,7 +22,7 @@ fn a_tall_model_picker_pages_with_frame_and_selection_visible() {
             crate::ModelRow::from((format!("model-{index:02}"), format!("model-{index:02}")))
         })
         .collect();
-    chat.model_picker = Some(ModelPicker::new(models));
+    chat.world.overlays.set(ModelPicker::new(models));
     let (w, h) = (80u16, 24u16);
     let paint = |chat: &mut Chat| strip(&chat.viewport(w, h, 0)).join("\n");
     let text = paint(&mut chat);
@@ -33,7 +34,10 @@ fn a_tall_model_picker_pages_with_frame_and_selection_visible() {
     for _ in 0..3 {
         let _ = chat.handle_picker_key("", Some("pagedown"));
     }
-    assert_eq!(chat.model_picker.as_ref().unwrap().selected, 30);
+    assert_eq!(
+        chat.world.overlays.get::<ModelPicker>().unwrap().selected,
+        30
+    );
     let text = paint(&mut chat);
     assert!(text.contains("model-30"), "the paged-to row shows");
     assert!(text.contains("▲"), "more above now");
@@ -46,7 +50,10 @@ fn a_tall_model_picker_pages_with_frame_and_selection_visible() {
     assert!(text.contains("enter select"), "the hint row stays");
 
     let _ = chat.handle_picker_key("", Some("end"));
-    assert_eq!(chat.model_picker.as_ref().unwrap().selected, 49);
+    assert_eq!(
+        chat.world.overlays.get::<ModelPicker>().unwrap().selected,
+        49
+    );
     let text = paint(&mut chat);
     assert!(text.contains("model-49"), "the last row shows");
     assert!(!text.contains("▼"), "nothing below at the end");
@@ -61,8 +68,8 @@ fn paging_keys_and_wheel_step_selection() {
     let models: Vec<crate::ModelRow> = (0..50)
         .map(|index| crate::ModelRow::from((format!("m{index:02}"), format!("m{index:02}"))))
         .collect();
-    chat.model_picker = Some(ModelPicker::new(models));
-    let selected = |chat: &Chat| chat.model_picker.as_ref().unwrap().selected;
+    chat.world.overlays.set(ModelPicker::new(models));
+    let selected = |chat: &Chat| chat.world.overlays.get::<ModelPicker>().unwrap().selected;
     let _ = chat.handle_picker_key("", Some("pagedown"));
     assert_eq!(selected(&chat), 10);
     let _ = chat.handle_picker_key("", Some("pageup"));
@@ -91,8 +98,12 @@ fn a_click_maps_through_the_scroll_offset() {
     let models: Vec<crate::ModelRow> = (0..50)
         .map(|index| crate::ModelRow::from((format!("m{index:02}"), format!("m{index:02}"))))
         .collect();
-    chat.model_picker = Some(ModelPicker::new(models));
-    chat.model_picker.as_mut().unwrap().selected = 30;
+    chat.world.overlays.set(ModelPicker::new(models));
+    chat.world
+        .overlays
+        .get_mut::<ModelPicker>()
+        .unwrap()
+        .selected = 30;
     let (w, h) = (80u16, 24u16);
     let _ = chat.viewport(w, h, 0);
     let (start, end, _) = chat.picker_window.get();
@@ -114,39 +125,53 @@ fn a_click_maps_through_the_scroll_offset() {
 #[test]
 fn settings_paging_keys_jump_and_step_selection() {
     let mut chat = chat();
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows: (0..30)
-            .map(|i| crate::state::SettingRow {
-                key: format!("k{i:02}"),
-                label: format!("Kay {i:02}"),
-                description: String::new(),
-                value: "v".to_string(),
-                source: "default".to_string(),
-                masked: false,
-                section: String::new(),
-                values: Vec::new(),
-                project: None,
-            })
-            .collect(),
-        selected: crate::chat_pickers::RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows: (0..30)
+                .map(|i| crate::state::SettingRow {
+                    key: format!("k{i:02}"),
+                    label: format!("Kay {i:02}"),
+                    description: String::new(),
+                    value: "v".to_string(),
+                    source: "default".to_string(),
+                    masked: false,
+                    section: String::new(),
+                    values: Vec::new(),
+                    project: None,
+                })
+                .collect(),
+            selected: crate::chat_pickers::RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     let _ = chat.handle_picker_key("", Some("end"));
     assert_eq!(
-        chat.settings_picker.as_ref().unwrap().selected,
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
+            .unwrap()
+            .selected,
         crate::chat_pickers::RawIdx(29)
     );
     let _ = chat.handle_picker_key("", Some("home"));
     assert_eq!(
-        chat.settings_picker.as_ref().unwrap().selected,
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
+            .unwrap()
+            .selected,
         crate::chat_pickers::RawIdx(0)
     );
     let _ = chat.handle_picker_key("", Some("pagedown"));
     assert_eq!(
-        chat.settings_picker.as_ref().unwrap().selected,
+        chat.world
+            .overlays
+            .get::<SettingsPicker>()
+            .unwrap()
+            .selected,
         crate::chat_pickers::RawIdx(10)
     );
 }
@@ -162,7 +187,7 @@ fn hover_inside_the_window_highlights_without_scrolling() {
         .collect();
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.model_picker = Some(ModelPicker::new(models));
+    chat.world.overlays.set(ModelPicker::new(models));
     // Keyboard to the bottom: the window sits at the end.
     let (w, h) = (80u16, 24u16);
     let _ = chat.viewport(w, h, 0);
@@ -170,7 +195,12 @@ fn hover_inside_the_window_highlights_without_scrolling() {
     let _ = chat.viewport(w, h, 0);
     let (start, end, _) = chat.picker_window.get();
     assert!(start > 0, "the window rolled: ({start}, {end})");
-    let selected_before = chat.model_picker.as_ref().expect("open").selected;
+    let selected_before = chat
+        .world
+        .overlays
+        .get::<ModelPicker>()
+        .expect("open")
+        .selected;
     // Gh #386 gap 2 (sanctioned change): this row used to hover and assert "the
     // highlight follows". Hover no longer selects - so the row now pins the
     // *stronger* property it was reaching for: neither a hover nor a press may
@@ -178,7 +208,12 @@ fn hover_inside_the_window_highlights_without_scrolling() {
     // (the window is `selected - max/2`, clamped, and `start` is already the
     // window's first row).
     chat.picker_hover(start);
-    let after_hover = chat.model_picker.as_ref().expect("open").selected;
+    let after_hover = chat
+        .world
+        .overlays
+        .get::<ModelPicker>()
+        .expect("open")
+        .selected;
     assert_eq!(
         after_hover, selected_before,
         "a move does not change the selection at all"
@@ -210,17 +245,19 @@ fn settings_rows_paint_labels_and_a_description() {
     };
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows: vec![
-            row("ui.editor_padding_x", "Editor padding", "Horizontal pad."),
-            row("ui.theme", "Theme", "Pick a palette."),
-        ],
-        selected: crate::chat_pickers::RawIdx(1),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows: vec![
+                row("ui.editor_padding_x", "Editor padding", "Horizontal pad."),
+                row("ui.theme", "Theme", "Pick a palette."),
+            ],
+            selected: crate::chat_pickers::RawIdx(1),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     let text = strip(&chat.viewport(100, 30, 0)).join("\n");
     assert!(text.contains("Editor padding"), "labels paint:\n{text}");
     assert!(
@@ -289,24 +326,26 @@ fn settings_painter_shows_scrollback_not_false() {
     use crate::state::SettingRow;
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.settings_picker = Some(crate::chat_pickers::SettingsPicker {
-        prior_selection: None,
-        rows: vec![SettingRow {
-            key: "ui.fullscreen".to_string(),
-            label: "Display mode".to_string(),
-            description: "Terminal scrollback or app-owned fullscreen".to_string(),
-            value: "false".to_string(),
-            source: "default".to_string(),
-            masked: false,
-            section: String::new(),
-            values: vec!["false".to_string(), "true".to_string()],
-            project: None,
-        }],
-        selected: crate::chat_pickers::RawIdx(0),
-        editing: None,
-        query: String::new(),
-        remembered: std::collections::BTreeMap::new(),
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::SettingsPicker {
+            prior_selection: None,
+            rows: vec![SettingRow {
+                key: "ui.fullscreen".to_string(),
+                label: "Display mode".to_string(),
+                description: "Terminal scrollback or app-owned fullscreen".to_string(),
+                value: "false".to_string(),
+                source: "default".to_string(),
+                masked: false,
+                section: String::new(),
+                values: vec!["false".to_string(), "true".to_string()],
+                project: None,
+            }],
+            selected: crate::chat_pickers::RawIdx(0),
+            editing: None,
+            query: String::new(),
+            remembered: std::collections::BTreeMap::new(),
+        });
     let viewport = strip(&chat.viewport(80, 24, 0)).join("\n");
     assert!(
         viewport.contains("Display mode = scrollback"),

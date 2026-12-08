@@ -79,6 +79,13 @@ pub trait OverlayPayload: Sized {
 pub struct ExtensionModal;
 
 /// One open surface, carrying its own state.
+///
+/// The variants differ in size (a manager vs a one-line prompt), which clippy
+/// flags for an enum that might live in an array. This one never does: the stack
+/// holds at most one of each kind, so the padding is a few hundred bytes on an
+/// interface that already owns a transcript. Boxing to equalise would add an
+/// allocation per surface for nothing.
+#[allow(clippy::large_enum_variant)] // at most one of each kind, never an array
 pub enum Overlay {
     /// `/trust` — the folder-trust picker (ADR-0039).
     Trust(TrustPicker),
@@ -296,7 +303,7 @@ impl OverlayStack {
     }
 
     /// Same kind as [`push`](Self::push), under the name the moved fields used
-    /// at their assignment sites (`self.overlays.set(prompt)`).
+    /// at their assignment sites (`self.world.overlays.set(prompt)`).
     pub fn set<T: OverlayPayload>(&mut self, value: T) -> Option<Overlay> {
         self.push(value)
     }

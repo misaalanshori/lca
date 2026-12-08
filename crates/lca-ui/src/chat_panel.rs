@@ -10,6 +10,7 @@ use super::chat::Chat;
 use super::chat_overlays::{HINT_LOGIN, modal_title_line, sensitive_read_name};
 use super::ext_widgets::widget_lines;
 use crate::render::overlay_box;
+use crate::state::PickerPrompt;
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
 impl Chat {
@@ -222,7 +223,7 @@ impl Chat {
             // a wrapped URL.
             let body = self.login_body(label);
             overlay_box(viewport, width, height, "login", &body, &self.theme);
-        } else if let Some(picker) = &self.world.picker {
+        } else if let Some(picker) = self.world.overlays.get::<PickerPrompt>() {
             let rows = 15usize.min(height.saturating_sub(7) as usize).max(1);
             let total = picker.options.len();
             let start = (picker.selected + 1)

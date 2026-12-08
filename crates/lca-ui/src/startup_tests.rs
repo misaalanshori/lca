@@ -7,6 +7,8 @@
 
 use super::*;
 use crate::chat::tests_support::options;
+use crate::chat_pickers::{ModelPicker, TrustPicker};
+use crate::resume::ResumePicker;
 use crate::state::TrustChoice;
 use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::engine::text::strip_terminal_sequences;
@@ -67,9 +69,12 @@ fn painted(chat: &mut Chat) -> String {
 fn lca_r_in_an_untrusted_folder_shows_trust_before_any_session_list() {
     let (mut chat, seen) = untrusted_launch_with_resume(true);
 
-    assert!(chat.trust_picker.is_some(), "the trust question is asked");
     assert!(
-        chat.resume_picker.is_none(),
+        chat.world.overlays.has::<TrustPicker>(),
+        "the trust question is asked"
+    );
+    assert!(
+        !chat.world.overlays.has::<ResumePicker>(),
         "and the session list is not raised behind it"
     );
     assert_eq!(
@@ -89,10 +94,19 @@ fn lca_r_in_an_untrusted_folder_shows_trust_before_any_session_list() {
 
     // Keys too: `k` walks the trust rows, so the selection moves while the
     // session list does not open. Nothing has been answered yet.
-    let before = chat.trust_picker.as_ref().expect("open").selected;
+    let before = chat
+        .world
+        .overlays
+        .get::<TrustPicker>()
+        .expect("open")
+        .selected;
     chat.handle_key("k");
     assert_eq!(
-        chat.trust_picker.as_ref().expect("still open").selected,
+        chat.world
+            .overlays
+            .get::<TrustPicker>()
+            .expect("still open")
+            .selected,
         before - 1,
         "the keystroke belongs to the trust picker"
     );
@@ -119,7 +133,7 @@ fn pressing_enter_to_resume_does_not_trust_the_folder() {
         "Enter answers the question it was shown, and answers it safely"
     );
     assert!(
-        chat.resume_picker.is_none(),
+        !chat.world.overlays.has::<ResumePicker>(),
         "and the refused folder's session list does not open"
     );
     assert!(
@@ -146,7 +160,7 @@ fn a_deferred_resume_opens_after_trust_is_answered() {
         "the session-only answer, so no decision is written to the trust file"
     );
     assert!(
-        chat.resume_picker.is_some(),
+        chat.world.overlays.has::<ResumePicker>(),
         "the launch's `-r` opens now that the question is answered"
     );
     let frame = painted(&mut chat);
@@ -169,7 +183,10 @@ fn answering_do_not_trust_leaves_the_session_unopened_and_says_why() {
         seen.lock().unwrap_or_else(|p| p.into_inner()).clone(),
         vec![TrustChoice::Session(false)]
     );
-    assert!(chat.resume_picker.is_none(), "the session is not opened");
+    assert!(
+        !chat.world.overlays.has::<ResumePicker>(),
+        "the session is not opened"
+    );
     let frame = painted(&mut chat);
     assert!(
         frame.contains("not resuming: this folder was not trusted"),
@@ -195,19 +212,24 @@ fn no_other_picker_can_open_while_trust_is_unanswered() {
     // `/resume` typed at the gate (unreachable by keyboard, but the command is
     // a public entry point an embedder can call).
     chat.open_resume_picker_or_defer();
-    assert!(chat.resume_picker.is_none(), "the gate holds the list back");
+    assert!(
+        !chat.world.overlays.has::<ResumePicker>(),
+        "the gate holds the list back"
+    );
 
     // A background poll that lands a model list (gh #232) must not outrank the
     // question either: the pointer answers with trust while the gate is up.
-    chat.model_picker = Some(crate::chat_pickers::ModelPicker::new(vec![
-        crate::chat_model_search::ModelEntry::without_provider("p/m", "p/m"),
-    ]));
+    chat.world
+        .overlays
+        .set(crate::chat_pickers::ModelPicker::new(vec![
+            crate::chat_model_search::ModelEntry::without_provider("p/m", "p/m"),
+        ]));
     assert_eq!(
         chat.top_overlay(),
         Some(crate::overlays::OverlayKind::Trust),
         "the gate is the top question even if a field is set"
     );
-    chat.model_picker = None;
+    chat.world.overlays.clear::<ModelPicker>();
 
     // And once the question is answered the same call opens the list: the gate
     // delays, it does not disable.
@@ -215,7 +237,7 @@ fn no_other_picker_can_open_while_trust_is_unanswered() {
     assert!(!chat.startup.is_awaiting());
     chat.open_resume_picker_or_defer();
     assert!(
-        chat.resume_picker.is_some(),
+        chat.world.overlays.has::<ResumePicker>(),
         "answered, so the door is open"
     );
 }
@@ -262,8 +284,8 @@ fn escape_answers_the_startup_question_without_trust() {
         vec![TrustChoice::Session(false)]
     );
     assert!(!chat.startup.is_awaiting(), "the question is answered");
-    assert!(chat.trust_picker.is_none());
-    assert!(chat.resume_picker.is_none());
+    assert!(!chat.world.overlays.has::<TrustPicker>());
+    assert!(!chat.world.overlays.has::<ResumePicker>());
 }
 
 /// Verifies: gh #636 §2 - the startup prompt's default row is the
@@ -273,7 +295,11 @@ fn escape_answers_the_startup_question_without_trust() {
 fn the_startup_question_opens_on_the_do_not_trust_row() {
     let (chat, _seen) = untrusted_launch_with_resume(false);
     assert_eq!(
-        chat.trust_picker.as_ref().expect("open").selected,
+        chat.world
+            .overlays
+            .get::<TrustPicker>()
+            .expect("open")
+            .selected,
         crate::chat_pickers::TRUST_STARTUP_DEFAULT
     );
     assert_eq!(
@@ -287,7 +313,15 @@ fn the_startup_question_opens_on_the_do_not_trust_row() {
         deliberate.handle_key(&c.to_string());
     }
     deliberate.handle_key("\r");
-    assert_eq!(deliberate.trust_picker.as_ref().expect("open").selected, 0);
+    assert_eq!(
+        deliberate
+            .world
+            .overlays
+            .get::<TrustPicker>()
+            .expect("open")
+            .selected,
+        0
+    );
 }
 
 fn chat_with_trust() -> Chat {
@@ -320,7 +354,10 @@ fn a_trusted_launch_opens_the_resume_picker_immediately() {
     opts.open_resume_picker = true;
     let mut chat = chat_from(opts);
     assert!(!chat.startup.is_awaiting());
-    assert!(chat.trust_picker.is_none());
+    assert!(!chat.world.overlays.has::<TrustPicker>());
     chat.open_resume_picker_or_defer();
-    assert!(chat.resume_picker.is_some(), "no gate, no wait");
+    assert!(
+        chat.world.overlays.has::<ResumePicker>(),
+        "no gate, no wait"
+    );
 }

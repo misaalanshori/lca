@@ -428,7 +428,10 @@ fn a_dismissal_answers_nothing_and_the_tool_reports_it() {
         Some(DialogAnswer::Questionnaire(None)),
         "the dismissal answers nothing"
     );
-    assert!(!chat.world.overlays.has::<DialogModal>(), "and closes the modal");
+    assert!(
+        !chat.world.overlays.has::<DialogModal>(),
+        "and closes the modal"
+    );
 }
 
 // ---------------------------------------------------------------------------
