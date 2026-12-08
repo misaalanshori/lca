@@ -4,7 +4,41 @@ Notable changes to LCA. Versions follow semantic versioning for the product;
 the `lca:ext` ABI version is independent and is printed by `lca --version`.
 Dates are UTC.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-09
+
+### Breaking changes
+
+- **The extension ABI line moved from 0.6 to 0.7.** Every first-party
+  extension is rebuilt, its manifest declares `abi = "0.7"`, and the `wit/`
+  packages are `@0.7.0`. An extension built against 0.6 is accepted by the
+  host's manifest window and then **fails to link**, so it must be rebuilt
+  against 0.7's `wit/`: point `wit_bindgen::generate!` at the new `wit/`,
+  bump `abi = "0.7"`, and run
+  `cargo build --release --target wasm32-wasip2`. The registry artifact is a
+  new push under `abi-0.7` (the release publishes it; see
+  `docs/release-policy.md`'s tag checklist). `wit/CHANGELOG.md` enumerates the
+  line's twelve interface changes; the three source-level ones that need a
+  migration note are below, and the rest (the typed `command` completion and
+  its ordered `list<effect>` return, the typed `content-block` reasoning case,
+  the `output-schema` field, the typed closed vocabularies, the
+  `on-pre-turn(prompt)` signature, and `oauth.begin`'s `state`) are compile
+  errors a rebuild names rather than silent behaviour changes.
+- **A `pre-tool-use` replacement carries no call id.** `replace(tool-call)`
+  became `replace(tool-replacement { name, arguments })`: the host stamps the
+  call id and the parent onto whatever runs. A hook that set either field no
+  longer compiles, and that is the fix - a replacement that renamed a call
+  orphaned the result and the next turn failed with a permanent provider
+  `400`. A replacement may still name a different tool.
+- **A questionnaire answer is a list of picks, not one joined string.**
+  `answer { header, value: string, custom: bool }` became
+  `answer { header, picks: list<pick { text, custom }> }`. A guest that split
+  the old `", "`-joined value no longer compiles: read the list, where each
+  toggled or typed piece is its own `pick` and carries its own `custom` flag.
+- **A questionnaire answer is matched by position, not by header, and is no
+  longer re-parsed.** Entry `n` answers question `n`, so two questions sharing
+  a `header` no longer collide; a guest that looked answers up by header must
+  switch to the index. Nothing joins the pieces into a string only to split
+  them again, so a typed answer containing a comma survives unchanged.
 
 ### Fixed
 - **After one `/reload`, `/compact` summarised with a model and budget the
@@ -50,7 +84,8 @@ Dates are UTC.
   costs its own call and the row stays connected. Separately, a `/mcp disable`
   during a call no longer lets the resolved call reach the server: the row's
   session is told it is no longer active, and the caller reads *"the MCP server
-  was disabled; the call was not sent"*.- **An RPC `follow_up`/`steer` accepted while idle was dropped, and `shutdown`
+  was disabled; the call was not sent"*.
+- **An RPC `follow_up`/`steer` accepted while idle was dropped, and `shutdown`
   did not stop new work** (gh #643). The RPC loop encoded its lifecycle as six
   independent flags (`run`, `turn_state`, `follow_ups`, `steer`,
   `shutdown_after_run`, `stdin_open`) with no invariant between them: `Idle`
