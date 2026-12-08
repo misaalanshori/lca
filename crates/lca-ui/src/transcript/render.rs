@@ -314,7 +314,7 @@ fn band_row(row: &str, width: usize, bg: &StyleFn) -> String {
 /// Remove this block's version text from one row, keeping the row.
 ///
 /// Gh #399 + gh #400: when the expandable resource line beneath already names the
-/// build, printing `v0.6.0 (abi 0.6)` above it reads as a duplicated startup. The
+/// build, printing `v0.7.0 (abi 0.7)` above it reads as a duplicated startup. The
 /// row must **stay** - it carries the mark's first line, and the nudge shares row 3
 /// - so this strips the label and leaves the styling and the glyphs alone.
 fn drop_version_text(row: &str) -> String {

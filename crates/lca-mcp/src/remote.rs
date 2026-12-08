@@ -821,7 +821,7 @@ impl HttpSession {
             serde_json::json!({
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": {"name": "lca", "version": "0.6.0"},
+                "clientInfo": {"name": "lca", "version": env!("CARGO_PKG_VERSION")},
             }),
             true,
         )?;

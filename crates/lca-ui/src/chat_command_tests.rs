@@ -561,7 +561,7 @@ fn changelog_shows_the_latest_released_section() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        text.contains("0.6.0") && !text.contains("[Unreleased]"),
+        text.contains("0.7.0") && !text.contains("[Unreleased]"),
         "the latest release, not the work in progress: {text:.200}"
     );
 }
@@ -925,7 +925,7 @@ fn informational_outputs_route_to_the_transcript_not_the_dock() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    for marker in ["commands:", "keys:", "0.6.0", "aaa -> r1"] {
+    for marker in ["commands:", "keys:", "0.7.0", "aaa -> r1"] {
         assert!(text.contains(marker), "the transcript carries {marker}");
     }
 }

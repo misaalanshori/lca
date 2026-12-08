@@ -21,9 +21,9 @@ use super::{options, strip};
 fn chat_with_header() -> Chat {
     let mut opts = options();
     opts.initial_header = (
-        vec!["lca 0.6.0 (abi 0.6)\u{2003}4 extensions, 0 skills, 0 templates".to_string()],
+        vec!["lca 0.7.0 (abi 0.7)\u{2003}4 extensions, 0 skills, 0 templates".to_string()],
         vec![
-            "lca 0.6.0 (abi 0.6)".to_string(),
+            "lca 0.7.0 (abi 0.7)".to_string(),
             "context: /w/.lca/AGENTS.md".to_string(),
             "4 extensions".to_string(),
         ],
@@ -121,11 +121,11 @@ fn a_collision_notice_paints_on_the_compact_header() {
     let mut opts = options();
     opts.initial_header = (
         vec![
-            "lca 0.6.0 (abi 0.6)\u{2003}4 extensions".to_string(),
+            "lca 0.7.0 (abi 0.7)\u{2003}4 extensions".to_string(),
             "extension \"formatter\" collision: \u{2713} project / \u{2717} user (skipped)"
                 .to_string(),
         ],
-        vec!["lca 0.6.0 (abi 0.6)".to_string()],
+        vec!["lca 0.7.0 (abi 0.7)".to_string()],
     );
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     chat.screen_mode = true;

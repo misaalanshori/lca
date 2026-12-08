@@ -92,11 +92,11 @@ Pin a release by passing it as an argument (both invocations below are the
 ones the CI job exercises):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/misaalanshori/lca/main/install.sh | sh -s -- --version v0.6.0
+curl -fsSL https://raw.githubusercontent.com/misaalanshori/lca/main/install.sh | sh -s -- --version v0.7.0
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1))) -Version v0.6.0
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1))) -Version v0.7.0
 ```
 
 | | Default install directory | Overrides |
@@ -122,7 +122,7 @@ Windows) and prints the `source` line to run — skip that with `--no-path`.
   the release page, verify the digest yourself, and check provenance with
   `gh attestation verify ./lca --repo misaalanshori/lca`. The full manual
   path, the flags, the exit codes, and the security stance (binaries are
-  unsigned in 0.6.x; checksums and attestations are the trust chain; the
+  unsigned in 0.7.x; checksums and attestations are the trust chain; the
   macOS quarantine strip is deliberate and explained) are in
   [`docs/installation.md`](docs/installation.md). The decision record is
   [ADR-0040](docs/adr/0040-install-and-update.md).
@@ -369,7 +369,7 @@ are in [`docs/release-policy.md`](docs/release-policy.md).
 
 ## Status and scope
 
-Implemented, gated, and released — currently **0.6.0**, extension ABI **0.7**
+Implemented, gated, and released — currently **0.7.0**, extension ABI **0.7**
 — with phase-by-phase receipts in [`docs/phase-log.md`](docs/phase-log.md):
 
 | Area | Status |
@@ -387,7 +387,7 @@ Implemented, gated, and released — currently **0.6.0**, extension ABI **0.7**
 
 What ships and publishes today is `openai-compatible` (bundled, enabled by
 default), `antigravity`, `skills`, and `compaction-default`. Binaries are
-unsigned in 0.6.x: checksums and attestations carry trust until signing
+unsigned in 0.7.x: checksums and attestations carry trust until signing
 lands, and [`SECURITY.md`](SECURITY.md) describes private reporting.
 
 ---

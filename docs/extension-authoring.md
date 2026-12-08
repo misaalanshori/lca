@@ -58,7 +58,7 @@ Vendor from a checkout at the tag you are targeting. From your crate's parent
 directory:
 
 ```
-git clone --depth 1 --branch v0.6.0 --filter=blob:none --sparse \
+git clone --depth 1 --branch v0.7.0 --filter=blob:none --sparse \
     https://github.com/misaalanshori/lca.git lca-wit
 cd lca-wit && git sparse-checkout set wit && cd ..
 cp -r lca-wit/wit ./wit
@@ -78,7 +78,7 @@ wasm-tools component wit wit/ | head -1
 ```
 
 If you are targeting the moving line rather than a release, clone the default branch
-instead of a tag — the `--branch v0.6.0` above becomes no branch flag at all, and
+instead of a tag — the `--branch v0.7.0` above becomes no branch flag at all, and
 you get whatever `main` holds today. Prefer a tag when you want a fixed contract
 and the default branch when you need an import that landed after the last release;
 the `grep` above tells you which you have. Do not reach for the repository's

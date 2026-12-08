@@ -167,7 +167,7 @@ pub enum Entry {
         /// printed beneath this block and therefore already names the version.
         ///
         /// Set when the host supplied one. Without it the two headers both print
-        /// `v0.6.0 (abi 0.6)` and `lca 0.6.0 (abi 0.6)`, which reads as a
+        /// `v0.7.0 (abi 0.7)` and `lca 0.7.0 (abi 0.7)`, which reads as a
         /// duplicated startup - the mark then keeps only the hints and the nudge,
         /// and the resource line becomes the one row that names the build (it is
         /// also the expandable one, so the version and the expand hint stay
