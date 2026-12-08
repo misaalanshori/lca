@@ -272,9 +272,13 @@ fn the_overlay_flags_are_cleared_with_the_options() {
     // Gh #636: the flags are cleared by the `dismiss` dispatcher now (the assignment
     // moved with the rest of the close).
     let dispatch = source("crates/lca-ui/src/overlays.rs");
+    // Gh #636 slice 3: the extension modal is a stack entry now, so its flag is
+    // cleared by kind (`clear::<ExtensionModal>()`) rather than by assignment;
+    // `panel_open` stays a flag because a panel is a composited layer, not a
+    // surface. The claim is unchanged: both are cleared with the overlays.
     for flag in [
         "chat.world.panel_open = false",
-        "chat.world.modal_open = false",
+        "chat.world.overlays.clear::<ExtensionModal>()",
     ] {
         assert!(
             dispatch.contains(flag),

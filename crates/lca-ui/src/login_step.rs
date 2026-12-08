@@ -23,7 +23,7 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
     // into the trail: the field continues that wait, so its URL must stay the
     // copy target (and the host flow must not be cancelled).
     let manual_continuation =
-        matches!(next, LoginNext::Secret { .. }) && state.login_waiting.is_some();
+        matches!(next, LoginNext::Secret { .. }) && state.overlays.has::<String>();
     // Gh #398 gap 2: a step that is still on screen is finished by the arrival
     // of the next one, so it becomes history before the new step takes over.
     // Appending here - at the one place a step enters the interface - is what
@@ -86,7 +86,7 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             }
         }
         LoginNext::ConfirmSwitch { provider, prompt } => {
-            state.switch_confirm = Some(SwitchPrompt { provider, prompt });
+            state.overlays.set(SwitchPrompt { provider, prompt });
             None
         }
         LoginNext::Grant {
@@ -94,7 +94,7 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             host,
             prompt,
         } => {
-            state.grant = Some(GrantPrompt {
+            state.overlays.set(GrantPrompt {
                 provider,
                 host,
                 prompt,
@@ -120,7 +120,7 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             label = strip_escaped_osc8(&label);
             // A new step has not been copied yet.
             state.url_copied_at = None;
-            state.login_waiting = Some(label);
+            state.overlays.set(label);
             None
         }
     }
@@ -222,7 +222,7 @@ pub fn take_login_trail(state: &mut UiState) -> Option<String> {
 /// line - because that *is* what the step showed, and it is what a user pointing
 /// at a failed login needs to read back.
 fn promote_pending_step(state: &mut UiState) {
-    if let Some(waiting) = state.login_waiting.take() {
+    if let Some(waiting) = state.overlays.take::<String>() {
         state
             .login_history
             .push(LoginHistoryEntry::Message(waiting));
@@ -265,11 +265,11 @@ pub fn end_login(state: &mut UiState) -> Option<String> {
 /// Adding a surface to [`UiState`] without adding it here would let it stack,
 /// which is the defect this exists for.
 fn close_login_surfaces(state: &mut UiState) {
-    state.login_waiting = None;
+    state.overlays.clear::<String>();
     state.overlays.clear::<SecretPrompt>();
     state.overlays.clear::<PickerPrompt>();
-    state.switch_confirm = None;
-    state.grant = None;
+    state.overlays.clear::<SwitchPrompt>();
+    state.overlays.clear::<GrantPrompt>();
 }
 
 impl crate::chat::Chat {

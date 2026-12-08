@@ -21,7 +21,11 @@
 //! drift alarm.
 
 use crate::chat::Chat;
+use crate::chat_extman::ExtensionManager;
+use crate::chat_hub::{ExtensionHub, InstallConsent};
+use crate::chat_mcp::McpManager;
 use crate::chat_mcp::McpScreen;
+use crate::chat_pickers::SteppedWizard;
 
 /// One panel's hit-box: `(row, item)` pairs plus the body's row count.
 pub(crate) struct PanelHitBox {
@@ -38,7 +42,7 @@ impl Chat {
     /// Order matters only when two are open at once, which the table forbids: the
     /// top one wins (`top_overlay`).
     pub(crate) fn panel_hit_box(&self) -> Option<PanelHitBox> {
-        if let Some(wizard) = &self.world.wizard {
+        if let Some(wizard) = self.world.overlays.get::<SteppedWizard>() {
             let steps = wizard.steps.len();
             // `SteppedWizard::body`: a blank, one row per step, a blank, the
             // position row. The step rows are the items.
@@ -48,7 +52,7 @@ impl Chat {
                 len: steps + 3,
             });
         }
-        if let Some(consent) = &self.install_consent {
+        if let Some(consent) = self.world.overlays.get::<InstallConsent>() {
             // A yes/no panel: the keys are the interface, so every row is chrome -
             // the fix here is that the box *has* a hit-box at all, so a click cannot
             // cancel the install.
@@ -59,13 +63,13 @@ impl Chat {
                 len: rows,
             });
         }
-        if self.extension_hub.is_some() {
+        if self.world.overlays.has::<ExtensionHub>() {
             return Some(hub_hit_box(self));
         }
-        if let Some(manager) = &self.mcp_manager {
+        if let Some(manager) = self.world.overlays.get::<McpManager>() {
             return Some(mcp_hit_box(manager, self));
         }
-        if let Some(manager) = &self.extension_manager {
+        if let Some(manager) = self.world.overlays.get::<ExtensionManager>() {
             // `compose_pickers`' `/ext` body: a blank, then for each row a section
             // header (blank + header) when the section changes, then the row itself.
             let mut row = 1;
@@ -91,7 +95,7 @@ impl Chat {
 
 /// The `/extensions` hub's body, and which rows are items.
 fn hub_hit_box(chat: &Chat) -> PanelHitBox {
-    let hub = match &chat.extension_hub {
+    let hub = match chat.world.overlays.get::<ExtensionHub>() {
         Some(hub) => hub,
         None => {
             return PanelHitBox {

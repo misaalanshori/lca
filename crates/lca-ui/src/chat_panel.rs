@@ -9,8 +9,11 @@
 use super::chat::Chat;
 use super::chat_overlays::{HINT_LOGIN, modal_title_line, sensitive_read_name};
 use super::ext_widgets::widget_lines;
+use crate::overlays::ExtensionModal;
 use crate::render::overlay_box;
+use crate::state::GrantPrompt;
 use crate::state::PickerPrompt;
+use crate::state::{BugReview, CommandConfirm, SwitchPrompt};
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
 impl Chat {
@@ -125,30 +128,6 @@ impl Chat {
     pub(crate) fn picker_covered(&self) -> bool {
         self.layers().is_covered(crate::layer_stack::Layer::Picker)
     }
-
-    /// Whether any modal-shaped surface is up.
-    ///
-    /// **The union of what `handle_modal_key` dispatches on and what `compose_modals`
-    /// paints**, which is the only definition that cannot strand a surface. The old
-    /// `UiState::modal_active` was neither: it omitted `bug_review` and
-    /// `switch_confirm`, both of which take keys and paint, so a `/bug` inspection
-    /// screen was invisible to every predicate that asked about modals - including the
-    /// keyboard-owner and the padding decision. Deriving the layer from the union fixes
-    /// that as a side effect of asking one question.
-    pub(crate) fn modal_raised_by_fields(&self) -> bool {
-        // `wizard` is deliberately **not** here: `compose_pickers` paints it, and it
-        // takes keys through `handle_picker_key`, so it belongs to the picker rung.
-        // Listing it as a modal put it in a rung whose painter does not draw it, which
-        // is exactly the "one surface, two answers" fault this cycle removes - caught
-        // by the wizard's own paint row.
-        self.world.modal_active()
-            || self.world.overlays.has::<DialogModal>()
-            // Painted by `compose_modals` and dispatched by `handle_modal_key`, but
-            // absent from `modal_active`.
-            || self.world.bug_review.is_some()
-            || self.world.switch_confirm.is_some()
-            || self.world.command_confirm.is_some()
-    }
 }
 
 impl Chat {
@@ -214,7 +193,7 @@ impl Chat {
             self.compose_permission(viewport, width, height, modal);
         } else if let Some(modal) = self.world.overlays.get::<DialogModal>() {
             self.compose_host_dialog(viewport, width, height, modal);
-        } else if let Some(label) = &self.world.login_waiting {
+        } else if let Some(label) = self.world.overlays.get::<String>() {
             // R4: a cancellable waiting state, so a slow OAuth callback is
             // visible and interruptible instead of freezing the app.
             // Gh #398 gap 1: when the step shows a sign-in URL, the body
@@ -259,7 +238,7 @@ impl Chat {
                 &self.theme,
                 Some(2 + picker.selected.saturating_sub(start)),
             );
-        } else if let Some(grant) = &self.world.grant {
+        } else if let Some(grant) = self.world.overlays.get::<GrantPrompt>() {
             let current = vec![
                 grant.prompt.clone(),
                 String::new(),
@@ -280,7 +259,7 @@ impl Chat {
                 &body,
                 &self.theme,
             );
-        } else if let Some(review) = &self.world.bug_review {
+        } else if let Some(review) = self.world.overlays.get::<BugReview>() {
             // Gh #411 gap 2: the inspection is the gate. The body is the host's
             // rendered summary (file list, sizes, scrub counts), so the screen
             // never re-reads the session and cannot drift from what will be
@@ -296,7 +275,7 @@ impl Chat {
                 &body,
                 &self.theme,
             );
-        } else if let Some(gate) = &self.world.command_confirm {
+        } else if let Some(gate) = self.world.overlays.get::<CommandConfirm>() {
             // Gh #123: a command's question, answered like every other yes/no.
             let body = vec![
                 gate.prompt.clone(),
@@ -304,7 +283,7 @@ impl Chat {
                 "Yes [y] / No [n]".to_string(),
             ];
             overlay_box(viewport, width, height, "command", &body, &self.theme);
-        } else if let Some(switch) = &self.world.switch_confirm {
+        } else if let Some(switch) = self.world.overlays.get::<SwitchPrompt>() {
             let body = vec![
                 switch.prompt.clone(),
                 String::new(),
@@ -350,7 +329,7 @@ impl Chat {
                 &body,
                 &self.theme,
             );
-        } else if self.world.modal_open {
+        } else if self.world.overlays.has::<ExtensionModal>() {
             let trees = self
                 .world
                 .options

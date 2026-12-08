@@ -9,7 +9,10 @@ use lca_tui::engine::program_status::ProgramState;
 use lca_tui::engine::terminal::Terminal;
 
 use crate::chat::Chat;
+use crate::chat_hub::InstallConsent;
+use crate::overlays::ExtensionModal;
 use crate::state::PickerPrompt;
+use crate::state::{BugReview, CommandConfirm, GrantPrompt, SwitchPrompt};
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
 /// Every modal that means "the agent is waiting on you" (gh #369).
@@ -98,14 +101,14 @@ pub fn worlds(chat: &Chat) -> Vec<(&'static str, bool)> {
                 "permission" => chat.world.overlays.has::<PermissionModal>(),
                 "secret" => chat.world.overlays.has::<SecretPrompt>(),
                 "picker" => chat.world.overlays.has::<PickerPrompt>(),
-                "grant" => chat.world.grant.is_some(),
-                "switch_confirm" => chat.world.switch_confirm.is_some(),
-                "command_confirm" => chat.world.command_confirm.is_some(),
-                "bug_review" => chat.world.bug_review.is_some(),
+                "grant" => chat.world.overlays.has::<GrantPrompt>(),
+                "switch_confirm" => chat.world.overlays.has::<SwitchPrompt>(),
+                "command_confirm" => chat.world.overlays.has::<CommandConfirm>(),
+                "bug_review" => chat.world.overlays.has::<BugReview>(),
                 "dialog" => chat.world.overlays.has::<DialogModal>(),
-                "modal_open" => chat.world.modal_open,
-                "login_waiting" => chat.world.login_waiting.is_some(),
-                "install_consent" => chat.install_consent.is_some(),
+                "modal_open" => chat.world.overlays.has::<ExtensionModal>(),
+                "login_waiting" => chat.world.overlays.has::<String>(),
+                "install_consent" => chat.world.overlays.has::<InstallConsent>(),
                 // Unreachable while the table and this match agree, which a
                 // test enforces; an unknown name reads as "not open" so a
                 // future addition cannot panic a render.
@@ -201,7 +204,7 @@ mod tests {
         // install prompt in another window read as "still working".
         let mut chat = crate::run::tests::chat();
         assert!(!world_blocked(&chat), "nothing open, nothing blocked");
-        chat.install_consent = Some(crate::chat_hub::InstallConsent {
+        chat.world.overlays.set(crate::chat_hub::InstallConsent {
             name: "demo".to_string(),
             version: "1.0.0".to_string(),
             publisher: "Official (misaalanshori/lca)".to_string(),

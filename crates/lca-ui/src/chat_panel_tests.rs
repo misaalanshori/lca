@@ -12,6 +12,7 @@
 
 use super::*;
 use super::{chat, strip};
+use crate::overlays::ExtensionModal;
 use crate::state::PermissionModal;
 
 // ===========================================================================
@@ -346,7 +347,7 @@ fn the_panel_occupies_a_rung_without_owning_the_keyboard() {
 #[test]
 fn a_bug_review_screen_is_a_modal_layer() {
     let mut chat = chat();
-    chat.world.bug_review = Some(crate::state::BugReview {
+    chat.world.overlays.set(crate::state::BugReview {
         inspection: "bug bundle - review before sharing".to_string(),
         destination: "/tmp/bundle.zip".to_string(),
         resolve: std::sync::Arc::new(|_write| String::new()),
@@ -408,7 +409,7 @@ fn a_picker_and_an_extension_modal_together_are_the_modal_on_both_paths() {
     let mut chat = chat();
     chat.screen_mode = true;
     picker_up(&mut chat);
-    chat.world.modal_open = true;
+    chat.world.overlays.set(ExtensionModal);
 
     assert_eq!(
         chat.top_layer(),

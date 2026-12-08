@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::chat_pickers::ModelPicker;
+use crate::overlays::ExtensionModal;
 use crate::run_keybindings::keybinding_problems;
 use lca_tui::engine::terminal::FakeTerminal;
 
@@ -444,7 +445,7 @@ fn a_click_on_an_extension_button_names_its_widget_through_the_loop() {
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     switch_screen(&mut screen, true, &mut term, &mut chat);
     chat.screen_mode = true;
-    chat.world.modal_open = true;
+    chat.world.overlays.set(ExtensionModal);
     // Find the button's cell through the mapping itself, then prove
     // the loop's bytes land on it.
     let mut target = None;
@@ -755,9 +756,9 @@ fn program_status_follows_the_lifecycle() {
     chat.turn_running = true;
     turns.sync_program_status(&chat, &mut term);
     turns.sync_program_status(&chat, &mut term);
-    chat.world.modal_open = true;
+    chat.world.overlays.set(ExtensionModal);
     turns.sync_program_status(&chat, &mut term);
-    chat.world.modal_open = false;
+    chat.world.overlays.clear::<ExtensionModal>();
     chat.turn_running = false;
     turns.last_ok = Some(true);
     turns.sync_program_status(&chat, &mut term);

@@ -119,8 +119,11 @@ fn the_blocked_vocabulary_is_one_table_including_install_consent() {
         source.contains("\"install_consent\""),
         "the install-consent modal is in the vocabulary"
     );
+    // Gh #636 slice 3: the surface is a stack entry, so the reader asks the stack.
+    // The claim is unchanged: a vocabulary name with no reader would be a word that
+    // never blocks anything.
     assert!(
-        source.contains("chat.install_consent.is_some()"),
+        source.contains("chat.world.overlays.has::<InstallConsent>()"),
         "and it has a reader, so it actually counts as blocked"
     );
 }

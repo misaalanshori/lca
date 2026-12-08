@@ -4,6 +4,10 @@
 use super::chat::Chat;
 use super::ext_widgets::widget_lines;
 use super::render::{overlay_box_picker, side_panel};
+use crate::chat_extman::ExtensionManager;
+use crate::chat_hub::{ExtensionHub, InstallConsent};
+use crate::chat_mcp::McpManager;
+use crate::chat_pickers::SteppedWizard;
 use crate::chat_pickers::TRUST_OPTIONS;
 use crate::chat_pickers::{
     ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, ThemePicker,
@@ -11,7 +15,6 @@ use crate::chat_pickers::{
 };
 use crate::chat_tree::TreePicker;
 use crate::resume::ResumePicker;
-use crate::state::DialogModal;
 
 // E3: a picker owns the keyboard while open, so a slash command typed into
 // one lands in its search box. The shared hint row says what the keys do,
@@ -203,21 +206,12 @@ impl Chat {
     /// anchor. It answers the same question that function asks, in the same order:
     /// a picker (which returns early), a modal, or the side panel.
     fn has_overlay(&self) -> bool {
-        self.picker_open()
-            // Gh #123: **the same predicate `compose_overlays` paints by**, not a
-            // second list. This one asked `world.modal_active()`, which omits
-            // `bug_review`, `switch_confirm` and (now) a command's `confirm` gate -
-            // every modal `compose_modals` paints and `modal_active` does not know
-            // about. In main-screen mode that omission meant the anchor was never
-            // applied, so those modals were composited into rows the scrollback had
-            // already pushed off screen: the modal was up, owned every keystroke, and
-            // painted nowhere. Found by a real pane (`e2e_command_plan_123`), which
-            // is the only place the difference between "paints" and "is visible"
-            // shows.
-            || self.modal_raised_by_fields()
-            || self.panel_shown_now()
-            || self.world.overlays.has::<DialogModal>()
-            || self.world.wizard.is_some()
+        // Gh #636 slice 3: **every** stack entry is a modal or a picker, and
+        // `compose_overlays` paints both, so "is any surface up" is the stack's
+        // emptiness. The list this replaces kept growing (gh #123, #636 §1) because
+        // the fields could not answer it; the stack can. The panel is not a surface
+        // (it is a composited layer), so it is asked separately.
+        !self.world.overlays.is_empty() || self.panel_shown_now()
     }
 
     /// Composite the modals and the side panel over the viewport.
@@ -248,7 +242,7 @@ impl Chat {
         {
             return;
         }
-        if self.modal_raised_by_fields() {
+        if self.world.modal_active() {
             self.compose_modals(viewport, width, height);
             if top == Some(crate::layer_stack::Layer::Modal) {
                 return;
@@ -292,7 +286,7 @@ impl Chat {
         // paints above the `/settings` list it was opened from, so the list is
         // back on screen the moment the wizard closes - pi's submenu shape, and
         // the reason a cancel needs no separate "return" path.
-        if let Some(wizard) = &self.world.wizard {
+        if let Some(wizard) = self.world.overlays.get::<SteppedWizard>() {
             let title = format!("settings · {}", wizard.opener_key);
             let body = wizard.body();
             let hint = wizard.hint();
@@ -756,7 +750,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(consent) = &self.install_consent {
+        if let Some(consent) = self.world.overlays.get::<InstallConsent>() {
             // #227: the install-consent step names publisher, exact
             // origin, artifact ref, and declared capabilities before
             // anything is written (FR-PERM-2).
@@ -789,7 +783,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(hub) = &self.extension_hub {
+        if let Some(hub) = self.world.overlays.get::<ExtensionHub>() {
             let mut body = vec![
                 self.caret_row(
                     "  filter: ",
@@ -851,7 +845,7 @@ impl Chat {
         // Gh #418 Phase G: the `/mcp` manager modal. Before the `/ext` manager
         // so a session that somehow opened both shows MCP (it is the one whose
         // actions can be destructive).
-        if let Some(manager) = &self.mcp_manager {
+        if let Some(manager) = self.world.overlays.get::<McpManager>() {
             // Gh #398 gap 1: the sign-in screen's URL is the second wrapped-URL
             // trap over SSH, so it gets the same copy hint (and the same in-place
             // confirmation) as the login wait.
@@ -884,7 +878,7 @@ impl Chat {
             );
             return true;
         }
-        if let Some(manager) = &self.extension_manager {
+        if let Some(manager) = self.world.overlays.get::<ExtensionManager>() {
             let mut body = vec![String::new()];
             let mut last_section = String::new();
             for (row, entry) in manager.rows.iter().enumerate() {

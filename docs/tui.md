@@ -6,13 +6,34 @@ ours) and ADR-0038 (steering); the keys a reader presses are in
 *behavioural* rules the interface guarantees, each of which is enforced by a
 function and pinned by rows. When one of them changes, this page changes with it.
 
-## One overlay order
+## One overlay order, and one stack
 
 Every overlay is named once, bottom first, in `crates/lca-ui/src/overlays.rs`
 (`OVERLAYS`), and everything derives from it: which surface is on top
 (`Chat::top_overlay`), which `Layer` rung it belongs to (`OverlayKind::layer`),
 and what a tab switch dismisses (`overlay_registry::close_tab_overlays`, which
 runs each surface's own canceller rather than clearing a field).
+
+**The storage is one stack.** `crates/lca-ui/src/overlay_stack.rs` holds
+`OverlayStack` - a `BTreeMap<OverlayKind, Overlay>` on `UiState` - whose entries
+are one enum carrying each surface's own state, keyed by the table's kind. Three
+consequences are properties of the type rather than of a convention:
+
+- **a surface exists at most once.** A kind occupies one slot; `push`ing a
+  second of the same kind replaces the first and hands the displaced payload
+  back (so a caller holding a responder can answer it instead of dropping it);
+- **the order is the table's, by construction.** `OverlayKind`'s `Ord` reads
+  `OVERLAYS`' positions, so `top()` is the highest occupied kind and no consumer
+  re-derives a comparison; a `BTreeMap` of it is ordered the moment it exists;
+- **"anything open" is `!is_empty()`, and the surface below is a question.**
+  `permission` over `secret` closes back to `secret`, not to a stale answer.
+
+`Search` (a readout over the transcript with its own match corpus) and `Panel` (a
+composited layer that owns no keyboard) are kinds in the table but **not** stack
+entries: a readout is not a question and a panel is not a surface. The close
+cleanup stays in `overlays::dismiss`, which takes the payload out of the stack and
+runs that surface's handler - the stack itself knows nothing about cancelling an
+OAuth listener or answering a permission worker.
 
 Two consequences are worth stating because they used to be false:
 

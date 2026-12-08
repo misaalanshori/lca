@@ -3,6 +3,7 @@
 //! overlay journeys.
 
 use super::{chat, options};
+use crate::chat_hub::ExtensionHub;
 use crate::chat_hub::{HubData, InstallConsent};
 use std::sync::Arc;
 
@@ -48,8 +49,8 @@ fn hub_chat() -> (
 fn hub_opens_with_sections_and_provenance() {
     let (mut chat, _) = hub_chat();
     chat.dispatch_extensions();
-    assert!(chat.extension_hub.is_some(), "the hub opens");
-    let hub = chat.extension_hub.as_mut().expect("hub");
+    assert!(chat.world.overlays.has::<ExtensionHub>(), "the hub opens");
+    let hub = chat.world.overlays.get_mut::<ExtensionHub>().expect("hub");
     hub.drain_hub();
     assert!(!hub.loading, "rows settle the loader");
     assert_eq!(hub.matches.len(), 3);
@@ -64,13 +65,17 @@ fn hub_opens_with_sections_and_provenance() {
 fn hub_filter_enter_consent_and_approve() {
     let (mut chat, confirmed) = hub_chat();
     chat.dispatch_extensions();
-    chat.extension_hub.as_mut().expect("hub").drain_hub();
+    chat.world
+        .overlays
+        .get_mut::<ExtensionHub>()
+        .expect("hub")
+        .drain_hub();
     // Filter to the custom row.
     for c in "acme".chars() {
         chat.handle_extension_hub_key(&c.to_string(), None);
     }
     {
-        let hub = chat.extension_hub.as_ref().expect("hub");
+        let hub = chat.world.overlays.get::<ExtensionHub>().expect("hub");
         assert_eq!(hub.matches.len(), 1);
         assert_eq!(
             hub.selected_row().map(|row| row.name.as_str()),
@@ -79,14 +84,22 @@ fn hub_filter_enter_consent_and_approve() {
     }
     // Enter opens consent with the row's provenance and capabilities.
     chat.handle_extension_hub_key("", Some("enter"));
-    let consent = chat.install_consent.clone().expect("consent opens");
+    let consent = chat
+        .world
+        .overlays
+        .get::<InstallConsent>()
+        .cloned()
+        .expect("consent opens");
     assert_eq!(consent.name, "acme-deploy");
     assert!(consent.publisher.contains("[third-party]"));
     assert_eq!(consent.artifact_ref, "ghcr.io/acme/deploy:1.2.0");
     assert_eq!(consent.capabilities, vec!["process"]);
     // Approve fires the host install with the same data.
     chat.handle_install_consent_key("", Some("enter"));
-    assert!(chat.install_consent.is_none(), "consent settles");
+    assert!(
+        !chat.world.overlays.has::<InstallConsent>(),
+        "consent settles"
+    );
     let confirmed = confirmed
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -108,14 +121,24 @@ fn hub_filter_enter_consent_and_approve() {
 fn hub_deny_returns_without_firing() {
     let (mut chat, confirmed) = hub_chat();
     chat.dispatch_extensions();
-    chat.extension_hub.as_mut().expect("hub").drain_hub();
+    chat.world
+        .overlays
+        .get_mut::<ExtensionHub>()
+        .expect("hub")
+        .drain_hub();
     // Down to the first available row, then Enter opens consent.
     chat.handle_extension_hub_key("", Some("down"));
     chat.handle_extension_hub_key("", Some("enter"));
-    assert!(chat.install_consent.is_some());
+    assert!(chat.world.overlays.has::<InstallConsent>());
     chat.handle_install_consent_key("", Some("escape"));
-    assert!(chat.install_consent.is_none(), "consent dismisses");
-    assert!(chat.extension_hub.is_some(), "the hub stays open");
+    assert!(
+        !chat.world.overlays.has::<InstallConsent>(),
+        "consent dismisses"
+    );
+    assert!(
+        chat.world.overlays.has::<ExtensionHub>(),
+        "the hub stays open"
+    );
     assert!(
         confirmed
             .lock()
@@ -125,7 +148,7 @@ fn hub_deny_returns_without_firing() {
     );
     // Esc closes the hub itself.
     chat.handle_extension_hub_key("", Some("escape"));
-    assert!(chat.extension_hub.is_none(), "esc closes");
+    assert!(!chat.world.overlays.has::<ExtensionHub>(), "esc closes");
 }
 
 // Verifies: #227 - Enter on an installed row reports instead of
@@ -134,9 +157,16 @@ fn hub_deny_returns_without_firing() {
 fn hub_enter_on_installed_reports() {
     let (mut chat, confirmed) = hub_chat();
     chat.dispatch_extensions();
-    chat.extension_hub.as_mut().expect("hub").drain_hub();
+    chat.world
+        .overlays
+        .get_mut::<ExtensionHub>()
+        .expect("hub")
+        .drain_hub();
     chat.handle_extension_hub_key("", Some("enter"));
-    assert!(chat.install_consent.is_none(), "no consent for installed");
+    assert!(
+        !chat.world.overlays.has::<InstallConsent>(),
+        "no consent for installed"
+    );
     assert!(
         confirmed
             .lock()
@@ -223,13 +253,18 @@ const NAVIGATION_SEQUENCES: &[(&str, &str)] = &[
 fn open_hub() -> crate::chat::Chat {
     let (mut chat, _confirmed) = hub_chat();
     chat.dispatch_extensions();
-    chat.extension_hub.as_mut().expect("hub").drain_hub();
+    chat.world
+        .overlays
+        .get_mut::<ExtensionHub>()
+        .expect("hub")
+        .drain_hub();
     chat
 }
 
 fn query_of(chat: &crate::chat::Chat) -> String {
-    chat.extension_hub
-        .as_ref()
+    chat.world
+        .overlays
+        .get::<ExtensionHub>()
         .expect("hub stays open")
         .query
         .clone()
@@ -255,7 +290,13 @@ fn a_navigation_key_does_not_type_into_the_filter() {
     }
     // The issue's own symptom: several presses left `[[[`, matching nothing.
     assert!(
-        chat.extension_hub.as_ref().expect("hub").matches.len() > 1,
+        chat.world
+            .overlays
+            .get::<ExtensionHub>()
+            .expect("hub")
+            .matches
+            .len()
+            > 1,
         "and the catalog is not empty-filtered into nothing"
     );
 }
@@ -331,7 +372,7 @@ fn backspace_and_enter_still_work_after_the_fix() {
     }
     chat.handle_extension_hub_key("", Some("enter"));
     assert!(
-        chat.install_consent.is_some(),
+        chat.world.overlays.has::<InstallConsent>(),
         "Enter opens consent for the filtered row"
     );
 }

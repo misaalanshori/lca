@@ -295,7 +295,7 @@ impl OverlayStack {
     }
 
     /// Remove `value`'s surface and hand its payload back **without** running
-    /// any cleanup. The close path is [`crate::overlays::dismiss`], which takes
+    /// any cleanup. The close path is `overlays::dismiss`, which takes
     /// the payload out and runs that surface's handler; this is the key
     /// handler's "take it, mutate it, push it back" idiom.
     pub fn take<T: OverlayPayload>(&mut self) -> Option<T> {

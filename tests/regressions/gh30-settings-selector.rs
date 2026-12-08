@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use lca_protocol::CommandEffect;
 use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::engine::text::strip_terminal_sequences;
-use lca_ui::overlays::{SettingsPicker, ThemePicker, ThinkingPicker};
+use lca_ui::overlays::{SettingsPicker, SteppedWizard, ThemePicker, ThinkingPicker};
 use lca_ui::state::{SettingRow, UiHooks};
 use lca_ui::{Chat, UiOptions};
 
@@ -296,7 +296,7 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
         .selected = lca_ui::RawIdx(2);
     chat.handle_key("\r");
     assert!(
-        chat.world.wizard.is_some(),
+        chat.world.overlays.has::<SteppedWizard>(),
         "the thinking row opens the stepped wizard"
     );
     assert!(
@@ -312,8 +312,8 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
     chat.handle_key("\r"); // step 1 -> step 2
     let level = chat
         .world
-        .wizard
-        .as_ref()
+        .overlays
+        .get::<SteppedWizard>()
         .and_then(|wizard| wizard.current())
         .and_then(|step| step.values.first().cloned());
     if let Some(level) = level {
@@ -334,7 +334,10 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
         // A provider that declares no levels: the wizard opens, offers nothing,
         // and commits nothing. Cancelling is the only sensible outcome.
         chat.handle_key("\x1b");
-        assert!(chat.world.wizard.is_none(), "the wizard closes on esc");
+        assert!(
+            !chat.world.overlays.has::<SteppedWizard>(),
+            "the wizard closes on esc"
+        );
     }
 }
 

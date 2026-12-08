@@ -301,8 +301,10 @@ fn the_escape_arm_cancels_instead_of_committing() {
         "crates/lca-ui/src/chat_keys.rs",
         "crates/lca-ui/src/chat_modal_keys.rs",
     ]);
+    // Gh #636 slice 3: the wizard is a stack entry, so its key arm takes it from
+    // the stack. The claim is unchanged: escape is its own arm and never commits.
     let wizard = keys
-        .split("self.world.wizard.take()")
+        .split("self.world.overlays.take::<SteppedWizard>()")
         .nth(1)
         .and_then(|rest| {
             rest.split("if let Some(mut picker) = self.world.overlays.take::<SettingsPicker>()")

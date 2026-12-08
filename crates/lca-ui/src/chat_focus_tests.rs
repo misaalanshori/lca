@@ -17,6 +17,7 @@
 use super::{chat, options};
 use crate::chat_focus::{Field, Focus};
 use crate::chat_hub::ExtensionHub;
+use crate::chat_mcp::McpManager;
 use crate::chat_pickers::{ModelPicker, SettingsPicker, TreeFilter, TreePicker};
 use crate::state::{DialogExchange, DialogModal, SecretPrompt, SettingRow};
 use lca_protocol::UiDialog;
@@ -153,7 +154,7 @@ fn tree_chat() -> crate::chat::Chat {
 fn hub_chat() -> crate::chat::Chat {
     let mut chat = colored_chat();
     let rows = crate::chat_hub::fixture_rows();
-    chat.extension_hub = Some(ExtensionHub::loading(rows));
+    chat.world.overlays.set(ExtensionHub::loading(rows));
     chat
 }
 
@@ -390,7 +391,7 @@ fn the_transcript_search_owns_the_single_marker() {
 #[test]
 fn the_mcp_redirect_field_owns_the_single_marker() {
     let mut chat = colored_chat();
-    chat.mcp_manager = Some(crate::chat_mcp::McpManager::ready(
+    chat.world.overlays.set(crate::chat_mcp::McpManager::ready(
         vec![crate::McpServerRow {
             name: "idp".into(),
             state: "needs sign-in".into(),
@@ -403,7 +404,7 @@ fn the_mcp_redirect_field_owns_the_single_marker() {
     ));
     // The sign-in screen is the one manager screen with a text field; open it
     // directly so the row does not depend on the detail-then-enter journey.
-    if let Some(manager) = chat.mcp_manager.as_mut() {
+    if let Some(manager) = chat.world.overlays.get_mut::<McpManager>() {
         manager.screen = crate::chat_mcp::McpScreen::SignIn {
             server: "idp".into(),
             url: Some("https://example.invalid/authorize".into()),

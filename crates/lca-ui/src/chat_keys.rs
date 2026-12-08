@@ -2,6 +2,7 @@
 //! Each picker owns the keyboard while open (FR-UI-16/17, R1/R2/R9, S8).
 
 use super::chat::Chat;
+use crate::chat_mcp::McpManager;
 
 /// Which way the fullscreen viewport was asked to jump (gh #375 gap 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +91,7 @@ impl Chat {
         // was: a waiting screen is not a question, and its copy target is the URL.
         match self.top_layer() {
             Some(crate::layer_stack::Layer::Panel) | None => {}
-            Some(_) if self.world.login_waiting.is_none() => return false,
+            Some(_) if !self.world.overlays.has::<String>() => return false,
             Some(_) => {}
         }
         self.keybindings.matches(data, "app.message.copy")
@@ -100,7 +101,7 @@ impl Chat {
     /// (gh #398 gap 1): the `/mcp` modal's URL is a second wrapped-URL trap
     /// over SSH, and it is the same bytes the login wait copies.
     pub fn mcp_sign_in_url(&self) -> Option<String> {
-        let manager = self.mcp_manager.as_ref()?;
+        let manager = self.world.overlays.get::<McpManager>()?;
         match &manager.screen {
             crate::chat_mcp::McpScreen::SignIn { url: Some(url), .. } if !url.is_empty() => {
                 Some(url.clone())

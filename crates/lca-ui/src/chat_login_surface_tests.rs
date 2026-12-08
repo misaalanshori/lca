@@ -23,6 +23,7 @@ use super::*;
 use super::{chat, strip};
 use crate::state::PickerPrompt;
 use crate::state::SecretPrompt;
+use crate::state::{GrantPrompt, SwitchPrompt};
 
 /// One picker row, enough to raise the login picker.
 fn a_row() -> PickerOption {
@@ -70,9 +71,9 @@ fn a_pending_step_does_not_land_in_another_modal() {
         !chat.world.overlays.has::<SecretPrompt>(),
         "and no other login surface stacks"
     );
-    assert!(chat.world.grant.is_none());
-    assert!(chat.world.switch_confirm.is_none());
-    assert!(chat.world.login_waiting.is_none());
+    assert!(!chat.world.overlays.has::<GrantPrompt>());
+    assert!(!chat.world.overlays.has::<SwitchPrompt>());
+    assert!(!chat.world.overlays.has::<String>());
     // The trail: **replaced, not preserved** - a `Message` ends the flow, so
     // what happened is spilled to the transcript and the modal's list is
     // cleared. A continuation (below) keeps it.
@@ -110,7 +111,10 @@ fn a_grant_does_not_stack_on_the_picker_that_opened_it() {
         prompt: "add it as an ad hoc grant?".into(),
     });
 
-    assert!(chat.world.grant.is_some(), "the grant owns the screen now");
+    assert!(
+        chat.world.overlays.has::<GrantPrompt>(),
+        "the grant owns the screen now"
+    );
     assert!(
         !chat.world.overlays.has::<PickerPrompt>(),
         "the picker that opened the flow is closed, not stacked under the grant"
@@ -142,7 +146,7 @@ fn a_continuation_keeps_the_trail_and_replaces_only_the_surface() {
     });
     assert!(chat.world.overlays.has::<SecretPrompt>());
     assert!(
-        chat.world.login_waiting.is_none(),
+        !chat.world.overlays.has::<String>(),
         "one surface at a time: the paste field replaced the waiting screen"
     );
     assert!(

@@ -4,11 +4,12 @@
 
 use super::chat::Chat;
 use crate::state::Action;
+use crate::state::{BugReview, CommandConfirm, GrantPrompt, SwitchPrompt};
 
 impl Chat {
     /// The ad hoc `net` grant confirm, while open.
     pub(super) fn handle_login_grant(&mut self, key: Option<&str>) -> Option<Action> {
-        let prompt = self.world.grant.take()?;
+        let prompt = self.world.overlays.take::<GrantPrompt>()?;
         match key {
             Some("y" | "Y" | "enter") => {
                 let message = self.world.options.confirm_login_grant.as_ref().map_or_else(
@@ -20,7 +21,9 @@ impl Chat {
             Some("n" | "N" | "escape") => {
                 self.end_login_with(&format!("kept {} without the ad hoc grant", prompt.host));
             }
-            _ => self.world.grant = Some(prompt),
+            _ => {
+                self.world.overlays.set(prompt);
+            }
         }
         Some(Action::Continue)
     }
@@ -34,7 +37,7 @@ impl Chat {
     /// staging directory; a half-written bundle left in `/tmp` is exactly the
     /// accident this prevents.
     pub(super) fn handle_bug_review(&mut self, key: Option<&str>) -> Option<Action> {
-        let review = self.world.bug_review.take()?;
+        let review = self.world.overlays.take::<BugReview>()?;
         match key {
             Some("y" | "Y" | "enter") => {
                 let notice = (review.resolve)(true);
@@ -45,7 +48,9 @@ impl Chat {
                 self.say(crate::state::sanitize_block(&notice));
             }
             // Every other key keeps the screen up: the user is reading it.
-            _ => self.world.bug_review = Some(review),
+            _ => {
+                self.world.overlays.set(review);
+            }
         }
         Some(Action::Continue)
     }
@@ -56,7 +61,7 @@ impl Chat {
     /// order); no drops it. Either way the command is done, and a decline is a
     /// **normal** outcome - it is not an error, so nothing here paints one.
     pub(super) fn handle_command_confirm(&mut self, key: Option<&str>) -> Option<Action> {
-        let gate = self.world.command_confirm.take()?;
+        let gate = self.world.overlays.take::<CommandConfirm>()?;
         match key {
             Some("y" | "Y" | "enter") => {
                 let action = self.run_command_effects(gate.rest);
@@ -72,14 +77,16 @@ impl Chat {
             }
             // Every other key keeps the question up: a gate that guesses is not a
             // gate.
-            _ => self.world.command_confirm = Some(gate),
+            _ => {
+                self.world.overlays.set(gate);
+            }
         }
         Some(Action::Continue)
     }
 
     /// The provider-switch confirm, while open (gh #177).
     pub(super) fn handle_switch_confirm(&mut self, key: Option<&str>) -> Option<Action> {
-        let prompt = self.world.switch_confirm.take()?;
+        let prompt = self.world.overlays.take::<SwitchPrompt>()?;
         match key {
             Some("y" | "Y" | "enter") => {
                 let message = self.world.options.confirm_switch.as_ref().map_or_else(
@@ -91,7 +98,9 @@ impl Chat {
             Some("n" | "N" | "escape") => {
                 self.say("staying with the current provider".to_string());
             }
-            _ => self.world.switch_confirm = Some(prompt),
+            _ => {
+                self.world.overlays.set(prompt);
+            }
         }
         Some(Action::Continue)
     }

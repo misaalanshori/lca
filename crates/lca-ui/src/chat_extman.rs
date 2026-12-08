@@ -106,12 +106,12 @@ impl Chat {
             self.say("extensions are not available in this host".to_string());
             return;
         };
-        self.extension_manager = Some(ExtensionManager::ready(list()));
+        self.world.overlays.set(ExtensionManager::ready(list()));
     }
 
     /// Whether the manager owns the keyboard.
     pub fn ext_manager_open(&self) -> bool {
-        self.extension_manager.is_some()
+        self.world.overlays.has::<ExtensionManager>()
     }
 
     /// The `/ext` entry.
@@ -127,24 +127,24 @@ impl Chat {
         _data: &str,
         key: Option<&str>,
     ) -> Option<Action> {
-        let mut manager = self.extension_manager.take()?;
+        let mut manager = self.world.overlays.take::<ExtensionManager>()?;
         match key {
             Some("escape") => None,
             Some("up") => {
                 manager.selected = manager.selected.saturating_sub(1);
-                self.extension_manager = Some(manager);
+                self.world.overlays.set(manager);
                 None
             }
             Some("down") => {
                 if !manager.rows.is_empty() {
                     manager.selected = (manager.selected + 1).min(manager.rows.len() - 1);
                 }
-                self.extension_manager = Some(manager);
+                self.world.overlays.set(manager);
                 None
             }
             Some("enter") => {
                 let row = manager.rows.get(manager.selected).cloned();
-                self.extension_manager = Some(manager);
+                self.world.overlays.set(manager);
                 match row {
                     Some(ManagedRow::Strategy { name, .. }) => {
                         self.pick_managed_strategy(name);
@@ -157,7 +157,7 @@ impl Chat {
                 None
             }
             _ => {
-                self.extension_manager = Some(manager);
+                self.world.overlays.set(manager);
                 None
             }
         }
@@ -189,14 +189,15 @@ impl Chat {
             return;
         };
         let selected = self
-            .extension_manager
-            .as_ref()
+            .world
+            .overlays
+            .get::<ExtensionManager>()
             .map(|manager| manager.selected)
             .unwrap_or(0);
         let mut manager = ExtensionManager::ready(list());
         if !manager.rows.is_empty() {
             manager.selected = selected.min(manager.rows.len() - 1);
         }
-        self.extension_manager = Some(manager);
+        self.world.overlays.set(manager);
     }
 }

@@ -388,7 +388,7 @@ fn a_pre_wrapped_cli_label_renders_as_a_real_link() {
 fn mcp_signin_with(url: &str) -> Chat {
     use crate::chat_mcp::{McpManager, McpScreen};
     let mut chat = chat();
-    chat.mcp_manager = Some(McpManager {
+    chat.world.overlays.set(McpManager {
         screen: McpScreen::SignIn {
             server: "remote".to_string(),
             url: Some(url.to_string()),
@@ -458,7 +458,7 @@ fn the_mcp_sign_in_screen_names_the_copy_key_and_confirms_in_place() {
 fn an_mcp_sign_in_screen_without_a_url_offers_no_hint() {
     use crate::chat_mcp::{McpManager, McpScreen};
     let mut chat = chat();
-    chat.mcp_manager = Some(McpManager {
+    chat.world.overlays.set(McpManager {
         screen: McpScreen::SignIn {
             server: "remote".to_string(),
             url: None,

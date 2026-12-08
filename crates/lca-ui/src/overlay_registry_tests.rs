@@ -11,6 +11,9 @@
 
 use super::*;
 use super::{options, strip};
+use crate::chat_extman::ExtensionManager;
+use crate::chat_hub::{ExtensionHub, InstallConsent};
+use crate::chat_mcp::McpManager;
 use crate::state::PickerPrompt;
 use std::sync::Arc;
 
@@ -90,11 +93,11 @@ fn two_tabs() -> Chat {
 fn the_extension_hub_is_gone_after_a_tab_switch() {
     let mut chat = two_tabs();
     chat.dispatch_extensions();
-    assert!(chat.extension_hub.is_some(), "the hub opened");
+    assert!(chat.world.overlays.has::<ExtensionHub>(), "the hub opened");
     chat.select_tab(1);
     assert_eq!(chat.active_tab, 1, "the switch happened");
     assert!(
-        chat.extension_hub.is_none(),
+        !chat.world.overlays.has::<ExtensionHub>(),
         "the hub belongs to the tab that opened it"
     );
 }
@@ -104,10 +107,13 @@ fn the_extension_hub_is_gone_after_a_tab_switch() {
 fn the_extension_manager_is_gone_after_a_tab_switch() {
     let mut chat = two_tabs();
     chat.open_extension_manager();
-    assert!(chat.extension_manager.is_some(), "the manager opened");
+    assert!(
+        chat.world.overlays.has::<ExtensionManager>(),
+        "the manager opened"
+    );
     chat.select_tab(1);
     assert!(
-        chat.extension_manager.is_none(),
+        !chat.world.overlays.has::<ExtensionManager>(),
         "the manager belongs to the tab that opened it"
     );
 }
@@ -116,7 +122,7 @@ fn the_extension_manager_is_gone_after_a_tab_switch() {
 #[test]
 fn an_install_consent_is_gone_after_a_tab_switch() {
     let mut chat = two_tabs();
-    chat.install_consent = Some(crate::chat_hub::InstallConsent {
+    chat.world.overlays.set(crate::chat_hub::InstallConsent {
         name: "word-count".to_string(),
         version: "1.0.0".to_string(),
         publisher: "Official (misaalanshori/lca)".to_string(),
@@ -126,7 +132,7 @@ fn an_install_consent_is_gone_after_a_tab_switch() {
     });
     chat.select_tab(1);
     assert!(
-        chat.install_consent.is_none(),
+        !chat.world.overlays.has::<InstallConsent>(),
         "the consent prompt belongs to the tab that opened it"
     );
 }
@@ -142,10 +148,12 @@ fn an_install_consent_is_gone_after_a_tab_switch() {
 #[test]
 fn the_mcp_manager_is_gone_after_a_tab_switch() {
     let mut chat = two_tabs();
-    chat.mcp_manager = Some(crate::chat_mcp::McpManager::ready(Vec::new(), Vec::new()));
+    chat.world
+        .overlays
+        .set(crate::chat_mcp::McpManager::ready(Vec::new(), Vec::new()));
     chat.select_tab(1);
     assert!(
-        chat.mcp_manager.is_none(),
+        !chat.world.overlays.has::<McpManager>(),
         "the MCP manager belongs to the tab that opened it"
     );
 }
@@ -159,7 +167,9 @@ fn the_mcp_manager_is_gone_after_a_tab_switch() {
 #[test]
 fn world_overlays_are_gone_after_a_tab_switch() {
     let mut chat = two_tabs();
-    chat.world.login_waiting = Some("signing in to anthropic…".to_string());
+    chat.world
+        .overlays
+        .set("signing in to anthropic…".to_string());
     chat.world.overlays.set(crate::state::PickerPrompt {
         options: vec![crate::state::PickerOption {
             provider: "anthropic".to_string(),
@@ -172,7 +182,7 @@ fn world_overlays_are_gone_after_a_tab_switch() {
     chat.world.panel_open = true;
     chat.select_tab(1);
     assert!(
-        chat.world.login_waiting.is_none(),
+        !chat.world.overlays.has::<String>(),
         "a waiting step does not follow you to another tab"
     );
     assert!(
@@ -260,7 +270,7 @@ fn a_tab_switch_abandons_an_install_consent_and_installs_nothing() {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push(consent.name.clone());
         }));
-    chat.install_consent = Some(crate::chat_hub::InstallConsent {
+    chat.world.overlays.set(crate::chat_hub::InstallConsent {
         name: "word-count".to_string(),
         version: "1.0.0".to_string(),
         publisher: "Official (misaalanshori/lca)".to_string(),
@@ -310,7 +320,7 @@ fn a_tab_switch_abandons_an_install_consent_and_installs_nothing() {
 #[test]
 fn reload_does_not_dismiss_an_open_consent() {
     let mut chat = two_tabs();
-    chat.install_consent = Some(crate::chat_hub::InstallConsent {
+    chat.world.overlays.set(crate::chat_hub::InstallConsent {
         name: "word-count".to_string(),
         version: "1.0.0".to_string(),
         publisher: "p".to_string(),
@@ -339,7 +349,7 @@ fn reload_does_not_dismiss_an_open_consent() {
         "the row actually reached the reload hook"
     );
     assert!(
-        chat.install_consent.is_some(),
+        chat.world.overlays.has::<InstallConsent>(),
         "a reload is not a navigation: the question stays open"
     );
 }
@@ -351,8 +361,11 @@ fn reload_does_not_dismiss_an_open_consent() {
 fn closing_a_tab_closes_the_overlays() {
     let mut chat = two_tabs();
     chat.dispatch_extensions();
-    assert!(chat.extension_hub.is_some(), "the hub opened");
+    assert!(chat.world.overlays.has::<ExtensionHub>(), "the hub opened");
     chat.close_tab();
     assert_eq!(chat.tabs.len(), 1, "the tab closed");
-    assert!(chat.extension_hub.is_none(), "and its overlay went with it");
+    assert!(
+        !chat.world.overlays.has::<ExtensionHub>(),
+        "and its overlay went with it"
+    );
 }

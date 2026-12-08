@@ -394,14 +394,6 @@ pub struct Chat {
     color_support: crate::theme::ColorSupport,
     /// The startup colour query's lifecycle (gh #379 gap 1).
     theme_query: crate::theme_query::ThemeQuery,
-    /// The open `/extensions` hub, when any (#227).
-    pub extension_hub: Option<crate::chat_hub::ExtensionHub>,
-    /// The open `/ext` manager, when it owns the keyboard (gh #3).
-    pub extension_manager: Option<crate::chat_extman::ExtensionManager>,
-    /// The open `/mcp` manager, when it owns the keyboard (gh #418 Phase G).
-    pub mcp_manager: Option<crate::chat_mcp::McpManager>,
-    /// A pending install-consent step (#227): the hub stays behind it.
-    pub install_consent: Option<crate::chat_hub::InstallConsent>,
     /// Where the launch is in its sequence (gh #636 §2). `AwaitingTrust` means
     /// the folder-trust question is unanswered and everything the launch asked
     /// for is queued behind it, so a picker cannot be opened over the question.
@@ -633,10 +625,6 @@ impl Chat {
             color_support: session_support,
             terminal_bg: None,
             theme_query: crate::theme_query::ThemeQuery::new(),
-            extension_hub: None,
-            extension_manager: None,
-            mcp_manager: None,
-            install_consent: None,
             startup: if trust_prompt {
                 crate::startup::StartupGate::awaiting()
             } else {

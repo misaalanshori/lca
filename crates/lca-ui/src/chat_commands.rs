@@ -120,7 +120,9 @@ impl Chat {
                 values: offered,
             },
         ];
-        self.world.wizard = Some(crate::chat_pickers::SteppedWizard::new("thinking", steps));
+        self.world
+            .overlays
+            .set(crate::chat_pickers::SteppedWizard::new("thinking", steps));
     }
 
     /// The models the thinking wizard's first step offers: the host's list when
@@ -237,7 +239,9 @@ impl Chat {
                 // gets its one-shot bundle.
                 if let Some(stage) = self.world.options.hooks.stage_bug.clone() {
                     match stage() {
-                        Ok(review) => self.world.bug_review = Some(review),
+                        Ok(review) => {
+                            self.world.overlays.set(review);
+                        }
                         Err(err) => self.say(crate::state::sanitize_block(&err)),
                     }
                 }

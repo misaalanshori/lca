@@ -10,6 +10,7 @@
 //! about the gate, not the redaction.
 
 use super::{chat, strip};
+use crate::state::BugReview;
 use std::sync::Arc;
 
 // ---------------------------------------------------------------------
@@ -52,7 +53,7 @@ fn bug_opens_an_inspection_screen_before_writing() {
     }
     chat.handle_key("\r");
     assert!(
-        chat.world.bug_review.is_some(),
+        chat.world.overlays.has::<BugReview>(),
         "the inspection is open, and nothing was written yet"
     );
     assert!(
@@ -95,7 +96,7 @@ fn confirming_the_bug_inspection_writes_it() {
     chat.handle_key("\r");
     chat.handle_key("y");
     assert!(
-        chat.world.bug_review.is_none(),
+        !chat.world.overlays.has::<BugReview>(),
         "the screen closes on a confirm"
     );
     assert_eq!(
@@ -127,7 +128,10 @@ fn cancelling_the_bug_inspection_writes_nothing() {
     // The raw ESC byte, not the word: `parse_key` maps the byte, and the editor
     // would otherwise eat the literal string.
     chat.handle_key("");
-    assert!(chat.world.bug_review.is_none(), "escape closes the screen");
+    assert!(
+        !chat.world.overlays.has::<BugReview>(),
+        "escape closes the screen"
+    );
     assert_eq!(
         *confirmed.lock().unwrap_or_else(|p| p.into_inner()),
         Some(false),
@@ -159,7 +163,7 @@ fn an_unrelated_key_keeps_the_inspection_open() {
     for key in ["a", "down", "left", "enter"] {
         chat.handle_key(key);
         assert!(
-            chat.world.bug_review.is_some(),
+            chat.world.overlays.has::<BugReview>(),
             "{key:?} must keep the screen up, not answer for the user"
         );
     }

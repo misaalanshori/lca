@@ -26,6 +26,8 @@
 use lca_tui::engine::core::CURSOR_MARKER;
 
 use super::chat::Chat;
+use crate::chat_hub::ExtensionHub;
+use crate::chat_mcp::McpManager;
 use crate::chat_pickers::{ModelPicker, SettingsPicker};
 use crate::chat_tree::TreePicker;
 use crate::resume::ResumePicker;
@@ -164,14 +166,19 @@ impl Chat {
         if self.world.overlays.has::<ModelPicker>() {
             return Some(Field::ModelSearch);
         }
-        if self.extension_hub.is_some() {
+        if self.world.overlays.has::<ExtensionHub>() {
             return Some(Field::ExtensionFilter);
         }
         // `/mcp` sign-in is the one manager screen with a field; every other
         // screen navigates by key.
-        if self.mcp_manager.as_ref().is_some_and(|manager| {
-            matches!(manager.screen, crate::chat_mcp::McpScreen::SignIn { .. })
-        }) {
+        if self
+            .world
+            .overlays
+            .get::<McpManager>()
+            .is_some_and(|manager| {
+                matches!(manager.screen, crate::chat_mcp::McpScreen::SignIn { .. })
+            })
+        {
             return Some(Field::McpRedirect);
         }
         None

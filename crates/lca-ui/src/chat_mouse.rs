@@ -11,11 +11,16 @@ use super::chat::Chat;
 use super::chat_pickers::TRUST_OPTIONS;
 use super::ext_widgets::{ButtonHit, widget_render};
 use super::render::{TOOLTIP_MAX_WIDTH, paint_tooltip, tooltip_lines, tooltip_place};
+use crate::chat_extman::ExtensionManager;
+use crate::chat_hub::ExtensionHub;
+use crate::chat_mcp::McpManager;
+use crate::chat_pickers::SteppedWizard;
 use crate::chat_pickers::{
     ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, ThemePicker,
     ThinkingPicker, TrustPicker,
 };
 use crate::chat_tree::TreePicker;
+use crate::overlays::ExtensionModal;
 use crate::resume::ResumePicker;
 use crate::state::DialogModal;
 use crate::transcript::EntryHit;
@@ -72,7 +77,7 @@ impl Chat {
         if self.world.overlays.has::<DialogModal>() {
             return Some(ExtClick::Swallowed);
         }
-        if self.world.modal_open
+        if self.world.overlays.has::<ExtensionModal>()
             && let Some(hit) = self.click_modal(col, row, width, height)
         {
             return Some(hit);
@@ -280,7 +285,7 @@ impl Chat {
             }
             return true;
         }
-        if self.world.modal_open {
+        if self.world.overlays.has::<ExtensionModal>() {
             self.bump_scroll("modal", delta);
             self.send_ext_input("modal", &lca_protocol::UiInput::Scroll { delta });
             return true;
@@ -752,18 +757,18 @@ impl Chat {
         // hit-box (slice 1) but no arm here, so a press on a hub row or an
         // `/ext` row previewed nothing and the release's `Enter` acted on
         // whatever row was highlighted before the click - the wrong extension.
-        if let Some(wizard) = &self.world.wizard {
+        if let Some(wizard) = self.world.overlays.get::<SteppedWizard>() {
             return wizard.current;
         }
-        if let Some(manager) = &self.mcp_manager
+        if let Some(manager) = self.world.overlays.get::<McpManager>()
             && matches!(manager.screen, crate::chat_mcp::McpScreen::List)
         {
             return manager.selected;
         }
-        if let Some(manager) = &self.extension_manager {
+        if let Some(manager) = self.world.overlays.get::<ExtensionManager>() {
             return manager.selected;
         }
-        if let Some(hub) = &self.extension_hub {
+        if let Some(hub) = self.world.overlays.get::<ExtensionHub>() {
             return hub.selected;
         }
         if let Some(picker) = self.world.overlays.get::<TreePicker>() {
@@ -804,21 +809,21 @@ impl Chat {
         // The panel-shaped five, first: their `selected` (or the wizard's
         // `current`) is what their `Enter` acts on, so a click that does not
         // write it confirms the wrong row (gh #636 §3).
-        if let Some(wizard) = self.world.wizard.as_mut() {
+        if let Some(wizard) = self.world.overlays.get_mut::<SteppedWizard>() {
             wizard.current = item.min(wizard.steps.len().saturating_sub(1));
             return;
         }
-        if let Some(manager) = self.mcp_manager.as_mut()
+        if let Some(manager) = self.world.overlays.get_mut::<McpManager>()
             && matches!(manager.screen, crate::chat_mcp::McpScreen::List)
         {
             manager.selected = item.min(manager.rows.len().saturating_sub(1));
             return;
         }
-        if let Some(manager) = self.extension_manager.as_mut() {
+        if let Some(manager) = self.world.overlays.get_mut::<ExtensionManager>() {
             manager.selected = item.min(manager.rows.len().saturating_sub(1));
             return;
         }
-        if let Some(hub) = self.extension_hub.as_mut() {
+        if let Some(hub) = self.world.overlays.get_mut::<ExtensionHub>() {
             hub.selected = item.min(hub.matches.len().saturating_sub(1));
             return;
         }

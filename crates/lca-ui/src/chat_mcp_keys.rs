@@ -29,7 +29,7 @@ impl Chat {
         _data: &str,
         key: Option<&str>,
     ) -> Option<Action> {
-        let mut manager = self.mcp_manager.take()?;
+        let mut manager = self.world.overlays.take::<McpManager>()?;
         match manager.screen.clone() {
             McpScreen::List => self.mcp_list_key(&mut manager, key),
             McpScreen::Detail { server } => self.mcp_detail_key(&mut manager, key, &server),
@@ -56,7 +56,7 @@ impl Chat {
             }
             Some("enter") => {
                 let server = manager.selected_server().map(str::to_string);
-                self.mcp_manager = Some(manager.clone());
+                self.world.overlays.set(manager.clone());
                 if let Some(server) = server {
                     self.open_mcp_detail(&server);
                 }
@@ -64,7 +64,7 @@ impl Chat {
             }
             _ => {}
         }
-        self.mcp_manager = Some(manager.clone());
+        self.world.overlays.set(manager.clone());
     }
 
     /// One server's detail: up/down over the actions, enter runs one.
@@ -74,7 +74,7 @@ impl Chat {
                 // Back to the list, keeping the cursor on this server.
                 manager.screen = McpScreen::List;
                 manager.detail = None;
-                self.mcp_manager = Some(manager.clone());
+                self.world.overlays.set(manager.clone());
                 return;
             }
             Some("up") => {
@@ -88,7 +88,7 @@ impl Chat {
             }
             Some("enter") => {
                 let action = manager.actions.get(manager.action_selected).cloned();
-                self.mcp_manager = Some(manager.clone());
+                self.world.overlays.set(manager.clone());
                 if let Some(action) = action {
                     self.run_mcp_action(server, &action);
                 }
@@ -96,7 +96,7 @@ impl Chat {
             }
             _ => {}
         }
-        self.mcp_manager = Some(manager.clone());
+        self.world.overlays.set(manager.clone());
     }
 
     /// The tool inspector: up/down scroll the list, esc returns to the detail.
@@ -122,7 +122,7 @@ impl Chat {
             }
             _ => {}
         }
-        self.mcp_manager = Some(manager.clone());
+        self.world.overlays.set(manager.clone());
     }
 
     /// The exposure picker: up/down move over the four levels, enter persists.
@@ -132,7 +132,7 @@ impl Chat {
                 manager.screen = McpScreen::Detail {
                     server: server.to_string(),
                 };
-                self.mcp_manager = Some(manager.clone());
+                self.world.overlays.set(manager.clone());
                 return;
             }
             Some("up") => {
@@ -173,7 +173,7 @@ impl Chat {
             }
             _ => {}
         }
-        self.mcp_manager = Some(manager.clone());
+        self.world.overlays.set(manager.clone());
     }
 
     /// The sign-in screen: paste a redirect URL, enter submits, esc cancels.
@@ -191,7 +191,7 @@ impl Chat {
             ..
         } = manager.screen.clone()
         else {
-            self.mcp_manager = Some(manager.clone());
+            self.world.overlays.set(manager.clone());
             return;
         };
         match key {
@@ -207,7 +207,7 @@ impl Chat {
                 manager.screen = McpScreen::Detail {
                     server: server.to_string(),
                 };
-                self.mcp_manager = Some(manager.clone());
+                self.world.overlays.set(manager.clone());
                 return;
             }
             Some("enter") => {
@@ -241,7 +241,7 @@ impl Chat {
             pasted,
             status,
         };
-        self.mcp_manager = Some(manager.clone());
+        self.world.overlays.set(manager.clone());
     }
 
     /// Run one detail action.
@@ -249,7 +249,7 @@ impl Chat {
         match action {
             McpActionRow::SignIn => self.open_mcp_signin(server),
             McpActionRow::Tools => {
-                if let Some(manager) = self.mcp_manager.as_mut() {
+                if let Some(manager) = self.world.overlays.get_mut::<McpManager>() {
                     manager.tool_selected = 0;
                     manager.screen = McpScreen::Tools {
                         server: server.to_string(),
@@ -266,8 +266,9 @@ impl Chat {
             }
             McpActionRow::Exposure => {
                 let selected = self
-                    .mcp_manager
-                    .as_ref()
+                    .world
+                    .overlays
+                    .get::<McpManager>()
                     .and_then(|manager| manager.detail.as_ref())
                     .and_then(|detail| {
                         EXPOSURE_LEVELS
@@ -275,7 +276,7 @@ impl Chat {
                             .position(|level| *level == detail.effective_exposure)
                     })
                     .unwrap_or(0);
-                if let Some(manager) = self.mcp_manager.as_mut() {
+                if let Some(manager) = self.world.overlays.get_mut::<McpManager>() {
                     manager.screen = McpScreen::Exposure {
                         server: server.to_string(),
                         selected,
@@ -284,8 +285,9 @@ impl Chat {
             }
             McpActionRow::Enable => {
                 let enabled = self
-                    .mcp_manager
-                    .as_ref()
+                    .world
+                    .overlays
+                    .get::<McpManager>()
                     .and_then(|manager| manager.detail.as_ref())
                     .map(|detail| detail.enabled)
                     .unwrap_or(true);
@@ -300,8 +302,9 @@ impl Chat {
                 // trusted project (the gh #418 Phase B rule), which is exactly
                 // what this row promises.
                 let enabled = self
-                    .mcp_manager
-                    .as_ref()
+                    .world
+                    .overlays
+                    .get::<McpManager>()
                     .and_then(|manager| manager.detail.as_ref())
                     .map(|detail| detail.enabled)
                     .unwrap_or(true);
@@ -310,7 +313,7 @@ impl Chat {
                 self.open_mcp_detail(server);
             }
             McpActionRow::Back => {
-                if let Some(manager) = self.mcp_manager.as_mut() {
+                if let Some(manager) = self.world.overlays.get_mut::<McpManager>() {
                     manager.screen = McpScreen::List;
                     manager.detail = None;
                 }
@@ -324,7 +327,7 @@ impl Chat {
             Some(begin) => begin(server),
             None => (None, "this host cannot start a sign-in".to_string()),
         };
-        if let Some(manager) = self.mcp_manager.as_mut() {
+        if let Some(manager) = self.world.overlays.get_mut::<McpManager>() {
             manager.screen = McpScreen::SignIn {
                 server: server.to_string(),
                 url,

@@ -3,10 +3,8 @@
 
 use std::path::PathBuf;
 
-use crate::state::{
-    BugReview, CommandConfirm, GrantPrompt, LoginHistoryEntry, PermissionModal, PickerPrompt,
-    SecretPrompt, SwitchPrompt, UiOptions,
-};
+use crate::state::{LoginHistoryEntry, PermissionModal, UiOptions};
+
 /// The double-`Ctrl+C` exit chord (gh #637).
 ///
 /// One press of the clear key on an idle prompt **arms** it; a second press
@@ -93,19 +91,6 @@ pub struct UiState {
     /// open" is `overlays.is_empty()`, and closing the top restores the one
     /// below.
     pub overlays: crate::overlay_stack::OverlayStack,
-    /// The open ad hoc-grant confirm, if any (`/login`).
-    pub grant: Option<GrantPrompt>,
-    /// The open provider-switch confirm, if any (`/login`, gh #177).
-    pub switch_confirm: Option<SwitchPrompt>,
-    /// A staged `/bug` bundle awaiting the user's review (gh #411 gap 2): the
-    /// inspection is the gate, so nothing is zipped until this is answered.
-    pub bug_review: Option<BugReview>,
-    /// A command's `confirm` gate, while it waits (gh #123): the rest of the
-    /// plan is held here until the user answers.
-    pub command_confirm: Option<CommandConfirm>,
-    /// A background login/identity step is running (R4); the label names
-    /// it (and carries the auth URL once the provider has asked for one).
-    pub login_waiting: Option<String>,
     /// The sign-in URL the current step shows, if any (gh #398 gap 1).
     ///
     /// Kept beside `login_waiting` rather than parsed out of it at render
@@ -138,14 +123,8 @@ pub struct UiState {
     /// The double-`Ctrl+C` exit chord (gh #637): armed by one press on an idle
     /// prompt, fired by a second inside its window, disarmed by anything else.
     pub exit_chord: ExitChord,
-    /// The open stepped settings wizard, if any (gh #397): a related group
-    /// walked as ordered steps, committing only when finished.
-    pub wizard: Option<crate::chat_pickers::SteppedWizard>,
     /// The extension side panel is open.
     pub panel_open: bool,
-    /// An extension modal is open (one at a time, user-dismissible:
-    /// capability catalog `ui`).
-    pub modal_open: bool,
     /// Scroll offsets by region (gh #172): the wheel moves them, and
     /// scroll containers clip from them on the next frame.
     pub ext_scroll: std::collections::HashMap<String, usize>,
@@ -167,18 +146,11 @@ impl UiState {
             options,
             waker: None,
             overlays: crate::overlay_stack::OverlayStack::new(),
-            grant: None,
-            switch_confirm: None,
-            bug_review: None,
-            command_confirm: None,
-            login_waiting: None,
             auth_url: None,
             url_copied_at: None,
             login_history: Vec::new(),
             exit_chord: ExitChord::Disarmed,
-            wizard: None,
             panel_open: false,
-            modal_open: false,
             ext_scroll: std::collections::HashMap::new(),
             size: (80, 24),
         }
@@ -202,18 +174,20 @@ impl UiState {
 
     /// Whether any modal owns the screen this frame.
     pub fn modal_active(&self) -> bool {
-        self.overlays.has::<PickerPrompt>()
-            || self.grant.is_some()
-            || self.overlays.has::<SecretPrompt>()
-            || self.login_waiting.is_some()
-            || self.overlays.has::<PermissionModal>()
-            || self.modal_open
+        // One question, one source: a surface whose rung is `Modal` is open.
+        // The rung comes from the overlay table, so a modal added later counts
+        // without this list being edited - the defect this replaces was a list
+        // of fields that had omitted four painted modals (gh #636).
+        self.overlays
+            .iter()
+            .any(|(kind, _)| kind.layer() == crate::layer_stack::Layer::Modal)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overlays::SecretPrompt;
     use crate::state::{
         DisplayTuning, LoginNext, UiHooks, apply_login_next, key_input, sanitize_block,
         sanitize_text,

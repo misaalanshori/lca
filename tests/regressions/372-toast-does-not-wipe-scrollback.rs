@@ -245,16 +245,18 @@ fn the_viewport_padding_is_conditioned_on_an_open_overlay() {
     let pred_body = &source[predicate..];
     let pred_end = pred_body.find("\n    }\n").unwrap_or(pred_body.len());
     let pred_body = &pred_body[..pred_end];
-    // Gh #636 slice 3: the modal kinds are asked of the overlay stack, so the
-    // predicate names the *payload type* (`DialogModal`) where it used to name the
-    // field (`dialog`). The claim is unchanged: every surface `compose_overlays`
-    // paints appears in the predicate.
-    for overlay in ["picker_open", "modal_active", "DialogModal", "wizard"] {
-        assert!(
-            pred_body.contains(overlay),
-            "the predicate must know about `{overlay}`"
-        );
-    }
+    // Gh #636 slice 3: every surface is a stack entry and `compose_overlays`
+    // paints the stack, so the predicate no longer enumerates surfaces at all -
+    // it asks the stack. A new surface (a modal or a picker) is covered by
+    // construction, which is stricter than the list this loop used to check.
+    assert!(
+        pred_body.contains("overlays.is_empty()"),
+        "the predicate asks the one stack: {pred_body}"
+    );
+    assert!(
+        pred_body.contains("panel_shown_now"),
+        "and the panel, which is a layer rather than a surface: {pred_body}"
+    );
     // Gh #373 gap 6: the panel is now known through its **visibility predicate**, so
     // padding is paid for only when it will actually be painted - a panel hidden by a
     // width breakpoint is not an overlay to anchor. That makes `panel_shown_now` the

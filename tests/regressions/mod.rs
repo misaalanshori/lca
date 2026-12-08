@@ -63,6 +63,10 @@ mod auto_approve_record;
 // the compaction backend `/reload` replaces.
 #[path = "637-login-generation.rs"]
 mod login_generation;
+// Gh #636 slice 3: the 25 overlay fields are one stack, and the shape guard
+// that keeps a 26th from being added back.
+#[path = "636-overlay-stack.rs"]
+mod overlay_stack_shape;
 // The README's ABI line and ADR count drifted while the docs gate stayed green
 // (2026-12-03, no issue): the rows that pin the current-state facts a reader
 // meets first, read against the constant and the directory rather than a

@@ -272,18 +272,18 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
         OverlayKind::Fork => chat.world.overlays.has::<ForkPicker>(),
         OverlayKind::ScopedModels => chat.world.overlays.has::<ScopedModelsPicker>(),
         OverlayKind::LoginPicker => chat.world.overlays.has::<PickerPrompt>(),
-        OverlayKind::Wizard => chat.world.wizard.is_some(),
-        OverlayKind::InstallConsent => chat.install_consent.is_some(),
-        OverlayKind::ExtensionHub => chat.extension_hub.is_some(),
-        OverlayKind::McpManager => chat.mcp_manager.is_some(),
-        OverlayKind::ExtensionManager => chat.extension_manager.is_some(),
+        OverlayKind::Wizard => chat.world.overlays.has::<SteppedWizard>(),
+        OverlayKind::InstallConsent => chat.world.overlays.has::<InstallConsent>(),
+        OverlayKind::ExtensionHub => chat.world.overlays.has::<ExtensionHub>(),
+        OverlayKind::McpManager => chat.world.overlays.has::<McpManager>(),
+        OverlayKind::ExtensionManager => chat.world.overlays.has::<ExtensionManager>(),
         OverlayKind::Dialog => chat.world.overlays.has::<DialogModal>(),
-        OverlayKind::ExtensionModal => chat.world.modal_open,
-        OverlayKind::LoginWaiting => chat.world.login_waiting.is_some(),
-        OverlayKind::Grant => chat.world.grant.is_some(),
-        OverlayKind::BugReview => chat.world.bug_review.is_some(),
-        OverlayKind::CommandConfirm => chat.world.command_confirm.is_some(),
-        OverlayKind::SwitchConfirm => chat.world.switch_confirm.is_some(),
+        OverlayKind::ExtensionModal => chat.world.overlays.has::<ExtensionModal>(),
+        OverlayKind::LoginWaiting => chat.world.overlays.has::<String>(),
+        OverlayKind::Grant => chat.world.overlays.has::<GrantPrompt>(),
+        OverlayKind::BugReview => chat.world.overlays.has::<BugReview>(),
+        OverlayKind::CommandConfirm => chat.world.overlays.has::<CommandConfirm>(),
+        OverlayKind::SwitchConfirm => chat.world.overlays.has::<SwitchPrompt>(),
         OverlayKind::Secret => chat.world.overlays.has::<SecretPrompt>(),
         OverlayKind::Permission => chat.world.overlays.has::<PermissionModal>(),
     }
@@ -311,7 +311,7 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
 pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
     match kind {
         OverlayKind::BugReview => {
-            if let Some(review) = chat.world.bug_review.take() {
+            if let Some(review) = chat.world.overlays.take::<BugReview>() {
                 // `false` is "the user did not approve": the host removes the
                 // staging directory. A silent `None` is the leak.
                 let _ = (review.resolve)(false);
@@ -320,19 +320,20 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
         OverlayKind::McpManager => {
             // A sign-in screen mid-flow owns a listener; leaving it running makes
             // the next sign-in answer into this one's channel.
-            let signing_in = chat
-                .mcp_manager
-                .as_ref()
-                .and_then(|manager| match &manager.screen {
-                    crate::chat_mcp::McpScreen::SignIn { server, .. } => Some(server.clone()),
-                    _ => None,
-                });
+            let signing_in =
+                chat.world
+                    .overlays
+                    .get::<McpManager>()
+                    .and_then(|manager| match &manager.screen {
+                        crate::chat_mcp::McpScreen::SignIn { server, .. } => Some(server.clone()),
+                        _ => None,
+                    });
             if let Some(server) = signing_in
                 && let Some(cancel) = chat.world.options.hooks.mcp_cancel_sign_in.clone()
             {
                 cancel(&server);
             }
-            chat.mcp_manager = None;
+            chat.world.overlays.clear::<McpManager>();
         }
         OverlayKind::Secret
         | OverlayKind::Grant
@@ -361,8 +362,12 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
         OverlayKind::Dialog => {
             chat.world.overlays.clear::<DialogModal>();
         }
-        OverlayKind::ExtensionModal => chat.world.modal_open = false,
-        OverlayKind::CommandConfirm => chat.world.command_confirm = None,
+        OverlayKind::ExtensionModal => {
+            chat.world.overlays.clear::<ExtensionModal>();
+        }
+        OverlayKind::CommandConfirm => {
+            chat.world.overlays.clear::<CommandConfirm>();
+        }
         OverlayKind::Search => chat.close_search(),
         OverlayKind::Panel => chat.world.panel_open = false,
         OverlayKind::Trust => {
@@ -392,10 +397,18 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
         OverlayKind::ScopedModels => {
             chat.world.overlays.clear::<ScopedModelsPicker>();
         }
-        OverlayKind::Wizard => chat.world.wizard = None,
-        OverlayKind::InstallConsent => chat.install_consent = None,
-        OverlayKind::ExtensionHub => chat.extension_hub = None,
-        OverlayKind::ExtensionManager => chat.extension_manager = None,
+        OverlayKind::Wizard => {
+            chat.world.overlays.clear::<SteppedWizard>();
+        }
+        OverlayKind::InstallConsent => {
+            chat.world.overlays.clear::<InstallConsent>();
+        }
+        OverlayKind::ExtensionHub => {
+            chat.world.overlays.clear::<ExtensionHub>();
+        }
+        OverlayKind::ExtensionManager => {
+            chat.world.overlays.clear::<ExtensionManager>();
+        }
     }
 }
 

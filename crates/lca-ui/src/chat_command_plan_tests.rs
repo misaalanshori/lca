@@ -12,6 +12,7 @@ use lca_protocol::CommandEffect;
 use crate::chat::Chat;
 use crate::chat::tests_support::{chat, options};
 use crate::state::Action;
+use crate::state::CommandConfirm;
 
 /// A chat whose "host" answers `/model` with `answer`, and whose plan under test is
 /// fed straight to the executor.
@@ -142,13 +143,17 @@ fn a_declined_confirm_stops_the_plan_and_an_accepted_one_runs_it() {
         "the effects before the gate ran: {:?}",
         chat.transcript.notices()
     );
-    let prompt = chat.world.command_confirm.as_ref().expect("the gate is up");
+    let prompt = chat
+        .world
+        .overlays
+        .get::<CommandConfirm>()
+        .expect("the gate is up");
     assert_eq!(prompt.prompt, "deploy?");
     assert_eq!(prompt.rest.len(), 1, "the rest of the plan is parked");
     // The user says no.
     chat.handle_key("n");
     assert!(
-        chat.world.command_confirm.is_none(),
+        !chat.world.overlays.has::<CommandConfirm>(),
         "the gate closed on the answer"
     );
     assert_eq!(submitted(&mut chat), None, "and nothing was sent");
@@ -162,7 +167,7 @@ fn a_declined_confirm_stops_the_plan_and_an_accepted_one_runs_it() {
     let mut chat = chat_answering();
     chat.run_command_effects(plan());
     chat.handle_key("y");
-    assert!(chat.world.command_confirm.is_none());
+    assert!(!chat.world.overlays.has::<CommandConfirm>());
     assert_eq!(
         submitted(&mut chat).as_deref(),
         Some("deployed"),
@@ -287,7 +292,7 @@ fn the_gate_paints_as_a_modal() {
         "with its answers:\n{text}"
     );
     assert!(
-        chat.modal_raised_by_fields(),
+        chat.world.modal_active(),
         "and it is a modal, so the frame reserves it"
     );
 }

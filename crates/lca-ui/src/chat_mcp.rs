@@ -209,7 +209,9 @@ impl Chat {
             // empty modal, and it names where to add one.
             return self.mcp_verb_fallback("");
         }
-        self.mcp_manager = Some(McpManager::ready(snapshot.rows, snapshot.warnings));
+        self.world
+            .overlays
+            .set(McpManager::ready(snapshot.rows, snapshot.warnings));
         // A pending background sign-in should still land in the modal.
         Action::Continue
     }
@@ -230,7 +232,7 @@ impl Chat {
     /// Whether the modal owns the keyboard.
     #[must_use]
     pub fn mcp_manager_open(&self) -> bool {
-        self.mcp_manager.is_some()
+        self.world.overlays.has::<McpManager>()
     }
 
     /// Re-fetch the rows after an action, keeping the selection on the same
@@ -241,11 +243,12 @@ impl Chat {
             return;
         };
         let keep = self
-            .mcp_manager
-            .as_ref()
+            .world
+            .overlays
+            .get::<McpManager>()
             .and_then(|manager| manager.selected_server().map(str::to_string));
         let snapshot = list();
-        let Some(mut manager) = self.mcp_manager.take() else {
+        let Some(mut manager) = self.world.overlays.take::<McpManager>() else {
             return;
         };
         let mut rows = snapshot.rows;
@@ -261,7 +264,7 @@ impl Chat {
             manager.selected = index;
         }
         manager.selected = manager.selected.min(manager.rows.len().saturating_sub(1));
-        self.mcp_manager = Some(manager);
+        self.world.overlays.set(manager);
     }
 
     /// Open one server's detail screen: its state, its files, its error, and the
@@ -272,7 +275,7 @@ impl Chat {
             return;
         };
         let actions = detail_actions(&detail);
-        if let Some(manager) = self.mcp_manager.as_mut() {
+        if let Some(manager) = self.world.overlays.get_mut::<McpManager>() {
             let same = matches!(&manager.screen, McpScreen::Detail { server: current } if current == server);
             manager.actions = actions;
             // A revisit keeps the action highlight; a fresh open starts at the

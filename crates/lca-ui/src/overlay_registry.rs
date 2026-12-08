@@ -20,16 +20,16 @@
 //!   brief asks for - a fifth overlay must fail a row rather than leak - and it is the
 //!   part a plain `clear()` cannot give on its own.
 //!
-//! # Why not a `struct Overlays`
+//! # Where the fields went
 //!
-//! It was the other candidate and it is the tidier shape, but these fields are read by
-//! bare name at several hundred call sites across the crate. Moving them into a struct
-//! would be a mechanical rename of all of them inside a bug-fix cycle, and it would make
-//! every `self.model_picker` in the codebase say `self.world.overlays.model_picker`. The list
-//! plus the source-derived guard buys the same guarantee - forgetting is impossible, and
-//! a forgotten field fails a named row - without that churn. If the fields are ever
-//! consolidated for another reason, this module is the seam that makes it a small
-//! change.
+//! Gh #636 slice 3 did the consolidation this module's first version deferred: the
+//! surfaces are `crate::overlay_stack`'s one `OverlayStack` on `UiState`, closed by
+//! kind through `overlays::dismiss`. What is left for these lists is what the stack
+//! cannot hold - the transcript search and its selection state, and the `panel_open`
+//! flag (a composited layer). The source-derived guards below still do their job in
+//! that smaller role: an overlay-shaped field added to `Chat` or `UiState` that the
+//! lists do not name fails a row, which now also means "a surface was added outside
+//! the stack".
 //!
 //! # What is deliberately not here
 //!
@@ -40,15 +40,16 @@
 
 use crate::chat::Chat;
 
-/// Every transient overlay on [`Chat`], by field name.
+/// The overlay-shaped state [`Chat`] still declares **as a field**, by name.
 ///
-/// Order is the order the tab-switch path clears them, and it is grouped by owner:
-/// the pickers first, then the manager/modal overlays, then the transcript search.
+/// Since gh #636 slice 3 every surface lives in `world.overlays`, so this list is
+/// what the stack cannot hold: the transcript search is a *readout* over the
+/// transcript with its own match corpus, not a question, and a readout keeps its
+/// state in values beside it. A tab switch closes it (and its selection state)
+/// exactly as before. The row `every_overlay_field_on_chat_is_in_the_registry`
+/// still fails when `Chat` grows an overlay-shaped field the list does not name -
+/// which is now also the signal that a *surface* was added outside the stack.
 pub const CHAT_OVERLAYS: &[&str] = &[
-    "extension_hub",
-    "extension_manager",
-    "mcp_manager",
-    "install_consent",
     "search",
     // Gh #376: the search's selection state, which belongs to the overlay that owns it.
     // A tab switch closes `search`; leaving its anchor, selected-match key or reveal
@@ -61,20 +62,16 @@ pub const CHAT_OVERLAYS: &[&str] = &[
     "search_frame",
 ];
 
-/// Every transient overlay on [`UiState`](crate::ui_state::UiState), by field name.
+/// The overlay-shaped state [`UiState`](crate::ui_state::UiState) still declares
+/// **as a field**, by name: none.
 ///
-/// The login/permission/bug modals live here rather than on `Chat`, and they are the
-/// same kind of thing: transient UI that belongs to the tab that opened it. `panel_open`
-/// and `modal_open` are flags rather than `Option`s and have their own row; `dialog`
-/// belongs to a host modal, which is the host's to withdraw.
-pub const WORLD_OVERLAYS: &[&str] = &[
-    "grant",
-    "switch_confirm",
-    "command_confirm",
-    "bug_review",
-    "login_waiting",
-    "wizard",
-];
+/// Every modal that used to live here (`permission`, `secret`, `picker`, `grant`,
+/// `switch_confirm`, `command_confirm`, `bug_review`, `login_waiting`, `wizard`,
+/// `dialog`, and the extension-modal flag) is a stack entry since gh #636 slice 3.
+/// The list stays because the row that checks it is what would catch a new
+/// `Option<…>` modal appearing on the world again - an empty list that must stay
+/// empty is a cheaper guard than remembering to look.
+pub const WORLD_OVERLAYS: &[&str] = &[];
 
 /// Clear the named fields on `$self`. One statement per name, so a name that is not a
 /// field of the type is a **compile error** rather than a silently skipped line.

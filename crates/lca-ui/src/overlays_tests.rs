@@ -170,7 +170,7 @@ fn a_click_inside_the_sign_in_panel_does_not_cancel_it() {
         pasted: String::new(),
         status: String::new(),
     };
-    chat.mcp_manager = Some(manager);
+    chat.world.overlays.set(manager);
     let (width, height) = (80u16, 24u16);
     let (rect, map) = chat
         .picker_layout(width, height)
@@ -194,7 +194,7 @@ fn a_click_inside_the_sign_in_panel_does_not_cancel_it() {
     );
     let _ = handle_mouse_event(release(rect.col + 2, rect.row + 2), &mut chat, &mut screen);
     assert!(
-        chat.mcp_manager.is_some(),
+        chat.world.overlays.has::<McpManager>(),
         "the sign-in screen survived the click"
     );
 }
@@ -214,14 +214,15 @@ fn every_panel_shaped_picker_has_a_hit_box() {
         (
             "wizard",
             Box::new(|chat: &mut Chat| {
-                chat.world.wizard =
-                    Some(crate::chat_pickers::SteppedWizard::new("thinking", vec![]));
+                chat.world
+                    .overlays
+                    .set(crate::chat_pickers::SteppedWizard::new("thinking", vec![]));
             }),
         ),
         (
             "install consent",
             Box::new(|chat: &mut Chat| {
-                chat.install_consent = Some(crate::chat_hub::InstallConsent {
+                chat.world.overlays.set(crate::chat_hub::InstallConsent {
                     name: "x".to_string(),
                     version: "1.0.0".to_string(),
                     publisher: "Official".to_string(),
@@ -234,25 +235,31 @@ fn every_panel_shaped_picker_has_a_hit_box() {
         (
             "extension hub",
             Box::new(|chat: &mut Chat| {
-                chat.extension_hub = Some(crate::chat_hub::ExtensionHub::loading(Vec::new()));
+                chat.world
+                    .overlays
+                    .set(crate::chat_hub::ExtensionHub::loading(Vec::new()));
             }),
         ),
         (
             "mcp manager",
             Box::new(|chat: &mut Chat| {
-                chat.mcp_manager = Some(crate::chat_mcp::McpManager::ready(Vec::new(), Vec::new()));
+                chat.world
+                    .overlays
+                    .set(crate::chat_mcp::McpManager::ready(Vec::new(), Vec::new()));
             }),
         ),
         (
             "extension manager",
             Box::new(|chat: &mut Chat| {
-                chat.extension_manager = Some(crate::chat_extman::ExtensionManager {
-                    rows: vec![crate::chat_extman::ManagedRow::Strategy {
-                        name: None,
-                        active: true,
-                    }],
-                    selected: 0,
-                });
+                chat.world
+                    .overlays
+                    .set(crate::chat_extman::ExtensionManager {
+                        rows: vec![crate::chat_extman::ManagedRow::Strategy {
+                            name: None,
+                            active: true,
+                        }],
+                        selected: 0,
+                    });
             }),
         ),
     ];
@@ -328,20 +335,22 @@ fn a_click_on_a_panel_item_selects_it() {
             .push((name, enabled));
         "toggled".to_string()
     }));
-    chat.extension_manager = Some(crate::chat_extman::ExtensionManager {
-        rows: vec![
-            crate::chat_extman::ManagedRow::Strategy {
-                name: None,
-                active: true,
-            },
-            crate::chat_extman::ManagedRow::Extension {
-                name: "word-count".to_string(),
-                enabled: true,
-                compaction: false,
-            },
-        ],
-        selected: 0,
-    });
+    chat.world
+        .overlays
+        .set(crate::chat_extman::ExtensionManager {
+            rows: vec![
+                crate::chat_extman::ManagedRow::Strategy {
+                    name: None,
+                    active: true,
+                },
+                crate::chat_extman::ManagedRow::Extension {
+                    name: "word-count".to_string(),
+                    enabled: true,
+                    compaction: false,
+                },
+            ],
+            selected: 0,
+        });
     let (col, row, item) =
         item_cell(&chat, width, height, 1).expect("the ext manager maps its rows");
     assert_eq!(item, 1, "the extension row is the second item");
@@ -351,7 +360,10 @@ fn a_click_on_a_panel_item_selects_it() {
         vec![("word-count".to_string(), false)],
         "the click acted on the row it pointed at, and on nothing else"
     );
-    assert!(chat.extension_manager.is_some(), "the manager stays open");
+    assert!(
+        chat.world.overlays.has::<ExtensionManager>(),
+        "the manager stays open"
+    );
 
     // The hub: the click selects the row it points at before confirming.
     let row = |name: &str| crate::chat_pickers::HubRow {
@@ -368,10 +380,12 @@ fn a_click_on_a_panel_item_selects_it() {
     let mut chat = crate::run::tests::chat();
     chat.screen_mode = true;
     chat.world.size = (width, height);
-    chat.extension_hub = Some(crate::chat_hub::ExtensionHub::ready(vec![
-        row("a"),
-        row("b"),
-    ]));
+    chat.world
+        .overlays
+        .set(crate::chat_hub::ExtensionHub::ready(vec![
+            row("a"),
+            row("b"),
+        ]));
     let (col, row_number, item) =
         item_cell(&chat, width, height, 0).expect("the hub maps its rows");
     assert_eq!(item, 0, "the first row is the first item");
@@ -383,7 +397,11 @@ fn a_click_on_a_panel_item_selects_it() {
         &mut screen,
     );
     assert_eq!(
-        chat.extension_hub.as_ref().expect("open").selected,
+        chat.world
+            .overlays
+            .get::<ExtensionHub>()
+            .expect("open")
+            .selected,
         0,
         "the press wrote the row it landed on"
     );
@@ -405,7 +423,7 @@ fn a_click_on_a_panel_item_selects_it() {
     let mut wizard =
         crate::chat_pickers::SteppedWizard::new("thinking", vec![step("thinking"), step("model")]);
     wizard.step_forward(); // stand on the second step
-    chat.world.wizard = Some(wizard);
+    chat.world.overlays.set(wizard);
     let (col, row_number, item) =
         item_cell(&chat, width, height, 0).expect("the wizard maps its steps");
     assert_eq!(item, 0, "the first step is the first item");
@@ -417,7 +435,11 @@ fn a_click_on_a_panel_item_selects_it() {
         &mut screen,
     );
     assert_eq!(
-        chat.world.wizard.as_ref().expect("open").current,
+        chat.world
+            .overlays
+            .get::<SteppedWizard>()
+            .expect("open")
+            .current,
         0,
         "the press moved to the step the click pointed at"
     );
@@ -459,7 +481,7 @@ fn closing_a_tab_runs_every_overlay_handler() {
     let cancelled_login = Arc::new(AtomicBool::new(false));
 
     let resolved_for_hook = resolved.clone();
-    chat.world.bug_review = Some(crate::state::BugReview {
+    chat.world.overlays.set(crate::state::BugReview {
         inspection: String::new(),
         destination: String::new(),
         resolve: Arc::new(move |approved: bool| {
@@ -482,8 +504,8 @@ fn closing_a_tab_runs_every_overlay_handler() {
         pasted: String::new(),
         status: String::new(),
     };
-    chat.mcp_manager = Some(manager);
-    chat.world.login_waiting = Some("signing in".to_string());
+    chat.world.overlays.set(manager);
+    chat.world.overlays.set("signing in".to_string());
     chat.world.auth_url = Some("https://example.invalid/authorize".to_string());
     chat.world.overlays.set(crate::chat_pickers::ThemePicker {
         original: "current".to_string(),
@@ -509,5 +531,49 @@ fn closing_a_tab_runs_every_overlay_handler() {
         chat.world.auth_url, None,
         "and the URL no longer hijacks Ctrl+X in another tab"
     );
-    assert!(chat.mcp_manager.is_none() && chat.world.login_waiting.is_none());
+    assert!(!chat.world.overlays.has::<McpManager>() && !chat.world.overlays.has::<String>());
+}
+
+// Verifies: gh #636 slice 3 - **closing the top surface restores the one
+// below.** This is the stack semantic the 25 fields could not express: with
+// `permission` and `secret` both stored, nothing made "the surface underneath"
+// a question the interface could ask, so paint, keys and pointer each had to
+// decide for themselves - which is where the modal-over-modal bugs came from.
+//
+// The dispatcher is the real close path here (`overlays::dismiss`), not a bare
+// `take`: the row drives the function a tab switch and an Escape both use.
+#[test]
+fn closing_the_top_surface_restores_the_one_below() {
+    let mut chat = chat();
+    chat.world.overlays.set(crate::state::SecretPrompt {
+        provider: "example".to_string(),
+        label: "API key".to_string(),
+        input: String::new(),
+        masked: true,
+    });
+    chat.world.overlays.set(crate::state::PermissionModal {
+        action: "write a.txt".to_string(),
+        respond: None,
+        remaining_auto_approve: None,
+        countdown_seen: None,
+        ask_deadline: None,
+    });
+    assert_eq!(chat.top_overlay(), Some(OverlayKind::Permission));
+
+    // The user answers the prompt: the stream is then the secret prompt's again.
+    crate::overlays::dismiss(&mut chat, OverlayKind::Permission);
+    assert_eq!(chat.top_overlay(), Some(OverlayKind::Secret));
+    assert!(
+        chat.world
+            .overlays
+            .get::<crate::state::SecretPrompt>()
+            .is_some(),
+        "the surface below was never touched"
+    );
+
+    // And the last one closes to an empty stack, not to a stale "something is
+    // open" answer.
+    crate::overlays::dismiss(&mut chat, OverlayKind::Secret);
+    assert_eq!(chat.top_overlay(), None);
+    assert!(chat.world.overlays.is_empty());
 }

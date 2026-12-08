@@ -924,6 +924,9 @@ fn a_rebound_key_fires() {
 #[path = "chat_command_tests.rs"]
 mod command_tests;
 
+#[path = "chat_model_catalog_tests.rs"]
+mod model_catalog_tests;
+
 #[path = "chat_dialog_tests.rs"]
 mod dialog_tests;
 
@@ -935,6 +938,9 @@ mod tooltip_tests;
 
 #[path = "chat_overlay_tests.rs"]
 mod overlay_tests;
+
+#[path = "chat_overlay_hover_tests.rs"]
+mod overlay_hover_tests;
 
 // gh #373 gap 6: the overlay visibility predicates, split at the ceiling.
 #[path = "chat_panel_tests.rs"]

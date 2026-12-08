@@ -114,7 +114,7 @@ impl Chat {
                 // command is neither failed nor finished; the answer decides
                 // (`chat_confirm::handle_command_confirm` runs what is parked).
                 CommandEffect::Confirm(prompt) => {
-                    self.world.command_confirm = Some(crate::state::CommandConfirm {
+                    self.world.overlays.set(crate::state::CommandConfirm {
                         prompt,
                         rest: queue.into_iter().collect(),
                     });

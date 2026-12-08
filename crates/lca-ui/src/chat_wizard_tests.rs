@@ -27,6 +27,7 @@
 
 use super::*;
 use super::{chat, strip};
+use crate::chat_pickers::SteppedWizard;
 
 /// The persist hook's recording cell: `(key, value)` per call, `None` meaning the
 /// key was removed (`default`).
@@ -431,7 +432,7 @@ fn the_wizard_paints_its_steps_and_pending_values() {
     );
     wizard.choose("m2");
     wizard.step_forward();
-    chat.world.wizard = Some(wizard);
+    chat.world.overlays.set(wizard);
     let frame = strip(&chat.viewport(100, 30, 0)).join("\n");
     assert!(frame.contains("Model"), "the steps are named:\n{frame}");
     assert!(
@@ -481,11 +482,14 @@ fn escaping_a_wizard_through_the_keyboard_writes_nothing() {
     );
     wizard.choose("m2");
     wizard.step_forward();
-    chat.world.wizard = Some(wizard);
+    chat.world.overlays.set(wizard);
 
     // The reader cancels at step two, after confirming step one.
     chat.handle_key("\x1b");
-    assert!(chat.world.wizard.is_none(), "the wizard closes on esc");
+    assert!(
+        !chat.world.overlays.has::<SteppedWizard>(),
+        "the wizard closes on esc"
+    );
     let written = written.lock().map(|w| w.clone()).unwrap_or_default();
     assert!(
         written.is_empty(),
@@ -529,10 +533,13 @@ fn finishing_a_wizard_through_the_keyboard_persists_every_step() {
     wizard.choose("m2");
     wizard.step_forward();
     wizard.choose("high");
-    chat.world.wizard = Some(wizard);
+    chat.world.overlays.set(wizard);
 
     chat.handle_key("\r");
-    assert!(chat.world.wizard.is_none(), "the wizard closes on commit");
+    assert!(
+        !chat.world.overlays.has::<SteppedWizard>(),
+        "the wizard closes on commit"
+    );
     let written = written.lock().map(|w| w.clone()).unwrap_or_default();
     assert_eq!(
         written,

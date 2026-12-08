@@ -6,6 +6,7 @@
 
 use super::*;
 use super::{chat, options};
+use crate::chat_mcp::McpManager;
 
 // Verifies: gh #53 - `/mcp` prints the status block with no verbs
 // and routes verbs plus targets to the host action.
@@ -131,7 +132,11 @@ fn row(name: &str, state: &str) -> McpServerRow {
 /// attention, so the order is not the fixture's order).
 fn open_on(chat: &mut Chat, want: &str) {
     chat.open_mcp_manager();
-    let manager = chat.mcp_manager.as_ref().expect("the modal opened");
+    let manager = chat
+        .world
+        .overlays
+        .get::<McpManager>()
+        .expect("the modal opened");
     let index = manager
         .rows
         .iter()
@@ -160,7 +165,7 @@ fn the_modal_sorts_servers_by_attention_not_config_order() {
     ];
     let (mut chat, _) = mcp_modal_chat(rows, Vec::new());
     chat.open_mcp_manager();
-    let manager = chat.mcp_manager.as_ref().expect("opened");
+    let manager = chat.world.overlays.get::<McpManager>().expect("opened");
     let order: Vec<&str> = manager.rows.iter().map(|row| row.name.as_str()).collect();
     assert_eq!(order, vec!["auth-needed", "broken", "healthy", "off"]);
     // `disabled` trails `connected`: a server the user switched off is not
@@ -179,7 +184,7 @@ fn a_detail_shows_only_the_actions_its_state_supports() {
     let (mut chat, _) = mcp_modal_chat(rows, vec![detail("srv", "connected")]);
     open_on(&mut chat, "srv");
     chat.handle_mcp_manager_key("", Some("enter"));
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     let labels: Vec<String> = manager
         .actions
         .iter()
@@ -206,7 +211,7 @@ fn a_detail_shows_only_the_actions_its_state_supports() {
     );
 
     chat.handle_mcp_manager_key("", Some("escape"));
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     assert_eq!(manager.screen, McpScreen::List);
     assert_eq!(manager.selected_server(), Some("srv"));
 }
@@ -230,7 +235,7 @@ fn a_needs_auth_server_offers_sign_in_and_running_it_starts_the_flow() {
     }));
     open_on(&mut chat, "idp");
     chat.handle_mcp_manager_key("", Some("enter"));
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     assert!(
         manager
             .actions
@@ -239,7 +244,13 @@ fn a_needs_auth_server_offers_sign_in_and_running_it_starts_the_flow() {
     );
     chat.handle_mcp_manager_key("", Some("enter"));
     assert_eq!(*started.lock().expect("started"), vec!["idp".to_string()]);
-    match &chat.mcp_manager.as_ref().expect("open").screen {
+    match &chat
+        .world
+        .overlays
+        .get::<McpManager>()
+        .expect("open")
+        .screen
+    {
         McpScreen::SignIn { url, .. } => {
             assert!(url.as_deref().is_some_and(|url| url.contains("authorize")));
         }
@@ -271,14 +282,21 @@ fn the_tool_inspector_lists_every_tool_with_its_effective_exposure() {
     chat.handle_mcp_manager_key("", Some("enter"));
     // The first action on a connected server is `Tools`.
     chat.handle_mcp_manager_key("", Some("enter"));
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     assert!(matches!(manager.screen, McpScreen::Tools { .. }));
     let tools = &manager.detail.as_ref().expect("detail").tools;
     assert_eq!(tools[0].exposure, "direct");
     assert_eq!(tools[1].exposure, "deferred");
     // Down moves the inspector's own cursor, not the action list.
     chat.handle_mcp_manager_key("", Some("down"));
-    assert_eq!(chat.mcp_manager.as_ref().expect("open").tool_selected, 1);
+    assert_eq!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .tool_selected,
+        1
+    );
 }
 
 // Verifies: gh #418 §3.4 item 2 - the `Exposure` picker persists the choice
@@ -292,7 +310,7 @@ fn the_exposure_picker_persists_through_the_verb_and_rereads_the_detail() {
     open_on(&mut chat, "srv");
     chat.handle_mcp_manager_key("", Some("enter"));
     // Walk to the Exposure action.
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     let index = manager
         .actions
         .iter()
@@ -306,7 +324,7 @@ fn the_exposure_picker_persists_through_the_verb_and_rereads_the_detail() {
         chat.handle_mcp_manager_key("", Some("down"));
     }
     chat.handle_mcp_manager_key("", Some("enter"));
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     let McpScreen::Exposure { selected, .. } = manager.screen else {
         panic!("expected the exposure picker, got {:?}", manager.screen);
     };
@@ -333,7 +351,7 @@ fn a_failed_server_shows_its_stderr_tail_and_a_long_tail_is_bounded() {
     let (mut chat, _) = mcp_modal_chat(rows, vec![failed]);
     open_on(&mut chat, "broken");
     chat.handle_mcp_manager_key("", Some("enter"));
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     let tail = manager
         .detail
         .as_ref()
@@ -451,7 +469,11 @@ fn escape_on_the_sign_in_screen_cancels_the_flow() {
     chat.handle_mcp_manager_key("", Some("enter"));
     chat.handle_mcp_manager_key("", Some("enter"));
     assert!(matches!(
-        chat.mcp_manager.as_ref().expect("open").screen,
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .screen,
         McpScreen::SignIn { .. }
     ));
     chat.handle_mcp_manager_key("", Some("escape"));
@@ -460,7 +482,11 @@ fn escape_on_the_sign_in_screen_cancels_the_flow() {
         vec!["idp".to_string()]
     );
     assert!(matches!(
-        chat.mcp_manager.as_ref().expect("open").screen,
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .screen,
         McpScreen::Detail { .. }
     ));
 }
@@ -491,11 +517,18 @@ fn a_background_refresh_keeps_the_cursor_on_the_same_server() {
     chat_options.hooks.mcp_action = Some(Arc::new(|_verb: &str, _target: &str| "ok".to_string()));
     let mut chat = Chat::new(chat_options, Arc::new(KeybindingsManager::new()));
     open_on(&mut chat, "srv");
-    assert_eq!(chat.mcp_manager.as_ref().expect("open").selected, 1);
+    assert_eq!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .selected,
+        1
+    );
     // The world moves under the cursor.
     *first.lock().expect("flag") = false;
     chat.refresh_mcp_rows();
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     assert_eq!(
         manager.selected_server(),
         Some("srv"),
@@ -514,7 +547,7 @@ fn a_config_warning_is_shown_above_the_list() {
     }));
     let mut chat = Chat::new(chat_options, Arc::new(KeybindingsManager::new()));
     chat.open_mcp_manager();
-    let manager = chat.mcp_manager.as_ref().expect("open");
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
     assert_eq!(manager.warnings.len(), 1);
     let (_, body, _) = crate::chat_mcp_render::mcp_overlay(manager, None);
     let joined = body.join("\n");

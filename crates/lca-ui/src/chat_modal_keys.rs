@@ -16,6 +16,7 @@ use super::chat::Chat;
 use super::chat_commands::{paste_text, printable};
 use super::chat_pickers::TRUST_OPTIONS;
 use super::state::{Action, TrustChoice};
+use crate::chat_pickers::SteppedWizard;
 use crate::chat_pickers::{
     ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, ThemePicker,
     ThinkingPicker, TrustPicker,
@@ -463,7 +464,7 @@ impl Chat {
         // Nothing is written here except on the finishing `enter`: every step is
         // a *proposal* until then, which is what makes `esc` at the last step
         // apply nothing (not "the steps you already confirmed").
-        if let Some(mut wizard) = self.world.wizard.take() {
+        if let Some(mut wizard) = self.world.overlays.take::<SteppedWizard>() {
             match key {
                 Some("escape") => {
                     // Cancel the whole wizard. The opener key puts the cursor
@@ -479,7 +480,7 @@ impl Chat {
                 }
                 Some("left") => {
                     wizard.step_back();
-                    self.world.wizard = Some(wizard);
+                    self.world.overlays.set(wizard);
                 }
                 Some("enter") if wizard.current + 1 >= wizard.steps.len() => {
                     // Last step: commit every pending choice through the shared
@@ -516,7 +517,7 @@ impl Chat {
                 Some("enter") | Some("right") => {
                     // Advance; the choice was already recorded by up/down.
                     wizard.step_forward();
-                    self.world.wizard = Some(wizard);
+                    self.world.overlays.set(wizard);
                 }
                 Some("up" | "k") | Some("down" | "j") => {
                     // Choose the neighbouring value on the current step.
@@ -532,10 +533,10 @@ impl Chat {
                         let next = Self::next_cycle_value(&step.values, &current, forward);
                         wizard.choose(&next);
                     }
-                    self.world.wizard = Some(wizard);
+                    self.world.overlays.set(wizard);
                 }
                 _ => {
-                    self.world.wizard = Some(wizard);
+                    self.world.overlays.set(wizard);
                 }
             }
             return Some(Action::Continue);

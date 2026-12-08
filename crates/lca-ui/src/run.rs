@@ -18,6 +18,7 @@ use lca_tui::engine::terminal::Terminal;
 
 use crate::chat::Chat;
 
+use crate::chat_hub::ExtensionHub;
 use crate::chat_mouse::PickerHit;
 use crate::chat_poll::{poll_login, poll_pending_models, tick_permission};
 use crate::chat_render::ClickOutcome;
@@ -454,11 +455,11 @@ fn handle_input(
         let selection = screen.selected_text();
         // Gh #200: on the OAuth waiting screen the target is the
         // sign-in URL itself, and a verified native copy says so.
-        let from_wait = selection.trim().is_empty() && chat.world.login_waiting.is_some();
+        let from_wait = selection.trim().is_empty() && chat.world.overlays.has::<String>();
         // Gh #398 gap 1: the MCP sign-in screen shows the other wrapped
         // authorization URL, and it gets the same in-place confirmation.
         let from_mcp = selection.trim().is_empty()
-            && chat.world.login_waiting.is_none()
+            && !chat.world.overlays.has::<String>()
             && chat.mcp_sign_in_url().is_some();
         let target = if selection.trim().is_empty() {
             chat.message_copy_text()
@@ -816,7 +817,7 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         }
         // ...and the `/extensions` hub: catalog rows land through
         // the loader, install results post as notices (#227).
-        if let Some(hub) = chat.extension_hub.as_mut() {
+        if let Some(hub) = chat.world.overlays.get_mut::<ExtensionHub>() {
             if hub.poll_hub() {
                 frames.request_stream();
             }

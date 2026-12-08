@@ -209,7 +209,7 @@ impl Chat {
         let mut hub = ExtensionHub::loading(Vec::new());
         let (tx, rx) = std::sync::mpsc::channel();
         hub.refresh = Some(rx);
-        self.extension_hub = Some(hub);
+        self.world.overlays.set(hub);
         std::thread::spawn(move || {
             let _ = tx.send(fetch());
         });
@@ -228,30 +228,30 @@ impl Chat {
         data: &str,
         key: Option<&str>,
     ) -> Option<Action> {
-        let mut hub = self.extension_hub.take()?;
+        let mut hub = self.world.overlays.take::<ExtensionHub>()?;
         match key {
             Some("escape") => None,
             Some("up") => {
                 hub.selected = hub.selected.saturating_sub(1);
-                self.extension_hub = Some(hub);
+                self.world.overlays.set(hub);
                 None
             }
             Some("down") => {
                 if !hub.matches.is_empty() {
                     hub.selected = (hub.selected + 1).min(hub.matches.len() - 1);
                 }
-                self.extension_hub = Some(hub);
+                self.world.overlays.set(hub);
                 None
             }
             Some("enter") => {
                 let next = hub.selected_row().cloned();
-                self.extension_hub = Some(hub);
+                self.world.overlays.set(hub);
                 match next {
                     Some(row) if row.installed => {
                         self.say(format!("{} {} is already installed", row.name, row.version));
                     }
                     Some(row) => {
-                        self.install_consent = Some(hub_install_consent(&row));
+                        self.world.overlays.set(hub_install_consent(&row));
                     }
                     None => {}
                 }
@@ -260,7 +260,7 @@ impl Chat {
             Some("backspace") => {
                 hub.query.pop();
                 hub.refilter();
-                self.extension_hub = Some(hub);
+                self.world.overlays.set(hub);
                 None
             }
             _ => {
@@ -281,7 +281,7 @@ impl Chat {
                     hub.query.push_str(&text);
                     hub.refilter();
                 }
-                self.extension_hub = Some(hub);
+                self.world.overlays.set(hub);
                 None
             }
         }
@@ -291,7 +291,7 @@ impl Chat {
     /// install worker (the result arrives through `poll_install`),
     /// deny returns to the hub.
     pub(super) fn answer_install_consent(&mut self, approved: bool) {
-        let Some(consent) = self.install_consent.take() else {
+        let Some(consent) = self.world.overlays.take::<InstallConsent>() else {
             return;
         };
         if !approved {
@@ -313,7 +313,7 @@ impl Chat {
         data: &str,
         key: Option<&str>,
     ) -> Option<Action> {
-        self.install_consent.as_ref()?;
+        self.world.overlays.get::<InstallConsent>()?;
         match key {
             Some("escape") | Some("n") => {
                 self.answer_install_consent(false);

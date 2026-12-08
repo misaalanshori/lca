@@ -18,6 +18,7 @@
 
 use super::chat;
 use crate::chat_poll::{AUTO_APPROVED_NOTICE, tick_permission};
+use crate::overlays::ExtensionModal;
 use crate::state::PermissionModal;
 
 /// A chat with a permission modal open, its responder live, the asker's
@@ -203,7 +204,7 @@ fn no_overlay_can_hide_a_permission_question() {
         .set(crate::chat_pickers::ModelPicker::new(vec![
             crate::chat_model_search::ModelEntry::without_provider("p/m", "p/m"),
         ]));
-    chat.world.modal_open = true;
+    chat.world.overlays.set(ExtensionModal);
     let text = chat
         .viewport(120, 30, 0)
         .iter()

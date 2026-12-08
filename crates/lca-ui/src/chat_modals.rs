@@ -5,6 +5,7 @@
 
 use super::chat::Chat;
 use crate::chat_commands::{paste_text, printable};
+use crate::overlays::ExtensionModal;
 use crate::state::Action;
 use crate::state::PickerPrompt;
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
@@ -30,7 +31,7 @@ impl Chat {
         // R4: while a background login step runs, the waiting state owns
         // the keyboard. Escape cancels; every other key is swallowed so it
         // cannot leak into the editor behind the modal.
-        if self.world.login_waiting.is_some() {
+        if self.world.overlays.has::<String>() {
             if key == Some("escape") {
                 if let Some(cancel) = self.world.options.hooks.cancel_login.clone() {
                     cancel();
@@ -194,11 +195,11 @@ impl Chat {
 
     /// An extension modal, while open.
     fn handle_extension_modal(&mut self, data: &str, key: Option<&str>) -> Option<Action> {
-        if !self.world.modal_open {
+        if !self.world.overlays.has::<ExtensionModal>() {
             return None;
         }
         if key == Some("escape") {
-            self.world.modal_open = false;
+            self.world.overlays.clear::<ExtensionModal>();
             return Some(Action::Continue);
         }
         let input = if key == Some("enter") {
@@ -248,11 +249,11 @@ impl Chat {
         match effect {
             UiEffect::None => Action::Continue,
             UiEffect::CloseModal => {
-                self.world.modal_open = false;
+                self.world.overlays.clear::<ExtensionModal>();
                 Action::Continue
             }
             UiEffect::OpenModal => {
-                self.world.modal_open = true;
+                self.world.overlays.set(ExtensionModal);
                 Action::Continue
             }
             UiEffect::ShowNotice(text) => {
