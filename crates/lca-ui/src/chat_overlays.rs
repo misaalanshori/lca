@@ -15,6 +15,7 @@ use crate::chat_pickers::{
 };
 use crate::chat_tree::TreePicker;
 use crate::resume::ResumePicker;
+use crate::state::PickerPrompt;
 
 // E3: a picker owns the keyboard while open, so a slash command typed into
 // one lands in its search box. The shared hint row says what the keys do,
@@ -299,6 +300,49 @@ impl Chat {
                 &hint,
                 &self.theme,
                 Some(0),
+            );
+            return true;
+        }
+        // Gh #636 slice 3: the `/login` provider list is a **picker** in the table,
+        // so it paints with the pickers. It used to live in `compose_modals` because
+        // `UiState::modal_active` counted it as a modal - so the stack's correct
+        // `modal_active` (the Modal rung only) stopped painting it entirely. The fix
+        // is the ownership the table already stated, not a second rung.
+        if let Some(picker) = self.world.overlays.get::<PickerPrompt>() {
+            let rows = 15usize.min(height.saturating_sub(7) as usize).max(1);
+            let total = picker.options.len();
+            let start = (picker.selected + 1)
+                .saturating_sub(rows)
+                .min(total.saturating_sub(rows));
+            let end = (start + rows).min(total);
+            // The trail is not merged into a picker's body: `picker_overlay`
+            // windows `body.len() - 2` rows as *items*, so prepending history
+            // would make finished steps scrollable as choices. In every flow that
+            // reaches this picker it is the first step, so the trail is empty.
+            // shortcut: a provider that re-offers the picker mid-flow loses the
+            // trail above it; merge through a header row if that ever happens.
+            let mut body = vec!["Sign in with:".to_string(), String::new()];
+            for (index, option) in picker.options.iter().enumerate().take(end).skip(start) {
+                let cur = if index == picker.selected { '>' } else { ' ' };
+                let hint = if option.hint.is_empty() {
+                    String::new()
+                } else {
+                    format!("   {}", option.hint)
+                };
+                body.push(format!(" {cur} {}{hint}", option.label));
+            }
+            if start > 0 || end < total {
+                body.push(format!("   [{}/{}]", picker.selected + 1, total));
+            }
+            self.picker_overlay(
+                viewport,
+                width,
+                height,
+                "login",
+                &body,
+                HINT_LOGIN,
+                &self.theme,
+                Some(2 + picker.selected.saturating_sub(start)),
             );
             return true;
         }

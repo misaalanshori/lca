@@ -7,12 +7,11 @@
 //! painter therefore ask this module, never `world.panel_open` directly.
 
 use super::chat::Chat;
-use super::chat_overlays::{HINT_LOGIN, modal_title_line, sensitive_read_name};
+use super::chat_overlays::{modal_title_line, sensitive_read_name};
 use super::ext_widgets::widget_lines;
 use crate::overlays::ExtensionModal;
 use crate::render::overlay_box;
 use crate::state::GrantPrompt;
-use crate::state::PickerPrompt;
 use crate::state::{BugReview, CommandConfirm, SwitchPrompt};
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
@@ -202,42 +201,6 @@ impl Chat {
             // a wrapped URL.
             let body = self.login_body(label);
             overlay_box(viewport, width, height, "login", &body, &self.theme);
-        } else if let Some(picker) = self.world.overlays.get::<PickerPrompt>() {
-            let rows = 15usize.min(height.saturating_sub(7) as usize).max(1);
-            let total = picker.options.len();
-            let start = (picker.selected + 1)
-                .saturating_sub(rows)
-                .min(total.saturating_sub(rows));
-            let end = (start + rows).min(total);
-            // The trail is not merged into a picker's body: `picker_overlay`
-            // windows `body.len() - 2` rows as *items*, so prepending history
-            // would make finished steps scrollable as choices. In every flow that
-            // reaches this picker it is the first step, so the trail is empty.
-            // shortcut: a provider that re-offers the picker mid-flow loses the
-            // trail above it; merge through a header row if that ever happens.
-            let mut body = vec!["Sign in with:".to_string(), String::new()];
-            for (index, option) in picker.options.iter().enumerate().take(end).skip(start) {
-                let cur = if index == picker.selected { '>' } else { ' ' };
-                let hint = if option.hint.is_empty() {
-                    String::new()
-                } else {
-                    format!("   {}", option.hint)
-                };
-                body.push(format!(" {cur} {}{hint}", option.label));
-            }
-            if start > 0 || end < total {
-                body.push(format!("   [{}/{}]", picker.selected + 1, total));
-            }
-            self.picker_overlay(
-                viewport,
-                width,
-                height,
-                "login",
-                &body,
-                HINT_LOGIN,
-                &self.theme,
-                Some(2 + picker.selected.saturating_sub(start)),
-            );
         } else if let Some(grant) = self.world.overlays.get::<GrantPrompt>() {
             let current = vec![
                 grant.prompt.clone(),
