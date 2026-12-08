@@ -619,7 +619,7 @@ impl Ui {
             // the report is the same one the headless path prints. It trails
             // the transcript, after the records replay.
             initial_tail.push(String::new());
-            initial_tail.push(crate::no_model_message(&provider_name));
+            initial_tail.push(crate::no_model_message(provider.name()));
             initial_tail.push("Use /login to sign in to a provider.".to_string());
         }
 

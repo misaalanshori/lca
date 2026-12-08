@@ -737,6 +737,13 @@ fn the_interface_opens_in_the_zero_provider_state_and_recovers_through_login() {
         pane.contains("/login"),
         "the first frame says how to recover: {pane}"
     );
+    // The copy reads the provider object that will answer turns
+    // (`NoProvider::name`), so the screen names the provider that is missing
+    // rather than a separately carried string (gh #620).
+    assert!(
+        pane.contains("openai-compatible"),
+        "the first frame names the missing provider: {pane}"
+    );
 
     // `/login` with zero providers names the state and the way out
     // (gh #188): the host synthesizes no phantom custom entry, so the
