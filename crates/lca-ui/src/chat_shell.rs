@@ -155,14 +155,11 @@ impl Chat {
         // One re-borrow per event: `self.shell` and the live tab's transcript are
         // separate owners now (gh #635 slice 2), so holding the run across the
         // drain would borrow `Chat` twice.
-        loop {
-            let Some(event) = self
-                .shell
-                .as_ref()
-                .and_then(|shell| shell.output.try_recv().ok())
-            else {
-                break;
-            };
+        while let Some(event) = self
+            .shell
+            .as_ref()
+            .and_then(|shell| shell.output.try_recv().ok())
+        {
             match event {
                 crate::state::ShellEvent::Chunk(chunk) => {
                     self.transcript.append_tool_output(&chunk);

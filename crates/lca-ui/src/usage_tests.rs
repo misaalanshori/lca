@@ -77,10 +77,7 @@ fn a_stream_usage_event_updates_display_but_not_the_session_total() {
     chat.on_turn_event(TurnEvent::Usage(sample(0.05, 700, 40)));
     // Gh #635 slice 2: the figure moved onto the tab's live state, which is
     // where the footer mirrors it from at paint. The claim is unchanged.
-    assert_eq!(
-        chat.context_used, 700,
-        "the live prompt size still updates"
-    );
+    assert_eq!(chat.context_used, 700, "the live prompt size still updates");
     assert_eq!(
         chat.usage.cost, 0.0,
         "the session total is reap's job, not the stream's"

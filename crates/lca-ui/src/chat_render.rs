@@ -1138,5 +1138,4 @@ impl Chat {
         }
         scroll.saturating_add(delta).min(max)
     }
-
 }

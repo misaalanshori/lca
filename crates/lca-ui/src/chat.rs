@@ -143,12 +143,11 @@ pub struct Chat {
     /// The visible tab's live state (gh #635 slice 2): its transcript, its
     /// turn's queue and separator, and the session's usage totals.
     ///
-    /// **One owner.** Every other tab's copy lives in its
-    /// [`SessionTab::state`](crate::chat_tabs::SessionTab), and a switch is one
-    /// `mem::swap` of this one value - never a fan-out over fields. The
-    /// [`Deref`](std::ops::Deref) impl below is what keeps every existing
-    /// `chat.transcript` / `self.pending` reading the live tab's state without
-    /// a "which tab?" branch at three hundred call sites, which is the
+    /// **One owner.** Every other tab's copy lives in `SessionTab::state`
+    /// (`chat_tabs.rs`), and a switch is one `mem::swap` of this one value -
+    /// never a fan-out over fields. The `Deref` impl below is what keeps every
+    /// existing `chat.transcript` / `self.pending` reading the live tab's state
+    /// without a "which tab?" branch at three hundred call sites, which is the
     /// property the swap exists for.
     pub(crate) live: crate::chat_tabs::TabState,
     /// The prompt editor.
@@ -224,7 +223,7 @@ pub struct Chat {
     /// refusing the text loses what the user typed. They flush through
     /// [`Self::flush_compaction_queue`] when it ends.
     ///
-    /// Kept apart from [`Self::pending`] so the dock can say *why* a
+    /// Kept apart from the tab's `pending` so the dock can say *why* a
     /// message is waiting, but every clear/restore path treats the two as
     /// one queue (pi's `getAllQueuedMessages`).
     pub compaction_queued: Vec<PendingMessage>,
@@ -452,7 +451,7 @@ pub struct Chat {
 /// Every renderer, key handler and command already names the live tab's
 /// transcript as `self.transcript` / `chat.transcript`; that is the shape the
 /// swap (gh #462) exists to preserve. Deref is how the field moved **into**
-/// [`TabState`](crate::chat_tabs::TabState) without rewriting those sites to
+/// `TabState` (in `chat_tabs.rs`) without rewriting those sites to
 /// `self.live.transcript`: the access path stays, and the owner changed. A
 /// field added to `TabState` is therefore reachable the same way, on the
 /// visible tab, with no second declaration here.

@@ -71,4 +71,5 @@ impl Chat {
             }
         }
         footer.render(width, &self.theme)
-    }}
+    }
+}
