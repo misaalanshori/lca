@@ -163,6 +163,81 @@ fn fragments_that_are_not_json_are_reported_after_joining() {
     );
 }
 
+// Gh #624: a wire's terminal argument event (`response.function_call_arguments.done`)
+// is the provider's last word on the payload, so it **replaces** the streamed
+// fragments rather than appending to them. The call the host runs carries what
+// the provider says it produced, not a stale fragment prefix.
+// Verifies: FR-PROV-8 (the terminal payload reaches the call the host runs)
+#[test]
+fn a_terminal_argument_payload_replaces_the_streamed_fragments() {
+    let mut acc = ToolCallAccumulator::default();
+    acc.handle(start("c1", "write"));
+    acc.handle(delta("c1", r#"{"path":"a.txt","#));
+    acc.handle(StreamEvent::ToolCallArgsReplace {
+        call_id: "c1".into(),
+        arguments: r#"{"path":"b.txt"}"#.into(),
+    });
+    acc.handle(StreamEvent::ToolCallEnd {
+        call_id: "c1".into(),
+    });
+    let done = acc.finish();
+    assert!(
+        done.errors.is_empty(),
+        "a replace is not a violation: {:?}",
+        done.errors
+    );
+    assert_eq!(done.calls.len(), 1);
+    assert_eq!(
+        done.calls[0].arguments, r#"{"path":"b.txt"}"#,
+        "the terminal payload replaces the fragments instead of extending them"
+    );
+}
+
+// A replace for a call that already ended is as orphaned as a delta for one:
+// the tombstone keeps the id unusable for the rest of the response (gh #624).
+// Verifies: FR-PROV-8 (a replace cannot attach to a closed call)
+#[test]
+fn a_terminal_payload_for_a_closed_call_is_a_protocol_error() {
+    let mut acc = ToolCallAccumulator::default();
+    acc.handle(start("c1", "read"));
+    acc.handle(StreamEvent::ToolCallEnd {
+        call_id: "c1".into(),
+    });
+    acc.handle(StreamEvent::ToolCallArgsReplace {
+        call_id: "c1".into(),
+        arguments: r#"{"path":"b.txt"}"#.into(),
+    });
+    let done = acc.finish();
+    assert_eq!(done.calls.len(), 1, "the closed call is unchanged");
+    assert_eq!(done.calls[0].arguments, "{}");
+    assert!(
+        matches!(&done.errors[..], [ProtocolError::DeltaWithoutStart { call_id }] if call_id == "c1"),
+        "the orphaned replace is recorded: {:?}",
+        done.errors
+    );
+}
+
+// The accessor is what a caller inspects **while** the stream is running, before
+// `finish` consumes the accumulator: a violation has to be visible as it
+// happens, not only in the final report.
+// Verifies: FR-PROV-8 (a recorded protocol error is readable before the stream ends)
+#[test]
+fn recorded_errors_are_readable_before_the_stream_ends() {
+    let mut acc = ToolCallAccumulator::default();
+    acc.handle(delta("ghost", "{}"));
+    assert!(
+        matches!(acc.errors(), [ProtocolError::DeltaWithoutStart { call_id }] if call_id == "ghost"),
+        "the live accessor returns the recorded error: {:?}",
+        acc.errors()
+    );
+
+    // And the accessor is a view, not a drain: `finish` still reports it.
+    let done = acc.finish();
+    assert!(
+        matches!(&done.errors[..], [ProtocolError::DeltaWithoutStart { call_id }] if call_id == "ghost")
+    );
+}
+
 // Gh #624 §1: a `Closed` id is a **tombstone**. Before the state table, a
 // closed call was simply removed from the open list, so a reused id re-opened
 // it and the response ended with the same call twice - which the host would
