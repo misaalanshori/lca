@@ -10,7 +10,7 @@ Three things version independently, and conflating them causes confusion that is
 
 The agent version is what `lca --version` reports first and what a user names in a bug report. It covers the binary and everything in it.
 
-The ABI version governs the extension interface. It moves slowly. It froze at 1.0 in Phase 8, that freeze was reopened by the ADR-0028 development window, and it freezes for good at product 1.0. **The label does not track the product minor** (the 2026-10-05 owner annotation in the versioning policy superseded that): it moves only for a real interface change, and a *released* line is frozen, so the next interface change opens the next line instead of riding a patch. That is why `lca 0.6.x` ships `abi 0.7`: the questionnaire opened the 0.7 line (`docs/abi-versioning.md`, 2026-11-23 annotation), the numbers join at 1.0, and they stay joint for majors afterward. See the ABI versioning policy.
+The ABI version governs the extension interface. It moves slowly. It froze at 1.0 in Phase 8, that freeze was reopened by the ADR-0028 development window, and it freezes for good at product 1.0. **The label does not track the product minor** (the 2026-10-05 owner annotation in the versioning policy superseded that): it moves only for a real interface change, and a *released* line is frozen, so the next interface change opens the next line instead of riding a patch. That is why `lca 0.6.x` shipped `abi 0.7` and `lca 0.7.x` ships `abi 0.7`: the questionnaire opened the 0.7 line (`docs/abi-versioning.md`, 2026-11-23 annotation), the numbers join at 1.0, and they stay joint for majors afterward. See the ABI versioning policy.
 
 Crate versions govern the workspace crates. Only `lca-ext-abi` is published to a registry, so only it needs a version an outsider reads. The others carry the workspace version and move together.
 
@@ -61,6 +61,23 @@ After 1.0, minor releases are cut when there is something worth shipping, and pa
 Annotation, 2026-10-02 (ADR-0043), on the tag rule above: `unstable` is the exception. It is a channel pointer, not a release announcement. The tag is created once and never moved; what rolls is the release it heads — its assets are replaced — so the tag's target SHA is explicitly *not* the provenance of the binaries currently behind it, which is what the attestation and the baked version are for. `releases/latest` never resolves to it, because it is marked `prerelease` and `--latest=false`, which is exactly what keeps the stable installers' redirect path true. Every other tag stays as immutable as it was.
 
 Annotation, 2026-10-13 (gh #257), on extension tags: stable extension releases publish `:latest` alongside `abi-*` and the version tag, so default-tag OCI pulls resolve. The unstable extension channel prunes superseded `:unstable` carriers, stale `:b<sha7>` pins, and untagged orphans down to the live carrier plus one spare after each green commit — and its tag-name guard shields every semver, `abi-*`, and `latest` tag from deletion, unconditionally. Full rule in ADR-0043's second addendum.
+
+## Tag checklist
+
+`release-targets-check` (gate 8) runs on the commit that will be tagged, before
+the tag exists; tags are created once and never moved. The release smoke runs
+against the built artifacts, not against `main`.
+
+**A line move adds an extension publish between the tag and the announcement.**
+The catalog is embedded in the binary and names its own line's extension tag
+(`abi-0.7`), so a first-party install against a registry that has no such tag
+fails even though the binary is correct. When the ABI line moves, run
+`publish-extensions` with the new release tag **after the tag exists and before
+the installers are announced**, then verify that every catalog entry resolves at
+the line tag. Publishing from the previous release tag would ship the old line's
+bytes under the new tag, which is why the workflow's input must name the release
+the line moved in. A patch release on an already-published line does not move the
+catalog and does not need this step.
 
 ## Artifact matrix
 
