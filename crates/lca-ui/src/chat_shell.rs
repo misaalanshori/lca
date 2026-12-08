@@ -150,12 +150,19 @@ impl Chat {
 
     /// Drain the running shell into the **live** state (gh #635 split).
     fn poll_shell_here(&mut self) -> bool {
-        let Some(shell) = self.shell.as_ref() else {
-            return false;
-        };
         let mut changed = false;
         let mut done: Option<Option<i32>> = None;
-        while let Ok(event) = shell.output.try_recv() {
+        // One re-borrow per event: `self.shell` and the live tab's transcript are
+        // separate owners now (gh #635 slice 2), so holding the run across the
+        // drain would borrow `Chat` twice.
+        loop {
+            let Some(event) = self
+                .shell
+                .as_ref()
+                .and_then(|shell| shell.output.try_recv().ok())
+            else {
+                break;
+            };
             match event {
                 crate::state::ShellEvent::Chunk(chunk) => {
                     self.transcript.append_tool_output(&chunk);

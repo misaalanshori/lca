@@ -11,7 +11,11 @@
 
 use std::sync::Arc;
 
-use lca_protocol::{Record, Usage};
+use lca_protocol::Record;
+// The tests reach `Usage` through this module's former import (the same
+// test-side re-export as `LoginNext`/`Action` below).
+#[cfg(test)]
+use lca_protocol::Usage;
 use lca_tui::engine::keybindings::KeybindingsManager;
 use lca_tui::widgets::editor::Editor;
 
@@ -22,8 +26,7 @@ use crate::chat_pickers::{
 
 use crate::footer::Footer;
 
-use crate::separator::Separator;
-use crate::state::{TurnStatusLine, UiOptions, UiState};
+use crate::state::{UiOptions, UiState};
 // The tests reach `LoginNext` through this module's former import.
 #[cfg(test)]
 use crate::state::LoginNext;
@@ -137,8 +140,17 @@ pub const TOAST_MAX: usize = 3;
 
 /// The interactive chat.
 pub struct Chat {
-    /// The transcript.
-    pub transcript: Transcript,
+    /// The visible tab's live state (gh #635 slice 2): its transcript, its
+    /// turn's queue and separator, and the session's usage totals.
+    ///
+    /// **One owner.** Every other tab's copy lives in its
+    /// [`SessionTab::state`](crate::chat_tabs::SessionTab), and a switch is one
+    /// `mem::swap` of this one value - never a fan-out over fields. The
+    /// [`Deref`](std::ops::Deref) impl below is what keeps every existing
+    /// `chat.transcript` / `self.pending` reading the live tab's state without
+    /// a "which tab?" branch at three hundred call sites, which is the
+    /// property the swap exists for.
+    pub(crate) live: crate::chat_tabs::TabState,
     /// The prompt editor.
     pub editor: Editor,
     /// The footer data (cwd, session).
@@ -161,23 +173,6 @@ pub struct Chat {
     pub(crate) keybindings: Arc<KeybindingsManager>,
     /// The theme.
     pub theme: Theme,
-    /// Accumulated session usage: the true, single-counted sum of every
-    /// completed turn's totals (gh #327). Folded once per turn by
-    /// [`Chat::fold_turn_usage`] — never grown by the stream.
-    pub usage: Usage,
-    /// This turn's usage so far, rebuilt from the stream (gh #327): a
-    /// provider may report in several events, so this `absorb`s each one
-    /// exactly as core does. It feeds mid-turn display only; the session
-    /// total takes it (or core's authoritative `TurnOutcome`) once, at
-    /// the turn boundary.
-    pub turn_usage: Usage,
-    /// The turn's generation-time meter (the footer's tok/s reading). It adds
-    /// up the spans `lca-core` stamped where the stream was consumed (gh
-    /// #464); it holds no clock of its own.
-    ///
-    /// `pub(crate)` since gh #462: a background turn's meter travels with its
-    /// tab, so the swap in `chat_tabs` moves this field.
-    pub(crate) meter: crate::footer::meter::StreamMeter,
     /// Whether a turn is running.
     pub turn_running: bool,
     /// Which tab the running turn belongs to (gh #462). A turn is started by
@@ -221,25 +216,8 @@ pub struct Chat {
     /// append a second row for one compaction. Cleared by `CompactionStarted`,
     /// which is what makes a genuine second compaction still get its own.
     pub(crate) compaction_marked: bool,
-    /// Gh #590: whether this turn's `TurnEvent::Error` already painted its
-    /// transcript line. `TurnState::reap` reads it to decide whether the
-    /// outcome's error still needs the fallback notice - a failed turn painted
-    /// its message twice until this flag existed.
-    ///
-    /// Per **turn**, not per interface: it is reset by [`Chat::begin_turn`] and
-    /// travels with its tab in the gh #462 swap set, so a background turn's
-    /// suppression lands on the tab that painted it and never on the tab the
-    /// reader happens to be looking at when the worker finishes.
-    pub(crate) turn_error_painted: bool,
-    /// The separator row's state and spinner (chrome.md's
-    /// spinner-in-the-border, R2).
-    pub separator: Separator,
-    /// The status-line turn state.
-    pub turn_status: Option<TurnStatusLine>,
     /// The ui-world adapter (options + modals).
     pub world: UiState,
-    /// Messages queued while a turn runs (ADR-0038).
-    pub pending: Vec<PendingMessage>,
     /// Messages parked while a compaction runs (gh #401, pi's
     /// `compactionQueuedMessages`): a compaction is a model round-trip that
     /// owns the session, so a submit during it cannot start a turn - but
@@ -469,6 +447,29 @@ pub struct Chat {
     /// intact - the header must outlive `/new`.
     pub(crate) startup_header: (Vec<String>, Vec<String>),
 }
+/// The visible tab's live state is `Chat`'s own state, read through this.
+///
+/// Every renderer, key handler and command already names the live tab's
+/// transcript as `self.transcript` / `chat.transcript`; that is the shape the
+/// swap (gh #462) exists to preserve. Deref is how the field moved **into**
+/// [`TabState`](crate::chat_tabs::TabState) without rewriting those sites to
+/// `self.live.transcript`: the access path stays, and the owner changed. A
+/// field added to `TabState` is therefore reachable the same way, on the
+/// visible tab, with no second declaration here.
+impl std::ops::Deref for Chat {
+    type Target = crate::chat_tabs::TabState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.live
+    }
+}
+
+impl std::ops::DerefMut for Chat {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.live
+    }
+}
+
 impl Chat {
     /// Build the chat: widgets, theme, and the autocomplete chain.
     pub fn new(options: UiOptions, keybindings: Arc<KeybindingsManager>) -> Chat {
@@ -594,12 +595,13 @@ impl Chat {
         let markdown_transformers = world.options.hooks.markdown_transformers.clone();
         let mut chat = Chat {
             keybindings,
-            transcript,
+            live: crate::chat_tabs::TabState {
+                transcript,
+                ..Default::default()
+            },
             editor,
             footer,
             theme,
-            usage: Usage::default(),
-            turn_usage: Usage::default(),
             turn_running: false,
             turn_tab: None,
             deferred_host_session: None,
@@ -608,11 +610,7 @@ impl Chat {
             summarizing_branch: false,
             branch_summary_target: None,
             compaction_marked: false,
-            turn_error_painted: false,
-            turn_status: None,
-            separator: Separator::new(),
             world,
-            pending: Vec::new(),
             compaction_queued: Vec::new(),
             follow_up_mode: world_follow_up_mode,
             current_steer: None,
@@ -647,7 +645,6 @@ impl Chat {
             search_anchor: None,
             search_frame: Some(SearchFrame::default()),
             search_scroll: None,
-            meter: Default::default(),
             theme_name,
             theme_setting,
             theme_extra_dirs,

@@ -120,10 +120,27 @@ fn the_paint_flag_is_per_tab_state() {
         tabs.contains("pub turn_error_painted: bool"),
         "the flag is a field of the per-tab turn state"
     );
-    let swaps = tabs.matches("stream.turn_error_painted").count();
+    // Gh #635 slice 2: the state is one value now, so the flag travels by being
+    // inside it rather than by a per-field swap. The row counts **whole-state**
+    // swaps - `live_into` and `live_from` - and separately asserts the field is
+    // not declared on `Chat`, which is the property the old field-count stood
+    // for.
     assert_eq!(
-        swaps, 2,
-        "it is swapped both ways (live_into and live_from), like the transcript it describes"
+        tabs.matches("std::mem::swap(").count(),
+        2,
+        "the one value is swapped both ways (live_into and live_from), and the \
+         flag is inside it"
+    );
+    // The file, not the module tree: `chat/chat_turn_state.rs` legitimately
+    // names the flag (it resets and reads it), and only the declaration site -
+    // `chat.rs`'s struct - must be free of a second copy.
+    let chat = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/lca-ui/src/chat.rs"),
+    )
+    .expect("read chat.rs");
+    assert!(
+        !chat.contains("turn_error_painted"),
+        "and no second copy of the flag sits on `Chat` to be read for the wrong tab"
     );
 }
 

@@ -2,10 +2,35 @@
 //! #208 Tabs widget chrome, with per-tab composer and scroll state.
 //! Split from `chat.rs` (the 1,200-line ceiling).
 //!
-//! The transcript is never *saved* per tab: switching replays the host's
-//! records (the R3 switch machinery), so the log stays the single source of
-//! truth and a switch is always fresh. What a tab keeps is the composer
-//! draft and the scroll restore point.
+//! ## What a tab owns (gh #635 slice 2)
+//!
+//! A tab owns **everything that belongs to its conversation**, and `Chat`
+//! holds exactly one tab's worth of it as `Chat::live`:
+//!
+//! * [`TabState`] is the live turn state - transcript, steering queue,
+//!   separator, status line, context use, meter, both usage figures, and the
+//!   error-painted flag. `SessionTab::state` holds a **parked** copy while a
+//!   turn writes into it off screen; a switch is one `mem::swap` of that one
+//!   value, never a fan-out over fields. Adding a per-tab field is therefore
+//!   an edit to `TabState` and its `Default`, and nothing else - the
+//!   `Deref`/`DerefMut` on `Chat` is what keeps every existing
+//!   `self.transcript` reading the *visible* tab's state.
+//! * [`SessionTab`] owns the tab's identity and what must survive a park: the
+//!   session id and title, the composer **draft**, the scroll restore point,
+//!   and the running/unread markers. The draft outlives `state`: a parked
+//!   state is dropped when its turn settles (the transcript is the log's, and
+//!   a switch replays it), while the draft may not be.
+//! * `Chat` owns the tab list, the active index, and the chrome that is
+//!   genuinely global: theme, keybindings, the one editor widget, the footer's
+//!   static fields, the overlay stack, and the startup gate. The transcript
+//!   itself is never *saved* per tab: switching replays the host's records
+//!   (the R3 switch machinery), so the log stays the single source of truth
+//!   and a switch is always fresh.
+//!
+//! **Why a swap at all.** One editor, one key vocabulary, and three hundred
+//! call sites reach for `self.transcript`, `self.pending` and friends. Swapping
+//! one value in and out on a switch keeps that true - no "which transcript?"
+//! branch anywhere - and confines the multiplexing to `live_into`/`live_from`.
 //!
 //! ## Background turns (gh #462)
 //!
@@ -19,11 +44,12 @@
 //!    would have redirected the running turn's *writes* to the new session,
 //!    which is silent cross-session corruption - the reason the refusal
 //!    existed.
-//! 2. **A tab owns its stream.** `SessionTab` carries the live transcript,
+//! 2. **A tab owns its live state.** [`TabState`] carries the transcript,
 //!    pending steering queue, separator, turn-status line, and the metering
-//!    that a turn writes into. The visible tab's copies are swapped in and
-//!    out on a switch (`swap_tab_state`), so a background turn's deltas land
-//!    in its own transcript and never in the tab the reader is looking at.
+//!    that a turn writes into; the visible tab's is `Chat::live`, and any
+//!    other tab's is parked in `SessionTab::state`. One value is swapped in
+//!    and out on a switch, so a background turn's deltas land in its own
+//!    transcript and never in the tab the reader is looking at.
 //! 3. **Cancellation is scoped to the visible tab.** `Ctrl+C` cancels a turn
 //!    the user can see; a background tab's turn is cancelled by switching to
 //!    it first. Silently killing work nobody is looking at is how a user
@@ -39,7 +65,14 @@ use lca_tui::widgets::tabs::{TabHit, TabItem};
 
 use super::chat::Chat;
 
-/// One conversation tab (gh #209).
+/// One conversation tab (gh #209): its identity, its draft, and - while a
+/// turn owns it - its parked live state.
+///
+/// The split is the gh #635 slice 2 rule: [`TabState`] is what a turn writes
+/// into and travels as one value; everything here is what must survive a park.
+/// A parked `state` is dropped when its turn settles (the transcript is
+/// rebuilt by replaying the log), but the draft and the scroll point may not
+/// be.
 #[derive(Debug)]
 pub struct SessionTab {
     /// The session this tab shows.
@@ -60,17 +93,19 @@ pub struct SessionTab {
     /// This tab's own live transcript (gh #462). Present only while a turn
     /// is writing into it - an inactive tab with no turn in flight holds
     /// its records on disk, not a second copy in memory.
-    pub(crate) stream: Option<TabStream>,
+    pub(crate) state: Option<TabState>,
 }
 
-/// The per-tab state a background turn writes into (gh #462).
+/// The live state **one tab** owns (gh #462, gh #635 slice 2): what a turn
+/// writes into, swapped as one value.
 ///
-/// The visible tab's copies live on `Chat` itself, because every renderer,
-/// key handler, and command reaches for `self.transcript`, `self.pending`,
-/// and friends directly. Swapping them in and out on a switch keeps that
-/// true - one code path, no "which transcript?" branch in forty call
-/// sites - and confines the multiplexing to two functions.
-pub struct TabStream {
+/// The visible tab's copy is `Chat::live`, reached as `chat.transcript` /
+/// `self.pending` through `Chat`'s `Deref`, because every renderer, key
+/// handler and command already names it that way. Every other tab's copy is
+/// parked in `SessionTab::state` while its turn runs. Adding a per-tab field
+/// means adding it here (and to the `Default` below) - not to `Chat`, and not
+/// to a swap list.
+pub struct TabState {
     /// The turn's transcript.
     pub transcript: crate::transcript::Transcript,
     /// Steering messages queued into this tab's turn (ADR-0038).
@@ -97,18 +132,18 @@ pub struct TabStream {
     pub turn_error_painted: bool,
 }
 
-impl std::fmt::Debug for TabStream {
+impl std::fmt::Debug for TabState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TabStream")
+        f.debug_struct("TabState")
             .field("entries", &self.transcript.entries().len())
             .field("pending", &self.pending.len())
             .finish_non_exhaustive()
     }
 }
 
-impl Default for TabStream {
+impl Default for TabState {
     fn default() -> Self {
-        TabStream {
+        TabState {
             transcript: crate::transcript::Transcript::new(),
             pending: Vec::new(),
             separator: crate::separator::Separator::new(),
@@ -180,7 +215,7 @@ impl Chat {
             scroll: 0,
             running: false,
             unread: false,
-            stream: None,
+            state: None,
         });
         self.prev_tab = self.active_tab;
         self.active_tab = self.tabs.len() - 1;
@@ -230,70 +265,55 @@ impl Chat {
         self.live_from(index);
     }
 
-    /// Move `self`'s live turn state into `tab`'s slot (gh #462).
+    /// Park the visible tab's live state on its `SessionTab` (gh #462, gh #635
+    /// slice 2): one `mem::swap` of one value, never a copy.
     ///
-    /// Exactly one place in the interface may hold a tab's live transcript at
-    /// a time: the active tab's is on `Chat` (so every renderer and key
-    /// handler reaches it without a "which tab?" branch), and every other
-    /// tab's is in its own `TabStream`. These two functions are the only
-    /// transition, which is the whole of the multiplexing.
-    ///
-    /// The moves are `mem::replace`/`swap`, never clones: the transcript is
-    /// the same allocation travelling, so a switch or a routed event costs a
-    /// pointer swap rather than a copy of the conversation.
+    /// Exactly one place in the interface may hold a tab's live state at a
+    /// time: the visible tab's is [`Chat::live`] (so every renderer and key
+    /// handler reaches `self.transcript` / `self.pending` without a "which
+    /// tab?" branch), and every other tab's is in its own
+    /// [`SessionTab::state`]. This pair is the whole of the multiplexing, and
+    /// after the decomposition it is the whole of the swap too.
     fn live_into(&mut self, index: usize) {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
-        let mut stream = tab.stream.take().unwrap_or_default();
-        std::mem::swap(&mut stream.transcript, &mut self.transcript);
-        std::mem::swap(&mut stream.pending, &mut self.pending);
-        std::mem::swap(&mut stream.separator, &mut self.separator);
-        std::mem::swap(&mut stream.turn_status, &mut self.turn_status);
-        std::mem::swap(&mut stream.context_used, &mut self.footer.context_used);
-        std::mem::swap(&mut stream.meter, &mut self.meter);
-        std::mem::swap(&mut stream.turn_usage, &mut self.turn_usage);
-        std::mem::swap(&mut stream.usage, &mut self.usage);
-        std::mem::swap(&mut stream.turn_error_painted, &mut self.turn_error_painted);
-        tab.stream = Some(stream);
+        // A tab that never parked anything takes a fresh state; the swap then
+        // leaves `live` empty for the caller's next step (`enter_tab_session`
+        // replays into it, or `live_from` fills it).
+        std::mem::swap(
+            &mut self.live,
+            tab.state.get_or_insert_with(TabState::default),
+        );
     }
 
-    /// Take `tab`'s live turn state back, leaving what `self` held in the tab
-    /// (gh #462). The exact inverse of [`Chat::live_into`].
+    /// Take `tab`'s live state back into `Chat` (gh #462), leaving what `self`
+    /// held in the tab. The exact inverse of [`Chat::live_into`].
     fn live_from(&mut self, index: usize) {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
-        let Some(mut stream) = tab.stream.take() else {
-            // No live state: a tab that never ran a turn. The replay
-            // `enter_tab_session` just performed stands, with the turn-scoped
-            // fields at rest (they belong to the tab left behind).
-            self.pending.clear();
-            self.separator.idle();
-            self.turn_status = None;
-            self.footer.context_used = 0;
-            self.meter = Default::default();
-            self.turn_usage = Default::default();
-            self.usage = Default::default();
-            self.turn_error_painted = false;
-            return;
-        };
-        std::mem::swap(&mut stream.transcript, &mut self.transcript);
-        std::mem::swap(&mut stream.pending, &mut self.pending);
-        std::mem::swap(&mut stream.separator, &mut self.separator);
-        std::mem::swap(&mut stream.turn_status, &mut self.turn_status);
-        std::mem::swap(&mut stream.context_used, &mut self.footer.context_used);
-        std::mem::swap(&mut stream.meter, &mut self.meter);
-        std::mem::swap(&mut stream.turn_usage, &mut self.turn_usage);
-        std::mem::swap(&mut stream.usage, &mut self.usage);
-        std::mem::swap(&mut stream.turn_error_painted, &mut self.turn_error_painted);
+        match tab.state.as_mut() {
+            Some(state) => std::mem::swap(&mut self.live, state),
+            None => {
+                // No live state: a tab that never ran a turn. The replay
+                // `enter_tab_session` just performed stands, and the
+                // turn-scoped fields come to rest (they belong to the tab left
+                // behind). The transcript is the one kept value: it is what
+                // the replay just filled.
+                let transcript = std::mem::take(&mut self.live.transcript);
+                self.live = TabState {
+                    transcript,
+                    ..Default::default()
+                };
+                return;
+            }
+        }
         // What came back is the tab's previous live state; an exhausted one is
         // dropped rather than kept as a stale snapshot (its content is the
         // log's, and the next switch replays from there).
-        if self.turn_running && self.turn_tab == Some(index) {
-            tab.stream = Some(stream);
-        } else {
-            tab.stream = None;
+        if !(self.turn_running && self.turn_tab == Some(index)) {
+            tab.state = None;
         }
     }
 
@@ -668,7 +688,7 @@ impl Chat {
             scroll: 0,
             running: false,
             unread: false,
-            stream: None,
+            state: None,
         }];
         self.active_tab = 0;
         self.live_tab = 0;

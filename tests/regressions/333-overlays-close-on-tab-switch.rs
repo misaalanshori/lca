@@ -90,7 +90,6 @@ fn declared_fields(text: &str, struct_name: &str) -> Vec<(String, String)> {
 /// `Option` fields are **not** overlays and must not be cleared on a switch:
 ///
 /// * `submitted` / `submitted_queue` — a message already handed to the host;
-/// * `turn_status` — a turn's live meter, which travels with the tab;
 /// * `current_steer` — the steer queue, which travels with the tab;
 /// * `scroll_drag` — a pointer gesture in flight, not a surface;
 /// * `tooltip` / `hover_at` — hover chrome, cleared by the mouse paths;
@@ -101,7 +100,6 @@ fn declared_fields(text: &str, struct_name: &str) -> Vec<(String, String)> {
 /// adding it to the registry (which the row then checks) and adding an *exempt* field
 /// means writing down why.
 const NON_OVERLAY_EXEMPTIONS: &[&str] = &[
-    "turn_status",
     "current_steer",
     "submitted",
     "submitted_queue",

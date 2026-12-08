@@ -27,6 +27,9 @@ mod chat_extman;
 mod placements;
 // Gh #371 bug 3: who owns the IME anchor this frame.
 mod chat_focus;
+// Gh #635 slice 2: the dock's footer composition, split from `chat_render.rs`
+// at gate 11's ceiling (the file is the paint path; this is what it says).
+mod chat_footer;
 mod chat_host_dialog;
 mod chat_hub;
 mod chat_jump;

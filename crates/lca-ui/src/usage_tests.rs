@@ -75,8 +75,10 @@ fn two_turns_sum_without_doubling() {
 fn a_stream_usage_event_updates_display_but_not_the_session_total() {
     let mut chat = chat();
     chat.on_turn_event(TurnEvent::Usage(sample(0.05, 700, 40)));
+    // Gh #635 slice 2: the figure moved onto the tab's live state, which is
+    // where the footer mirrors it from at paint. The claim is unchanged.
     assert_eq!(
-        chat.footer.context_used, 700,
+        chat.context_used, 700,
         "the live prompt size still updates"
     );
     assert_eq!(
@@ -269,7 +271,7 @@ fn one_turn_costs_its_own_five_cents() {
 fn the_stream_moves_display_only() {
     let mut chat = chat();
     chat.on_turn_event(TurnEvent::Usage(usage_(0.05, 700, 40)));
-    assert_eq!(chat.footer.context_used, 700, "live prompt size updates");
+    assert_eq!(chat.context_used, 700, "live prompt size updates");
     assert_eq!(chat.usage.cost, 0.0, "the session total is reap's job");
     assert_eq!((chat.usage.input, chat.usage.output), (0, 0));
     assert!(

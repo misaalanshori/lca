@@ -221,10 +221,12 @@ impl Chat {
         let expanded = self.transcript.startup_resources_expanded();
         self.transcript.clear();
         if !self.startup_header.0.is_empty() || !self.startup_header.1.is_empty() {
-            self.transcript.push_startup_resources(
-                self.startup_header.0.clone(),
-                self.startup_header.1.clone(),
-            );
+            // Cloned out first: the transcript is the live tab's now (gh #635
+            // slice 2), so it cannot be mutably borrowed while the header is read.
+            let (compact, expanded_rows) =
+                (self.startup_header.0.clone(), self.startup_header.1.clone());
+            self.transcript
+                .push_startup_resources(compact, expanded_rows);
             if expanded {
                 self.transcript.toggle_startup_resources();
             }

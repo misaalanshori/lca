@@ -113,7 +113,9 @@ impl Chat {
             }
             TurnEvent::Usage(usage) => {
                 // FR-UI-20: the live prompt size is this call's input side.
-                self.footer.context_used = usage.input + usage.cache_read + usage.cache_write;
+                // The live tab's own figure (gh #635 slice 2): the footer mirrors it
+                // at paint time, so a background turn's prompt size lands on its tab.
+                self.context_used = usage.input + usage.cache_read + usage.cache_write;
                 // The turn's own output side, for the tok/s reading at its end.
                 // Gh #464: the meter takes the whole record and uses only the
                 // calls that stamped a generation span, so an unstamped call's
@@ -184,7 +186,7 @@ impl Chat {
                 // The footer's throughput reading (owner ask): output tokens
                 // over the generation span core stamped where the stream was
                 // consumed, summed over the turn's calls (gh #464).
-                self.meter.finish_turn(&mut self.footer);
+                self.live.meter.finish_turn(&mut self.footer);
                 self.transcript.finish_assistant();
                 // gh #462: `turn_running` is an interface fact and stays set
                 // until `reap` joins the worker; only the per-tab cue is

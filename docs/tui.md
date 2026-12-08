@@ -157,3 +157,31 @@ the summary stayed on the pre-reload model and token budget forever. The
 receipt is `crates/lca-cli/tests/e2e_reload_backend_637.rs`: `/reload`, then
 `/model`, then `/compact`, asserting the summarization request carries the new
 model.
+
+## Tabs: what a tab owns (gh #635)
+
+A tab owns its conversation. `SessionTab` carries the tab's identity and what
+must survive a park - its session id and title, the unsent composer **draft**,
+the scroll restore point, and its running/unread markers - and, while a turn is
+writing into it, one `TabState`: the transcript, the steering queue, the
+separator, the turn-status line, the context-use figure, the generation meter,
+both usage totals, and the "error already painted" flag. `Chat` owns the tab
+list, the active index, and the chrome that is genuinely global (theme,
+keybindings, the one editor widget, the footer's static fields, the overlay
+stack, the startup gate); the visible tab's `TabState` is `Chat`'s own live
+state, reached as `chat.transcript` / `self.pending` through `Deref`.
+
+**Why `with_tab_state` exists, and what it is now.** One editor and one key
+vocabulary mean three hundred call sites reach for the live tab's fields
+directly; that is the property the swap exists for. A background operation (a
+drain, a routed turn event, a command that names its tab) runs `f` with the
+*owner's* `TabState` swapped in and `live_tab` naming it, so the operation
+attributes itself without a parameter to forget - and the reader's screen is
+byte-identical afterwards. Since the decomposition the swap is one `mem::swap`
+of one value in each direction: adding a per-tab field is an edit to `TabState`
+and its `Default`, and reaches every site that reads it with no second
+declaration on `Chat` and no swap list to extend. What stays off the tab is
+deliberate: a parked `TabState` is dropped when its turn settles (the
+transcript is the log's, and a switch replays it), the draft may not be, and
+the scroll restore is a one-shot *request* to the next frame rather than state
+that should travel.
