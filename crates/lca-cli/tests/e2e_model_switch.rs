@@ -98,6 +98,16 @@ fn selecting_another_providers_model_switches_and_routes() {
     // The turn that follows routes to the new provider.
     session.send(&["hello", "Enter"]);
     session.wait_for("switched turn", std::time::Duration::from_secs(25));
+    // The reply **paints before the turn settles**, and a prompt sent into that
+    // gap is a steer (ADR-0038): it joins the running turn, which is still on the
+    // provider it started on. This row read the painted text as "the turn is
+    // over", so on a loaded box "hello again" landed in turn one, reached codex,
+    // and the second half of the row failed - measured while gating gh #637 (4
+    // failures in 20 runs, each with two Requests-shaped bodies at the mock, the
+    // second carrying the steer). `wait_settled_for("done")` is the suite's
+    // established end-of-turn marker: it waits for the frame that stopped
+    // changing, not the frame the text first appeared in.
+    session.wait_settled_for("done", std::time::Duration::from_secs(25));
     let bodies = mock.bodies().join("\n");
     assert!(
         bodies.contains("\"model\":\"gpt-5.4-mini\""),
