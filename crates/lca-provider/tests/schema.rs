@@ -75,3 +75,65 @@ fn union_types_and_enums_are_both_enforced() {
     assert!(validate_against_schema(&enumerated, r#""global""#).is_ok());
     assert!(validate_against_schema(&enumerated, r#""other""#).is_err());
 }
+
+// Every mapped type name is reached by a row, in both directions: a deleted
+// match arm falls through to the permissive `_ => true`, so an arm that no row
+// exercises makes the validator accept a value the schema refuses (gh #620).
+#[test]
+fn every_mapped_type_name_accepts_its_own_and_refuses_another() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("object", "{}", "1"),
+        ("array", "[]", r#""s""#),
+        ("string", r#""s""#, "1"),
+        ("integer", "1", "1.5"),
+        ("number", "1.5", r#""1""#),
+        ("boolean", "true", "1"),
+        ("null", "null", "0"),
+    ];
+    for (name, accepted, refused) in cases {
+        let schema = json!({"type": name});
+        assert!(
+            validate_against_schema(&schema, accepted).is_ok(),
+            "{name} accepts {accepted}"
+        );
+        assert!(
+            validate_against_schema(&schema, refused).is_err(),
+            "{name} refuses {refused}"
+        );
+    }
+}
+
+// A JSON number reaches serde as one of two representations, and only one of
+// `is_i64()`/`is_u64()` is true for each edge: a negative integer is i64 only,
+// and a value above `i64::MAX` is u64 only. A row that uses `1` alone sees both
+// predicates agree and cannot tell the disjunction from a conjunction (gh #620).
+#[test]
+fn an_integer_is_recognized_in_both_wire_representations() {
+    let schema = json!({"type": "integer"});
+    for value in ["1", "-1", "18446744073709551615"] {
+        assert!(
+            validate_against_schema(&schema, value).is_ok(),
+            "{value} is an integer"
+        );
+    }
+}
+
+// A refusal names the type the value actually had: a float is `number`, an
+// integer is `integer` in either representation. The old suite only ever read
+// `found` for an integer and never read it for a float, so replacing the
+// integer guard with `true` changed no assertion (gh #620).
+#[test]
+fn a_refusal_names_a_float_as_number_and_an_integer_as_integer() {
+    let string = json!({"type": "string"});
+    let found = |value: &str| {
+        validate_against_schema(&string, value)
+            .expect_err("a string schema refuses a number")
+            .to_string()
+    };
+    let float = found("1.5");
+    assert!(float.contains("found number"), "{float}");
+    for integer in ["1", "-1", "18446744073709551615"] {
+        let message = found(integer);
+        assert!(message.contains("found integer"), "{integer}: {message}");
+    }
+}
