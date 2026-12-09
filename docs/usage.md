@@ -546,12 +546,17 @@ outside, `lca resume` lists the project's sessions, and
 `lca -c -p "continue"` appends a headless turn to the latest one
 (see [CLI integration](cli-integration.md)).
 
-Quitting the interface prints `resume with: lca --resume <id>` once the session
-has been written, so the way back is in the scrollback (gh #403 gap 2). It is
-printed only when the command will work: not for a piped or headless run, and not
-for a session that never recorded anything — a hint whose command failed would
-teach you the tool lies. A session kept outside `~/.lca` is named by path
-(`lca --session <dir>`) and shell-quoted, so the line pastes cleanly.
+**Every exit that persisted a session prints the way back.** Quitting the
+interface prints `resume with: lca --resume <id>` once the session has been
+written — whichever way you leave: `/exit`, the `Ctrl+C` chord, or a crash-free
+close after switching tabs (gh #403 gap 2). It is printed only when the command
+will work: not for a piped or headless run, and not for a session that never
+recorded anything — a hint whose command failed would teach you the tool lies. A
+session kept outside `~/.lca` is named by path (`lca --session <dir>`) and
+shell-quoted, so the line pastes cleanly. When the run ended in a tab you had not
+typed into yet (`Ctrl+T` mints a session only on its first record), the hint names
+the newest tab that *was* written, because naming nothing while your work sits on
+disk would be the same lie in the other direction.
 
 ## Adjust the interface
 

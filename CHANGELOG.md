@@ -16,6 +16,14 @@ Dates are UTC.
   message. A release build is unchanged: its line tag only, never `:unstable`.
   An explicit `:<tag>` is still used as written, and the fallback is never
   `:latest`.
+- **A fresh tab no longer silences the exit's resume hint** (gh #403 gap 2). The
+  hint asked only whether *the session the run ended in* had been written, and a
+  tab opened with `Ctrl+T` is pending until it is typed into (gh #122) - so a run
+  with a turn in one tab, a fresh tab on screen, and `Ctrl+C` twice printed **nothing**,
+  though that run's work was on disk. The rule is now "the ended session when it was
+  written, else the newest tab this run opened that was", in one named helper with
+  three unit rows. The two exits that had no row now have one each, on a real pane:
+  the `Ctrl+C` chord, and the tab case above.
 
 ### Added
 - **An MCP server can run behind the extension sandbox** (gh #645 phase 1). A

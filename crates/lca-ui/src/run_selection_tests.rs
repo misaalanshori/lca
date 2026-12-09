@@ -344,3 +344,62 @@ fn an_opened_tab_drops_the_selection() {
         copied(&screen)
     );
 }
+
+/// A tuning set with the two fullscreen knobs the rows below drive.
+fn tuning(wheel_lines: &str, copy_on_select: bool) -> crate::state::DisplayTuning {
+    let mut tuning = crate::state::DisplayTuning::default();
+    tuning.fullscreen_wheel_lines = wheel_lines.to_string();
+    tuning.fullscreen_copy_on_select = copy_on_select;
+    tuning
+}
+
+// Verifies: gh #82 / gh #206 - the wheel setting reaches the alt renderer:
+// `auto` resolves to pi's one-line baseline, a number is that number, and a value
+// the setting's own validator would never write still lands on one line rather
+// than zero (a zero-line wheel is a dead wheel). Mutation found this unasserted:
+// `wheel_lines_for` returning `1` for every input survived the suite.
+#[test]
+fn the_wheel_setting_reaches_the_renderer() {
+    let mut term = FakeTerminal::new(80, 24);
+    for (setting, want) in [("auto", 1u8), ("6", 6), ("1", 1)] {
+        let mut screen = alt_screen(&mut term);
+        crate::run_selection::apply_screen_tuning(&mut screen, &tuning(setting, true));
+        let Screen::Alt(alt) = &screen else {
+            panic!("an alt-screen fixture");
+        };
+        assert_eq!(
+            (alt.wheel_lines, alt.wheel_auto),
+            (want, setting == "auto"),
+            "wheel_lines = {setting:?} must reach the renderer as {want}"
+        );
+    }
+    // A junk value (only reachable through a hand-edited config) is one line,
+    // never zero: the wheel must keep working.
+    let mut screen = alt_screen(&mut term);
+    crate::run_selection::apply_screen_tuning(&mut screen, &tuning("sideways", true));
+    let Screen::Alt(alt) = &screen else {
+        panic!("an alt-screen fixture");
+    };
+    assert_eq!(alt.wheel_lines, 1, "an unparseable value falls back to one");
+    assert!(!alt.wheel_auto, "and is not the velocity curve");
+}
+
+// Verifies: gh #82 - **copy-on-select follows the setting**, because that flag
+// is what decides whether a release copies at all. The inverse rows above (a
+// resize keeps a selection) mean nothing if the renderer can never copy it.
+// Mutation found this unasserted: inverting the assignment survived.
+#[test]
+fn copy_on_select_follows_the_setting() {
+    let mut term = FakeTerminal::new(80, 24);
+    for want in [true, false, true] {
+        let mut screen = alt_screen(&mut term);
+        crate::run_selection::apply_screen_tuning(&mut screen, &tuning("auto", want));
+        let Screen::Alt(alt) = &screen else {
+            panic!("an alt-screen fixture");
+        };
+        assert_eq!(
+            alt.copy_on_select, want,
+            "copy_on_select follows the tuning"
+        );
+    }
+}
