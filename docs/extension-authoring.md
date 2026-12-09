@@ -505,6 +505,19 @@ server never starts and the denial is recorded - per-call arguments
 flow to an already-approved server, and every call runs through the
 turn's hooks like any other tool.
 
+## Speaking a protocol over `process`
+
+An extension can wrap an external program that speaks a line protocol (the
+`mcp-server` extension is the worked example, gh #645). Declare `process` with a
+`programs` allowlist so the install consent names the command, spawn it through
+the import, and write/read newline-delimited frames on its pipes. Two rules make
+it survive a real server: match replies by their request id only (a notification
+or an unknown id is dropped), and read with `read-stdout-until` so a server that
+never answers ends in a named timeout instead of blocking the turn. The working
+directory is a scope name from the `fs` vocabulary, so declare that scope as well
+as `process`. Your guest's tool names become the extension's tools; there is no
+second `/mcp` surface for a server you own.
+
 If you are writing your own extension against an MCP-like backend, the parts
 that generalize are the naming scheme, the exposure vocabulary, and the
 per-spawn prompt; the transport and credential layers cannot live in a guest

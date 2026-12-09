@@ -76,6 +76,7 @@ Status is one of: proposed, accepted, superseded by ADR-NNNN, or deprecated.
 | 0055 | The turn's framing is a guard, and a committed stream is not retried | Accepted | gh #621 |
 | 0056 | The transcript partitions into indivisible units | Accepted | gh #623 |
 | 0057 | The pre-turn hook answers one turn's reasoning effort | Accepted | ABI 0.7 (gh #198, gh #634) |
+| 0058 | An MCP server can run behind the extension host | Accepted | ABI 0.7 (gh #645 phase 1) |
 
 ADR-0001 is proposed rather than accepted because Phase 0 measures the numbers that justify it. Every other record can be accepted on reasoning alone.
 

@@ -98,7 +98,7 @@ fn the_fixture_check_derives_its_list_from_the_tree() {
 // Verifies: gh #591 - **every committed component in the tree is reached by the glob.**
 //
 // This is the coverage claim itself, checked against the tree rather than against the
-// script's intent: the seven committed components today (conformance among them) all
+// script's intent: the committed components today (conformance among them) all
 // match the pattern the loop walks. A new `extensions/x/fixtures/component.wasm` is
 // therefore covered the moment it lands, and this row's count keeps the number honest.
 #[test]

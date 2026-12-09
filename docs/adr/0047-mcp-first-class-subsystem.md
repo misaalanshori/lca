@@ -163,3 +163,15 @@ No behaviour changed: the moved suite
 the bracket, with every assertion unchanged apart from import paths. The `/mcp`
 modal is Phase G, and the stdio/HTTP/OAuth behaviour fixes are Phases C–E; this
 annotation records placement only.
+
+## Addendum: 2026-12-09 — the extension-host transport does not reopen this
+
+ADR-0058 adds a second **mounting** path: a first-party `mcp-server` guest that
+wraps a stdio server through the extension sandbox and serves its tools via
+`tool-catalog`. It does not move the bridge: `lca-mcp` remains the host's own
+client, the `/mcp` surface, the configured-server lifecycle, and the capability
+set `manifest_grants()` declares. The guest is for an extension that **ships** a
+server as an artifact and needs the import boundary, fuel/memory bounds, recorded
+denials, and the `/ext` consent screen; the bridge remains the right answer for a
+server the user configures in `mcp.toml`. A server mounted by an extension has one
+owner - the extension - and therefore no `/mcp` row in phase 1.

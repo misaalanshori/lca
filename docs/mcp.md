@@ -17,6 +17,25 @@ the agent loop and depends on neither `lca-core` nor `lca-cli`. See
 
 ---
 
+## Two ways to mount a server
+
+A server reaches the model in one of two ways, and they have different owners:
+
+- **The bridge** (the rest of this guide): `mcp.toml` names the server, the host
+  owns the child, and `/mcp` manages it. This is the right choice for a server
+  **you** configure - a local stdio command, a remote endpoint, an OAuth login.
+- **An extension** (gh #645): a first-party or third-party extension wraps one
+  server and serves its tools through the extension host. The server sits behind
+  the extension sandbox: the manifest declares `process` (the child) and the
+  workspace scope, the install consent names the exact command, and every spawn
+  still passes the ordinary permission prompt. The tools appear as that
+  extension's tools in `/ext`; they are not a `/mcp` row, because the bridge does
+  not own the child. Choose this when you want to **ship** a server as an
+  installable artifact, or when it should run under the extension's fuel, memory
+  and denial record rather than the bridge's own lifecycle. Phase 1 covers
+  stdio; the streamable-HTTP and OAuth transports remain the bridge's (and are
+  phase 2 for the extension route).
+
 ## Where the configuration lives
 
 Two files, merged:

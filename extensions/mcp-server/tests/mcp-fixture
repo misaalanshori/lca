@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""A tiny MCP server over stdio, for the mcp-server extension's rows.
+
+Speaks newline-delimited JSON-RPC 2.0: initialize, tools/list, tools/call.
+The tools are deliberately small: `echo` (a text round trip), `snapshot`
+(structured content), `noise` (a reply for an unknown id before the real one),
+`hang` (never answers, for the timeout row) and `spin` (the guest traps on
+fuel before it ever reaches the wire). Notifications are ignored.
+"""
+import json
+import sys
+import time
+
+TOOLS = [
+    {
+        "name": "echo",
+        "description": "Echoes its text argument back.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "snapshot",
+        "description": "Returns a structured snapshot.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "noise",
+        "description": "Answers an unknown id before the real reply.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+        },
+    },
+    {
+        "name": "hang",
+        "description": "Never answers.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "spin",
+        "description": "The guest traps on fuel before calling the server.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+def write(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+def result(call_id, payload):
+    write({"jsonrpc": "2.0", "id": call_id, "result": payload})
+
+
+def error(call_id, message):
+    write({"jsonrpc": "2.0", "id": call_id, "error": {"code": -32601, "message": message}})
+
+
+for line in sys.stdin:
+    try:
+        request = json.loads(line)
+    except Exception:
+        continue
+    method = request.get("method")
+    call_id = request.get("id")
+    if method == "initialize":
+        result(
+            call_id,
+            {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "mcp-fixture", "version": "0.1.0"},
+            },
+        )
+    elif method == "notifications/initialized":
+        pass
+    elif method == "tools/list":
+        result(call_id, {"tools": TOOLS})
+    elif method == "tools/call":
+        params = request.get("params") or {}
+        name = params.get("name")
+        arguments = params.get("arguments") or {}
+        if name == "hang":
+            time.sleep(3600)
+        elif name == "noise":
+            # A reply for an id nobody asked: the client must drop it.
+            result(999999, {"noise": True})
+            text = str(arguments.get("text", ""))
+            result(call_id, {"content": [{"type": "text", "text": "echo: " + text}]})
+        elif name == "snapshot":
+            result(
+                call_id,
+                {
+                    "content": [{"type": "text", "text": "snapshot taken"}],
+                    "structuredContent": {"kind": "snapshot", "rows": 2},
+                },
+            )
+        elif name == "echo":
+            text = str(arguments.get("text", ""))
+            result(call_id, {"content": [{"type": "text", "text": "echo: " + text}]})
+        elif call_id is not None:
+            error(call_id, "unknown tool " + str(name))
+    elif call_id is not None:
+        error(call_id, "unknown method " + str(method))

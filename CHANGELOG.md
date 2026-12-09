@@ -4,6 +4,21 @@ Notable changes to LCA. Versions follow semantic versioning for the product;
 the `lca:ext` ABI version is independent and is printed by `lca --version`.
 Dates are UTC.
 
+## [Unreleased]
+
+### Added
+- **An MCP server can run behind the extension sandbox** (gh #645 phase 1). A
+  first-party `mcp-server` extension wraps an external MCP server over stdio and
+  serves its tools through the `tool-catalog` world: the manifest declares the
+  command (`capabilities.process.programs`), the install consent names it, and
+  every spawn still asks. The server's tools appear as that extension's tools
+  (not a `/mcp` row), under the extension's fuel, memory and recorded denials.
+  The `process` import gains a bounded `read-stdout-until` so a server that never
+  answers times out by name instead of hanging the turn; the ABI line stays 0.7
+  (an added host-import function is additive). Streamable HTTP and OAuth are
+  phase 2. `docs/adr/0058-mcp-server-behind-the-extension-host.md` carries the
+  decision.
+
 ## [0.7.0] - 2026-12-09
 
 ### Breaking changes

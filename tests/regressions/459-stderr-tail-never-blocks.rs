@@ -39,13 +39,15 @@ fn read(path: &str) -> String {
 fn there_is_a_bounded_read_beside_the_blocking_one() {
     let process = read("crates/lca-tools/src/process.rs");
     assert!(
-        process.contains("pub fn read_buffered("),
+        process.contains("pub fn read_buffered"),
         "a non-blocking read exists beside `read_up_to`"
     );
     // Both halves are present, because non-blocking I/O is platform-specific and a
-    // Unix-only fix would leave the Windows leg hanging.
+    // Unix-only fix would leave the Windows leg hanging. The function is generic
+    // over its pipe (gh #645 needed the same read for stdout), so the spelling is
+    // `read_buffered<R: ...>` and the guard keys the name, not one signature.
     assert_eq!(
-        process.matches("pub fn read_buffered(").count(),
+        process.matches("pub fn read_buffered").count(),
         2,
         "one implementation per platform (unix + windows)"
     );

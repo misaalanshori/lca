@@ -1,0 +1,16 @@
+name = "mcp-server"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["tool-catalog"]
+description = "Wraps an external MCP server over stdio behind the extension sandbox and serves its tools through the tool-catalog world."
+
+[capabilities.fs]
+workspace = "read"
+
+[capabilities.process]
+reason = "Runs the configured MCP server over stdio and speaks JSON-RPC to it."
+programs = ["./mcp-fixture"]
+
+[limits]
+memory_mb = 64
+fuel_per_call = 200000000

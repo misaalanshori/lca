@@ -228,6 +228,8 @@ struct Probe {
 ///
 /// The providers with no committed fixture (`anthropic`, `github-copilot`,
 /// `kimi-coding`, `llama`, `meta`, `openrouter`) ship inside the binary, as do
+/// `mcp-server` (its canonical call needs its server, so it has no probe; the
+/// component is tested from the fresh `wasm-check` artifact), as do
 /// the first-party tools and transforms without a `fixtures/` directory, so the
 /// walk has nothing to probe for them; the coverage row asserts exactly that
 /// split rather than trusting it.
@@ -850,6 +852,7 @@ fn the_probe_table_covers_every_committed_component() {
         "hooks-example",
         "kimi-coding",
         "llama",
+        "mcp-server",
         "meta",
         "openrouter",
         "question",

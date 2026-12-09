@@ -399,7 +399,7 @@ document and the index for everything else. From there:
 
 | Document | What it answers |
 |---|---|
-| [`docs/adr/`](docs/adr/README.md) | 56 decision records, 0001–0057 (0020 unused): why, what was rejected, when to revisit |
+| [`docs/adr/`](docs/adr/README.md) | 57 decision records, 0001–0058 (0020 unused): why, what was rejected, when to revisit |
 | [`docs/capabilities.md`](docs/capabilities.md) | every capability an extension can hold, normatively |
 | [`docs/extension-authoring.md`](docs/extension-authoring.md) | writing and publishing an extension |
 | [`docs/mcp.md`](docs/mcp.md) | MCP servers: `mcp.json`, stdio and HTTP transports, OAuth, tool exposures, the `/mcp` manager |

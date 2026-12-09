@@ -2010,6 +2010,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcp-server"
+version = "0.7.0"
+dependencies = [
+ "lca-ext-host",
+ "lca-permissions",
+ "lca-protocol",
+ "lca-registry",
+ "lca-testkit",
+ "lca-tools",
+ "serde_json",
+ "wit-bindgen 0.41.0",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
