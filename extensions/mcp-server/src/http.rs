@@ -10,7 +10,8 @@
 //! What this file decides, because it is transport and not envelope:
 //!
 //! * a `401` is **not** retried and **not** OAuth: the guest names it as a
-//!   sign-in and stops (see [`SIGN_IN`]). Phase 2's honest limit - the OAuth
+//!   sign-in and stops (see [`SIGN_IN`](crate::http::SIGN_IN)). Phase 2's
+//!   honest limit - the OAuth
 //!   flow's refusals (wildcard authorization servers, loopback for a non-local
 //!   server, the eight-host cap, step-up merges) live once in `lca-mcp`, and a
 //!   second derivation in a guest would be a second, weaker policy;

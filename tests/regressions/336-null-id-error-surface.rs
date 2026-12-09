@@ -24,8 +24,10 @@
 //! move: a null-id error is its own classification that no consumer may drop by
 //! falling through to "not ours", and its payload is forwarded verbatim.
 //!
-//! The behaviour rows live in `crates/lca-mcp/src/wire.rs`
-//! (`null_id_error_tests`): the verbatim payload on both paths, the notification
+//! The behaviour rows live beside the kit in `crates/lca-protocol/src/mcp.rs`
+//! (which gh #645 phase 2 moved the wire kit to, so a WASM guest could read the
+//! same classifier; `lca-mcp`'s `wire` module is a re-export and these rows follow
+//! the code): the verbatim payload on both paths, the notification
 //! path unchanged, the foreign-id desync unchanged, our own reply winning over a
 //! null-id error in the same envelope, and the success path untouched. This is
 //! the NFR-24 pin that the mechanism cannot be quietly undone.
@@ -45,7 +47,7 @@ fn read(path: &str) -> String {
 // why the stdio path still swallowed the error. One classification, both callers.
 #[test]
 fn a_null_id_error_is_classified_not_missed() {
-    let wire = read("crates/lca-mcp/src/wire.rs");
+    let wire = read("crates/lca-protocol/src/mcp.rs");
     assert!(
         wire.contains("UnattributedError(String)"),
         "the classification exists as its own variant; a null-id error is a \
@@ -103,7 +105,7 @@ fn a_null_id_error_is_classified_not_missed() {
 // the server's text alongside "answered without our response" and pass.
 #[test]
 fn the_generic_text_is_not_used_for_a_null_id_error() {
-    let wire = read("crates/lca-mcp/src/wire.rs");
+    let wire = read("crates/lca-protocol/src/mcp.rs");
     // The generic strings still exist - they are correct for a genuinely
     // unrelated envelope.
     assert!(
@@ -116,7 +118,7 @@ fn the_generic_text_is_not_used_for_a_null_id_error() {
          foreign id is another conversation, dropped by the reader"
     );
     // What must not happen is a null-id *error* reaching either. The rows in
-    // `wire.rs` check the text; this checks the routing that makes it true: the
+    // the kit's own module checks the text; this checks the routing that makes it true: the
     // null-id arm returns before the `Foreign` branch.
     let null_arm = wire
         .find("is_some_and(serde_json::Value::is_null)")
@@ -134,7 +136,7 @@ fn the_generic_text_is_not_used_for_a_null_id_error() {
 // Verifies: gh #336 design point 4 - the payload is verbatim (#159's precedent).
 #[test]
 fn the_payload_is_forwarded_not_reinterpreted() {
-    let wire = read("crates/lca-mcp/src/wire.rs");
+    let wire = read("crates/lca-protocol/src/mcp.rs");
     // The error value is rendered (its own JSON), never decomposed and rebuilt:
     // `{"code":..,"message":..}` reaches the caller as the server sent it.
     assert!(
@@ -159,7 +161,7 @@ fn the_payload_is_forwarded_not_reinterpreted() {
 // by rows, not merely by the code's shape.
 #[test]
 fn the_neighbours_have_rows() {
-    let wire = read("crates/lca-mcp/src/wire.rs");
+    let wire = read("crates/lca-protocol/src/mcp.rs");
     for row in [
         "fn the_stdio_path_surfaces_a_null_id_error_verbatim",
         "fn the_error_payload_crosses_verbatim",

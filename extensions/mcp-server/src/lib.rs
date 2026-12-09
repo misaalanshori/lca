@@ -317,8 +317,13 @@ pub const TOKEN_VAR: &str = "LCA_MCP_SERVER_TOKEN";
 
 impl Endpoint {
     /// Read the endpoint out of the declared environment.
+    ///
+    /// The names are spelled as **literals** here, not through the constants
+    /// above: `tests/regressions/484-every-env-read-is-declared.rs` scans for
+    /// `env::var("NAME")` textually to prove the manifest declares what the guest
+    /// reads, and every other extension in the tree follows that shape.
     pub fn from_env() -> Result<Endpoint, String> {
-        let Ok(url) = std::env::var(URL_VAR) else {
+        let Ok(url) = std::env::var("LCA_MCP_SERVER_URL") else {
             return Ok(Endpoint::Stdio);
         };
         let url = url.trim().to_string();
@@ -331,7 +336,7 @@ impl Endpoint {
             ));
         }
         let mut headers = Vec::new();
-        if let Ok(token) = std::env::var(TOKEN_VAR)
+        if let Ok(token) = std::env::var("LCA_MCP_SERVER_TOKEN")
             && !token.trim().is_empty()
         {
             headers.push((
