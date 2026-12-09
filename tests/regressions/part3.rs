@@ -870,3 +870,9 @@ mod questionnaire_abi;
 // with its central directory is refused, not silently believed.
 #[path = "607-zip-local-header-consistency.rs"]
 mod zip_local_header_consistency;
+
+// Gh #596: MCP prompts are deliberately not surfaced (pi's shape); the client
+// advertises no `prompts` capability, calls no prompt method, and registers no
+// command/skill/tool from one. The absence is pinned, not assumed.
+#[path = "596-mcp-prompts-not-surfaced.rs"]
+mod mcp_prompts_not_surfaced;

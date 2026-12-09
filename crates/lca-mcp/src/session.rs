@@ -339,14 +339,7 @@ impl<T: Stdio + 'static> Session<T> {
     /// send `notifications/initialized` before any other call.
     /// Returns whether the server offers resources.
     pub fn initialize(&self) -> Result<bool, String> {
-        let result = self.rpc(
-            "initialize",
-            serde_json::json!({
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": {"name": "lca", "version": env!("CARGO_PKG_VERSION")},
-            }),
-        )?;
+        let result = self.rpc("initialize", crate::wire::initialize_params())?;
         if result.get("protocolVersion").is_none() {
             return Err("MCP server omitted its protocol version".to_string());
         }
@@ -593,6 +586,74 @@ mod stdio_session_tests {
             .expect("caller")
             .expect("every notification is skipped");
         assert_eq!(answer, serde_json::json!({"tools": []}));
+    }
+
+    // Verifies: gh #596 - the initialize payload advertises no `prompts`
+    // capability, and the stdio transport writes the one shared builder. A
+    // capability we never honour is the defect: a server that sees `prompts`
+    // may stream prompt notifications and assume `prompts/list` will be
+    // called. pi's client never declares it, and neither do we.
+    #[test]
+    fn the_initialize_request_does_not_advertise_prompts() {
+        let params = crate::wire::initialize_params();
+        assert!(
+            params["capabilities"].get("prompts").is_none(),
+            "the shared initialize params must not advertise prompts: {params}"
+        );
+        assert_eq!(
+            params["capabilities"],
+            serde_json::json!({}),
+            "no client capability is declared: {params}"
+        );
+
+        let (io, session) = session();
+        let caller = std::thread::spawn({
+            let session = session.clone();
+            move || session.initialize()
+        });
+        let written = io.wait_written(1, "the initialize request reached the pipe");
+        let request: serde_json::Value =
+            serde_json::from_str(&written[0]).expect("the written request is JSON");
+        assert!(
+            request["params"]["capabilities"].get("prompts").is_none(),
+            "the stdio initialize request must not advertise prompts: {request}"
+        );
+        io.queue(&reply(
+            id_of(&written, "initialize"),
+            serde_json::json!({"protocolVersion": "2025-11-25"}),
+        ));
+        let offers = caller
+            .join()
+            .expect("caller")
+            .expect("initialize completes");
+        assert!(!offers, "the mock offers no resources");
+    }
+
+    // Verifies: gh #596 - a server may send
+    // `notifications/prompts/list_changed` even though we advertise no prompts;
+    // it is dropped by the notification catch-all, and the session is still
+    // usable: a tools/call issued after it succeeds.
+    #[test]
+    fn a_prompts_list_changed_notification_is_ignored() {
+        let (io, session) = session();
+        let caller = std::thread::spawn({
+            let session = session.clone();
+            move || session.rpc("tools/call", serde_json::json!({"name": "echo"}))
+        });
+        let written = io.wait_written(1, "the tools/call reached the pipe");
+        io.queue(&notification("notifications/prompts/list_changed"));
+        io.queue(&reply(
+            id_of(&written, "tools/call"),
+            serde_json::json!({"content": [{"type": "text", "text": "still here"}]}),
+        ));
+        let answer = caller
+            .join()
+            .expect("caller")
+            .expect("the call completes after the prompt notification");
+        assert_eq!(
+            answer["content"][0]["text"], "still here",
+            "the notification leaves the session usable: {answer}"
+        );
     }
 
     // Verifies: gh #632's first row - a notification arriving while a request is

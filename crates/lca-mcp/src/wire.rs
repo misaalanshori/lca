@@ -3,6 +3,22 @@
 //! plain values - no transport, no I/O - so the stdio session, the
 //! HTTP session, and any later transport decode identically.
 
+/// The `initialize` params both transports send (gh #596).
+///
+/// One function, because a capability declared by one transport and not the
+/// other is a drift no single row can see. The capabilities map is
+/// deliberately empty: LCA does not implement `sampling`, `roots` or
+/// `prompts`, and advertising one would invite a server to send work the
+/// client never honours. `prompts` is a deliberate omission (`docs/mcp.md`);
+/// `tests/regressions/596-mcp-prompts-not-surfaced.rs` pins its absence.
+pub fn initialize_params() -> serde_json::Value {
+    serde_json::json!({
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "clientInfo": {"name": "lca", "version": env!("CARGO_PKG_VERSION")},
+    })
+}
+
 /// Split one SSE body into its JSON messages: `data:` lines form one
 /// message per blank-separated event, `:` comments never do.
 pub fn parse_sse_messages(body: &str) -> Vec<serde_json::Value> {

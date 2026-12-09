@@ -255,7 +255,12 @@ fn route(
         if allowed {
             return (
                 200,
-                mcp_payload(body, path.contains("-sse"), path.contains("-plain")),
+                mcp_payload(
+                    body,
+                    path.contains("-sse"),
+                    path.contains("-plain"),
+                    path.contains("-notify"),
+                ),
                 extra,
             );
         }
@@ -310,7 +315,7 @@ fn route(
 
 /// Answer one JSON-RPC call the way a remote echo server would (the
 /// SSE variant wraps the same message as an event).
-fn mcp_payload(body: &str, sse: bool, plain: bool) -> String {
+fn mcp_payload(body: &str, sse: bool, plain: bool, notify: bool) -> String {
     let request: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     let id = request.get("id").cloned().unwrap_or_default();
     let method = request.get("method").and_then(|m| m.as_str()).unwrap_or("");
@@ -401,10 +406,20 @@ fn mcp_payload(body: &str, sse: bool, plain: bool) -> String {
         _ => return String::new(),
     };
     let line = serde_json::to_string(&message).expect("mock message serializes");
-    if sse {
+    let payload = if sse {
         format!("event: message\ndata: {line}\n\n")
     } else {
         line
+    };
+    // Gh #596: a `-notify` path interleaves the prompt notification a server is
+    // free to send. Only the SSE paths can carry it; a plain JSON body has room
+    // for one message. The client's selector must skip it and find the reply.
+    if notify && sse {
+        format!(
+            "event: message\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/prompts/list_changed\"}}\n\n{payload}"
+        )
+    } else {
+        payload
     }
 }
 

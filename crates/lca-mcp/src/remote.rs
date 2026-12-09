@@ -816,15 +816,7 @@ impl HttpSession {
     /// The MCP opening handshake over POST. Returns whether the
     /// server offers resources.
     pub fn initialize(&mut self) -> Result<bool, String> {
-        let result = self.post(
-            "initialize",
-            serde_json::json!({
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": {"name": "lca", "version": env!("CARGO_PKG_VERSION")},
-            }),
-            true,
-        )?;
+        let result = self.post("initialize", crate::wire::initialize_params(), true)?;
         if result.get("protocolVersion").is_none() {
             return Err("MCP server omitted its protocol version".to_string());
         }

@@ -375,3 +375,47 @@ fn a_runtime_401_moves_the_row_to_needs_sign_in() {
         "a needs-sign-in row offers no tools"
     );
 }
+
+// Verifies: gh #596 - an MCP server may send
+// `notifications/prompts/list_changed` even though the client advertises no
+// prompts. The streamable-HTTP envelope selector must skip it and find our
+// reply; the initialize payload must not advertise the capability; and the
+// session stays usable afterwards (a tools/call succeeds).
+#[test]
+fn a_prompts_list_changed_notification_is_ignored_over_http() {
+    let mock = mock_server();
+    let caps = sandbox("remote-prompts-notify", lca_mcp::manifest_grants());
+    // The `-notify` path interleaves the notification in every SSE response:
+    // initialize, tools/list and the call below all carry one.
+    let bridge =
+        lca_mcp::McpBridge::connect_http(caps, vec![remote_server(&mock, "/mcp-notify-sse")])
+            .expect("connect");
+
+    // The initialize body is the shared builder: no `prompts` capability.
+    let initialize = mock
+        .requests_of("initialize")
+        .into_iter()
+        .find(|request| request.contains("\"method\":\"initialize\""))
+        .expect("the initialize request was recorded");
+    let body = initialize
+        .splitn(3, " | ")
+        .nth(2)
+        .expect("the recorded request carries its body");
+    let params: serde_json::Value = serde_json::from_str(body).expect("body is JSON");
+    assert!(
+        params["params"]["capabilities"].get("prompts").is_none(),
+        "the HTTP initialize payload must not advertise prompts: {params}"
+    );
+
+    let specs = bridge.tool_specs().expect("specs after the notifications");
+    assert!(specs.iter().any(|spec| spec.name == "mcp__remote__echo"));
+    let result = runtime().block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+        call_id: "call-1".to_string(),
+        name: "mcp__remote__echo".to_string(),
+        arguments: r#"{"text":"after the prompt notification"}"#.to_string(),
+        parent_call_id: None,
+    }));
+    let result = result.expect("the call completes after the prompt notification");
+    assert_eq!(result.status, lca_protocol::ToolResultStatus::Ok);
+    assert_eq!(result.content, "echo: after the prompt notification");
+}
