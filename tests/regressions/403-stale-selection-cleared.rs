@@ -202,9 +202,21 @@ fn the_exit_hint_requires_a_tty_stdout() {
     );
     // Gate 2 is a filesystem question, not "does an id exist": a lazy session
     // has an id from the moment the interface opens but no log until the first
-    // record, and `SessionStore::close` uses this same test.
+    // record, and `SessionStore::close` uses this same test. It lives in the
+    // named helper rather than inline, because "which session does this name?"
+    // is a rule with two answers (the ended one, else the newest written tab) and
+    // a rule inside an `if` chain can only be tested by driving a whole terminal.
     assert!(
-        body[..end].contains("log_path().is_file()"),
+        body[..end].contains("exit_session("),
+        "the builder asks the named helper which session to name"
+    );
+    let helper = close
+        .find("fn exit_session(")
+        .expect("the session-choice helper exists");
+    let helper_body = &close[helper..];
+    let helper_end = helper_body.find("\n}\n").unwrap_or(helper_body.len());
+    assert!(
+        helper_body[..helper_end].contains("log_path().is_file()"),
         "the hint asks whether the session was actually written"
     );
 }
@@ -297,5 +309,35 @@ fn the_hint_names_the_session_that_was_saved() {
     assert!(
         !body[..end].contains("resume:"),
         "and not the launch argument, which may name a session already left"
+    );
+}
+
+// Verifies: gh #403 gap 2 - **and a tab that was never written does not silence
+// the hint.** `Ctrl+T` mints a pending session (gh #122 writes nothing until the
+// first record), so "the session the run ended in" fails the written-gate while
+// the tab the user came from is on disk. Measured on a pane before the fix: a
+// turn, `Ctrl+T`, `Ctrl+C` twice printed nothing at all. The builder must consult
+// the sessions this run opened, newest first, so the rule is the walked set and
+// not just the live one.
+#[test]
+fn a_pending_ended_session_still_names_the_saved_tab() {
+    let source = read("crates/lca-cli/src/tui/close.rs");
+    let seam = source
+        .find("fn exit_resume_hint(")
+        .expect("the hint builder exists");
+    let body = &source[seam..];
+    let end = body.find("\n    }\n").unwrap_or(body.len());
+    assert!(
+        body[..end].contains("opened_sessions"),
+        "the builder walks the sessions this run opened: a pending tab must not \
+         silence a hint for work that was saved"
+    );
+    assert!(
+        body[..end].contains(".rev()"),
+        "newest first: the most recent tab is the one a user means"
+    );
+    assert!(
+        body[..end].contains("exit_session("),
+        "and the choice itself is the named helper, so its rule is unit-tested"
     );
 }

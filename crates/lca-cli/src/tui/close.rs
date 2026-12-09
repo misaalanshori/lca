@@ -13,31 +13,21 @@ impl Ui {
 
     /// The resume command for the session this run ended in (gh #403 gap 2).
     ///
-    /// `None` unless all three honesty gates hold: stdout is a TTY, the session
-    /// has an id, and - because `close` has already run - that id was written.
-    /// The command string itself comes from `lca_ui::resume_command`, the same
+    /// `None` unless all three honesty gates hold: stdout is a TTY, some session
+    /// this run touched was written, and the terminal is still there. The
+    /// command string itself comes from `lca_ui::resume_command`, the same
     /// formatter the fullscreen-exit hint uses.
     ///
-    /// The session is the one the run *ended* in, not the one it launched with: a
-    /// `/tree` jump or an in-session `/resume` switches `current_session`, and
-    /// naming the launch argument would point the user at a transcript they had
-    /// already left.
+    /// **Which session.** The one the run *ended* in, not the one it launched
+    /// with: a `/tree` jump or an in-session `/resume` switches
+    /// `current_session`, and naming the launch argument would point the user at a
+    /// transcript they had already left. The one exception is a session that was
+    /// never written - a tab the user opened and did not type into is *pending*
+    /// (gh #122) - and then the newest tab this run opened that *was* written is
+    /// named instead, because naming nothing while a session sits on disk breaks
+    /// the promise exactly when the user has work to get back to.
     pub(super) fn exit_resume_hint(&self) -> Option<String> {
         use std::io::IsTerminal as _;
-        let session = self
-            .current_session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // Gate 2, and the reason it is a filesystem question rather than "does the
-        // id exist": a lazy session (gh #122) is *pending* - it has an id from the
-        // moment the interface opens, but no directory until the first record is
-        // written. `SessionStore::close` uses this same test to decide whether
-        // there is anything to close, so asking it here keeps the hint honest by
-        // construction: a launch-and-quit run wrote nothing, so it advertises
-        // nothing.
-        if !session.log_path().is_file() {
-            return None;
-        }
         // Gate 0, ahead of the other two: **nobody is there to read it.** A hint
         // printed into a terminal that has gone away is not just useless - on macOS
         // the write fails and `println!` panics, turning a clean dead-tty exit (129)
@@ -46,6 +36,23 @@ impl Ui {
         if lca_tui::engine::signals::requested() {
             return None;
         }
+        let ended = self
+            .current_session
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let opened: Vec<String> = self
+            .opened_sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        // Newest first: `opened_sessions` pushes in open order, and the most
+        // recent tab is the one a user means when they say "the session".
+        let opened = opened
+            .iter()
+            .rev()
+            .filter_map(|id| self.store.session(&self.cwd, id).ok());
+        let session = exit_session(ended, opened)?;
         let id = session.id().to_string();
         let dir = session.dir().to_path_buf();
         // A session under the default data home needs only `--resume <id>`;
@@ -93,5 +100,120 @@ impl Ui {
         if let Some(hint) = self.exit_resume_hint() {
             println!("{hint}");
         }
+    }
+}
+
+/// The session an exit names (gh #403 gap 2): the one the run **ended** in when
+/// it was written, else the newest opened one that was.
+///
+/// The fallback is for a tab the user opened and did not type into: a fresh
+/// session is *pending* (gh #122 writes nothing until the first record), so the
+/// ended session fails the "was it written" gate - while the tab they came from
+/// is on disk. Naming nothing there would break the promise precisely when the
+/// user has work to get back to.
+///
+/// Pure over session handles so the rule is testable without a terminal: the
+/// filesystem question is `log_path().is_file()`, which `SessionStore::close`
+/// asks for the same reason, so the hint cannot advertise a session that was
+/// never written.
+fn exit_session(
+    ended: lca_session::Session,
+    opened_newest_first: impl Iterator<Item = lca_session::Session>,
+) -> Option<lca_session::Session> {
+    std::iter::once(ended)
+        .chain(opened_newest_first)
+        .find(|session| session.log_path().is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+    use super::exit_session;
+    use lca_session::SessionStore;
+
+    /// One scratch store plus its project directory.
+    fn store(root: &std::path::Path) -> (SessionStore, std::path::PathBuf) {
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).expect("project dir");
+        (SessionStore::new(root.join("data")), project)
+    }
+
+    /// A session handle whose log file exists only when `written`: `new_pending`
+    /// is the lazy form the interface mints, and `append` is what materializes it.
+    fn session(
+        store: &SessionStore,
+        project: &std::path::Path,
+        id: &str,
+        written: bool,
+    ) -> lca_session::Session {
+        let session = store
+            .new_pending_with_id(project, id, "test")
+            .expect("a pending session");
+        if written {
+            store
+                .append(
+                    &session,
+                    lca_protocol::Record::SessionStart {
+                        v: 1,
+                        ts: 0,
+                        agent_version: "0.7.0".to_string(),
+                        abi_version: "0.7".to_string(),
+                        working_dir: project.display().to_string(),
+                    },
+                )
+                .expect("write the first record");
+            assert!(session.log_path().is_file(), "the log exists after a write");
+        } else {
+            assert!(
+                !session.log_path().is_file(),
+                "a pending session has no log until it is written"
+            );
+        }
+        session
+    }
+
+    // Verifies: gh #403 gap 2 - the session the run ended in wins when it was
+    // written, even though older tabs are on disk.
+    #[test]
+    fn the_ended_session_wins_when_it_was_written() {
+        let root = lca_testkit::scratch_path("lca-exit-session-ended");
+        let _ = std::fs::remove_dir_all(&root);
+        let (store, project) = store(&root);
+        let ended = session(&store, &project, "ended", true);
+        let older = session(&store, &project, "older", true);
+        let chosen = exit_session(ended, std::iter::once(older)).expect("a session");
+        assert_eq!(chosen.id(), "ended");
+    }
+
+    // Verifies: gh #403 gap 2 - a tab opened and never typed into is pending, so
+    // the hint names the newest **written** session instead of going silent. This
+    // is the tab-then-quit case, measured on a pane: it used to print nothing at
+    // all though a session from that very run was on disk.
+    #[test]
+    fn a_pending_ended_session_falls_back_to_the_newest_written_tab() {
+        let root = lca_testkit::scratch_path("lca-exit-session-fallback");
+        let _ = std::fs::remove_dir_all(&root);
+        let (store, project) = store(&root);
+        let ended = session(&store, &project, "fresh-tab", false);
+        let newest = session(&store, &project, "newest-written", true);
+        let oldest = session(&store, &project, "oldest-written", true);
+        let chosen = exit_session(ended, [newest, oldest].into_iter()).expect("a session");
+        assert_eq!(chosen.id(), "newest-written", "the newest written tab");
+    }
+
+    // Verifies: gh #403 gap 2's gate 2 - nothing written anywhere means nothing to
+    // advertise, whatever the candidate list looks like.
+    #[test]
+    fn nothing_written_names_nothing() {
+        let root = lca_testkit::scratch_path("lca-exit-session-unwritten");
+        let _ = std::fs::remove_dir_all(&root);
+        let (store, project) = store(&root);
+        let ended = session(&store, &project, "ended", false);
+        let opened = session(&store, &project, "opened", false);
+        assert!(
+            exit_session(ended, std::iter::once(opened)).is_none(),
+            "a launch-and-quit run advertises nothing"
+        );
     }
 }

@@ -98,11 +98,14 @@ fn exiting_a_real_session_prints_the_resume_command() {
     // tmux treat the next row as a continuation, and the joined line measures 140 cells
     // in an 80-cell pane. Comparing whitespace-free means the assertion measures the id,
     // not the capture geometry.
+    // The gh #489 trap: a row that fills the pane width makes tmux treat the next
+    // row as a continuation, so a capture can join the hint with whatever was
+    // painted below it (a tab bar, a separator rule). A session id is
+    // `digits-hash`, so take its own alphabet rather than "up to whitespace".
     let id: String = line[HINT_PREFIX.len()..]
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_string();
+        .chars()
+        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
+        .collect();
     assert!(
         !id.is_empty() && !id.contains(' '),
         "the hint names one real id, got {id:?}"
@@ -235,4 +238,123 @@ fn the_fullscreen_hint_still_names_the_session() {
     );
     session.send(&["/exit", "Enter"]);
     wait_for_pane_end(&session, std::time::Duration::from_secs(15));
+}
+
+/// The id named by a hint line, and the assertion that it is a session on disk.
+///
+/// Split out because three rows now end the same way: the point is not the words
+/// but that the command they name will run.
+#[cfg(unix)]
+fn assert_hint_names_a_saved_session(sandbox: &Sandbox, frame: &str) {
+    let line = frame
+        .lines()
+        .find(|line| line.contains(HINT_PREFIX))
+        .unwrap_or_else(|| panic!("the exit prints the resume command; pane held:\n{frame}"));
+    // The gh #489 trap: a row that fills the pane width makes tmux treat the next
+    // row as a continuation, so a capture can join the hint with whatever was
+    // painted below it (a tab bar, a separator rule). A session id is
+    // `digits-hash`, so take its own alphabet rather than "up to whitespace".
+    let id: String = line[HINT_PREFIX.len()..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
+        .collect();
+    assert!(!id.is_empty(), "the hint names an id, got {id:?}");
+    let mut stack = vec![sandbox.state_dir().join("sessions")];
+    let mut found = false;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name().and_then(|name| name.to_str()) == Some(id.as_str()) {
+                    found = true;
+                }
+                stack.push(path);
+            }
+        }
+    }
+    assert!(
+        found,
+        "the advertised id {id:?} is a session on disk - a hint for a session that \
+         was not saved would be a lie"
+    );
+}
+
+// Verifies: gh #403 gap 2 - **the exit a user actually performs.** `Ctrl+C` on an
+// empty prompt is the chord most runs end with, and it was the one path with no
+// row: `/exit` was covered, the chord was not. The hint must appear on the
+// terminal *after* the interface is gone, naming the session the run wrote.
+#[cfg(unix)]
+#[test]
+fn exiting_with_ctrl_c_prints_the_resume_command() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal rows are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![common::Reply::Sse(sse_text(
+        "hello there",
+    ))]));
+    let sandbox = sandbox("resume-hint-ctrlc");
+    let session = Tmux::new("resume-hint-ctrlc");
+    session.spawn(&sandbox, Some(&mock), true, &[], &["--yolo"]);
+    session.wait_for("[session in", std::time::Duration::from_secs(30));
+    session.remain_on_exit();
+
+    session.paste_text("hi");
+    session.send(&["Enter"]);
+    session.wait_for("hello there", std::time::Duration::from_secs(45));
+
+    // The chord, not the command: one tap arms the exit, the second takes it
+    // (gh #225 / `ctrl_c_clears_text_then_exits`). The turn has to be *settled*
+    // first - a `C-c` during a turn cancels it instead of arming, which is why
+    // this waits for a frame that stopped changing rather than for the reply's
+    // text.
+    session.wait_settled_for("hello there", std::time::Duration::from_secs(45));
+    session.send(&["C-c"]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    session.send(&["C-c"]);
+    let frame = session.wait_for_e(HINT_PREFIX, std::time::Duration::from_secs(20));
+    assert_hint_names_a_saved_session(&sandbox, &frame);
+}
+
+// Verifies: gh #403 gap 2 - **a fresh tab must not silence the hint.** `Ctrl+T`
+// mints a *pending* session (gh #122 writes nothing until the first record), so
+// "the session the run ended in" has no log - while the tab the user came from is
+// on disk. Before the fix this printed nothing at all (measured in a pane): a run
+// that persisted a session advertised no way back to it.
+#[cfg(unix)]
+#[test]
+fn a_turn_then_a_fresh_tab_still_names_the_saved_session() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal rows are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![common::Reply::Sse(sse_text(
+        "hello there",
+    ))]));
+    let sandbox = sandbox("resume-hint-tab");
+    let session = Tmux::new("resume-hint-tab");
+    session.spawn(&sandbox, Some(&mock), true, &[], &["--yolo"]);
+    session.wait_for("[session in", std::time::Duration::from_secs(30));
+    session.remain_on_exit();
+
+    session.paste_text("hi");
+    session.send(&["Enter"]);
+    session.wait_for("hello there", std::time::Duration::from_secs(45));
+
+    // Ctrl+T: a new, empty tab. Nothing in it is written until it is typed into.
+    session.wait_settled_for("hello there", std::time::Duration::from_secs(45));
+    session.send(&["C-t"]);
+    session.wait_until_painted(std::time::Duration::from_secs(10));
+    session.send(&["C-c"]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    session.send(&["C-c"]);
+    let frame = session.wait_for_e(HINT_PREFIX, std::time::Duration::from_secs(20));
+    // The on-disk check is what proves the *fallback*: the fresh tab has no
+    // directory, so an id that resolves must be the tab the turn was taken in.
+    assert_hint_names_a_saved_session(&sandbox, &frame);
 }

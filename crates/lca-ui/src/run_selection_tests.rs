@@ -285,3 +285,62 @@ fn the_reset_is_idempotent_across_passes() {
     let _ = reset_selection_if_replaced(&mut screen, &chat, seen);
     assert!(copied(&screen).is_empty());
 }
+
+/// Stub the two hooks a tab needs: minting an id, and replaying the fresh
+/// session's records (the shape `chat_offset_tests` uses for its tab fixture).
+fn tab_hooks(chat: &mut crate::chat::Chat) {
+    let next = std::sync::Arc::new(std::sync::Mutex::new(2u32));
+    let minted = next.clone();
+    chat.world.options.hooks.new_session = Some(std::sync::Arc::new(move || {
+        let mut n = minted
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let id = format!("tab{}", *n);
+        *n += 1;
+        Some(id)
+    }));
+    chat.world.options.hooks.switch_session = Some(std::sync::Arc::new(|id: &str| {
+        Some(vec![lca_protocol::Record::User {
+            v: lca_protocol::FORMAT_VERSION,
+            ts: 1,
+            id: format!("{id}-u"),
+            parent: None,
+            content: format!("fresh transcript of {id}"),
+            attachments: Vec::new(),
+            queue: None,
+        }])
+    }));
+}
+
+// Verifies: gh #403 gap 1 - **the `/new` path in this tree is a new tab**
+/// (`Ctrl+T` / `[+]`, `Chat::open_tab`), and it is a replacement like any other:
+/// the incoming session's records are replayed over the current transcript, so a
+/// selection made in the tab being left must not survive into it. The brief
+/// named `/new`; LCA has no such command, and this is the path that does what it
+/// says (recorded in the report).
+#[test]
+fn an_opened_tab_drops_the_selection() {
+    let mut term = FakeTerminal::new(80, 24);
+    let mut screen = alt_screen(&mut term);
+    render_frame(&mut screen, &mut term, &["tab one row"]);
+    let mut chat = chat();
+    tab_hooks(&mut chat);
+    chat.transcript.push_notice("tab one row".to_string());
+    if let Screen::Alt(alt) = &mut screen {
+        select_range(alt, (0, 0), (0, 5));
+    }
+    assert!(
+        !copied(&screen).is_empty(),
+        "the selection exists to be dropped"
+    );
+
+    let seen = chat.transcript.generation();
+    chat.open_tab();
+    let _ = reset_selection_if_replaced(&mut screen, &chat, seen);
+
+    assert!(
+        copied(&screen).is_empty(),
+        "opening a tab replaces the transcript and must drop the selection: {:?}",
+        copied(&screen)
+    );
+}
