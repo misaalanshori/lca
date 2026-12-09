@@ -93,3 +93,67 @@ fn a_rebound_suspend_key_is_honoured() {
         "and the old key no longer suspends"
     );
 }
+
+// Gh #403 gap 4 (item 6 of the audit), the native-Windows half.
+//
+// This is `#[cfg(windows)]` because the native-Windows key table is chosen by a
+// **compile-time** fact (`keybindings::is_native_windows()`, a `const fn` on
+// `cfg!(target_os)`), so no row on a Linux box can construct it - the family seam
+// gives a Linux build the WSL table. CI's `windows-latest` leg is the evidence,
+// which is what the brief asks for.
+//
+// pi's answer (`core/keybindings.ts:30-33` @ `c63b40f4a`) is
+// `defaultKeys: process.platform === "win32" ? [] : "ctrl+z"`: suspend is
+// **unbound** on native Windows and Ctrl+Z goes to **undo** there, because a
+// native console delivers it and there is no `SIGTSTP`. Its notice
+// (`interactive-mode.ts:4762`) therefore only fires for a *remapped*
+// `app.suspend` - LCA mirrors that shape, and this row pins the three facts that
+// make it honest rather than dead:
+//
+//   1. the default map really does undo on Ctrl+Z, so the key is never silent;
+//   2. `app.suspend` stays **reachable** - a remap reaches the action - so the
+//      notice is live code for anyone who binds it, not a dead branch;
+//   3. `suspend_supported()` is false, so the loop's arm is the refusal rather
+//      than a suspend that cannot happen.
+#[cfg(windows)]
+#[test]
+fn ctrl_z_on_native_windows_undoes_and_the_suspend_notice_stays_reachable() {
+    use lca_tui::engine::keybindings::{HostFamily, KeybindingsManager};
+
+    // The production table on this platform: `HostFamily::current()`.
+    let kb = KeybindingsManager::with_user_bindings_for(
+        std::collections::BTreeMap::new(),
+        HostFamily::WindowsOrWsl,
+    );
+    assert!(
+        kb.keys("app.suspend").is_empty(),
+        "suspend has no default key on native Windows"
+    );
+    assert_eq!(
+        kb.keys("tui.editor.undo"),
+        vec!["ctrl+z".to_string()],
+        "and Ctrl+Z is undo, so the key does something"
+    );
+
+    // The notice's gate: the platform says no, and the refusal names why.
+    assert!(
+        !lca_tui::engine::signals::suspend_supported(),
+        "there is no SIGTSTP here"
+    );
+    let notice = crate::run_terminal::suspend_refusal(false).expect("a refusal to show");
+    assert!(notice.contains("not supported"), "{notice}");
+
+    // And the action is reachable, so the refusal is not dead code: a user who
+    // binds `app.suspend` gets the notice instead of silence.
+    let mut chat = chat();
+    let mut overrides = std::collections::BTreeMap::new();
+    overrides.insert("app.suspend".to_string(), vec!["ctrl+y".to_string()]);
+    chat.set_keybindings(std::sync::Arc::new(
+        KeybindingsManager::with_user_bindings_for(overrides, HostFamily::WindowsOrWsl),
+    ));
+    assert_eq!(
+        chat.handle_key("\u{19}"),
+        crate::state::Action::Suspend,
+        "a remapped suspend reaches the action, which the loop answers with the notice"
+    );
+}

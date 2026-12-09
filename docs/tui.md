@@ -163,6 +163,13 @@ answer. `/usage` issued before `/login` is dropped when the picker opens, and
 
 ## `/reload`: the value every consumer reads (gh #637)
 
+**A reload before the session's first record is a reload of a *pending* session**
+(gh #122): the session has an id from the moment the interface opens and no log
+until the first record, and `/reload` binds its id - it never reads or writes that
+log, so there is nothing to "not exist yet". It reports success, and it creates no
+session: a reload that materialized one would hand the reader an empty entry in
+their resume list. `a_reload_before_the_first_record_writes_no_session` is the row.
+
 `/reload` re-runs discovery without restarting (gh #130). It rebuilds the
 registry, the agent config, the compaction backend, the keybindings and the theme
 list - and the compaction backend has **one owner**,

@@ -676,3 +676,57 @@ fn adopting_the_size_before_the_reader_starts_does_not_double_notify() {
         "a reader that finds the size it already has reports nothing"
     );
 }
+
+// ---- gh #403 gap 4: the writer is synchronous, which is why there is no
+// ---- clear-flush barrier between "stacked TUIs" in this tree.
+
+// Verifies: gh #403 gap 4 (item 4 of the audit) - **every write reaches the
+// terminal before the call returns.**
+//
+// pi needs a 25 ms sleep between a startup TUI's clear and the main TUI's first
+// draw (`packages/coding-agent/src/cli/startup-ui.ts:140-144`: `ui.clear();
+// ui.requestRender(); await sleep(25)`) because its writer queues a render and
+// returns, so the second TUI can draw into a screen the first has not finished
+// clearing. LCA has no queued writer: `raw_write` is one synchronous
+// `write_all` + `flush`, and every sequence in the process goes through it. So
+// the property that sleep buys - "the next writer sees the previous flush" - is
+// structural here, and a barrier would only add latency.
+//
+// The row is structural because the claim is about the shape of the one
+// function (there is no flush to observe from a fake terminal, and stdout is the
+// test harness's). It pins the *order* inside `raw_write`, which is the whole
+// contract: the hangup gate first (a dead tty must not be written), then the
+// bytes, then the flush.
+#[test]
+fn the_writer_flushes_every_write_behind_one_gate() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/engine/terminal.rs"
+    ))
+    .expect("terminal.rs is readable");
+    let start = source
+        .find("fn raw_write(&mut self, data: &str) {")
+        .expect("raw_write exists: the one writer every sequence passes");
+    let body = &source[start..];
+    let end = body.find("\n    }\n").expect("raw_write has a body");
+    let body = &body[..end];
+
+    let gate = body
+        .find("hangup.load")
+        .expect("the dead-terminal gate is the first thing in the writer");
+    let write = body.find("write_all").expect("the writer writes the bytes");
+    let flush = body
+        .find("flush()")
+        .expect("and flushes them before returning");
+    assert!(
+        gate < write && write < flush,
+        "the order is gate -> write -> flush: a dead tty is never written, and a \
+         live one has the bytes on the wire before the caller continues"
+    );
+    // One writer, not two: the public `write` funnels into it rather than
+    // writing itself, so the gate and the flush cannot be bypassed.
+    assert!(
+        source.contains("self.raw_write(data);"),
+        "Terminal::write funnels into the one writer"
+    );
+}
