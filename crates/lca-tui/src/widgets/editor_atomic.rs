@@ -340,7 +340,21 @@ impl Editor {
         &self.pastes
     }
 
-    pub(super) fn insert_paste(&mut self, content: &str) {
+    /// Insert **pasted** text, classified by size (gh #403 gap 3).
+    ///
+    /// This is the one classifier for text arriving in the composer from a
+    /// clipboard or a bracketed paste: a short paste lands as text, a modest
+    /// multi-line one lands as its own lines, and a large one becomes a
+    /// `[paste #N …]` chip whose payload waits in [`Editor::pastes`] and is
+    /// expanded on submit. A caller with pasted text uses this rather than
+    /// [`Editor::insert_str`]; a caller inserting a template it *wants* visible
+    /// (`CommandEffect::InsertText`) uses this too, because the submitted bytes
+    /// are identical and a chip is the honest display for a large insert.
+    ///
+    /// Public so the interface's own clipboard routes (`lca-ui`'s paste key,
+    /// `/paste`'s text outcome) reach the same classifier as the terminal's
+    /// bracketed paste: three routes, one rule.
+    pub fn insert_paste(&mut self, content: &str) {
         // The shared primitive does the tmux CSI-u decode and the
         // CRLF/tab/non-printable normalization (TUI cycle 7, R1) so the
         // editor and every single-line field agree on what a paste is.

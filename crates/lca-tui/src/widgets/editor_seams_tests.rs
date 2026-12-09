@@ -388,3 +388,143 @@ fn carrying_the_registry_costs_no_more_than_the_expanded_text_did() {
          within one percent (new {new_shape_bytes} vs old {old_shape_bytes})"
     );
 }
+
+// ---------------------------------------------------------------------------
+// gh #403 gap 3: the three tiers a *text* paste is classified into.
+//
+// pi's rule (`packages/tui/src/components/editor.ts:1276-1301` @ `c63b40f4a`):
+//
+//     if (pastedLines.length > 10 || totalChars > 1000) { …marker… }
+//     if (pastedLines.length === 1) { insert atomically }
+//     insertTextAtCursorInternal(filteredText);   // multi-line, still text
+//
+// so: a short paste and a modest multi-line paste are both **text**, and only a
+// paste past 10 lines or 1000 characters becomes a `[paste #N …]` chip. These
+// rows pin the three tiers and, at the interesting end, the *boundary* - a `>`
+// mutated to `>=` would move the line between tiers without any test noticing if
+// only "big" and "small" were exercised.
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #403 gap 3 tier 1 - a short single-line paste is text, and it is
+// what a submit sends. The anti-regression row: everything else in this file is
+// about the chip, and a classifier that chipped *everything* would still pass
+// them.
+#[test]
+fn a_short_paste_lands_as_text() {
+    let mut e = Editor::new();
+    e.insert_paste("hello world");
+    assert_eq!(e.text(), "hello world", "a short paste is text");
+    assert!(e.pastes().is_empty(), "and it leaves no payload behind");
+    assert_eq!(e.submit(), "hello world", "and submit sends it verbatim");
+}
+
+// Verifies: gh #403 gap 3 tier 2 - a modest multi-line paste keeps its own lines
+// and is **not** chipped. pi's shape for this tier is plain text (the editor has
+// no collapse and no bracketed block for it), so "keeps its lines" is the whole
+// assertion: the newlines survive into the buffer and into the submit.
+#[test]
+fn a_multi_line_paste_keeps_its_lines() {
+    let mut e = Editor::new();
+    let pasted = "one\ntwo\nthree\nfour\nfive";
+    e.insert_paste(pasted);
+    assert_eq!(e.text(), pasted, "the lines are the buffer's own lines");
+    assert!(
+        e.pastes().is_empty(),
+        "five lines are modest, so no chip: {:?}",
+        e.pastes()
+    );
+    assert_eq!(e.submit(), pasted, "and submit sends every line");
+}
+
+// Verifies: gh #403 gap 3 tier 3 - **a huge paste does not enter the editor
+// buffer.** The buffer holds a marker of a few dozen bytes; the payload waits in
+// the registry and is what a submit expands. This is the tier's promise, stated
+// as an inequality about the buffer rather than as "a chip appeared".
+#[test]
+fn a_huge_paste_does_not_enter_the_editor_buffer() {
+    let mut e = Editor::new();
+    let payload = (1..=400)
+        .map(|n| format!("line {n} {}", "x".repeat(200)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(payload.len() > 80_000, "the fixture is a large blob");
+    e.insert_paste(&payload);
+
+    let buffer = e.text();
+    assert!(
+        buffer.len() < 64,
+        "the buffer holds the marker, not the payload: {} bytes: {buffer:?}",
+        buffer.len()
+    );
+    assert!(
+        buffer.starts_with("[paste #1 +400 lines]"),
+        "pi's marker names the id and the line count: {buffer:?}"
+    );
+    assert_eq!(e.pastes().len(), 1, "the payload is in the registry");
+    assert_eq!(
+        e.pastes()[0].len(),
+        payload.len(),
+        "byte-for-byte, so nothing was lost on the way to the chip"
+    );
+    assert_eq!(
+        e.submit(),
+        payload,
+        "and submit is what the model receives - the whole payload"
+    );
+    assert!(
+        e.pastes().is_empty(),
+        "submit clears the registry with the buffer"
+    );
+}
+
+// Verifies: gh #403 gap 3 - **the boundary is `>` on both counts**, exactly as
+// pi writes it. Ten lines and 1000 characters are still text; eleven lines or
+// 1001 characters is a chip. A `>` mutated to `>=` moves the tier boundary by one
+// on both axes, which only a row like this can see.
+#[test]
+fn the_tier_boundary_is_ten_lines_or_a_thousand_characters() {
+    let ten_lines = (1..=10)
+        .map(|n| format!("l{n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut e = Editor::new();
+    e.insert_paste(&ten_lines);
+    assert_eq!(e.text(), ten_lines, "ten lines is still tier 2");
+    assert!(e.pastes().is_empty(), "{:?}", e.pastes());
+
+    let eleven_lines = (1..=11)
+        .map(|n| format!("l{n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut e = Editor::new();
+    e.insert_paste(&eleven_lines);
+    assert!(
+        e.text().starts_with("[paste #1 +11 lines]"),
+        "eleven lines is tier 3: {:?}",
+        e.text()
+    );
+
+    // One line, exactly 1000 characters: still text (the `chars` count, not bytes -
+    // a multi-byte paste must not cross the boundary early).
+    let thousand = "x".repeat(1000);
+    let mut e = Editor::new();
+    e.insert_paste(&thousand);
+    assert_eq!(e.text(), thousand, "1000 characters is still tier 2");
+    assert!(e.pastes().is_empty());
+
+    // ... and 1001 is a chip, labelled by characters (one line).
+    let mut e = Editor::new();
+    e.insert_paste(&"x".repeat(1001));
+    assert_eq!(
+        e.text(),
+        "[paste #1 1001 chars]",
+        "one long line is labelled by size, not lines"
+    );
+
+    // The count is characters, so a 400-character paste of two-byte glyphs (800
+    // bytes) is still text: a `len()`-based check would chip it.
+    let wide = "é".repeat(400);
+    let mut e = Editor::new();
+    e.insert_paste(&wide);
+    assert_eq!(e.text(), wide, "the threshold counts characters");
+}

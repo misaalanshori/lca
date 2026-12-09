@@ -71,7 +71,12 @@ impl Chat {
                     self.say(crate::state::sanitize_block(&note));
                 }
                 CommandEffect::InsertText(text) => {
-                    self.editor.insert_str(&crate::state::sanitize_block(&text));
+                    // Gh #403 gap 3: through the paste classifier, so a command that
+                    // inserts a large blob (the built-in `/paste`'s text outcome is the
+                    // only one today) lands as a chip instead of megabytes in the
+                    // buffer. The submitted bytes are identical - the chip expands at
+                    // submit - so this changes what the user sees, not what is sent.
+                    self.editor.insert_paste(&text);
                 }
                 // `submit-prompt` submits **the editor's buffer**: the command's text
                 // is put there and then taken (the same `submit()` a typed Enter runs),

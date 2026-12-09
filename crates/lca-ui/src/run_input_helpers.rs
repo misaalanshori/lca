@@ -175,7 +175,16 @@ pub(crate) fn paste_from_clipboard(chat: &mut Chat) {
         .read_clipboard_files
         .clone()
         .map(|read_files| read_files());
-    match crate::state_paste::pick_tier(files, false, None) {
+    // Gh #403 gap 3: the composer decides the file tier's formatting. `!` mode is
+    // the line's own first character (there is no separate mode flag), so the
+    // editor's text is the whole answer - and a `!`-prefixed line is exactly the
+    // case where newline-joined paths would break the command into lines.
+    let mode = if chat.editor.text().trim_start().starts_with('!') {
+        crate::state_paste::PasteMode::Bash
+    } else {
+        crate::state_paste::PasteMode::Prompt
+    };
+    match crate::state_paste::pick_tier(files, mode, false, None) {
         crate::state_paste::PasteTier::Files(text) if text.starts_with("paste refused:") => {
             // A refusal is its own answer: show it, insert nothing, and do not
             // consult the text tier underneath it.
@@ -195,7 +204,11 @@ pub(crate) fn paste_from_clipboard(chat: &mut Chat) {
     };
     match read() {
         Some(text) if !text.is_empty() => {
-            chat.editor.insert_str(&crate::state::sanitize_block(&text));
+            // Through the **paste classifier**, not `insert_str` (gh #403 gap 3):
+            // a 5 MB clipboard text used to land in the buffer whole, while the
+            // same bytes arriving as a bracketed paste became one chip. Two routes
+            // to the same composer must not disagree about the size rule.
+            chat.editor.insert_paste(&text);
             chat.toast_success(PASTED_FROM_CLIPBOARD);
         }
         _ => chat.toast_error(MISSING_CLIPBOARD_HINT),

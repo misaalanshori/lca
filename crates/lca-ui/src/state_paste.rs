@@ -121,14 +121,21 @@ pub enum PasteTier {
 /// clipboard had a list, `Some(Err(refusal))` when a name was refused (which
 /// **ends** the ladder: a partial paste would be worse than none), `None` when
 /// it had none.
+///
+/// `mode` is the composer the paste lands in, and it decides the **file** tier's
+/// formatting only: `Prompt` joins the paths with newlines (each on its own line),
+/// `Bash` shell-quotes each and joins with spaces so `!cat 'a b' c` runs as one
+/// command. The pasted-text tiers are the editor's (`Editor::insert_paste`) and
+/// do not consult this.
 pub fn pick_tier(
     files: Option<Result<Vec<PathBuf>, String>>,
+    mode: PasteMode,
     has_image: bool,
     text: Option<String>,
 ) -> PasteTier {
     match files {
         Some(Ok(paths)) if !paths.is_empty() => {
-            match files_insertion(&paths, PasteMode::Prompt, false, false) {
+            match files_insertion(&paths, mode, false, false) {
                 Ok(Some(inserted)) => PasteTier::Files(inserted),
                 // An empty list cannot reach here, but the two remaining arms are
                 // the same answer pi gives: fall through.
@@ -311,6 +318,7 @@ mod tests {
     fn files_outrank_an_image_and_text() {
         let tier = pick_tier(
             Some(Ok(paths(&["/tmp/a.txt"]))),
+            PasteMode::Prompt,
             true,
             Some("clipboard prose".to_string()),
         );
@@ -321,15 +329,18 @@ mod tests {
         );
         // No files: the image wins over text, exactly as before this cycle.
         assert_eq!(
-            pick_tier(None, true, Some("prose".to_string())),
+            pick_tier(None, PasteMode::Prompt, true, Some("prose".to_string())),
             PasteTier::Image
         );
         // No files, no image: text, and then nothing.
         assert_eq!(
-            pick_tier(None, false, Some("prose".to_string())),
+            pick_tier(None, PasteMode::Prompt, false, Some("prose".to_string())),
             PasteTier::Text("prose".to_string())
         );
-        assert_eq!(pick_tier(None, false, None), PasteTier::Nothing);
+        assert_eq!(
+            pick_tier(None, PasteMode::Prompt, false, None),
+            PasteTier::Nothing
+        );
     }
 
     // Verifies: gh #403 gap 3 - a **refused** name ends the ladder rather than
@@ -342,6 +353,7 @@ mod tests {
                 "paste refused: a copied file name contains a control character: \"/tmp/a\nb\""
                     .to_string(),
             )),
+            PasteMode::Prompt,
             true,
             Some("prose".to_string()),
         );

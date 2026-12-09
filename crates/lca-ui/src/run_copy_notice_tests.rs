@@ -514,3 +514,96 @@ fn a_refused_file_list_does_not_fall_through_to_text() {
     super::input_helpers::paste_from_clipboard(&mut chat);
     assert_eq!(chat.editor.text(), "", "nothing was inserted");
 }
+
+// Verifies: gh #403 gap 3 - **the paste key and the terminal agree about size.**
+// A big clipboard text used to land in the buffer whole on this route (it called
+// `insert_str`), while the same bytes arriving as a bracketed paste became one
+// chip. Both now go through `Editor::insert_paste`, so the promise - "a huge
+// paste does not enter the editor buffer" - holds however the text arrives.
+#[test]
+fn a_huge_clipboard_text_lands_as_a_chip_not_in_the_buffer() {
+    let mut chat = super::chat();
+    let payload = (1..=300)
+        .map(|n| format!("row {n} {}", "y".repeat(120)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(payload.len() > 30_000, "the fixture is a large blob");
+    {
+        let payload = payload.clone();
+        chat.world.options.hooks.read_clipboard =
+            Some(std::sync::Arc::new(move || Some(payload.clone())));
+    }
+    chat.world.options.hooks.read_clipboard_files = Some(std::sync::Arc::new(|| Ok(Vec::new())));
+
+    super::input_helpers::paste_from_clipboard(&mut chat);
+
+    let buffer = chat.editor.text();
+    assert!(
+        buffer.starts_with("[paste #1 +300 lines]"),
+        "the paste key takes the chip tier: {buffer:?}"
+    );
+    assert!(
+        buffer.len() < 64,
+        "and the payload is not in the buffer: {} bytes",
+        buffer.len()
+    );
+    assert_eq!(
+        chat.editor.pastes().first().map(String::len),
+        Some(payload.len()),
+        "it is in the registry, byte-for-byte"
+    );
+    assert_eq!(
+        chat.editor.submit(),
+        payload,
+        "and a submit is what the model receives"
+    );
+}
+
+// Verifies: gh #403 gap 3, the mode half - **in `!` mode the file tier is a shell
+// command**, so the paths are shell-quoted and space-joined; in prompt mode they
+// are newline-joined. `docs/usage.md` promises the `!`-mode half and the live path
+// used to format both modes the prompt way, which broke `!cat` into lines.
+#[test]
+fn a_bash_mode_file_paste_is_shell_quoted_and_space_joined() {
+    let mut chat = super::chat();
+    // The composer is in `!` mode: the line's first character is the whole mode.
+    chat.editor.insert_str("!cat ");
+    let files: std::sync::Arc<std::sync::Mutex<Vec<std::path::PathBuf>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(vec![
+            std::path::PathBuf::from("/tmp/my notes.txt"),
+            std::path::PathBuf::from("/tmp/plain.txt"),
+        ]));
+    {
+        let files = files.clone();
+        chat.world.options.hooks.read_clipboard_files = Some(std::sync::Arc::new(move || {
+            Ok(files.lock().unwrap().clone())
+        }));
+    }
+    super::input_helpers::paste_from_clipboard(&mut chat);
+    assert_eq!(
+        chat.editor.text(),
+        "!cat '/tmp/my notes.txt' /tmp/plain.txt",
+        "bash mode quotes the name with a space and space-joins the list"
+    );
+
+    // The inverse, on the same seam: prompt mode joins with newlines so each path
+    // reads as its own line.
+    let mut chat = super::chat();
+    let files: std::sync::Arc<std::sync::Mutex<Vec<std::path::PathBuf>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(vec![
+            std::path::PathBuf::from("/tmp/my notes.txt"),
+            std::path::PathBuf::from("/tmp/plain.txt"),
+        ]));
+    {
+        let files = files.clone();
+        chat.world.options.hooks.read_clipboard_files = Some(std::sync::Arc::new(move || {
+            Ok(files.lock().unwrap().clone())
+        }));
+    }
+    super::input_helpers::paste_from_clipboard(&mut chat);
+    assert_eq!(
+        chat.editor.text(),
+        "/tmp/my notes.txt\n/tmp/plain.txt",
+        "prompt mode keeps one path per line"
+    );
+}

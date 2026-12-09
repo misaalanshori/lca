@@ -164,7 +164,16 @@ impl Ui {
         // same function with the same shape rather than re-implementing the
         // priority here.
         let files = Some(self.clipboard_files());
-        match lca_ui::state_paste::pick_tier(files, false, None) {
+        // The mode is `Prompt` because a slash command cannot be in `!` mode: the
+        // composer holds `/paste` when this runs, so there is no `!` line for the
+        // paths to join. The paste **key** is the route that can be in `!` mode, and
+        // `lca_ui`'s `paste_from_clipboard` reads it there.
+        match lca_ui::state_paste::pick_tier(
+            files,
+            lca_ui::state_paste::PasteMode::Prompt,
+            false,
+            None,
+        ) {
             lca_ui::state_paste::PasteTier::Files(text) => {
                 return CommandEffect::InsertText(text);
             }
