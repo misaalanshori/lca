@@ -723,3 +723,140 @@ fn the_unstable_ref_keeps_the_catalog_line_filter() {
         "an entry on another line keeps its own tag"
     );
 }
+
+// ---------------------------------------------------------------------------
+// gh #646: a bare name's channel fallback
+//
+// `default_refs` is the one place the order is decided; these rows drive the
+// resolver over that exact list with the official host swapped for a mock
+// registry that serves only the tags a row names. The request sequence is the
+// assertion, not just the outcome: a fallback that never tried `:unstable`
+// would pass an outcome-only row.
+// ---------------------------------------------------------------------------
+
+fn line_tag() -> String {
+    format!("abi-{}", lca_ext_abi::ABI_VERSION)
+}
+
+/// The production candidate list for a bare name, pointed at the mock.
+fn candidates_for(name: &str, channel: lca_registry::Channel, addr: &str) -> Vec<String> {
+    lca_registry::default_refs(name, channel)
+        .into_iter()
+        .map(|reference| reference.replace("ghcr.io", addr))
+        .collect()
+}
+
+/// The manifest tags in **request order** - the sequence is the assertion.
+fn manifest_requests(paths: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .filter_map(|path| path.split("/manifests/").nth(1))
+        .map(str::to_string)
+        .collect()
+}
+
+// Verifies: gh #646 - an unstable build tries `:unstable`, finds it absent,
+// and resolves the build's own ABI line tag; both attempts are in order.
+#[tokio::test]
+async fn an_unstable_build_falls_back_to_its_abi_line() {
+    let line = line_tag();
+    let (addr, requests, server) = super::support::mock_oci_tags(&[&line]).await;
+    let candidates = candidates_for("openai-compatible", lca_registry::Channel::Unstable, &addr);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|reference| reference.rsplit(':').next().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        vec!["unstable".to_string(), line.clone()],
+        "the production order: unstable first, then the line"
+    );
+    let resolved = lca_registry::resolve_oci_candidates("openai-compatible", &candidates)
+        .await
+        .expect("the line tag resolves after the unstable miss");
+    assert_eq!(resolved.manifest, MANIFEST);
+    assert_eq!(resolved.component, component());
+    assert_eq!(
+        resolved.source, "openai-compatible",
+        "the lockfile keeps the source the user named, not the chosen tag"
+    );
+    let paths = requests.lock().expect("requests").clone();
+    let tags = manifest_requests(&paths);
+    eprintln!("registry requests: {tags:?}");
+    assert_eq!(
+        tags,
+        vec!["unstable".to_string(), line.clone()],
+        "unstable was tried first, then the line; requests: {paths:?}"
+    );
+    server.abort();
+}
+
+// Verifies: gh #646 - when the unstable channel has the name, it wins and the
+// line tag is never tried (the fallback cannot become "always the line").
+#[tokio::test]
+async fn an_unstable_build_prefers_the_unstable_channel_when_it_has_the_name() {
+    let line = line_tag();
+    let (addr, requests, server) = super::support::mock_oci_tags(&["unstable", &line]).await;
+    let candidates = candidates_for("openai-compatible", lca_registry::Channel::Unstable, &addr);
+    let resolved = lca_registry::resolve_oci_candidates("openai-compatible", &candidates)
+        .await
+        .expect("the unstable tag resolves");
+    assert_eq!(resolved.source, "openai-compatible");
+    let paths = requests.lock().expect("requests").clone();
+    assert_eq!(
+        manifest_requests(&paths),
+        vec!["unstable".to_string()],
+        "the line was not tried: {paths:?}"
+    );
+    server.abort();
+}
+
+// Verifies: gh #646 - a **release** build maps a bare name to its line tag only;
+// a present `:unstable` is never reached.
+#[tokio::test]
+async fn a_release_build_does_not_fall_back_to_unstable() {
+    let line = line_tag();
+    let (addr, requests, server) = super::support::mock_oci_tags(&["unstable", &line]).await;
+    let candidates = candidates_for("openai-compatible", lca_registry::Channel::Release, &addr);
+    assert_eq!(
+        candidates.len(),
+        1,
+        "a release has one candidate: {candidates:?}"
+    );
+    let resolved = lca_registry::resolve_oci_candidates("openai-compatible", &candidates)
+        .await
+        .expect("the line tag resolves");
+    assert_eq!(resolved.source, "openai-compatible");
+    let paths = requests.lock().expect("requests").clone();
+    assert_eq!(
+        manifest_requests(&paths),
+        vec![line],
+        "unstable was never tried: {paths:?}"
+    );
+    server.abort();
+}
+
+// Verifies: gh #646 - when every ref fails, the refusal lists all of them, so a
+// user can see where it looked; the actionable last sentence is kept.
+#[tokio::test]
+async fn the_refusal_names_every_ref_it_tried() {
+    let line = line_tag();
+    let (addr, _requests, server) = super::support::mock_oci_tags(&[]).await;
+    let candidates = candidates_for("openai-compatible", lca_registry::Channel::Unstable, &addr);
+    let error = lca_registry::resolve_oci_candidates("openai-compatible", &candidates)
+        .await
+        .expect_err("nothing is published");
+    let text = error.to_string();
+    assert!(
+        text.contains("tried") && text.contains("unstable") && text.contains(&line),
+        "the refusal lists every tried ref: {text}"
+    );
+    assert!(
+        text.contains("openai-compatible"),
+        "the name is named: {text}"
+    );
+    assert!(
+        text.contains("Check the name") || text.contains("specific tag"),
+        "the refusal stays actionable: {text}"
+    );
+    server.abort();
+}

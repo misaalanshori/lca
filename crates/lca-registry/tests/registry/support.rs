@@ -422,6 +422,99 @@ pub(super) async fn mock_oci_serving(
     (format!("{addr}/example/word-count"), handle)
 }
 
+/// An OCI registry that serves only `present` tags and records every request
+/// target, for the channel-fallback rows (gh #646). A tag outside `present`
+/// answers `404`, the plain-registry shape the resolver's missing-tag path
+/// already classifies.
+pub(super) async fn mock_oci_tags(
+    present: &[&str],
+) -> (
+    String,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    tokio::task::JoinHandle<()>,
+) {
+    use sha2::{Digest, Sha256};
+    let manifest_toml = MANIFEST.as_bytes().to_vec();
+    let component_bytes = component();
+    let config_digest = format!("sha256:{:x}", Sha256::digest(&manifest_toml));
+    let layer_digest = format!("sha256:{:x}", Sha256::digest(&component_bytes));
+    let image_manifest = serde_json::json!({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {
+            "mediaType": "text/plain",
+            "digest": config_digest,
+            "size": manifest_toml.len(),
+        },
+        "layers": [{
+            "mediaType": "application/wasm",
+            "digest": layer_digest,
+            "size": component_bytes.len(),
+        }],
+    })
+    .to_string();
+    let present: Vec<String> = present.iter().map(|tag| tag.to_string()).collect();
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = requests.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let handle = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buf = vec![0u8; 16384];
+            let mut read = 0;
+            loop {
+                match stream.read(&mut buf[read..]).await {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        read += n;
+                        if buf[..read].windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let request = String::from_utf8_lossy(&buf[..read]).into_owned();
+            let target = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+            seen.lock().expect("requests").push(target.clone());
+            let (status, body, content_type) = if let Some(tag) = target
+                .split("/manifests/")
+                .nth(1)
+                .filter(|_| target.contains("/manifests/"))
+            {
+                if present.iter().any(|known| known == tag) {
+                    (
+                        "200 OK",
+                        image_manifest.clone().into_bytes(),
+                        "application/vnd.oci.image.manifest.v1+json",
+                    )
+                } else {
+                    ("404 Not Found", Vec::new(), "text/plain")
+                }
+            } else if target.contains(&config_digest) {
+                ("200 OK", manifest_toml.clone(), "text/plain")
+            } else if target.contains("/blobs/") {
+                ("200 OK", component_bytes.clone(), "application/wasm")
+            } else {
+                ("200 OK", b"{}".to_vec(), "application/json")
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+        }
+    });
+    (addr.to_string(), requests, handle)
+}
+
 // Gh #59 helpers: a local git repo with two commits (v1 then v2 of
 // one component package), so git-source tests run offline. `None`
 // when git is missing: the resolver names the fix instead.

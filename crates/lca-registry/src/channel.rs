@@ -111,6 +111,46 @@ pub fn catalog_ref_for_channel(oci_ref: &str, channel: Channel) -> String {
     swap_default_tag(oci_ref, channel)
 }
 
+/// The references a **bare first-party name** resolves to, in the order the
+/// resolver tries them (gh #646).
+///
+/// A release build has one candidate: its ABI line tag. An unstable build tries
+/// its own `:unstable` channel first and then falls back to the line tag, because
+/// the unstable channel publishes a curated first-party set while the line tag
+/// publishes the rest from the same commit range. The fallback is **one-way**:
+/// a release build never reaches `:unstable` (a release installing a development
+/// artifact is worse than a refusal). It is also **never `:latest`** - the
+/// artifact must link against this binary's ABI, and `:latest` is not a line.
+///
+/// An explicit tag, digest, path, or non-first-party ref is one candidate,
+/// exactly as written: `expand_shorthand_with` already honours it, and a user
+/// who names a tag does not want a default appended.
+#[must_use]
+pub fn default_refs(source: &str, channel: Channel) -> Vec<String> {
+    let line = expand_shorthand(source);
+    if !is_bare_name(source) {
+        return vec![expand_shorthand_with(source, channel)];
+    }
+    match channel {
+        Channel::Release => vec![line],
+        Channel::Unstable => {
+            let unstable = swap_default_tag(&line, Channel::Unstable);
+            vec![unstable, line]
+        }
+    }
+}
+
+/// Whether `source` is a bare first-party name (no tag, digest, or path).
+fn is_bare_name(source: &str) -> bool {
+    if source.contains('/') || source.contains('\\') || source.contains('@') {
+        return false;
+    }
+    source
+        .split_once(':')
+        .map(|(_, tag)| tag.is_empty())
+        .unwrap_or(true)
+}
+
 /// Replace a first-party `:abi-<current line>` tag with `channel`'s tag.
 /// Anything that is not exactly that shape comes back untouched.
 fn swap_default_tag(reference: &str, channel: Channel) -> String {
@@ -149,6 +189,47 @@ mod channel_tests {
         assert_eq!(Channel::from_product_version("0.7.0.b"), Channel::Release);
         assert_eq!(Channel::from_product_version("0.7.0-rc1"), Channel::Release);
         assert_eq!(Channel::from_product_version(""), Channel::Release);
+    }
+
+    /// Verifies: gh #646 - a bare name on an unstable build is
+    /// `:unstable` then this build's line; a release has only the line; an
+    /// explicit tag is never given a second default.
+    #[test]
+    fn a_bare_name_falls_back_to_the_line_but_only_from_unstable() {
+        let line = format!(
+            "ghcr.io/misaalanshori/lca/openai-compatible:abi-{}",
+            lca_ext_abi::ABI_VERSION
+        );
+        let unstable = "ghcr.io/misaalanshori/lca/openai-compatible:unstable".to_string();
+        assert_eq!(
+            default_refs("openai-compatible", Channel::Unstable),
+            vec![unstable.clone(), line.clone()],
+            "unstable first, then the line"
+        );
+        assert_eq!(
+            default_refs("openai-compatible", Channel::Release),
+            vec![line.clone()],
+            "a release never falls back to unstable"
+        );
+        assert_eq!(
+            default_refs("openai-compatible:unstable", Channel::Unstable),
+            vec![unstable.clone()],
+            "an explicit tag is honoured alone"
+        );
+        let explicit = format!(
+            "ghcr.io/misaalanshori/lca/openai-compatible:abi-{}",
+            lca_ext_abi::ABI_VERSION
+        );
+        assert_eq!(
+            default_refs(&explicit, Channel::Unstable),
+            vec![explicit.clone()],
+            "a full ref is not a bare name"
+        );
+        assert_eq!(
+            default_refs("quay.io/team/ext:1.0", Channel::Unstable),
+            vec!["quay.io/team/ext:1.0".to_string()],
+            "a third-party ref is untouched"
+        );
     }
 
     /// Verifies: the two channels name their own default tag, and the release

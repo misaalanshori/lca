@@ -55,7 +55,7 @@ pub use catalog::{
     cache_fresh, cache_path, fetch_catalog, is_valid_catalog_id, merge_catalogs, official_source,
     parse_catalog, read_cache, write_cache,
 };
-pub use channel::{Channel, catalog_ref_for_channel, expand_shorthand_with};
+pub use channel::{Channel, catalog_ref_for_channel, default_refs, expand_shorthand_with};
 pub use consent::{
     Consent, authority, consent_lines, grant_hash, update_consent, update_widens_grants,
     validate_extension_name,
@@ -636,10 +636,94 @@ const WASM_LAYER: &str = "application/wasm";
 /// (the risk table's decision: authenticated registry support is the
 /// part that may slip, the HTTPS archive covers distribution meanwhile).
 pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
-    // Gh #252: bare names expand to the official repository first; gh #615:
-    // on an unstable build the *default* tag is the channel's, not the line's.
-    let expanded = channel::expand_shorthand_with(reference, Channel::current());
-    let (host, name, target) = split_oci_reference(&expanded)?;
+    // Gh #252: bare names expand to the official repository; gh #615/#646: the
+    // channel decides the order (unstable first, then this build's ABI line).
+    let candidates = channel::default_refs(reference, Channel::current());
+    resolve_oci_candidates(reference, &candidates).await
+}
+
+/// [`resolve_oci`] over an explicit candidate list, in order (gh #646).
+///
+/// The first candidate that resolves wins; when every candidate fails, a
+/// single-candidate call returns its own error unchanged (so a release
+/// build's copy is exactly the one it always had), and a multi-candidate call
+/// names **every** ref it tried before the last attempt's actionable sentence.
+/// The list comes from [`channel::default_refs`] in production; the rows use the
+/// same order against a mock registry.
+///
+/// # Errors
+///
+/// The last candidate's [`Error`] when there is one candidate, or a summary
+/// naming all tried refs and the last error when there are several.
+pub async fn resolve_oci_candidates(
+    source: &str,
+    candidates: &[String],
+) -> Result<Resolved, Error> {
+    let Some(last) = candidates.last() else {
+        return Err(Error::Invalid(
+            "no registry reference to resolve".to_string(),
+        ));
+    };
+    let mut tried: Vec<String> = Vec::with_capacity(candidates.len());
+    let mut failure: Option<Error> = None;
+    for candidate in candidates {
+        match resolve_oci_one(candidate).await {
+            Ok(mut resolved) => {
+                // The lockfile keeps the source the user named (a bare name
+                // re-applies the channel rule on the next update); the chosen
+                // candidate is what the digest came from.
+                resolved.source = source.to_string();
+                return Ok(resolved);
+            }
+            Err(err) => {
+                tried.push(tag_of(candidate).unwrap_or_else(|| candidate.clone()));
+                failure = Some(err);
+                if candidate == last {
+                    break;
+                }
+            }
+        }
+    }
+    let Some(failure) = failure else {
+        return Err(Error::Invalid(
+            "no registry reference could be resolved".to_string(),
+        ));
+    };
+    if candidates.len() == 1 {
+        return Err(failure);
+    }
+    let tried = tried
+        .iter()
+        .map(|tag| format!("`{tag}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // Both channels told us they do not have this name. The single-attempt copy
+    // (a release build) points at `:unstable`, which an unstable build has
+    // already tried, so the multi-attempt sentence names both and points at a
+    // tag the user can actually choose.
+    if matches!(failure, Error::MissingArtifact { .. }) {
+        return Err(Error::Fetch(format!(
+            "no artifact for `{source}` was found; tried {tried}. The unstable channel \
+             publishes a curated first-party set and the line tag publishes the release \
+             set, so this name is in neither yet. Check the name, or install a specific \
+             tag with `lca ext install {source}:<tag>`."
+        )));
+    }
+    // A transport or refusal failure keeps its own actionable sentence, with
+    // the tried list appended so a user can see where it looked.
+    Err(Error::Fetch(format!("{failure} (after trying {tried})")))
+}
+
+/// The tag a resolved reference names, for the refusal sentence.
+fn tag_of(reference: &str) -> Option<String> {
+    match split_oci_reference(reference) {
+        Ok((_host, _name, RefTarget::Tag(tag))) => Some(tag.to_string()),
+        _ => None,
+    }
+}
+
+async fn resolve_oci_one(expanded: &str) -> Result<Resolved, Error> {
+    let (host, name, target) = split_oci_reference(expanded)?;
     // A tag has a default; a digest pin is exactly what it says and is never
     // substituted (gh #631).
     let (tag, pin) = match target {
@@ -770,7 +854,7 @@ pub async fn resolve_oci(reference: &str) -> Result<Resolved, Error> {
     Ok(Resolved {
         digest: Resolved::digest_of(&component),
         commit: String::new(),
-        source: reference.to_string(),
+        source: expanded.to_string(),
         manifest: extension_toml,
         component,
         // ponytail: OCI carries no `resources` layer, so an OCI install
