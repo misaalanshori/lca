@@ -134,14 +134,14 @@ pub fn pick_tier(
     text: Option<String>,
 ) -> PasteTier {
     match files {
-        Some(Ok(paths)) if !paths.is_empty() => {
-            match files_insertion(&paths, mode, false, false) {
-                Ok(Some(inserted)) => PasteTier::Files(inserted),
-                // An empty list cannot reach here, but the two remaining arms are
-                // the same answer pi gives: fall through.
-                _ => fall_through(has_image, text),
-            }
-        }
+        // No empty-list guard: an empty list *is* "no file tier", and
+        // `files_insertion` answers `Ok(None)` for it, so the fall-through below is
+        // the same path. A guard here was a second spelling of that rule, and a
+        // mutation that dropped it could not be told apart from the original.
+        Some(Ok(paths)) => match files_insertion(&paths, mode, false, false) {
+            Ok(Some(inserted)) => PasteTier::Files(inserted),
+            _ => fall_through(has_image, text),
+        },
         Some(Err(refusal)) => PasteTier::Files(refusal),
         _ => fall_through(has_image, text),
     }
@@ -339,6 +339,22 @@ mod tests {
         );
         assert_eq!(
             pick_tier(None, PasteMode::Prompt, false, None),
+            PasteTier::Nothing
+        );
+    }
+
+    // Verifies: gh #403 gap 3 - an **empty** text is "nothing to paste", never an
+    // empty insert: the ladder's last tier must not answer `Text("")`, or the call
+    // site toasts a success that pasted nothing.
+    #[test]
+    fn an_empty_text_is_nothing_rather_than_an_empty_paste() {
+        assert_eq!(
+            pick_tier(None, PasteMode::Prompt, false, Some(String::new())),
+            PasteTier::Nothing
+        );
+        // And an empty file list is the same answer through the file tier.
+        assert_eq!(
+            pick_tier(Some(Ok(Vec::new())), PasteMode::Prompt, false, None),
             PasteTier::Nothing
         );
     }

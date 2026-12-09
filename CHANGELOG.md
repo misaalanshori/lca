@@ -26,6 +26,19 @@ Dates are UTC.
   the `Ctrl+C` chord, and the tab case above.
 
 ### Added
+- **Every paste route is classified by the same size rule, and `!` mode formats
+  pasted paths for the shell** (gh #403 gap 3). A paste past 10 lines or 1000
+  characters already became a `[paste #N …]` chip in the editor; two entry points
+  bypassed that. The paste key (and right-click) inserted the clipboard's text with
+  `insert_str`, so a multi-megabyte read landed in the buffer whole while the same
+  bytes arriving as a terminal paste became one chip - it now goes through the one
+  classifier, as does a command that inserts text (`/paste`'s text outcome). And
+  `!` mode was never read: `docs/usage.md` promised shell-quoted, space-joined
+  paths and the live path formatted both modes as the prompt, so `!cat` plus two
+  pasted files broke into lines. `pick_tier` now takes the composer mode, and the
+  paste key reads it from the line's own leading `!` (a slash command cannot be in
+  `!` mode, so `/paste` stays prompt-shaped by construction). `docs/tui.md` carries
+  the three tiers, the thresholds and the reason for two counts instead of one.
 - **An MCP server can run behind the extension sandbox** (gh #645 phase 1). A
   first-party `mcp-server` extension wraps an external MCP server over stdio and
   serves its tools through the `tool-catalog` world: the manifest declares the

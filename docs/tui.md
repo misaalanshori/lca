@@ -206,3 +206,43 @@ deliberate: a parked `TabState` is dropped when its turn settles (the
 transcript is the log's, and a switch replays it), the draft may not be, and
 the scroll restore is a one-shot *request* to the next frame rather than state
 that should travel.
+
+## Pasting: three tiers, and the thresholds (gh #403 gap 3)
+
+A paste is classified by **size**, and the tier decides what the composer holds.
+The numbers are pi's (`packages/tui/src/components/editor.ts:1276-1301`): a paste
+past **10 lines or 1000 characters** is a chip; anything smaller is text.
+
+| Tier | What counts | The composer shows | What a submit sends |
+|---|---|---|---|
+| short | up to 10 lines **and** up to 1000 characters | the text itself, on its own lines | the text, byte for byte |
+| large | **more than** 10 lines, **or** more than 1000 characters | `[paste #1 +12 lines]` (or `[paste #1 1234 chars]` for one long line) | the payload, expanded |
+
+**Why two counts and not one byte threshold.** The two shapes are different
+problems: 200 short lines is a *block* the reader cannot see all of, and one 40 KB
+line is a *width* the buffer must not carry. A byte count alone either chips a
+1,200-character paragraph that would have been fine to edit in place, or lets 200
+lines in because they are short. 10 lines is pi's number and it matches what fits a
+10-row viewport; 1000 characters is roughly where a single line stops being
+editable in a composer of normal width. Both are `>`, not `>=`: exactly ten lines
+and exactly 1000 characters are still text.
+
+**The chip is a display, not a truncation.** The payload waits in the editor's
+registry and is expanded on submit, so what the model receives is the bytes that
+were pasted — the buffer is short, the message is not. Editing the buffer past a
+chip drops it (the text wins; a payload the user edited past would ship bytes they
+never saw), and undo/recall carry the payload with the marker, so a recalled prompt
+expands to the same bytes.
+
+**Every route to the composer is classified the same way**: a terminal bracketed
+paste, the paste key / right-click (`lca-ui`'s clipboard read), and a command that
+inserts text. A route with its own size rule is how one of them came to put a 5 MB
+clipboard read into the buffer while the same bytes arriving as a paste became a
+chip.
+
+**`!` mode is read from the line, not a flag.** A composer line starting with `!`
+(or `!!`) is a shell command, so the **file** tier formats for the shell there:
+each pasted path is shell-quoted and the paths are space-joined (`!cat 'a b' c`),
+while the prompt joins them with newlines. A slash command such as `/paste` cannot
+be in `!` mode — the composer holds `/paste` when it runs — so its file tier is
+always the prompt shape.
