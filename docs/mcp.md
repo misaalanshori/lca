@@ -26,15 +26,39 @@ A server reaches the model in one of two ways, and they have different owners:
   **you** configure - a local stdio command, a remote endpoint, an OAuth login.
 - **An extension** (gh #645): a first-party or third-party extension wraps one
   server and serves its tools through the extension host. The server sits behind
-  the extension sandbox: the manifest declares `process` (the child) and the
-  workspace scope, the install consent names the exact command, and every spawn
-  still passes the ordinary permission prompt. The tools appear as that
-  extension's tools in `/ext`; they are not a `/mcp` row, because the bridge does
-  not own the child. Choose this when you want to **ship** a server as an
-  installable artifact, or when it should run under the extension's fuel, memory
-  and denial record rather than the bridge's own lifecycle. Phase 1 covers
-  stdio; the streamable-HTTP and OAuth transports remain the bridge's (and are
-  phase 2 for the extension route).
+  the extension sandbox: the manifest declares what it may reach - `process` (the
+  child) and the workspace scope for stdio, `net`/`net-local` for an endpoint -
+  the install consent names the exact command or the hosts, and every reach still
+  passes the ordinary permission prompt. The tools appear as that extension's
+  tools in `/ext`; they are not a `/mcp` row, because the bridge does not own the
+  child. Choose this when you want to **ship** a server as an installable
+  artifact, or when it should run under the extension's fuel, memory and denial
+  record rather than the bridge's own lifecycle.
+
+Both transports work in both routes. An extension-mounted server speaks **stdio**
+when its manifest's `programs` allowlist names a command, and **streamable HTTP**
+when the user points it at an endpoint:
+
+```sh
+LCA_MCP_SERVER_URL=https://mcp.example.com/mcp \
+LCA_MCP_SERVER_TOKEN=$(cat ~/.config/lca/example-token) lca
+```
+
+Those two variables are the extension's declared `env` grant, so the install
+screen names them; unset means stdio, which is why an installation that sets
+nothing behaves exactly as it did before. The host/endpoint grant is the
+capability's, unchanged: a loopback server needs `net-local`, and a remote host is
+either declared in the manifest or an ad hoc grant asked for at the call. The
+refusal is the honest one, not a silent empty catalog.
+
+**What the extension route does not do is OAuth.** That is the one place the two
+routes are not symmetric: a server that answers `401` to the guest stops with
+*"requires sign-in"* and two fixes (a static token, or configure it in `mcp.json`
+so `/mcp` can sign in). The OAuth flow's security policy - discovery order, the
+wildcard and loopback refusals, the eight-host cap, step-up scopes, the refresh
+lock - lives once, in this bridge, and a guest re-deriving it would be a second
+and weaker copy. Statement of the limit, not an accident: it is #645's remaining
+half.
 
 ## Where the configuration lives
 

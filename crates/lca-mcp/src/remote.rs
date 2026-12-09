@@ -1,8 +1,14 @@
 //! Remote servers: the streamable-HTTP transport over `net` plus
 //! the OAuth loop (dynamic registration, token store, step-up
-//! scopes). Native only: the sandboxed guest stays stdio until the
-//! phase-3 management owns server URLs (a `net` import on the
-//! `tool-catalog` world is a WIT change, deferred under the freeze).
+//! scopes).
+//!
+//! This is the **bridge's** client, for a server the user configures in
+//! `mcp.json`. The extension-host guest has its own transport
+//! (`extensions/mcp-server/src/http.rs`, gh #645 phase 2) for a server an
+//! extension ships; the two share the wire kit (`lca_protocol::mcp`) and the
+//! session rules but not the OAuth flow, which stays here (ADR-0058's addendum
+//! says why). A change to a session rule belongs in both, and the guest's rows
+//! name theirs.
 //!
 //! Every function takes the engine behind `Arc`: exchanges run on
 //! timeout threads, which need `'static`.

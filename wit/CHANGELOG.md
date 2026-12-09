@@ -2,7 +2,7 @@
 
 ## 0.7 line
 
-Thirteen interface changes on this line: gh #634 (the questionnaire's answer shape,
+Fourteen interface changes on this line: gh #634 (the questionnaire's answer shape,
 below) is a **breaking** one that touches no guest export, gh #581 and gh #352 add
 cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
@@ -13,6 +13,20 @@ answer **and** gives `command` and `hooks-tool-result` the `state` import (the
 entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, and gh #407 (below)
 opened the line with a host-import addition.
+
+### gh #645 phase 2: `tool-catalog` gains the `net` import
+
+`world tool-catalog` imports `lca:host/net@0.7.0`, the same interface the `tool`
+world carries (gh #302). It is what lets an extension-host mount reach a
+**remote** MCP server instead of only spawning a local child.
+
+**What an author must do.** Nothing. An import is host-satisfied whether or not a
+guest uses it, so a `tool-catalog` component built before this line keeps loading
+and running; the host has registered this interface since gh #302, and the grant
+(not the linker) does the gating - a world whose manifest declares no
+`net`/`net-local` gets the same recorded permission refusal it would get from any
+other capability (FR-PERM-3). A guest that wants a remote suite rebuilds and calls
+it; the in-tree `mcp-server` guest (gh #645) does. The line stays 0.7.
 
 ### gh #645: `process` gains a bounded stdout read
 

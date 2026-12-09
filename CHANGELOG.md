@@ -26,9 +26,23 @@ Dates are UTC.
   (not a `/mcp` row), under the extension's fuel, memory and recorded denials.
   The `process` import gains a bounded `read-stdout-until` so a server that never
   answers times out by name instead of hanging the turn; the ABI line stays 0.7
-  (an added host-import function is additive). Streamable HTTP and OAuth are
-  phase 2. `docs/adr/0058-mcp-server-behind-the-extension-host.md` carries the
-  decision.
+  (an added host-import function is additive). `docs/adr/0058-mcp-server-behind-the-extension-host.md`
+  carries the decision.
+- **The extension-host mount also speaks streamable HTTP** (gh #645 phase 2). The
+  `mcp-server` guest picks its transport from its declared environment:
+  `LCA_MCP_SERVER_URL` (plus an optional `LCA_MCP_SERVER_TOKEN` bearer) mounts a
+  remote endpoint through `lca:host/net`, and unset stays stdio. The session rules
+  are the bridge's - `Mcp-Session-Id` capture, a `404` meaning "expired" with one
+  re-handshake and a replayed request, a second `404` named instead of looped, the
+  reply selected by id - and the body is decoded incrementally, so a server that
+  answers in one SSE frame and holds the stream open does not stall the call. The
+  JSON-RPC id rule and the envelope selector moved to `lca_protocol::mcp` so the
+  guest and the bridge read one copy. `tool-catalog` gains the `net` import
+  (additive; the line stays 0.7), and a `net` request from a `tool-catalog` guest
+  now offers the ad hoc host grant, exactly like the `tool` world. A `401` is
+  named as a sign-in rather than retried: the OAuth flow stays the bridge's, and
+  the ADR addendum says why. A server mounted this way appears under `/ext` only -
+  one owner per server, so `/mcp` never shows a row it cannot act on.
 
 ## [0.7.0] - 2026-12-09
 

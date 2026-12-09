@@ -90,3 +90,94 @@ one owner per server, and here the owner is the extension.
 - Phase 2 must carry streamable HTTP (with the capability mapping and
   `Mcp-Session-Id` expiry), the shared OAuth kit, and the `/mcp`-versus-`/ext`
   visibility decision. It must not grow a second host-side ownership path.
+
+---
+
+## Addendum 2026-12-09: the streamable-HTTP mount, and who owns a server
+
+Phase 2 landed. The status stays accepted: this annotates the decision, it does
+not reopen it.
+
+### The transport
+
+The `mcp-server` guest now speaks **streamable HTTP** as well as stdio, chosen by
+its declared environment rather than by two code paths:
+
+- `LCA_MCP_SERVER_URL` present → HTTP. `LCA_MCP_SERVER_TOKEN` (optional) rides as
+  `Authorization: Bearer`. Absent → stdio, exactly as phase 1, so an installation
+  that sets nothing is unchanged.
+- The endpoint is the user's knob because `env` is the only user-settable value a
+  guest can read (`[capabilities.env]`), and the install consent names both
+  variables. It is also why the manifest declares `net` with an **empty host
+  list**: the mount is generic, so the host is consented to when the call needs
+  it (gh #302's shape) instead of being pinned in a file the author writes.
+- `lca:host/net`'s pull model was already able to drive an SSE stream — `read-body`
+  returns as soon as a data frame arrives. That was proven **before** anything was
+  built: `a_streaming_body_read_returns_the_first_frame_before_the_second_is_sent`
+  (in `crates/lca-tools/tests/network/body.rs`) serves two frames 400 ms apart
+  over a held-open chunked body and asserts the first read returns the first
+  frame before the second is written. So the ABI gained no "give me what is
+  available" function; the guest decides when to stop reading.
+- **The ABI change the transport needed** was one world line: `tool-catalog`
+  imports `lca:host/net@0.7.0`. The interface is the one the `tool` world already
+  carries, so the host's single registration satisfies it, in the denied state
+  until the manifest declares a grant. Additive for existing guests (imports are
+  host-satisfied), which is why the line stays 0.7.
+- **Framing is shared, not re-derived.** The JSON-RPC id rule, the envelope
+  selector and the SSE parser now live in `lca-protocol` (`mcp`, `sse`); the
+  bridge's `crates/lca-mcp/src/wire.rs` is a re-export, so `lca_mcp::wire::<name>`
+  and every row that names it are unchanged. A guest cannot link `lca-mcp`, and a
+  guest copy that re-derives the framing is exactly the drift gh #633's scan row
+  forbids in providers.
+- The session rules are the bridge's: `Mcp-Session-Id` from `initialize`'s
+  response and on every later message; a `404` carrying a session id means the
+  server forgot it → drop the id, re-`initialize` **once**, replay; a second `404`
+  is a named failure, not a loop; the reply is selected by id, so a notification
+  or another conversation's reply is dropped; a server that answers and holds the
+  stream open does not stall the call.
+- **A `net` request from a `tool-catalog` guest is now a user-initiated tool call**
+  for the ad hoc grant, exactly like the `tool` world's. Without it, `hosts = []`
+  was inert for a suite: nothing could ever ask, so a generic mount could only
+  work against a host pinned in the manifest. The prompt may therefore appear
+  during a listing (that is when a server is first reached), the same place a
+  stdio mount's spawn prompt already appears.
+
+### OAuth: stated out of scope, not half-built
+
+A `401` is named — *"the MCP server requires sign-in (401); this mount does not run
+OAuth - set `LCA_MCP_SERVER_TOKEN` for a static credential, or configure the server
+in `mcp.json` so `/mcp` can sign in"* — and the guest stops. It does not retry and
+does not loop.
+
+`lca:host/oauth` gives an extension a loopback listener and a callback, not a
+flow: discovery, dynamic registration, PKCE exchange, the wildcard-authorization-server
+refusal, the loopback refusal for a non-local server, the eight-host flow cap, the
+step-up scope merge and the cross-process refresh lock are all `lca-mcp`'s. A guest
+re-deriving that policy would be a second, weaker one — and the weaker half would
+be the half that decides which host a credential is sent to. So the boundary is:
+**static credential or the bridge; no OAuth in the extension route until the flow
+kit is shared as a library rather than re-implemented.** That is a stated limit,
+filed on #645, not a silent gap.
+
+### The visibility decision: `/ext` only
+
+A server mounted this way appears under **`/ext`** and nowhere else.
+
+- It is an extension's child. It is installed, enabled, consented and disabled as
+  an extension, under the extension's fuel, memory and denial record. Its tools are
+  the extension's tools.
+- A `/mcp` row would be a second place to disable the same thing, and the second
+  place would not own the child: `/mcp`'s actions (`Reconnect`, `Sign in`,
+  `Exposure`) are the bridge's, and none of them can act on a server the bridge did
+  not spawn. That is the dual-surface problem gh #636 spent a cycle removing,
+  arriving from the other direction.
+- The rule that makes both surfaces legible is **one owner per server**. The user's
+  `mcp.json` server is the bridge's (full `/mcp` management); a server an extension
+  ships is the extension's (`/ext`). If a user wants `/mcp`'s lifecycle for a
+  server, they configure it there; the extension route exists for shipping one.
+- The failure text is shared so the two surfaces do not disagree: a `401` from
+  either names the sign-in and points at the other route.
+
+A future phase may add a **read-only projection** of extension-mounted servers to
+`/mcp` (name, state, "owned by extension X") if a user request needs it. That is a
+display, not a second control path, and it is not built because nobody has asked.
