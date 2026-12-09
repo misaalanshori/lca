@@ -146,7 +146,7 @@ jobs:
           # no test targets today (tool-legacy) are listed anyway so
           # their first test lands in a job with no CI edit.
           - group: extensions
-            packages: '-p anthropic -p antigravity -p codex -p compaction-default -p conformance -p formatter -p github-copilot -p grok -p handoff -p hash-edit -p hooks-example -p kimi-coding -p llama -p meta -p openai-compatible -p openrouter -p project-memory -p question -p rules-compat -p skills -p stream-guard -p tool-legacy -p ui-example -p ultrathink -p webfetch'
+            packages: '-p anthropic -p antigravity -p codex -p compaction-default -p conformance -p formatter -p github-copilot -p grok -p handoff -p hash-edit -p hooks-example -p kimi-coding -p llama -p mcp-server -p meta -p openai-compatible -p openrouter -p project-memory -p question -p rules-compat -p skills -p stream-guard -p tool-legacy -p ui-example -p ultrathink -p webfetch'
             args: "-E 'not (package(lca-ext-host) and test(/nfr|instantiation|hook|epoch/))'"
     steps:
       - uses: actions/checkout@v4
@@ -418,6 +418,15 @@ jobs:
         env:
           LCA_REQUIRE_WASM: "1"
         run: cargo nextest run -p lca-ext-host --test bundled_wasm --failure-output immediate
+      # gh #645: the MCP guest's rows need the fresh `mcp_server.wasm` this job
+      # just built (its canonical call needs the server, so it has no committed
+      # fixture). In `test-split` the artifact is absent and the file skips by
+      # name; here `LCA_REQUIRE_WASM=1` makes a cold tree a failure instead.
+      - name: The MCP guest lists and calls through the sandbox
+        shell: bash
+        env:
+          LCA_REQUIRE_WASM: "1"
+        run: cargo nextest run -p lca-ext-host --test mcp_server_645 --failure-output immediate
 
   # Verifies: docs/release-policy.md (the artifact matrix), NFR-8, NFR-9,
   # NFR-10; docs/testing-plan.md section 13. The six release targets were
