@@ -6,6 +6,17 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Fixed
+- **A bare first-party extension name now falls back to the build's ABI line on
+  an unstable binary** (gh #646). The unstable channel publishes a curated set,
+  so on a `0.7.0.b<sha7>` build a name it omits (`skills`, `compaction-default`,
+  …) failed after trying only `:unstable`, even though `:abi-0.7` held a build
+  from the same commit range. The resolver now tries `:unstable`, then the
+  build's own line tag, and only then reports - with every ref it tried in the
+  message. A release build is unchanged: its line tag only, never `:unstable`.
+  An explicit `:<tag>` is still used as written, and the fallback is never
+  `:latest`.
+
 ### Added
 - **An MCP server can run behind the extension sandbox** (gh #645 phase 1). A
   first-party `mcp-server` extension wraps an external MCP server over stdio and

@@ -1019,9 +1019,13 @@ repository (`ghcr.io/misaalanshori/lca/<name>[:tag]`). Anything with a
 slash stays exact, and an explicit tag is always used as written.
 
 **The default tag follows the channel of the binary you run** (gh #615,
-ADR-0043): a release build resolves a bare name to `abi-<line>`, and an
-unstable build resolves it to `unstable`, which is what each line
-actually publishes. The binary knows which it is from its own version
+gh #646, ADR-0043): a release build resolves a bare name to `abi-<line>`
+only; an unstable build tries `unstable` first and falls back to its own
+`abi-<line>` tag, because the unstable channel publishes a curated set
+and the line tag publishes the rest from the same commit range. The
+fallback is one-way and never `:latest` - the artifact must link against
+this binary's ABI, and a release must install release artifacts or say it
+cannot. The binary knows which it is from its own version
 (`X.Y.Z.b<sha7>` iff the unstable workflow built it), so nothing is
 configured. Same rule for the `/extensions` hub, whose catalog is
 authored in the release form. If a tag is simply not published yet (a
