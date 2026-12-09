@@ -179,6 +179,7 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
         completion,
         tools,
         serve_http,
+        process_programs: _,
     } = native;
     assert_eq!(fs, manifest.fs, "fs scopes");
     assert_eq!(

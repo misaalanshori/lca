@@ -46,6 +46,14 @@ interface process {
   spawn: func(program: string, args: list<string>, cwd-scope: string)
     -> result<u32, error>;
   read-stdout: func(handle: u32, max: u64) -> result<option<list<u8>>, error>;
+  /// Read up to `max` bytes, waiting at most `timeout-ms` for the first byte
+  /// (gh #645, additive). `ok(none)` is EOF. A wait that expires returns an
+  /// `io` error naming the timeout; the child is still running and the handle
+  /// stays usable (`kill` and a second read both work). `read-stdout` above
+  /// stays the blocking contract; this is for a client that must not wait
+  /// forever on a server that never answers.
+  read-stdout-until: func(handle: u32, max: u64, timeout-ms: u64)
+    -> result<option<list<u8>>, error>;
   read-stderr: func(handle: u32, max: u64) -> result<option<list<u8>>, error>;
   write-stdin: func(handle: u32, bytes: list<u8>) -> result<u64, error>;
   /// Wait for the child's exit; returns its exit code (128+signal when signalled).

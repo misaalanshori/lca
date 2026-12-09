@@ -53,6 +53,11 @@ pub struct CapabilityGrants {
     pub fs_declared: bool,
     /// The `process` capability was declared.
     pub process: bool,
+    /// The programs a manifest named for `process` (gh #645). Empty means the
+    /// manifest did not narrow the capability; a non-empty list is an allowlist
+    /// enforced at spawn, so the install consent can name the command instead
+    /// of saying "some command".
+    pub process_programs: Vec<String>,
     /// The `pty` capability was declared.
     pub pty: bool,
     /// The `net` (or `net-local`) capability was declared at all (gh

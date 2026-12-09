@@ -298,6 +298,17 @@
           "description": "Shown verbatim at install time. A bare capability name gives the user nothing to evaluate.",
           "minLength": 10,
           "maxLength": 200
+        },
+        "programs": {
+          "type": "array",
+          "description": "Optional allowlist of programs this extension may spawn (gh #645). When present, the install consent names them and the host refuses a spawn of any other program at the import boundary (recorded). Empty or absent leaves the command open, as it was before this field.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "uniqueItems": true
         }
       }
     },

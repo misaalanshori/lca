@@ -528,11 +528,10 @@ pub fn write_all(writer: &mut impl Write, bytes: &[u8]) -> std::io::Result<u64> 
 /// consumer.
 #[cfg(unix)]
 #[allow(unsafe_code)] // documented crate exemption: F_GETFL/F_SETFL on our own pipe
-pub fn read_buffered(
-    reader: &mut std::process::ChildStderr,
+pub fn read_buffered<R: Read + std::os::unix::io::AsRawFd>(
+    reader: &mut R,
     max: usize,
 ) -> std::io::Result<Option<Vec<u8>>> {
-    use std::os::unix::io::AsRawFd;
     // The descriptor state one call borrows, restored on **every** exit from the
     // borrow (gh #571). Leaving `O_NONBLOCK` set makes the *next* blocking reader
     // return `WouldBlock` forever, and an inline restore after the read covers the
@@ -597,11 +596,10 @@ pub fn read_buffered(
 /// both must exist or one platform keeps the hang.
 #[cfg(windows)]
 #[allow(unsafe_code)] // documented crate exemption: PeekNamedPipe on our own pipe
-pub fn read_buffered(
-    reader: &mut std::process::ChildStderr,
+pub fn read_buffered<R: Read + std::os::windows::io::AsRawHandle>(
+    reader: &mut R,
     max: usize,
 ) -> std::io::Result<Option<Vec<u8>>> {
-    use std::os::windows::io::AsRawHandle;
     let mut available: u32 = 0;
     // SAFETY: `reader.as_raw_handle()` is the child's live stderr pipe end (the
     // caller still owns it), all buffer arguments are documented optional and

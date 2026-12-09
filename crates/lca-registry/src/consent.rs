@@ -225,10 +225,34 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
                     }
                 ));
             }
-            "process" => lines.push(format!(
-                "{} Each command still asks for your approval.",
-                reason(value, "reason")
-            )),
+            "process" => {
+                // Gh #645: a manifest may name the programs it runs. Naming them
+                // is the point of the field - "can run commands" is a consent
+                // screen that says nothing - and the spawn enforces the list.
+                let programs: Vec<String> = value
+                    .get("programs")
+                    .and_then(|p| p.as_array())
+                    .map(|programs| {
+                        programs
+                            .iter()
+                            .filter_map(|p| p.as_str())
+                            .map(|p| format!("`{p}`"))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if programs.is_empty() {
+                    lines.push(format!(
+                        "{} Each command still asks for your approval.",
+                        reason(value, "reason")
+                    ));
+                } else {
+                    lines.push(format!(
+                        "{} It may run {}. Each command still asks for your approval.",
+                        reason(value, "reason"),
+                        programs.join(", ")
+                    ));
+                }
+            }
             "pty" => lines.push(format!(
                 "{} This gives it an interactive terminal session.",
                 reason(value, "reason")

@@ -107,6 +107,17 @@ impl lca_ext_abi::host::tool::lca::host::process::Host for HostState {
             .map_err(process_error)
     }
 
+    fn read_stdout_until(
+        &mut self,
+        handle: u32,
+        max: u64,
+        timeout_ms: u64,
+    ) -> Result<Option<Vec<u8>>, ProcessError> {
+        self.cap
+            .process_read_stdout_until(handle, usize_from(max), timeout_ms)
+            .map_err(process_error)
+    }
+
     fn read_stderr(&mut self, handle: u32, max: u64) -> Result<Option<Vec<u8>>, ProcessError> {
         self.cap
             .process_read_stderr(handle, usize_from(max))

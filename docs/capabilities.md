@@ -435,9 +435,12 @@ Grants the right to ask the host to run a command. The command passes through th
 ```toml
 [capabilities.process]
 reason = "Runs an external tool server over stdio."
+programs = ["./mcp-fixture"]
 ```
 
-Import interface: `lca:host/process`. A spawn function taking a program, arguments, and a working directory scope, returning a handle with stdin, stdout, and stderr streams.
+`programs` is optional. When it is present it is an allowlist: the install consent names the commands (`It may run `./mcp-fixture`. Each command still asks for your approval.`) and the host **refuses a spawn of any other program at the import boundary**, recorded like any other denial. An empty or absent list keeps the pre-#645 shape, where the per-spawn prompt is the whole gate.
+
+Import interface: `lca:host/process`. A spawn function taking a program, arguments, and a working directory scope, returning a handle with stdin, stdout, and stderr streams. `read-stdout`/`read-stderr` block until data or EOF (the contract a program the guest controls wants); `read-stdout-until(handle, max, timeout-ms)` is the bounded read for a client of a server that may never answer - it returns an `io` error naming the timeout and leaves the child running and killable (gh #645).
 
 The extension cannot bypass the user prompt. Holding `process` means the extension may ask; it does not mean commands run without approval. A pre-approved pattern in the user grant store satisfies the prompt the same way it does for a model-requested command.
 

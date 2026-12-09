@@ -32,6 +32,10 @@ pub struct Manifest {
     pub fs: Vec<ScopeGrant>,
     /// The `process` capability was declared (FR-PERM-1).
     pub process: bool,
+    /// The programs `capabilities.process.programs` named (gh #645). Empty means
+    /// the manifest left the command open; a list narrows the grant, and the
+    /// consent line names them.
+    pub process_programs: Vec<String>,
     /// The `pty` capability was declared (FR-PERM-1).
     pub pty: bool,
     /// The `net` (or `net-local`) capability was declared at all (gh
@@ -201,6 +205,7 @@ impl Manifest {
             // exactly "the manifest declared fs".
             fs_declared: !self.fs.is_empty(),
             process: self.process,
+            process_programs: self.process_programs.clone(),
             pty: self.pty,
             // Gh #302: `hosts = []` is a declaration, not an absence.
             net_declared: self.net_declared,
@@ -263,6 +268,7 @@ impl Manifest {
 
         let mut fs = Vec::new();
         let mut process = false;
+        let mut process_programs: Vec<String> = Vec::new();
         let mut pty = false;
         let mut parsed_net: Vec<lca_permissions::NetPattern> = Vec::new();
         let mut parsed_net_local: Vec<lca_permissions::LocalPattern> = Vec::new();
@@ -352,6 +358,36 @@ impl Manifest {
             if let Some(cap) = table.get("process") {
                 reason_of(cap, "capabilities.process")?;
                 process = true;
+                if let Some(programs) = cap.get("programs") {
+                    let list = programs.as_array().ok_or_else(|| {
+                        LoadError::InvalidManifest(
+                            "`capabilities.process.programs` must be a list".into(),
+                        )
+                    })?;
+                    if list.is_empty() {
+                        return Err(LoadError::InvalidManifest(
+                            "`capabilities.process.programs` must name at least one program".into(),
+                        ));
+                    }
+                    for program in list {
+                        let program = program.as_str().ok_or_else(|| {
+                            LoadError::InvalidManifest(
+                                "`capabilities.process.programs` entries are strings".into(),
+                            )
+                        })?;
+                        if program.trim().is_empty() || program.contains('\0') {
+                            return Err(LoadError::InvalidManifest(
+                                "a declared process program must be a non-empty name".into(),
+                            ));
+                        }
+                        if process_programs.iter().any(|known| known == program) {
+                            return Err(LoadError::InvalidManifest(format!(
+                                "duplicate process program `{program}`"
+                            )));
+                        }
+                        process_programs.push(program.to_string());
+                    }
+                }
             } // Gh #363 / ADR-0049: the inbound HTTP grant. The reason is
             // required for the same purpose it is on `process` - the consent
             // line leads with it - and the path prefix defaults to `/`, which
@@ -550,6 +586,7 @@ impl Manifest {
             resources,
             fs,
             process,
+            process_programs,
             pty,
             net_declared,
             net: parsed_net,

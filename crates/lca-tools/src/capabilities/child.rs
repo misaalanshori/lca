@@ -104,6 +104,28 @@ impl Capabilities {
         if !self.grants.process {
             return Err(self.undeclared("process"));
         }
+        // Gh #645: a manifest may name the programs it runs. The list is the
+        // install consent's claim, so the spawn is where it is enforced - a
+        // grant that names a command and then runs another is exactly the
+        // silent widening this field exists to stop. Empty = not narrowed
+        // (every pre-#645 manifest).
+        if !self.grants.process_programs.is_empty()
+            && !self
+                .grants
+                .process_programs
+                .iter()
+                .any(|allowed| allowed == program)
+        {
+            return Err(self.refused(
+                "process",
+                program,
+                CapabilityError::Permission(format!(
+                    "`{program}` is not one of this extension's declared process programs ({}); \
+                     the manifest's capabilities.process.programs is the allowlist",
+                    self.grants.process_programs.join(", ")
+                )),
+            ));
+        }
         let dir = match cwd.filter(|cwd| !cwd.is_empty()) {
             Some(cwd) => self.resolve(cwd_scope, cwd, false),
             None => self.scope_dir(cwd_scope),

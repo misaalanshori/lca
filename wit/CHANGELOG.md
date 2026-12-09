@@ -2,7 +2,7 @@
 
 ## 0.7 line
 
-Twelve interface changes on this line: gh #634 (the questionnaire's answer shape,
+Thirteen interface changes on this line: gh #634 (the questionnaire's answer shape,
 below) is a **breaking** one that touches no guest export, gh #581 and gh #352 add
 cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
@@ -10,8 +10,22 @@ variants, gh #123 (below) types the `command` world's completion and turns its
 they run in, gh #353 (below) declares a tool's output schema, gh #149 (below) types
 six closed vocabularies, gh #634 (below) gives a context transform the host's trust
 answer **and** gives `command` and `hooks-tool-result` the `state` import (the
-entry below), gh #629 (below) adds a parameter to the `oauth` import, and gh #407
-(below) opened the line with a host-import addition.
+entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
+(below) adds a bounded stdout read to the `process` import, and gh #407 (below)
+opened the line with a host-import addition.
+
+### gh #645: `process` gains a bounded stdout read
+
+`lca:host/process` gains `read-stdout-until(handle, max, timeout-ms)`. The
+existing `read-stdout` keeps its blocking contract; a client of a server that
+may never answer uses the bounded form, which returns an `io` error naming the
+timeout and leaves the child running and killable.
+
+**What an author must do.** Nothing unless you call it: an added host-import
+function is additive for artifacts built before it (the host satisfies the
+interface whether or not the guest calls it), so old components keep loading.
+A guest that wants a bounded wait rebuilds and calls `read-stdout-until`; the
+in-tree `mcp-server` guest (gh #645) does. The line stays 0.7.
 
 ### gh #622 (slice 2): a replacement may not rename a call
 

@@ -81,6 +81,48 @@ impl super::Capabilities {
         Ok(read?)
     }
 
+    /// Read up to `max` bytes of stdout, waiting at most `timeout_ms` for the
+    /// first byte; `None` at EOF (gh #645).
+    ///
+    /// The ABI's `read-stdout` blocks until data or EOF, which is the right
+    /// contract for a program the guest controls but not for a client of a
+    /// server that may never answer. This is the bounded read: the pipe is
+    /// taken out of the table (so a concurrent `kill` never waits on it), polled
+    /// non-blocking with a short sleep, and put back on every exit. A timeout is
+    /// a named [`CapabilityError::Timeout`]; the child keeps running and the
+    /// handle stays usable, exactly like a cancelled `wait` (gh #629).
+    pub fn process_read_stdout_until(
+        &self,
+        handle: u32,
+        max: usize,
+        timeout_ms: u64,
+    ) -> Result<Option<Vec<u8>>, CapabilityError> {
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms.max(1));
+        let mut reader = self.take_pipe(handle, "stdout", stdout_slot, |child| child.stdout())?;
+        let read = loop {
+            match crate::process::read_buffered(&mut reader, max) {
+                Ok(Some(bytes)) if !bytes.is_empty() => break Ok(Some(bytes)),
+                Ok(None) => break Ok(None),
+                // Open and empty: not an answer yet.
+                Ok(Some(_)) => {}
+                Err(err) => {
+                    break Err(CapabilityError::Io(format!(
+                        "reading the process's stdout: {err}"
+                    )));
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                break Err(CapabilityError::Timeout(format!(
+                    "the process wrote nothing to stdout within {timeout_ms} ms"
+                )));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        self.return_pipe(handle, stdout_slot, reader);
+        read
+    }
+
     /// Read up to `max` bytes of the child's stderr; `None` at EOF.
     pub fn process_read_stderr(
         &self,
