@@ -347,10 +347,11 @@ fn an_opened_tab_drops_the_selection() {
 
 /// A tuning set with the two fullscreen knobs the rows below drive.
 fn tuning(wheel_lines: &str, copy_on_select: bool) -> crate::state::DisplayTuning {
-    let mut tuning = crate::state::DisplayTuning::default();
-    tuning.fullscreen_wheel_lines = wheel_lines.to_string();
-    tuning.fullscreen_copy_on_select = copy_on_select;
-    tuning
+    crate::state::DisplayTuning {
+        fullscreen_wheel_lines: wheel_lines.to_string(),
+        fullscreen_copy_on_select: copy_on_select,
+        ..crate::state::DisplayTuning::default()
+    }
 }
 
 // Verifies: gh #82 / gh #206 - the wheel setting reaches the alt renderer:
