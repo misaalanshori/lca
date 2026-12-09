@@ -709,6 +709,21 @@ you debug the rest:
 - **The legacy `sse` transport** is refused by name.
 - **`!command` values** are refused by design (see above).
 
+### Prompts are not surfaced, on purpose
+
+An MCP prompt is a server-authored message template a client can list and fetch,
+separately from the server's tools. LCA does not list or invoke them, and the
+client does not advertise a `prompts` capability, so a conforming server will not
+offer them; a server that sends `notifications/prompts/list_changed` anyway is
+ignored. This is pi's shape - its client never calls `prompts/list` or
+`prompts/get` - and the omission is deliberate, not a missing feature.
+
+- Use the server's **tools**: they carry a schema, a result and the permission
+  path. If you want a prompt's text, copy it into a skill or a command, which the
+  agent already loads and the model already sees.
+- Revisit this only for a real user request whose shape fits (a prompt that maps
+  onto a command, say), not because the specification contains the capability.
+
 ## See also
 
 - [`docs/capabilities.md`](capabilities.md) — the capability model an extension
