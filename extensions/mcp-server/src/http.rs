@@ -38,7 +38,8 @@ pub const SIGN_IN: &str = "the MCP server requires sign-in (401); \
 /// How much of an event stream is read while waiting for one answer. Same bound
 /// as the bridge's: a server that streams forever without answering is a bug on
 /// its side, and the failure is named rather than left to a timeout.
-const MAX_EVENT_STREAM_BYTES: usize = 4 * 1024 * 1024;
+const MAX_EVENT_STREAM_MIB: usize = 4;
+const MAX_EVENT_STREAM_BYTES: usize = MAX_EVENT_STREAM_MIB * 1024 * 1024;
 
 /// One body read's size. The capability returns what is available, so this is
 /// an upper bound, never a wait.
@@ -146,6 +147,11 @@ impl HttpClient {
         let streamed = headers.iter().any(|(name, value)| {
             name.eq_ignore_ascii_case("content-type") && value.contains("text/event-stream")
         });
+        // One decision, used by both halves below: a response is being *selected*
+        // from only when it is a stream and somebody is waiting for an id. Two
+        // copies of this test let one half drift (a mutation that flipped only
+        // one was invisible to every row).
+        let selecting = streamed && expected_id.is_some();
         let mut body = Vec::new();
         let mut frames: Vec<Value> = Vec::new();
         let mut answered = None;
@@ -155,7 +161,7 @@ impl HttpClient {
         let mut parser = SseParser::new();
         while let Some(chunk) = self.net.read_body(handle, READ_CHUNK)? {
             body.extend_from_slice(&chunk);
-            if !(streamed && expected_id.is_some()) {
+            if !selecting {
                 continue;
             }
             parser.feed(&chunk, &mut |frame| {
@@ -176,13 +182,12 @@ impl HttpClient {
             }
             if body.len() > MAX_EVENT_STREAM_BYTES {
                 return Err(format!(
-                    "the MCP server streamed more than {} MiB without answering; \
-                     the call was abandoned",
-                    MAX_EVENT_STREAM_BYTES / (1024 * 1024)
+                    "the MCP server streamed more than {MAX_EVENT_STREAM_MIB} MiB \
+                     without answering; the call was abandoned"
                 ));
             }
         }
-        if streamed && expected_id.is_some() && answered.is_none() {
+        if selecting && answered.is_none() {
             // A frame that lost its blank line before the stream ended still
             // arrived in full; the parser's own rule says so, so it is selected
             // like any other.
@@ -355,6 +360,8 @@ mod tests {
     struct Fake {
         responses: VecDeque<Scripted>,
         sent: Arc<Mutex<Vec<Sent>>>,
+        /// Every `read_body`'s `max`, so the row can assert the read size.
+        reads: Arc<Mutex<Vec<u64>>>,
         handle: u32,
     }
 
@@ -384,7 +391,8 @@ mod tests {
                 .map(|r| r.headers.clone())
                 .unwrap_or_default())
         }
-        fn read_body(&mut self, _handle: u32, _max: u64) -> Result<Option<Vec<u8>>, String> {
+        fn read_body(&mut self, _handle: u32, max: u64) -> Result<Option<Vec<u8>>, String> {
+            self.reads.lock().expect("reads").push(max);
             match self.responses.front_mut() {
                 Some(response) => Ok(response.chunks.pop_front()),
                 None => Ok(None),
@@ -404,12 +412,16 @@ mod tests {
         }
     }
 
-    /// A client over the scripted transport, plus the record of what it sent.
-    fn client(responses: Vec<Scripted>) -> (HttpClient, Arc<Mutex<Vec<Sent>>>) {
+    /// The client, what it sent, and every `read_body`'s `max`.
+    type Script = (HttpClient, Arc<Mutex<Vec<Sent>>>, Arc<Mutex<Vec<u64>>>);
+
+    fn script(responses: Vec<Scripted>) -> Script {
         let sent = Arc::new(Mutex::new(Vec::new()));
+        let reads = Arc::new(Mutex::new(Vec::new()));
         let fake = Fake {
             responses: VecDeque::from(responses),
             sent: sent.clone(),
+            reads: reads.clone(),
             handle: 0,
         };
         (
@@ -419,7 +431,14 @@ mod tests {
                 Vec::new(),
             ),
             sent,
+            reads,
         )
+    }
+
+    /// The common case: the client and what it sent.
+    fn client(responses: Vec<Scripted>) -> (HttpClient, Arc<Mutex<Vec<Sent>>>) {
+        let (client, sent, _reads) = script(responses);
+        (client, sent)
     }
 
     fn method_of(body: &str) -> String {
@@ -576,6 +595,112 @@ mod tests {
             6,
             "no third handshake, no loop"
         );
+    }
+
+    // Verifies: gh #645 - an event stream that never answers is **bounded and
+    // named**, and the bound is a boundary in both directions: a stream that ends
+    // exactly on the cap is still selected from, one byte past it is refused with
+    // the number. The sizes are spelled out rather than written as the constant,
+    // so a mutated constant cannot move the test with it.
+    #[test]
+    fn an_event_stream_that_never_answers_is_bounded_and_named() {
+        const CAP: usize = 4 * 1024 * 1024;
+        let frame = "data: {\"id\":1,\"result\":{}}\n\n";
+        // A comment line pads the stream to an exact size; the SSE parser skips it.
+        let padded_to = |total: usize| {
+            let mut text = String::from(": ");
+            text.push_str(&"x".repeat(total - 3));
+            text.push('\n');
+            text
+        };
+
+        // Exactly at the cap, with our frame at the end: allowed, and selected from.
+        let mut at_cap = padded_to(CAP - frame.len());
+        at_cap.push_str(frame);
+        assert_eq!(at_cap.len(), CAP);
+        let (mut ok, _) = client(vec![sse(200, vec![at_cap])]);
+        let listed = ok
+            .list_tools()
+            .expect_err("the frame carries a result with no tools array");
+        assert!(
+            listed.contains("without a tools array"),
+            "the frame at the cap was read and selected from: {listed}"
+        );
+
+        // Exactly at the cap with **no** answer: still inside the bound, so the
+        // failure is the missing reply, not the budget.
+        let (mut at_cap_silent, _) = client(vec![sse(200, vec![padded_to(CAP)])]);
+        let silent = at_cap_silent.list_tools().expect_err("nothing answered");
+        assert!(
+            silent.contains("without our response"),
+            "the cap itself is allowed: {silent}"
+        );
+
+        // One byte past it: refused, and the message names the bound.
+        let (mut past_limit, _) = client(vec![sse(200, vec![padded_to(CAP + 1)])]);
+        let error = past_limit
+            .list_tools()
+            .expect_err("an unbounded stream is abandoned");
+        assert!(
+            error.contains("more than 4 MiB"),
+            "the failure names the bound: {error}"
+        );
+    }
+
+    // Verifies: gh #645 - one body read asks for at most 64 KiB. The capability
+    // returns what is available (so this is an upper bound, never a wait), and a
+    // read size that drifted would tie the guest's liveness to the transport's
+    // buffering.
+    #[test]
+    fn one_body_read_asks_for_at_most_64_kib() {
+        let (mut client, _sent, reads) = script(vec![json(
+            200,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#,
+        )]);
+        client.list_tools().expect("listing");
+        let reads = reads.lock().expect("reads").clone();
+        assert!(!reads.is_empty(), "at least one read happened: {reads:?}");
+        assert!(
+            reads.iter().all(|max| *max == 65_536),
+            "every read asks for the transport's bound, never more: {reads:?}"
+        );
+    }
+
+    // Verifies: gh #645 - a `404` answering a **notification** is named, and the
+    // session id is dropped so nothing is stamped with it again: the same rule the
+    // request path has, and the one the bridge's `notify` follows. A notification
+    // is never replayed into a session the server has forgotten.
+    #[test]
+    fn a_notification_answered_404_drops_the_session_and_is_named() {
+        let mut minted = json(
+            200,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"}}"#,
+        );
+        minted
+            .headers
+            .push(("Mcp-Session-Id".to_string(), "old".to_string()));
+        let (mut forgetting, sent) = client(vec![minted, json(404, "{}")]);
+        let error = forgetting
+            .initialize()
+            .expect_err("the notification did not land");
+        assert!(
+            error.contains("no longer recognizes the session"),
+            "{error}"
+        );
+        let sent = sent.lock().expect("sent");
+        assert_eq!(sent.len(), 2, "no retry: {:?}", method_of(&sent[1].2));
+
+        // With no session at all, a 404 is just an unexpected answer - it must not
+        // be dressed up as a forgotten session the client never had.
+        let (mut sessionless, _) = client(vec![json(404, "{}")]);
+        let error = sessionless
+            .notify("notifications/cancelled")
+            .expect_err("the server refused the notification");
+        assert!(
+            error.contains("answered the notification with 404"),
+            "a 404 before any session is named as the answer it was: {error}"
+        );
+        assert!(!error.contains("no longer recognizes"), "{error}");
     }
 
     // Verifies: gh #645 - an SSE frame split across reads is reassembled, and the
