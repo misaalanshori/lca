@@ -11,6 +11,8 @@ wit_bindgen::generate!({
         "lca:host/resources@0.7.0": generate,
         "lca:host/state@0.7.0": generate,
         "lca:host/tools@0.7.0": generate,
+        // Gh #645 phase 2: the world gained `net`, so this guest's list names it.
+        "lca:host/net@0.7.0": generate,
     },
 });
 

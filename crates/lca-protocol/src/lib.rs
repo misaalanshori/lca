@@ -11,6 +11,8 @@ pub mod dispatch;
 /// The inbound HTTP capability's contract (gh #363, ADR-0049).
 pub mod http;
 pub mod login;
+/// The MCP wire kit (gh #645 phase 2): envelope, selector, framing.
+pub mod mcp;
 pub mod message;
 pub mod provider;
 pub mod record;

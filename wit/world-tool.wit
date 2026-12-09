@@ -92,6 +92,13 @@ world tool-catalog {
   import lca:host/pty@0.7.0;
   import lca:host/ui-dialogs@0.7.0;
   import lca:host/tools@0.7.0;
+  // Gh #645 phase 2: the network, for a suite that wraps a remote server.
+  // The catalogue world imported no `net` before this, which was the only
+  // thing keeping an extension-host MCP mount on stdio; the interface is
+  // the same one the `tool` world carries (gh #302), so the host satisfies
+  // it from the same registration, in the denied state until the manifest
+  // declares `net` or `net-local`.
+  import lca:host/net@0.7.0;
   export catalog;
   export catalog-run;
 }

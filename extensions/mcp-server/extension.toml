@@ -1,8 +1,8 @@
 name = "mcp-server"
-version = "0.1.0"
+version = "0.2.0"
 abi = "0.7"
 worlds = ["tool-catalog"]
-description = "Wraps an external MCP server over stdio behind the extension sandbox and serves its tools through the tool-catalog world."
+description = "Wraps an external MCP server over stdio or streamable HTTP behind the extension sandbox and serves its tools through the tool-catalog world."
 
 [capabilities.fs]
 workspace = "read"
@@ -10,6 +10,25 @@ workspace = "read"
 [capabilities.process]
 reason = "Runs the configured MCP server over stdio and speaks JSON-RPC to it."
 programs = ["./mcp-fixture"]
+
+# Gh #645 phase 2. A remote server is reached through the host's `net`, never a
+# socket. The loopback grant is what a server on this machine needs; `net` with
+# an empty host list is the consent-first shape the catalogue documents, so a
+# host the user names becomes an ad hoc grant at the call rather than a pattern
+# pinned in this file (the mount is generic, the host is the user's choice).
+[capabilities.net-local]
+addresses = ["127.0.0.1", "::1"]
+reason = "Reaches a streamable-HTTP MCP server running on this machine."
+
+[capabilities.net]
+hosts = []
+reason = "Reaches the streamable-HTTP MCP server the user names; each host is an ad hoc grant."
+
+# The endpoint is the user's knob. `env` is the only user-settable value a guest
+# can read, and the install consent names both variables.
+[capabilities.env]
+keys = ["LCA_MCP_SERVER_URL", "LCA_MCP_SERVER_TOKEN"]
+reason = "Reads the endpoint, and the optional static token, that the user names."
 
 [limits]
 memory_mb = 64

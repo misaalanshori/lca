@@ -1,4 +1,5 @@
-//! The `tool-catalog` guest: the client over the host's `process` pipes.
+//! The `tool-catalog` guest: the client over the host's `process` pipes, or the
+//! host's `net` capability for a streamable-HTTP endpoint (gh #645 phase 2).
 //!
 //! The generated export shims are `unsafe extern "f"` items, which is the one
 //! unsafe-code exemption in this crate.
@@ -11,6 +12,7 @@ wit_bindgen::generate!({
         "lca:host/log@0.7.0": generate,
         "lca:host/fs@0.7.0": generate,
         "lca:host/process@0.7.0": generate,
+        "lca:host/net@0.7.0": generate,
         "lca:host/pty@0.7.0": generate,
         "lca:host/ui-dialogs@0.7.0": generate,
         "lca:host/resources@0.7.0": generate,
@@ -19,7 +21,10 @@ wit_bindgen::generate!({
     },
 });
 
-use crate::{Catalog, McpCallResult, SERVER_PROGRAM, Transport};
+use crate::http::{HttpClient, Net};
+use crate::{
+    Catalog, Client, Endpoint, McpCallResult, READ_TIMEOUT, SERVER_PROGRAM, Session, Transport,
+};
 use exports::lca::ext::catalog::{Guest as CatalogGuest, ToolSpec};
 use exports::lca::ext::catalog_run::{Guest as RunGuest, ToolResult as WasmResult};
 use lca::ext::types::{ExtraPair, ToolCall, ToolStatus};
@@ -58,12 +63,60 @@ fn spawn() -> Result<Box<dyn Transport>, String> {
     Ok(Box::new(ProcessTransport { handle }))
 }
 
+/// The host's `net` capability, as [`crate::http::Net`] needs it: a four-line
+/// passthrough. The capability owns the grant check, the clocks and the handle
+/// table; this only names the calls.
+struct HostNet;
+
+impl Net for HostNet {
+    fn request(
+        &mut self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: Option<&[u8]>,
+    ) -> Result<u32, String> {
+        lca::host::net::request(method, url, headers, body)
+            .map_err(|err| format!("the MCP endpoint refused the request: {err:?}"))
+    }
+
+    fn status(&mut self, handle: u32) -> Result<u16, String> {
+        lca::host::net::response_status(handle).map_err(|err| format!("{err:?}"))
+    }
+
+    fn headers(&mut self, handle: u32) -> Result<Vec<(String, String)>, String> {
+        lca::host::net::response_headers(handle).map_err(|err| format!("{err:?}"))
+    }
+
+    fn read_body(&mut self, handle: u32, max: u64) -> Result<Option<Vec<u8>>, String> {
+        lca::host::net::read_body(handle, max).map_err(|err| format!("{err:?}"))
+    }
+
+    fn close(&mut self, handle: u32) -> Result<(), String> {
+        lca::host::net::close_response(handle).map_err(|err| format!("{err:?}"))
+    }
+}
+
+/// Pick the transport the declared environment names, and hand back a session.
+///
+/// The endpoint is read here rather than at module load: an environment change
+/// lands on the next session, which is the same rule `mcp.json`'s `${NAME}`
+/// expansion follows.
+fn connect() -> Result<Box<dyn Session>, String> {
+    match Endpoint::from_env()? {
+        Endpoint::Stdio => Ok(Box::new(Client::new(spawn()?, READ_TIMEOUT))),
+        Endpoint::Http { url, headers } => {
+            Ok(Box::new(HttpClient::new(Box::new(HostNet), url, headers)))
+        }
+    }
+}
+
 static CATALOG: std::sync::Mutex<Option<Catalog>> = std::sync::Mutex::new(None);
 
 fn with_catalog<T>(f: impl FnOnce(&mut Catalog) -> T) -> Result<T, String> {
     let mut guard = CATALOG.lock().unwrap_or_else(|poison| poison.into_inner());
     let catalog = guard.get_or_insert_with(Catalog::default);
-    catalog.ready(spawn)?;
+    catalog.ready(connect)?;
     Ok(f(catalog))
 }
 

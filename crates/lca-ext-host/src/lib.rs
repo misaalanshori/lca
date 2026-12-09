@@ -251,13 +251,21 @@ struct HostState {
     /// The tool call executing on this store, when a guest calls the
     /// `tools` import: its id parents the nested call (gh #77).
     executing_call: Option<String>,
-    /// Whether this component declares the single-tool `tool` world
-    /// (gh #302). A `net` request from such a component is a
+    /// Whether this component is a **tool** world (`tool` or
+    /// `tool-catalog`, gh #302 and gh #645). A `net` request from one is a
     /// user-initiated tool call - the model chose the URL - so an
     /// ungranted host asks for the ad hoc grant instead of dead-ending
     /// (`net_request_asking`). Every other world keeps the plain deny:
     /// a provider's model-discovery or login probe must never pop a
     /// modal nobody triggered.
+    ///
+    /// `tool-catalog` was added with the extension-host HTTP mount: a suite
+    /// that wraps a remote MCP server is the same kind of call as a
+    /// single-tool guest's execute, and ADR-0058 already says so (it chose
+    /// `tool-catalog` as "the brief's tool world in the shape the ABI has").
+    /// Without it, `[capabilities.net] hosts = []` - the consent-first shape
+    /// the catalogue documents - is inert for a suite, because there is no
+    /// path that can ever ask.
     ///
     /// This is the same manifest-driven branch the host already makes
     /// for `provider` (`declares_provider`), not a name check: it says
@@ -917,10 +925,12 @@ impl Inner {
                 tools_view: self.tools_view.clone(),
                 call_tools_view: None,
                 executing_call: None,
-                tool_world_call: self
-                    .worlds
-                    .iter()
-                    .any(|world| lca_ext_abi::parse_world(world) == Some(lca_ext_abi::World::Tool)),
+                tool_world_call: self.worlds.iter().any(|world| {
+                    matches!(
+                        lca_ext_abi::parse_world(world),
+                        Some(lca_ext_abi::World::Tool | lca_ext_abi::World::ToolCatalog)
+                    )
+                }),
                 scope: None,
             },
         );

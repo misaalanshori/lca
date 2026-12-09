@@ -13,13 +13,15 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+# The shared MCP wire kit (gh #645 phase 2): the id rule and the SSE framing,
+# one copy for the bridge and this guest.
+lca-protocol = { path = "../../crates/lca-protocol" }
 serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wit-bindgen = "0.41"
 
 [dev-dependencies]
-lca-protocol = { path = "../../crates/lca-protocol" }
 lca-ext-host = { path = "../../crates/lca-ext-host" }
 lca-registry = { path = "../../crates/lca-registry" }
 lca-tools = { path = "../../crates/lca-tools" }

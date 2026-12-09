@@ -1,22 +1,38 @@
-//! An external MCP server behind the extension sandbox (gh #645 phase 1).
+//! An external MCP server behind the extension sandbox (gh #645).
 //!
-//! The extension is a JSON-RPC client over the host's `process` pipes: it
-//! spawns the server named by its manifest's `[capabilities.process]`
-//! `programs` allowlist, `initialize`s it, lists its tools, and serves them
+//! The extension is a JSON-RPC client for one server, mounted over either
+//! transport the server speaks:
+//!
+//! * **stdio** (phase 1) - it spawns the program its manifest's
+//!   `[capabilities.process] programs` allowlist names and speaks
+//!   newline-delimited JSON-RPC over the host's `process` pipes;
+//! * **streamable HTTP** (phase 2, [`http`]) - it POSTs to the endpoint the
+//!   user named in its declared environment, through `lca:host/net`, and reads
+//!   an SSE answer incrementally.
+//!
+//! Either way it `initialize`s the server, lists its tools, and serves them
 //! through the `tool-catalog` world. Every capability the server needs is the
 //! extension's declaration, enforced at the import boundary; a denial is
 //! recorded exactly like any other extension's.
 //!
-//! The client rules are the host bridge's own (`crates/lca-mcp`), restated for
-//! the guest: requests are matched by id only, a notification or an unknown id
-//! is dropped, a reply that never comes ends with a named timeout, and EOF is a
-//! failure rather than an empty answer. No `prompts` capability is advertised
-//! (gh #596).
+//! The client rules are the host bridge's own (`crates/lca-mcp`), and the ones
+//! that are pure framing are **shared** rather than restated: `lca_protocol::mcp`
+//! is the id rule and the envelope selector both sides read, and
+//! `lca_protocol::sse` is the framing. Requests are matched by id only, a
+//! notification or an unknown id is dropped, a reply that never comes ends with
+//! a named timeout, and EOF is a failure rather than an empty answer. No
+//! `prompts` capability is advertised (gh #596).
 //!
 //! The single-tool `tool` world cannot carry a server's *suite* of tools, so
 //! this guest exports `tool-catalog` (the world `conformance` and the MCP
 //! bridge's own suites already use). That is the brief's "tool world" in the
 //! shape the ABI actually has.
+//!
+//! **OAuth is deliberately out of scope** (`docs/adr/0058-...`, addendum): a
+//! `401` is named as a sign-in and stops. The flow's refusals - wildcard
+//! authorization servers, loopback for a non-local server, the eight-host cap,
+//! step-up merges, the cross-process refresh lock - live once in `lca-mcp`, and
+//! re-deriving them in a guest would be a second, weaker policy.
 
 use std::time::{Duration, Instant};
 
@@ -27,6 +43,8 @@ use serde_json::{Value, json};
 /// names the exact command and the host refuses any other one.
 pub const SERVER_PROGRAM: &str = "./mcp-fixture";
 
+/// The streamable-HTTP transport (gh #645 phase 2).
+pub mod http;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -65,29 +83,23 @@ pub struct McpCallResult {
     pub is_error: bool,
 }
 
-/// A JSON-RPC client over one transport.
-pub struct Client {
-    transport: Box<dyn Transport>,
-    buffer: Vec<u8>,
-    next_id: u64,
-    timeout: Duration,
-}
-
-impl Client {
-    /// A client with the given request timeout.
-    pub fn new(transport: Box<dyn Transport>, timeout: Duration) -> Client {
-        Client {
-            transport,
-            buffer: Vec::new(),
-            next_id: 0,
-            timeout,
-        }
-    }
+/// One conversation with a server, whichever transport carries it.
+///
+/// The handshake, the tool listing and the call are **defaults**: they are the
+/// same three exchanges over either transport, and writing them twice is how a
+/// shared rule drifts. A transport supplies [`request`](Session::request) (one
+/// message, its reply, the id rule) and [`notify`](Session::notify) (one
+/// message, nothing back).
+pub trait Session: Send {
+    /// Send one request and return its `result` member, or the server's error.
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, String>;
+    /// Send one notification (no id, no reply).
+    fn notify(&mut self, method: &str) -> Result<(), String>;
 
     /// The MCP opening handshake. Capabilities stay empty: this client does not
     /// implement sampling, roots or prompts (gh #596), and advertising one
     /// would invite a server to send work it cannot honour.
-    pub fn initialize(&mut self) -> Result<(), String> {
+    fn initialize(&mut self) -> Result<(), String> {
         let result = self.request(
             "initialize",
             json!({
@@ -99,13 +111,11 @@ impl Client {
         if result.get("protocolVersion").is_none() {
             return Err("the MCP server omitted its protocol version".to_string());
         }
-        let line = json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string();
-        self.transport.write(format!("{line}\n").as_bytes())?;
-        Ok(())
+        self.notify("notifications/initialized")
     }
 
     /// List the server's tools.
-    pub fn list_tools(&mut self) -> Result<Vec<McpTool>, String> {
+    fn list_tools(&mut self) -> Result<Vec<McpTool>, String> {
         let result = self.request("tools/list", json!({}))?;
         let tools = result
             .get("tools")
@@ -139,7 +149,7 @@ impl Client {
     }
 
     /// Call one tool. `arguments` is the JSON object text the host validated.
-    pub fn call_tool(&mut self, name: &str, arguments: &str) -> Result<McpCallResult, String> {
+    fn call_tool(&mut self, name: &str, arguments: &str) -> Result<McpCallResult, String> {
         let arguments: Value = serde_json::from_str(arguments)
             .map_err(|err| format!("the tool arguments are not JSON: {err}"))?;
         let result = self.request("tools/call", json!({"name": name, "arguments": arguments}))?;
@@ -181,42 +191,30 @@ impl Client {
             is_error,
         })
     }
+}
 
-    fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        self.next_id += 1;
-        let id = self.next_id;
-        let line = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        })
-        .to_string();
-        self.transport.write(format!("{line}\n").as_bytes())?;
-        let deadline = Instant::now() + self.timeout;
-        loop {
-            let line = self.read_line(deadline, method)?;
-            let message: Value = serde_json::from_str(&line)
-                .map_err(|err| format!("the MCP server sent invalid JSON: {err}"))?;
-            // The id rule: a notification has no id; a reply for another id is
-            // somebody else's (a timed-out call, or a server bug). Both are
-            // dropped, never delivered.
-            let Some(got) = message.get("id").and_then(Value::as_u64) else {
-                continue;
-            };
-            if got != id {
-                continue;
-            }
-            if let Some(error) = message.get("error") {
-                return Err(format!("the MCP server refused `{method}`: {error}"));
-            }
-            return message
-                .get("result")
-                .cloned()
-                .ok_or_else(|| format!("the MCP server answered `{method}` without a result"));
+/// A JSON-RPC client over the host's `process` pipes: newline-delimited
+/// messages, one reader, and the id rule from `lca_protocol::mcp`.
+pub struct Client {
+    transport: Box<dyn Transport>,
+    buffer: Vec<u8>,
+    next_id: u64,
+    timeout: Duration,
+}
+
+impl Client {
+    /// A client with the given request timeout.
+    pub fn new(transport: Box<dyn Transport>, timeout: Duration) -> Client {
+        Client {
+            transport,
+            buffer: Vec::new(),
+            next_id: 0,
+            timeout,
         }
     }
 
+    /// Read one line, waiting no longer than the deadline. A blank line is
+    /// skipped; EOF before a reply is a named failure, never an empty answer.
     fn read_line(&mut self, deadline: Instant, method: &str) -> Result<String, String> {
         loop {
             if let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {
@@ -246,27 +244,127 @@ impl Client {
     }
 }
 
+impl Session for Client {
+    fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.next_id += 1;
+        let id = self.next_id;
+        let line = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        })
+        .to_string();
+        self.transport.write(format!("{line}\n").as_bytes())?;
+        let deadline = Instant::now() + self.timeout;
+        loop {
+            let line = self.read_line(deadline, method)?;
+            let message: Value = serde_json::from_str(&line)
+                .map_err(|err| format!("the MCP server sent invalid JSON: {err}"))?;
+            // The shared id rule (`lca_protocol::mcp`), not a second copy of it: a
+            // notification has no id; a reply for another id is somebody else's (a
+            // timed-out call, or a server bug); both are dropped, never delivered.
+            // A null-id error is the server's answer to *us* (gh #336).
+            use lca_protocol::mcp::{Dispatch, Reply, dispatch};
+            match dispatch(&message) {
+                Dispatch::Notification | Dispatch::Foreign => continue,
+                Dispatch::Answer(got, reply) if got == id => {
+                    return match reply {
+                        Reply::Result(result) => Ok(result),
+                        Reply::Error(error) => Err(error),
+                    };
+                }
+                Dispatch::Answer(..) => continue,
+                Dispatch::UnattributedError(error) => return Err(error),
+            }
+        }
+    }
+
+    fn notify(&mut self, method: &str) -> Result<(), String> {
+        let line = json!({"jsonrpc": "2.0", "method": method}).to_string();
+        self.transport.write(format!("{line}\n").as_bytes())
+    }
+}
+
+/// Where the server is (gh #645 phase 2): the program the manifest allows, or
+/// the endpoint the user named.
+///
+/// The user's knob is the extension's **declared** environment, which is the
+/// only user-settable value a guest can read (`[capabilities.env]`): the install
+/// consent names the variables, and an unset one is absent rather than empty, so
+/// the stdio default is what you get until you set a URL.
+pub enum Endpoint {
+    /// Phase 1's path: the manifest's `programs` entry, over `process` pipes.
+    Stdio,
+    /// Phase 2's: a streamable-HTTP endpoint, over `net`.
+    Http {
+        /// The endpoint URL.
+        url: String,
+        /// Extra headers (the bearer, when one was named).
+        headers: Vec<(String, String)>,
+    },
+}
+
+/// The variable that names the server's endpoint. Present means HTTP; absent
+/// means stdio, so an installation that sets nothing behaves exactly as phase 1.
+pub const URL_VAR: &str = "LCA_MCP_SERVER_URL";
+/// An optional static credential, sent as `Authorization: Bearer <value>`.
+///
+/// A token is a granted disclosure (`env` is the same capability a provider's
+/// key arrives through); the OAuth *flow* is the part this mount does not run,
+/// and `docs/mcp.md` says so.
+pub const TOKEN_VAR: &str = "LCA_MCP_SERVER_TOKEN";
+
+impl Endpoint {
+    /// Read the endpoint out of the declared environment.
+    pub fn from_env() -> Result<Endpoint, String> {
+        let Ok(url) = std::env::var(URL_VAR) else {
+            return Ok(Endpoint::Stdio);
+        };
+        let url = url.trim().to_string();
+        if url.is_empty() {
+            return Ok(Endpoint::Stdio);
+        }
+        if !url.starts_with("https://") && !url.starts_with("http://") {
+            return Err(format!(
+                "{URL_VAR} must be an http:// or https:// URL; it is {url:?}"
+            ));
+        }
+        let mut headers = Vec::new();
+        if let Ok(token) = std::env::var(TOKEN_VAR)
+            && !token.trim().is_empty()
+        {
+            headers.push((
+                "Authorization".to_string(),
+                format!("Bearer {}", token.trim()),
+            ));
+        }
+        Ok(Endpoint::Http { url, headers })
+    }
+}
+
 /// The tool-catalog adapter: the session plus the tools it listed.
 #[derive(Default)]
 pub struct Catalog {
-    client: Option<Client>,
+    session: Option<Box<dyn Session>>,
     tools: Vec<McpTool>,
 }
 
 impl Catalog {
-    /// Start the session on first use. `spawn` is where the wasm half reaches
-    /// the host's `process` import; the tests hand in a fake transport.
+    /// Start the session on first use. `connect` is where the wasm half picks a
+    /// transport and reaches the host's `process` or `net` import; the tests hand
+    /// in a scripted session.
     pub fn ready(
         &mut self,
-        spawn: impl FnOnce() -> Result<Box<dyn Transport>, String>,
+        connect: impl FnOnce() -> Result<Box<dyn Session>, String>,
     ) -> Result<(), String> {
-        if self.client.is_some() {
+        if self.session.is_some() {
             return Ok(());
         }
-        let mut client = Client::new(spawn()?, READ_TIMEOUT);
-        client.initialize()?;
-        self.tools = client.list_tools()?;
-        self.client = Some(client);
+        let mut session = connect()?;
+        session.initialize()?;
+        self.tools = session.list_tools()?;
+        self.session = Some(session);
         Ok(())
     }
 
@@ -277,7 +375,7 @@ impl Catalog {
 
     /// Call one tool by name.
     pub fn call(&mut self, name: &str, arguments: &str) -> Result<McpCallResult, String> {
-        self.client
+        self.session
             .as_mut()
             .ok_or_else(|| "the MCP server has not been started".to_string())?
             .call_tool(name, arguments)
@@ -433,7 +531,12 @@ mod tests {
         ));
         let mut catalog = Catalog::default();
         catalog
-            .ready(|| Ok(Box::new(fake)))
+            .ready(|| {
+                Ok(
+                    Box::new(Client::new(Box::new(fake), Duration::from_millis(50)))
+                        as Box<dyn Session>,
+                )
+            })
             .expect("the catalog starts");
         assert_eq!(catalog.tools().len(), 1);
         let result = catalog.call("snapshot", "{}").expect("call");
