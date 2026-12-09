@@ -159,3 +159,39 @@ fn the_serve_http_consent_line_names_the_reach_and_leads_with_the_reason() {
         "the line must not imply the port is private to LCA: {line}"
     );
 }
+
+// Verifies: gh #645 phase 2 found it - a `net` grant with **no** hosts (gh #302's
+// consent-first shape, which `webfetch` and the MCP mount ship) used to print
+// "Connect to . HTTPS only." That is a sentence with no object: the user is being
+// asked to approve a grant whose text they cannot evaluate. The empty list is
+// exactly the case where the honest line is about the ask, and it must never read
+// as though the install grants a host.
+#[test]
+fn the_net_consent_line_for_an_empty_host_list_names_the_ask_not_the_grant() {
+    let manifest = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\ndescription = \"x\"\n\n[capabilities.net]\nhosts = []\n";
+    let lines = lca_registry::consent_lines(manifest).expect("a consent line exists");
+    let line = lines
+        .iter()
+        .find(|line| line.starts_with("Connect to"))
+        .unwrap_or_else(|| panic!("the net capability has a line: {lines:?}"));
+    assert!(
+        line.contains("no host by default"),
+        "the line says the install grants nothing: {line}"
+    );
+    assert!(
+        line.contains("approval"),
+        "and it says where a host comes from instead: {line}"
+    );
+    assert!(
+        !line.contains("Connect to ."),
+        "the empty list must not be rendered as an unnamed host: {line}"
+    );
+    // The named-host case is unchanged, so the fix is scoped to the empty list.
+    let named = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\ndescription = \"x\"\n\n[capabilities.net]\nhosts = [\"api.example.com\", \"*.example-cdn.com\"]\n";
+    let lines = lca_registry::consent_lines(named).expect("parses");
+    assert!(
+        lines.iter().any(|line| line
+            == "Connect to api.example.com, and any subdomain of example-cdn.com. HTTPS only."),
+        "the named pattern line is byte-identical to before: {lines:?}"
+    );
+}

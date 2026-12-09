@@ -264,7 +264,21 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
                         .filter_map(|h| h.as_str())
                         .map(|h| h.replace("*.", "any subdomain of "))
                         .collect();
-                    lines.push(format!("Connect to {}. HTTPS only.", names.join(", and ")));
+                    // Gh #645 phase 2: `hosts = []` is a declaration that grants
+                    // nothing (gh #302's consent-first shape, which `webfetch`
+                    // ships). It used to print "Connect to . HTTPS only.", which is
+                    // a sentence a user cannot answer - the empty list is the one
+                    // case where the honest line is about the ask, not the grant.
+                    if names.is_empty() {
+                        lines.push(
+                            "Connect to no host by default: each host it needs is offered \
+                             for your approval when a call asks for it, and nothing is \
+                             granted by this install. HTTPS only."
+                                .to_string(),
+                        );
+                    } else {
+                        lines.push(format!("Connect to {}. HTTPS only.", names.join(", and ")));
+                    }
                 }
             }
             "net-local" => lines.push(

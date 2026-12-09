@@ -18,11 +18,12 @@ programs = ["./mcp-fixture"]
 # pinned in this file (the mount is generic, the host is the user's choice).
 [capabilities.net-local]
 addresses = ["127.0.0.1", "::1"]
-reason = "Reaches a streamable-HTTP MCP server running on this machine."
 
+# No `reason` key here: `net`'s consent line is built from the patterns, not from
+# prose (the schema refuses one, docs/capabilities.md explains why the patterns
+# are the consent).
 [capabilities.net]
 hosts = []
-reason = "Reaches the streamable-HTTP MCP server the user names; each host is an ad hoc grant."
 
 # The endpoint is the user's knob. `env` is the only user-settable value a guest
 # can read, and the install consent names both variables.
