@@ -109,6 +109,97 @@ fn a_timed_out_read_keeps_the_bytes_already_handed_back() {
     server.join().expect("server");
 }
 
+// Verifies: gh #645 phase 2's step-0 probe - a **streaming** body read hands
+// back the frame the server has already sent, rather than waiting for the
+// stream to advance or end. An MCP streamable-HTTP server answers in one
+// `text/event-stream` frame and then holds the connection open, so a
+// read-to-EOF body read cannot drive that transport; this row is the proof
+// that the capability can (each `read-body` returns what is available).
+#[test]
+fn a_streaming_body_read_returns_the_first_frame_before_the_second_is_sent() {
+    use std::io::{Read, Write};
+    use std::sync::mpsc;
+
+    const FIRST: &str = "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n";
+    const SECOND: &str = "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n\n";
+    const GAP: Duration = Duration::from_millis(400);
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let base = format!("http://{addr}");
+    // Each frame's write is reported, so the row can prove *when* the client
+    // saw it instead of inferring it from a stopwatch alone.
+    let (wrote_tx, wrote_rx) = mpsc::channel::<&'static str>();
+    let server = std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf);
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                    transfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(format!("{:x}\r\n{FIRST}\r\n", FIRST.len()).as_bytes());
+        let _ = stream.flush();
+        let _ = wrote_tx.send("first");
+        std::thread::sleep(GAP);
+        let _ = stream.write_all(format!("{:x}\r\n{SECOND}\r\n", SECOND.len()).as_bytes());
+        let _ = stream.flush();
+        let _ = wrote_tx.send("second");
+        // Hold the stream open afterwards, exactly as a streamable server may:
+        // a read-to-EOF implementation would sit here until its body clock.
+        std::thread::sleep(Duration::from_millis(1500));
+    });
+
+    let caps = short_clock_caps("sse-gap", &base, Duration::from_secs(30));
+    let handle = caps
+        .net_request("GET", &format!("{base}/mcp"), &[], None)
+        .expect("request");
+    let headers = caps.net_response_headers(handle).expect("headers");
+    assert!(
+        headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("content-type")
+                && value.contains("text/event-stream")),
+        "the transport decides streaming from this header: {headers:?}"
+    );
+
+    let started = std::time::Instant::now();
+    let first = caps
+        .net_read_body(handle, 4096)
+        .expect("the first frame arrives")
+        .expect("a chunk");
+    let elapsed = started.elapsed();
+    assert_eq!(
+        String::from_utf8_lossy(&first),
+        FIRST,
+        "the first read is the first frame, whole"
+    );
+    assert!(
+        elapsed < GAP,
+        "the read returned in {elapsed:?}, so it did not wait out the {GAP:?} gap"
+    );
+    assert_eq!(
+        wrote_rx.try_recv(),
+        Ok("first"),
+        "frame two had not been written when the first read returned"
+    );
+    assert!(
+        wrote_rx.try_recv().is_err(),
+        "the server was still inside its gap at the moment the read returned"
+    );
+
+    // The frame that arrives later is the *next* read's answer, in order.
+    std::thread::sleep(GAP + Duration::from_millis(200));
+    let second = caps
+        .net_read_body(handle, 4096)
+        .expect("the second frame arrives")
+        .expect("a chunk");
+    assert_eq!(String::from_utf8_lossy(&second), SECOND);
+    caps.net_close_response(handle).expect("close");
+    server.join().expect("server");
+}
+
 // Verifies: gh #629 §1 - a **stream** failure is terminal, and terminal is a
 // named state (`Failed`), not `Busy`: the read that sees it reports the
 // stream's error, and the read after that reports the same reason instead of
