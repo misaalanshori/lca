@@ -336,7 +336,6 @@ pub fn overlay_box_picker(
 
 /// The shared box painter behind [`overlay_box_selected`] and
 /// [`overlay_box_picker`]: one layout rule per caller, one painter.
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)] // one painter, and every argument is a decision it makes
 fn overlay_box_placed(
     base: &mut [String],

@@ -31,6 +31,21 @@ fn type_keys(editor: &mut ModalEditor, text: &str) {
     }
 }
 
+/// Where the caret is, read from the editor's own rendered rows: `(row, column)`.
+///
+/// The editor paints the caret into its row and nowhere else (pi's model), so the
+/// marker *is* the caret's position - which is how these rows assert motions
+/// without the editor having to expose a cursor accessor for tests.
+fn caret(editor: &ModalEditor) -> (usize, usize) {
+    let rows = editor.rows(80);
+    let row = rows
+        .iter()
+        .position(|row| row.contains(CURSOR_MARKER))
+        .unwrap_or_else(|| panic!("the caret is painted: {rows:#?}"));
+    let before = rows[row].split(CURSOR_MARKER).next().unwrap_or_default();
+    (row, lca_tui::engine::text::visible_width(before))
+}
+
 // Verifies: gh #407 §4.2 - the badge is a function of the mode, and the modal
 // opens **inserting**: pi's `modal-editor.ts` starts in `insert` (its
 // `private mode: "normal" | "insert" = "insert"`), so the first thing a user
@@ -204,4 +219,119 @@ fn the_save_chord_submits_a_newline_bearing_answer_in_either_mode() {
         EditKey::Close,
         "an empty submit is a dismissal, not an empty answer"
     );
+}
+
+// Verifies: gh #407 §4.2 - **`normal` mode's motions are the editor's own**, key
+// by key: `h`/`l` move one cell, `0`/`$` go to the line's ends, `w`/`b` cross a
+// word (forward/back, asserted by direction rather than by an exact column, since
+// where a word ends is the editor's policy and not this mode's), and `j`/`k`
+// cross lines. Deleting any one of those arms leaves the key unmapped, which the
+// printable-swallow rule then eats - so each assertion is a different key.
+#[test]
+fn normal_mode_motions_are_the_editors_own() {
+    let mut editor = editor_with("abc def");
+    assert_eq!(editor.handle("\x1b"), EditKey::Continue);
+
+    assert_eq!(editor.handle("0"), EditKey::Continue);
+    assert_eq!(caret(&editor), (0, 0), "0 is the line's start");
+    assert_eq!(editor.handle("$"), EditKey::Continue);
+    assert_eq!(caret(&editor), (0, 7), "$ is the line's end");
+
+    assert_eq!(editor.handle("0"), EditKey::Continue);
+    assert_eq!(editor.handle("l"), EditKey::Continue);
+    assert_eq!(caret(&editor), (0, 1), "l is one cell right");
+    assert_eq!(editor.handle("h"), EditKey::Continue);
+    assert_eq!(caret(&editor), (0, 0), "h is one cell left");
+
+    assert_eq!(editor.handle("w"), EditKey::Continue);
+    let forward = caret(&editor).1;
+    assert!(forward > 0, "w moved forward: {forward}");
+    assert_eq!(editor.handle("b"), EditKey::Continue);
+    assert!(
+        caret(&editor).1 < forward,
+        "b moved back from {forward}: {:?}",
+        caret(&editor)
+    );
+
+    // `j`/`k`: across lines. The caret starts at the end (line 1); `0` goes to
+    // *that line's* start, and then `k`/`j` walk between the two lines.
+    let mut two = editor_with("aaa\nbbb");
+    assert_eq!(two.handle("\x1b"), EditKey::Continue);
+    assert_eq!(two.handle("0"), EditKey::Continue);
+    assert_eq!(caret(&two), (1, 0), "0 is the current line's start");
+    assert_eq!(two.handle("k"), EditKey::Continue);
+    assert_eq!(caret(&two).0, 0, "k is one line up");
+    assert_eq!(two.handle("j"), EditKey::Continue);
+    assert_eq!(caret(&two).0, 1, "j is one line down");
+}
+
+// Verifies: gh #407 §4.2 - pi's two insertion keys differ by one cell, which is
+// the whole point of having both: `i` inserts **at** the caret, `a` **after** it
+// (pi: `super.handleInput("\x1b[C")` then insert mode). Typing proves it, since a
+// caret position alone would not tell the two apart.
+#[test]
+fn a_inserts_after_the_caret_and_i_at_it() {
+    let mut at = editor_with("abc");
+    assert_eq!(at.handle("\x1b"), EditKey::Continue);
+    assert_eq!(at.handle("0"), EditKey::Continue);
+    assert_eq!(at.handle("i"), EditKey::Continue);
+    type_keys(&mut at, "X");
+    assert_eq!(at.text(), "Xabc", "i inserts at the caret");
+
+    let mut after = editor_with("abc");
+    assert_eq!(after.handle("\x1b"), EditKey::Continue);
+    assert_eq!(after.handle("0"), EditKey::Continue);
+    assert_eq!(after.handle("a"), EditKey::Continue);
+    type_keys(&mut after, "X");
+    assert_eq!(after.text(), "aXbc", "a inserts after the caret");
+    // And `a` leaves the editor inserting, like `i`.
+    assert_eq!(after.mode(), Mode::Insert);
+}
+
+// Verifies: gh #407 §4.2 - the modal shows the window **around the caret**, not
+// the buffer's tail: in `normal` mode the caret moves up, and a tail window would
+// scroll it off the screen and leave the user editing text they cannot see. Ten
+// lines with the caret on row 5 shows rows 2..8.
+#[test]
+fn the_modal_shows_the_window_around_the_caret() {
+    let mut editor = editor_with(
+        "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9",
+    );
+    // The caret starts at the end (row 9); four `k`s land it on row 5.
+    assert_eq!(editor.handle("\x1b"), EditKey::Continue);
+    for _ in 0..4 {
+        assert_eq!(editor.handle("k"), EditKey::Continue);
+    }
+    let rows = editor.rows(80);
+    assert_eq!(rows.len(), MODAL_EDITOR_ROWS, "a full window");
+    let text = rows.join("\n");
+    assert!(
+        rows.iter()
+            .find(|row| row.contains(CURSOR_MARKER))
+            .is_some_and(|row| row.contains("line 5")),
+        "the caret row is the one it walked to: {text}"
+    );
+    assert!(text.contains("line 5"), "the caret row is visible: {text}");
+    assert!(
+        text.contains("line 7"),
+        "and so is the row below it: {text}"
+    );
+    assert!(
+        !text.contains("line 8"),
+        "the tail is below the window: {text}"
+    );
+    assert!(
+        text.starts_with("line 2"),
+        "the window is centred on the caret, not pinned to the buffer's end: {text}"
+    );
+}
+
+// Verifies: gh #407 §4.2 - the modal's `Debug` names its mode, so a log line about
+// a stuck dialog says which state it was in (the editor itself has no `Debug`).
+#[test]
+fn the_modals_debug_names_its_mode() {
+    let mut editor = editor();
+    assert!(format!("{editor:?}").contains("Insert"));
+    assert_eq!(editor.handle("\x1b"), EditKey::Continue);
+    assert!(format!("{editor:?}").contains("Normal"));
 }
