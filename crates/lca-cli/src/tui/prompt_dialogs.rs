@@ -78,8 +78,12 @@ impl PermissionPrompt for SessionPrompt {
         {
             return Decision::Denied;
         }
-        wait_for_answer_until(&response, &lca_tools::CancelFlag::default(), deadline)
-            .unwrap_or(Decision::Denied)
+        crate::dialog_wait::wait_for_answer_until(
+            &response,
+            &lca_tools::CancelFlag::default(),
+            deadline,
+        )
+        .unwrap_or(Decision::Denied)
     }
 
     fn review_proposals(&mut self, _diff: &ProposalDiff) -> bool {
@@ -102,7 +106,7 @@ impl SessionDialogs {
     /// a dead loop to `denied`.
     fn ask(&mut self, dialog: lca_protocol::UiDialog) -> lca_protocol::DialogAnswer {
         // Decided up front: both dead-loop paths below answer this.
-        let denied = denied_answer(&dialog);
+        let denied = dialog.denied();
         let Some(sender) = self
             .slot
             .lock()
@@ -118,63 +122,7 @@ impl SessionDialogs {
         {
             return denied;
         }
-        wait_for_answer(&response, &self.shutdown).unwrap_or(denied)
-    }
-}
-
-/// Wait for a modal answer, giving up when the interface is going away
-/// (gh #635).
-///
-/// The shipped wait was a bare `recv()`. A teardown that joins a worker blocked
-/// here deadlocks: the only thread that could answer is the one joining. The
-/// poll is 50 ms - imperceptible to a human deciding, and short enough that a
-/// `SIGHUP` with a modal open exits at once. `None` means "cancelled".
-pub(super) fn wait_for_answer<T>(
-    response: &std::sync::mpsc::Receiver<T>,
-    shutdown: &lca_tools::CancelFlag,
-) -> Option<T> {
-    wait_for_answer_until(response, shutdown, None)
-}
-
-/// The same wait, also giving up at the **asker's** deadline (gh #634).
-///
-/// A call that bounds its own work (a tool with a timeout) must not leave this
-/// wait holding the prompt's lock for the rest of the session; past its deadline
-/// the answer it would receive has no reader left. `None` means "cancelled or
-/// given up", which both callers answer `Denied` - the decision the worker
-/// records.
-///
-/// The poll is the same 50 ms: at most one poll interval of lateness, which is
-/// what lets a timed-out caller wait a bounded moment for this thread to unwind
-/// and release the prompt.
-pub(super) fn wait_for_answer_until<T>(
-    response: &std::sync::mpsc::Receiver<T>,
-    shutdown: &lca_tools::CancelFlag,
-    deadline: Option<std::time::Instant>,
-) -> Option<T> {
-    loop {
-        if shutdown.is_cancelled() || deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-            return None;
-        }
-        match response.recv_timeout(std::time::Duration::from_millis(50)) {
-            Ok(answer) => return Some(answer),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-        }
-    }
-}
-
-/// The denied value for one question (gh #124's headless contract,
-/// shared with the dead-loop path above).
-fn denied_answer(dialog: &lca_protocol::UiDialog) -> lca_protocol::DialogAnswer {
-    match dialog {
-        lca_protocol::UiDialog::Confirm { .. } => lca_protocol::DialogAnswer::Confirm(false),
-        lca_protocol::UiDialog::Select { .. } => lca_protocol::DialogAnswer::Select(None),
-        lca_protocol::UiDialog::Input { .. } => lca_protocol::DialogAnswer::Input(None),
-        lca_protocol::UiDialog::Notify { .. } => lca_protocol::DialogAnswer::Notify,
-        lca_protocol::UiDialog::Questionnaire { .. } => {
-            lca_protocol::DialogAnswer::Questionnaire(None)
-        }
+        crate::dialog_wait::wait_for_answer(&response, &self.shutdown).unwrap_or(denied)
     }
 }
 

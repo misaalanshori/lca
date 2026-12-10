@@ -257,7 +257,7 @@ impl PermissionPrompt for UiPrompt {
         // Gh #635: a cancel or a teardown answers this wait, so the worker can
         // never be left blocked on a modal the interface will not show. Gh #634:
         // so does the asker's own deadline.
-        super::prompt_dialogs::wait_for_answer_until(&response, &self.cancel, deadline)
+        crate::dialog_wait::wait_for_answer_until(&response, &self.cancel, deadline)
             .unwrap_or(Decision::Denied)
     }
 
@@ -286,7 +286,7 @@ impl PermissionPrompt for UiPrompt {
             return false;
         }
         !matches!(
-            super::prompt_dialogs::wait_for_answer(&response, &self.cancel)
+            crate::dialog_wait::wait_for_answer(&response, &self.cancel)
                 .unwrap_or(Decision::Denied),
             Decision::Denied
         )

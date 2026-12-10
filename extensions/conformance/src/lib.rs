@@ -47,6 +47,17 @@ pub trait Cap {
     /// crosses the `ui-dialogs` import, the native twin answers through
     /// its own injected prompter, and both report the same verdict.
     fn dialog_confirm(&self, title: &str, message: &str) -> Result<bool, String>;
+    /// Ask a host-rendered picker (gh #407 §4.8): the same two crossings as
+    /// [`Cap::dialog_confirm`]. `None` is a dismissal - and the denied value a
+    /// host with no answer channel returns.
+    fn dialog_select(&self, title: &str, options: &[String]) -> Result<Option<String>, String>;
+    /// Ask a host-rendered single-line field (gh #407 §4.8). `None` is a
+    /// dismissal, or an empty submit, which this vocabulary treats the same.
+    fn dialog_input(
+        &self,
+        label: &str,
+        placeholder: Option<&str>,
+    ) -> Result<Option<String>, String>;
     /// Ask a tabbed questionnaire (gh #407): same two crossings as
     /// [`Cap::dialog_confirm`], and the answers must agree because both
     /// twins are handed the same scripted prompter.
@@ -603,6 +614,10 @@ pub fn run_shared(
         // answers reported as data. A dismissal is `ok` too - the question was
         // asked and answered (with nothing), which is what the mode probes.
         "ask-questionnaire" => ask_questionnaire(cap, args),
+        // Gh #407 §4.8's picker and text field: the probes the RPC receipt
+        // drives, one per answering intent.
+        "ask-select" => dialogs::ask_select(cap, args),
+        "ask-input" => dialogs::ask_input(cap, args),
         // Gh #77's nested path: call the sibling tool through the
         // host and report what came back, id included.
         "nested" => {
@@ -881,6 +896,7 @@ pub fn outcome_to_result(call_id: &str, outcome: ModeOutcome) -> ToolResult {
     }
 }
 
+mod dialogs;
 mod questionnaire;
 use questionnaire::ask_questionnaire;
 mod scripts;

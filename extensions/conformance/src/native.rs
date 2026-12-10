@@ -19,6 +19,21 @@ impl Cap for NativeCap {
         use lca_permissions::DialogPrompt;
         Ok(self.dialogs.clone().confirm(title, message))
     }
+    /// The native twin of the picker (gh #407 §4.8): the same slot, the same
+    /// answer, so a divergence would be the twin's and not the ABI's.
+    fn dialog_select(&self, title: &str, options: &[String]) -> Result<Option<String>, String> {
+        use lca_permissions::DialogPrompt;
+        Ok(self.dialogs.clone().select(title, options))
+    }
+    /// The native twin of the single-line field, same crossing.
+    fn dialog_input(
+        &self,
+        label: &str,
+        placeholder: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        use lca_permissions::DialogPrompt;
+        Ok(self.dialogs.clone().input(label, placeholder))
+    }
     /// The native twin of the questionnaire import (gh #407): the same
     /// `SharedDialogs` slot the WASM host holds, mapped between the protocol's
     /// records and the permissions crate's - the same conversion the host's

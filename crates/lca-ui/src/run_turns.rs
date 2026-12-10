@@ -297,10 +297,7 @@ impl TurnState {
             let _ = respond.send(lca_permissions::Decision::Denied);
         }
         if let Some(modal) = chat.world.overlays.take::<DialogModal>() {
-            let _ = modal
-                .exchange
-                .respond
-                .send(crate::dialogs::denied_answer(&modal.exchange.dialog));
+            let _ = modal.exchange.respond.send(modal.exchange.dialog.denied());
         }
         // Requests that arrived but were never shown: the worker is blocked on
         // each one's response, and the loop that would have shown them is gone.
@@ -308,9 +305,7 @@ impl TurnState {
             let _ = request.respond.send(lca_permissions::Decision::Denied);
         }
         while let Ok(exchange) = self.dialog_rx.try_recv() {
-            let _ = exchange
-                .respond
-                .send(crate::dialogs::denied_answer(&exchange.dialog));
+            let _ = exchange.respond.send(exchange.dialog.denied());
         }
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();

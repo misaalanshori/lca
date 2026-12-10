@@ -26,6 +26,21 @@ Dates are UTC.
   the `Ctrl+C` chord, and the tab case above.
 
 ### Added
+- **A headless or alternate frontend can now answer an extension's UI request**
+  (gh #407 §4.8). In `--mode rpc` an intent that would open a modal (`confirm`,
+  `select`, `input`, `questionnaire`) crosses as one `extension_ui_request`
+  record - pi's shape, with the `id` and the `timeout` it will truly use - and the
+  answer arrives as an `extension_ui_response` line on stdin, matched by that id;
+  `notify` streams as a fire-and-forget record. An unknown, duplicate or late id
+  resolves nothing and is answered with a `response` record naming the id, and a
+  payload that does not match the method refused rather than guessed. Every wait
+  is bounded: the deadline, a cancelled turn, `shutdown`/EOF and a turn ending
+  underneath the question all resolve the intent as **denied** (the existing
+  non-tty behaviour) and emit one `extension_ui_cancelled` record naming which
+  happened. Framing is LF (`0x0A`) only, so a `U+2028` inside a record cannot be
+  split. The fence is structural: print mode and the interface answer themselves
+  and emit no record. `docs/headless.md` carries the contract an IDE plugin
+  implements.
 - **An interactive `!` command hands the terminal over and comes back with a card
   that says what happened** (gh #407 slice 2). The handoff itself is the `$EDITOR`
   one (`HandoffKind::InteractiveCommand` through the same `TerminalOwnership`

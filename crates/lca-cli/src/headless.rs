@@ -376,6 +376,13 @@ pub(crate) struct Setup {
     pub(crate) agent_config: AgentConfig,
     pub(crate) proposals: Option<lca_permissions::Proposals>,
     pub(crate) prompt_impl: HeadlessPrompt,
+    /// The session's `ui-dialogs` slot, as assembled (gh #407 §4.8).
+    ///
+    /// Empty here means "answer the denied values": print mode has no channel a
+    /// response could arrive on (its stdin is the prompt). The RPC loop installs
+    /// the request-emitting prompter into this same slot, so the one slot is the
+    /// frontend's whole choice - and nothing was assembled twice to get it.
+    pub(crate) dialogs: lca_permissions::SharedDialogs,
     /// The MCP session manager (gh #418 Phase E): the turn waits on its
     /// startup connections, bounded, before the first request.
     pub(crate) mcp_manager: std::sync::Arc<lca_mcp::manager::McpManager>,
@@ -601,6 +608,8 @@ pub(crate) async fn setup(
         default_timeout,
     );
     let prompt_impl = HeadlessPrompt::default();
+    // Gh #407 §4.8: one slot, filled by the frontend that can answer.
+    let shared_dialogs = lca_permissions::SharedDialogs::default();
     // Extension-originated commands route through the same denying prompt, so a
     // headless approval need still surfaces as exit code 4.
     let mut shared_prompt = lca_permissions::SharedPrompt::default();
@@ -628,7 +637,7 @@ pub(crate) async fn setup(
         cwd,
         &config,
         shared_prompt.clone(),
-        lca_permissions::SharedDialogs::default(),
+        shared_dialogs.clone(),
         &grants,
         Arc::new(move || crate::tui::session_stats(&stats_store, &stats_session)),
         &temp_dir,
@@ -697,6 +706,7 @@ pub(crate) async fn setup(
         agent_config,
         proposals,
         prompt_impl,
+        dialogs: shared_dialogs,
         mcp_manager,
         follow_up_mode,
         _temp_guard: temp_guard,
@@ -744,6 +754,9 @@ pub async fn headless(
         agent_config,
         proposals,
         mut prompt_impl,
+        // Gh #407 §4.8: print mode installs nothing, so the slot stays empty and
+        // every question answers its denied value at once (`docs/headless.md`).
+        dialogs: _,
         mcp_manager,
         follow_up_mode: _,
         _temp_guard: _,

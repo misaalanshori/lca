@@ -80,6 +80,11 @@ and fields may be added, never removed or retyped (release policy).
 | `error` | `message`, `class`, `retryable` | An error that did not necessarily end the run. A scheduled retry also emits this row for compatibility; prefer `retry-scheduled`. |
 | `turn-end` | `status`, `stop_reason`, `truncated_session` | The turn finished. `status` is `ok` or `error`. |
 
+RPC mode adds three kinds of its own - `extension_ui_request` on the way out,
+`extension_ui_response` on the way in, and `extension_ui_cancelled` when the host
+closes a request itself. They are the extension-UI sub-protocol, documented
+below; print mode never emits them.
+
 ### Framing guarantees (gh #621)
 
 The table above is a **pairing** contract, and every pair holds on every exit —
@@ -210,8 +215,87 @@ handing it to a branch that a competing stdin line could discard.
 work is refused from that point, and the run plus the queue it inherited finish
 before the process exits 0. A second `shutdown` is idempotent.
 
-The RPC Extension UI sub-protocol is out: extension-UI-over-RPC needs
-the ui@0.6.0 world work (#172's train).
+### The extension-UI sub-protocol (gh #407 §4.8)
+
+An extension that asks the host a question (`lca:host/ui-dialogs`) gets the
+host's own chrome in the interface. RPC mode has no chrome to draw it on, so the
+intent crosses the wire instead: **one `extension_ui_request` record** on the
+event stream, and the answer arrives as an **`extension_ui_response`** line on
+stdin, matched by `id`. An IDE plugin, a custom TUI or a desktop client answers
+with its own widgets and the extension never learns the difference.
+
+| request `method` | fields | answer |
+|---|---|---|
+| `confirm` | `title`, `message` | `"confirmed"`: a boolean |
+| `select` | `title`, `options` | `"value"`: one of `options`, or `null` |
+| `input` | `title`, `placeholder` (when the ABI declared one) | `"value"`: the typed text, or `null` |
+| `questionnaire` | `title`, `questions`: `[{header, prompt, options, multiple}]` | `"answers"`: `[{header, picks: [{text, custom}]}]`, or `null` |
+| `notify` | `message`, `notifyType` (`info`/`warning`/`error`) | none - fire and forget |
+
+Every request carries `id` and, except `notify`, `timeout` in milliseconds. The
+ABI's `label` for `input` crosses as pi's `title`, and `notify`'s ABI `level`
+crosses as pi's `notifyType`, so a client written against pi's schema renders
+them without a mapping of its own.
+
+```json
+{"type":"extension_ui_request","id":"ui-1","method":"select","title":"Pick a target","options":["staging","production"],"timeout":300000}
+{"type":"extension_ui_response","id":"ui-1","value":"production"}
+```
+
+Any dialog method may be dismissed with `{"id":"…","cancelled":true}`; the
+extension receives the same denied value a dismissal has everywhere else
+(`false` for `confirm`, `null` for the rest).
+
+**The id rule.** The id is the whole correlation, and it is matched by equality:
+ids are unique for the session (`ui-1`, `ui-2`, …) and opaque.
+
+- An unknown, **duplicate** or late id resolves nothing and is answered
+  `{"type":"response","command":"extension_ui_response","success":false,"error":"…"}`,
+  whose error names the id and the fact. An answer is claimable once, so a second
+  answer to the same request cannot overwrite the first.
+- A response whose payload does not match the method that asked (a `confirmed`
+  where a `value` was asked for) is refused, not guessed at, and the request
+  **stays pending** so the client can answer it properly. Guessing is the
+  wrong-answer bug: it would answer a question nobody answered.
+
+**What ends a wait that is not an answer.** The intention is never to hang the
+turn, so every request closes one of these ways, and each says which:
+
+| the fact | the intent gets | the client sees |
+|---|---|---|
+| no answer before the deadline (300 s) | the denied value | `extension_ui_cancelled` with `no answer arrived within 300000ms; the question answered its default` |
+| the turn was cancelled | the denied value | `extension_ui_cancelled` with `the turn was cancelled` |
+| `shutdown`, or stdin EOF | the denied value | `extension_ui_cancelled` with `the session is shutting down` |
+| the turn ended underneath it | the denied value | `extension_ui_cancelled` with `the turn ended before the question was answered` |
+
+`extension_ui_cancelled` carries the same `id` and a `reason`, and it is how a
+client learns to dismiss a widget it is still showing. Exactly one record closes
+a request, whatever race produced it. A question asked *after* its turn was
+abandoned answers the denied value at once and emits nothing at all - a record
+nobody would answer is a modal for a turn that is already over.
+
+**Framing is LF (`0x0A`) and nothing else.** A record may contain `U+2028`
+(LINE SEPARATOR) or `U+2029` (PARAGRAPH SEPARATOR) inside a JSON string, and
+both are valid JSON. A generic line reader splits on those too - Node's
+`readline` is the documented case - and corrupts a perfectly good record at the
+first one an LLM wrote into a title. Split on `\n` alone; a trailing `\r` should
+be stripped (a CRLF client is tolerated). `lca` reads its own stdin through the
+one LF-only reader, and a row pins it.
+
+**The fence.** Only `--mode rpc` installs the request-emitting prompter. Print
+mode (`-p`, `--mode json`) has no channel a response could arrive on - its stdin
+may be the prompt - so every question answers its denied value immediately and
+**no record is emitted**; the interface installs its own prompter and answers on
+its chrome, also emitting no record. A client that wants to answer drives RPC.
+
+**Not in this contract yet.** `setTitle`, `setEditorText`, `setStatus`/
+`setWidget`-shaped ambient calls and `requestRedraw` have no extension surface to
+serialize: the `ui` world is a pull-model region vocabulary (`render` is asked
+per frame, and an RPC client has no region surface to answer into). They land
+with the dialog/ambient ladder (gh #407 §4.4), as additions to this same
+record family - the `method` field is where they go, so no client rework is
+needed when they do.
+
 ## The `auth` commands
 
 `lca auth ...` manages provider credentials without opening the

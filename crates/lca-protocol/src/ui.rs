@@ -319,6 +319,49 @@ pub struct UiAnswer {
     pub picks: Vec<UiPick>,
 }
 
+impl UiDialog {
+    /// The answer this question gets when nobody is there to give one: the
+    /// headless contract (gh #124), and every frontend's teardown value.
+    ///
+    /// A confirm refuses, a select picks nothing, an input/editor is empty, a
+    /// notification is acknowledged, a questionnaire is dismissed. Three
+    /// frontends used to spell this table themselves - the interface's
+    /// teardown, the CLI's dialog bridge, and now the RPC bridge - so one of
+    /// them could disagree and only a question nobody asked would notice. The
+    /// question owns its own denial, so they cannot.
+    ///
+    /// This is also why escaping a modal and a host that never asked answer the
+    /// same thing: they are the same fact to the asker, and the asker is what
+    /// the vocabulary serves.
+    #[must_use]
+    pub fn denied(&self) -> DialogAnswer {
+        match self {
+            UiDialog::Confirm { .. } => DialogAnswer::Confirm(false),
+            UiDialog::Select { .. } => DialogAnswer::Select(None),
+            UiDialog::Input { .. } => DialogAnswer::Input(None),
+            UiDialog::Notify { .. } => DialogAnswer::Notify,
+            UiDialog::Questionnaire { .. } => DialogAnswer::Questionnaire(None),
+        }
+    }
+
+    /// The wire name of this question's intent (`select`, `confirm`, `input`,
+    /// `notify`, `questionnaire`).
+    ///
+    /// This is the `method` an `extension_ui_request` carries, and the name a
+    /// refusal quotes back, so it is spelled once, next to the variants it
+    /// names, rather than in each frontend's match.
+    #[must_use]
+    pub fn method(&self) -> &'static str {
+        match self {
+            UiDialog::Confirm { .. } => "confirm",
+            UiDialog::Select { .. } => "select",
+            UiDialog::Input { .. } => "input",
+            UiDialog::Notify { .. } => "notify",
+            UiDialog::Questionnaire { .. } => "questionnaire",
+        }
+    }
+}
+
 /// What a host dialog answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

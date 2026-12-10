@@ -1,0 +1,319 @@
+//! Rows for the RPC UI bridge (gh #407 §4.8).
+//!
+//! Every row drives the **real** prompter the loop installs - not a stand-in -
+//! because the contract is the bytes plus what the caller received, and a fake
+//! prompter would pin neither. The event stream is read from the same
+//! unbounded channel the loop's writer consumes, so what the rows assert is the
+//! serialized record text an IDE plugin would parse.
+
+use super::*;
+
+/// A bridge over a fresh slot, its event stream, and the caller's half of it.
+fn bridge(
+    timeout: Duration,
+) -> (
+    RpcUi,
+    SharedDialogs,
+    tokio::sync::mpsc::UnboundedReceiver<String>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let slot = SharedDialogs::default();
+    let ui = install_with(&slot, tx, timeout);
+    (ui, slot, rx)
+}
+
+/// The next record as parsed JSON.
+fn next_record(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> serde_json::Value {
+    let line = rx.blocking_recv().expect("a record on the stream");
+    serde_json::from_str(&line).expect("every record is one JSON object per line")
+}
+
+// Verifies: gh #407 §4.8 - the round trip. A select intent crosses as pi's
+// `extension_ui_request` (its exact fields, `timeout` included, because the
+// client must not have to guess the budget), the response resolves *that* id,
+// and the caller receives the pick the client made. Asserted on the serialized
+// record and on the value the asking thread got back - the two halves the
+// contract is.
+#[test]
+fn a_select_request_crosses_as_the_pi_shaped_record_and_the_caller_gets_the_pick() {
+    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let asker = std::thread::spawn(move || slot.select("Pick one", &["a".into(), "b".into()]));
+    let record = next_record(&mut rx);
+    assert_eq!(
+        record,
+        serde_json::json!({
+            "type": "extension_ui_request",
+            "id": "ui-1",
+            "method": "select",
+            "title": "Pick one",
+            "options": ["a", "b"],
+            "timeout": 300_000,
+        }),
+        "the record is pi's select shape, with the deadline it will truly use"
+    );
+    ui.answer(&serde_json::json!({
+        "type": "extension_ui_response",
+        "id": "ui-1",
+        "value": "b",
+    }))
+    .expect("the answer resolves the waiting request");
+    assert_eq!(
+        asker.join().expect("the asker returns"),
+        Some("b".to_string()),
+        "the caller received exactly the option the client picked"
+    );
+}
+
+// Verifies: gh #407 §4.8 - gh #632's id discipline in this seam. A response
+// naming an id nobody awaits is dropped **with a named reason** (not silently,
+// as pi drops it: a client that mistyped an id has no other way to learn), and
+// it clobbers nothing - the real request still resolves afterwards.
+#[test]
+fn an_unknown_response_id_is_dropped_with_a_reason() {
+    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let asker = std::thread::spawn(move || slot.confirm("go?", "proceed?"));
+    let asked = next_record(&mut rx);
+    let id = asked["id"].as_str().expect("an id").to_string();
+
+    let refused = ui
+        .answer(&serde_json::json!({"id": "ui-999", "confirmed": true}))
+        .expect_err("an unknown id resolves nothing");
+    assert!(
+        refused.contains("ui-999") && refused.contains("no request with id"),
+        "the refusal names the id and the fact: {refused}"
+    );
+
+    ui.answer(&serde_json::json!({"id": id, "confirmed": true}))
+        .expect("the real request is still waiting");
+    assert!(
+        asker.join().expect("the asker returns"),
+        "the stray answer did not disturb the pending question"
+    );
+}
+
+// Verifies: gh #407 §4.8 - a duplicate response resolves nothing. The id is
+// claimable once, so the second answer is refused by name and the caller keeps
+// the first value (a second resolution would be the wrong-answer bug: two
+// answers for one question, and whichever raced last wins).
+#[test]
+fn a_duplicate_response_resolves_nothing() {
+    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let asker = std::thread::spawn(move || slot.input("name", None));
+    let asked = next_record(&mut rx);
+    let id = asked["id"].as_str().expect("an id").to_string();
+
+    ui.answer(&serde_json::json!({"id": id, "value": "first"}))
+        .expect("the first answer resolves it");
+    let refused = ui
+        .answer(&serde_json::json!({"id": id, "value": "second"}))
+        .expect_err("the duplicate resolves nothing");
+    assert!(
+        refused.contains("already answered"),
+        "the refusal says which case it was: {refused}"
+    );
+    assert_eq!(
+        asker.join().expect("the asker returns"),
+        Some("first".to_string()),
+        "the caller kept the first answer"
+    );
+}
+
+// Verifies: gh #407 §4.8 - a response whose payload does not match the method
+// that asked is **refused, never guessed**. Resolving a picker with a
+// `confirmed` field would answer a question nobody answered; the request stays
+// pending so the client can answer it properly.
+#[test]
+fn a_response_that_does_not_match_the_method_is_refused_not_guessed() {
+    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let asker = std::thread::spawn(move || slot.select("Pick one", &["a".into()]));
+    let asked = next_record(&mut rx);
+    let id = asked["id"].as_str().expect("an id").to_string();
+
+    let refused = ui
+        .answer(&serde_json::json!({"id": id, "confirmed": true}))
+        .expect_err("a confirm field does not answer a select");
+    assert!(
+        refused.contains("needs `value`"),
+        "the refusal names the shape it wanted: {refused}"
+    );
+    ui.answer(&serde_json::json!({"id": id, "value": "a"}))
+        .expect("the refusal did not consume the request");
+    assert_eq!(
+        asker.join().expect("the asker returns"),
+        Some("a".to_string())
+    );
+}
+
+// Verifies: gh #407 §4.8 - a request whose answer never comes denies at the
+// deadline instead of parking the turn, and the refusal **names the timeout**:
+// one `extension_ui_cancelled` record carrying the deadline it hit.
+#[test]
+fn an_unanswered_request_denies_at_the_deadline() {
+    let (_ui, mut slot, mut rx) = bridge(Duration::from_millis(80));
+    let started = Instant::now();
+    let asker = std::thread::spawn(move || slot.select("Pick one", &["a".into()]));
+    let asked = next_record(&mut rx);
+    assert_eq!(
+        asked["timeout"], 80,
+        "the record advertises the real budget"
+    );
+    assert_eq!(
+        asker.join().expect("the asker returns"),
+        None,
+        "an unanswered select is denied, never hung"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the deadline is what ended the wait"
+    );
+    let cancelled = next_record(&mut rx);
+    assert_eq!(cancelled["type"], "extension_ui_cancelled");
+    assert_eq!(cancelled["id"], asked["id"]);
+    assert!(
+        cancelled["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("no answer arrived within")),
+        "the reason names the deadline: {cancelled}"
+    );
+}
+
+// Verifies: gh #407 §4.8 - a cancelled turn denies its pending request (the
+// #621/#629 rule in this seam): the wait returns the denied value, one record
+// says the turn was cancelled, and closing twice emits nothing twice.
+#[test]
+fn a_cancelled_turn_denies_its_pending_request() {
+    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let asker = std::thread::spawn(move || slot.confirm("go?", "proceed?"));
+    let asked = next_record(&mut rx);
+
+    ui.close_all(TURN_CANCELLED);
+    assert!(
+        !asker.join().expect("the asker returns"),
+        "a cancelled turn's question answers the denied value"
+    );
+    let cancelled = next_record(&mut rx);
+    assert_eq!(cancelled["id"], asked["id"]);
+    assert_eq!(cancelled["reason"], TURN_CANCELLED);
+    ui.close_all(TURN_CANCELLED);
+    assert!(
+        rx.try_recv().is_err(),
+        "a second close has no request left to name"
+    );
+}
+
+// Verifies: gh #407 §4.8 - a question asked after the bridge closed (a tool
+// that asks twice before it notices the cancel) answers denied at once and
+// emits no request: a record nobody will read is a modal a client would show
+// for a turn that is already over.
+#[test]
+fn a_question_asked_after_the_close_denies_without_a_record() {
+    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    ui.close_all(SHUTTING_DOWN);
+    let started = Instant::now();
+    assert!(
+        !slot.confirm("go?", "proceed?"),
+        "a closed bridge answers the denied value"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "it answers at once, not at the deadline"
+    );
+    assert!(rx.try_recv().is_err(), "nothing was emitted");
+    ui.open();
+    let asker = std::thread::spawn(move || slot.confirm("go?", "again?"));
+    let asked = next_record(&mut rx);
+    ui.answer(&serde_json::json!({"id": asked["id"], "confirmed": true}))
+        .expect("the next turn's question is answered normally");
+    assert!(asker.join().expect("the asker returns"));
+}
+
+// Verifies: gh #407 §4.8's framing rule - records are split on LF (`0x0A`) and
+// nothing else. U+2028/U+2029 are valid inside a JSON string, and a generic
+// line reader cuts the record in half at the first one (Node's `readline` does
+// exactly this). Both the reader and the writer are proven: the reader keeps a
+// U+2028-bearing line whole, and a request whose title carries one is emitted
+// as one LF-terminated record.
+#[test]
+fn a_record_containing_u2028_is_not_split() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let payload = "line\u{2028}break\u{2029}here";
+    let first = serde_json::json!({
+        "type": "extension_ui_response",
+        "id": "ui-1",
+        "value": payload,
+    })
+    .to_string();
+    assert!(
+        first.contains('\u{2028}') && first.contains('\u{2029}'),
+        "serde_json leaves the separators raw - which is exactly why a generic reader breaks: {first:?}"
+    );
+    assert!(!first.contains('\n'), "the record itself is one line");
+    let second = r#"{"type":"extension_ui_response","id":"ui-2","value":"second"}"#;
+    feed_lines(
+        std::io::Cursor::new(format!("{first}\n{second}\n").into_bytes()),
+        tx.clone(),
+    );
+    let got = rx.blocking_recv().expect("the first record");
+    assert_eq!(
+        got, first,
+        "the separator inside the string was not a split"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&got).expect("still valid JSON");
+    assert_eq!(parsed["value"], payload, "the payload survived intact");
+    assert_eq!(
+        rx.blocking_recv().expect("the second record"),
+        second,
+        "the separator did not eat the record that followed"
+    );
+
+    // The writer's half: a title carrying the same separators is one record.
+    let (ui, mut slot, mut records) = bridge(UI_TIMEOUT);
+    let asker = std::thread::spawn(move || slot.input("a\u{2028}b", Some("c\u{2029}d")));
+    let line = records.blocking_recv().expect("the request");
+    assert!(!line.contains('\n'), "one record, one line: {line:?}");
+    let parsed: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
+    assert_eq!(parsed["title"], "a\u{2028}b");
+    let id = parsed["id"].as_str().expect("an id").to_string();
+    ui.answer(&serde_json::json!({"id": id, "cancelled": true}))
+        .expect("dismissed");
+    let _ = asker.join();
+}
+
+// Verifies: gh #407 §4.8 - a fire-and-forget call never blocks the turn. A
+// notify emits one record, registers nothing to wait on, and the next question
+// in the same turn is asked (and answered) normally.
+#[test]
+fn a_fire_and_forget_call_does_not_block_the_turn() {
+    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let started = Instant::now();
+    slot.notify("blocked by user", "warning");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "notify returns without waiting for anything"
+    );
+    assert!(
+        lock(&ui.table.asks).is_empty(),
+        "nothing was registered for an answer"
+    );
+    let record = next_record(&mut rx);
+    assert_eq!(
+        record,
+        serde_json::json!({
+            "type": "extension_ui_request",
+            "id": "ui-1",
+            "method": "notify",
+            "message": "blocked by user",
+            "notifyType": "warning",
+        }),
+        "the notice crosses as pi's notify, with no deadline to answer"
+    );
+
+    let asker = std::thread::spawn(move || slot.input("name", None));
+    let asked = next_record(&mut rx);
+    ui.answer(&serde_json::json!({"id": asked["id"], "value": "lca"}))
+        .expect("the turn carried on to its next question");
+    assert_eq!(
+        asker.join().expect("the asker returns"),
+        Some("lca".to_string())
+    );
+}

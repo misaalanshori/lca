@@ -95,6 +95,19 @@ impl Cap for GuestCap {
     fn dialog_confirm(&self, title: &str, message: &str) -> Result<bool, String> {
         lca::host::ui_dialogs::confirm(title, message)
     }
+    /// Gh #407 §4.8: the picker crosses the one import, unchanged.
+    fn dialog_select(&self, title: &str, options: &[String]) -> Result<Option<String>, String> {
+        lca::host::ui_dialogs::select(title, options)
+    }
+    /// The single-line field, same crossing. An empty submit is `None`, the
+    /// host's own rule for it.
+    fn dialog_input(
+        &self,
+        label: &str,
+        placeholder: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        lca::host::ui_dialogs::input(label, placeholder)
+    }
     /// Gh #407: the questionnaire crosses the one import, mapped record for
     /// record.
     fn dialog_questionnaire(

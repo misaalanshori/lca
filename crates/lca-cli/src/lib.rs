@@ -43,6 +43,7 @@ pub mod diagnostics;
 /// `lca doctor`: the diagnostics dump (gh #81).
 pub mod doctor;
 pub use diagnostics::{init_diagnostics, init_diagnostics_with_dir, rotate_log_if_oversized};
+mod dialog_wait;
 pub mod ext;
 mod headless;
 mod invoke;
@@ -56,6 +57,7 @@ pub(crate) mod prompt;
 /// literals about any provider.
 pub(crate) mod provider_needs;
 mod rpc;
+mod rpc_ui;
 
 pub use persist::{
     persist_project_setting, persist_setting, persist_setting_list, project_config_file,

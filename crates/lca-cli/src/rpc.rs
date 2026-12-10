@@ -7,8 +7,11 @@
 //! the session and exits cleanly. Diagnostics go to stderr; stdout is
 //! protocol records only (pi's framing rules).
 //!
-//! The RPC Extension UI sub-protocol is out: extension-UI-over-RPC needs
-//! the ui@0.6.0 world work (#172's train).
+//! The extension-UI sub-protocol rides the same two channels (gh #407 §4.8):
+//! a dialog intent becomes an `extension_ui_request` record on the event
+//! stream and the answer arrives as an `extension_ui_response` line on stdin,
+//! matched by id. `crate::rpc_ui` owns the table; this loop only routes lines
+//! and closes what a turn abandons.
 //!
 //! Concurrency shape: at most one run future exists, polled beside stdin
 //! (never awaited inline), so `steer` and `cancel` land mid-turn. Turn
@@ -16,6 +19,7 @@
 //! neither producer ever blocks the other and stdout keeps one writer.
 
 use super::headless::{HeadlessSink, Setup, setup};
+use super::rpc_ui::{self, RpcUi};
 use super::*;
 use lca_core::{Agent, AgentConfig, TurnOutcome, TurnSink};
 use lca_session::SessionStore;
@@ -70,6 +74,28 @@ struct TurnState {
     prompt_impl: HeadlessPrompt,
 }
 
+/// Route one `extension_ui_response` line (gh #407 §4.8).
+///
+/// A response resolves the request its id names, or earns a `response` record
+/// carrying the reason it resolved nothing - an unknown, duplicate or late id,
+/// or a payload that does not match the method that asked. Returns `true` when
+/// the line was a response at all, so the loop never mistakes one for a
+/// command (the id-matching discipline of gh #632, on this wire).
+fn route_response(
+    value: &serde_json::Value,
+    ui: &RpcUi,
+    response_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+) -> bool {
+    if !rpc_ui::is_response(value) {
+        return false;
+    }
+    if let Err(reason) = ui.answer(value) {
+        let id = value.get("id").and_then(|id| id.as_str());
+        let _ = response_tx.send(rpc_ui::refusal(id, &reason));
+    }
+    true
+}
+
 /// Run the RPC loop on the session the flags selected (gh #56).
 #[allow(clippy::too_many_arguments)]
 pub async fn rpc(
@@ -93,6 +119,7 @@ pub async fn rpc(
         agent_config,
         proposals,
         prompt_impl,
+        dialogs,
         mcp_manager,
         follow_up_mode,
         _temp_guard: _,
@@ -127,6 +154,11 @@ pub async fn rpc(
         .read(&session)
         .map(|read| read.truncated)
         .unwrap_or(false);
+    // Gh #407 §4.8: the one place a request-emitting prompter is installed. Every
+    // extension handle assembled by `setup` shares this slot, so a question from
+    // a hook, a tool, or a command reaches the client - and the interface, which
+    // installs its own prompter, never sees a record.
+    let ui: RpcUi = rpc_ui::install(&dialogs, event_tx.clone());
     let event_sink = || {
         HeadlessSink::with_writer(
             true,
@@ -233,14 +265,7 @@ pub async fn rpc(
     // process; the runtime never waits for it. `None` is EOF: the branch is
     // disabled rather than spinning on a closed channel.
     let (stdin_tx, stdin_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    std::thread::spawn(move || {
-        use std::io::BufRead as _;
-        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if stdin_tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
+    std::thread::spawn(move || rpc_ui::feed_lines(std::io::stdin().lock(), stdin_tx));
     let mut stdin_rx = Some(stdin_rx);
 
     /// One stdin line, or `None` at EOF. With the receiver gone the branch
@@ -275,6 +300,10 @@ pub async fn rpc(
     macro_rules! spawn_run {
         ($text:expr, $queue:expr, $pending:expr) => {{
             if let Some(mut state) = turn_state.take() {
+                // A new turn may ask again: the bridge refuses questions once a
+                // turn has been abandoned, and this is the one place a turn
+                // opens (gh #407 §4.8).
+                ui.open();
                 let flag = CancelFlag::new();
                 cancel_flag = Some(flag.clone());
                 let text_owned: String = $text.to_string();
@@ -439,6 +468,9 @@ pub async fn rpc(
                 .and_then(|id| id.as_str())
                 .map(str::to_string);
             let command = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            if route_response(&value, &ui, &response_tx) {
+                continue;
+            }
             if command_carries_work(command) && value.get("images").is_some() {
                 respond!(
                     id,
@@ -496,6 +528,7 @@ pub async fn rpc(
                 }
                 "shutdown" => {
                     respond!(id, command, true, serde_json::json!({}));
+                    ui.close_all(rpc_ui::SHUTTING_DOWN);
                     lifecycle = Lifecycle::Closed;
                 }
                 _ => {
@@ -538,8 +571,11 @@ pub async fn rpc(
             Input::Line(None) => {
                 // EOF is `shutdown`: finish what is running, then drain the
                 // queue it inherited, and exit 0. A second EOF while already
-                // draining must leave the run alone.
+                // draining must leave the run alone. Closing the bridge first is
+                // what lets the running turn finish: a question whose client has
+                // gone away is denied, never waited out.
                 stdin_rx = None;
+                ui.close_all(rpc_ui::SHUTTING_DOWN);
                 if matches!(lifecycle, Lifecycle::Streaming { .. })
                     && let Lifecycle::Streaming { run, queued } =
                         std::mem::replace(&mut lifecycle, Lifecycle::Closed)
@@ -560,6 +596,9 @@ pub async fn rpc(
                     .and_then(|id| id.as_str())
                     .map(str::to_string);
                 let command = value.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                if route_response(&value, &ui, &response_tx) {
+                    continue;
+                }
                 let draining = matches!(lifecycle, Lifecycle::Draining { .. });
                 let streaming = matches!(lifecycle, Lifecycle::Streaming { .. });
                 // The two ingress refusals are checked once, before the
@@ -668,6 +707,11 @@ pub async fn rpc(
                             );
                         }
                         "cancel" => {
+                            // Gh #407 §4.8 + the #621/#629 rule: a cancelled turn
+                            // owns nothing, so its open question is denied and the
+                            // client is told why instead of showing a modal for a
+                            // turn that is over.
+                            ui.close_all(rpc_ui::TURN_CANCELLED);
                             if let Some(flag) = cancel_flag.take() {
                                 flag.cancel();
                             }
@@ -675,6 +719,7 @@ pub async fn rpc(
                         }
                         "shutdown" => {
                             respond!(id, command, true, serde_json::json!({}));
+                            ui.close_all(rpc_ui::SHUTTING_DOWN);
                             // A second `shutdown` while already draining is
                             // idempotent; it must not move the run out of the
                             // arm that owns it.
@@ -702,6 +747,11 @@ pub async fn rpc(
             Input::RunDone(done) => {
                 let (outcome, state) = *done;
                 cancel_flag = None;
+                // A question whose turn ended (a cancelled turn whose tool is
+                // still blocked on the answer) is closed here, so no request
+                // outlives the turn it belonged to (gh #621's pairing rule, in
+                // this seam).
+                ui.close_all(rpc_ui::TURN_ENDED);
                 // Handed back by the future that owned it: `turn_state` only
                 // ever leaves `Some` for a run that actually finished.
                 turn_state = Some(state);
@@ -747,6 +797,7 @@ pub async fn rpc(
             }
         }
     }
+    ui.shutdown();
     drop(event_tx);
     drop(response_tx);
     let _ = writer.await;
