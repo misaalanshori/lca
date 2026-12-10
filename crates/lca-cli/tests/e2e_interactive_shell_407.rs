@@ -176,19 +176,22 @@ fn an_interactive_run_deposits_a_collapsed_card() {
 
     session.paste_text(&format!("! {} notes.md", program.display()));
     session.send(&["Enter"]);
-    let frame = session.wait_settled_for(
+    session.wait_settled_for(
         "ran an interactive command - exit 0",
         std::time::Duration::from_secs(30),
     );
+    // The card is read from the pane **with its history**: the handoff's own repaint
+    // re-appends the transcript below the child's lines, and on macOS the sandbox
+    // path makes that transcript taller than the pane, so the card scrolls off the
+    // visible window (CI `48499313580`). The transcript is the record; the window is
+    // just what is on screen at that moment.
+    let frame = session.capture_with_history();
 
-    // The card row names the command, and the settled card carries a duration (it
-    // showed `Elapsed …` while the child had the terminal).
-    //
     // The needle is the **program**, not the whole command line: a card row is
-    // clipped at the pane width, and on macOS the sandbox path
+    // clipped at the pane width, and the macOS sandbox path
     // (`/private/var/folders/…`) is long enough to push the argument off the right
-    // edge - CI `48492419513` failed on `notes.md` while the card itself was
-    // correct. The program's file name is the command's identity and survives.
+    // edge (CI `48492419513`). The program's file name is the command's identity and
+    // survives.
     let card_row = frame
         .lines()
         .find(|row| row.contains("!bash") && row.contains("vim"))
