@@ -8,6 +8,11 @@
 
 use super::*;
 
+/// How long a row's bridge waits for its answer: long enough for a loaded CI
+/// runner to answer, short enough that a mutant which loses the answer fails an
+/// assertion in a second instead of parking the sweep for [`UI_TIMEOUT`].
+const SHORT: Duration = Duration::from_secs(2);
+
 /// A bridge over a fresh slot, its event stream, and the caller's half of it.
 fn bridge(
     timeout: Duration,
@@ -28,6 +33,45 @@ fn next_record(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> serde_j
     serde_json::from_str(&line).expect("every record is one JSON object per line")
 }
 
+// Verifies: gh #407 §4.8 - the deadline a client is told is the deadline the
+// host uses: 300 s, in the constant and in the record. Asserted on the pure
+// builder, so the sweep does not pay five minutes for a mutant that only moves
+// the number.
+#[test]
+fn the_documented_deadline_is_the_one_the_record_carries() {
+    assert_eq!(UI_TIMEOUT, Duration::from_secs(300));
+    let record = request_record(
+        "ui-1",
+        &UiDialog::Select {
+            title: "t".to_string(),
+            options: vec!["a".to_string()],
+        },
+        UI_TIMEOUT,
+    );
+    assert_eq!(record["timeout"], 300_000);
+}
+
+// Verifies: gh #407 §4.8 - the **production** install is wired to the
+// documented deadline: the bridge the loop builds asks with [`UI_TIMEOUT`], and
+// the record says so. This is the one row that pays the real budget, so a mutant
+// that loses the answer is a reported timeout rather than a survivor - the
+// sanctioned trade (`.cargo/mutants.toml`).
+#[test]
+fn the_production_install_asks_with_the_documented_deadline() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut slot = SharedDialogs::default();
+    let ui = install(&slot, tx);
+    let asker = std::thread::spawn(move || slot.confirm("go?", "proceed?"));
+    let asked = next_record(&mut rx);
+    assert_eq!(
+        asked["timeout"], 300_000,
+        "the installed bridge uses the documented deadline"
+    );
+    ui.answer(&serde_json::json!({"id": asked["id"], "confirmed": true}))
+        .expect("answered");
+    assert!(asker.join().expect("the asker returns"));
+}
+
 // Verifies: gh #407 §4.8 - the round trip. A select intent crosses as pi's
 // `extension_ui_request` (its exact fields, `timeout` included, because the
 // client must not have to guess the budget), the response resolves *that* id,
@@ -36,7 +80,7 @@ fn next_record(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> serde_j
 // contract is.
 #[test]
 fn a_select_request_crosses_as_the_pi_shaped_record_and_the_caller_gets_the_pick() {
-    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut rx) = bridge(SHORT);
     let asker = std::thread::spawn(move || slot.select("Pick one", &["a".into(), "b".into()]));
     let record = next_record(&mut rx);
     assert_eq!(
@@ -47,9 +91,9 @@ fn a_select_request_crosses_as_the_pi_shaped_record_and_the_caller_gets_the_pick
             "method": "select",
             "title": "Pick one",
             "options": ["a", "b"],
-            "timeout": 300_000,
+            "timeout": SHORT.as_millis() as u64,
         }),
-        "the record is pi's select shape, with the deadline it will truly use"
+        "the record is pi's select shape, carrying the deadline it will truly use"
     );
     ui.answer(&serde_json::json!({
         "type": "extension_ui_response",
@@ -70,7 +114,7 @@ fn a_select_request_crosses_as_the_pi_shaped_record_and_the_caller_gets_the_pick
 // it clobbers nothing - the real request still resolves afterwards.
 #[test]
 fn an_unknown_response_id_is_dropped_with_a_reason() {
-    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut rx) = bridge(SHORT);
     let asker = std::thread::spawn(move || slot.confirm("go?", "proceed?"));
     let asked = next_record(&mut rx);
     let id = asked["id"].as_str().expect("an id").to_string();
@@ -97,7 +141,7 @@ fn an_unknown_response_id_is_dropped_with_a_reason() {
 // answers for one question, and whichever raced last wins).
 #[test]
 fn a_duplicate_response_resolves_nothing() {
-    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut rx) = bridge(SHORT);
     let asker = std::thread::spawn(move || slot.input("name", None));
     let asked = next_record(&mut rx);
     let id = asked["id"].as_str().expect("an id").to_string();
@@ -124,7 +168,7 @@ fn a_duplicate_response_resolves_nothing() {
 // pending so the client can answer it properly.
 #[test]
 fn a_response_that_does_not_match_the_method_is_refused_not_guessed() {
-    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut rx) = bridge(SHORT);
     let asker = std::thread::spawn(move || slot.select("Pick one", &["a".into()]));
     let asked = next_record(&mut rx);
     let id = asked["id"].as_str().expect("an id").to_string();
@@ -182,7 +226,7 @@ fn an_unanswered_request_denies_at_the_deadline() {
 // says the turn was cancelled, and closing twice emits nothing twice.
 #[test]
 fn a_cancelled_turn_denies_its_pending_request() {
-    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut rx) = bridge(SHORT);
     let asker = std::thread::spawn(move || slot.confirm("go?", "proceed?"));
     let asked = next_record(&mut rx);
 
@@ -207,7 +251,7 @@ fn a_cancelled_turn_denies_its_pending_request() {
 // for a turn that is already over.
 #[test]
 fn a_question_asked_after_the_close_denies_without_a_record() {
-    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut rx) = bridge(SHORT);
     ui.close_all(SHUTTING_DOWN);
     let started = Instant::now();
     assert!(
@@ -267,7 +311,7 @@ fn a_record_containing_u2028_is_not_split() {
     );
 
     // The writer's half: a title carrying the same separators is one record.
-    let (ui, mut slot, mut records) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut records) = bridge(SHORT);
     let asker = std::thread::spawn(move || slot.input("a\u{2028}b", Some("c\u{2029}d")));
     let line = records.blocking_recv().expect("the request");
     assert!(!line.contains('\n'), "one record, one line: {line:?}");
@@ -284,7 +328,7 @@ fn a_record_containing_u2028_is_not_split() {
 // in the same turn is asked (and answered) normally.
 #[test]
 fn a_fire_and_forget_call_does_not_block_the_turn() {
-    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut rx) = bridge(SHORT);
     let started = Instant::now();
     slot.notify("blocked by user", "warning");
     assert!(
@@ -324,7 +368,7 @@ fn a_fire_and_forget_call_does_not_block_the_turn() {
 // this is the only dialog whose answer can hold a line break.
 #[test]
 fn an_editor_answer_keeps_its_newlines() {
-    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let (ui, mut slot, mut rx) = bridge(SHORT);
     let asker = std::thread::spawn(move || slot.editor("Edit the note", Some("first line")));
     let asked = next_record(&mut rx);
     assert_eq!(asked["method"], "editor");
