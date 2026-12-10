@@ -83,8 +83,11 @@ fn an_interactive_command_takes_the_terminal() {
     // The child's own line on the terminal proves it wrote to the tty the interface
     // had handed over (a piped child's output would have gone into the card instead).
     session.wait_for("INTERACTIVE-CHILD-RAN", std::time::Duration::from_secs(30));
-    // And the interface is back, with the notice the handoff guard leaves.
-    let frame = session.wait_for(
+    // And the interface is back, with the notice the handoff guard leaves. Settled,
+    // not merely present: on macOS the frame the notice first appears in is still the
+    // post-handoff repaint (CI `48485518321` failed the sibling row that used
+    // `wait_for`), and this row asserts on the transcript *after* it.
+    let frame = session.wait_settled_for(
         "ran an interactive command - exit 0",
         std::time::Duration::from_secs(25),
     );
@@ -173,7 +176,7 @@ fn an_interactive_run_deposits_a_collapsed_card() {
 
     session.paste_text(&format!("! {} notes.md", program.display()));
     session.send(&["Enter"]);
-    let frame = session.wait_for(
+    let frame = session.wait_settled_for(
         "ran an interactive command - exit 0",
         std::time::Duration::from_secs(30),
     );
