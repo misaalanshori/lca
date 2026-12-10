@@ -58,6 +58,9 @@ pub trait Cap {
         label: &str,
         placeholder: Option<&str>,
     ) -> Result<Option<String>, String>;
+    /// Ask a host-rendered multi-line editor (gh #407 §4.8), prefilled when the
+    /// call names text. `None` is a dismissal.
+    fn dialog_editor(&self, title: &str, prefill: Option<&str>) -> Result<Option<String>, String>;
     /// Ask a tabbed questionnaire (gh #407): same two crossings as
     /// [`Cap::dialog_confirm`], and the answers must agree because both
     /// twins are handed the same scripted prompter.
@@ -618,6 +621,7 @@ pub fn run_shared(
         // drives, one per answering intent.
         "ask-select" => dialogs::ask_select(cap, args),
         "ask-input" => dialogs::ask_input(cap, args),
+        "ask-editor" => dialogs::ask_editor(cap, args),
         // Gh #77's nested path: call the sibling tool through the
         // host and report what came back, id included.
         "nested" => {

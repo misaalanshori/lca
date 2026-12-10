@@ -157,6 +157,18 @@ impl lca_permissions::DialogPrompt for SessionDialogs {
         }
     }
 
+    /// Gh #407 §4.8: the multi-line editor, through the same slot - the host's
+    /// modal seeds itself with the prefill and submits on the save chord.
+    fn editor(&mut self, title: &str, prefill: Option<&str>) -> Option<String> {
+        match self.ask(lca_protocol::UiDialog::Editor {
+            title: title.to_string(),
+            prefill: prefill.map(str::to_string),
+        }) {
+            lca_protocol::DialogAnswer::Editor(text) => text,
+            _ => None,
+        }
+    }
+
     fn notify(&mut self, message: &str, level: &str) {
         let _ = self.ask(lca_protocol::UiDialog::Notify {
             message: message.to_string(),

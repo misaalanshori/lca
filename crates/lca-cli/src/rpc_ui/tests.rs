@@ -317,3 +317,30 @@ fn a_fire_and_forget_call_does_not_block_the_turn() {
         Some("lca".to_string())
     );
 }
+
+// Verifies: gh #407 §4.8 - the multi-line intent. `editor` carries its prefill
+// out and the answer's **newlines** back in: a host that re-split the payload on
+// anything but LF would answer a different question than the one it asked, and
+// this is the only dialog whose answer can hold a line break.
+#[test]
+fn an_editor_answer_keeps_its_newlines() {
+    let (ui, mut slot, mut rx) = bridge(UI_TIMEOUT);
+    let asker = std::thread::spawn(move || slot.editor("Edit the note", Some("first line")));
+    let asked = next_record(&mut rx);
+    assert_eq!(asked["method"], "editor");
+    assert_eq!(asked["title"], "Edit the note");
+    assert_eq!(
+        asked["prefill"], "first line",
+        "the client opens its editor on the text the caller named"
+    );
+    ui.answer(&serde_json::json!({
+        "id": asked["id"],
+        "value": "first line\nsecond line\nthird",
+    }))
+    .expect("a multi-line answer resolves the request");
+    assert_eq!(
+        asker.join().expect("the asker returns"),
+        Some("first line\nsecond line\nthird".to_string()),
+        "every line arrived, in order"
+    );
+}

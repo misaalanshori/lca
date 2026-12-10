@@ -37,6 +37,10 @@
 //! 3. **The slot forwards, and answers dismissed when empty.** A dismissal is
 //!    `None`, never a hang - the headless contract, one rung deeper than the
 //!    `confirm`/`select`/`input` rows.
+//! 4. **`editor` (gh #407 §4.8) is a member on the same terms.** It forwards
+//!    through the slot with its prefill and its **newlines** intact, and with
+//!    nothing installed it answers `None` - the two properties that make it
+//!    safe to add on a line rather than as a break.
 //!
 //! Verifies: gh #407's ABI claim, ADR-0028 (the 0.7 line opens in place of a
 //! frozen 0.6), FR-EXT-1, NFR-19 (the window), NFR-20 (a breaking change is a line).
@@ -251,6 +255,54 @@ fn the_inline_row_and_the_custom_option_are_one_wording() {
 // other dialog already keeps, and the one an extension's WASM half depends on:
 // a headless run must reach the model with "declined" rather than wait forever
 // for a modal nobody can open.
+// ---------------------------------------------------------------------------
+// 4. The editor rides the same line: forward with its prefill, deny when empty
+// ---------------------------------------------------------------------------
+
+/// A prompter that answers one editor ask with a fixed multi-line text.
+struct Notes(&'static str);
+
+impl DialogPrompt for Notes {
+    fn confirm(&mut self, _title: &str, _message: &str) -> bool {
+        false
+    }
+    fn select(&mut self, _title: &str, _options: &[String]) -> Option<String> {
+        None
+    }
+    fn input(&mut self, _label: &str, _placeholder: Option<&str>) -> Option<String> {
+        None
+    }
+    fn notify(&mut self, _message: &str, _level: &str) {}
+    fn editor(&mut self, title: &str, prefill: Option<&str>) -> Option<String> {
+        assert_eq!(title, "Edit the note", "the title is the caller's");
+        assert_eq!(prefill, Some("first line"), "the prefill is the caller's");
+        Some(self.0.to_string())
+    }
+}
+
+// Verifies: gh #407 §4.8 - `editor` is additive on the line *and* travels
+// whole: the prefill reaches the prompter, and the answer's line breaks reach
+// the caller. An ABI member whose multi-line value were flattened would be a
+// question answered with different text than the user wrote.
+#[test]
+fn the_editor_member_forwards_its_prefill_and_keeps_every_line() {
+    let mut slot = SharedDialogs::default();
+    slot.set(Arc::new(Mutex::new(Notes("first line\nsecond line"))));
+    assert_eq!(
+        slot.editor("Edit the note", Some("first line")),
+        Some("first line\nsecond line".to_string())
+    );
+}
+
+// Verifies: gh #407 §4.8 - the editor is a dialog like the rest: with nothing
+// installed it answers `None`, so a headless run reaches the model with
+// "dismissed" instead of waiting for a modal nobody can open.
+#[test]
+fn an_empty_slot_answers_the_editor_as_dismissed() {
+    let mut slot = SharedDialogs::default();
+    assert_eq!(slot.editor("Edit the note", Some("first line")), None);
+}
+
 #[test]
 fn an_empty_slot_answers_the_questionnaire_as_dismissed() {
     let mut slot = SharedDialogs::default();

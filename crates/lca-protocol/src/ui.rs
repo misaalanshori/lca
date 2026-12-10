@@ -264,6 +264,14 @@ pub enum UiDialog {
         /// The placeholder, when any.
         placeholder: Option<String>,
     },
+    /// Several lines of text with optional prefill; `None` is a dismissal
+    /// (gh #407 §4.8).
+    Editor {
+        /// The title.
+        title: String,
+        /// The text to start from, when any.
+        prefill: Option<String>,
+    },
     /// A transient notice (no answer; headless drops it).
     Notify {
         /// The text.
@@ -339,6 +347,7 @@ impl UiDialog {
             UiDialog::Confirm { .. } => DialogAnswer::Confirm(false),
             UiDialog::Select { .. } => DialogAnswer::Select(None),
             UiDialog::Input { .. } => DialogAnswer::Input(None),
+            UiDialog::Editor { .. } => DialogAnswer::Editor(None),
             UiDialog::Notify { .. } => DialogAnswer::Notify,
             UiDialog::Questionnaire { .. } => DialogAnswer::Questionnaire(None),
         }
@@ -356,6 +365,7 @@ impl UiDialog {
             UiDialog::Confirm { .. } => "confirm",
             UiDialog::Select { .. } => "select",
             UiDialog::Input { .. } => "input",
+            UiDialog::Editor { .. } => "editor",
             UiDialog::Notify { .. } => "notify",
             UiDialog::Questionnaire { .. } => "questionnaire",
         }
@@ -372,6 +382,8 @@ pub enum DialogAnswer {
     Select(Option<String>),
     /// The entered line, if any.
     Input(Option<String>),
+    /// The edited text, if any (a multi-line answer).
+    Editor(Option<String>),
     /// A notification asks for nothing.
     Notify,
     /// The questionnaire's answers, in the asker's order; `None` is a

@@ -60,3 +60,29 @@ pub(crate) fn ask_input(cap: &dyn Cap, args: &serde_json::Value) -> ModeOutcome 
         Err(err) => fail(CapabilityError::Invalid(err)),
     }
 }
+
+/// Ask the host's multi-line editor and report what came back.
+///
+/// The answer is one string that may hold newlines, so the probe renders them
+/// escaped (`\n`): a test that diffed two delivery modes on a raw multi-line
+/// value would be diffing the harness's line splitting instead of the answer.
+pub(crate) fn ask_editor(cap: &dyn Cap, args: &serde_json::Value) -> ModeOutcome {
+    let title = args
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Edit the text");
+    let prefill = args.get("prefill").and_then(|v| v.as_str());
+    match cap.dialog_editor(title, prefill) {
+        Ok(Some(text)) => ModeOutcome {
+            ok: true,
+            text: format!("editor: {}", text.replace('\n', "\\n")),
+            extras: Default::default(),
+        },
+        Ok(None) => ModeOutcome {
+            ok: true,
+            text: "editor: dismissed".to_string(),
+            extras: Default::default(),
+        },
+        Err(err) => fail(CapabilityError::Invalid(err)),
+    }
+}

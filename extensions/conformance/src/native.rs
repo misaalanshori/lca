@@ -25,6 +25,11 @@ impl Cap for NativeCap {
         use lca_permissions::DialogPrompt;
         Ok(self.dialogs.clone().select(title, options))
     }
+    /// The native twin of the multi-line editor, same crossing.
+    fn dialog_editor(&self, title: &str, prefill: Option<&str>) -> Result<Option<String>, String> {
+        use lca_permissions::DialogPrompt;
+        Ok(self.dialogs.clone().editor(title, prefill))
+    }
     /// The native twin of the single-line field, same crossing.
     fn dialog_input(
         &self,

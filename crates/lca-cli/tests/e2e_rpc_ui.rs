@@ -229,7 +229,10 @@ fn a_stray_response_is_refused_by_name_and_the_turn_carries_on() {
     let mock = runtime.block_on(start_mock(vec![
         Reply::Sse(sse_tool_call(
             "conformance",
-            r#"{"mode":"ask-input","label":"Enter a name"}"#,
+            // The multi-line intent on the live loop too: its answer is the one
+            // that can hold a newline, so it proves the answer path keeps every
+            // byte the client sent.
+            r#"{"mode":"ask-editor","title":"Edit the note","prefill":"first line"}"#,
         )),
         Reply::Sse(sse_text_with_usage("done", 20, 0)),
     ]));
@@ -246,7 +249,8 @@ fn a_stray_response_is_refused_by_name_and_the_turn_carries_on() {
     lca.stdin.flush().expect("flush the prompt");
 
     let asked = lca.wait_for(|record| record["type"] == "extension_ui_request");
-    assert_eq!(asked["method"], "input");
+    assert_eq!(asked["method"], "editor");
+    assert_eq!(asked["prefill"], "first line");
     lca.answer(serde_json::json!({
         "type": "extension_ui_response",
         "id": "ui-404",
@@ -266,15 +270,15 @@ fn a_stray_response_is_refused_by_name_and_the_turn_carries_on() {
     lca.answer(serde_json::json!({
         "type": "extension_ui_response",
         "id": asked["id"],
-        "value": "lca",
+        "value": "renamed\nsecond line",
     }));
     let (status, rest) = lca.finish();
     assert!(
         rest.iter().any(|record| record["type"] == "tool-result"
             && record["content"]
                 .as_str()
-                .is_some_and(|content| content.contains("input: lca"))),
-        "the real question still resolved after the stray one"
+                .is_some_and(|content| content.contains("editor: renamed\\nsecond line"))),
+        "the real question still resolved after the stray one, newline and all"
     );
     assert!(status.success(), "{status:?}");
 }

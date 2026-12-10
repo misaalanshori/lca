@@ -36,6 +36,15 @@ impl lca_ext_abi::host::tool::lca::host::ui_dialogs::Host for HostState {
         gate()?;
         Ok(self.dialogs.input(&label, placeholder.as_deref()))
     }
+    /// The multi-line editor (gh #407 §4.8): the same slot, one more question.
+    ///
+    /// The answer is a `single string` by ABI - a host keeps its line framing
+    /// whatever the payload holds, which is why the wire record that carries it
+    /// splits on LF bytes only.
+    fn editor(&mut self, title: String, prefill: Option<String>) -> Result<Option<String>, String> {
+        gate()?;
+        Ok(self.dialogs.editor(&title, prefill.as_deref()))
+    }
     fn notify(&mut self, message: String, level: String) {
         if gate().is_err() {
             return;

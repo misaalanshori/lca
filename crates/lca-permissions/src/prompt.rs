@@ -258,6 +258,17 @@ pub trait DialogPrompt: Send {
     fn input(&mut self, label: &str, placeholder: Option<&str>) -> Option<String>;
     /// A transient notice; fire and forget.
     fn notify(&mut self, message: &str, level: &str);
+    /// Several lines of text with optional prefill (gh #407 §4.8): the
+    /// multi-line editor a caller asks for when one line is not enough.
+    ///
+    /// `None` is a dismissal, and the default answers it - a prompter written
+    /// before this method existed keeps compiling and keeps the headless
+    /// contract (nothing installed, nothing asked), the same rule
+    /// [`DialogPrompt::questionnaire`] follows.
+    fn editor(&mut self, title: &str, prefill: Option<&str>) -> Option<String> {
+        let _ = (title, prefill);
+        None
+    }
     /// A tabbed questionnaire (gh #407): every question answered in one
     /// modal, one submit. `None` is a dismissal, and the default answers
     /// it - a prompter written before this method existed keeps compiling
@@ -334,6 +345,18 @@ impl DialogPrompt for SharedDialogs {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .notify(message, level);
+        }
+    }
+
+    /// Forward the editor ask to the installed prompter; with nothing
+    /// installed it is dismissed, which is the headless answer.
+    fn editor(&mut self, title: &str, prefill: Option<&str>) -> Option<String> {
+        match self.current() {
+            Some(prompt) => prompt
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .editor(title, prefill),
+            None => None,
         }
     }
 

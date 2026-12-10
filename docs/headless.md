@@ -229,6 +229,7 @@ with its own widgets and the extension never learns the difference.
 | `confirm` | `title`, `message` | `"confirmed"`: a boolean |
 | `select` | `title`, `options` | `"value"`: one of `options`, or `null` |
 | `input` | `title`, `placeholder` (when the ABI declared one) | `"value"`: the typed text, or `null` |
+| `editor` | `title`, `prefill` (optional) | `"value"`: the edited text - newlines kept - or `null` |
 | `questionnaire` | `title`, `questions`: `[{header, prompt, options, multiple}]` | `"answers"`: `[{header, picks: [{text, custom}]}]`, or `null` |
 | `notify` | `message`, `notifyType` (`info`/`warning`/`error`) | none - fire and forget |
 
@@ -241,6 +242,10 @@ them without a mapping of its own.
 {"type":"extension_ui_request","id":"ui-1","method":"select","title":"Pick a target","options":["staging","production"],"timeout":300000}
 {"type":"extension_ui_response","id":"ui-1","value":"production"}
 ```
+
+`editor` is the one answer that can hold a line break, so a client must send it
+as a JSON string with escaped `\n` and must not re-split the record it travels
+in (see the framing rule below).
 
 Any dialog method may be dismissed with `{"id":"…","cancelled":true}`; the
 extension receives the same denied value a dismissal has everywhere else

@@ -99,6 +99,10 @@ impl Cap for GuestCap {
     fn dialog_select(&self, title: &str, options: &[String]) -> Result<Option<String>, String> {
         lca::host::ui_dialogs::select(title, options)
     }
+    /// The multi-line editor, same crossing.
+    fn dialog_editor(&self, title: &str, prefill: Option<&str>) -> Result<Option<String>, String> {
+        lca::host::ui_dialogs::editor(title, prefill)
+    }
     /// The single-line field, same crossing. An empty submit is `None`, the
     /// host's own rule for it.
     fn dialog_input(

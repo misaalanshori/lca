@@ -14,6 +14,24 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, and gh #407 (below)
 opened the line with a host-import addition.
 
+### gh #407 §4.8: `ui-dialogs` gains `editor`
+
+`lca:host/ui-dialogs` gains `editor(title, prefill)`, the multi-line member of the
+dialog ladder (pi's `ctx.ui.editor`). It is the one intent whose answer can hold a
+line break, so a host that forwards it over a wire keeps LF framing rather than
+re-splitting the payload.
+
+```wit
+editor: func(title: string, prefill: option<string>) -> result<option<string>, string>;
+```
+
+**What an author must do.** Nothing unless you call it. An added host-import
+function is additive for artifacts built before it - the host satisfies the
+interface whether or not the guest calls it - so a component built against the
+0.7 line keeps loading and running. A guest that wants the editor rebuilds
+(the in-tree `conformance` probe does, and `ask-editor` is the mode that
+exercises it in both delivery modes). The line stays 0.7.
+
 ### gh #645 phase 2: `tool-catalog` gains the `net` import
 
 `world tool-catalog` imports `lca:host/net@0.7.0`, the same interface the `tool`

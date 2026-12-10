@@ -190,7 +190,7 @@ impl Chat {
         if let Some(dialog) = self.world.overlays.get::<DialogModal>() {
             use lca_protocol::UiDialog;
             return match &dialog.exchange.dialog {
-                UiDialog::Input { .. } => Some(Field::DialogInput),
+                UiDialog::Input { .. } | UiDialog::Editor { .. } => Some(Field::DialogInput),
                 // A select filters as you type, but its query row only exists
                 // once something has been typed (`compose_dialog`). With an
                 // empty query the surface owns the keyboard and draws no

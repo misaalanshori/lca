@@ -37,12 +37,21 @@ pub fn drain_dialog(chat: &mut Chat, dialog_rx: &Receiver<DialogExchange>) -> bo
                 }
                 _ => None,
             };
+            // A multi-line editor opens **holding** its prefill (gh #407 §4.8):
+            // the caller asked the user to edit that text, so a placeholder
+            // would show them nothing to edit. Every other kind starts empty.
+            let input = match &exchange.dialog {
+                lca_protocol::UiDialog::Editor { prefill, .. } => {
+                    prefill.clone().unwrap_or_default()
+                }
+                _ => String::new(),
+            };
             chat.world.overlays.set(DialogModal {
                 exchange,
                 query: String::new(),
                 matches,
                 selected: 0,
-                input: String::new(),
+                input,
                 questionnaire,
             });
         }
@@ -153,6 +162,40 @@ pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<A
                     } else {
                         DialogAnswer::Input(Some(std::mem::take(&mut modal.input)))
                     }),
+                    Some("backspace") => {
+                        modal.input.pop();
+                        None
+                    }
+                    _ => match printable(data) {
+                        Some(text) => {
+                            modal.input.push_str(&text);
+                            None
+                        }
+                        None => None,
+                    },
+                }
+            }
+        }
+        // Gh #407 §4.8: the multi-line field. `Enter` is a newline here (that is
+        // the whole difference from `input`), so submit is the save chord - and
+        // the field is append-only, like every host capture box, so the caret
+        // sits at the end of the value.
+        UiDialog::Editor { .. } => {
+            if let Some(text) = paste_text(data) {
+                modal.input.push_str(&text);
+                None
+            } else {
+                match key {
+                    Some("escape") => Some(DialogAnswer::Editor(None)),
+                    Some("ctrl+s") => Some(if modal.input.is_empty() {
+                        DialogAnswer::Editor(None)
+                    } else {
+                        DialogAnswer::Editor(Some(std::mem::take(&mut modal.input)))
+                    }),
+                    Some("enter") => {
+                        modal.input.push('\n');
+                        None
+                    }
                     Some("backspace") => {
                         modal.input.pop();
                         None

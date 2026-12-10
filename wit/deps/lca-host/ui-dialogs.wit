@@ -18,6 +18,16 @@ interface ui-dialogs {
   /// submit; headless answers `none`.
   input: func(label: string, placeholder: option<string>) -> result<option<string>, string>;
 
+  /// Several lines of text, optionally prefilled (gh #407 §4.8): the editor a
+  /// caller wants its user to *edit* rather than type into once. `ok(none)` is
+  /// a dismissal (or an empty submission); headless answers `none`, like every
+  /// other dialog here.
+  ///
+  /// Its answers are the only multi-line value this import carries, so a host
+  /// that answers dialogs over a wire must keep the line framing of the record
+  /// it travels in (LF only) rather than re-splitting the payload.
+  editor: func(title: string, prefill: option<string>) -> result<option<string>, string>;
+
   /// A transient status notification. Fire and forget: headless drops
   /// it silently (no row, no error), because nobody is watching.
   notify: func(message: string, level: string);

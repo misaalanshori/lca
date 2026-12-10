@@ -301,6 +301,18 @@ impl DialogPrompt for RequestDialogs {
         }
     }
 
+    /// The multi-line editor (gh #407 §4.8): the same round trip as `input`,
+    /// with the prefill carried so the client opens its editor on that text.
+    fn editor(&mut self, title: &str, prefill: Option<&str>) -> Option<String> {
+        match self.ask(UiDialog::Editor {
+            title: title.to_string(),
+            prefill: prefill.map(str::to_string),
+        }) {
+            DialogAnswer::Editor(text) => text,
+            _ => None,
+        }
+    }
+
     /// A notification is fire and forget: a record, no wait, no id to answer.
     fn notify(&mut self, message: &str, level: &str) {
         self.fire(UiDialog::Notify {
@@ -407,6 +419,12 @@ fn request_record(id: &str, dialog: &UiDialog, timeout: Duration) -> serde_json:
                 fields.insert("placeholder".to_string(), placeholder.clone().into());
             }
         }
+        UiDialog::Editor { title, prefill } => {
+            fields.insert("title".to_string(), title.clone().into());
+            if let Some(prefill) = prefill {
+                fields.insert("prefill".to_string(), prefill.clone().into());
+            }
+        }
         UiDialog::Notify { message, level } => {
             fields.insert("message".to_string(), message.clone().into());
             fields.insert("notifyType".to_string(), level.clone().into());
@@ -480,6 +498,9 @@ fn accept(dialog: &UiDialog, response: &serde_json::Value) -> Result<DialogAnswe
         UiDialog::Input { .. } => value_of(response)
             .map(DialogAnswer::Input)
             .ok_or_else(|| shape("`value` (the text, or null)")),
+        UiDialog::Editor { .. } => value_of(response)
+            .map(DialogAnswer::Editor)
+            .ok_or_else(|| shape("`value` (the edited text, or null)")),
         UiDialog::Questionnaire { .. } => match response.get("answers") {
             None => Err(shape("`answers` (one entry per question, or null)")),
             Some(serde_json::Value::Null) => Ok(DialogAnswer::Questionnaire(None)),

@@ -486,7 +486,7 @@ regions = ["status-line", "panel"]
 
 Import interface: `lca:host/ui`. Functions to request a redraw and to close a modal the extension opened. Rendering itself is an export on the extension, not an import.
 
-Host dialogs (`lca:host/ui-dialogs`: `confirm`, `select`, `input`, `notify`, `questionnaire`) need no `ui` grant: every question is its own consent on host chrome. The widget vocabulary is `text`, `styled-text`, `markdown`, `button`, `table`, `scroll-container`, `image`, `boxed` (title, border role, background tint), `row`, `column`, `spinner`, `progress`, `keyvalue`. Clicks map on the modal and panel regions; footer and status-line stay display-only.
+Host dialogs (`lca:host/ui-dialogs`: `confirm`, `select`, `input`, `editor`, `notify`, `questionnaire`) need no `ui` grant: every question is its own consent on host chrome. The widget vocabulary is `text`, `styled-text`, `markdown`, `button`, `table`, `scroll-container`, `image`, `boxed` (title, border role, background tint), `row`, `column`, `spinner`, `progress`, `keyvalue`. Clicks map on the modal and panel regions; footer and status-line stay display-only.
 
 | Region | Constraint |
 |---|---|
@@ -583,7 +583,7 @@ predicate:
 
 | path | what it is |
 |---|---|
-| `ui-dialogs` | `confirm`, `select`, `input`, `notify`, `questionnaire` — refused with "cannot ask a question while handling interface input; ask from a tool or hook instead" |
+| `ui-dialogs` | `confirm`, `select`, `input`, `editor`, `notify`, `questionnaire` — refused with "cannot ask a question while handling interface input; ask from a tool or hook instead" |
 | the permission prompt | reached through `process.spawn`, `pty.spawn`, `net.request` — refused with the same sentence |
 
 A refusal from either path is **recorded like any other** (it shows in

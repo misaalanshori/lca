@@ -40,7 +40,10 @@ Dates are UTC.
   happened. Framing is LF (`0x0A`) only, so a `U+2028` inside a record cannot be
   split. The fence is structural: print mode and the interface answer themselves
   and emit no record. `docs/headless.md` carries the contract an IDE plugin
-  implements.
+  implements. The ladder gained its last missing intent on the way: `editor`
+  (`lca:host/ui-dialogs`, additive on the 0.7 line) - a multi-line answer the
+  interface collects in its own modal (prefill seeded, `Enter` starts a line,
+  `Ctrl+S` submits) and a non-tty client collects however it likes.
 - **An interactive `!` command hands the terminal over and comes back with a card
   that says what happened** (gh #407 slice 2). The handoff itself is the `$EDITOR`
   one (`HandoffKind::InteractiveCommand` through the same `TerminalOwnership`
