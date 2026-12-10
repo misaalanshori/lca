@@ -1053,6 +1053,7 @@ fn a_percentage_placed_overlay_has_equal_gaps_on_both_sides() {
             &Theme::plain(),
             None,
             &options,
+            None,
         );
         let plain: Vec<String> = base
             .iter()
@@ -1112,6 +1113,7 @@ fn a_percentage_overlays_endpoints_sit_on_the_margins() {
             &Theme::plain(),
             None,
             &options,
+            None,
         );
         let plain: Vec<String> = base
             .iter()

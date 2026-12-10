@@ -46,7 +46,9 @@ pub fn overlay_box_selected(
     selected: Option<usize>,
 ) {
     let options = dialog_overlay_options(height);
-    overlay_box_placed(base, width, height, title, body, theme, selected, &options);
+    overlay_box_placed(
+        base, width, height, title, body, theme, selected, &options, None,
+    );
 }
 
 /// The dialog frame's layout: the one option set every host dialog is drawn
@@ -96,7 +98,7 @@ pub fn overlay_box_badged(
     theme: &Theme,
 ) {
     let options = dialog_overlay_options(height);
-    overlay_box_placed_with_badge(
+    overlay_box_placed(
         base, width, height, title, body, theme, None, &options, badge,
     );
 }
@@ -335,23 +337,8 @@ pub fn overlay_box_picker(
 /// The shared box painter behind [`overlay_box_selected`] and
 /// [`overlay_box_picker`]: one layout rule per caller, one painter.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // one painter, and every argument is a decision it makes
 fn overlay_box_placed(
-    base: &mut [String],
-    width: u16,
-    height: u16,
-    title: &str,
-    body: &[String],
-    theme: &Theme,
-    selected: Option<usize>,
-    options: &lca_tui::engine::core::OverlayOptions,
-) {
-    overlay_box_placed_with_badge(
-        base, width, height, title, body, theme, selected, options, None,
-    );
-}
-
-#[allow(clippy::too_many_arguments)] // the painter's shape, unchanged by the badge
-fn overlay_box_placed_with_badge(
     base: &mut [String],
     width: u16,
     height: u16,
