@@ -59,6 +59,7 @@ fn open(
         selected: 0,
         input: String::new(),
         questionnaire: Some(crate::chat_questionnaire::Questionnaire::new(questions)),
+        modal_editor: None,
     });
     response
 }

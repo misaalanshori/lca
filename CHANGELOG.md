@@ -6,6 +6,12 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Changed
+- **`Escape` in the modal editor takes two presses to dismiss** (gh #407 §4.2):
+  the first leaves the editor's mode (keeping what you typed), the second closes
+  the dialog. Every other dialog still closes on one press - the two-stage rule
+  is the modal editor's, because it is the only surface with a mode to leave.
+
 ### Fixed
 - **A bare first-party extension name now falls back to the build's ABI line on
   an unstable binary** (gh #646). The unstable channel publishes a curated set,
@@ -26,6 +32,17 @@ Dates are UTC.
   the `Ctrl+C` chord, and the tab case above.
 
 ### Added
+- **An extension's `editor` dialog is a real modal editor now: the mode is in the
+  border and `Escape` comes in two stages** (gh #407 §4.2). The dialog's field is
+  the composer's own editor (kill ring, undo, word motions, paste - not a text box
+  that re-implements them) with pi's `NORMAL`/`INSERT` modes on top: the mode name
+  rides the **bottom rule's tail** in the accent role, taking no row, and
+  `Escape` from `INSERT` leaves the mode with the draft intact while a second
+  `Escape` dismisses the dialog. In `NORMAL`, `h`/`j`/`k`/`l`, `w`/`b`, `0`/`$`,
+  `x` and `i`/`a` are translated into the editor's own sequences, an unmapped
+  printable key is swallowed rather than typed, and every control chord still
+  reaches the editor. A mode switch swaps nothing, so the draft, the undo stack
+  and the kill ring survive it by construction.
 - **A headless or alternate frontend can now answer an extension's UI request**
   (gh #407 §4.8). In `--mode rpc` an intent that would open a modal (`confirm`,
   `select`, `input`, `questionnaire`) crosses as one `extension_ui_request`

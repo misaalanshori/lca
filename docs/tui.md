@@ -100,6 +100,58 @@ strand a turn. Its rules:
   approval, not a decision you made"*. An approval nobody gave must never read
   like one somebody gave.
 
+## The modal editor: the mode in the border, `Escape` in two stages (gh #407 §4.2)
+
+An extension's `editor` dialog is the app's **own** editor
+(`lca_tui::widgets::Editor` - the composer's type) with a mode on top, not a text
+box that re-implements one. That is pi's steward rule (`examples/extensions/
+modal-editor.ts` extends `CustomEditor` and only translates keys) in the form
+Rust has: composition with delegation. The consequence a user feels is that the
+kill ring, undo, word motions, bracketed paste, wrapping and the painted caret
+inside the dialog are the composer's own behaviour, and a chord the mode does not
+claim (`Ctrl+W`, `Ctrl+-`, `Ctrl+Y`, a paste) reaches the editor from either mode.
+
+**The badge is in the bottom rule's tail**, in the accent role: `… ─── INSERT ╯`.
+It takes no row - a mode name is not worth a line of the terminal - and it does
+not overwrite the corner, because pi's editors have no right corner to lose and
+this frame does (an open corner reads as a broken box). It is the mirror of the
+title, which sits in the top rule's left tail. When the frame is also reporting
+clipped content (`… 3 more`), the note keeps its tail and the badge takes the
+other one; if there is no room for both, the note wins - it reports content, and
+a mode name is never worth hiding that for.
+
+**`Escape` is two-stage, and the stage is *state*, not a guess:**
+
+| where the editor is | `Escape` does |
+|---|---|
+| `INSERT` (where it opens) | leaves the mode for `NORMAL`; **the draft is kept** |
+| `NORMAL` | dismisses the dialog (the answer is `None`) |
+| any other dialog (`confirm`, `select`, `input`, `questionnaire`) | dismisses it, one press |
+
+The state is the mode itself, so there is no timer and no "did they mean it"
+heuristic: `INSERT -> NORMAL -> INSERT -> NORMAL -> dismiss` is five presses with
+each outcome decided by the mode the previous press left behind. The inverse case
+matters as much as the forward one - a dialog with no mode has nothing to leave,
+so it keeps its one-press dismissal.
+
+In `INSERT` keys type, `Enter` starts a line, and `Ctrl+S` submits the whole
+buffer. In `NORMAL`, pi's `NORMAL_KEYS` table is translated into the escape
+sequences the editor already understands (`h`/`j`/`k`/`l` = arrows, `w`/`b` =
+word motions, `0`/`$` = line ends, `x` = delete forward, `i`/`a` = insert), and an
+unmapped printable key is **swallowed** rather than typed - otherwise `j` would
+move the caret *and* insert a `j`. Everything else still reaches the editor.
+
+A mode switch swaps nothing: the same `Editor` instance keeps the buffer, the
+undo stack and the kill ring, which is why the steward rule's "transfer the draft
+and the history on a swap" holds trivially - there is no swap to lose them in.
+
+**The fence** is structural, and shared with the dialog contract: only
+`lca-ui`'s dialog drain constructs a `ModalEditor`, and only the interface runs
+that drain. `--print`/`--mode json` answer an `editor` intent with the denied
+value and `--mode rpc` carries it over the wire
+([headless](headless.md#the-extension-ui-sub-protocol-gh-407-48)); neither paints
+a frame, so neither can show a badge or mount a modal editor.
+
 ## Handing the terminal to a child
 
 `$EDITOR` (`Ctrl+X Ctrl+E`), an interactive `!cmd` and `Ctrl+Z` all give the

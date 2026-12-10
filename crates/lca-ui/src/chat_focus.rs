@@ -190,7 +190,12 @@ impl Chat {
         if let Some(dialog) = self.world.overlays.get::<DialogModal>() {
             use lca_protocol::UiDialog;
             return match &dialog.exchange.dialog {
-                UiDialog::Input { .. } | UiDialog::Editor { .. } => Some(Field::DialogInput),
+                UiDialog::Input { .. } => Some(Field::DialogInput),
+                // Gh #407 §4.2: the modal editor paints the caret **into** its
+                // own row (the editor's rule), so the frame must not draw a
+                // second marker over it. Two markers for one caret is the
+                // defect the `Field` machine exists to prevent.
+                UiDialog::Editor { .. } => None,
                 // A select filters as you type, but its query row only exists
                 // once something has been typed (`compose_dialog`). With an
                 // empty query the surface owns the keyboard and draws no

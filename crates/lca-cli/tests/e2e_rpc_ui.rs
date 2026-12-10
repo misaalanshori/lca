@@ -280,6 +280,17 @@ fn a_stray_response_is_refused_by_name_and_the_turn_carries_on() {
                 .is_some_and(|content| content.contains("editor: renamed\\nsecond line"))),
         "the real question still resolved after the stray one, newline and all"
     );
+    // Gh #407 §4.2's fence, behaviourally: the editor intent crossed the wire and
+    // answered, and **no modal editor frame was ever painted** - a mode badge is
+    // a frame's bottom rule, and a headless host has no frame.
+    assert!(
+        !rest.iter().any(|record| {
+            [" INSERT ", " NORMAL "]
+                .iter()
+                .any(|badge| record.to_string().contains(badge))
+        }),
+        "a headless host never mounts a modal editor: {rest:?}"
+    );
     assert!(status.success(), "{status:?}");
 }
 

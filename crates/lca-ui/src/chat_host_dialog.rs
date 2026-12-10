@@ -10,10 +10,6 @@
 use super::chat::Chat;
 use crate::chat_focus::Field;
 
-/// How many rows of a multi-line editor's buffer the modal shows: the tail, so
-/// the line being typed is always on screen.
-const EDITOR_ROWS: usize = 6;
-
 impl Chat {
     /// Draw one host-rendered dialog (gh #124): confirm is a yes/no box,
     /// select is a filterable list on the pickers' chrome, input is one line.
@@ -109,12 +105,14 @@ impl Chat {
         );
     }
 
-    /// A host `Editor`: several lines, the caret at the end of the buffer.
+    /// A host `Editor` (gh #407 §4.2): the app's editor in a mode, with the
+    /// mode written into the **bottom rule's tail** and a hint that says what
+    /// the keys do *in that mode*.
     ///
-    /// The field is append-only - the same capture-box fidelity every host
-    /// dialog has (`chat_focus`'s caret only ever sits at the end of the value),
-    /// so the modal shows the **tail** of the buffer and keeps typing on screen
-    /// instead of pretending to scroll. `Enter` starts a line; `Ctrl+S` submits.
+    /// The rows come from the editor itself (`ModalEditor::rows`), so wrapping
+    /// and the caret are the editor's and the frame only draws the box - which
+    /// is why the width is asked of the frame's own layout
+    /// ([`crate::render::dialog_inner_width`]) instead of guessed.
     pub(super) fn compose_editor_dialog(
         &self,
         viewport: &mut [String],
@@ -122,29 +120,38 @@ impl Chat {
         height: u16,
         modal: &crate::state::DialogModal,
     ) {
+        use crate::chat_modal_editor::Mode;
         use lca_protocol::UiDialog;
         let UiDialog::Editor { title, .. } = &modal.exchange.dialog else {
             return;
         };
-        let lines: Vec<&str> = modal.input.split('\n').collect();
-        let tail = &lines[lines.len().saturating_sub(EDITOR_ROWS)..];
-        let mut body: Vec<String> = tail
-            .iter()
-            .enumerate()
-            .map(|(index, line)| {
-                if index + 1 == tail.len() {
-                    // The caret cell belongs to the row being typed on, and only
-                    // that one: `caret_row` is the one emitter, so a second
-                    // marker stays unreachable.
-                    self.caret_row("  ", line, "(type here)", Field::DialogInput)
-                } else {
-                    format!("  {line}")
-                }
-            })
-            .collect();
+        let Some(editor) = modal.modal_editor.as_ref() else {
+            return;
+        };
+        let mut body = editor.rows(crate::render::dialog_inner_width(width));
+        if body.is_empty() {
+            body.push(String::new());
+        }
         body.push(String::new());
-        body.push("Enter starts a line; Ctrl+S submits; Esc cancels.".to_string());
-        super::render::overlay_box(viewport, width, height, title, &body, &self.theme);
+        // The hint is mode-specific because `Escape` is: one key, two meanings,
+        // and the user cannot guess which applies without being told.
+        body.push(match editor.mode() {
+            Mode::Insert => {
+                "Enter starts a line · Ctrl+S submits · Esc leaves the mode".to_string()
+            }
+            Mode::Normal => {
+                "i/a insert · hjkl move · w/b words · Esc closes · Ctrl+S submits".to_string()
+            }
+        });
+        super::render::overlay_box_badged(
+            viewport,
+            width,
+            height,
+            title,
+            &body,
+            Some((editor.mode().badge(), crate::theme::Role::Accent)),
+            &self.theme,
+        );
     }
 
     /// A host `Input`: one line, plus the caret at its insertion point.

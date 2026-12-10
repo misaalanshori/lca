@@ -142,6 +142,11 @@ pub struct DialogModal {
     /// The open questionnaire's per-tab state (gh #407), when the dialog is
     /// one. `None` for every other dialog kind.
     pub questionnaire: Option<crate::chat_questionnaire::Questionnaire>,
+    /// The open multi-line editor (gh #407 §4.2), when the dialog is one. The
+    /// app's own [`lca_tui::widgets::Editor`] in a mode - not a `String` - so
+    /// the kill ring, undo and paste are the composer's code, and a mode switch
+    /// keeps them because nothing is rebuilt.
+    pub(crate) modal_editor: Option<crate::chat_modal_editor::ModalEditor>,
 }
 
 /// The permission modal: what is being asked, and how to answer.

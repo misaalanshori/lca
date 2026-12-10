@@ -45,14 +45,60 @@ pub fn overlay_box_selected(
     theme: &Theme,
     selected: Option<usize>,
 ) {
-    let options = lca_tui::engine::core::OverlayOptions {
+    let options = dialog_overlay_options(height);
+    overlay_box_placed(base, width, height, title, body, theme, selected, &options);
+}
+
+/// The dialog frame's layout: the one option set every host dialog is drawn
+/// with, named so a widget that renders **into** the frame can ask for the
+/// width it will be given ([`dialog_inner_width`]) instead of guessing.
+fn dialog_overlay_options(height: u16) -> lca_tui::engine::core::OverlayOptions<'static> {
+    lca_tui::engine::core::OverlayOptions {
         width: Some(lca_tui::engine::core::SizeValue::Percent(80)),
         min_width: Some(24),
         max_height: Some(lca_tui::engine::core::SizeValue::Abs(height)),
         margin: 2,
         ..Default::default()
-    };
-    overlay_box_placed(base, width, height, title, body, theme, selected, &options);
+    }
+}
+
+/// The cells a host dialog's body rows have to paint in, for a terminal
+/// `width`: [`picker_inner_width`]'s rule, applied to the dialog frame.
+///
+/// The modal editor needs this because it lays its own rows out (wrapping and
+/// the caret are the editor's, not the frame's): rendering wider than the frame
+/// would hand the frame a row to wrap, and the caret that rides it would land on
+/// a wrapped segment instead of the cell the user is typing at.
+pub fn dialog_inner_width(term_width: u16) -> u16 {
+    let options = dialog_overlay_options(1);
+    let rect = resolve_overlay_layout(&options, term_width, 1, 1);
+    rect.width.saturating_sub(4)
+}
+
+/// A badge in the bottom rule's **tail** (gh #407 §4.2): the mode an editor is
+/// in, where pi's `modal-editor.ts` writes it.
+pub type BottomBadge<'a> = (&'a str, Role);
+
+/// [`overlay_box`] with a badge in the bottom rule's tail.
+///
+/// The **placement** is pi's and is the whole point of the seam: the badge is
+/// not a new row (a row costs the user a line of their terminal for one word),
+/// it overwrites the bottom rule's tail - the mirror of the title, which sits in
+/// the top rule's left tail. The corners stay: an overwritten corner would leave
+/// the frame visually open, and a rule that stops short reads as a broken box.
+pub fn overlay_box_badged(
+    base: &mut [String],
+    width: u16,
+    height: u16,
+    title: &str,
+    body: &[String],
+    badge: Option<BottomBadge<'_>>,
+    theme: &Theme,
+) {
+    let options = dialog_overlay_options(height);
+    overlay_box_placed_with_badge(
+        base, width, height, title, body, theme, None, &options, badge,
+    );
 }
 
 /// The picker's layout options: one rule for the painter and the
@@ -281,6 +327,7 @@ pub fn overlay_box_picker(
         theme,
         selected,
         bottom_note.as_deref(),
+        None,
     );
     (start, end, windowed_height)
 }
@@ -297,6 +344,23 @@ fn overlay_box_placed(
     theme: &Theme,
     selected: Option<usize>,
     options: &lca_tui::engine::core::OverlayOptions,
+) {
+    overlay_box_placed_with_badge(
+        base, width, height, title, body, theme, selected, options, None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)] // the painter's shape, unchanged by the badge
+fn overlay_box_placed_with_badge(
+    base: &mut [String],
+    width: u16,
+    height: u16,
+    title: &str,
+    body: &[String],
+    theme: &Theme,
+    selected: Option<usize>,
+    options: &lca_tui::engine::core::OverlayOptions,
+    badge: Option<BottomBadge<'_>>,
 ) {
     // Gh #373 gap 3: **wrap first, then size.** The height used to come from
     // `body.len()` - the *unwrapped* line count - while the painter drew one row per
@@ -341,6 +405,7 @@ fn overlay_box_placed(
         theme,
         selected,
         bottom_note.as_deref(),
+        badge,
     );
 }
 
@@ -389,6 +454,7 @@ fn fit_caption(text: &str, inner: usize) -> String {
 /// The shared painter: a closed frame around pre-wrapped `(owner,
 /// line)` rows. `owner` is the body index for selection and mouse
 /// mapping (`usize::MAX` never matches a selection).
+#[allow(clippy::too_many_arguments)] // the painter's shape, unchanged by the badge
 fn overlay_box_placed_windowed(
     base: &mut [String],
     rect: &lca_tui::engine::core::Rect,
@@ -397,6 +463,7 @@ fn overlay_box_placed_windowed(
     theme: &Theme,
     selected: Option<usize>,
     bottom_note: Option<&str>,
+    badge: Option<BottomBadge<'_>>,
 ) {
     let w = rect.width as usize;
     let inner = w.saturating_sub(4);
@@ -414,14 +481,7 @@ fn overlay_box_placed_windowed(
         lines.push(line.clone());
         owner.push(*index);
     }
-    let bottom = match bottom_note {
-        Some(note) => {
-            let note = fit_caption(note, inner);
-            let note_w = visible_width(&note);
-            format!("╰─ {note} {}╯", "─".repeat(w.saturating_sub(note_w + 5)))
-        }
-        None => format!("╰{}╯", "─".repeat(w.saturating_sub(2))),
-    };
+    let bottom = bottom_rule(w, inner, bottom_note, badge, theme);
     lines.push(bottom);
     owner.push(usize::MAX);
 
@@ -470,6 +530,44 @@ fn overlay_box_placed_windowed(
             *base_line = format!("{before}{SEGMENT_RESET}{row_text}{SEGMENT_RESET}{after}");
         }
     }
+}
+
+/// The bottom frame rule: the clip note (if any) in its left tail, the badge
+/// (if any) in its right tail, corners kept.
+///
+/// Both captions take room from the rule *between* them; when the box is too
+/// narrow for both, the note wins - it reports lost content, and a mode badge is
+/// never worth hiding "… n more" for. The badge is styled in its own role, so it
+/// reads as a state and not as part of the frame.
+fn bottom_rule(
+    w: usize,
+    inner: usize,
+    note: Option<&str>,
+    badge: Option<BottomBadge<'_>>,
+    theme: &Theme,
+) -> String {
+    let note = note.map(|note| fit_caption(note, inner));
+    let left = match &note {
+        Some(note) if !note.is_empty() => format!("╰─ {note} "),
+        _ => "╰".to_string(),
+    };
+    let left_w = visible_width(&left);
+    // The badge takes the tail when there is room for it, a cell of rule beside
+    // it and the corner. When there is not, the **note** wins: it reports
+    // content the frame could not show, and a mode name is never worth hiding
+    // that for.
+    let badge = badge
+        .filter(|(label, _)| w >= left_w + visible_width(label) + 3)
+        .map(|(label, role)| (fit_caption(label, w.saturating_sub(left_w + 3)), role));
+    let right = match badge {
+        Some((label, role)) => format!("{}╯", theme.role(role)(&label)),
+        None => "╯".to_string(),
+    };
+    // Every cell of the rule, between the two captions: the width is the frame's,
+    // and the corners are never overwritten (pi's editors have no right corner to
+    // lose; this frame does).
+    let fill = w.saturating_sub(left_w + visible_width(&right));
+    format!("{left}{}{right}", "─".repeat(fill))
 }
 
 /// Splice an overlay segment into a base row at the seam (gh #238):

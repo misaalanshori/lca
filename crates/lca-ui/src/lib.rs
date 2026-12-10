@@ -34,6 +34,9 @@ mod chat_host_dialog;
 mod chat_hub;
 mod chat_jump;
 mod chat_keys;
+// Gh #407 §4.2: the modal editor (the app editor in a mode, its badge, and
+// the two-stage `Escape`).
+mod chat_modal_editor;
 // Gh #407: the tabbed questionnaire's chrome and key contract. Public because
 // `CUSTOM_ROW` is the one copy of the inline row's wording a cross-crate pin can
 // read (`tests/regressions/407-*` compares it with the extension's constant);

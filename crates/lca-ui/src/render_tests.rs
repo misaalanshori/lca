@@ -786,6 +786,55 @@ fn an_unbreakable_token_wider_than_the_box_wraps_and_the_box_accounts_for_it() {
     }
 }
 
+// Verifies: gh #407 §4.2 - **a badge and a clip note share the bottom rule**: the
+// note keeps its left tail, the badge takes the right one, the corners stay, and
+// the row is still exactly the box's width. Two captions on one rule is the only
+// case where the badge could push the note off - and the note is what reports
+// hidden content, so it must survive.
+#[test]
+fn a_badge_and_a_clip_note_share_the_bottom_rule() {
+    let mut base = vec![".".repeat(60); 24];
+    let body: Vec<String> = (0..40).map(|row| format!("row {row}")).collect();
+    overlay_box_badged(
+        &mut base,
+        60,
+        24,
+        "T",
+        &body,
+        Some((" NORMAL ", Role::Accent)),
+        &Theme::plain(),
+    );
+    let (_, frame) = painted_box(&base);
+    let (top, bottom) = frame.expect("both borders");
+    let row = strip_terminal_sequences(&base[bottom]);
+    // The box is a segment of a wider row; the rule is what is between its
+    // corners.
+    let start = row.find('╰').expect("a left corner");
+    let end = row.rfind('╯').expect("a right corner") + '╯'.len_utf8();
+    let rule = &row[start..end];
+    assert!(
+        rule.contains("more"),
+        "the clip note is still reported: {rule:?}"
+    );
+    assert!(
+        rule.contains(" NORMAL "),
+        "and the mode rides beside it: {rule:?}"
+    );
+    assert!(rule.starts_with("╰─ "), "note in the left tail: {rule:?}");
+    assert!(rule.ends_with('╯'), "corner kept: {rule:?}");
+    // The bottom rule is the top rule's width: two captions take room from the
+    // rule between the corners, never from the frame.
+    let top_row = strip_terminal_sequences(&base[top]);
+    let top_start = top_row.find('╭').expect("a top-left corner");
+    let top_end = top_row.rfind('╮').expect("a top-right corner") + '╮'.len_utf8();
+    assert_eq!(
+        visible_width(rule),
+        visible_width(&top_row[top_start..top_end]),
+        "both captions fit inside the frame's own width: {rule:?}"
+    );
+    assert!(bottom > top);
+}
+
 // Verifies: gh #373 gap 3 - **the picker's own two-pass path is the one that survives.**
 //
 // `overlay_box_picker` already wrapped for its window before this cycle (it counts

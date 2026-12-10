@@ -175,6 +175,7 @@ fn input_dialog_chat() -> crate::chat::Chat {
         selected: 0,
         input: String::new(),
         questionnaire: None,
+        modal_editor: None,
     });
     chat
 }
@@ -196,6 +197,7 @@ fn select_dialog_chat() -> crate::chat::Chat {
         selected: 0,
         input: String::new(),
         questionnaire: None,
+        modal_editor: None,
     });
     chat
 }
@@ -620,6 +622,7 @@ fn a_fieldless_surface_keeps_the_composers_marker_by_design() {
         selected: 0,
         input: String::new(),
         questionnaire: None,
+        modal_editor: None,
     });
     let frame = paint(&mut chat);
     assert_eq!(

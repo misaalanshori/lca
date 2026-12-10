@@ -40,10 +40,25 @@ pub fn drain_dialog(chat: &mut Chat, dialog_rx: &Receiver<DialogExchange>) -> bo
             // A multi-line editor opens **holding** its prefill (gh #407 §4.8):
             // the caller asked the user to edit that text, so a placeholder
             // would show them nothing to edit. Every other kind starts empty.
-            let input = match &exchange.dialog {
+            //
+            // Gh #407 §4.2: the editor is the app's editor in a mode, not a
+            // buffer. This is the **only** place one is constructed, and this
+            // module runs in the interface alone - the fence is that headless
+            // frontends answer the intent through the dialog contract and never
+            // reach here.
+            let modal_editor = match &exchange.dialog {
                 lca_protocol::UiDialog::Editor { prefill, .. } => {
-                    prefill.clone().unwrap_or_default()
+                    Some(crate::chat_modal_editor::ModalEditor::new(
+                        chat.keybindings.clone(),
+                        prefill.as_deref(),
+                    ))
                 }
+                _ => None,
+            };
+            let input = match &exchange.dialog {
+                // The editor's buffer lives in the editor itself now; `input`
+                // stays empty for that kind so no second copy can drift.
+                lca_protocol::UiDialog::Editor { .. } => String::new(),
                 _ => String::new(),
             };
             chat.world.overlays.set(DialogModal {
@@ -53,6 +68,7 @@ pub fn drain_dialog(chat: &mut Chat, dialog_rx: &Receiver<DialogExchange>) -> bo
                 selected: 0,
                 input,
                 questionnaire,
+                modal_editor,
             });
         }
         return true;
@@ -176,38 +192,22 @@ pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<A
                 }
             }
         }
-        // Gh #407 §4.8: the multi-line field. `Enter` is a newline here (that is
-        // the whole difference from `input`), so submit is the save chord - and
-        // the field is append-only, like every host capture box, so the caret
-        // sits at the end of the value.
+        // Gh #407 §4.2: the modal editor owns its keys. `Escape` is two-stage
+        // (leave the mode, then close), `Ctrl+S` submits, and every other key is
+        // the app editor's - including the ones this arm used to re-implement
+        // (arrows, kill ring, undo, paste).
         UiDialog::Editor { .. } => {
-            if let Some(text) = paste_text(data) {
-                modal.input.push_str(&text);
-                None
-            } else {
-                match key {
-                    Some("escape") => Some(DialogAnswer::Editor(None)),
-                    Some("ctrl+s") => Some(if modal.input.is_empty() {
-                        DialogAnswer::Editor(None)
-                    } else {
-                        DialogAnswer::Editor(Some(std::mem::take(&mut modal.input)))
-                    }),
-                    Some("enter") => {
-                        modal.input.push('\n');
-                        None
+            match modal.modal_editor.as_mut() {
+                Some(editor) => match editor.handle(data) {
+                    crate::chat_modal_editor::EditKey::Continue => None,
+                    crate::chat_modal_editor::EditKey::Submit(text) => {
+                        Some(DialogAnswer::Editor(Some(text)))
                     }
-                    Some("backspace") => {
-                        modal.input.pop();
-                        None
-                    }
-                    _ => match printable(data) {
-                        Some(text) => {
-                            modal.input.push_str(&text);
-                            None
-                        }
-                        None => None,
-                    },
-                }
+                    crate::chat_modal_editor::EditKey::Close => Some(DialogAnswer::Editor(None)),
+                },
+                // Unreachable: the drain builds one for this kind. A dismissal
+                // is the honest answer if it ever were reached.
+                None => Some(DialogAnswer::Editor(None)),
             }
         }
         UiDialog::Notify { .. } => Some(DialogAnswer::Notify),
