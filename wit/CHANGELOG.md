@@ -2,7 +2,7 @@
 
 ## 0.7 line
 
-Fourteen interface changes on this line: gh #634 (the questionnaire's answer shape,
+Fifteen interface changes on this line: gh #634 (the questionnaire's answer shape,
 below) is a **breaking** one that touches no guest export, gh #581 and gh #352 add
 cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
@@ -11,8 +11,9 @@ they run in, gh #353 (below) declares a tool's output schema, gh #149 (below) ty
 six closed vocabularies, gh #634 (below) gives a context transform the host's trust
 answer **and** gives `command` and `hooks-tool-result` the `state` import (the
 entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
-(below) adds a bounded stdout read to the `process` import, and gh #407 (below)
-opened the line with a host-import addition.
+(below) adds a bounded stdout read to the `process` import, gh #407 (below)
+opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
+dialog ladder's multi-line `editor` member.
 
 ### gh #407 §4.8: `ui-dialogs` gains `editor`
 

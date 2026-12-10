@@ -413,3 +413,28 @@ fn an_editor_answer_keeps_its_newlines() {
         "every line arrived, in order"
     );
 }
+
+// Verifies: gh #407 §4.8 - the exit release. `shutdown()` is what a close hook's
+// question meets at teardown: nobody can answer it, and the process is leaving,
+// so the wait ends **now** with the shut-down reason rather than at the
+// deadline. A row the sweep asked for: removing the cancel left the other rows
+// green, because every one of them answers before it matters.
+#[test]
+fn the_bridge_releases_a_question_at_exit() {
+    // A long budget on purpose: the deadline must not be what ends this wait,
+    // or the row would pass with `shutdown()` doing nothing at all.
+    let (ui, mut slot, mut rx) = bridge(Duration::from_secs(60));
+    let asker = std::thread::spawn(move || slot.confirm("go?", "a close hook asks"));
+    let _asked = next_record(&mut rx);
+    ui.shutdown();
+    let cancelled = next_record(&mut rx);
+    assert_eq!(cancelled["type"], "extension_ui_cancelled");
+    assert_eq!(
+        cancelled["reason"], SHUTTING_DOWN,
+        "the give-up names the exit, not the deadline"
+    );
+    assert!(
+        !asker.join().expect("the asker returns"),
+        "a question at exit answers the denied value"
+    );
+}
