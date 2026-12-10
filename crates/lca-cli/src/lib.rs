@@ -32,6 +32,9 @@ mod auth;
 pub mod bug;
 /// Secret-shaped string redaction for the bug bundle (gh #411 gap 3).
 pub mod bug_redact;
+/// The next-launch crash notice (gh #403 gap 5): the suspect, the changed-build
+/// refusal, and the way back.
+pub mod crash_notice;
 
 /// Debug tracing setup (gh #258): `--debug` / `--debug-wire`.
 pub mod debug;

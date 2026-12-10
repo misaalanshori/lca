@@ -178,6 +178,19 @@ fn the_resume_hint_has_exactly_one_formatter() {
         cli_close.contains("exit_resume_hint("),
         "the CLI exit path calls the shared formatter"
     );
+    // Gh #403 gap 5 (item 3 of the slice-4 audit): the crash notice is the third
+    // caller. It existed as a slot with no copy until the next-launch notice, so the
+    // question was "does the crash path use this formatter or its own string?" - the
+    // answer must be this one, and the row is the receipt.
+    let crash = read("crates/lca-cli/src/crash_notice.rs");
+    assert!(
+        crash.contains("lca_ui::resume_command::resume_command("),
+        "the crash notice calls the one formatter, not a second format!"
+    );
+    assert!(
+        !crash.contains("\"lca --resume") && !crash.contains("resume with: lca"),
+        "lca-cli/src/crash_notice.rs must not spell the command itself"
+    );
 }
 
 // Verifies: gh #403 gap 2 - **gate 1: a TTY.** A piped run must gain no bytes.

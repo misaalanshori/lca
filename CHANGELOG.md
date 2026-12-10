@@ -26,6 +26,21 @@ Dates are UTC.
   the `Ctrl+C` chord, and the tab case above.
 
 ### Added
+- **A crash now names a suspect, and a changed build refuses the `/bug` invitation**
+  (gh #403 gap 5). The panic hook already wrote a human `crash-*.log`; it now also
+  appends a machine record to `crashes.json` (five kept, seven days) carrying the
+  crashing build's whole `--version` text, the panic's message, the session that was
+  live, and **which extensions the crash text names**. The next launch shows the
+  newest unannounced record once, at the top of the transcript head, and says whether
+  a suspect is worth a command: `the crash names \`X\` - a suspect, not a verdict.
+  To test it: lca ext disable X, then rerun`. The rule is a frame **rooted in a crate
+  named after the extension** or a path under its install directory - never a
+  substring, so a host frame sharing a word does not blame an innocent extension. If
+  the running binary's `--version` text differs from the record's, the backtrace
+  describes code that is gone: the notice says which build it was, asks for a
+  reproduction on this one, and does **not** invite a `/bug` bundle - while offering
+  the way back through the same formatter the exit hint uses. `docs/usage.md` carries
+  the rule, the confidence wording and the refusal.
 - **Every paste route is classified by the same size rule, and `!` mode formats
   pasted paths for the shell** (gh #403 gap 3). A paste past 10 lines or 1000
   characters already became a `[paste #N …]` chip in the editor; two entry points

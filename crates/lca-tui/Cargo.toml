@@ -16,6 +16,10 @@ unicode-segmentation.workspace = true
 # transitively, so this adds an edge, not a crate — and it is the alternative to a
 # second decoder in the engine, which is the class this repo keeps closing.
 lca-protocol = { path = "../lca-protocol" }
+# gh #403 gap 5: the crash record store (`crashes.json`) is JSON because the
+# reader is a different crate. No new crate enters the binary: `lca-protocol`
+# already links serde_json (the same argument the dev-dependency below makes).
+serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

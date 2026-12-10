@@ -45,6 +45,10 @@ pub fn init_crash_context() {
         version: crate::version_static().to_string(),
         data_dir: crate::data_dir(),
         extensions: Vec::new(),
+        // Gh #403 gap 5: the interface installs the live-session source once its
+        // session cell exists (`tui/open.rs`); every path that never opens a
+        // session leaves it `None`, and the notice then names no session.
+        session: None,
     });
 }
 

@@ -478,6 +478,54 @@ you are not in. See [Personas](configuration.md#personas) for the fields.
 `/bug`'s bundle contains the transcript. It is written next to your
 project, not uploaded, and sharing it is a deliberate act.
 
+### After a crash: the suspect, and the build that tells you to stop
+
+An abnormal exit leaves two files under `~/.lca`: `crash-<pid>-<time>.log`, the
+human report (version, loaded extensions, suspects, location, message, frames) that
+`lca doctor` counts and you paste into an issue, and `crashes.json`, the machine
+record the **next launch** reads. The newest one is shown once, at the top of the
+transcript head, so it cannot be missed and cannot be repeated:
+
+```
+lca crashed 1 minute ago (2026-12-10 00:18 UTC): index out of bounds
+run /bug to report it
+the crash names `hooks-example` - a suspect, not a verdict. To test it: lca ext disable hooks-example, then rerun
+```
+
+**Suspects are suspects, not verdicts.** A crash names an extension when its text
+does one of two things: a backtrace frame is **rooted in a crate named after the
+extension** (its name with `-` written `_`), or the location or message carries a
+path under `~/.lca/extensions/<name>/`. Both say the extension was *on the stack* or
+*in the text* — not that it raised the panic, since host code it called can be the
+culprit — which is why the line says so and offers the one command that tests the
+hypothesis instead of a claim. A host frame that merely shares a word with an
+extension's name is **not** a match: `lca_tools::skills::collect` is not an
+extension called `skills`, because the rule matches the crate root and not a
+substring. The one command is `lca ext disable <name>`; `lca --no-extensions` skips
+them all for a run.
+
+**A notice about a build that is gone refuses the `/bug` invitation.** The record
+keeps the crashing process's whole `--version` text, and the next launch compares it
+with its own. If they differ — a new release, an unstable build's new commit, an ABI
+line move, or a binary for another target — the old backtrace describes code that is
+no longer running, so a bundle built from it would be evidence about the wrong code.
+The notice says so and asks for a reproduction on this build before `/bug`:
+
+```
+lca exited abnormally 2 hours ago (2026-12-10 00:18 UTC): index out of bounds
+the build has changed since that exit (0.7.0 then, 0.7.1 now), so the old backtrace describes code that is gone
+reproduce it on this build, then run /bug: resume that session with: lca --resume 1796830839991-cd78415a
+```
+
+That comparison is **enough** in this architecture, and the reason is structural: a
+sandboxed extension cannot appear in a host backtrace at all (a guest trap arrives as
+an error, is classified, and disables the extension), so no extension update can
+change the meaning of those frames — and the one native extension is linked into the
+binary, which makes its change a version change too. Five records are kept, seven
+days are enough to announce one, and the "resume that session" command comes from the
+same formatter the exit hint uses, so it names a session that is still on disk or it
+says nothing.
+
 ### What `/bug` scrubs, and what it cannot
 
 `/bug` stages a **scrubbed copy** of the session, shows you what is in it, and

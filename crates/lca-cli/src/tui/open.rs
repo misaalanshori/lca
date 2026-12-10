@@ -112,6 +112,27 @@ pub(super) fn open(
     // any turn runs and recorded once (gh #29, QA-004).
     crate::net_consent::attach_allow_hosts(&grants, cwd, allow_host, &store, &session)
         .map_err(|err| anyhow::anyhow!("{err}"))?;
+    // Gh #403 gap 5: the crash hook's session answer, installed **once** here
+    // because this is where the cell exists. A closure rather than the session's
+    // path, so a `/resume`, a `/tree` jump and a tab switch are all reflected at
+    // the moment a crash asks - three writers of `current_session` is how the
+    // fourth gets missed, and a copied path is stale exactly when it matters.
+    {
+        let live = current_session.clone();
+        lca_tui::set_crash_session_source(std::sync::Arc::new(move || {
+            let session = live.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            session
+                .log_path()
+                .is_file()
+                .then(|| session.dir().to_path_buf())
+        }));
+    }
+    // And the crash a *previous* run left unannounced: said here, at the top of
+    // the head, before the first frame, so it cannot be missed and cannot outlive
+    // its evidence (the read marks it announced).
+    for line in crate::crash_notice::startup_lines(&data, crate::version_static()) {
+        initial_head.push(line);
+    }
     Ok(Opened {
         _volatile: volatile,
         data,
