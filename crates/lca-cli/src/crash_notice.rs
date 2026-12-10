@@ -18,7 +18,7 @@
 //! 3. **how to get back** - the session the crash recorded, through
 //!    [`lca_ui::resume_command`], the same formatter the exit hint uses.
 //!
-//! Everything here is pure except [`take`], which reads and marks the record.
+//! Everything here is pure except `take`, which reads and marks the record.
 
 /// What one record says, given this process's build.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +226,13 @@ mod tests {
         assert!(!text.contains("suspect"), "{text}");
         assert!(!text.contains("ext disable"), "{text}");
         assert!(text.contains("run /bug to report it"), "{text}");
+        // And **nothing else**: the line count is what catches a "helpful" third line,
+        // which the two word checks above would let through.
+        assert_eq!(
+            notice.lines.len(),
+            2,
+            "the crash line and the /bug line, no suspect line at all: {text}"
+        );
     }
 
     // Verifies: gh #403 gap 5 item 2 - **a changed build refuses the /bug

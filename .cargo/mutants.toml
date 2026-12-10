@@ -74,7 +74,7 @@ exclude_globs = [
     "crates/lca-tools/src/pty/windows.rs", # ConPTY close: a missing drain deadlocks forever
     "crates/lca-permissions/src/owner_only.rs", # Win32 FFI: unviable or UB (moved here by gh #630)
     "crates/lca-tui/src/engine/sys.rs", # termios/ioctl FFI and the stdin read loop
-    "crates/lca-tui/src/engine/crash.rs", # the panic hook: a mutant hook eats the report
+    "crates/lca-tui/src/engine/crash.rs", # the panic hook: a mutant hook eats the report. Gh #403 gap 5 split the testable half into `crash_records.rs`, so this glob now covers the hook and the report text only - the matcher and the store are back in the sweep.
     "crates/lca-cli/src/sigpipe.rs", # one libc disposition call, no observable surface
     # Table data with no assertion surface: a mutated RGB triple or glyph is a
     # "survivor" no test should catch, and it crowds out the mutants that matter.

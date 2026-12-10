@@ -19,9 +19,11 @@ pub mod widgets;
 /// The crash restore (#96): install on every entry path so a panic
 /// leaves a usable terminal on every build profile.
 pub use engine::crash::{
-    CRASH_MAX_AGE_MS, CRASH_RECORDS_KEPT, CrashContext, CrashRecord, SessionSource,
-    read_crash_records, set_crash_context, set_crash_extensions, set_crash_session_source,
-    suspects_in, take_unnotified,
+    CrashContext, SessionSource, set_crash_context, set_crash_extensions, set_crash_session_source,
+};
+pub use engine::crash_records::{
+    CRASH_MAX_AGE_MS, CRASH_RECORDS_KEPT, CrashRecord, read_crash_records, suspects_in,
+    take_unnotified,
 };
 pub use engine::terminal::{
     install_panic_hook, install_panic_hook_with, panic_hook_installed, panic_restore_bytes,
