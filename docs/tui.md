@@ -122,9 +122,20 @@ back to a working terminal, because unwinding runs `Drop` too.
   the alt screen re-enters and recaptures the mouse. An in-flight pointer gesture
   (a scrollbar drag, a hover, a tooltip) is dropped: the release event that would
   have ended it is never coming.
-- **The transcript says so**: "handed the terminal to `$EDITOR`; restored". A
-  user whose screen came back mangled needs the name of the program that did it,
+- **The transcript says so**: "handed the terminal to `$EDITOR`; restored", and for
+  an interactive `!cmd` "handed the terminal to an interactive command; restored".
+  A user whose screen came back mangled needs the name of the program that did it,
   and this is the only place that knows it.
+
+**The second caller is `!cmd` (gh #407).** `HandoffKind::InteractiveCommand` runs a
+program the detector names (`!vim`, `!git add -p`, `!… | less`) or the user forces
+with `!i`, and it uses *this* guard rather than a second implementation. Two things
+are its own: the card opened before the spawn (`bash <cmd>`, collapsed, finished with
+the child's exit code and the time it held the terminal - its output went to the
+screen, so the card has no output rows), and the fact that a streamed run which wrote
+nothing and failed gets a one-line hint naming `!i` (the uncertain case, decided by
+evidence after the run rather than by a guess before it). The away/back bytes are
+shared with `$EDITOR` and are pinned once, by the rows in this section.
 
 ## Login: one generation, one surface (gh #637)
 

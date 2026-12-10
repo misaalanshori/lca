@@ -202,7 +202,11 @@ interactive `git` subcommand, a REPL, anything fullscreen. Those would either
 refuse (`vim: output is not to a terminal`) or stop and wait for keys that never
 arrive - a hang that looks like the agent is still working. `!` recognises them
 and **hands the terminal over**: the interface steps aside, the command runs with
-its own stdio, and the interface comes back with a card showing the exit code.
+its own stdio (stdin, stdout and stderr all the real terminal, which is what a
+fullscreen program checks before it will draw), and the interface comes back with
+a card. That card holds the command, its status, and **how long it held the
+terminal** - and no output rows, because the output went to the screen you were
+watching; a second copy would be a transcript of something you already read.
 
 ```
 !vim notes.txt        # the editor opens; :q returns you here
@@ -224,10 +228,36 @@ handoff:
 !i ./my-curses-tool    # runs with the terminal handed over
 ```
 
+**When the list gets it wrong, the card says what the evidence showed.** A
+program it does not know can still want a terminal, and then it either refuses the
+pipe (`my-repl: not a terminal`) or sits waiting for keys until you cancel it. Both
+leave the same shape - a run that wrote **nothing** and did not exit zero - so after
+one of those the card adds a line naming both ways forward:
+
+```
+`my-repl --serve` wrote nothing and did not succeed; if it needed the terminal,
+rerun it as `!i my-repl --serve` - plain `!` streams the output into the card
+```
+
+That is a hint after the fact, never a guess before it: a warning on every unlisted
+command would fire on `!ls`, and running unlisted commands fullscreen would break
+the streaming `!` exists for. Nothing is said when the command printed something -
+including an error - because then you already have the message in front of you.
+
+**A shell running a command is not a prompt.** `bash`/`sh`/`zsh` are on the list
+because a bare one is an interactive shell; `!sh -c 'ls'` runs and exits, so it
+streams like any other command. `bash -ic '…'` keeps the terminal: an interactive
+shell with a command still owns the keyboard.
+
 Inside a handed-over command `Ctrl+C` reaches the command, not the agent - it
 owns the terminal while it runs. If it ignores signals, kill it from another
 shell (`kill -9 -<pgid>` for a whole process group); the agent cannot offer a key
 of its own while the child holds the terminal.
+
+**A `!` line needs the interface.** It is the composer's syntax, so there is
+nothing for it to do in `-p`/`--mode json`/RPC runs: `lca -p "!vim notes.md"` sends
+that text to the **model** as a prompt, and no shell is started and no terminal is
+handed over, because there is no interface holding one.
 
 ## Work in more than one tab
 

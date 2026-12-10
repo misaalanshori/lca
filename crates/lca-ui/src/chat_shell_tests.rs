@@ -5,7 +5,7 @@
 //! *residual*: a command the list cannot classify, whose run leaves the shape both
 //! interactive failure modes leave behind.
 
-use super::uncertain_tty_hint;
+use super::{needs_tty, uncertain_tty_hint};
 
 // Verifies: gh #407 slice 2 - **a streamed run that showed nothing and did not
 // succeed names the opt-in.** The two shapes it covers are the ones the detector
@@ -68,4 +68,47 @@ fn the_hint_is_silent_for_every_ordinary_outcome() {
         uncertain_tty_hint("vim notes.md", false, 0).is_none(),
         "a command the detector already hands off gets no hint"
     );
+}
+
+// Verifies: gh #407 slice 2 - **a shell running a command is not a prompt.** `sh`,
+// `bash`, `zsh` and friends are on the list because a bare one is an interactive
+// shell; with `-c` it runs a command and exits, so its output belongs in the card.
+// The first version of the uncertain-case row found this: `! sh -c 'exit 1'` was
+// classified interactive and handed the terminal over.
+//
+// This row lives here rather than in `tests/regressions/407-interactive-shell-tty.rs`
+// (where the detector's other rows are) because `shell_runs_a_command` is
+// `chat_shell`'s own helper and `cargo mutants -p lca-ui` runs only this crate's
+// tests: the sweep left **eleven** survivors in it until the row moved beside the
+// code. Each conjunct of the flag test is exercised, so a flipped operator has
+// somewhere to land.
+#[test]
+fn a_shell_running_a_command_is_not_a_prompt() {
+    // Commands, not prompts.
+    for command in [
+        "sh -c 'exit 1'",
+        "bash -c 'ls -la'",
+        // A combined short flag with `c`: `-l` (login) and `-c` together.
+        "zsh -lc 'echo hi'",
+        "fish -c 'true'",
+    ] {
+        assert!(
+            !needs_tty(command),
+            "{command} writes and exits, so the card is where its output goes"
+        );
+    }
+    // Prompts: no arguments, a script argument, `-l`, `-i`, `--norc` (a `--` flag
+    // that happens to contain a `c`), a bare `-`, and `-ic` (an interactive shell
+    // running one command still owns the keyboard).
+    for command in [
+        "bash",
+        "bash script.sh",
+        "bash --norc",
+        "bash -",
+        "bash -l",
+        "zsh -i",
+        "sh -ic 'echo hi'",
+    ] {
+        assert!(needs_tty(command), "{command} is a prompt");
+    }
 }

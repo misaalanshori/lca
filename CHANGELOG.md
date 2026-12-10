@@ -26,6 +26,19 @@ Dates are UTC.
   the `Ctrl+C` chord, and the tab case above.
 
 ### Added
+- **An interactive `!` command hands the terminal over and comes back with a card
+  that says what happened** (gh #407 slice 2). The handoff itself is the `$EDITOR`
+  one (`HandoffKind::InteractiveCommand` through the same `TerminalOwnership`
+  guard), and a real-pane row now proves the child sees the terminal on **all
+  three** fds - the condition `vim`/`less` check before they will draw. Three
+  things are new: a **shell running a command is not a prompt** (`!sh -c 'ls'`
+  streams instead of taking the screen), the **uncertain case is decided by
+  evidence** - a streamed run that wrote nothing and did not exit zero gets a line
+  naming both ways forward (`!i <cmd>` to hand over, plain `!` to stream), so a
+  program the detector's conservative list does not know cannot hang silently
+  without saying why - and a manual `!cmd` card **keeps its clock** (it showed
+  `Elapsed …` while it ran and used to end with no duration at all). `docs/usage.md`
+  and `docs/tui.md` carry the rule, the card's contents and the `!i` escape.
 - **A crash now names a suspect, and a changed build refuses the `/bug` invitation**
   (gh #403 gap 5). The panic hook already wrote a human `crash-*.log`; it now also
   appends a machine record to `crashes.json` (five kept, seven days) carrying the
