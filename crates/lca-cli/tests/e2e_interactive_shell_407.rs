@@ -183,12 +183,18 @@ fn an_interactive_run_deposits_a_collapsed_card() {
 
     // The card row names the command, and the settled card carries a duration (it
     // showed `Elapsed …` while the child had the terminal).
+    //
+    // The needle is the **program**, not the whole command line: a card row is
+    // clipped at the pane width, and on macOS the sandbox path
+    // (`/private/var/folders/…`) is long enough to push the argument off the right
+    // edge - CI `48492419513` failed on `notes.md` while the card itself was
+    // correct. The program's file name is the command's identity and survives.
     let card_row = frame
         .lines()
-        .find(|row| row.contains("notes.md"))
+        .find(|row| row.contains("!bash") && row.contains("vim"))
         .unwrap_or_else(|| panic!("the card names the command:\n{frame}"));
     assert!(
-        card_row.contains("vim") || card_row.contains("notes.md"),
+        card_row.contains("vim"),
         "the command is the card's title: {card_row:?}"
     );
     assert!(
