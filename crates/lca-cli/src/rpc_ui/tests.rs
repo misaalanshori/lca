@@ -36,14 +36,11 @@ fn bridge(
 /// must fail **this assertion**, not park the test until the harness kills it.
 /// "The harness timed it out" says the box was busy; "no record within five
 /// seconds" says the bridge dropped it.
-fn next_record(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> serde_json::Value {
+fn next_line(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> String {
     let deadline = Instant::now() + RECORD_WAIT;
     loop {
         match rx.try_recv() {
-            Ok(line) => {
-                return serde_json::from_str(&line)
-                    .expect("every record is one JSON object per line");
-            }
+            Ok(line) => return line,
             Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
                 assert!(
                     Instant::now() < deadline,
@@ -56,6 +53,12 @@ fn next_record(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> serde_j
             }
         }
     }
+}
+
+/// The next record, parsed.
+fn next_record(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> serde_json::Value {
+    let line = next_line(rx);
+    serde_json::from_str(&line).expect("every record is one JSON object per line")
 }
 
 // Verifies: gh #407 §4.8 - the deadline a client is told is the deadline the
@@ -322,7 +325,7 @@ fn a_record_containing_u2028_is_not_split() {
         std::io::Cursor::new(format!("{first}\n{second}\n").into_bytes()),
         tx.clone(),
     );
-    let got = rx.blocking_recv().expect("the first record");
+    let got = next_line(&mut rx);
     assert_eq!(
         got, first,
         "the separator inside the string was not a split"
@@ -330,7 +333,7 @@ fn a_record_containing_u2028_is_not_split() {
     let parsed: serde_json::Value = serde_json::from_str(&got).expect("still valid JSON");
     assert_eq!(parsed["value"], payload, "the payload survived intact");
     assert_eq!(
-        rx.blocking_recv().expect("the second record"),
+        next_line(&mut rx),
         second,
         "the separator did not eat the record that followed"
     );
@@ -338,7 +341,7 @@ fn a_record_containing_u2028_is_not_split() {
     // The writer's half: a title carrying the same separators is one record.
     let (ui, mut slot, mut records) = bridge(SHORT);
     let asker = std::thread::spawn(move || slot.input("a\u{2028}b", Some("c\u{2029}d")));
-    let line = records.blocking_recv().expect("the request");
+    let line = next_line(&mut records);
     assert!(!line.contains('\n'), "one record, one line: {line:?}");
     let parsed: serde_json::Value = serde_json::from_str(&line).expect("valid JSON");
     assert_eq!(parsed["title"], "a\u{2028}b");
@@ -497,4 +500,67 @@ fn a_questionnaire_answer_crosses_with_its_typed_picks() {
         "a typed answer keeps its comma as one pick"
     );
     assert!(answers[1].picks[1].custom);
+}
+
+// Verifies: gh #407 §4.8 - the two pure builders the loop leans on, asserted
+// directly. `refusal` is the envelope a client's mistake comes back in (name the
+// command, the id and the reason), and `is_response` is the classifier that
+// decides whether a line answers a question or carries a command - a classifier
+// that answered `true` for everything would turn every command into a refused
+// response. The shard-3 sweep found both only exercised end to end, where the
+// filter could not see them.
+#[test]
+fn the_refusal_envelope_and_the_line_classifier_are_exact() {
+    let record: serde_json::Value =
+        serde_json::from_str(&refusal(Some("ui-9"), "no request is waiting")).expect("one record");
+    assert_eq!(record["type"], "response");
+    assert_eq!(record["command"], RESPONSE);
+    assert_eq!(record["success"], false);
+    assert_eq!(record["error"], "no request is waiting");
+    assert_eq!(
+        record["id"], "ui-9",
+        "the id it could not resolve rides back"
+    );
+    let anonymous: serde_json::Value =
+        serde_json::from_str(&refusal(None, "a line with no id")).expect("one record");
+    assert!(
+        anonymous.get("id").is_none(),
+        "a refusal for a line without an id does not invent one: {anonymous}"
+    );
+
+    assert!(is_response(&serde_json::json!({
+        "type": RESPONSE,
+        "id": "ui-1",
+        "value": "a",
+    })));
+    assert!(
+        !is_response(&serde_json::json!({"type": "prompt", "message": "hi"})),
+        "a command is not an answer"
+    );
+    assert!(
+        !is_response(&serde_json::json!({"type": REQUEST, "id": "ui-1"})),
+        "the host's own request is not an answer"
+    );
+    assert!(
+        !is_response(&serde_json::json!({"message": "no type at all"})),
+        "an unclassified line is a command, which the loop then answers as one"
+    );
+}
+
+// Verifies: gh #407 §4.8 - `{"value": null}` is an answer, not a bad line: the
+// documented way to pick nothing (`docs/headless.md`'s table says "one of
+// `options`, or `null`"). Refusing it would make a dismissal indistinguishable
+// from a client bug. Shard 3's survivor: nothing sent a null value.
+#[test]
+fn an_explicit_null_value_dismisses_the_question() {
+    let (ui, mut slot, mut rx) = bridge(SHORT);
+    let asker = std::thread::spawn(move || slot.select("Pick one", &["a".to_string()]));
+    let asked = next_record(&mut rx);
+    ui.answer(&serde_json::json!({"id": asked["id"], "value": null}))
+        .expect("a null value is a dismissal, not a refusal");
+    assert_eq!(
+        asker.join().expect("the asker returns"),
+        None,
+        "the caller reads a dismissal"
+    );
 }
