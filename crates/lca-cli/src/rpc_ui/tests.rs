@@ -13,6 +13,9 @@ use super::*;
 /// assertion in a second instead of parking the sweep for [`UI_TIMEOUT`].
 const SHORT: Duration = Duration::from_secs(2);
 
+/// How long a row waits for a record that should already be on its way.
+const RECORD_WAIT: Duration = Duration::from_secs(5);
+
 /// A bridge over a fresh slot, its event stream, and the caller's half of it.
 fn bridge(
     timeout: Duration,
@@ -27,10 +30,32 @@ fn bridge(
     (ui, slot, rx)
 }
 
-/// The next record as parsed JSON.
+/// The next record as parsed JSON, within [`RECORD_WAIT`].
+///
+/// A bounded wait on purpose: a mutant that stops a record from being emitted
+/// must fail **this assertion**, not park the test until the harness kills it.
+/// "The harness timed it out" says the box was busy; "no record within five
+/// seconds" says the bridge dropped it.
 fn next_record(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> serde_json::Value {
-    let line = rx.blocking_recv().expect("a record on the stream");
-    serde_json::from_str(&line).expect("every record is one JSON object per line")
+    let deadline = Instant::now() + RECORD_WAIT;
+    loop {
+        match rx.try_recv() {
+            Ok(line) => {
+                return serde_json::from_str(&line)
+                    .expect("every record is one JSON object per line");
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "no record on the stream within {RECORD_WAIT:?}"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                panic!("the event stream closed with no record")
+            }
+        }
+    }
 }
 
 // Verifies: gh #407 §4.8 - the deadline a client is told is the deadline the
