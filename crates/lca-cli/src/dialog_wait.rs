@@ -94,11 +94,25 @@ mod tests {
             "a cancelled frontend is noticed on the first poll, not after the deadline"
         );
 
+        // An expired deadline must give up **instead of waiting**, and "did not
+        // give up" is indistinguishable from "is still waiting" without a bound:
+        // the call runs on a worker so a mutant that drops the deadline check
+        // fails this assertion in two seconds rather than hanging until the
+        // harness kills it (which the mutation gate reports as a timeout, not a
+        // kill).
         let (_tx, rx) = std::sync::mpsc::sync_channel::<u8>(1);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done_tx.send(wait_for_answer_until(
+                &rx,
+                &CancelFlag::new(),
+                Some(Instant::now()),
+            ));
+        });
         assert_eq!(
-            wait_for_answer_until(&rx, &CancelFlag::new(), Some(Instant::now())),
-            None,
-            "an expired deadline gives up"
+            done_rx.recv_timeout(Duration::from_secs(2)),
+            Ok(None),
+            "an expired deadline gives up at once"
         );
     }
 
