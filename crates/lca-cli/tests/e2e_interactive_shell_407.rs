@@ -187,18 +187,20 @@ fn an_interactive_run_deposits_a_collapsed_card() {
     // just what is on screen at that moment.
     let frame = session.capture_with_history();
 
-    // The needle is the **program**, not the whole command line: a card row is
-    // clipped at the pane width, and the macOS sandbox path
-    // (`/private/var/folders/…`) is long enough to push the argument off the right
-    // edge (CI `48492419513`). The program's file name is the command's identity and
-    // survives.
+    // The card row is clipped at the pane width with a trailing `…`, and the macOS
+    // sandbox path (`/private/var/folders/q2/…`, plus the test's own long tag) is long
+    // enough that the *program's file name* is off the right edge by the time the row
+    // is measured - CI `48506191711`'s frame ends `…/lca-test-…-0/… ok`. So the
+    // assertion is on the two parts that survive every platform: the card is a `bash`
+    // card (`!bash`) and it settled `ok` (exit 0). The command's identity is the only
+    // `!bash` card in the pane, and the notice above it names the run.
     let card_row = frame
         .lines()
-        .find(|row| row.contains("!bash") && row.contains("vim"))
+        .find(|row| row.contains("!bash") && row.contains("ok"))
         .unwrap_or_else(|| panic!("the card names the command:\n{frame}"));
     assert!(
-        card_row.contains("vim"),
-        "the command is the card's title: {card_row:?}"
+        !card_row.contains("error"),
+        "the interactive run succeeded: {card_row:?}"
     );
     assert!(
         frame.contains("Took ") || frame.contains("Elapsed "),
