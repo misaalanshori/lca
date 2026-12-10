@@ -438,3 +438,63 @@ fn the_bridge_releases_a_question_at_exit() {
         "a question at exit answers the denied value"
     );
 }
+
+// Verifies: gh #407 §4.8 - the questionnaire crosses as its **typed** shape, both
+// ways: the questions go out with their headers/options/`multiple` flags, and the
+// answers come back as `picks`, each marked custom or not (gh #634's shape, which
+// is why a typed answer containing a comma is still one pick). A row the
+// shard-2 sweep asked for: `questionnaire -> None` survived every other row
+// because nothing drove this method over the wire at all.
+#[test]
+fn a_questionnaire_answer_crosses_with_its_typed_picks() {
+    let (ui, mut slot, mut rx) = bridge(SHORT);
+    let asker = std::thread::spawn(move || {
+        slot.questionnaire(
+            "Release check",
+            &[
+                Question {
+                    header: "Store".to_string(),
+                    prompt: "Which store?".to_string(),
+                    options: vec!["sqlite".to_string(), "postgres".to_string()],
+                    multiple: false,
+                },
+                Question {
+                    header: "Extras".to_string(),
+                    prompt: "Which extras?".to_string(),
+                    options: vec!["a".to_string(), "b".to_string()],
+                    multiple: true,
+                },
+            ],
+        )
+    });
+    let asked = next_record(&mut rx);
+    assert_eq!(asked["method"], "questionnaire");
+    assert_eq!(asked["title"], "Release check");
+    assert_eq!(asked["questions"][0]["header"], "Store");
+    assert_eq!(asked["questions"][0]["options"][1], "postgres");
+    assert_eq!(asked["questions"][1]["multiple"], true);
+
+    ui.answer(&serde_json::json!({
+        "id": asked["id"],
+        "answers": [
+            {"header": "Store", "picks": [{"text": "sqlite", "custom": false}]},
+            {"header": "Extras", "picks": [
+                {"text": "a", "custom": false},
+                {"text": "typed, with a comma", "custom": true},
+            ]},
+        ],
+    }))
+    .expect("typed answers resolve the request");
+    let answers = asker
+        .join()
+        .expect("the asker returns")
+        .expect("an answered questionnaire is not a dismissal");
+    assert_eq!(answers[0].header, "Store");
+    assert_eq!(answers[0].picks[0].text, "sqlite");
+    assert!(!answers[0].picks[0].custom);
+    assert_eq!(
+        answers[1].picks[1].text, "typed, with a comma",
+        "a typed answer keeps its comma as one pick"
+    );
+    assert!(answers[1].picks[1].custom);
+}
