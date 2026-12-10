@@ -24,6 +24,12 @@ pub struct ShellRun {
     /// transcript: the card was opened there, and a switch mid-run must not
     /// continue it in the tab the reader moved to.
     pub tab: usize,
+    /// Output bytes the card has received (gh #407 slice 2).
+    ///
+    /// Counted rather than read back from the transcript because the hint it feeds
+    /// asks exactly one question - "did this run show the user anything?" - and a
+    /// transcript query would be a second way to answer it.
+    pub output_bytes: usize,
 }
 
 /// The `/tree` filter vocabulary (gh #231): pi's `treeFilterMode`

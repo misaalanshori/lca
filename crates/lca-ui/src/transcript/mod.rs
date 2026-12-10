@@ -697,13 +697,36 @@ impl Transcript {
 
     /// Finish the most recent running tool call without touching its result
     /// (R4: a streamed `!`/`!!` card keeps what it already appended).
+    /// Finish the most recent running tool call and **keep its clock** (gh #407
+    /// slice 2).
+    ///
+    /// A manual `!cmd` card showed `Elapsed …` while it ran; a settled card with no
+    /// `duration_ms` renders neither that row nor a `Took` one, so finishing it used
+    /// to drop the only figure a command that held the terminal leaves behind. The
+    /// value comes from the card's own `started_at` - the same source the running row
+    /// reads - so there is no second clock (the #369 lesson).
+    ///
+    /// The streamed `!` path and the interactive handoff both finish here, and a
+    /// model tool's own reported duration is set by [`Self::finish_tool_full`]
+    /// instead, so this never overwrites one that is already recorded.
     pub fn finish_tool_status(&mut self, status: ToolStatus) {
         self.invalidate_cache();
         for entry in self.entries.iter_mut().rev() {
-            if let Entry::Tool { status: s, .. } = entry
+            if let Entry::Tool {
+                status: s,
+                duration_ms,
+                started_at,
+                ..
+            } = entry
                 && *s == ToolStatus::Running
             {
                 *s = status;
+                if duration_ms.is_none()
+                    && let Some(started) = started_at
+                {
+                    *duration_ms =
+                        Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+                }
                 return;
             }
         }

@@ -891,6 +891,7 @@ fn a_shell_run_badges_working() {
     chat.shell = Some(crate::chat_pickers::ShellRun {
         output: rx,
         cancel: std::sync::Arc::new(|| {}),
+        output_bytes: 0,
         command: "echo hi".to_string(),
         excluded: false,
         tab: 0,
@@ -954,6 +955,7 @@ fn progress_arms_for_compaction_and_shell_runs() {
     chat.shell = Some(crate::chat_pickers::ShellRun {
         output: rx,
         cancel: std::sync::Arc::new(|| {}),
+        output_bytes: 0,
         command: "echo hi".to_string(),
         excluded: false,
         tab: 0,

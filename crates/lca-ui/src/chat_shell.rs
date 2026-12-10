@@ -97,6 +97,7 @@ impl Chat {
         self.shell = Some(ShellRun {
             output: rx,
             cancel,
+            output_bytes: 0,
             command: command.to_string(),
             excluded,
             // Gh #635: the card just opened in the live tab, so that tab owns
@@ -123,6 +124,8 @@ impl Chat {
         } else {
             ToolStatus::Error
         };
+        // Gh #407 slice 2: the card kept an `Elapsed` clock while the child held
+        // the terminal; `finish_tool_status` keeps the time rather than dropping it.
         self.transcript.finish_tool_status(status);
         let code = code.map_or("signalled".to_string(), |c| format!("exit {c}"));
         self.say(format!("ran an interactive command - {code}"));
@@ -162,6 +165,9 @@ impl Chat {
         {
             match event {
                 crate::state::ShellEvent::Chunk(chunk) => {
+                    if let Some(shell) = self.shell.as_mut() {
+                        shell.output_bytes += chunk.len();
+                    }
                     self.transcript.append_tool_output(&chunk);
                     changed = true;
                 }
@@ -184,12 +190,73 @@ impl Chat {
                 } else {
                     ""
                 };
+                let code_is_zero = code == Some(0);
                 let code = code.map_or("signalled".to_string(), |c| format!("exit {c}"));
                 self.say(format!("ran `{}` - {code}{suffix}", shell.command));
+                // Gh #407 slice 2: the uncertain case, decided (§ below). A
+                // streamed run that showed nothing and did not succeed may be a
+                // command that wanted the terminal and refused a pipe - or waited
+                // for keys until the user cancelled it. Saying so names both ways
+                // forward without guessing first.
+                if let Some(hint) =
+                    uncertain_tty_hint(&shell.command, code_is_zero, shell.output_bytes)
+                {
+                    self.say(hint);
+                }
             }
         }
         changed
     }
+}
+
+/// The one-line hint a **streamed** `!` run earns when it ended having shown the
+/// user nothing and not succeeding (gh #407 slice 2).
+///
+/// # The uncertain case, decided
+///
+/// The detector ([`needs_tty`]) is deliberately conservative: its list holds
+/// programs whose *primary mode* is the terminal, and everything else streams.
+/// The residual case is the one the list cannot cover - an obscure REPL, a
+/// bespoke curses tool, a wrapper the head parser does not unwrap - and there are
+/// exactly two wrong answers: **guess interactive** (which runs `git log`
+/// fullscreen when the user wanted its output, the feature `!` exists for) and
+/// **guess streamed** (which is today's behaviour: the program either refuses a
+/// pipe or waits for keys that never arrive, and the interface keeps drawing
+/// through both, so the user cannot tell "slow" from "wedged").
+///
+/// So the decision is neither guess: **stream, then say what the evidence
+/// showed.** A run that wrote zero bytes *and* did not exit zero is the shape both
+/// failures leave behind (`vim: output is not to a terminal`, `less: not a
+/// terminal`, a REPL that sat waiting until the user cancelled it), and the hint
+/// names both ways forward. `!ls`, `!grep`, and every ordinary command produce
+/// output or exit zero, so this cannot fire on the streaming majority - which is
+/// the property a pre-run warning could not have.
+///
+/// pi reaches this case differently and the difference is worth stating: its
+/// `interactive-shell` example is a pure list match with no uncertain state at
+/// all (`shouldBeInteractive` is a boolean), a command off the list streams, and a
+/// *listed* command under print/RPC mode answers `(interactive commands require
+/// TUI)` instead of running. LCA keeps the list, keeps the opt-in, and answers the
+/// residual with evidence after the fact.
+#[must_use]
+pub fn uncertain_tty_hint(command: &str, exited_zero: bool, output_bytes: usize) -> Option<String> {
+    if exited_zero || output_bytes > 0 {
+        return None;
+    }
+    let command = command.trim();
+    if command.is_empty() {
+        return None;
+    }
+    // `!i` already forces the handoff, so a hint about it would be advice the user
+    // has taken. The caller only reaches here for a streamed run, but keeping the
+    // guard here means the function cannot mislead if it is called elsewhere.
+    if needs_tty(command) {
+        return None;
+    }
+    Some(format!(
+        "`{command}` wrote nothing and did not succeed; if it needed the terminal, \
+         rerun it as `!i {command}` - plain `!` streams the output into the card"
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -459,6 +526,16 @@ fn program_needs_tty(program: &str, args: &[String]) -> bool {
         "powershell",
     ];
     if REPLS.contains(&name) {
+        // A **shell running a command** is not a prompt. `sh -c 'ls'` writes its
+        // output and exits, so handing it the terminal would take the screen for a
+        // command whose output belongs in the card - the false positive this list
+        // is supposed to avoid, in the one family where it is common (`!sh -c …`
+        // is how a user reaches a construct they cannot type through the composer).
+        // `-c` is the flag; `-ic`/`-li`-without-`c` keep the terminal because a
+        // login or interactive shell *is* a prompt.
+        if shell_runs_a_command(args) {
+            return false;
+        }
         return true;
     }
 
@@ -475,6 +552,22 @@ fn program_needs_tty(program: &str, args: &[String]) -> bool {
     }
 
     false
+}
+
+/// Whether a shell's arguments say "run this and exit" (`-c`), rather than "be a
+/// prompt" (`-i`, `-l`, or nothing).
+///
+/// Combined short flags count (`-lc 'cmd'`), and `-i` wins over `-c`: `bash -ic
+/// 'cmd'` is an interactive shell that runs one command, which is still a prompt
+/// with a keyboard.
+fn shell_runs_a_command(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        arg.starts_with('-')
+            && !arg.starts_with("--")
+            && arg.len() > 1
+            && arg.contains('c')
+            && !arg.contains('i')
+    })
 }
 
 /// `git`'s prompting subcommands.
@@ -562,3 +655,7 @@ mod detection_tests {
         assert_eq!(without_force("vim"), "vim");
     }
 }
+
+#[cfg(test)]
+#[path = "chat_shell_tests.rs"]
+mod tests;

@@ -279,6 +279,7 @@ fn a_shell_runs_output_lands_on_the_tab_that_started_it() {
     chat.shell = Some(crate::chat_pickers::ShellRun {
         output: rx,
         cancel: std::sync::Arc::new(|| {}),
+        output_bytes: 0,
         command: "echo hi".to_string(),
         excluded: false,
         tab: 0,

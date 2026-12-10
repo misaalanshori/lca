@@ -245,6 +245,31 @@ fn a_wrapper_prefix_does_not_hide_the_program() {
     }
 }
 
+// Verifies: gh #407 slice 2 - **a shell running a command is not a prompt.** `sh`,
+// `bash`, `zsh` and friends are on the list because a bare one is an interactive
+// shell; with `-c` it runs a command and exits, so its output belongs in the card.
+// The first version of the uncertain-case row found this: `! sh -c 'exit 1'` was
+// classified interactive and handed the terminal over.
+#[test]
+fn a_shell_running_a_command_is_not_a_prompt() {
+    for command in [
+        "sh -c 'exit 1'",
+        "bash -c 'ls -la'",
+        "zsh -lc 'echo hi'",
+        "fish -c 'true'",
+    ] {
+        assert!(
+            !needs_tty(command),
+            "{command} writes and exits, so the card is where its output goes"
+        );
+    }
+    // The prompt cases stay interactive: no arguments, `-l`, `-i`, and `-ic` (an
+    // interactive shell that runs one command still owns the keyboard).
+    for command in ["bash", "bash -l", "zsh -i", "sh -ic 'echo hi'"] {
+        assert!(needs_tty(command), "{command} is a prompt");
+    }
+}
+
 // Verifies: gh #407 - **the ordinary case stays piped**, which is the regression
 // pin the brief asks for. Every one of these must keep streaming into the
 // transcript card; making them interactive would break the feature `!` exists
