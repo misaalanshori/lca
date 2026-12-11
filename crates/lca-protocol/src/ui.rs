@@ -496,3 +496,71 @@ impl SharedUiHost {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
+
+#[cfg(test)]
+mod ui_host_tests {
+    use super::SharedUiHost;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Verifies: gh #407 §4.4 - the slot delivers each installed callback to
+    // its own import, and the two do not cross. A host that wired `close_modal`
+    // to the redraw callback would look fine until a guest closed its modal and
+    // the loop painted instead.
+    #[test]
+    fn the_slot_delivers_both_callbacks_to_their_own_import() {
+        let slot = SharedUiHost::default();
+        let redraws = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let count = redraws.clone();
+        slot.install_redraw(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let count = closes.clone();
+        slot.install_close_modal(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+
+        slot.request_redraw();
+        slot.request_redraw();
+        slot.close_modal();
+        assert_eq!(redraws.load(Ordering::SeqCst), 2, "redraw reaches redraw");
+        assert_eq!(closes.load(Ordering::SeqCst), 1, "close reaches close");
+    }
+
+    // Verifies: gh #407 §4.4's headless fence - an empty slot answers both
+    // imports without panicking. There is no frame to ask for, and that is a
+    // normal state rather than an error.
+    #[test]
+    fn an_empty_slot_answers_both_imports() {
+        let slot = SharedUiHost::default();
+        slot.request_redraw();
+        slot.close_modal();
+        assert!(
+            !format!("{slot:?}").contains("redraw: true"),
+            "nothing is installed, and the debug view says so"
+        );
+    }
+
+    // Verifies: a re-install replaces the previous callback (a resumed
+    // interface does this after a handoff) rather than fanning out to both, and
+    // the debug view reflects the installed state.
+    #[test]
+    fn a_reinstall_replaces_the_callback() {
+        let slot = SharedUiHost::default();
+        let first = Arc::new(AtomicUsize::new(0));
+        let second = Arc::new(AtomicUsize::new(0));
+        let count = first.clone();
+        slot.install_redraw(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let count = second.clone();
+        slot.install_redraw(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        slot.request_redraw();
+        assert_eq!(first.load(Ordering::SeqCst), 0, "the old one is gone");
+        assert_eq!(second.load(Ordering::SeqCst), 1, "the new one answers");
+        assert!(format!("{slot:?}").contains("redraw: true"));
+    }
+}
