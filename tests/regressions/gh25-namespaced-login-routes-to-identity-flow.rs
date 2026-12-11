@@ -112,6 +112,7 @@ fn chat(seams: &Seams) -> Chat {
         keybinding_error: None,
         render_regions: None,
         ui_events: None,
+        ui_host: lca_protocol::ui::SharedUiHost::default(),
         update_notice: None,
         login: Some(Arc::new(move |target: &str| {
             options_seams.record(format!("options:{target}"));

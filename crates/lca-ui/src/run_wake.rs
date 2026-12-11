@@ -933,3 +933,74 @@ mod frame_clock_tests {
         );
     }
 }
+
+/// A one-bit coalescing latch for a producer with no payload (gh #407
+/// §4.4's `request-redraw`).
+///
+/// The contract is the asymmetry [`Waker`] already documents: losing a
+/// request is a missed frame, while a duplicate is a render. So [`set`]
+/// returns `true` only for the first request in a window (the caller wakes
+/// the loop on that one), and [`take`] clears the window when the loop acts
+/// on it. Ten requests inside one tick are one wake and one frame.
+///
+/// [`set`]: Latch::set
+/// [`take`]: Latch::take
+#[derive(Debug, Default)]
+pub struct Latch {
+    pending: std::sync::atomic::AtomicBool,
+}
+
+impl Latch {
+    /// Record a request. `true` means this was the first since the last
+    /// [`take`](Self::take), so the caller should wake the loop.
+    pub fn set(&self) -> bool {
+        !self.pending.swap(true, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Consume the window's requests. `true` means at least one arrived
+    /// since the last take.
+    pub fn take(&self) -> bool {
+        self.pending
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod latch_tests {
+    use super::Latch;
+
+    // Verifies: gh #407 §4.4 - ten `request-redraw()` calls in one tick are
+    // one frame. The latch is what the interface installs as the import's
+    // callback: only the first request wakes the loop, and the loop takes
+    // the window once, so the frame scheduler is asked for one frame.
+    #[test]
+    fn ten_redraw_requests_in_one_tick_produce_one_frame() {
+        let latch = Latch::default();
+        let wakes: usize = (0..10).filter(|_| latch.set()).count();
+        assert_eq!(wakes, 1, "only the first request in the window wakes");
+        assert!(latch.take(), "the loop sees the pending request once");
+        assert!(!latch.take(), "and the window is empty afterwards");
+
+        // The other half, counted the way the loop counts frames: one
+        // request per tick is one requested frame, and an empty latch is
+        // none. A `FrameClock` is the real consumer of `take`.
+        let mut frames = crate::run_wake::FrameClock::new();
+        let mut painted = 0;
+        for _ in 0..10 {
+            latch.set();
+        }
+        if latch.take() {
+            frames.request_stream();
+        }
+        let now = std::time::Instant::now();
+        if frames.render(now) {
+            painted += 1;
+            frames.mark_rendered(now);
+        }
+        assert_eq!(painted, 1, "ten requests paint one frame");
+        if latch.take() {
+            frames.request_stream();
+        }
+        assert!(!frames.render(std::time::Instant::now()));
+    }
+}

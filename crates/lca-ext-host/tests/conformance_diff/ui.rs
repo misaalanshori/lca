@@ -406,3 +406,83 @@ fn the_questionnaire_answers_agree_across_modes() {
     assert_eq!(asking(&wasm), "questionnaire: dismissed");
     assert_eq!(asking(&native), "questionnaire: dismissed");
 }
+
+// Verifies: gh #407 §4.4 - `request-redraw` and `close-modal` are **linked and
+// delivered**, which they were not before: the `ui` interface was declared in
+// `wit/` but never registered in the linker, so a guest that called it could
+// not load at all. Ten calls in one event reach the interface ten times; the
+// coalescing that makes them one frame belongs to the interface's latch (its
+// own row), because the host slot carries no frame.
+#[tokio::test]
+async fn the_ambient_redraw_import_reaches_the_interface() {
+    use lca_ext_host::{ExtHost, ExtensionLimits};
+    use lca_protocol::UiInput;
+    use lca_protocol::ui::SharedUiHost;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let fixture = Fixture::new("diff-ui-redraw");
+    let slot = SharedUiHost::default();
+    let redraws = Arc::new(AtomicUsize::new(0));
+    let closes = Arc::new(AtomicUsize::new(0));
+    let count = redraws.clone();
+    slot.install_redraw(Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+    let count = closes.clone();
+    slot.install_close_modal(Arc::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+    let mut host = ExtHost::new(
+        ExtensionLimits {
+            memory_bytes: 64 * 1024 * 1024,
+            fuel_per_call: 100_000_000,
+            log_limit_bytes: 4096,
+        },
+        fixture.env(),
+    )
+    .with_ui_host(slot);
+    let wasm = host.load(FIXTURE, MANIFEST).expect("load wasm mode");
+
+    wasm.on_ui_event(
+        "panel",
+        &UiInput::Key {
+            key: "request-redraw".into(),
+        },
+    )
+    .expect("the import is linked and callable");
+    assert_eq!(redraws.load(Ordering::SeqCst), 10, "every call arrives");
+    wasm.on_ui_event(
+        "panel",
+        &UiInput::Key {
+            key: "close-modal".into(),
+        },
+    )
+    .expect("close-modal is linked too");
+    assert_eq!(closes.load(Ordering::SeqCst), 1);
+}
+
+// Verifies: gh #407 §4.4's headless fence - with no interface mounted the slot
+// is empty and both imports are no-ops. The host still answers normally, which
+// is what a headless/print/JSON run needs; it just has no frame to ask for.
+#[tokio::test]
+async fn a_headless_host_answers_the_ambient_imports_as_no_ops() {
+    use lca_ext_host::{ExtHost, ExtensionLimits};
+    use lca_protocol::UiInput;
+
+    let fixture = Fixture::new("diff-ui-redraw-headless");
+    let mut host = ExtHost::new(
+        ExtensionLimits {
+            memory_bytes: 64 * 1024 * 1024,
+            fuel_per_call: 100_000_000,
+            log_limit_bytes: 4096,
+        },
+        fixture.env(),
+    );
+    let wasm = host.load(FIXTURE, MANIFEST).expect("load wasm mode");
+    for key in ["request-redraw", "close-modal"] {
+        let effect = wasm
+            .on_ui_event("panel", &UiInput::Key { key: key.into() })
+            .expect("a no-op, not a refusal");
+        assert_eq!(effect, lca_protocol::UiEffect::None);
+    }
+}

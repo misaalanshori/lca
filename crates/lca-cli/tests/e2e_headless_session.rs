@@ -474,3 +474,35 @@ fn piped_stdin_prepends_the_first_prompt() {
         "stdin prepends in pi order"
     );
 }
+
+// Verifies: gh #407 §4.4's steward fence - a headless run mounts no region. The
+// fixture declares all four `ui` regions and its footer carries the vocabulary
+// page ("NOT A PROMPT", the hostile span), so if the run composed chrome into
+// its output the assertion below would see it. Headless has no frame: the
+// region exports are never pulled, and the ambient imports are no-ops.
+#[test]
+fn a_headless_run_mounts_no_region() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("plain answer"))]));
+    let box_ = sandbox("headless-no-region");
+    box_.install_component(
+        "conformance",
+        include_str!("../../../extensions/conformance/extension.toml"),
+        include_bytes!("../../../extensions/conformance/fixtures/tool-world.wasm"),
+    );
+    let out = box_.run(Some(&mock), &["--model", "zen-free", "-p", "hello"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.trim(), "plain answer", "only the model's answer");
+    for chrome in ["NOT A PROMPT", "ui-example", "status-line", "footer"] {
+        assert!(
+            !stdout.contains(chrome),
+            "no region row reaches headless output ({chrome}): {stdout:?}"
+        );
+    }
+}

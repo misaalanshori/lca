@@ -247,23 +247,33 @@ impl Chat {
 
         // Extension footer regions (FR-UI-1) ride with the fixed part of
         // the frame: they are status, not history.
+        //
+        // Gh #407 §4.4: the **region** is capped at three lines, not three
+        // lines per extension - the catalog's row cap is what the dock's
+        // layout arithmetic reserved, so two extensions cannot grow the dock
+        // by composing. Registry order decides who fills it first, and the
+        // cap is the host's (a guest cannot spend more rows by returning
+        // more). Each line is cut to the frame width here, for the same
+        // reason: a long row is elided, never wrapped into a second one.
         if let Some(render) = &self.world.options.render_regions {
-            for (_name, tree) in render("footer") {
-                for line in widget_lines(
-                    &tree.nodes,
-                    &crate::ext_widgets::widget_ctx(
-                        &self.theme,
-                        "footer",
-                        width as usize,
-                        &self.world.ext_scroll,
-                    ),
-                )
+            let lines = render("footer")
                 .into_iter()
+                .flat_map(|(_name, tree)| {
+                    widget_lines(
+                        &tree.nodes,
+                        &crate::ext_widgets::widget_ctx(
+                            &self.theme,
+                            "footer",
+                            width as usize,
+                            &self.world.ext_scroll,
+                        ),
+                    )
+                })
                 .take(3)
-                {
-                    transcript.push((self.theme.dim)(&line));
-                }
-            }
+                .map(|line| {
+                    truncate_to_width(&(self.theme.dim)(&line), width as usize, "…", false)
+                });
+            transcript.extend(lines);
         }
 
         let mut dock = Vec::new();

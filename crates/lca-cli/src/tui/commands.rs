@@ -147,6 +147,7 @@ impl Ui {
             invoke_command,
             render_regions: self.render_regions.clone(),
             ui_events: self.ui_events.clone(),
+            ui_host: self.shared_ui.clone(),
             update_notice: Some(self.update_notice.clone()),
             login: Some(self.login_options()),
             pick_login: Some(self.login_pick()),

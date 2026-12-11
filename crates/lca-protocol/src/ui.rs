@@ -409,3 +409,90 @@ pub enum UiEffect {
     /// Submit a prompt.
     SubmitPrompt(String),
 }
+
+/// One callback the interface installs for the extension host (gh #407
+/// §4.4's ambient regions).
+///
+/// `Arc`, not `Box`, so the slot is `Clone` and every clone reaches the one
+/// callback; `Send + Sync` because a guest call runs on a blocking thread.
+pub type UiCallback = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// The `lca:host/ui` callbacks, shared between the interface and the
+/// extension host for the session's lifetime (gh #407 §4.4).
+///
+/// This is the ambient half of the `ui` capability: `render(region)` is a
+/// **pull** the host makes per frame, so a guest whose async work lands
+/// between frames calls `request-redraw()` to ask for the next one. The
+/// interface installs the callbacks when its loop starts; with none
+/// installed every call is a no-op, which is the headless/print/JSON
+/// answer (there is no frame to request) and the state during startup
+/// before the loop exists.
+///
+/// The slot carries **no state**, only delivery: coalescing belongs to the
+/// interface's frame scheduler, so ten requests inside one tick become one
+/// frame rather than ten.
+#[derive(Clone, Default)]
+pub struct SharedUiHost {
+    inner: std::sync::Arc<std::sync::Mutex<UiHostCallbacks>>,
+}
+
+/// The installed callbacks. `None` is "nobody is listening", which is a
+/// normal state rather than an error.
+#[derive(Default)]
+struct UiHostCallbacks {
+    redraw: Option<UiCallback>,
+    close_modal: Option<UiCallback>,
+}
+
+impl std::fmt::Debug for SharedUiHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        f.debug_struct("SharedUiHost")
+            .field("redraw", &inner.redraw.is_some())
+            .field("close_modal", &inner.close_modal.is_some())
+            .finish()
+    }
+}
+
+impl SharedUiHost {
+    /// Install the interface's redraw ask. A second install replaces the
+    /// first, which is what a resumed interface does after a handoff.
+    pub fn install_redraw(&self, callback: UiCallback) {
+        self.lock().redraw = Some(callback);
+    }
+
+    /// Install the interface's close-modal ask.
+    pub fn install_close_modal(&self, callback: UiCallback) {
+        self.lock().close_modal = Some(callback);
+    }
+
+    /// The guest asked for a frame. No-op when no interface is mounted.
+    pub fn request_redraw(&self) {
+        let callback = self
+            .lock()
+            .redraw
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(|| {}));
+        callback();
+    }
+
+    /// The guest asked to close the modal it opened. No-op when no
+    /// interface is mounted.
+    pub fn close_modal(&self) {
+        let callback = self
+            .lock()
+            .close_modal
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(|| {}));
+        callback();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, UiHostCallbacks> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}

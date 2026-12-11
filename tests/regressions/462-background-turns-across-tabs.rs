@@ -78,6 +78,7 @@ fn tabbed_options() -> UiOptions {
         keybinding_error: None,
         render_regions: None,
         ui_events: None,
+        ui_host: lca_protocol::ui::SharedUiHost::default(),
         update_notice: None,
         login: None,
         complete_login: None,

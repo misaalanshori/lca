@@ -46,6 +46,7 @@ impl Ui {
             &config,
             self.shared_prompt.clone(),
             self.shared_dialogs.clone(),
+            self.shared_ui.clone(),
             &self.grants,
             &self.store,
             &self.current_session,

@@ -431,6 +431,7 @@ pub(super) fn load_registry(
     config: &Config,
     shared_prompt: SharedPrompt,
     shared_dialogs: lca_permissions::SharedDialogs,
+    shared_ui: lca_protocol::ui::SharedUiHost,
     grants: &Arc<Mutex<GrantStore>>,
     store: &Arc<SessionStore>,
     session_cell: &Arc<Mutex<Session>>,
@@ -452,6 +453,7 @@ pub(super) fn load_registry(
         config,
         shared_prompt,
         shared_dialogs,
+        shared_ui,
         grants,
         Arc::new(move || {
             let session = stats_session

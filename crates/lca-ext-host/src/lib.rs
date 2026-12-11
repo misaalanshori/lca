@@ -240,6 +240,8 @@ struct HostState {
     log_limit: usize,
     cap: Arc<Capabilities>,
     dialogs: SharedDialogs,
+    /// The interface's ambient-ui callbacks (gh #407 §4.4).
+    ui_host: lca_protocol::ui::SharedUiHost,
     /// The tool registry surface (gh #77): installed per handle by
     /// the running turn, read by the `tools` import from blocking
     /// threads. Empty outside a turn; the import refuses without it.
@@ -323,6 +325,10 @@ fn build_engine() -> Result<Engine, LoadError> {
 pub struct ExtHost {
     limits: ExtensionLimits,
     env: Arc<HostEnvironment>,
+    /// The interface's `lca:host/ui` callbacks (gh #407 §4.4). Empty until
+    /// the interface installs them, so a host with no frame (headless,
+    /// print, JSON) answers `request-redraw` as a no-op.
+    ui_host: lca_protocol::ui::SharedUiHost,
     /// The host environment the `env` capability resolves against (gh #170).
     /// `None` means the real process environment, which is what a running
     /// host uses; a test supplies a map so a grant can be exercised without
@@ -340,6 +346,7 @@ impl ExtHost {
         ExtHost {
             limits,
             env,
+            ui_host: lca_protocol::ui::SharedUiHost::default(),
             env_vars: None,
             freshness: None,
         }
@@ -355,6 +362,22 @@ impl ExtHost {
     /// extension-only host without a session should do.
     pub fn with_freshness(mut self, freshness: Arc<lca_tools::FileFreshnessTracker>) -> ExtHost {
         self.freshness = Some(freshness);
+        self
+    }
+
+    /// Resolve the `env` capability against a supplied map instead of the
+    /// process environment (gh #170). Tests use this so a grant is exercised
+    /// by the row that cares about it, rather than by a process-wide variable
+    /// every parallel row would also see.
+    /// Share the interface's ambient-ui callbacks with every handle this host
+    /// loads (gh #407 §4.4).
+    ///
+    /// The slot starts empty and the interface installs into it when its loop
+    /// starts, so a load that precedes the first frame needs no ordering
+    /// between the two. With no interface the slot is a no-op, which is the
+    /// headless answer.
+    pub fn with_ui_host(mut self, ui_host: lca_protocol::ui::SharedUiHost) -> ExtHost {
+        self.ui_host = ui_host;
         self
     }
 
@@ -492,6 +515,17 @@ impl ExtHost {
             |state| state,
         )
         .map_err(|err| LoadError::Link(format!("completion imports: {err}")))?;
+        // Gh #407 §4.4: the `ui` world's ambient imports. Declared since the
+        // world existed but never linked, so a guest that actually called
+        // `request-redraw` could not load at all. Linked unconditionally,
+        // like `completion` and `trust`: the manifest grant decides what the
+        // guest may render, and the slot's emptiness decides whether a
+        // redraw has a frame to reach.
+        lca_ext_abi::host::ui::lca::host::ui::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|err| LoadError::Link(format!("ui imports: {err}")))?;
         // Gh #634: the `context-transform` world's trust answer and one-line
         // notice. Imported by that world alone, so nothing else's
         // `add_to_linker` defines it; always granted (asking whether the
@@ -641,6 +675,7 @@ impl ExtHost {
                 compaction,
                 context_transform,
                 ui,
+                ui_host: self.ui_host.clone(),
                 serve_http,
                 ui_regions: manifest.ui_regions.clone(),
                 declared_specs: Mutex::new(std::collections::HashMap::new()),
@@ -715,6 +750,9 @@ struct Inner {
     compaction: Option<CompactionPre<HostState>>,
     context_transform: Option<ContextTransformPre<HostState>>,
     ui: Option<UiPre<HostState>>,
+    /// The interface's ambient-ui callbacks (gh #407 §4.4), cloned into every
+    /// store so `request-redraw` reaches the session's live loop.
+    ui_host: lca_protocol::ui::SharedUiHost,
     /// The manifest's granted ui regions (the host only asks these).
     ui_regions: Vec<lca_protocol::UiRegion>,
     /// The tool specs this host declared, by name (gh #353, ADR-0053): written
@@ -920,6 +958,7 @@ impl Inner {
                 log_limit: self.limits.log_limit_bytes,
                 cap: self.cap.clone(),
                 dialogs: self.dialogs.clone(),
+                ui_host: self.ui_host.clone(),
                 trusted: self.trusted.clone(),
                 notices: self.notices.clone(),
                 tools_view: self.tools_view.clone(),

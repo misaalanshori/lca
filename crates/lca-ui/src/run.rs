@@ -757,6 +757,31 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
     // lives on the clock, which decides *when* a frame is allowed - it is still the only
     // thing that decides *whether* one is needed, so there is no second paint path.
     let mut frames = crate::run_wake::FrameClock::new();
+    // Gh #407 §4.4: the ambient imports are **delivery**, so the loop installs
+    // two one-bit latches instead of trusting the guest with a repaint. The
+    // first request in a window wakes the loop; every later one in the same
+    // tick is absorbed by the latch, and the loop asks the frame scheduler
+    // once - ten `request-redraw()` calls are one frame, never ten. With no
+    // interface the slot stays empty and the import is a no-op (headless).
+    let redraw = std::sync::Arc::new(crate::run_wake::Latch::default());
+    let close_modal = std::sync::Arc::new(crate::run_wake::Latch::default());
+    {
+        let ui_host = chat.world.options.ui_host.clone();
+        let latch = redraw.clone();
+        let wake = waker.clone();
+        ui_host.install_redraw(std::sync::Arc::new(move || {
+            if latch.set() {
+                wake.wake();
+            }
+        }));
+        let latch = close_modal.clone();
+        let wake = waker.clone();
+        ui_host.install_close_modal(std::sync::Arc::new(move || {
+            if latch.set() {
+                wake.wake();
+            }
+        }));
+    }
     // The very first frame is not paced and not part of either tier: the loop has painted
     // nothing, so the terminal (and an adopted early terminal, which may already have had
     // keys replayed into it) needs a first full paint before any input arrives.
@@ -778,6 +803,18 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         // latency at worst, never a hang.
         if crate::run_terminal::hangup_requested(&terminal) {
             break 'main lca_tui::engine::signals::EXIT_CODE;
+        }
+        // Gh #407 §4.4: a guest's async work asked for a frame, or to close the
+        // modal it opened. Both are one-bit latches, so a burst coalesces into
+        // this iteration's single frame request.
+        if redraw.take() {
+            frames.request_stream();
+        }
+        if close_modal.take() {
+            chat.world
+                .overlays
+                .clear::<crate::overlays::ExtensionModal>();
+            frames.request_stream();
         }
         // Turn lifecycle (R16: `TurnState` owns the running turn).
         if turns.reap(&mut chat) {

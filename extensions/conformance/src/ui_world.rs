@@ -82,6 +82,23 @@ impl RenderGuest for UiWasm {
 
 impl InteractionGuest for UiWasm {
     fn handle(region: lca::ext::types::UiRegion, input: WasmInput) -> WasmEffect {
+        // Gh #407 §4.4: the ambient imports, exercised by the fixture so the
+        // host's linker is proven to satisfy them. Ten calls in one event is
+        // deliberate: the interface must coalesce them into one frame.
+        if region == lca::ext::types::UiRegion::Panel
+            && let WasmInput::Key(key) = &input
+        {
+            if key == "request-redraw" {
+                for _ in 0..10 {
+                    lca::host::ui::request_redraw();
+                }
+                return WasmEffect::None;
+            }
+            if key == "close-modal" {
+                lca::host::ui::close_modal();
+                return WasmEffect::None;
+            }
+        }
         let input = match input {
             WasmInput::Key(key) => lca_protocol::UiInput::Key { key },
             WasmInput::Submit(text) => lca_protocol::UiInput::Submit { text },

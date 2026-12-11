@@ -238,6 +238,7 @@ pub(super) fn run(cmd: &AuthCmd, allow_host: &[String]) -> i32 {
         &config,
         shared_prompt,
         lca_permissions::SharedDialogs::default(),
+        lca_protocol::ui::SharedUiHost::default(),
         &grants,
         stats,
         &std::env::temp_dir(),

@@ -65,12 +65,14 @@ pub(crate) fn installed_environment(
 /// (FR-EXT-11), and an installed extension should win over the copy in
 /// the binary. A broken record warns and skips: one bad install must
 /// not cost the user their agent.
+#[allow(clippy::too_many_arguments)] // one more explicit than a regroup: every arg is used once, at one call site.
 pub fn load_installed(
     registry: &mut lca_core::ExtensionRegistry,
     cwd: &std::path::Path,
     log_limit_bytes: usize,
     prompt: lca_permissions::SharedPrompt,
     dialogs: lca_permissions::SharedDialogs,
+    ui_host: lca_protocol::ui::SharedUiHost,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
     freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
 ) {
@@ -93,7 +95,8 @@ pub fn load_installed(
             log_limit_bytes,
         },
         env,
-    );
+    )
+    .with_ui_host(ui_host);
     if let Some(freshness) = freshness {
         host = host.with_freshness(freshness);
     }
@@ -130,6 +133,7 @@ pub fn load_extra(
     log_limit_bytes: usize,
     prompt: lca_permissions::SharedPrompt,
     dialogs: lca_permissions::SharedDialogs,
+    ui_host: lca_protocol::ui::SharedUiHost,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
     paths: &[std::path::PathBuf],
     freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
@@ -137,8 +141,15 @@ pub fn load_extra(
     if paths.is_empty() {
         return;
     }
-    let mut host =
-        crate::project_ext::guest_host(cwd, log_limit_bytes, prompt, dialogs, grants, freshness);
+    let mut host = crate::project_ext::guest_host(
+        cwd,
+        log_limit_bytes,
+        prompt,
+        dialogs,
+        ui_host,
+        grants,
+        freshness,
+    );
     for path in paths {
         // Resolve from the working directory, like `@file` does.
         let full = if path.is_absolute() {

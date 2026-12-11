@@ -211,9 +211,18 @@ pub(super) fn resolve_model_id(
 }
 
 /// The extension render-region view (FR-UI-1's pull table).
-pub(super) fn region_renderer(registry: Arc<ExtensionRegistry>) -> Option<RegionRenderer> {
+///
+/// Gh #407 §4.4 (the lease): the closure reads the **live** registry cell,
+/// not a snapshot. `/reload` swaps the cell, so a disabled or replaced
+/// extension stops occupying its region on the very next pull; capturing the
+/// startup `Arc` left the old chrome drawn forever, which is a stale lease by
+/// any reading.
+pub(super) fn region_renderer(
+    registry: Arc<Mutex<Arc<ExtensionRegistry>>>,
+) -> Option<RegionRenderer> {
     Some(std::sync::Arc::new(
         move |region: &str| -> Vec<(String, lca_protocol::WidgetTree)> {
+            let registry = crate::lock(&registry).clone();
             registry
                 .enabled()
                 .filter(|handle| handle.ui_regions().iter().any(|r| r == region))
@@ -229,12 +238,17 @@ pub(super) fn region_renderer(registry: Arc<ExtensionRegistry>) -> Option<Region
     ) as RegionRenderer)
 }
 
-/// The extension ui-event router (FR-UI-6's only source).
-pub(super) fn region_interactor(registry: Arc<ExtensionRegistry>) -> Option<RegionInteractor> {
+/// The extension ui-event router (FR-UI-6's only source). Same live cell as
+/// [`region_renderer`], so a `/reload` moves keys to the fresh handles with
+/// the chrome.
+pub(super) fn region_interactor(
+    registry: Arc<Mutex<Arc<ExtensionRegistry>>>,
+) -> Option<RegionInteractor> {
     Some(std::sync::Arc::new(
         move |region: &str,
               input: &lca_protocol::UiInput|
               -> Option<(String, lca_protocol::UiEffect)> {
+            let registry = crate::lock(&registry).clone();
             registry
                 .enabled()
                 .filter(|handle| handle.ui_regions().iter().any(|r| r == region))
@@ -246,4 +260,115 @@ pub(super) fn region_interactor(registry: Arc<ExtensionRegistry>) -> Option<Regi
                 })
         },
     ) as RegionInteractor)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The region view's lease (gh #407 §4.4): per-extension identity, a
+    //! disabled extension leaving its region, and a `/reload` cell swap
+    //! reaching the very next pull.
+
+    use super::{ExtensionRegistry, region_renderer};
+    use lca_ext_abi::{DeliveryMode, ExtensionDispatch, World};
+    use lca_protocol::{CommandSpec, DispatchError, ToolCall, ToolResult, ToolSpec, WidgetTree};
+    use std::sync::Arc;
+
+    /// One extension that answers a region with a single line naming itself.
+    struct Stub {
+        name: String,
+        text: String,
+    }
+
+    impl ExtensionDispatch for Stub {
+        fn name(&self) -> &str {
+            &self.name
+        }
+        fn delivery(&self) -> DeliveryMode {
+            DeliveryMode::Native
+        }
+        fn worlds(&self) -> Vec<World> {
+            vec![World::Ui]
+        }
+        fn tool_specs(&self) -> Result<Vec<ToolSpec>, DispatchError> {
+            Ok(Vec::new())
+        }
+        fn execute_tool<'a>(
+            &'a self,
+            _call: &'a ToolCall,
+        ) -> lca_ext_abi::DispatchFuture<'a, Result<ToolResult, DispatchError>> {
+            Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
+                extension: self.name.clone(),
+                world: "tool",
+            })))
+        }
+        fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
+            Ok(Vec::new())
+        }
+        fn invoke_command(
+            &self,
+            _name: &str,
+            _argument: &str,
+        ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
+            Ok(Vec::new())
+        }
+        fn ui_regions(&self) -> Vec<String> {
+            vec!["status-line".to_string()]
+        }
+        fn render(&self, region: &str) -> Result<Option<WidgetTree>, DispatchError> {
+            if region != "status-line" {
+                return Ok(None);
+            }
+            Ok(Some(WidgetTree {
+                nodes: vec![lca_protocol::Widget::Text {
+                    content: self.text.clone(),
+                    role: "default".to_string(),
+                }],
+            }))
+        }
+    }
+
+    fn stub(name: &str) -> Arc<dyn ExtensionDispatch> {
+        Arc::new(Stub {
+            name: name.to_string(),
+            text: format!("{name} ok"),
+        })
+    }
+
+    // Verifies: gh #407 §4.4 - identity is per extension (both rows arrive,
+    // neither replaces the other); disabling one through the live registry
+    // takes its region with it; and the `/reload` cell swap reaches the very
+    // next pull instead of leaving the startup handles drawn forever.
+    #[test]
+    fn a_disabled_extension_takes_its_region_with_it() {
+        let mut registry = ExtensionRegistry::new();
+        registry.register(stub("one"));
+        registry.register(stub("two"));
+        let cell = Arc::new(std::sync::Mutex::new(Arc::new(registry)));
+        let render = region_renderer(cell.clone()).expect("the view exists");
+
+        let rows = render("status-line");
+        let text: Vec<&str> = rows
+            .iter()
+            .map(|(_, tree)| match &tree.nodes[0] {
+                lca_protocol::Widget::Text { content, .. } => content.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(text, vec!["one ok", "two ok"], "both rows arrive");
+
+        crate::lock(&cell).set_enabled("one", false);
+        let names: Vec<String> = render("status-line")
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, vec!["two"], "the disabled region is gone");
+
+        // `/reload` swaps the registry Arc in the cell; the view must read the
+        // new one. An empty registry is the sharpest form: no stale rows.
+        *crate::lock(&cell) = Arc::new(ExtensionRegistry::new());
+        assert!(
+            render("status-line").is_empty(),
+            "the replaced registry is what the next pull asks"
+        );
+    }
 }

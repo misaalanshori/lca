@@ -746,6 +746,7 @@ pub(super) fn list_models_command(
         &config,
         shared_prompt,
         lca_permissions::SharedDialogs::default(),
+        lca_protocol::ui::SharedUiHost::default(),
         &grants,
         stats,
         &std::env::temp_dir(),

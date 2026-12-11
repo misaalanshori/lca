@@ -800,6 +800,11 @@ pub struct UiOptions {
     pub render_regions: Option<RegionRenderer>,
     /// User interactions routed to extensions (FR-UI-6's only source).
     pub ui_events: Option<RegionInteractor>,
+    /// The interface's ambient-ui callbacks (gh #407 §4.4): the slot the
+    /// extension host calls `request-redraw` and `close-modal` through. The
+    /// loop installs into it when it starts; empty is the no-op a headless
+    /// run wants.
+    pub ui_host: lca_protocol::ui::SharedUiHost,
     /// The background update check's finding, set once a check finds a
     /// newer release (FR-CFG-6; the status line reads it every frame).
     pub update_notice: Option<std::sync::Arc<std::sync::OnceLock<String>>>,

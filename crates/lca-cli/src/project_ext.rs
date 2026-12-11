@@ -143,6 +143,7 @@ pub fn load_project_local(
     log_limit_bytes: usize,
     prompt: lca_permissions::SharedPrompt,
     dialogs: lca_permissions::SharedDialogs,
+    ui_host: lca_protocol::ui::SharedUiHost,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
     freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
 ) {
@@ -160,7 +161,15 @@ pub fn load_project_local(
     for warning in &warnings {
         eprintln!("warning: {warning}");
     }
-    let mut host = guest_host(cwd, log_limit_bytes, prompt, dialogs, grants, freshness);
+    let mut host = guest_host(
+        cwd,
+        log_limit_bytes,
+        prompt,
+        dialogs,
+        ui_host,
+        grants,
+        freshness,
+    );
     // Enablement is the registry's job (`apply_enablement` prunes
     // `Some(false)` after every load); the loader only gates trust.
     for candidate in found {
@@ -182,6 +191,7 @@ pub(crate) fn guest_host(
     log_limit_bytes: usize,
     prompt: lca_permissions::SharedPrompt,
     dialogs: lca_permissions::SharedDialogs,
+    ui_host: lca_protocol::ui::SharedUiHost,
     grants: &std::sync::Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
     freshness: Option<std::sync::Arc<lca_tools::FileFreshnessTracker>>,
 ) -> lca_ext_host::ExtHost {
@@ -193,7 +203,8 @@ pub(crate) fn guest_host(
             log_limit_bytes,
         },
         env,
-    );
+    )
+    .with_ui_host(ui_host);
     // Gh #628: the session's freshness record, so an extension's `fs_read`
     // satisfies the built-in `edit`'s gate and vice versa. `None` for the
     // callers with no session (extension install, `--list-models`, auth).

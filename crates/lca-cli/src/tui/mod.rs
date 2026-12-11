@@ -255,6 +255,10 @@ pub(crate) struct Ui {
     /// The dialog router extensions ask through (gh #124), kept so
     /// `/reload` reuses it instead of orphaning the slot.
     shared_dialogs: lca_permissions::SharedDialogs,
+    /// The ambient-ui callbacks the extension host asks through (gh #407
+    /// §4.4). Created once per session and shared with every load, so
+    /// `request-redraw` reaches the one live loop across `/reload`.
+    shared_ui: lca_protocol::ui::SharedUiHost,
     /// The CLI `--yolo` flag, re-applied when settings reload.
     yolo: bool,
     /// The interface's session-lifetime prompt sender: published into
@@ -566,6 +570,10 @@ impl Ui {
             slot: dialog_slot.clone(),
             shutdown: shutdown_flag.clone(),
         })));
+        // Gh #407 §4.4: the ambient half. Empty until `run` installs the
+        // loop's callbacks, which is why the load below can precede the first
+        // frame without an ordering rule.
+        let shared_ui = lca_protocol::ui::SharedUiHost::default();
 
         // Gh #160: this session's temp dir resolves here, from this
         // session - creation failures fail startup, never silently.
@@ -578,6 +586,7 @@ impl Ui {
             &config,
             shared_prompt.clone(),
             shared_dialogs.clone(),
+            shared_ui.clone(),
             &grants,
             &store,
             &current_session,
@@ -760,8 +769,8 @@ impl Ui {
         // The ui view over the registry: only handles that declared
         // regions register here (FR-UI-1's pull table; deny-by-default
         // comes from ui_regions returning empty).
-        let render_regions = region_renderer(registry.clone());
-        let ui_events = region_interactor(registry.clone());
+        let render_regions = region_renderer(registry_cell.clone());
+        let ui_events = region_interactor(registry_cell.clone());
 
         // E5: name the login preset when one was stored, else the extension.
         let identity = crate::stored_provider_preset(&data, &provider_name)
@@ -845,6 +854,7 @@ impl Ui {
             proposals,
             shared_prompt,
             shared_dialogs: shared_dialogs.clone(),
+            shared_ui,
             yolo,
             prompt_slot,
             dialog_slot,

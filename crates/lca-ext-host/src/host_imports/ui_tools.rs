@@ -223,6 +223,25 @@ impl lca_ext_abi::host::tool_catalog::lca::host::tools::Host for HostState {
     }
 }
 
+/// The `ui` world's ambient imports (gh #407 §4.4): the push half of the
+/// pull-only region model.
+///
+/// Both calls are delivery, not state: the interface installed a callback per
+/// session, and the slot's emptiness is the headless fence. A guest calls
+/// `request_redraw` after its own async work changes what `render(region)`
+/// would answer - never per frame, because the interface pulls every frame
+/// anyway and a per-frame request is gh #389's bug. Coalescing belongs to the
+/// interface's frame scheduler, so ten requests in one tick are one frame.
+impl lca_ext_abi::host::ui::lca::host::ui::Host for HostState {
+    fn request_redraw(&mut self) {
+        self.ui_host.request_redraw();
+    }
+
+    fn close_modal(&mut self) {
+        self.ui_host.close_modal();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -638,6 +638,7 @@ pub(crate) async fn setup(
         &config,
         shared_prompt.clone(),
         shared_dialogs.clone(),
+        lca_protocol::ui::SharedUiHost::default(),
         &grants,
         Arc::new(move || crate::tui::session_stats(&stats_store, &stats_session)),
         &temp_dir,
