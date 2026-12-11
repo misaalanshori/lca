@@ -510,3 +510,110 @@ fn the_screen_mode_row_writes_through_its_own_hook() {
         "the config writer was not used for it"
     );
 }
+
+// Verifies: gh #397 §4.3 - **each queued key remembers its own previous value.**
+// Two rows changed before one flush is not a corner case (walking down the list
+// and pressing `Enter` twice is the ordinary way to use it), and a failed flush
+// has to restore each row to *its* value - not to whichever row happened to be
+// queued first, which is what a lookup that does not compare keys returns.
+#[test]
+fn two_queued_rows_restore_their_own_values() {
+    let (mut chat, _writes) = setting_chat(
+        vec![
+            row("ui.color", "auto", "default", &["auto", "never"]),
+            row(
+                "ui.fullscreen_wheel_lines",
+                "2",
+                "user file",
+                &["1", "2", "3"],
+            ),
+        ],
+        Err("read-only file system".to_string()),
+    );
+
+    chat.handle_key("\r"); // ui.color: auto -> never
+    chat.handle_key("\x1b[B"); // down to the wheel row
+    chat.handle_key("\r"); // wheel: 2 -> 3
+    assert_eq!(
+        picked(&chat, "ui.color").map(|(value, _)| value),
+        Some("never".to_string())
+    );
+    assert_eq!(
+        picked(&chat, "ui.fullscreen_wheel_lines").map(|(value, _)| value),
+        Some("3".to_string())
+    );
+
+    chat.flush_pending_settings();
+
+    assert_eq!(
+        picked(&chat, "ui.color"),
+        Some(("auto".to_string(), "default".to_string())),
+        "the first row is back to what the file holds"
+    );
+    assert_eq!(
+        picked(&chat, "ui.fullscreen_wheel_lines"),
+        Some(("2".to_string(), "user file".to_string())),
+        "and the second row is back to *its* value, not the first row's"
+    );
+}
+
+// Verifies: gh #397 §4.3 - **a wizard's two steps remember their own values.** The
+// wizard's rows live in the overlay stack (it has no picker in hand), so its
+// snapshots come from `mark_setting_chosen`, which has to find the entry for *its*
+// key: a lookup that does not compare keys hands the second step the first step's
+// previous value, and a failed flush then restores it onto the wrong row.
+#[test]
+fn a_wizards_two_steps_restore_their_own_values() {
+    let (mut chat, _writes) = setting_chat(
+        vec![
+            row("ui.color", "auto", "default", &["auto", "never"]),
+            row("thinking", "low", "user file", &["low", "high"]),
+        ],
+        Err("read-only file system".to_string()),
+    );
+    let mut wizard = crate::chat_pickers::SteppedWizard::new(
+        "ui.color",
+        vec![
+            crate::chat_pickers::WizardStep {
+                key: "ui.color".to_string(),
+                label: "Color".to_string(),
+                value: "auto".to_string(),
+                values: vec!["auto".to_string(), "never".to_string()],
+            },
+            crate::chat_pickers::WizardStep {
+                key: "thinking".to_string(),
+                label: "Thinking".to_string(),
+                value: "low".to_string(),
+                values: vec!["low".to_string(), "high".to_string()],
+            },
+        ],
+    );
+    wizard.choose("never");
+    wizard.step_forward();
+    wizard.choose("high");
+    chat.world.overlays.set(wizard);
+
+    chat.handle_key("\r"); // the last step: commit both
+    assert_eq!(
+        picked(&chat, "ui.color").map(|(value, _)| value),
+        Some("never".to_string()),
+        "both steps are on their rows first"
+    );
+    assert_eq!(
+        picked(&chat, "thinking").map(|(value, _)| value),
+        Some("high".to_string())
+    );
+
+    chat.flush_pending_settings();
+
+    assert_eq!(
+        picked(&chat, "ui.color"),
+        Some(("auto".to_string(), "default".to_string())),
+        "the first step is back to what the file holds"
+    );
+    assert_eq!(
+        picked(&chat, "thinking"),
+        Some(("low".to_string(), "user file".to_string())),
+        "and the second step is back to *its* value"
+    );
+}
