@@ -282,9 +282,10 @@ So:
 2. the row is updated **in place**, so the value is on screen before anything is
    written, and `Chat::flush_pending_settings` queues one write per key (a burst of
    cycles is one write of the value the reader stopped on);
-3. the loop calls the flush **after** the paint - never before it - and the flush
-   re-reads the rows once, so the source column (`[user file]`) catches up with
-   the file rather than with the keypress.
+3. the loop calls the flush **after** the paint - never before it - and re-reads
+   the rows once for the writes that landed, so the source column (`[user file]`)
+   catches up with the file rather than with the keypress. A write that failed is
+   not re-read at all: the file did not move, so neither does the row.
 
 **A failed write is not hidden by the optimistic value.** The writer answers
 `Result`; when it says no, the row goes back to what the file holds and the reader

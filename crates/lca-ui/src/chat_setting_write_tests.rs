@@ -340,3 +340,173 @@ fn an_empty_queue_flushes_to_nothing() {
             .is_empty()
     );
 }
+
+// Verifies: gh #397 §4.3 - **an inline edit commits through the same queue.** A
+// free-text row applies on `Enter` the way a cycle applies on `Enter`/`Space`:
+// the row shows the buffer, the write waits for the flush, and `Escape` before it
+// applies nothing (so the queue is empty too).
+#[test]
+fn a_free_text_edit_commits_through_the_queue_and_escape_does_not() {
+    for (keys, expected) in [
+        (
+            vec!["\r", "source ~/x", "\r"],
+            Some("source ~/x".to_string()),
+        ),
+        (vec!["\r", "source ~/x", "\u{1b}"], None),
+    ] {
+        let (mut chat, writes) = setting_chat(
+            vec![row("shell.command_prefix", "", "default", &[])],
+            Ok(()),
+        );
+        for key in keys {
+            match key {
+                // A whole word is typed one character at a time, the way the
+                // editor sees it.
+                "\r" | "\u{1b}" => {
+                    chat.handle_key(key);
+                }
+                typed => {
+                    for ch in typed.chars() {
+                        chat.handle_key(&ch.to_string());
+                    }
+                }
+            }
+        }
+        match expected {
+            Some(value) => {
+                assert_eq!(
+                    picked(&chat, "shell.command_prefix").map(|(value, _)| value),
+                    Some(value.clone()),
+                    "the edited value is on the row before the write"
+                );
+                assert!(chat.has_pending_settings(), "and the write is queued");
+                chat.flush_pending_settings();
+                assert_eq!(
+                    writes
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .as_slice(),
+                    &[("shell.command_prefix".to_string(), Some(value))],
+                    "the edit lands through the shared writer"
+                );
+            }
+            None => {
+                assert!(
+                    !chat.has_pending_settings(),
+                    "an escaped edit queues nothing"
+                );
+                assert!(
+                    writes
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .is_empty(),
+                    "and writes nothing"
+                );
+            }
+        }
+    }
+}
+
+// Verifies: gh #397 §4.3 - **the first remembered value is the one a failure puts
+// back.** Two choices for one key before the flush coalesce into one write; the
+// row a failed write restores is the value the **file** held, not the value of
+// the keystroke before the last one - which is what the reader would see if the
+// snapshot were taken per choice.
+#[test]
+fn a_failed_burst_restores_the_value_the_file_held() {
+    let (mut chat, _writes) = setting_chat(
+        vec![row("ui.color", "auto", "default", &["auto", "never"])],
+        Err("read-only file system".to_string()),
+    );
+
+    chat.handle_key("\r"); // auto -> never
+    chat.handle_key("\r"); // never -> auto (the cycle wraps)
+    chat.flush_pending_settings();
+    assert_eq!(
+        picked(&chat, "ui.color"),
+        Some(("auto".to_string(), "default".to_string())),
+        "the file's value, not the intermediate stop"
+    );
+}
+
+// Verifies: gh #397 §4.3 - **a wizard step's failed write puts its row back.** The
+// wizard has no picker in hand (the list is in the overlay stack), so its
+// snapshot comes from the stack; a failure has to use it rather than leaving the
+// optimistic step value standing.
+#[test]
+fn a_wizards_failed_write_puts_the_row_back() {
+    let (mut chat, _writes) = setting_chat(
+        vec![row("ui.color", "auto", "default", &["auto", "never"])],
+        Err("disk full".to_string()),
+    );
+    let mut wizard = crate::chat_pickers::SteppedWizard::new(
+        "ui.color",
+        vec![crate::chat_pickers::WizardStep {
+            key: "ui.color".to_string(),
+            label: "Color".to_string(),
+            value: "auto".to_string(),
+            values: vec!["auto".to_string(), "never".to_string()],
+        }],
+    );
+    wizard.choose("never");
+    chat.world.overlays.set(wizard);
+
+    chat.handle_key("\r");
+    assert_eq!(
+        picked(&chat, "ui.color").map(|(value, _)| value),
+        Some("never".to_string()),
+        "the step is on the row first"
+    );
+    chat.flush_pending_settings();
+    assert_eq!(
+        picked(&chat, "ui.color"),
+        Some(("auto".to_string(), "default".to_string())),
+        "and a failed write puts it back"
+    );
+    assert!(
+        chat.last_notice()
+            .unwrap_or_default()
+            .contains("could not save ui.color"),
+        "with the failure said"
+    );
+}
+
+// Verifies: gh #397 §4.3 - `ui.fullscreen` is a **target**, not an exception: its
+// write goes through the screen-mode hook with the boolean the row shows, and it
+// is deferred like every other row's.
+#[test]
+fn the_screen_mode_row_writes_through_its_own_hook() {
+    use std::sync::Mutex;
+    let (mut chat, writes) = setting_chat(
+        vec![row("ui.fullscreen", "false", "ui.json", &["false", "true"])],
+        Ok(()),
+    );
+    let seen: Arc<Mutex<Vec<bool>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    chat.world.options.hooks.persist_screen_mode = Some(Arc::new(move |on: bool| {
+        sink.lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(on);
+        Ok(())
+    }));
+
+    chat.handle_key("\r");
+    assert!(chat.screen_mode, "the screen mode itself changed at once");
+    assert!(
+        seen.lock().unwrap_or_else(|p| p.into_inner()).is_empty(),
+        "and the file has not been touched yet"
+    );
+    chat.flush_pending_settings();
+    assert_eq!(
+        seen.lock().unwrap_or_else(|p| p.into_inner()).as_slice(),
+        &[true],
+        "the flush wrote it through the screen-mode hook, not the config one"
+    );
+    assert!(
+        writes
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .is_empty(),
+        "the config writer was not used for it"
+    );
+}

@@ -178,7 +178,9 @@ impl Chat {
         }
         let pending = std::mem::take(&mut self.pending_settings);
         let mut wrote = false;
-        let mut failures = Vec::new();
+        // `(line, key, what the row held before)` - the key is carried so the
+        // restore can find its row after the re-read rebuilt them.
+        let mut failures: Vec<FailedWrite> = Vec::new();
         for write in &pending {
             let outcome = match write.target {
                 SettingTarget::Config => match &self.world.options.hooks.persist_setting {
@@ -194,26 +196,33 @@ impl Chat {
             };
             match outcome {
                 Ok(()) => wrote = true,
-                Err(reason) => {
-                    // Put the row back **before** the re-read: the re-read is
-                    // authoritative when the host has one, and this is what a host
-                    // without one gets instead of an optimistic lie.
-                    if let Some((value, source)) = &write.was
-                        && let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>()
-                    {
-                        picker.restore_row(&write.key, value, source);
-                    }
-                    failures.push(failure_line(write, &reason));
-                }
+                Err(reason) => failures.push(FailedWrite {
+                    line: failure_line(write, &reason),
+                    key: write.key.clone(),
+                    was: write.was.clone(),
+                }),
             }
         }
-        // One re-read for the whole flush: the queued set is drained, so the rows
-        // can only move forward to what the files now say.
-        if wrote || !failures.is_empty() {
+        // One re-read for the **writes that landed**: the queued set is drained, so
+        // the rows can only move forward to what the files now say. A failure does
+        // not re-read - the file did not move, so neither should the source column,
+        // and the failed rows are put back below instead. (A host with no rows hook
+        // would otherwise have its list replaced by nothing at all.)
+        if wrote {
             self.refresh_settings_rows();
         }
+        // After the re-read, so a landed write cannot leave a failed row showing the
+        // value it did not save.
+        for failed in &failures {
+            if let Some((value, source)) = &failed.was
+                && let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>()
+            {
+                picker.restore_row(&failed.key, value, source);
+            }
+        }
         let surfaced = !failures.is_empty();
-        for line in failures {
+        for failed in failures {
+            let line = failed.line;
             // A toast is what a reader looking at the settings box actually sees
             // (the transcript is behind it); the notice is what survives closing
             // it. One string, so the two cannot say different things.
@@ -222,6 +231,17 @@ impl Chat {
         }
         wrote || surfaced
     }
+}
+
+/// One write that did not land: what to say, which row to put back, and what it
+/// held before the choice.
+struct FailedWrite {
+    /// The sentence the reader is told.
+    line: String,
+    /// The configuration key, so the row can be found after a re-read.
+    key: String,
+    /// The row's `(value, source)` before the choice, when one was recorded.
+    was: Option<(String, String)>,
 }
 
 /// What a failed write says.
