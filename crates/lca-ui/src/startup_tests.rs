@@ -296,6 +296,59 @@ fn escape_answers_the_startup_question_without_trust() {
     assert!(!chat.world.overlays.has::<ResumePicker>());
 }
 
+/// Verifies: gh #407 §4.4 - **the highlight is on the option the keys act on.**
+///
+/// The picker's body carries its own furniture (the question, two explanatory
+/// sentences, a blank line), so the option rows start at an offset the painter
+/// has to count - and the counted number goes to the painter as the row to put
+/// the selected background on, while the `>` marker comes from the body text.
+/// A painter that is off by one therefore highlights a *sentence*: the reader
+/// sees the marker on one row and the highlight on another. The row asserts the
+/// two agree, with a selection that is not zero, so an offset that only happens
+/// to be right at row 0 cannot pass.
+#[test]
+fn the_trust_highlight_lands_on_the_selected_option() {
+    let mut opts = options();
+    opts.plain = false;
+    let mut chat = chat_from(opts);
+    let selected = 2;
+    chat.world.overlays.set(TrustPicker { selected });
+
+    let strip = strip_terminal_sequences;
+    let frame = chat.viewport(100, 30, 0);
+    let marked: Vec<&String> = frame
+        .iter()
+        .filter(|row| strip(row).contains('>'))
+        .collect();
+    assert_eq!(marked.len(), 1, "exactly one option row is marked");
+    assert!(
+        marked[0].contains("48;"),
+        "the marked row is the one the selected background is painted on: {:?}",
+        marked[0]
+    );
+    assert!(
+        strip(marked[0]).contains(crate::chat_pickers::TRUST_OPTIONS[selected]),
+        "and it is the option at `selected` ({selected}): {:?}",
+        strip(marked[0])
+    );
+    // No other option row carries the highlight, so the two cannot both be
+    // "selected" on different rows.
+    let highlighted: Vec<&String> = frame
+        .iter()
+        .filter(|row| {
+            row.contains("48;")
+                && crate::chat_pickers::TRUST_OPTIONS
+                    .iter()
+                    .any(|label| strip(row).contains(label))
+        })
+        .collect();
+    assert_eq!(
+        highlighted.len(),
+        1,
+        "one highlighted option row, not a pile: {highlighted:?}"
+    );
+}
+
 /// Verifies: gh #636 §2 - the startup prompt's default row is the
 /// non-trusting one, while a deliberate `/trust` still offers "remember"
 /// first.
