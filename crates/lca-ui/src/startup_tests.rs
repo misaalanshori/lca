@@ -87,6 +87,14 @@ fn lca_r_in_an_untrusted_folder_shows_trust_before_any_session_list() {
         frame.contains("Trust this project folder?"),
         "the question is what the reader sees:\n{frame}"
     );
+    // Gh #407 §4.4: the question names both consequences of the answer, so the
+    // command half and the resource half are decided with the reader informed.
+    // Found by the pi side-by-side, whose prompt names what trusting unlocks.
+    assert!(
+        frame.contains("run in-workspace commands without a prompt")
+            && frame.contains("loads the project's memory, skills and extensions"),
+        "the body says what trust actually unlocks:\n{frame}"
+    );
     assert!(
         !frame.contains("a previous session"),
         "and no session row is painted under it:\n{frame}"

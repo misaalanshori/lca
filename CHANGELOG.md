@@ -28,6 +28,13 @@ Dates are UTC.
   is the modal editor's, because it is the only surface with a mode to leave.
 
 ### Fixed
+- **The folder-trust question now names both consequences of the answer**
+  (gh #407 §4.4, found by the pi side-by-side). Trust has gated the project's
+  memory, workspace skills and project extensions since gh #634/gh #138, but the
+  body still described only the command half - so the reader was asked to decide
+  a security question while being told about half of what it decides. It says
+  both, in two sentences that fit the box: the command half and the resource
+  half.
 - **`Ctrl+C` on a permission prompt or a host dialog now aborts it instead of
   quietly disarming the countdown** (gh #407 §4.4). The chord means *stop*, so it
   answers the question with its denied value - never the countdown's `AutoOnce`,

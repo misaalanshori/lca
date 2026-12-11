@@ -569,10 +569,19 @@ impl Chat {
             return true;
         }
         if let Some(picker) = self.world.overlays.get::<TrustPicker>() {
+            // Gh #407 §4.4 (found by the pi side-by-side): the question names **both**
+            // consequences of the answer. Trust has gated project memory, workspace
+            // skills and project extensions since gh #634/gh #138, but the body still
+            // described only the command half - so a reader was asked to decide a
+            // security question while being told about half of what it decides. pi's
+            // prompt names what it unlocks ("load .pi settings and resources, install
+            // missing project packages, and execute project extensions"); this is the
+            // same statement in LCA's vocabulary.
             let mut body = vec![
                 "Trust this project folder?".to_string(),
                 String::new(),
                 "Trusted folders run in-workspace commands without a prompt.".to_string(),
+                "Trust also loads the project's memory, skills and extensions.".to_string(),
                 String::new(),
             ];
             for (index, label) in TRUST_OPTIONS.iter().enumerate() {
@@ -591,7 +600,9 @@ impl Chat {
                     HINT_MOVE
                 },
                 &self.theme,
-                Some(4 + picker.selected),
+                // The first option row: the two sentences and their blank line, then
+                // the question and the spacer above them.
+                Some(5 + picker.selected),
             );
             return true;
         }
