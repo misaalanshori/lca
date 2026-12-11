@@ -1157,4 +1157,3 @@ fn a_percentage_overlays_endpoints_sit_on_the_margins() {
         assert_eq!(bottom - top + 1, rect.height as usize);
     }
 }
-
