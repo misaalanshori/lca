@@ -35,6 +35,29 @@ Dates are UTC.
   the dialog. Every other dialog still closes on one press - the two-stage rule
   is the modal editor's, because it is the only surface with a mode to leave.
 
+### Changed
+- **A settings change is on screen before it is on disk** (gh #397 §4.3). `/settings`
+  and its submenus update the row the moment you choose it, queue the write, and
+  let the loop write it **after** the frame that shows it - so a slow or hanging
+  config file can no longer make the keypress look ignored (measured: with the
+  config's temp path blocked, the old code showed the old value and froze).
+  `ui.theme`, `thinking`, `permissions.mode` and `ui.fullscreen` still take effect
+  immediately. A burst of cycles is one write of the value you stopped on.
+- **A settings write that fails now says so** (gh #397 §4.3). The row goes back to
+  what the file holds, a toast names the key, the value and the reason, and a
+  transcript line keeps it: `could not save ui.color = never (permission denied) -
+  nothing changed`. For a live setting the copy says what is still true - `it is
+  in effect for this session, not in the file` - because the session did take it.
+  Before this, a failed write was a `tracing::warn` and a notice that claimed a
+  change nobody got.
+- **A `/settings` submenu now lands you back on the row that opened it, and
+  `Escape` climbs one level** (gh #397 §4.1-§4.2). Closing the theme picker or the
+  thinking wizard puts the cursor on its opener instead of wherever a re-read left
+  the list, and one `Escape` inside a submenu returns to `/settings` rather than
+  closing the whole dialog. The link between levels is the opener's row **key**,
+  so a re-read that reorders the list cannot move you to a different setting; a
+  close that names a different row (pi's `navigateTo`) wins over the memory.
+
 ### Fixed
 - **The folder-trust question now names both consequences of the answer**
   (gh #407 §4.4, found by the pi side-by-side). Trust has gated the project's

@@ -70,6 +70,7 @@ mod chat_session_commands;
 // Gh #601: the branch-summary verb's interface half (start + poll).
 mod chat_branch_summary;
 mod chat_setting_cycle;
+mod chat_setting_write;
 mod chat_settings_footer;
 pub mod chat_shell;
 mod chat_submenu;

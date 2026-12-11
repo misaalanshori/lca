@@ -472,6 +472,36 @@ impl<'a> VisibleRows<'a> {
 /// configurable keys, each row showing key, value, and the winning
 /// source (our FR-CFG-2 column, which pi's list does not carry).
 impl SettingsPicker {
+    /// Show `shown` on the row for `key` **now**, returning the `(value, source)`
+    /// it replaced (gh #397 §4.3).
+    ///
+    /// This is the optimistic half of a settings change: the reader's `Enter`
+    /// lands on the frame it happened in, and the file catches up behind the
+    /// paint (`Chat::flush_pending_settings`). The returned pair is what a failed
+    /// write restores, so the caller keeps it rather than this type guessing.
+    ///
+    /// A key that is not one of the rows is a no-op: the list may have been
+    /// re-read while the change was in flight, and inventing a row would be worse
+    /// than showing nothing.
+    pub fn mark_chosen(&mut self, key: &str, shown: &str) -> Option<(String, String)> {
+        let row = self.rows.iter_mut().find(|row| row.key == key)?;
+        let was = (row.value.clone(), row.source.clone());
+        row.value = shown.to_string();
+        Some(was)
+    }
+
+    /// Put a row back to `(value, source)` after a write that did not land
+    /// (gh #397 §4.3).
+    ///
+    /// The same no-op rule as [`Self::mark_chosen`]: a row that is gone (the list
+    /// was rebuilt) needs no correction.
+    pub fn restore_row(&mut self, key: &str, value: &str, source: &str) {
+        if let Some(row) = self.rows.iter_mut().find(|row| row.key == key) {
+            row.value = value.to_string();
+            row.source = source.to_string();
+        }
+    }
+
     /// The body-row map for mouse hit-testing (gh #167): `Some(index)`
     /// for setting rows, `None` for the header, blanks, and section
     /// dividers. Mirrors the settings arm of `compose_pickers` - the

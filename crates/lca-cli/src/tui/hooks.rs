@@ -154,8 +154,8 @@ impl Ui {
         // `/settings` shows the session value, like it does for thinking.
         let theme_cell = self.theme_cell.clone();
         let grants = self.grants.clone();
-        let persist_setting: lca_ui::state::SettingPersist =
-            Arc::new(move |key: &str, value: Option<String>| {
+        let persist_setting: lca_ui::state::SettingPersist = Arc::new(
+            move |key: &str, value: Option<String>| -> Result<(), String> {
                 if key == "ui.theme" {
                     *theme_cell.lock().unwrap_or_else(|p| p.into_inner()) =
                         value.clone().unwrap_or_else(|| "auto".to_string());
@@ -175,8 +175,14 @@ impl Ui {
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .set_permission_mode(mode);
                 }
-                persist_ui_setting(key, value);
-            });
+                // Gh #397 §4.3: the file's answer is the caller's to report. The
+                // session has already taken the value by the time this runs (the
+                // picker showed it on the frame it was chosen and queued the
+                // write), so an `Err` says "not in the file", not "nothing
+                // happened".
+                persist_ui_setting(key, value)
+            },
+        );
         UiHooks {
             // Gh #632 §1: the `/mcp` modal paints from a snapshot, and a landing
             // arrives on whichever thread looks next - the tick compares the
@@ -198,7 +204,7 @@ impl Ui {
                     crate::tui::editor::interactive_run(&cwd, command)
                 }) as lca_ui::state::InteractiveShell)
             },
-            persist_screen_mode: Some(Arc::new(persist_screen_mode)),
+            persist_screen_mode: Some(Arc::new(persist_screen_mode) as _),
             persist_setting: Some(persist_setting),
             // Gh #397: the project layer's own writer, and the trust bit that
             // says whether a write there can take effect. Both are honest about

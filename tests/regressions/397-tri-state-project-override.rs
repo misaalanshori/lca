@@ -249,9 +249,14 @@ fn the_default_stop_writes_a_removal_not_a_value() {
         persisted.contains("value != \"default\""),
         "`default` maps to no value, which is how a key is removed:\n{persisted}"
     );
+    // Gh #397 §4.3: the removal rides the same queue every other choice does
+    // (`None` is `persisted_for`'s answer), so there is still exactly one writer -
+    // it just runs after the frame that showed the choice. The behaviour is
+    // `chat_setting_write_tests::an_unset_shows_at_once_and_writes_a_removal`.
     assert!(
-        commands.contains("persist(&key, None)"),
-        "and the cycle_setting path writes that removal through the shared hook"
+        commands.contains("self.choose_setting_in(")
+            && commands.contains("Self::persisted_for(&next, &key)"),
+        "and the cycle_setting path hands that removal to the shared queue"
     );
 }
 
@@ -284,8 +289,8 @@ fn the_wizard_commits_through_the_shared_setting_seam() {
         "crates/lca-ui/src/chat_modal_keys.rs",
     ]);
     assert!(
-        keys.contains("self.apply_setting(&wizard_key, &value)"),
-        "and the key path commits through `apply_setting`, the `/settings` writer"
+        keys.contains("self.choose_setting(&wizard_key, Some(&value))"),
+        "and the key path commits through `choose_setting`, the `/settings` writer"
     );
 }
 

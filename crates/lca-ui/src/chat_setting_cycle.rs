@@ -153,19 +153,16 @@ impl Chat {
             "default".to_string()
         };
         let next = Self::next_cycle_value(&options, &anchor, forward);
-        let notice = match Self::persisted_for(&next, &key) {
-            Some(value) => self.apply_setting(&key, &value),
-            // The `default` stop: the key goes away, so the built-in default
-            // applies again. `persist_setting`'s `None` is the existing unset
-            // contract - the same one the tri-state's `inherit` uses.
-            None => match &self.world.options.hooks.persist_setting {
-                Some(persist) => {
-                    persist(&key, None);
-                    format!("{key} = default (the key is removed)")
-                }
-                None => format!("{key} = default"),
-            },
-        };
+        // Gh #397 §4.3: the choice shows **now** and the write is queued behind
+        // the frame that shows it. `persisted_for`'s `None` is the `default` stop
+        // - the key goes away, the same unset contract the tri-state's `inherit`
+        // uses - and it goes through the same queue, so "unset" is as optimistic
+        // as a value is (and as honest when the file refuses it).
+        let notice = self.choose_setting_in(
+            Some(picker),
+            &key,
+            Self::persisted_for(&next, &key).as_deref(),
+        );
         // Gh #397: keep the custom value reachable across the `default` stop,
         // which removes the key. "Custom" means the row holds a value that is
         // neither the `default` stop nor one of the declared presets
@@ -180,8 +177,10 @@ impl Chat {
         if row.source != "default" && current != "default" && !row.values.contains(&current) {
             picker.remembered.insert(key.clone(), current);
         }
-        picker.rows = self.settings_rows();
-        picker.clamp_selection();
+        // Gh #397 §4.3: **no re-read here.** The write is queued, so reading the
+        // rows back now would show the file's old value and erase the optimistic
+        // one before the frame that is about to paint it. The flush re-reads once
+        // for the whole burst, after the paint.
         notice
     }
 }

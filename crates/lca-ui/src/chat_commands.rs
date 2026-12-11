@@ -262,8 +262,14 @@ impl Chat {
             }
             "fullscreen" => {
                 self.screen_mode = !self.screen_mode;
-                if let Some(persist) = &self.world.options.hooks.persist_screen_mode {
-                    persist(self.screen_mode);
+                if let Some(persist) = &self.world.options.hooks.persist_screen_mode
+                    && let Err(reason) = persist(self.screen_mode)
+                {
+                    // Gh #397 §4.3: the mode is in force for this session, and the
+                    // reader is told the file did not take it.
+                    self.say(format!(
+                        "could not save the screen mode ({reason}) - it lasts for this session"
+                    ));
                 }
                 self.say(format!(
                     "screen mode: {}",
@@ -845,21 +851,43 @@ impl Chat {
         }
     }
 
-    /// One `/settings` edit (gh #30): apply it to the running session
-    /// where a seam exists, persist it through the one seam
-    /// (`persist_setting_at`, QA-015), and return the notice - honest
-    /// about what did not happen: `ui.color` and `shell.tool` resolve at
-    /// startup, and `ui.fullscreen` lives in `ui.json`, not the config
-    /// file (which is also where this writes it).
-    pub(super) fn apply_setting(&mut self, key: &str, value: &str) -> String {
-        let persisted = Some(value.to_string());
-        match key {
+    /// One `/settings` edit, **as the effect it has on the session** (gh #30,
+    /// gh #397 §4.3): what the reader is told, whether the running session already
+    /// uses the value, and which file the write belongs in.
+    ///
+    /// This function writes nothing. The write is queued and flushed after the
+    /// frame that shows the choice (`Chat::flush_pending_settings`), because a
+    /// display that waits for the disk is a display that lags its own keypress -
+    /// and, with the file unwritable, freezes. The honest split is therefore:
+    /// **here** the session changes and says so, **there** the file does or the
+    /// reader is told it did not.
+    ///
+    /// `live` is the distinction a failed write needs: `ui.theme`, `thinking`,
+    /// `permissions.mode` and `ui.fullscreen` are already in force when the write
+    /// fails, while `ui.color`/`shell.tool` resolve at startup and a display
+    /// tunable re-reads on the tick *after* the write - for those, a failure means
+    /// nothing happened at all.
+    pub(super) fn apply_setting_change(
+        &mut self,
+        key: &str,
+        value: Option<&str>,
+    ) -> crate::chat_setting_write::SettingChange {
+        use crate::chat_setting_write::{SettingChange, SettingTarget};
+        // `None` is the `default` stop: the key is removed, so the built-in
+        // default wins and no runtime cell needs touching (the session keeps the
+        // value it had until the next load, which is the pre-existing contract
+        // for an unset live key).
+        let Some(value) = value else {
+            return SettingChange {
+                notice: format!("{key} = default (the key is removed)"),
+                live: false,
+                target: SettingTarget::Config,
+            };
+        };
+        let notice = match key {
             "ui.thinking" => {
                 if let Some(visibility) = crate::transcript::ThinkingVisibility::parse(value) {
                     self.transcript.set_thinking_visibility(visibility);
-                }
-                if let Some(persist) = &self.world.options.hooks.persist_setting {
-                    persist(key, persisted);
                 }
                 format!("ui.thinking = {value}")
             }
@@ -870,34 +898,36 @@ impl Chat {
                     .thinking
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(value.to_string());
-                if let Some(persist) = &self.world.options.hooks.persist_setting {
-                    persist(key, persisted);
-                }
                 format!("thinking: {value}")
+            }
+            "ui.theme" => {
+                // The theme picker previews live and commits here, so the session
+                // is already wearing it; applying it again is what makes a
+                // chained or command-driven write show the same value.
+                self.set_theme(value);
+                format!("ui.theme = {value}")
             }
             "ui.fullscreen" => {
                 let on = value.parse::<bool>().unwrap_or(false);
                 self.screen_mode = on;
-                // The runtime choice's own file (FR-UI-21): `ui.json`,
-                // written by the same seam `/fullscreen` uses.
-                if let Some(persist) = &self.world.options.hooks.persist_screen_mode {
-                    persist(on);
-                }
-                format!(
-                    "fullscreen {} (stored in ui.json)",
-                    if on { "on" } else { "off" }
-                )
+                // The runtime choice's own file (FR-UI-21): `ui.json`, written by
+                // the same seam `/fullscreen` uses.
+                return SettingChange {
+                    notice: format!(
+                        "fullscreen {} (stored in ui.json)",
+                        if on { "on" } else { "off" }
+                    ),
+                    live: true,
+                    target: SettingTarget::ScreenMode,
+                };
             }
             "permissions.mode" => {
-                // ADR-0042: the mode is grant-store state as much as
-                // config state - the host's persist hook applies it to
-                // the store, the footer marker follows here.
+                // ADR-0042: the mode is grant-store state as much as config
+                // state - the host's persist hook applies it to the store, the
+                // footer marker follows here.
                 let yolo = value == "yolo";
                 self.world.options.yolo = yolo;
                 self.footer.yolo = yolo;
-                if let Some(persist) = &self.world.options.hooks.persist_setting {
-                    persist(key, persisted);
-                }
                 if yolo {
                     "permissions.mode = yolo - every prompt is auto-approved and \
                      recorded, explicit deny rules still deny"
@@ -907,17 +937,20 @@ impl Chat {
                 }
             }
             "ui.color" | "shell.tool" => {
-                if let Some(persist) = &self.world.options.hooks.persist_setting {
-                    persist(key, persisted);
-                }
-                format!("{key} = {value} (applies to the next session)")
+                return SettingChange {
+                    notice: format!("{key} = {value} (applies to the next session)"),
+                    live: false,
+                    target: SettingTarget::Config,
+                };
             }
-            other => {
-                if let Some(persist) = &self.world.options.hooks.persist_setting {
-                    persist(other, Some(value.to_string()));
-                }
-                format!("{other} = {value}")
-            }
+            other => format!("{other} = {value}"),
+        };
+        // Everything that reaches here has already taken effect in the session:
+        // the two startup-resolved keys and the display tunables returned above.
+        SettingChange {
+            notice,
+            live: true,
+            target: SettingTarget::Config,
         }
     }
 }

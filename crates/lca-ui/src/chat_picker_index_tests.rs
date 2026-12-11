@@ -198,8 +198,12 @@ fn every_picker_with_a_filter_converts_its_click() {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
                 .push((key.to_string(), value));
+            Ok(())
         }));
         let _ = chat.handle_picker_key("", Some("enter"));
+        // Gh #397 §4.3: the write is queued behind the frame, so the flush is
+        // what hands it to the writer.
+        chat.flush_pending_settings();
         log.lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .first()

@@ -946,6 +946,16 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
             chat.last_scroll = screen.scroll();
             frames.mark_rendered(now);
             first_frame = false;
+            // Gh #397 §4.3: the frame that shows a settings choice is **out**, so
+            // the file work happens now - after the paint, never before it, or the
+            // row would wait on the disk (and a write that hangs would freeze the
+            // interface before the choice was ever shown). A failure corrects the
+            // row and says why, which is the one case that wants another frame -
+            // and the request has to come *after* `mark_rendered`, which clears
+            // both frame flags (a request before it is a request erased).
+            if chat.flush_pending_settings() {
+                frames.request_stream();
+            }
         }
 
         // Input (gh #400): when startup adopted a terminal that was already

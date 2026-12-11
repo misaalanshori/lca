@@ -510,6 +510,7 @@ fn fullscreen_toggles_and_persists() {
     options.fullscreen = false;
     options.hooks.persist_screen_mode = Some(Arc::new(move |fullscreen| {
         *sink.lock().unwrap() = Some(fullscreen);
+        Ok(())
     }));
     let mut chat = Chat::new(options, Arc::new(KeybindingsManager::new()));
     assert!(!chat.screen_mode);
@@ -703,6 +704,7 @@ fn thinking_pick_persists_to_config() {
     let mut options = options();
     options.hooks.persist_setting = Some(Arc::new(move |key: &str, value: Option<String>| {
         sink.lock().unwrap().push((key.to_string(), value));
+        Ok(())
     }));
     let mut chat = Chat::new(options, Arc::new(KeybindingsManager::new()));
     for c in "/thinking".chars() {
@@ -711,6 +713,14 @@ fn thinking_pick_persists_to_config() {
     chat.handle_key("\r");
     chat.handle_key("j"); // move to `off`
     chat.handle_key("\r");
+    // Gh #397 §4.3: the pick shows on the frame and the write is queued behind
+    // it, so the writer is asked on the *flush*, which the loop runs after the
+    // paint.
+    assert!(
+        chat.has_pending_settings() && seen.lock().unwrap().is_empty(),
+        "the value is on screen before the file hears about it"
+    );
+    chat.flush_pending_settings();
     assert_eq!(
         seen.lock().unwrap().last().unwrap(),
         &("thinking".to_string(), Some("off".to_string()))
@@ -722,6 +732,7 @@ fn thinking_pick_persists_to_config() {
     chat.handle_key("\r");
     chat.handle_key("k"); // back up to unset
     chat.handle_key("\r");
+    chat.flush_pending_settings();
     assert_eq!(
         seen.lock().unwrap().last().unwrap(),
         &("thinking".to_string(), None)
@@ -736,6 +747,7 @@ fn theme_pick_persists_to_config() {
     let mut options = options();
     options.hooks.persist_setting = Some(Arc::new(move |key: &str, value: Option<String>| {
         *sink.lock().unwrap() = Some((key.to_string(), value));
+        Ok(())
     }));
     let mut chat = Chat::new(options, Arc::new(KeybindingsManager::new()));
     for c in "/theme".chars() {
@@ -743,6 +755,13 @@ fn theme_pick_persists_to_config() {
     }
     chat.handle_key("\r");
     chat.handle_key("\r"); // commit the highlighted row
+    // Gh #397 §4.3: the commit is on screen already and the write is queued
+    // behind the frame, so the flush is what hands it to the writer.
+    assert!(
+        chat.has_pending_settings(),
+        "the value is shown before the file hears about it"
+    );
+    chat.flush_pending_settings();
     let seen = seen.lock().unwrap();
     let (key, value) = seen.as_ref().unwrap();
     assert_eq!(key, "ui.theme");

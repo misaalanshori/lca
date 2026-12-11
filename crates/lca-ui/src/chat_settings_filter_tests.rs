@@ -338,14 +338,16 @@ fn cycling_row_chat() -> Chat {
     let sink = written.clone();
     let mut chat = chat();
     chat.screen_mode = true;
-    chat.world.options.hooks.persist_setting =
-        Some(Arc::new(move |key: &str, value: Option<String>| {
+    chat.world.options.hooks.persist_setting = Some(Arc::new(
+        move |key: &str, value: Option<String>| -> Result<(), String> {
             if key == "ui.color"
                 && let Some(value) = value
             {
                 *sink.lock().unwrap_or_else(|p| p.into_inner()) = value;
             }
-        }));
+            Ok(())
+        },
+    ));
     let read = written.clone();
     chat.world.options.hooks.settings_rows = Some(Arc::new(move || {
         let value = read.lock().unwrap_or_else(|p| p.into_inner()).clone();

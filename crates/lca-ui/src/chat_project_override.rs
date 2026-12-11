@@ -74,7 +74,7 @@ impl Chat {
         if let Some(value) = &written
             && self.project_layer_is_live()
         {
-            self.apply_setting(&key, value);
+            self.apply_setting_change(&key, Some(value));
         }
         self.refresh_settings_rows();
         let where_ = if self.project_layer_is_live() {

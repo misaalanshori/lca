@@ -157,11 +157,22 @@ pub type ExternalEditor = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 pub type InteractiveShell = Arc<dyn Fn(&str) -> Option<i32> + Send + Sync>;
 
 /// Persists a runtime screen-mode change.
-pub type ScreenModePersist = Arc<dyn Fn(bool) + Send + Sync>;
+///
+/// `Err` carries the reason the write did not land (gh #397 §4.3): a settings
+/// screen that shows a value the file does not hold is a screen lying about its
+/// own state, so the writer has to be able to say "no".
+pub type ScreenModePersist = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 
 /// Persists a runtime setting choice (`ui.theme`, `thinking`) to the config
 /// file (E2); `None` removes the key, and is how `unset` is written.
-pub type SettingPersist = Arc<dyn Fn(&str, Option<String>) + Send + Sync>;
+///
+/// Gh #397 §4.3: the `Result` is the whole point of the signature. The picker
+/// shows the chosen value on the **next frame**, before this runs, so the write
+/// has to be able to fail *out loud* - otherwise the optimistic value silently
+/// becomes a lie and the reader learns about it in the next session. The project
+/// layer's [`ProjectSettingPersist`] has carried the same contract since the
+/// tri-state landed; the global layer was the one that could not answer.
+pub type SettingPersist = Arc<dyn Fn(&str, Option<String>) -> Result<(), String> + Send + Sync>;
 
 /// Persists a **project-scope** setting choice to `<cwd>/.lca/config.toml`
 /// (gh #397): `None` removes the key, which is how the picker's `inherit`

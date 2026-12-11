@@ -265,6 +265,42 @@ The stage lives where the surface does: the submenu's own key handler completes 
 through `close_submenu`, and the list's handler owns the query stage. Nothing
 carries a "which level am I on" flag that could disagree with what is on screen.
 
+### A change renders first, and writes behind the frame (gh #397 §4.3)
+
+A settings change is **shown on the frame it happened in** and written after that
+frame is out. The order is not a micro-optimisation: the rows are re-read from the
+file after a write, so an implementation that writes before painting can only show
+the file's answer - the reader's `Enter` appears to do nothing until the disk
+replies, and a write that never returns freezes the interface with the old value
+on screen. Measured on a pane with the config's temp path blocked: the row still
+read `auto` and two `Escape`s did nothing.
+
+So:
+
+1. the choice applies to the session (`ui.theme`, `thinking`, `permissions.mode`,
+   `ui.fullscreen` take effect at once - they are what the next frame paints);
+2. the row is updated **in place**, so the value is on screen before anything is
+   written, and `Chat::flush_pending_settings` queues one write per key (a burst of
+   cycles is one write of the value the reader stopped on);
+3. the loop calls the flush **after** the paint - never before it - and the flush
+   re-reads the rows once, so the source column (`[user file]`) catches up with
+   the file rather than with the keypress.
+
+**A failed write is not hidden by the optimistic value.** The writer answers
+`Result`; when it says no, the row goes back to what the file holds and the reader
+is told why, in the two places that are visible from inside the settings box: a
+toast for the moment (the transcript is behind the box) and a transcript notice
+for afterwards. The sentence names the key, the value, the reason, and what is
+true now - `could not save ui.color = never (permission denied) - nothing changed`
+for a startup-resolved key, or `… - it is in effect for this session, not in the
+file` for a live one. A live setting's failure is not "nothing happened": the
+session is already using it, and saying otherwise would be a second lie.
+
+The limit worth stating: the write itself is synchronous on the interface thread,
+so a disk that *hangs* still stops the loop - after the choice is on screen, not
+before it. Moving the writer to a worker is a change to the write path as a whole
+(session appends share the same property), not to this screen.
+
 ## The modal editor: the mode in the border, `Escape` in two stages (gh #407 §4.2)
 
 An extension's `editor` dialog is the app's **own** editor

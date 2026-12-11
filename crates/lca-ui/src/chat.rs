@@ -275,6 +275,11 @@ pub struct Chat {
     /// (gh #164, pi's `grabOffset`): motion maps pointer Y to scroll
     /// while set, and text selection stays off.
     pub scroll_drag: Option<u16>,
+    /// Settings changes waiting to be written (gh #397 §4.3): a choice shows on
+    /// the next frame and the file catches up after the paint. Empty in the
+    /// steady state, and drained by `flush_pending_settings`.
+    pub(crate) pending_settings: Vec<crate::chat_setting_write::PendingSetting>,
+
     /// The floating toast stack (gh #239): transient confirmations and
     /// host diagnostics, newest last, fading on `tick`.
     pub toasts: Vec<Toast>,
@@ -600,6 +605,7 @@ impl Chat {
             last_escape: None,
             scrollbar_hover: false,
             scroll_drag: None,
+            pending_settings: Vec::new(),
             toasts: Vec::new(),
             picker_press: None,
             picker_window: std::cell::Cell::new((0, usize::MAX, 0)),

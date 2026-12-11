@@ -52,12 +52,21 @@ impl Ui {
     }
 
     /// Pick the compaction strategy: persist the key, apply live, report.
+    ///
+    /// Gh #397 §4.3: the writer answers `Result` now, and this path is a `/ext`
+    /// manager action rather than a `/settings` cycle, so it reports inline - the
+    /// strategy is applied either way, and a file that refused it says so in the
+    /// same sentence rather than only in a log.
     pub(super) fn set_managed_strategy(&self, name: Option<String>) -> String {
-        super::hooks::persist_ui_setting("compaction.strategy", name.clone());
+        let saved = super::hooks::persist_ui_setting("compaction.strategy", name.clone());
         self.registry().set_preferred_compaction(name.clone());
-        match name {
+        let chosen = match name {
             Some(name) => format!("compaction strategy: {name}"),
             None => "compaction strategy: automatic".to_string(),
+        };
+        match saved {
+            Ok(()) => chosen,
+            Err(reason) => format!("{chosen} (not saved: {reason})"),
         }
     }
 

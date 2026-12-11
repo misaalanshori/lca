@@ -282,15 +282,14 @@ impl Chat {
                 }
                 Some("enter") => {
                     if let Some(name) = self.theme_names.get(picker.selected).cloned() {
-                        self.set_theme(&name);
-                        // E2: the committed pick persists to the config file,
-                        // the same write path `/thinking` uses.
-                        if let Some(persist) = &self.world.options.hooks.persist_setting {
-                            persist("ui.theme", Some(name));
-                        }
-                        // The `/settings` selector that stepped aside for
-                        // this picker answers with what just landed (gh #30).
-                        self.refresh_settings_rows();
+                        // E2 + gh #397 §4.3: the commit applies the theme, shows it
+                        // on the row **now**, and queues the write behind the frame
+                        // - one path, so the theme row cannot lag the picker.
+                        self.choose_setting("ui.theme", Some(name.as_str()));
+                        // Gh #397 §4.3: the row shows the commit already (the
+                        // `choose_setting` above marked it), so nothing is
+                        // re-read here; the flush updates the source column after
+                        // the paint.
                     }
                     self.close_submenu(crate::chat_pickers::SubmenuExit::opener("ui.theme"));
                 }
@@ -416,12 +415,10 @@ impl Chat {
                                 .thinking
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = level.clone();
-                            // E2: persist the pick to the config file (`unset`
-                            // removes the key), so `/settings` and the next
-                            // process agree.
-                            if let Some(persist) = &self.world.options.hooks.persist_setting {
-                                persist("thinking", level.clone());
-                            }
+                            // E2 + gh #397 §4.3: the pick is persisted through the
+                            // same queue `/settings` uses (`unset` removes the key),
+                            // so the row shows this choice before the file does.
+                            self.queue_setting("thinking", level.clone());
                             self.say(match level {
                                 Some(level) => format!("thinking: {level}"),
                                 None => "thinking: provider default".to_string(),
@@ -494,13 +491,13 @@ impl Chat {
                     let mut changed = Vec::new();
                     for (wizard_key, value) in commits {
                         let Some(value) = value else { continue };
-                        let notice = self.apply_setting(&wizard_key, &value);
+                        let notice = self.choose_setting(&wizard_key, Some(&value));
                         changed.push(notice);
                     }
-                    // Re-read before the mutable borrow, so the rows reflect
-                    // what the writes actually did (the borrow checker is
-                    // pointing at the same ordering `/settings` uses).
-                    self.refresh_settings_rows();
+                    // Gh #397 §4.3: the steps' values are already on the rows and
+                    // their writes are queued, so nothing is re-read here (a read
+                    // would undo the optimistic values before the frame).
+                    //
                     // Gh #397 §4: a finished wizard is a *close*, so it lands on
                     // the opener row through the same contract the cancellation
                     // uses - one place decides where the cursor goes.
@@ -557,14 +554,17 @@ impl Chat {
                             let notice = if buffer.trim() == row.value {
                                 format!("{} = {} (unchanged)", row.key, row.value)
                             } else {
-                                self.apply_setting(&row.key, buffer.trim())
+                                self.choose_setting_in(
+                                    Some(&mut picker),
+                                    &row.key,
+                                    Some(buffer.trim()),
+                                )
                             };
                             self.say(crate::state::sanitize_block(&notice));
                         }
-                        // Re-read like the cycle path, so value and
-                        // source show what actually won.
-                        picker.rows = self.settings_rows();
-                        picker.clamp_selection();
+                        // Gh #397 §4.3: no re-read here either - the value is
+                        // already on the row and the write is queued, so a read
+                        // now would undo it. The flush re-reads after the paint.
                         self.world.overlays.set(picker);
                     }
                     Some("backspace") => {

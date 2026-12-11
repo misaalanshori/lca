@@ -184,10 +184,11 @@ fn a_wizard_cancelled_at_a_later_step_applies_nothing() {
     let written: Written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = written.clone();
     chat.world.options.hooks.persist_setting = Some(std::sync::Arc::new(
-        move |key: &str, value: Option<String>| {
+        move |key: &str, value: Option<String>| -> Result<(), String> {
             if let Ok(mut log) = sink.lock() {
                 log.push((key.to_string(), value));
             }
+            Ok(())
         },
     ));
 
@@ -457,10 +458,11 @@ fn escaping_a_wizard_through_the_keyboard_writes_nothing() {
     let written: Written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = written.clone();
     chat.world.options.hooks.persist_setting = Some(std::sync::Arc::new(
-        move |key: &str, value: Option<String>| {
+        move |key: &str, value: Option<String>| -> Result<(), String> {
             if let Ok(mut log) = sink.lock() {
                 log.push((key.to_string(), value));
             }
+            Ok(())
         },
     ));
     let mut wizard = crate::chat_pickers::SteppedWizard::new(
@@ -507,10 +509,11 @@ fn finishing_a_wizard_through_the_keyboard_persists_every_step() {
     let written: Written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = written.clone();
     chat.world.options.hooks.persist_setting = Some(std::sync::Arc::new(
-        move |key: &str, value: Option<String>| {
+        move |key: &str, value: Option<String>| -> Result<(), String> {
             if let Ok(mut log) = sink.lock() {
                 log.push((key.to_string(), value));
             }
+            Ok(())
         },
     ));
     let mut wizard = crate::chat_pickers::SteppedWizard::new(
@@ -540,6 +543,9 @@ fn finishing_a_wizard_through_the_keyboard_persists_every_step() {
         !chat.world.overlays.has::<SteppedWizard>(),
         "the wizard closes on commit"
     );
+    // Gh #397 §4.3: every step is on the rows and queued; the flush (which the
+    // loop runs after the paint) is what writes them.
+    chat.flush_pending_settings();
     let written = written.lock().map(|w| w.clone()).unwrap_or_default();
     assert_eq!(
         written,

@@ -59,8 +59,8 @@ fn rows_hook(writes: Writes) -> UiHooks {
         ]
     }));
     let written_for_persist = written.clone();
-    let persist_setting: Option<lca_ui::state::SettingPersist> =
-        Some(Arc::new(move |key: &str, value: Option<String>| {
+    let persist_setting: Option<lca_ui::state::SettingPersist> = Some(Arc::new(
+        move |key: &str, value: Option<String>| -> Result<(), String> {
             if let Some(value) = &value {
                 written_for_persist
                     .lock()
@@ -68,7 +68,9 @@ fn rows_hook(writes: Writes) -> UiHooks {
                     .insert(key.to_string(), value.clone());
             }
             writes.lock().unwrap().push((key.to_string(), value));
-        }));
+            Ok(())
+        },
+    ));
     UiHooks {
         settings_rows,
         persist_setting,
@@ -220,6 +222,23 @@ fn cycling_a_row_persists_through_the_one_seam_and_the_source_moves() {
     // Row 1 is `ui.color` (auto -> never).
     chat.handle_key("\x1b[B");
     chat.handle_key("\x1b[C"); // Right
+    // Gh #397 §4.3: the row shows the choice on the frame it was made on, and the
+    // write is queued behind that frame.
+    let picker = chat
+        .world
+        .overlays
+        .get::<SettingsPicker>()
+        .expect("still open");
+    assert_eq!(
+        picker.rows[1].value, "never",
+        "the row shows the choice before the file is written"
+    );
+    assert!(chat.has_pending_settings(), "and the write is queued");
+    assert!(
+        writes.lock().unwrap().is_empty(),
+        "nothing has reached the seam yet"
+    );
+    chat.flush_pending_settings();
     assert_eq!(
         *writes.lock().unwrap(),
         vec![("ui.color".to_string(), Some("never".to_string()))],
@@ -230,7 +249,10 @@ fn cycling_a_row_persists_through_the_one_seam_and_the_source_moves() {
         .overlays
         .get::<SettingsPicker>()
         .expect("still open");
-    assert_eq!(picker.rows[1].value, "never", "the row shows what landed");
+    assert_eq!(
+        picker.rows[1].value, "never",
+        "and the row still shows what landed"
+    );
     assert_eq!(
         picker.rows[1].source, "user file",
         "the winning source moved with it"
@@ -260,8 +282,9 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
         chat.world.overlays.has::<SettingsPicker>(),
         "and the selector stays open underneath it"
     );
-    // The theme picker's own Enter applies and persists.
+    // The theme picker's own Enter applies and queues the write (gh #397 §4.3).
     chat.handle_key("\r");
+    chat.flush_pending_settings();
     let persisted_theme = writes
         .lock()
         .unwrap()
@@ -319,6 +342,7 @@ fn the_theme_and_thinking_rows_open_their_existing_sub_pickers() {
     if let Some(level) = level {
         chat.handle_key("\x1b[B"); // Down: choose the neighbouring level
         chat.handle_key("\r"); // finish
+        chat.flush_pending_settings(); // gh #397 §4.3: queued behind the frame
         let persisted_thinking = writes
             .lock()
             .unwrap()
@@ -361,16 +385,21 @@ fn the_yolo_toggle_is_loud_in_the_footer() {
     }
     chat.handle_key("\x1b[C"); // Right: default -> ask
     chat.handle_key("\x1b[C"); // Right: ask -> yolo
-    // Two presses, two writes - each through the same seam. What the row pins is
-    // that the *last* one is `yolo` and that no write bypassed the hook.
+    // The session flag follows the last press immediately (it is what the footer
+    // reads); the file gets **one** write, of the value the reader stopped on -
+    // gh #397 §4.3 coalesces a burst by key, so a fast cycle cannot churn the file
+    // once per keystroke.
+    assert!(chat.world.options.yolo, "the session flag follows");
+    assert!(
+        writes.lock().unwrap().is_empty(),
+        "and neither press has reached the disk yet"
+    );
+    chat.flush_pending_settings();
     assert_eq!(
         *writes.lock().unwrap(),
-        vec![
-            ("permissions.mode".to_string(), Some("ask".to_string())),
-            ("permissions.mode".to_string(), Some("yolo".to_string())),
-        ]
+        vec![("permissions.mode".to_string(), Some("yolo".to_string()))],
+        "one write for the burst, through the same seam"
     );
-    assert!(chat.world.options.yolo, "the session flag follows");
     let rendered = chat
         .viewport(100, 24, 0)
         .iter()
@@ -496,6 +525,7 @@ fn free_text_rows_edit_inline_and_escape_cancels() {
     }
     type_text(&mut editor, "source ~/x");
     editor.handle_key("\r"); // apply
+    editor.flush_pending_settings(); // gh #397 §4.3: queued behind the frame
     let written = writes.lock().unwrap();
     assert!(
         written

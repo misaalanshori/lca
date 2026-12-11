@@ -137,19 +137,24 @@ impl Ui {
 
 /// Persist a `/theme`/`/thinking` pick to the config file (E2); a write
 /// failure is a warning the user can still act on, never a crash.
-pub(super) fn persist_ui_setting(key: &str, value: Option<String>) {
-    if let Err(err) = crate::persist_setting(key, value.as_deref()) {
-        tracing::warn!("could not persist {key}: {err}");
-    }
+/// Persist one setting to the user's config file, **reporting** the outcome
+/// (gh #397 §4.3).
+///
+/// It used to log and return `()`, which made a failed write invisible to the
+/// reader: the picker had already painted the chosen value, the row re-read the
+/// old one, and the only word about it was a `tracing::warn` nobody sees. The
+/// caller says what happened now.
+pub(super) fn persist_ui_setting(key: &str, value: Option<String>) -> Result<(), String> {
+    crate::persist_setting(key, value.as_deref()).map_err(|err| err.to_string())
 }
 
 /// Persist the screen mode across runs (FR-UI-21).
-pub(super) fn persist_screen_mode(fullscreen: bool) {
+pub(super) fn persist_screen_mode(fullscreen: bool) -> Result<(), String> {
     let path = crate::data_dir().join("ui.json");
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
-    let _ = std::fs::write(&path, format!("{{\"fullscreen\":{fullscreen}}}"));
+    std::fs::write(&path, format!("{{\"fullscreen\":{fullscreen}}}")).map_err(|err| err.to_string())
 }
 
 /// The screen mode a fresh session starts in (FR-UI-21).

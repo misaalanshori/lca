@@ -290,6 +290,10 @@ impl TurnState {
     /// 3. **Then** cancel the turn and join. The worker sees the denial, writes
     ///    the record, and stops at its next cancellation check.
     pub(crate) fn shutdown(&mut self, chat: &mut Chat) {
+        // Gh #397 §4.3: a settings change still in the queue has been on screen
+        // but not yet on disk. The teardown is the last chance to write it - and
+        // the reader is leaving, so there is no frame to protect.
+        chat.flush_pending_settings();
         chat.world.options.hooks.shutdown.cancel();
         // Gh #407 §4.6: the two live surfaces are completed by the one `finish`
         // every other trigger uses, so a teardown cannot answer differently from
