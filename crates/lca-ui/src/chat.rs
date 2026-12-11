@@ -902,6 +902,12 @@ mod startup_header_wired_tests;
 #[cfg(test)]
 #[path = "chat_submenu_tests.rs"]
 mod submenu_tests;
+
+// Gh #395: `/resume`'s delete - the trash route, the live-session guard, the
+// search-aware `Ctrl+Backspace`, and the confirm's key lock.
+#[cfg(test)]
+#[path = "chat_resume_delete_tests.rs"]
+mod resume_delete_tests;
 #[cfg(test)]
 #[path = "chat_tests.rs"]
 pub(crate) mod tests;

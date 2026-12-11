@@ -839,17 +839,23 @@ impl Chat {
         // The `/resume` picker owns the keyboard while open (R2): a search
         // box where up/down navigate and printable keys edit the query.
         if let Some(mut picker) = self.world.overlays.take::<ResumePicker>() {
-            // A delete confirm owns every key until it resolves (gh #75).
+            // A delete confirm owns **every** key until it resolves (gh #75,
+            // gh #395): `enter` deletes, `escape` keeps, and anything else is
+            // swallowed rather than becoming a second action - a destructive
+            // question that a stray `d`, `q` or `ctrl+d` could answer twice (or
+            // re-ask) is how a session goes missing. The swallow holds while a
+            // background refresh lands too: the pending id is not a row index, so
+            // nothing a rebuild does can retarget or discharge it.
             if picker.confirming.is_some() {
                 match key {
-                    Some("escape") | Some("n") => {
+                    Some("enter") => {
+                        let id = picker.confirming.take();
+                        self.world.overlays.set(picker);
+                        self.commit_resume_delete(id);
+                    }
+                    Some("escape") => {
                         picker.confirming = None;
                         self.world.overlays.set(picker);
-                    }
-                    Some("y") => {
-                        let at = picker.confirming.take();
-                        self.world.overlays.set(picker);
-                        self.commit_resume_delete(at);
                     }
                     _ => {
                         self.world.overlays.set(picker);
@@ -892,39 +898,25 @@ impl Chat {
                     picker.refilter();
                     self.world.overlays.set(picker);
                 }
-                // gh #75: Ctrl+D trashes (with a confirm); the live
-                // session refuses - trash it and the transcript loses
-                // its floor.
+                // gh #75: Ctrl+D asks, then trashes (gh #395: the confirm's own
+                // `enter`). The live session refuses - trash it and the
+                // transcript loses its floor.
                 Some("ctrl+d") => {
-                    if self.world.options.hooks.delete_session.is_none() {
-                        self.say("deleting sessions is not available in this host".to_string());
-                        self.world.overlays.set(picker);
-                        return Some(Action::Continue);
-                    }
-                    let current = self
-                        .world
-                        .options
-                        .hooks
-                        .current_session_id
-                        .as_ref()
-                        .map(|current| current());
-                    let target = picker
-                        .matches
-                        .get(picker.selected)
-                        .and_then(|index| picker.entries.get(*index));
-                    match target {
-                        Some(entry) if current.as_deref() == Some(entry.id.as_str()) => {
-                            self.say("that session is open here - switch away first".to_string());
-                            self.world.overlays.set(picker);
-                        }
-                        Some(_) => {
-                            picker.confirming = Some(picker.selected);
-                            self.world.overlays.set(picker);
-                        }
-                        None => {
-                            self.world.overlays.set(picker);
-                        }
-                    }
+                    self.request_resume_delete(&mut picker);
+                    self.world.overlays.set(picker);
+                }
+                // Gh #395: `Ctrl+Backspace` deletes only while the search box is
+                // empty. With a query it is a **word kill in the field**, the same
+                // edit the composer's `ctrl+w` makes - a delete key that also
+                // deletes a session from a filtered list is a trap.
+                Some("ctrl+backspace") if picker.query.is_empty() => {
+                    self.request_resume_delete(&mut picker);
+                    self.world.overlays.set(picker);
+                }
+                Some("ctrl+backspace") => {
+                    picker.word_kill();
+                    picker.refilter();
+                    self.world.overlays.set(picker);
                 }
                 _ => {
                     if let Some(text) = printable(data).or_else(|| paste_text(data)) {

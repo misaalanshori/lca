@@ -62,8 +62,11 @@ fn resume_delete_confirms_and_trashes() {
     chat.handle_key("\x04"); // Ctrl+D on the live session refuses
     assert_eq!(
         chat.last_notice().as_deref(),
-        Some("that session is open here - switch away first"),
-        "the live session refuses"
+        Some(
+            "'beta' is open in a tab here, so it cannot be deleted until you switch that tab \
+             to another session or close it - deleting it would take the log out from under it"
+        ),
+        "the live session refuses, and says why and for how long"
     );
     assert!(
         chat.world.overlays.has::<ResumePicker>(),
@@ -72,8 +75,12 @@ fn resume_delete_confirms_and_trashes() {
     chat.handle_key("\x1b[A"); // back to alpha
     chat.handle_key("\x04");
     let picker = chat.world.overlays.get::<ResumePicker>().expect("open");
-    assert_eq!(picker.confirming, Some(0), "the row asks");
-    chat.handle_key("n");
+    assert_eq!(
+        picker.confirming.as_deref(),
+        Some("a"),
+        "the row asks, by id (gh #395)"
+    );
+    chat.handle_key("\x1b");
     assert!(
         chat.world
             .overlays
@@ -81,11 +88,11 @@ fn resume_delete_confirms_and_trashes() {
             .expect("open")
             .confirming
             .is_none(),
-        "n cancels"
+        "esc cancels"
     );
     assert!(trashed.lock().unwrap().is_empty(), "nothing trashed");
     chat.handle_key("\x04");
-    chat.handle_key("y");
+    chat.handle_key("\r");
     assert_eq!(
         trashed.lock().unwrap().as_slice(),
         &["a".to_string()],

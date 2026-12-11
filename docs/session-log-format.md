@@ -186,7 +186,41 @@ unreferenced files.
 
 ## Trash
 
-`SessionStore::trash` (gh #75) moves a session directory under a timestamped `<data>/trash/` directory: recoverable by moving it back, never `rm`. Trashed sessions list no more. `lca delete <id>` does this from the shell; `/resume` Ctrl+D does it from the picker after an inline `y` confirm (never the live session - switch away first).
+`SessionStore::trash` (gh #75) moves a session directory under a timestamped `<data>/trash/<id>-<timestamp>/` directory: recoverable by moving it back, never `rm`. Trashed sessions list no more. `lca delete <id>` does this from the shell; `/resume` `Ctrl+D` does it from the picker after an inline `enter`/`esc` confirm.
+
+**The recovery is a move, and it is the whole promise** (gh #395). The listing is
+rebuilt by scanning the project's directory, not from an index a delete would have
+to update, so moving `trash/<id>-<ts>/` back to `sessions/<project>/<id>/` makes the
+session resumable again with its records intact - no repair step, no metadata to
+restore. That is pinned end to end by
+`lca-session/tests/log/forks.rs::a_trashed_session_is_resumable_again_when_moved_back`,
+which trashes, asserts the session is gone from the listing, moves the directory
+back and re-opens it.
+
+**The trash is the only removal.** No other production path removes a session
+directory: the store's `trash` is a `rename`, and the one directory removal inside
+the store is `ForkDirGuard`'s Drop, which cleans up a fork that failed *before* it
+landed (a half-made copy that was never a resumable session). Everything else goes
+through the store, and the interface has no removal at all -
+`tests/regressions/395-session-delete-is-the-store-only.rs` is the scan that fails
+when a second path appears.
+
+**What "the live session" means** (gh #395): a session **open in any tab**, not just
+the visible one. Every tab holds a live log - the visible tab is being written to,
+and a background tab's transcript is in memory with its turn possibly running - so
+deleting either would take the log out from under it. The guard therefore asks the
+tab list, and the host's current-session cell only as a fallback for a host with no
+tabs (that cell follows the *visible* tab, so asking it alone would let a background
+session be trashed). A **fork** of an open session is a different session with its
+own directory, so it is not live and deletes like any other. The refusal is a
+transcript notice that names the session, the reason and the duration: it holds
+until that tab is switched to another session or closed.
+
+The confirm is **key-locked**: while a delete is pending only `enter` (delete) and
+`esc` (keep) are accepted, and every other key is swallowed - including a second
+`Ctrl+D` - so a stray keystroke cannot answer a destructive question twice. The
+pending question holds the session's **id**, not a row position, so a list rebuilt
+under it (a background refresh) cannot move the question to another session.
 
 ## Folds: what a compaction looks like in display order (gh #625)
 

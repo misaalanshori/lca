@@ -316,9 +316,15 @@ pub struct ResumePicker {
     pub matches: Vec<usize>,
     /// The highlighted row (an index into `matches`).
     pub selected: usize,
-    /// The match awaiting delete confirmation (gh #75): `Some`
-    /// means `y` trashes, `n` keeps. An index into `matches`.
-    pub confirming: Option<usize>,
+    /// The session awaiting delete confirmation (gh #75), by **id**.
+    ///
+    /// An id rather than a row index (gh #395): the confirm is a destructive
+    /// question, and the answer has to name the same session it asked about. An
+    /// index is a position in `matches`, which a re-filter - or a background list
+    /// refresh landing while the prompt is up - can move under the reader's
+    /// fingers, and the confirm would then delete a different session. `None`
+    /// means no delete is pending.
+    pub confirming: Option<String>,
     /// The tree rows (gh #395), built **once** when the query is empty.
     ///
     /// Empty while a query is active, because an active search paints the flat
@@ -402,9 +408,27 @@ impl ResumePicker {
         rows
     }
 
+    /// Delete the word before the end of the query (gh #395): the search box's
+    /// `Ctrl+Backspace`.
+    ///
+    /// It is the composer's word kill, not a second one: `word_start_before` is
+    /// the same boundary function `Editor::delete_word_backward` uses, so the
+    /// picker's field and the prompt field delete the same amount of text. The
+    /// caret is always at the end of a picker query (there is no cursor
+    /// movement in a search row), which is what makes this a truncation.
+    pub fn word_kill(&mut self) {
+        let chars: Vec<char> = self.query.chars().collect();
+        let start = lca_tui::engine::text::word_start_before(&chars, chars.len());
+        self.query = chars[..start].iter().collect();
+    }
+
     /// Re-filter after a query change, keeping the selection in range.
-    /// A pending delete confirm dies with the old view (gh #75):
-    /// the locked row may point anywhere now.
+    ///
+    /// A pending delete confirm dies with the old view (gh #75): the reader
+    /// changed what they are looking at, so the question they were answering is
+    /// no longer on screen. (With the confirm key-locked this cannot be reached
+    /// from the keyboard mid-prompt - it is the safety net for a refresh that
+    /// rebuilds the list.)
     pub fn refilter(&mut self) {
         self.confirming = None;
         self.rebuild();

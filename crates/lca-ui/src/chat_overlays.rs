@@ -412,9 +412,11 @@ impl Chat {
                 let entry = &picker.entries[*index];
                 let cur = if row == picker.selected { '>' } else { ' ' };
                 // gh #75: the confirming row asks inline (same row
-                // count, so the hit map holds).
-                if picker.confirming == Some(row) {
-                    body.push(format!(" {cur} delete '{}'? (y/n)", entry.title));
+                // count, so the hit map holds), and it is matched by **id** so a
+                // list rebuilt under the prompt cannot move the question to
+                // another session's row (gh #395).
+                if picker.confirming.as_deref() == Some(entry.id.as_str()) {
+                    body.push(format!(" {cur} delete '{}'? (enter/esc)", entry.title));
                     continue;
                 }
                 // gh #75: bookmark names ride the row they filter by.

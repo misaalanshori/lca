@@ -748,6 +748,31 @@ impl Chat {
         }
     }
 
+    /// Whether `id` is a session **open in a tab** right now (gh #395).
+    ///
+    /// Every tab holds a live log: the visible one is being written to, and a
+    /// background tab's transcript is in memory with its turn possibly running.
+    /// So "open" is the whole tab list, not the host's current-session cell - that
+    /// cell follows the *visible* tab (gh #635), which would make a background
+    /// tab's session look deletable. The host's cell is still asked as a
+    /// fallback, because a `Chat` whose tabs are not seeded (an embedder) has no
+    /// list to ask.
+    pub fn session_is_open(&self, id: &str) -> bool {
+        if id.is_empty() {
+            return false;
+        }
+        if self.tabs.iter().any(|tab| tab.session_id == id) {
+            return true;
+        }
+        self.world
+            .options
+            .hooks
+            .current_session_id
+            .as_ref()
+            .map(|current| current())
+            .is_some_and(|current| current == id)
+    }
+
     /// Whether the visible tab owns the running turn (gh #462).
     ///
     /// `Ctrl+C` cancels a turn only when this is true. The rule exists because

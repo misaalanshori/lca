@@ -80,19 +80,55 @@ impl Chat {
         }
     }
 
-    /// Commit a resume delete confirm (gh #75): the hook trashes by
-    /// record id, then the list rebuilds from the host so the row is
-    /// really gone (not just hidden).
-    pub(crate) fn commit_resume_delete(&mut self, at: Option<usize>) {
+    /// Ask to delete the highlighted session (gh #75, gh #395): the one place
+    /// that decides whether the question may be asked at all.
+    ///
+    /// Three answers, and each says why:
+    ///
+    /// - a host with no writer cannot delete here, and says so instead of asking
+    ///   a question whose `enter` would do nothing;
+    /// - **a session open in a tab is refused.** It is not just the active tab:
+    ///   every tab holds a live log (a background tab's transcript is in memory
+    ///   and its turn may be writing to it), so the guard asks the tab list, not
+    ///   the host's current-session cell - which follows the *visible* tab. The
+    ///   notice names the fact and how long it holds: until the session is closed
+    ///   in that tab. A **fork** of an open session is not open, so it is
+    ///   deletable like any other;
+    /// - otherwise the confirm is armed, **by id**, so the list cannot move the
+    ///   question to another row before it is answered.
+    pub(crate) fn request_resume_delete(&mut self, picker: &mut ResumePicker) {
+        if self.world.options.hooks.delete_session.is_none() {
+            self.say("deleting sessions is not available in this host".to_string());
+            return;
+        }
+        let target = picker
+            .matches
+            .get(picker.selected)
+            .and_then(|index| picker.entries.get(*index))
+            .map(|entry| (entry.id.clone(), entry.title.clone()));
+        let Some((id, title)) = target else {
+            return;
+        };
+        if self.session_is_open(&id) {
+            self.say(format!(
+                "'{title}' is open in a tab here, so it cannot be deleted until you switch that \
+                 tab to another session or close it - deleting it would take the log out from \
+                 under it"
+            ));
+            return;
+        }
+        picker.confirming = Some(id);
+    }
+
+    /// Commit a resume delete confirm (gh #75, gh #395): the hook trashes **by
+    /// id** - the id the confirm was armed with, not whatever row is highlighted
+    /// now - then the list rebuilds from the host so the row is really gone (not
+    /// just hidden).
+    pub(crate) fn commit_resume_delete(&mut self, id: Option<String>) {
         let Some(delete) = self.world.options.hooks.delete_session.clone() else {
             self.say("deleting sessions is not available in this host".to_string());
             return;
         };
-        let id = at.and_then(|selected| {
-            let picker = self.world.overlays.get::<ResumePicker>()?;
-            let index = picker.matches.get(selected)?;
-            picker.entries.get(*index).map(|entry| entry.id.clone())
-        });
         let Some(id) = id else {
             return;
         };

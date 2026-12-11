@@ -302,6 +302,30 @@ so a disk that *hangs* still stops the loop - after the choice is on screen, not
 before it. Moving the writer to a worker is a change to the write path as a whole
 (session appends share the same property), not to this screen.
 
+## `/resume`: one destructive question, and two ways to ask it (gh #395)
+
+Deleting a session from the picker is **recoverable**, so the picker's job is to put
+the question in front of the right session rather than to be careful with it.
+
+| key | what it does |
+|---|---|
+| `Ctrl+D`, or `Ctrl+Backspace` with an **empty** query | asks on the highlighted row: `delete '<title>'? (enter/esc)` |
+| `enter` while that question is up | deletes - through the host's `delete_session` hook, which is `SessionStore::trash` (a move into `trash/`, recoverable) |
+| `esc` while it is up | keeps the session, stays on the row, says nothing |
+| any other key while it is up | **swallowed** - including `y`, `n`, a letter, a navigation key and a second `Ctrl+D`. A destructive question with a third meaning is a session lost for a reason nobody chose |
+| `Ctrl+Backspace` with a query | a **word kill in the search field** (the composer's boundary, `word_start_before`), never a delete |
+
+Two properties make the question safe rather than merely careful:
+
+- **it names a session, not a row.** The pending confirm holds the id it was armed
+  with, so a list rebuilt underneath it (a background refresh, or the scrolling the
+  streaming list will add) cannot move the answer onto another session;
+- **the live session cannot be asked about.** Every tab is live - the visible one is
+  being written to and a background tab's transcript is in memory - so the guard is
+  the whole tab list, not the host's current-session cell. The refusal is a notice
+  naming the session, why, and how long it holds (until that tab is switched away
+  or closed). A **fork** of an open session is its own session and deletes normally.
+
 ## The modal editor: the mode in the border, `Escape` in two stages (gh #407 §4.2)
 
 An extension's `editor` dialog is the app's **own** editor

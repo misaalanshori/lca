@@ -58,6 +58,18 @@ Dates are UTC.
   so a re-read that reorders the list cannot move you to a different setting; a
   close that names a different row (pi's `navigateTo`) wins over the memory.
 
+### Changed
+- **`/resume`'s delete is a locked question about a named session** (gh #395). The
+  inline confirm now answers on `enter` (delete) and `esc` (keep) only - every
+  other key, including `y`/`n` and a second `Ctrl+D`, is swallowed - and the
+  pending question holds the session's **id**, so a list rebuilt under it cannot
+  move the answer onto another session. `Ctrl+Backspace` is search-aware: it asks
+  to delete while the query is empty, and word-kills in the field when it is not.
+- **Deleting the session open in *any* tab is refused** (gh #395), not only the
+  visible one: a background tab's log is live too. The notice names the session,
+  the reason and how long the refusal holds. A fork of an open session still
+  deletes, because it is a different session.
+
 ### Fixed
 - **The folder-trust question now names both consequences of the answer**
   (gh #407 §4.4, found by the pi side-by-side). Trust has gated the project's
