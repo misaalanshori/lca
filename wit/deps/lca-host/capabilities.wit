@@ -124,6 +124,29 @@ interface net {
     headers: list<tuple<string, string>>,
     body: option<list<u8>>,
   ) -> result<u32, error>;
+
+  /// The same request, with the caller's **consent budget** in milliseconds
+  /// (gh #407 §4.4, pi's `{signal, timeout}` shape for a dialog).
+  ///
+  /// The host starts the clock when the call arrives and hands the deadline to
+  /// the consent question, so a question whose caller has given up is
+  /// **withdrawn** and answered `permission` instead of staying on screen - and
+  /// its frame can print the number (gh #634's withdrawal, which until this
+  /// function existed only reached callers built into the host).
+  ///
+  /// `0` means "already gone": nobody is asked, and the request is refused.
+  ///
+  /// Additive, and deliberately so: `request` is unchanged and a component
+  /// built before this function existed keeps linking - the host satisfies the
+  /// interface whether or not the guest calls it, exactly as `ui-dialogs`'
+  /// `editor` was added (ADR-0028's development window).
+  request-with-timeout: func(
+    method: string,
+    url: string,
+    headers: list<tuple<string, string>>,
+    body: option<list<u8>>,
+    timeout-ms: u64,
+  ) -> result<u32, error>;
   response-status: func(handle: u32) -> result<u16, error>;
   response-headers: func(handle: u32) -> result<list<tuple<string, string>>, error>;
   /// Read the body until it ends; `None` means EOF.

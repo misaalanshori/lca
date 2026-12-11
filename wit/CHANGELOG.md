@@ -2,7 +2,8 @@
 
 ## 0.7 line
 
-Fifteen interface changes on this line: gh #634 (the questionnaire's answer shape,
+The interface changes on this line, newest first: gh #407 §4.4 (below) gives
+`net` an abortable consent budget, gh #634 (the questionnaire's answer shape,
 below) is a **breaking** one that touches no guest export, gh #581 and gh #352 add
 cases to exported
 variants, gh #123 (below) types the `command` world's completion and turns its
@@ -14,6 +15,32 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #407 §4.4: `net` gains `request-with-timeout`
+
+`lca:host/net` gains `request-with-timeout(method, url, headers, body, timeout-ms)`,
+the same request with the caller's **consent budget**. The host starts the clock
+when the call arrives and hands the deadline to the permission question, so a
+question whose caller has given up is withdrawn and answered `permission` instead
+of staying on screen with its countdown running - and the frame can print the
+number. `0` means "already gone": nobody is asked.
+
+```wit
+request-with-timeout: func(
+  method: string,
+  url: string,
+  headers: list<tuple<string, string>>,
+  body: option<list<u8>>,
+  timeout-ms: u64,
+) -> result<u32, error>;
+```
+
+**What an author must do.** Nothing unless you want a bounded consent question.
+`request` is unchanged, and an added host-import function is additive for
+artifacts built before it. The in-tree `webfetch` is the caller that uses it (its
+`timeout` argument now bounds the question as well as the transfer); before this
+function it could pass neither, so a question outlived its asker for every WASM
+caller. The line stays 0.7.
 
 ### gh #407 §4.8: `ui-dialogs` gains `editor`
 

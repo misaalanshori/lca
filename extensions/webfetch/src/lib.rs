@@ -949,7 +949,17 @@ mod wasm_mode {
     /// ungranted host because a `tool`-world request is a call the model or
     /// user deliberately made, and a denial comes back as the same
     /// permission error the native path returns.
-    struct HostNet;
+    /// The `net` import as a [`super::NetView`], carrying the call's **consent
+    /// budget** (gh #407 §4.4).
+    ///
+    /// The budget is what makes the host's permission question stop being asked
+    /// when this fetch gives up: without it the question outlived its asker, and
+    /// its countdown went on to auto-approve a request nobody was waiting for.
+    /// A budget is passed, not a deadline, because a guest's clock is its own -
+    /// the host starts its own.
+    struct HostNet {
+        deadline: std::time::Instant,
+    }
 
     impl super::NetView for HostNet {
         fn request(
@@ -958,7 +968,11 @@ mod wasm_mode {
             url: &str,
             headers: &[(&str, &str)],
         ) -> Result<u32, String> {
-            net::request(
+            // Per request, so a redirect hop cannot spend the budget twice.
+            let left = self
+                .deadline
+                .saturating_duration_since(std::time::Instant::now());
+            net::request_with_timeout(
                 method,
                 url,
                 &headers
@@ -966,6 +980,7 @@ mod wasm_mode {
                     .map(|(key, value)| (key.to_string(), value.to_string()))
                     .collect::<Vec<_>>(),
                 None,
+                u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
             )
             .map_err(map_net)
         }
@@ -1030,7 +1045,12 @@ mod wasm_mode {
                 Ok(request) => request,
                 Err(reason) => return fail(reason),
             };
-            match super::fetch(&request, &HostNet) {
+            // The `timeout` argument bounds the consent question as well as the
+            // transfer: the host withdraws the question at this instant instead
+            // of leaving a modal behind a fetch that has given up.
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_secs(request.timeout_secs);
+            match super::fetch(&request, &HostNet { deadline }) {
                 Ok(text) => WasmResult {
                     call_id: call.call_id,
                     status: ToolStatus::Ok,

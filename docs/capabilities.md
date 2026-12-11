@@ -69,7 +69,7 @@ Grants outbound HTTPS to a list of host patterns, each optionally pinning a port
 hosts = ["api.example.com", "build.example.com:8443", "*.example-cdn.com"]
 ```
 
-Import interface: `lca:host/net`. A request function taking a method, a URL, headers, and an optional body, returning a response resource with a streaming body reader.
+Import interface: `lca:host/net`. A request function taking a method, a URL, headers, and an optional body, returning a response resource with a streaming body reader, plus `request-with-timeout`, the same request with the caller's **consent budget** (gh #407 §4.4): the host starts the clock when the call arrives and hands the deadline to the permission question, so a call that has given up takes its question with it instead of leaving a modal whose asker is gone - and the frame prints the number. `webfetch` is the caller (`timeout` now bounds its consent question as well as its transfer); `0` means "already gone", and the function is additive, so a component built before it keeps loading.
 
 Two clocks bound a request, and they are deliberately different numbers (gh #629). The **response head** has 60 seconds: a peer that accepted the connection and then says nothing is not going to answer, and the extension's thread is blocked on it, so the exchange fails with a timeout naming that clock. The **body** has 300 seconds per read, the same window as the OAuth callback: a body may legitimately stall between chunks (a model thinking, a long poll), but not for five minutes. Both are overridable by a caller with its own budget, and a cancellation ends either wait promptly (below).
 

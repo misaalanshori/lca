@@ -7,6 +7,14 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Changed
+- **`webfetch`'s consent question no longer outlives its fetch** (gh #407 §4.4).
+  `lca:host/net` gains `request-with-timeout`, so a caller's budget reaches the
+  question: the host withdraws it at that instant instead of leaving a modal whose
+  asker has gone - measured on a pane, where the question used to stay up for its
+  whole 30-second countdown after the 12-second fetch had already failed, and
+  would have auto-approved a request nobody was waiting for. Additive (a
+  component built before it keeps loading), and `webfetch` is the caller: its
+  `timeout` now bounds the question as well as the transfer.
 - **The permission question's caption prints both deadlines** (gh #407 §4.4). The
   auto-approve countdown was already there; when the asking call set its own
   deadline, the moment it stops waiting is now a second pill - `auto-approves in

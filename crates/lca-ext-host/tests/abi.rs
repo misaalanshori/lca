@@ -508,3 +508,30 @@ fn the_loader_compares_worlds_as_worlds_not_strings() {
         "an undeclared world answers false"
     );
 }
+
+/// Verifies: gh #407 §4.4 - the `net` interface declares the **timed** request
+/// beside the plain one, with the budget as the fifth argument and in
+/// milliseconds. The source is the declaration an author reads, so a shape that
+/// drifts from what `webfetch` calls is caught here rather than at link time on
+/// somebody's pane.
+///
+/// The `request` line is asserted too, as the additive half: it keeps its four
+/// arguments, which is what lets a component built before the new function keep
+/// loading (the host satisfies an import whether or not the guest calls it).
+#[test]
+fn the_net_import_declares_the_timed_request_beside_the_plain_one() {
+    let wit = include_str!("../../../wit/deps/lca-host/capabilities.wit");
+    let flattened: String = wit.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flattened.contains(
+            "request: func( method: string, url: string, headers: list<tuple<string, string>>, body: option<list<u8>>, ) -> result<u32, error>;"
+        ),
+        "the untimed request keeps its four arguments"
+    );
+    assert!(
+        flattened.contains(
+            "request-with-timeout: func( method: string, url: string, headers: list<tuple<string, string>>, body: option<list<u8>>, timeout-ms: u64, ) -> result<u32, error>;"
+        ),
+        "the timed request carries the budget as a fifth millisecond argument"
+    );
+}

@@ -161,7 +161,11 @@ strand a turn. Its rules:
 countdown ("auto-approves in 27s") and, when the caller set one, the moment the
 tool stops waiting ("the call gives up in 9s"). The second is not decoration: at
 that instant the question is withdrawn and the tool reports a timeout (gh #634),
-so without the number the box would close for a reason nobody could see.
+so without the number the box would close for a reason nobody could see. The
+budget crosses the ABI too (gh #407 §4.4): `net.request-with-timeout` carries it,
+so a WASM caller's question is withdrawn with it - before that function existed
+only callers built into the host could set the deadline, and `webfetch`'s question
+outlived its fetch.
 
 ### An abort is not an expiry (gh #407 §4.4)
 

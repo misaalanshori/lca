@@ -100,40 +100,30 @@ macro_rules! net_host_for {
                 headers: Vec<(String, String)>,
                 body: Option<Vec<u8>>,
             ) -> Result<u32, $world::Error> {
-                // Gh #258: method plus redacted URL (never headers or body).
-                lca_debug::wasm::event(
-                    "import.net.request",
-                    &format!("{} {}", method, lca_debug::redact::redact_url(&url)),
-                );
-                let started = std::time::Instant::now();
-                let refs: Vec<(&str, &str)> = headers
-                    .iter()
-                    .map(|(key, value)| (key.as_str(), value.as_str()))
-                    .collect();
-                // Gh #302: a request from the single-tool world is a tool
-                // call the model (or the user) deliberately made, so an
-                // ungranted host asks for the ad hoc grant - the same rule
-                // webfetch's native path has used since the consent half
-                // landed. Every other world keeps the plain deny: a
-                // provider's discovery or login probe must never pop a
-                // modal nobody triggered. The deny stays the enforcement
-                // backstop either way.
-                let outcome = if self.tool_world_call {
-                    self.cap
-                        .net_request_asking(&method, &url, &refs, body.as_deref())
-                } else {
-                    self.cap.net_request(&method, &url, &refs, body.as_deref())
-                }
-                .map_err($map);
-                lca_debug::wasm::event(
-                    "import.net.done",
-                    &format!(
-                        "ms={} ok={}",
-                        started.elapsed().as_millis(),
-                        outcome.is_ok()
-                    ),
-                );
-                outcome
+                self.net_request_host(&method, &url, &headers, body.as_deref(), None)
+                    .map_err($map)
+            }
+
+            /// Gh #407 §4.4: the same request, with the caller's consent
+            /// budget. The **host** starts the clock when the call arrives - a
+            /// duration is the honest value to cross a boundary with, and it
+            /// makes `0` mean "already gone" rather than "no deadline".
+            fn request_with_timeout(
+                &mut self,
+                method: String,
+                url: String,
+                headers: Vec<(String, String)>,
+                body: Option<Vec<u8>>,
+                timeout_ms: u64,
+            ) -> Result<u32, $world::Error> {
+                self.net_request_host(
+                    &method,
+                    &url,
+                    &headers,
+                    body.as_deref(),
+                    Some(consent_deadline(timeout_ms)),
+                )
+                .map_err($map)
             }
 
             fn response_status(&mut self, handle: u32) -> Result<u16, $world::Error> {
@@ -172,6 +162,75 @@ macro_rules! net_host_for {
 
 net_host_for!(provider_host_net, net_error);
 net_host_for!(tool_host_net, net_error_tool);
+
+/// The instant a guest's `timeout-ms` asks under (gh #407 §4.4).
+///
+/// Named rather than inlined because the **unit** is the contract: a guest says
+/// milliseconds, pi's `{signal, timeout}` shape says milliseconds, and a host
+/// that read them as seconds would leave a question up to sixty times longer
+/// than its asker - which is the defect this function exists to remove, with a
+/// different constant.
+fn consent_deadline(timeout_ms: u64) -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms)
+}
+
+impl HostState {
+    /// The one body `net.request` and `net.request-with-timeout` both run
+    /// (gh #407 §4.4): the consent rule, the two debug events and their order
+    /// are stated once, so the timed and untimed paths cannot drift apart. The
+    /// only difference is the deadline the ask carries - `None` is exactly the
+    /// behaviour `request` has always had.
+    ///
+    /// # Why the guest cannot pass a deadline
+    ///
+    /// A WASM guest's `Instant` is its own; nothing sensible crosses the
+    /// boundary as an absolute time. So the guest passes a **budget** and the
+    /// host starts its clock here, which is also what pi's
+    /// `{signal, timeout}` dialog shape means.
+    fn net_request_host(
+        &mut self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: Option<&[u8]>,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<u32, lca_protocol::CapabilityError> {
+        // Gh #258: method plus redacted URL (never headers or body).
+        lca_debug::wasm::event(
+            "import.net.request",
+            &format!("{} {}", method, lca_debug::redact::redact_url(url)),
+        );
+        let started = std::time::Instant::now();
+        let refs: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        // Gh #302: a request from the single-tool world is a tool call the model
+        // (or the user) deliberately made, so an ungranted host asks for the ad
+        // hoc grant - the same rule webfetch's native path has used since the
+        // consent half landed. Every other world keeps the plain deny: a
+        // provider's discovery or login probe must never pop a modal nobody
+        // triggered. The deny stays the enforcement backstop either way.
+        let outcome = if self.tool_world_call {
+            // `asking_until(None, ..)` is `asking(..)`: one call, so the timed
+            // path is the untimed path plus a deadline rather than a second
+            // implementation of the consent rule.
+            self.cap
+                .net_request_asking_until(deadline, method, url, &refs, body)
+        } else {
+            self.cap.net_request(method, url, &refs, body)
+        };
+        lca_debug::wasm::event(
+            "import.net.done",
+            &format!(
+                "ms={} ok={}",
+                started.elapsed().as_millis(),
+                outcome.is_ok()
+            ),
+        );
+        outcome
+    }
+}
 
 impl provider_host::oauth::Host for HostState {
     fn begin(
@@ -224,5 +283,32 @@ impl provider_host::credentials::Host for HostState {
     fn delete(&mut self, key: String) -> Result<(), provider_host::credentials::Error> {
         lca_debug::wasm::event("import.credentials.delete", &format!("key={key}"));
         self.cap.credentials_delete(&key).map_err(credentials_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Verifies: gh #407 §4.4 - the budget a guest passes is **milliseconds**,
+    // counted from the host's own clock. A host that read it as seconds (or as
+    // an absolute timestamp) would leave a consent question up far past the
+    // caller's deadline, which is the orphan this seam exists to close.
+    #[test]
+    fn the_guest_budget_is_milliseconds_from_now() {
+        let before = std::time::Instant::now();
+        let one_and_a_half = consent_deadline(1_500);
+        assert!(
+            one_and_a_half >= before + std::time::Duration::from_millis(1_400)
+                && one_and_a_half <= before + std::time::Duration::from_millis(1_600),
+            "1500 is one and a half seconds, not one and a half of something else"
+        );
+
+        // Zero is "already gone": the deadline is not in the future, which is
+        // what makes the untimed `request` the only way to wait indefinitely.
+        assert!(
+            consent_deadline(0) <= std::time::Instant::now(),
+            "a zero budget has already passed"
+        );
     }
 }
