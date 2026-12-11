@@ -876,3 +876,9 @@ mod zip_local_header_consistency;
 // command/skill/tool from one. The absence is pinned, not assumed.
 #[path = "596-mcp-prompts-not-surfaced.rs"]
 mod mcp_prompts_not_surfaced;
+
+// Gh #395: deleting a session is the store's `trash` and nothing else - a source
+// scan for any second removal path, plus the interface's own route through the
+// `delete_session` hook.
+#[path = "395-session-delete-is-the-store-only.rs"]
+mod session_delete_is_the_store_only;

@@ -188,3 +188,61 @@ fn trash_moves_the_session_directory_to_recover() {
         .collect();
     assert!(!ids.contains(&id), "trashed sessions list no more");
 }
+
+// Verifies: gh #395 - **the trash is a promise, not a directory name.** Deleting
+// from `/resume` is recoverable because the store *moves* the session's whole
+// directory into `trash/<timestamp>-<id>/`; so the test that matters is the round
+// trip: trash it, move it back, and the session is resumable again with its records
+// intact. A copy-then-delete, or a trash name that does not survive being moved to
+// `sessions/<project>/<id>`, would pass a "the trash dir exists" assertion and fail
+// this one.
+#[test]
+fn a_trashed_session_is_resumable_again_when_moved_back() {
+    let store = store("trash-restore");
+    let project = scratch("trash-restore-project");
+    let session = store.create_session(&project, "test").expect("create");
+    // A message, because the listing hides sessions with nothing to resume (the
+    // interface creates one at every launch) - without it "gone from the list"
+    // and "never was in it" would be the same assertion.
+    store
+        .append(&session, user_record("r1", "hello"))
+        .expect("append");
+    let id = session.id().to_string();
+    let dir = session.dir().to_path_buf();
+    let records_before = store.read(&session).expect("read").records.len();
+    let listed: Vec<String> = store
+        .list_sessions(&project)
+        .expect("list before")
+        .into_iter()
+        .map(|summary| summary.id)
+        .collect();
+    assert!(listed.contains(&id), "listed before the trash");
+
+    let trashed = store.trash(&session).expect("trash");
+    let ids: Vec<String> = store
+        .list_sessions(&project)
+        .expect("list")
+        .into_iter()
+        .map(|summary| summary.id)
+        .collect();
+    assert!(!ids.contains(&id), "gone from the list while trashed");
+
+    // The recovery the notice names: move the directory back where it came from.
+    std::fs::rename(&trashed, &dir).expect("restore");
+    let ids: Vec<String> = store
+        .list_sessions(&project)
+        .expect("list after restore")
+        .into_iter()
+        .map(|summary| summary.id)
+        .collect();
+    assert!(ids.contains(&id), "and /resume sees it again");
+
+    let restored = store
+        .session(&project, &id)
+        .expect("open the restored session");
+    assert_eq!(
+        store.read(&restored).expect("read").records.len(),
+        records_before,
+        "with its records intact"
+    );
+}
