@@ -201,6 +201,17 @@ An abort is idempotent, like every other completion: the claim is the `take`, so
 the chord aborting and the cancel arm aborting in the same tick answer the worker
 once.
 
+### A notice is not a question
+
+An extension's `notify` is fire-and-forget feedback: it never opens chrome, never
+raises a surface, and never takes a key. It is drained only when
+**nothing is asking** - while a permission prompt or a host dialog is up it stays
+in the channel - so it cannot paint over a question, push it down the stack, or
+leave it unanswered. When the question closes the notice lands in the transcript,
+where the reader can find it again (pi's `showStatus`), which is also why it is a
+notice rather than a four-second toast: it is the surface for a fact that has to
+survive the frame.
+
 ## The modal editor: the mode in the border, `Escape` in two stages (gh #407 §4.2)
 
 An extension's `editor` dialog is the app's **own** editor

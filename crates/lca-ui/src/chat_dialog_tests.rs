@@ -330,3 +330,85 @@ fn a_headless_host_never_mounts_a_modal_editor() {
         "and it is the drain"
     );
 }
+
+// Verifies: gh #407 §4.4 - **a notice never replaces an open question.**
+//
+// §4.4 routes `notify` to feedback that cannot steal the question, and the drain is
+// where that is decided: while a host dialog (or a permission prompt) is up, the
+// notice is not consumed at all - it waits in the channel, so it can neither open
+// chrome over the question, take a keystroke from it, nor push it off the stack.
+// The transcript is where it lands once the question is answered, which is the
+// ordering the brief calls fine.
+//
+// The other half is the stack: a notice is not a surface, so `top_overlay` is
+// still the dialog and the dialog still answers while the notice is queued.
+#[test]
+fn a_notice_never_replaces_an_open_dialog() {
+    use lca_protocol::{DialogAnswer, UiDialog};
+    let mut chat = chat();
+    let (respond, response) = std::sync::mpsc::sync_channel(1);
+    chat.world.overlays.set(crate::state::DialogModal {
+        exchange: crate::state::DialogExchange {
+            dialog: UiDialog::Confirm {
+                title: "Deploy".into(),
+                message: "proceed?".into(),
+            },
+            respond,
+        },
+        query: String::new(),
+        matches: Vec::new(),
+        selected: 0,
+        input: String::new(),
+        questionnaire: None,
+        modal_editor: None,
+    });
+    // A notice arrives behind the question, on the same channel every question uses.
+    let (notice_tx, notice_rx) = std::sync::mpsc::sync_channel(1);
+    let (notice_respond, _notice_answer) = std::sync::mpsc::sync_channel(1);
+    notice_tx
+        .send(crate::state::DialogExchange {
+            dialog: UiDialog::Notify {
+                message: "skills reloaded".into(),
+                level: "info".into(),
+            },
+            respond: notice_respond,
+        })
+        .expect("queued");
+
+    assert!(
+        !crate::dialogs::drain_dialog(&mut chat, &notice_rx),
+        "the drain leaves the notice in the channel while a question is up"
+    );
+    assert_eq!(
+        chat.top_overlay(),
+        Some(crate::overlays::OverlayKind::Dialog),
+        "the question is still the surface on screen and the one that takes keys"
+    );
+    assert!(chat.toasts.is_empty(), "and no toast was raised over it");
+    assert_eq!(
+        chat.last_notice(),
+        None,
+        "nothing was written into the transcript behind it either"
+    );
+
+    // The question still answers: the notice took nothing from it.
+    chat.handle_key("y");
+    assert_eq!(response.try_recv().ok(), Some(DialogAnswer::Confirm(true)));
+
+    // With the question gone the queued notice is drained, as feedback - still not
+    // as a surface, because a notice is not a question.
+    assert!(
+        crate::dialogs::drain_dialog(&mut chat, &notice_rx),
+        "the queued notice is consumed once nothing is asking"
+    );
+    assert_eq!(
+        chat.last_notice().as_deref(),
+        Some("skills reloaded"),
+        "it lands where the reader can find it again"
+    );
+    assert_eq!(
+        chat.top_overlay(),
+        None,
+        "and it raises no surface of its own"
+    );
+}
