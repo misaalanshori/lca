@@ -307,7 +307,6 @@ pub fn overlay_box_picker(
     // itself is built once, below, when its title and caption are final.
     let (_, legend_rows) = shell_rows(
         &DialogShell {
-            title: "",
             legend: Some(legend),
             ..DialogShell::default()
         },
@@ -427,9 +426,11 @@ pub fn overlay_box_picker(
     } else {
         title.to_string()
     };
+    // Only the title: the legend's rows were computed above (wrapped against this
+    // box's width) and are handed to the painter directly, so setting the field
+    // here as well would be a second copy of the same fact - and a dead one.
     let shell = DialogShell {
         title: &title,
-        legend: Some(legend),
         ..DialogShell::default()
     };
     let bottom_note = if end < items_len {

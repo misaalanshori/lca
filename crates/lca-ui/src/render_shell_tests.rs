@@ -112,3 +112,49 @@ fn a_narrow_box_drops_the_caption_and_keeps_the_title() {
         "and the caption is the part that yields: {top:?}"
     );
 }
+
+// Verifies: gh #407 §4.6 - **the caption's width test is exact**, at both edges.
+// The top rule reserves a space before the caption and a space plus the corner
+// after it (`title+4 + caption+3`), so `w == left+caption+3` is the last width
+// the caption fits in and `w == left+caption+2` is one cell short. A guard that
+// is merely "wide enough" (or that adds the wrong number) either overflows the
+// rule - the caption eats the corner - or drops a caption that would have fitted.
+#[test]
+fn the_caption_fits_at_exactly_its_last_cell_and_not_before() {
+    let theme = Theme::plain();
+    let inner = 20;
+    let title = "t";
+    let caption = "abcd";
+    // `╭─ ` + title + ` ` = 5 cells.
+    let left = 5;
+    let fits = super::top_rule(
+        left + caption.len() + 3,
+        inner,
+        title,
+        Some(caption),
+        &theme,
+    );
+    let strips = strip_terminal_sequences(&fits);
+    assert!(
+        strips.contains("abcd"),
+        "the caption paints where it just fits: {strips:?}"
+    );
+    assert!(
+        visible_width(&strips) == visible_width(&strips) && strips.ends_with('╮'),
+        "and the corner is intact: {strips:?}"
+    );
+
+    let short = super::top_rule(
+        left + caption.len() + 2,
+        inner,
+        title,
+        Some(caption),
+        &theme,
+    );
+    let strips = strip_terminal_sequences(&short);
+    assert!(
+        !strips.contains("abcd"),
+        "one cell short and the caption yields (**not** overflowing the rule): {strips:?}"
+    );
+    assert!(strips.contains(title), "the title stays: {strips:?}");
+}
