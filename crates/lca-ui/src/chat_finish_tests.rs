@@ -306,14 +306,20 @@ fn an_abort_with_no_turn_running_dismisses_and_cancels_nothing() {
     );
 }
 
-// Verifies: gh #407 §4.4 - the abort is **idempotent**, like every other completion.
-// The chord aborts, then the `CancelTurn` arm aborts again (the programmatic path
-// every other cancel source takes); the second call must find nothing and answer
-// nobody twice.
+// Verifies: gh #407 §4.4 - the abort is **idempotent**, like every other completion,
+// and it **reports** whether it claimed anything. The chord aborts, then the
+// `CancelTurn` arm aborts again (the programmatic path every other cancel source
+// takes); the second call must find nothing and answer nobody twice. The first call
+// is asserted to answer `true` with only one of the two kinds up, because "did I
+// abort anything" is what a caller of one loop over two surfaces can get wrong - an
+// `&=` instead of an `|=` reports `false` for exactly this case.
 #[test]
 fn a_second_abort_in_the_same_tick_is_a_no_op() {
     let (mut chat, decisions) = questioning_chat(std::time::Duration::from_secs(29));
-    chat.handle_key("\u{3}");
+    assert!(
+        crate::overlays::abort(&mut chat),
+        "the first abort claims the question that was up (and only that one)"
+    );
 
     assert!(
         !crate::overlays::abort(&mut chat),
