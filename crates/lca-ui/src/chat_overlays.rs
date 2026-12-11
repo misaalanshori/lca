@@ -416,7 +416,13 @@ impl Chat {
                 // list rebuilt under the prompt cannot move the question to
                 // another session's row (gh #395).
                 if picker.confirming.as_deref() == Some(entry.id.as_str()) {
-                    body.push(format!(" {cur} delete '{}'? (enter/esc)", entry.title));
+                    // The question is painted in the **error** role, not only in
+                    // its words (gh #395 / NFR-28): a destructive confirmation has
+                    // to be distinguishable at a glance from an ordinary row, and
+                    // the lock means this line is the only place the reader can
+                    // learn what the next key will do.
+                    let line = format!(" {cur} delete '{}'? (enter/esc)", entry.title);
+                    body.push((self.theme.role(crate::theme::Role::Error))(&line));
                     continue;
                 }
                 // gh #75: bookmark names ride the row they filter by.

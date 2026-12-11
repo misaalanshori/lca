@@ -63,8 +63,9 @@ Dates are UTC.
   inline confirm now answers on `enter` (delete) and `esc` (keep) only - every
   other key, including `y`/`n` and a second `Ctrl+D`, is swallowed - and the
   pending question holds the session's **id**, so a list rebuilt under it cannot
-  move the answer onto another session. `Ctrl+Backspace` is search-aware: it asks
-  to delete while the query is empty, and word-kills in the field when it is not.
+  move the answer onto another session, and the question is painted in the error
+  role rather than as body text. `Ctrl+Backspace` is search-aware: it asks to
+  delete while the query is empty, and word-kills in the field when it is not.
 - **Deleting the session open in *any* tab is refused** (gh #395), not only the
   visible one: a background tab's log is live too. The notice names the session,
   the reason and how long the refusal holds. A fork of an open session still

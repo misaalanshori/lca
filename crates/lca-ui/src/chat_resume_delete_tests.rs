@@ -37,6 +37,9 @@ fn resume_chat(rows: &[(&str, &str)], live: &str) -> (Chat, Deleted) {
     let deleted: Deleted = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = deleted.clone();
     let mut opts = options();
+    // Styling on, so the rows that assert a *role* (the confirm's error line) have
+    // escapes to read; the plain theme renders none at all (FR-UI-5).
+    opts.plain = false;
     let listed = entries(rows);
     opts.hooks.session_list = Some(Arc::new(move || listed.clone()));
     opts.hooks.delete_session = Some(Arc::new(move |id: &str| -> Result<String, String> {
@@ -320,4 +323,65 @@ fn escape_keeps_the_session_and_the_same_row() {
         Some("b"),
         "asking again asks about the same session"
     );
+}
+
+// Verifies: gh #395 - **the question paints on the row it asks about, in the error
+// role.** The lock makes this line the only thing that can tell the reader what
+// the next key does, so it has to be unmistakable: one row, the right one, and
+// distinguishable without reading (NFR-28's "never colour alone" cuts both ways -
+// the words say what it is, the role says it is not an ordinary row).
+#[test]
+fn the_confirm_paints_on_its_own_row_in_the_error_role() {
+    let (mut chat, _deleted) = resume_chat(&[("a", "alpha"), ("b", "beta")], "zzz");
+    chat.handle_key("\x1b[B"); // beta
+    chat.handle_key("\x04");
+    assert_eq!(confirming(&chat).as_deref(), Some("b"));
+
+    let frame = chat.viewport(110, 32, 0);
+    let asked: Vec<&String> = frame
+        .iter()
+        .filter(|row| row.contains("delete 'beta'? (enter/esc)"))
+        .collect();
+    assert_eq!(
+        asked.len(),
+        1,
+        "exactly one row carries the question: {asked:?}"
+    );
+    let plain = lca_tui::engine::text::strip_terminal_sequences(asked[0]);
+    assert!(
+        plain.contains("> delete 'beta'? (enter/esc)"),
+        "on the row the cursor is on: {plain}"
+    );
+    assert!(
+        asked[0].contains("38;") || asked[0].contains("31") || asked[0].contains("91"),
+        "and painted in a foreground role, not left as body text: {:?}",
+        asked[0]
+    );
+    assert!(
+        !frame.iter().any(|row| row.contains("delete 'alpha'?")),
+        "no other row asks a question nobody armed"
+    );
+}
+
+// Verifies: gh #395 - **plain `Backspace` still edits the search**; the new
+// `Ctrl+Backspace` arm must not have taken the key away. The two differ by
+// granularity (a character, a word) and by what an empty query means (nothing, a
+// delete confirm), so losing the character delete would make a typo unfixable
+// without erasing a word.
+#[test]
+fn plain_backspace_still_edits_the_search() {
+    let (mut chat, _deleted) = resume_chat(&[("a", "alpha")], "zzz");
+    for c in "alp".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\x7f");
+    assert_eq!(
+        chat.world
+            .overlays
+            .get::<ResumePicker>()
+            .map(|picker| picker.query.clone()),
+        Some("al".to_string()),
+        "one character, not a word"
+    );
+    assert_eq!(confirming(&chat), None, "and it is not the delete key");
 }

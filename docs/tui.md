@@ -309,7 +309,7 @@ the question in front of the right session rather than to be careful with it.
 
 | key | what it does |
 |---|---|
-| `Ctrl+D`, or `Ctrl+Backspace` with an **empty** query | asks on the highlighted row: `delete '<title>'? (enter/esc)` |
+| `Ctrl+D`, or `Ctrl+Backspace` with an **empty** query | asks **on the highlighted row**, in the error role: `delete '<title>'? (enter/esc)` - the words say what it is, the colour says it is not an ordinary row |
 | `enter` while that question is up | deletes - through the host's `delete_session` hook, which is `SessionStore::trash` (a move into `trash/`, recoverable) |
 | `esc` while it is up | keeps the session, stays on the row, says nothing |
 | any other key while it is up | **swallowed** - including `y`, `n`, a letter, a navigation key and a second `Ctrl+D`. A destructive question with a third meaning is a session lost for a reason nobody chose |
