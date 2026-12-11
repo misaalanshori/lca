@@ -97,11 +97,12 @@ pub(crate) fn picker_footer_fits(
         return false;
     }
     let options = crate::render::picker_overlay_options(term_height, above_rows);
-    // The body already carries the two pinned hint rows, so the box wants its height
-    // plus two frame rows plus the footer.
+    // The body carries the items only (gh #407 §4.6: the hint is the frame's
+    // legend), so the box wants its height plus two frame rows, the legend, and the
+    // footer.
     let without = u16::try_from(body_len)
         .unwrap_or(u16::MAX)
-        .saturating_add(2);
+        .saturating_add(3);
     let requested = without.saturating_add(u16::try_from(footer_len).unwrap_or(u16::MAX));
     let resolved =
         lca_tui::engine::core::resolve_overlay_layout(&options, term_width, term_height, requested);

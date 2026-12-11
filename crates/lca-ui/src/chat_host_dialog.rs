@@ -9,6 +9,7 @@
 
 use super::chat::Chat;
 use crate::chat_focus::Field;
+use crate::render::{DialogShell, overlay_box_shell};
 
 impl Chat {
     /// Draw one host-rendered dialog (gh #124): confirm is a yes/no box,
@@ -25,12 +26,20 @@ impl Chat {
         use lca_protocol::UiDialog;
         match &modal.exchange.dialog {
             UiDialog::Confirm { title, message } => {
-                let body = vec![
-                    message.clone(),
-                    String::new(),
-                    "Yes [y] / No [n]".to_string(),
-                ];
-                super::render::overlay_box(viewport, width, height, title, &body, &self.theme);
+                let body = vec![message.clone()];
+                overlay_box_shell(
+                    viewport,
+                    width,
+                    height,
+                    DialogShell {
+                        title,
+                        legend: Some("y yes · n no · esc dismiss"),
+                        ..DialogShell::default()
+                    },
+                    &body,
+                    &self.theme,
+                    None,
+                );
             }
             UiDialog::Select { .. } => self.compose_select_dialog(viewport, width, height, modal),
             // Gh #407: the tabbed questionnaire's chrome lives beside its keys
@@ -72,12 +81,12 @@ impl Chat {
             .saturating_sub(rows - 1)
             .min(total.saturating_sub(rows));
         let end = (start + rows).min(total);
+        // Gh #371 bug 3: the filter is the field being typed into while it holds
+        // the keyboard. Gh #407 §4.6 moved it into the frame's **search row**, so
+        // the body is the list in every dialog that filters.
+        let search = (!modal.query.is_empty())
+            .then(|| self.caret_row("", &modal.query, "", Field::DialogSelect));
         let mut body = Vec::new();
-        if !modal.query.is_empty() {
-            // Gh #371 bug 3: the filter is the field being typed into while it
-            // holds the keyboard.
-            body.push(self.caret_row("> ", &modal.query, "", Field::DialogSelect));
-        }
         let base = body.len();
         for position in start..end {
             let marker = if position == modal.selected { '>' } else { ' ' };
@@ -94,11 +103,21 @@ impl Chat {
         }
         let selected =
             (!modal.matches.is_empty()).then(|| base + modal.selected.saturating_sub(start));
-        super::render::overlay_box_selected(
+        // The caption is the list's own count: how many of the offered options
+        // the query left, and where the highlight is in them.
+        let position = modal.selected.saturating_add(1).min(total);
+        let caption = format!("{position}/{total}");
+        overlay_box_shell(
             viewport,
             width,
             height,
-            title,
+            DialogShell {
+                title,
+                caption: Some(&caption),
+                search: search.as_deref(),
+                legend: Some("↑↓ move · enter select · esc dismiss · type to filter"),
+                ..DialogShell::default()
+            },
             &body,
             &self.theme,
             selected,
@@ -132,25 +151,25 @@ impl Chat {
         if body.is_empty() {
             body.push(String::new());
         }
-        body.push(String::new());
-        // The hint is mode-specific because `Escape` is: one key, two meanings,
+        // The legend is mode-specific because `Escape` is: one key, two meanings,
         // and the user cannot guess which applies without being told.
-        body.push(match editor.mode() {
-            Mode::Insert => {
-                "Enter starts a line · Ctrl+S submits · Esc leaves the mode".to_string()
-            }
-            Mode::Normal => {
-                "i/a insert · hjkl move · w/b words · Esc closes · Ctrl+S submits".to_string()
-            }
-        });
-        super::render::overlay_box_badged(
+        let legend = match editor.mode() {
+            Mode::Insert => "Enter starts a line · Ctrl+S submits · Esc leaves the mode",
+            Mode::Normal => "i/a insert · hjkl move · w/b words · Esc closes · Ctrl+S submits",
+        };
+        overlay_box_shell(
             viewport,
             width,
             height,
-            title,
+            DialogShell {
+                title,
+                legend: Some(legend),
+                badge: Some((editor.mode().badge(), crate::theme::Role::Accent)),
+                ..DialogShell::default()
+            },
             &body,
-            Some((editor.mode().badge(), crate::theme::Role::Accent)),
             &self.theme,
+            None,
         );
     }
 
@@ -179,11 +198,19 @@ impl Chat {
         } else {
             declared.as_str()
         };
-        let body = vec![
-            self.caret_row("  ", &modal.input, placeholder, Field::DialogInput),
-            String::new(),
-            "Enter submits; Esc cancels.".to_string(),
-        ];
-        super::render::overlay_box(viewport, width, height, label, &body, &self.theme);
+        let body = vec![self.caret_row("  ", &modal.input, placeholder, Field::DialogInput)];
+        overlay_box_shell(
+            viewport,
+            width,
+            height,
+            DialogShell {
+                title: label,
+                legend: Some("enter submits · esc cancels"),
+                ..DialogShell::default()
+            },
+            &body,
+            &self.theme,
+            None,
+        );
     }
 }

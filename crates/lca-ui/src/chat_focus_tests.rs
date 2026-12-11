@@ -372,7 +372,13 @@ fn the_host_select_filter_owns_the_single_marker() {
     let frame = paint(&mut chat);
     assert_eq!(markers(&frame).0, 1);
     let prefix = caret_prefix(&frame).expect("prefix");
-    assert!(prefix.contains("> be"), "{prefix:?}");
+    // Gh #407 §4.6: the filter is the frame's **search row**, so the anchor rides
+    // that row instead of a body row - still one marker, still at the typed text.
+    assert!(prefix.contains("be"), "{prefix:?}");
+    assert!(
+        frame.iter().any(|row| row.contains('⌕')),
+        "and it is the search row: {frame:?}"
+    );
 }
 
 // Verifies: gh #371 bug 3 - `Ctrl+R` transcript search takes the anchor.
@@ -459,7 +465,16 @@ fn a_short_frame_anchors_to_the_overlay_that_covers_the_composer() {
     let (w, h) = (60u16, 14u16);
     let frame = chat.viewport(w, h, 0);
     let (count, _) = markers(&frame);
-    assert_eq!(count, 1, "exactly one marker on a short frame");
+    assert_eq!(
+        count,
+        1,
+        "exactly one marker on a short frame:\n{}",
+        frame
+            .iter()
+            .map(|row| strip(row))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
     let prefix = caret_prefix(&frame).expect("prefix");
     assert!(
         prefix.contains("search: al"),

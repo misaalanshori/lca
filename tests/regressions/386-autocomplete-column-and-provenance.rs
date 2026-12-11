@@ -772,8 +772,16 @@ fn the_footer_is_inserted_once_and_above_the_hint() {
     );
     let painter = plain_source("crates/lca-ui/src/render.rs");
     let splice = function_body(&painter, "pub fn overlay_box_picker(");
+    // Gh #407 §4.6 moved the hint out of the body and into the frame's **legend**,
+    // so the splice is no longer "before the two trailing hint rows": the footer
+    // follows the items and the legend is painted after it. The claim this row
+    // makes - one insertion, above the hint - is the same one.
     assert!(
-        splice.contains("saturating_sub(2)"),
-        "the painter splices before the two trailing hint rows:\n{splice}"
+        splice.contains("extend_from_slice(footer_rows)"),
+        "the painter appends the footer after the items:\n{splice}"
+    );
+    assert!(
+        !splice.contains("saturating_sub(2)"),
+        "and the two-hint-row splice is gone: the legend is the frame's:\n{splice}"
     );
 }

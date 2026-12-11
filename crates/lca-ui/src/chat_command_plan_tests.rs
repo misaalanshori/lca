@@ -288,7 +288,9 @@ fn the_gate_paints_as_a_modal() {
     let text = frame.join("\n");
     assert!(text.contains("deploy?"), "the question paints:\n{text}");
     assert!(
-        text.contains("Yes [y] / No [n]"),
+        // Gh #407 §4.6: the keys are the frame's **legend**, in the same
+        // `key action` compass the pickers use.
+        text.contains("y yes · n no"),
         "with its answers:\n{text}"
     );
     assert!(

@@ -475,7 +475,7 @@ fn the_grant_consent_keeps_the_trail_above_it() {
         "and the base URL the user typed, so the host is checkable:\n{modal}"
     );
     assert!(
-        modal.contains("Allow [y]"),
+        modal.contains("y allow"),
         "with the live consent beneath:\n{modal}"
     );
 }

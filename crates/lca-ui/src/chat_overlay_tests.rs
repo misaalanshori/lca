@@ -781,7 +781,7 @@ fn the_switch_confirm_renders_and_both_answers_resolve() {
         "the question shows:\n{viewport}"
     );
     assert!(
-        viewport.contains("Switch [y] / Stay [n]"),
+        viewport.contains("y switch · n stay"),
         "the keys show:\n{viewport}"
     );
 

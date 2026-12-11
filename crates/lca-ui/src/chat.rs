@@ -872,11 +872,17 @@ mod command_plan_tests;
 #[path = "depth_frame_tests.rs"]
 mod depth_frame_tests;
 #[cfg(test)]
+#[path = "chat_finish_tests.rs"]
+mod finish_tests;
+#[cfg(test)]
 #[path = "chat_image_crop_tests.rs"]
 mod image_crop_tests;
 #[cfg(test)]
 #[path = "chat_meter_tests.rs"]
 mod meter_tests;
+#[cfg(test)]
+#[path = "chat_modal_shell_tests.rs"]
+mod modal_shell_tests;
 #[cfg(test)]
 #[path = "chat_paste_tests.rs"]
 mod paste_tests;

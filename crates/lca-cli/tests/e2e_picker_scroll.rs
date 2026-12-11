@@ -63,9 +63,16 @@ fn a_tall_settings_selector_rolls_with_frame_and_selection_on_screen() {
     // Gh #386 gap 3 named `Space` in this hint, so the fixed string this row read
     // changed with it. The property is unchanged - the pinned hint row survives the
     // scroll - so the row now matches the substring the two spellings share.
+    // Gh #407 §4.6: the hint is the frame's legend, and a legend **wraps** - so
+    // the row reads the pane with its whitespace collapsed, not line by line.
+    let flat = pane
+        .replace('│', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
-        pane.contains("enter/space/←→ change") && pane.contains("q/esc close"),
-        "the hint row stays:\n{pane}"
+        flat.contains("enter/space/←→ change") && flat.contains("q/esc close"),
+        "the legend stays:\n{pane}"
     );
     let history_after = session.capture_with_history().lines().count();
     assert_eq!(

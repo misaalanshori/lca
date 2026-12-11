@@ -72,12 +72,27 @@ fn a_long_linear_session_paints_flat_in_a_narrow_real_pane() {
     // The rows are flat: no connector cell and no gutter appears anywhere,
     // because a linear session has nothing to fork.
     for (row, line) in navigator_rows(&pane).iter().enumerate() {
+        // Gh #407 §4.6: every dialog row is framed on both sides now, so the
+        // gutter check reads the **inner** cells - the frame's own `│` is the
+        // frame, not a connector the tree drew.
+        // The row may carry transcript text left of the box, so the box opens at
+        // the **first** `│`; the inner cells are between that and the closing rule.
+        let opened = line
+            .find('│')
+            .map(|at| at + '│'.len_utf8())
+            .unwrap_or_default();
+        let inner = &line[opened..];
+        let inner = inner
+            .trim()
+            .strip_suffix('│')
+            .unwrap_or(inner.trim())
+            .trim();
         assert!(
-            !line.contains('\u{251c}') && !line.contains('\u{2514}'),
+            !inner.contains('\u{251c}') && !inner.contains('\u{2514}'),
             "row {row} of a linear session draws no connector: {line:?}\n{pane}"
         );
         assert!(
-            !line.contains('\u{2502}'),
+            !inner.contains('\u{2502}'),
             "row {row} of a linear session draws no gutter: {line:?}\n{pane}"
         );
     }

@@ -113,10 +113,17 @@ pub(crate) fn tick_permission(chat: &mut Chat) -> bool {
     // Expired. The answer is `AutoOnce`, not `Once`: the worker's outcome and
     // the session record both name it, so the audit trail cannot report an
     // approval nobody gave (gh #636 §3).
-    if let Some(modal) = chat.world.overlays.take::<PermissionModal>()
-        && let Some(respond) = modal.respond
-    {
-        let _ = respond.send(lca_permissions::Decision::AutoOnce);
+    // Gh #407 §4.6: the countdown is one of the three completion triggers, so it
+    // goes through the same `finish` the user's key and the teardown do. It asks
+    // for `AutoApproved`, which only a permission prompt can answer with - and a
+    // surface that an `Escape` already completed is a no-op, so the notice below
+    // cannot claim an approval nobody waited for.
+    if !crate::overlays::finish(
+        chat,
+        crate::overlays::OverlayKind::Permission,
+        crate::overlays::Finish::AutoApproved,
+    ) {
+        return false;
     }
     chat.say(AUTO_APPROVED_NOTICE);
     true

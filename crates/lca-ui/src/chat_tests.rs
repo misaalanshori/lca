@@ -641,7 +641,10 @@ fn pickers_show_the_hint_row() {
     }
     chat.handle_key("\r");
     let viewport = strip(&chat.viewport(100, 30, 0)).join("\n");
-    assert!(viewport.contains("type to filter"), "{viewport}");
+    assert!(
+        super::tests_support::flattened(&viewport).contains("type to filter"),
+        "the legend names the filter affordance (it may wrap): {viewport}"
+    );
 }
 
 // Verifies: R10 - the detected scheme sets the auto theme until an explicit

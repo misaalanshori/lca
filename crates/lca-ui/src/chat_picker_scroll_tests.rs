@@ -47,7 +47,10 @@ fn a_tall_model_picker_pages_with_frame_and_selection_visible() {
     // names the save key, because the model picker supports saving a default. The
     // property this row pins - the hint row stays visible while paging - is
     // unchanged.
-    assert!(text.contains("enter select"), "the hint row stays");
+    assert!(
+        super::tests_support::flattened(&text).contains("enter select"),
+        "the legend stays (it may wrap): {text}"
+    );
 
     let _ = chat.handle_picker_key("", Some("end"));
     assert_eq!(

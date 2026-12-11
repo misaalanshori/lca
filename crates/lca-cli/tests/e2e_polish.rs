@@ -228,8 +228,16 @@ fn settings_selector_shows_labels_and_help() {
     // bottom: End brings the tail and the last row's help on screen.
     session.send(&["End"]);
     let pane = session.wait_for("Update check", std::time::Duration::from_secs(10));
+    // Gh #407 §4.6: the help is the frame's legend (the description rides its
+    // tail, gh #386), and a legend wraps - so the assertion reads the pane with
+    // whitespace collapsed.
+    let flat = pane
+        .replace('│', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     assert!(
-        pane.contains("Daily background version check"),
+        flat.contains("Daily background version check"),
         "the help shows:\n{pane}"
     );
     assert!(

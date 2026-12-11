@@ -510,14 +510,27 @@ impl Chat {
         // (`if (!inputMode)`, questionnaire.ts): the editor paints its own two
         // keys, and repeating the *options* help under a focused field both
         // duplicates and contradicts it (`↑↓ select` is not what the arrows do
-        // there). One hint row, and it is the one that is true.
-        if !state.editing() {
-            body.push(String::new());
-            body.push(self.theme.role(Role::Dim)(
-                &self.questionnaire_hint(questions, state),
-            ));
-        }
-        super::render::overlay_box(viewport, width, height, title, &body, &self.theme);
+        // there). One hint, and it is the one that is true - the frame's
+        // **legend** now (gh #407 §4.6), so it sits where every other dialog
+        // puts its compass.
+        let legend = (!state.editing()).then(|| self.questionnaire_hint(questions, state));
+        // The caption is the ask's progress: how many of the tabs are answered.
+        let answered = state.tabs.iter().filter(|tab| tab.answer.is_some()).count();
+        let caption = format!("{answered}/{} answered", questions.len());
+        super::render::overlay_box_shell(
+            viewport,
+            width,
+            height,
+            crate::render::DialogShell {
+                title,
+                caption: Some(&caption),
+                legend: legend.as_deref(),
+                ..crate::render::DialogShell::default()
+            },
+            &body,
+            &self.theme,
+            None,
+        );
     }
 
     /// The tab row: `← ■ answered □ pending ✓ Submit →`, the active tab on the

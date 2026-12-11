@@ -142,21 +142,19 @@ impl Chat {
         theme: &crate::theme::Theme,
         selected: Option<usize>,
     ) {
-        // The painter inserts the footer itself (it has to decide, against the box's
-        // own layout, whether there is room for it), so the body handed over carries
-        // only the items *and* the two pinned hint rows. Passing the footer here as
-        // well painted it twice - the caller's copy plus the painter's.
-        let mut body = body.to_vec();
-        body.push(String::new());
-        body.push(hint.to_string());
-        // The hint rows sit past the caller's body, so its index still lands
-        // on the selected row.
+        // Gh #407 §4.6: the hint is the **frame's** action compass now, passed as
+        // the legend rather than pushed into the body as two rows. The body a
+        // picker hands over carries its items only, so its indices still land on
+        // the selected row and the painter owns the legend's place.
+        //
+        // The painter inserts the footer itself (it has to decide, against the
+        // box's own layout, whether there is room for it).
         let above = self.composer_height(width);
         // gh #230: the painted window rides in so a hover keeps it.
         let prev = self.picker_window.get();
         let keep = (prev.1 != usize::MAX).then_some((prev.0, prev.1));
         let window: (usize, usize, u16) = overlay_box_picker(
-            viewport, width, height, title, &body, theme, selected, above, keep, footer,
+            viewport, width, height, title, body, theme, selected, above, keep, hint, footer,
         );
         // The mouse hit test reads back exactly what this frame drew.
         self.picker_window.set(window);

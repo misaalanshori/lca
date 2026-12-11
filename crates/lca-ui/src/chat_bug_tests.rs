@@ -71,7 +71,7 @@ fn bug_opens_an_inspection_screen_before_writing() {
         "412 bytes",
         "/tmp/lca-bug-stage-1",
         "scrubbed 1 API key",
-        "Write the bundle [y] / Cancel [n]",
+        "y write the bundle",
     ] {
         assert!(
             viewport.contains(fact),

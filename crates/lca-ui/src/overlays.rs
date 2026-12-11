@@ -309,6 +309,45 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
 /// user's own dismiss would. It is idempotent: dismissing a surface that is not up
 /// is a no-op.
 pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
+    let _ = finish(chat, kind, Finish::Dismissed);
+}
+
+/// What a surface's waiter is told when no human answered (gh #407 §4.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Finish {
+    /// The user dismissed it: Escape, a tab switch, a teardown. The answer is the
+    /// denied value - the same one `escape` gives at the surface itself.
+    Dismissed,
+    /// The interface's auto-approve countdown answered for them (FR-UI-18). Only
+    /// a permission prompt has a countdown, and only its record may say so.
+    AutoApproved,
+}
+
+/// Complete one surface **once**: claim it, dispose the things it owns, resolve
+/// whoever waits.
+///
+/// # The contract
+///
+/// Three completion triggers race in this tree - the user's `Escape`, the
+/// permission countdown, and a teardown (a tab switch, `/reload`, a handoff) -
+/// and two rules follow from that:
+///
+/// 1. **The claim is the `take`.** The first caller takes the payload out of the
+///    stack; every later caller finds nothing and does nothing. `Ok(false)` says
+///    "it was already gone", which is a *fact a caller can act on*, not an error:
+///    a fetch that lands after the modal closed must not reopen it.
+/// 2. **Dispose before resolve.** Whatever the surface owns - a previewed theme,
+///    an MCP sign-in listener, a login trail, the extension's own rendered tree -
+///    is torn down **before** the waiting worker is answered, so nothing can
+///    render into a surface that has already been resolved away.
+///
+/// The order is a sequence in this one function, which is why it is pinned by a
+/// row that reads it: the alternative (a resolve that then feeds a render) is
+/// invisible from outside until a child paints into a dropped box.
+pub(crate) fn finish(chat: &mut Chat, kind: OverlayKind, why: Finish) -> bool {
+    // The claim, recorded before anything is taken: "was this surface up" cannot
+    // be asked afterwards, because the match below is what empties its slot.
+    let was_up = raises(chat, kind);
     match kind {
         OverlayKind::BugReview => {
             if let Some(review) = chat.world.overlays.take::<BugReview>() {
@@ -352,18 +391,40 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
         OverlayKind::Permission => {
             // A background tab's tool call is waiting on this answer. Dropping the
             // modal without one left the worker blocked until its timeout; a deny is
-            // the safe answer and the one the modal's own `escape` gives.
+            // the safe answer and the one the modal's own `escape` gives. The
+            // countdown passes `AutoApproved`, and the record names it (gh #636 §3).
             if let Some(mut modal) = chat.world.overlays.take::<PermissionModal>()
                 && let Some(respond) = modal.respond.take()
             {
-                let _ = respond.send(lca_permissions::Decision::Denied);
+                let decision = match why {
+                    Finish::Dismissed => lca_permissions::Decision::Denied,
+                    Finish::AutoApproved => lca_permissions::Decision::AutoOnce,
+                };
+                let _ = respond.send(decision);
             }
         }
         OverlayKind::Dialog => {
-            chat.world.overlays.clear::<DialogModal>();
+            // Gh #407 §4.6: a dismissed host dialog **answers** its worker, with
+            // the denied value the dialog's own `escape` would give. Clearing the
+            // field alone left the answer to the sender's drop, which is the same
+            // value by accident rather than by decision - and it left the
+            // extension's `ask` waiting on a disconnect to notice.
+            if let Some(modal) = chat.world.overlays.take::<DialogModal>() {
+                let answer = modal.exchange.dialog.denied();
+                let _ = modal.exchange.respond.send(answer);
+            }
         }
         OverlayKind::ExtensionModal => {
-            chat.world.overlays.clear::<ExtensionModal>();
+            // Gh #407 §4.6: the extension owns this surface's body, so closing it
+            // must **tell the guest** before the frame goes - its own cleanup (a
+            // timer, a subscription, a child view) runs on the cancel, and a
+            // render arriving afterwards would paint into a dropped box.
+            if chat.world.overlays.has::<ExtensionModal>() {
+                if let Some(interactor) = chat.world.options.ui_events.clone() {
+                    let _ = interactor("modal", &lca_protocol::UiInput::Cancel);
+                }
+                chat.world.overlays.clear::<ExtensionModal>();
+            }
         }
         OverlayKind::CommandConfirm => {
             chat.world.overlays.clear::<CommandConfirm>();
@@ -410,6 +471,7 @@ pub(crate) fn dismiss(chat: &mut Chat, kind: OverlayKind) {
             chat.world.overlays.clear::<ExtensionManager>();
         }
     }
+    was_up
 }
 
 /// End a login flow the way its own `escape` does (gh #636 §3): the host's

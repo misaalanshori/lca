@@ -46,8 +46,18 @@ pub fn overlay_box_selected(
     selected: Option<usize>,
 ) {
     let options = dialog_overlay_options(height);
-    overlay_box_placed(
-        base, width, height, title, body, theme, selected, &options, None,
+    let _ = &options;
+    overlay_box_shell(
+        base,
+        width,
+        height,
+        DialogShell {
+            title,
+            ..DialogShell::default()
+        },
+        body,
+        theme,
+        selected,
     );
 }
 
@@ -81,6 +91,82 @@ pub fn dialog_inner_width(term_width: u16) -> u16 {
 /// in, where pi's `modal-editor.ts` writes it.
 pub type BottomBadge<'a> = (&'a str, Role);
 
+/// The six parts of the dialog frame (gh #407 §4.6), in the order a reader scans
+/// them: the top rule, its title with a **right-aligned caption** (a status pill
+/// or a counter), the **filter row** when the dialog filters, the body slot, the
+/// **action compass** directly above the bottom rule, and the bottom rule.
+///
+/// # Why one value rather than seven parameters
+///
+/// Every dialog already reached one painter, so the *borders* were shared and the
+/// captions were not: each caller chose where its hint sentence went, and half of
+/// them put it inside the body as a plain row - readable, but never in the same
+/// place twice. Passing the shell as a value is what makes "the hint is one row
+/// above the bottom rule" a property of the frame instead of a habit of the
+/// caller, and the same for the caption. `Default` is the old frame (a title
+/// only), so a dialog that passes nothing keeps the frame it had.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DialogShell<'a> {
+    /// The top rule's left tail: what this dialog is.
+    pub title: &'a str,
+    /// The top rule's right tail: a state, a count, a window (`3/42`).
+    pub caption: Option<&'a str>,
+    /// The filter/search row, when the dialog filters. Drawn by the frame so it
+    /// sits between the title and the body in every dialog that has one.
+    pub search: Option<&'a str>,
+    /// The action compass: what each key does, in this dialog, right now.
+    /// Dim, one row, directly above the bottom rule.
+    pub legend: Option<&'a str>,
+    /// The mode badge on the bottom rule's tail (gh #407 §4.2).
+    pub badge: Option<BottomBadge<'a>>,
+}
+
+/// The shell's own rows, wrapped to `inner`: the filter row and the action
+/// compass.
+///
+/// **Wrapped, not truncated.** The compass names the keys this dialog answers to,
+/// and a key that fell off the right edge would be a key nobody presses - the
+/// same failure `HINT_SETTINGS_SEARCH`'s comment records for an unnamed key. So
+/// the frame spends as many rows as the compass needs, and the body budget is
+/// asked for that many ([`overlay_box_placed`]).
+fn shell_rows(shell: &DialogShell<'_>, inner: usize) -> (Vec<String>, Vec<String>) {
+    let search = shell
+        .search
+        .map(|search| wrap_text_with_ansi(&format!("⌕ {search}"), inner))
+        .unwrap_or_default();
+    let legend = shell
+        .legend
+        .map(|legend| wrap_text_with_ansi(legend, inner))
+        .unwrap_or_default();
+    (search, legend)
+}
+
+/// Draw one dialog in the shared shell.
+///
+/// The one entry every dialog goes through; [`overlay_box`],
+/// [`overlay_box_selected`] and [`overlay_box_badged`] are the older shapes and
+/// are now adapters over it, so a dialog cannot opt out of a part by calling an
+/// older function - it can only pass `None`, which is a decision in the shell's
+/// own vocabulary.
+#[allow(clippy::too_many_arguments)] // the frame's inputs; a struct would rename them
+pub fn overlay_box_shell(
+    base: &mut [String],
+    width: u16,
+    height: u16,
+    shell: DialogShell<'_>,
+    body: &[String],
+    theme: &Theme,
+    selected: Option<usize>,
+) {
+    let options = dialog_overlay_options(height);
+    overlay_box_placed(base, width, height, &shell, body, theme, selected, &options);
+}
+
+/// The cells one frame row has for its content, for a resolved box width.
+fn frame_inner(w: usize) -> usize {
+    w.saturating_sub(4)
+}
+
 /// [`overlay_box`] with a badge in the bottom rule's tail.
 ///
 /// The **placement** is pi's and is the whole point of the seam: the badge is
@@ -97,9 +183,18 @@ pub fn overlay_box_badged(
     badge: Option<BottomBadge<'_>>,
     theme: &Theme,
 ) {
-    let options = dialog_overlay_options(height);
-    overlay_box_placed(
-        base, width, height, title, body, theme, None, &options, badge,
+    overlay_box_shell(
+        base,
+        width,
+        height,
+        DialogShell {
+            title,
+            badge,
+            ..DialogShell::default()
+        },
+        body,
+        theme,
+        None,
     );
 }
 
@@ -184,6 +279,7 @@ pub fn overlay_box_picker(
     selected: Option<usize>,
     above_rows: usize,
     keep: Option<(usize, usize)>,
+    legend: &str,
     footer: &[String],
 ) -> (usize, usize, u16) {
     let options = picker_overlay_options(height, above_rows);
@@ -194,35 +290,46 @@ pub fn overlay_box_picker(
     let footer_rows = footer;
     let mut body: std::borrow::Cow<'_, [String]> = std::borrow::Cow::Borrowed(body);
     if !footer_rows.is_empty() {
+        // Gh #407 §4.6: the footer is pinned furniture after the items. It used to
+        // be spliced out of the caller's last two body rows (a blank and the hint),
+        // which only worked because the hint was body text; the legend is the
+        // frame's now, so the footer simply follows the items.
         let mut extended = body.into_owned();
-        // The footer brings its own separator (its first row), so the hint's blank
-        // is replaced rather than doubled.
-        let tail_start = extended.len().saturating_sub(2);
-        let mut rebuilt: Vec<String> = extended.drain(..tail_start).collect();
-        rebuilt.extend_from_slice(footer_rows);
-        rebuilt.extend(extended);
-        body = std::borrow::Cow::Owned(rebuilt);
+        extended.extend_from_slice(footer_rows);
+        body = std::borrow::Cow::Owned(extended);
     }
     let body = body.as_ref();
-    // The granted height bounds the window: two frame rows plus the
-    // two pinned hint rows, at least one item row visible.
+    // The width first (it does not depend on the height), so the legend wraps
+    // against the box it will be drawn in and the height can count its rows.
+    let provisional = resolve_overlay_layout(&options, width, height, 1);
+    let inner = frame_inner(provisional.width as usize);
+    let shell = DialogShell {
+        title,
+        caption: None,
+        legend: Some(legend),
+        ..DialogShell::default()
+    };
+    let (_, legend_rows) = shell_rows(&shell, inner);
+    // The granted height bounds the window: two frame rows, the legend's rows
+    // (it wraps), and at least one item row visible.
+    let legend_height = u16::try_from(legend_rows.len()).unwrap_or(u16::MAX);
     let content_height = u16::try_from(body.len())
         .unwrap_or(u16::MAX)
-        .saturating_add(2);
+        .saturating_add(2)
+        .saturating_add(legend_height);
     let rect = resolve_overlay_layout(&options, width, height, content_height);
-    let inner = (rect.width as usize).saturating_sub(4);
-    // The last `2 + footer` rows are painter furniture (the hint and the footer) and
-    // never scroll, so the item count stops before them.
-    //
-    // The `4` is the two frame rows plus the two hint rows. A footer adds to the
-    // box's height by exactly as many rows as it adds here, and the surplus gate
-    // above only lets it in when that height was free - so the two cancel and the
-    // item budget needs no footer term. Adding one would be a second copy of a
-    // subtraction the gate already made, which is how a budget drifts from its
-    // reason.
-    let pinned_tail = 2usize.saturating_add(footer_rows.len());
+    // The footer never scrolls, so the item count stops before it. The frame's
+    // rows are two rules plus the wrapped legend; the caller's hint rows are gone
+    // (the shell draws the legend), so this is one row smaller than it was.
+    let pinned_tail = footer_rows.len();
     let items_len = body.len().saturating_sub(pinned_tail);
-    let max_items = (rect.height as usize).saturating_sub(4).max(1);
+    let frame_rows_count = 2usize.saturating_add(legend_rows.len());
+    // The frame's rows are the two rules and the legend's wrapped rows; the rest
+    // of the clamped height is the list. (The clamp is the terminal's, which is
+    // what the anchor offset then places above the composer.)
+    let max_items = (rect.height as usize)
+        .saturating_sub(frame_rows_count)
+        .max(1);
     let (mut start, mut end) = picker_window(items_len, selected, max_items);
     // gh #230: a selection inside the painted window keeps it. The
     // hit test only ever reports painted rows, so a hover always
@@ -305,10 +412,21 @@ pub fn overlay_box_picker(
     for (offset, line) in body.iter().enumerate().skip(items_len) {
         windowed.push((offset, line.clone()));
     }
+    // The shell's caption is the window, not "▲ n more" bolted onto the title:
+    // one right-aligned counter, in one place, for every list dialog.
+    // A picker's body carries its own furniture rows (a `search:` header, a
+    // `(1/2)` match line), so a frame-derived `n/m` would count them as items and
+    // lie. Its window state stays where it was - the `▲`/`▼` notes - and the
+    // caption is passed by dialogs that own a true counter (the questionnaire's
+    // progress, a select's matches, the countdown).
     let title = if start > 0 {
         format!("{title}  ▲ {start} more")
     } else {
         title.to_string()
+    };
+    let shell = DialogShell {
+        title: &title,
+        ..shell
     };
     let bottom_note = if end < items_len {
         Some(format!("▼ {} more", items_len - end))
@@ -317,19 +435,21 @@ pub fn overlay_box_picker(
     };
     // Re-resolve so the box hugs the windowed content; the anchor is
     // the same, so the mouse derives the identical rect.
+    // The box is its body, the legend's rows, and the two rules (gh #407 §4.6).
     let windowed_height = u16::try_from(windowed.len())
         .unwrap_or(u16::MAX)
+        .saturating_add(u16::try_from(legend_rows.len()).unwrap_or(u16::MAX))
         .saturating_add(2);
     let rect = resolve_overlay_layout(&options, width, height, windowed_height);
     overlay_box_placed_windowed(
         base,
         &rect,
-        &title,
+        &shell,
+        &(Vec::new(), legend_rows),
         &windowed,
         theme,
         selected,
         bottom_note.as_deref(),
-        None,
     );
     (start, end, windowed_height)
 }
@@ -341,12 +461,11 @@ fn overlay_box_placed(
     base: &mut [String],
     width: u16,
     height: u16,
-    title: &str,
+    shell: &DialogShell<'_>,
     body: &[String],
     theme: &Theme,
     selected: Option<usize>,
     options: &lca_tui::engine::core::OverlayOptions,
-    badge: Option<BottomBadge<'_>>,
 ) {
     // Gh #373 gap 3: **wrap first, then size.** The height used to come from
     // `body.len()` - the *unwrapped* line count - while the painter drew one row per
@@ -374,24 +493,34 @@ fn overlay_box_placed(
         // gh #178: a raw URL linkifies before the wrap, so every wrapped
         // segment re-opens the full link and clicks open the whole URL.
         for wrapped in wrap_text_with_ansi(&linkify_urls(line), inner) {
-            let pad = inner.saturating_sub(visible_width(&wrapped));
-            box_lines.push((index, format!("│ {wrapped}{} │", " ".repeat(pad))));
+            // The **inner cells only**: the painter draws the side rules for
+            // every row of every dialog (gh #407 §4.6). The picker path always
+            // handed over bare text, so its rows used to paint without sides -
+            // a frame that closes on two edges and not the other two.
+            box_lines.push((index, wrapped));
         }
     }
-    let (box_lines, bottom_note) = truncate_to_height(box_lines, options, width, height);
+    // The frame's own extra rows (the filter row and the legend) come out of the
+    // body budget **here**, once: a caller that spends rows on chrome of its own
+    // would be the second place this subtraction lives. `inner` does not depend
+    // on the height, so wrapping them against the provisional width is final.
+    let (search_rows, legend_rows) = shell_rows(shell, inner);
+    let extras = search_rows.len().saturating_add(legend_rows.len());
+    let (box_lines, bottom_note) = truncate_to_height(box_lines, options, width, height, extras);
     let content_height = u16::try_from(box_lines.len())
         .unwrap_or(u16::MAX)
-        .saturating_add(2);
+        .saturating_add(2)
+        .saturating_add(u16::try_from(extras).unwrap_or(0));
     let rect = resolve_overlay_layout(options, width, height, content_height);
     overlay_box_placed_windowed(
         base,
         &rect,
-        title,
+        shell,
+        &(search_rows, legend_rows),
         &box_lines,
         theme,
         selected,
         bottom_note.as_deref(),
-        badge,
     );
 }
 
@@ -412,12 +541,14 @@ fn truncate_to_height(
     options: &lca_tui::engine::core::OverlayOptions,
     width: u16,
     height: u16,
+    extras: usize,
 ) -> (Vec<(usize, String)>, Option<String>) {
     // Ask the layout for the **tallest box this terminal allows** (content = the
     // whole screen), so the clamp is read from the one function that owns it rather
-    // than re-derived here. Two rows go to the borders.
+    // than re-derived here. Two rows go to the borders, `extras` to the shell's own
+    // rows (the filter row and the legend).
     let tallest = resolve_overlay_layout(options, width, height, u16::MAX);
-    let max_rows = (tallest.height as usize).saturating_sub(2);
+    let max_rows = (tallest.height as usize).saturating_sub(2 + extras);
     if rows.len() <= max_rows {
         return (rows, None);
     }
@@ -440,34 +571,42 @@ fn fit_caption(text: &str, inner: usize) -> String {
 /// The shared painter: a closed frame around pre-wrapped `(owner,
 /// line)` rows. `owner` is the body index for selection and mouse
 /// mapping (`usize::MAX` never matches a selection).
-#[allow(clippy::too_many_arguments)] // the painter's shape, unchanged by the badge
+#[allow(clippy::too_many_arguments)] // one painter: six frame parts and the body
 fn overlay_box_placed_windowed(
     base: &mut [String],
     rect: &lca_tui::engine::core::Rect,
-    title: &str,
+    shell: &DialogShell<'_>,
+    frame_rows: &(Vec<String>, Vec<String>),
     box_lines: &[(usize, String)],
     theme: &Theme,
     selected: Option<usize>,
     bottom_note: Option<&str>,
-    badge: Option<BottomBadge<'_>>,
 ) {
     let w = rect.width as usize;
-    let inner = w.saturating_sub(4);
-    // Which body row each painted row belongs to (`usize::MAX` = frame).
+    let inner = frame_inner(w);
+    let (search_rows, legend_rows) = frame_rows;
+    // Each painted row: its owner (`usize::MAX` = frame) and its **cells**. Frame
+    // rows arrive complete (rules, styled captions); body rows arrive as bare
+    // inner text and the painter adds the side rules, so one rule draws every
+    // edge of every dialog.
     let mut owner: Vec<usize> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
-    let title = fit_caption(title, inner);
-    let title_w = visible_width(&title);
-    lines.push(format!(
-        "╭─ {title} {}╮",
-        "─".repeat(w.saturating_sub(title_w + 5))
-    ));
+    lines.push(top_rule(w, inner, shell.title, shell.caption, theme));
     owner.push(usize::MAX);
+    for search in search_rows {
+        lines.push(frame_row(inner, search, theme.role(Role::Accent), theme));
+        owner.push(usize::MAX);
+    }
     for (index, line) in box_lines {
-        lines.push(line.clone());
+        let pad = inner.saturating_sub(visible_width(line));
+        lines.push(format!("│ {line}{} │", " ".repeat(pad)));
         owner.push(*index);
     }
-    let bottom = bottom_rule(w, inner, bottom_note, badge, theme);
+    for legend in legend_rows {
+        lines.push(frame_row(inner, legend, theme.role(Role::Dim), theme));
+        owner.push(usize::MAX);
+    }
+    let bottom = bottom_rule(w, inner, bottom_note, shell.badge, theme);
     lines.push(bottom);
     owner.push(usize::MAX);
 
@@ -494,28 +633,63 @@ fn overlay_box_placed_windowed(
             let after = slice_by_column(base_line, after_start, 10_000, false);
             let pad = " ".repeat(w.saturating_sub(visible_width(line)));
             let row_text = if selected == Some(owner[i]) {
-                // Frame in the border role, the row's cells in accent on
-                // the selected background - so the highlight stops at the
-                // frame like pi's.
-                let inner_span = format!("{line}{pad}");
-                match inner_span
-                    .strip_prefix("│ ")
-                    .and_then(|s| s.strip_suffix(" │"))
-                {
-                    Some(cells) => format!(
-                        "{}{}{}",
-                        border("│ "),
-                        selected_bg(&accent(cells)),
-                        border(" │")
-                    ),
-                    None => border(&inner_span),
-                }
+                // Frame in the border role, the row's cells in accent on the
+                // selected background - so the highlight stops at the frame like
+                // pi's. The cells are `inner` wide by construction now (the
+                // painter drew the rules), so there is nothing to peel off.
+                let cells = slice_by_column(line, 2, inner, false);
+                format!(
+                    "{}{}{}",
+                    border("│ "),
+                    selected_bg(&accent(&cells)),
+                    border(" │")
+                )
             } else {
                 border(&format!("{line}{pad}"))
             };
             *base_line = format!("{before}{SEGMENT_RESET}{row_text}{SEGMENT_RESET}{after}");
         }
     }
+}
+
+/// The top rule: the title in its left tail, the caption in its right one.
+///
+/// The caption is dropped - not truncated into the title - when the box cannot
+/// hold both plus a cell of rule between them: a pill that overwrote its own
+/// title would be the "different chrome in every dialog" this shell exists to
+/// remove.
+fn top_rule(w: usize, inner: usize, title: &str, caption: Option<&str>, theme: &Theme) -> String {
+    let border = theme.role(Role::Border);
+    let title = fit_caption(title, inner);
+    let left = format!("╭─ {title} ");
+    let caption = caption
+        .map(|caption| fit_caption(caption, inner))
+        .filter(|caption| !caption.is_empty());
+    let right = match &caption {
+        Some(caption) if w > visible_width(&left) + visible_width(caption) + 2 => {
+            format!(" {}{}", theme.role(Role::Accent)(caption), border(" ╮"))
+        }
+        _ => border("╮"),
+    };
+    let fill = w.saturating_sub(visible_width(&left) + visible_width(&right));
+    format!("{}{}{}", border(&left), border(&"─".repeat(fill)), right)
+}
+
+/// One full-width frame row inside the box: a filter row or the action compass.
+///
+/// Its content is styled in `style` and the frame in the border role, so a
+/// caption reads as a state and the compass reads as help rather than as body
+/// text the user could select.
+fn frame_row(inner: usize, text: &str, style: crate::theme::StyleFn, theme: &Theme) -> String {
+    let border = theme.role(Role::Border);
+    let text = fit_caption(text, inner);
+    let pad = inner.saturating_sub(visible_width(&text));
+    format!(
+        "{}{}{}",
+        border("│ "),
+        style(&format!("{text}{}", " ".repeat(pad))),
+        border(" │")
+    )
 }
 
 /// The bottom frame rule: the clip note (if any) in its left tail, the badge
@@ -746,11 +920,11 @@ mod picker_window_tests {
         assert_eq!(picker_window(50, None, 16), (0, 16));
     }
 
+    /// The items only: gh #407 §4.6 moved the hint out of the body and into the
+    /// frame's legend, so a body that still carried one would be *items* the
+    /// painter windows - which is exactly what these rows are here to catch.
     fn tall_body(items: usize) -> Vec<String> {
-        let mut body: Vec<String> = (0..items).map(|index| format!("item {index:02}")).collect();
-        body.push(String::new());
-        body.push("hint row".to_string());
-        body
+        (0..items).map(|index| format!("item {index:02}")).collect()
     }
 
     fn stripped(base: &[String]) -> Vec<String> {
@@ -775,6 +949,7 @@ mod picker_window_tests {
             Some(25),
             3,
             None,
+            "hint row · enter select",
             &[],
         );
         assert!(
@@ -786,7 +961,7 @@ mod picker_window_tests {
         assert!(text.contains("▲"), "scroll-up indicator draws: {text}");
         assert!(text.contains("▼"), "scroll-down indicator draws: {text}");
         assert!(text.contains("╰─"), "bottom border draws");
-        assert!(text.contains("hint row"), "the pinned hint shows");
+        assert!(text.contains("hint row"), "the legend shows");
         assert!(text.contains("item 25"), "the selected row shows");
     }
 
@@ -805,6 +980,7 @@ mod picker_window_tests {
             Some(0),
             3,
             None,
+            "hint row · enter select",
             &[],
         );
         let text = stripped(&base).join("\n");
@@ -823,10 +999,11 @@ mod picker_window_tests {
             Some(49),
             3,
             None,
+            "enter select",
             &[],
         );
         let text = stripped(&base).join("\n");
-        assert!(text.contains("▲"), "plenty above");
+        assert!(text.contains("▲"), "plenty above: {text}");
         assert!(!text.contains("▼"), "nothing below: {text}");
         assert!(text.contains("item 49"), "ends at the bottom");
     }
@@ -846,6 +1023,7 @@ mod picker_window_tests {
             Some(1),
             3,
             None,
+            "hint row · enter select",
             &[],
         );
         assert_eq!((start, end), (0, 3));

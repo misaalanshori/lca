@@ -7,12 +7,26 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Changed
+- **Every dialog now draws one frame** (gh #407 §4.6): the top rule and title, a
+  right-aligned caption (a counter, a progress pill, the permission countdown),
+  the filter row when the dialog filters, the body slot, and an action compass
+  directly above the bottom rule - so a modal's hint is in the same place in
+  every dialog instead of inside its body at a per-dialog offset. A picker's rows
+  are now closed on **both** sides too: the painter draws the frame for every
+  dialog, where the picker path used to hand over bare text and paint no side
+  rules at all. The compass wraps rather than truncating, because a key that fell
+  off the right edge is a key nobody presses.
 - **`Escape` in the modal editor takes two presses to dismiss** (gh #407 §4.2):
   the first leaves the editor's mode (keeping what you typed), the second closes
   the dialog. Every other dialog still closes on one press - the two-stage rule
   is the modal editor's, because it is the only surface with a mode to leave.
 
 ### Fixed
+- **A dismissed dialog answers its worker with the denied value** (gh #407 §4.6):
+  a tab switch, `/reload` or a handoff used to clear the field and leave the
+  extension's `ask` to notice a dropped channel, which is the same answer by
+  accident rather than by decision - and an extension's own modal was closed
+  without telling the guest, so its cleanup never ran.
 - **A bare first-party extension name now falls back to the build's ABI line on
   an unstable binary** (gh #646). The unstable channel publishes a curated set,
   so on a `0.7.0.b<sha7>` build a name it omits (`skills`, `compaction-default`,

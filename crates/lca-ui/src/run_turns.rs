@@ -291,14 +291,20 @@ impl TurnState {
     ///    the record, and stops at its next cancellation check.
     pub(crate) fn shutdown(&mut self, chat: &mut Chat) {
         chat.world.options.hooks.shutdown.cancel();
-        if let Some(mut modal) = chat.world.overlays.take::<PermissionModal>()
-            && let Some(respond) = modal.respond.take()
-        {
-            let _ = respond.send(lca_permissions::Decision::Denied);
-        }
-        if let Some(modal) = chat.world.overlays.take::<DialogModal>() {
-            let _ = modal.exchange.respond.send(modal.exchange.dialog.denied());
-        }
+        // Gh #407 §4.6: the two live surfaces are completed by the one `finish`
+        // every other trigger uses, so a teardown cannot answer differently from
+        // an `Escape` - and a surface that is already gone is a no-op, not a
+        // second answer.
+        let _ = crate::overlays::finish(
+            chat,
+            crate::overlays::OverlayKind::Permission,
+            crate::overlays::Finish::Dismissed,
+        );
+        let _ = crate::overlays::finish(
+            chat,
+            crate::overlays::OverlayKind::Dialog,
+            crate::overlays::Finish::Dismissed,
+        );
         // Requests that arrived but were never shown: the worker is blocked on
         // each one's response, and the loop that would have shown them is gone.
         while let Ok(request) = self.prompt_rx.try_recv() {

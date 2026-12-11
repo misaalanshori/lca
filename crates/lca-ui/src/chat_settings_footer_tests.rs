@@ -296,7 +296,9 @@ fn the_footer_sits_above_the_pinned_hint() {
     let footers: Vec<usize> = lines
         .iter()
         .enumerate()
-        .filter(|(_, line)| line.trim() == "Alpha description here.")
+        // Gh #407 §4.6: every row of every dialog is framed now, so the footer
+        // is matched on its text rather than on a bare line.
+        .filter(|(_, line)| line.contains("Alpha description here."))
         .map(|(index, _)| index)
         .collect();
     assert_eq!(
@@ -304,9 +306,10 @@ fn the_footer_sits_above_the_pinned_hint() {
         1,
         "the footer paints exactly once (at {footers:?}):\n{text}"
     );
+    // The first painted row of the legend: it is one logical line and may wrap.
     let hint = lines
         .iter()
-        .position(|line| line.contains("type to search"))
+        .position(|line| line.contains("type to"))
         .unwrap_or_else(|| panic!("the hint paints:\n{text}"));
     assert!(
         footers[0] < hint,
@@ -338,7 +341,7 @@ fn a_short_pane_demotes_the_description_to_the_hint_line() {
     let text = paint(&mut chat, 100, 14);
     assert!(text.contains("Key 00"), "the list paints its rows:\n{text}");
     assert!(
-        text.contains("A description long"),
+        super::tests_support::flattened(&text).contains("A description long"),
         "the help is still on screen, demoted to the hint line (truncated there):\n{text}"
     );
 }

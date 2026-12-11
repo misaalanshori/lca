@@ -640,7 +640,7 @@ impl Chat {
         // window, else the full list (the painter's arithmetic for an
         // unwindowed box).
         let content = if content == 0 {
-            u16::try_from(map.len().saturating_add(4)).unwrap_or(u16::MAX)
+            u16::try_from(map.len().saturating_add(3)).unwrap_or(u16::MAX)
         } else {
             content
         };
@@ -655,7 +655,7 @@ impl Chat {
         let (rect, map) = self.picker_layout(width, height)?;
         // The painted rows: title + body + bottom frame, clipped to the
         // viewport exactly like `overlay_box_placed` clips them.
-        let painted = (map.len().saturating_add(4)).min(height as usize);
+        let painted = (map.len().saturating_add(3)).min(height as usize);
         let bottom = (rect.row as usize).saturating_add(painted);
         if col < rect.col
             || col >= rect.col.saturating_add(rect.width)

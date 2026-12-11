@@ -277,8 +277,8 @@ fn the_hint_names_the_search_affordance() {
     let mut chat = chat_with(&[("ui.color", "Color", "Terminal color policy")]);
     let text = paint(&mut chat);
     assert!(
-        text.contains("type to search"),
-        "the hint names the affordance:\n{text}"
+        super::tests_support::flattened(&text).contains("type to search"),
+        "the legend names the affordance (it may wrap):\n{text}"
     );
 }
 

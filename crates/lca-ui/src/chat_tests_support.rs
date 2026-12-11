@@ -100,6 +100,19 @@ pub(super) fn chat_with_commands(
     Chat::new(options, Arc::new(KeybindingsManager::new()))
 }
 
+/// A frame's text with every run of whitespace collapsed to one space, so a row
+/// that **wraps** still matches a phrase (gh #407 §4.6's action compass is one
+/// logical line and may take two painted rows).
+pub(super) fn flattened(text: &str) -> String {
+    // The side rules are dropped as well: a wrapped legend row ends at the right
+    // rule and resumes after the left one, so keeping them would put a `│`
+    // between "type to" and "search" and no phrase could ever match.
+    text.replace('│', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(super) fn strip(lines: &[String]) -> Vec<String> {
     lines.iter().map(|l| strip_terminal_sequences(l)).collect()
 }

@@ -53,6 +53,61 @@ dismiss. The five panel-shaped surfaces (`/ext`, the `/extensions` hub, the
 stepped wizard, install consent, the `/mcp` manager) follow the same rule; two of
 them are forms, so their whole box is chrome and the keys are the interface.
 
+## One frame for every modal, and one `finish()` (gh #407 §4.6)
+
+Every dialog - the permission question, a secret prompt, a host `confirm`, each
+list picker, the wizard, the `/bug` review, the MCP manager, install consent, the
+modal editor - is drawn by **one painter**, and the parts are the frame's, not the
+caller's. A dialog that wants a body writes a body; it cannot choose different
+chrome. In the order a reader scans them:
+
+1. **the top rule** - the box opens here;
+2. **the title**, in the top rule's left tail;
+3. **the caption**, in the top rule's right tail: a status pill or a counter
+   (`3/12`, `1/2 answered`, `auto-approves in 27s`). It is dropped - never
+   truncated into the title - when the box is too narrow for both;
+4. **the filter row**, when the dialog filters: the query and its caret, between
+   the title and the body, so every filtering dialog puts it in the same place;
+5. **the body slot**, which gets the height left over (it is trimmed, and the
+   bottom rule says `… n more` when it had to be);
+6. **the action compass**, directly above the bottom rule: what each key does *in
+   this dialog*, in the dim role. It wraps rather than truncating - a key that
+   fell off the right edge is a key nobody presses - and it is the only hint row,
+   so no dialog repeats its keys inside the body;
+7. **the bottom rule**, which closes the frame and carries the modal editor's mode
+   badge (gh #407 §4.2) in its tail.
+
+Every row of the body is closed on **both** sides by the painter. That is not
+cosmetic: the picker path used to hand over bare text, so picker rows painted
+with no side rules at all while their top and bottom rules closed - a frame open
+on two edges. `chat_shell_tests.rs` samples every overlay kind (`OVERLAYS` minus
+the two non-dialogs, `Search` and `Panel`) and fails if a dialog is not sampled,
+so a new dialog cannot be silently exempt from the frame.
+
+### `finish()`: complete a surface once, disposing before resolving
+
+Three triggers race to complete a dialog: the user's `Escape`, the permission
+countdown, and a teardown (a tab switch, `/reload`, a handoff). `overlays::finish`
+is the one completion for all three, and it holds two rules:
+
+- **the claim is the `take`.** The first caller takes the payload out of the
+  stack; every later caller finds nothing, returns `false`, and does nothing. That
+  is what makes the race safe: an `Escape` and a countdown firing in the same tick
+  produce one answer, and the answer is the user's (a denial is not upgraded to an
+  auto-approval). A fetch that lands after the modal closed is a no-op, not a
+  reopened surface;
+- **dispose before resolve.** Whatever the surface owns - a previewed theme, an
+  MCP sign-in listener, a login trail, an extension's own rendered tree (it is sent
+  `cancel` first) - is torn down **before** the waiting worker is answered. The
+  other order hands the answer to a worker that has already moved on while the
+  child is still live for one more frame.
+
+A dismissed host dialog **answers** its worker with the dialog's denied value
+(`UiDialog::denied`) rather than letting the answer arrive as a dropped channel:
+the same value by decision instead of by accident. The countdown passes
+`Finish::AutoApproved`, and only a permission prompt can answer with it, so the
+record still says nobody clicked (gh #636 §3).
+
 ## Startup: trust is answered before anything opens
 
 A folder that needs a trust decision gets one question, and the launch waits for

@@ -199,7 +199,13 @@ impl Chat {
             return None;
         }
         if key == Some("escape") {
-            self.world.overlays.clear::<ExtensionModal>();
+            // Gh #407 §4.6: one completion, the same one a teardown runs - the
+            // guest is told (so its own cleanup runs) before the frame goes.
+            let _ = crate::overlays::finish(
+                self,
+                crate::overlays::OverlayKind::ExtensionModal,
+                crate::overlays::Finish::Dismissed,
+            );
             return Some(Action::Continue);
         }
         let input = if key == Some("enter") {

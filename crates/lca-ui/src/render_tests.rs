@@ -806,6 +806,13 @@ fn a_badge_and_a_clip_note_share_the_bottom_rule() {
     );
     let (_, frame) = painted_box(&base);
     let (top, bottom) = frame.expect("both borders");
+    // The adapter still paints its title (a mutant that dropped the field would
+    // leave a box with no name).
+    let top_row = strip_terminal_sequences(&base[top]);
+    assert!(
+        top_row.contains("╭─ T "),
+        "the title rides the top rule: {top_row:?}"
+    );
     let row = strip_terminal_sequences(&base[bottom]);
     // The box is a segment of a wider row; the rule is what is between its
     // corners.
@@ -868,6 +875,7 @@ fn the_picker_keeps_a_closed_frame_at_its_last_painted_row() {
         Some(0),
         0,
         None,
+        "enter select",
         &[],
     );
     let (rows, frame) = painted_box(&base);
@@ -1048,12 +1056,14 @@ fn a_percentage_placed_overlay_has_equal_gaps_on_both_sides() {
             &mut base,
             term_w,
             term_h,
-            "t",
+            &DialogShell {
+                title: "t",
+                ..DialogShell::default()
+            },
             &body,
             &Theme::plain(),
             None,
             &options,
-            None,
         );
         let plain: Vec<String> = base
             .iter()
@@ -1108,12 +1118,14 @@ fn a_percentage_overlays_endpoints_sit_on_the_margins() {
             &mut base,
             80,
             24,
-            "t",
+            &DialogShell {
+                title: "t",
+                ..DialogShell::default()
+            },
             &body,
             &Theme::plain(),
             None,
             &options,
-            None,
         );
         let plain: Vec<String> = base
             .iter()

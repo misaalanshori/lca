@@ -10,12 +10,30 @@ use super::chat::Chat;
 use super::chat_overlays::{modal_title_line, sensitive_read_name};
 use super::ext_widgets::widget_lines;
 use crate::overlays::ExtensionModal;
-use crate::render::overlay_box;
+use crate::render::{DialogShell, overlay_box, overlay_box_shell};
 use crate::state::GrantPrompt;
 use crate::state::{BugReview, CommandConfirm, SwitchPrompt};
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
+/// The permission question's action compass: the four answers, always in this
+/// order, because a question that can *run* something must not hide its keys.
+const PERMISSION_LEGEND: &str =
+    "o once · a always this pattern · t trust this folder · d deny · esc deny";
+
 impl Chat {
+    /// One host modal in the shared shell (gh #407 §4.6): the caller names only
+    /// the parts that differ, so a dialog cannot draw its own chrome.
+    fn shell_box(
+        &self,
+        viewport: &mut [String],
+        width: u16,
+        height: u16,
+        shell: DialogShell<'_>,
+        body: &[String],
+    ) {
+        overlay_box_shell(viewport, width, height, shell, body, &self.theme, None);
+    }
+
     /// Whether the extension panel is actually on screen this frame (gh #373 gap 6).
     ///
     /// One predicate for the paint and for the key gate, for the same reason the
@@ -157,27 +175,26 @@ impl Chat {
             ));
             body.push(String::new());
         }
-        if let Some(remaining) = modal.remaining_auto_approve {
-            // Gh #636 §3: the paint reads the same remaining time the tick
-            // spends, and says what the countdown will do when it fires. Rounded
-            // up, so the last second reads "1s" rather than "0s".
+        // Gh #636 §3 + gh #407 §4.6: the countdown is the frame's **caption** -
+        // a status pill on the top rule - and the answers are its **legend**. Both
+        // used to be body rows, so a reader had to scan the body for the number
+        // they were being counted down against; now they sit where every modal
+        // puts a state and a compass.
+        let countdown = modal.remaining_auto_approve.map(|remaining| {
             let seconds = remaining.as_millis().div_ceil(1000);
-            body.push(format!(
-                "auto-approves in {seconds}s - press a key to decide"
-            ));
-            body.push(String::new());
-        }
-        body.push(
-            "[o] once / [a] always this pattern / [t] trust this folder this session / [d] deny"
-                .to_string(),
-        );
-        overlay_box(
+            format!("auto-approves in {seconds}s")
+        });
+        self.shell_box(
             viewport,
             width,
             height,
-            "permission required",
+            DialogShell {
+                title: "permission required",
+                caption: countdown.as_deref(),
+                legend: Some(PERMISSION_LEGEND),
+                ..DialogShell::default()
+            },
             &body,
-            &self.theme,
         );
     }
 
@@ -200,65 +217,82 @@ impl Chat {
             // short clickable label, so an SSH reader never has to mouse-select
             // a wrapped URL.
             let body = self.login_body(label);
-            overlay_box(viewport, width, height, "login", &body, &self.theme);
+            self.shell_box(
+                viewport,
+                width,
+                height,
+                DialogShell {
+                    title: "login",
+                    legend: Some("waiting for the provider · esc cancels"),
+                    ..DialogShell::default()
+                },
+                &body,
+            );
         } else if let Some(grant) = self.world.overlays.get::<GrantPrompt>() {
             let current = vec![
                 grant.prompt.clone(),
                 String::new(),
                 format!("  connect to {}", grant.host),
-                String::new(),
-                "Allow [y] / Deny [n]".to_string(),
             ];
             // Gh #398 gap 2: the consent is a *step of the flow*, not a separate
             // screen - it names the host the flow just collected, so the trail
             // above it is what makes the host checkable against what the user
             // typed.
             let body = self.with_trail(current);
-            overlay_box(
+            self.shell_box(
                 viewport,
                 width,
                 height,
-                &format!("ad hoc grant: {}", grant.provider),
+                DialogShell {
+                    title: &format!("ad hoc grant: {}", grant.provider),
+                    legend: Some("y allow · n deny · esc deny"),
+                    ..DialogShell::default()
+                },
                 &body,
-                &self.theme,
             );
         } else if let Some(review) = self.world.overlays.get::<BugReview>() {
             // Gh #411 gap 2: the inspection is the gate. The body is the host's
             // rendered summary (file list, sizes, scrub counts), so the screen
             // never re-reads the session and cannot drift from what will be
             // written.
-            let mut body: Vec<String> = review.inspection.lines().map(str::to_string).collect();
-            body.push(String::new());
-            body.push("Write the bundle [y] / Cancel [n]".to_string());
-            overlay_box(
+            let body: Vec<String> = review.inspection.lines().map(str::to_string).collect();
+            self.shell_box(
                 viewport,
                 width,
                 height,
-                "bug bundle - review before sharing",
+                DialogShell {
+                    title: "bug bundle - review before sharing",
+                    legend: Some("y write the bundle · n cancel · esc cancel"),
+                    ..DialogShell::default()
+                },
                 &body,
-                &self.theme,
             );
         } else if let Some(gate) = self.world.overlays.get::<CommandConfirm>() {
             // Gh #123: a command's question, answered like every other yes/no.
-            let body = vec![
-                gate.prompt.clone(),
-                String::new(),
-                "Yes [y] / No [n]".to_string(),
-            ];
-            overlay_box(viewport, width, height, "command", &body, &self.theme);
-        } else if let Some(switch) = self.world.overlays.get::<SwitchPrompt>() {
-            let body = vec![
-                switch.prompt.clone(),
-                String::new(),
-                "Switch [y] / Stay [n]".to_string(),
-            ];
-            overlay_box(
+            let body = vec![gate.prompt.clone()];
+            self.shell_box(
                 viewport,
                 width,
                 height,
-                &format!("switch provider: {}", switch.provider),
+                DialogShell {
+                    title: "command",
+                    legend: Some("y yes · n no · esc no"),
+                    ..DialogShell::default()
+                },
                 &body,
-                &self.theme,
+            );
+        } else if let Some(switch) = self.world.overlays.get::<SwitchPrompt>() {
+            let body = vec![switch.prompt.clone()];
+            self.shell_box(
+                viewport,
+                width,
+                height,
+                DialogShell {
+                    title: &format!("switch provider: {}", switch.provider),
+                    legend: Some("y switch · n stay · esc stay"),
+                    ..DialogShell::default()
+                },
+                &body,
             );
         } else if let Some(secret) = self.world.overlays.get::<SecretPrompt>() {
             // Gh #371 bug 3: the marker sits at the **typed value's** insertion
@@ -279,18 +313,19 @@ impl Chat {
                 secret.label.clone(),
                 String::new(),
                 self.caret_row("  ", &shown, placeholder, crate::chat_focus::Field::Secret),
-                String::new(),
-                "Enter stores it; Esc cancels.".to_string(),
             ];
             // Gh #398 gap 2: the steps that already happened stay above this one.
             let body = self.with_trail(current);
-            overlay_box(
+            self.shell_box(
                 viewport,
                 width,
                 height,
-                &format!("login: {}", secret.provider),
+                DialogShell {
+                    title: &format!("login: {}", secret.provider),
+                    legend: Some("enter stores it · esc cancels"),
+                    ..DialogShell::default()
+                },
                 &body,
-                &self.theme,
             );
         } else if self.world.overlays.has::<ExtensionModal>() {
             let trees = self
