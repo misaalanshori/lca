@@ -28,6 +28,35 @@ interface render {
   /// into this same list and node0 is the root, because WIT records
   /// cannot reference themselves (ADR-0003's vocabulary, flattened
   /// without giving the variant's reserved case up).
+  ///
+  /// # The two ambient regions (gh #407 §4.4)
+  ///
+  /// - `status-line` is **one segment in one row**: the footer's status row,
+  ///   shared with the native figures and with every other extension's
+  ///   segment. `none` contributes no segment (not an empty one - a separator
+  ///   costs a cell); the row itself is native chrome and stays reserved
+  ///   (gh #388's anti-jitter rule).
+  /// - `footer` is **at most three rows**, in the fixed part of the dock above
+  ///   the input editor. The cap is the region's, not the guest's: the host
+  ///   takes the first three rows across **all** extensions and stops, so a
+  ///   guest cannot spend more rows by returning more, and one guest cannot
+  ///   grow the dock past what the layout reserved. `none` adds no row.
+  ///
+  /// Both regions are width-limited: a row wider than the frame is **elided**
+  /// (with a visible cut), never wrapped into a second row, because the dock's
+  /// height arithmetic has no room for one. Both are display-only; keys arrive
+  /// on `panel` and `modal` only.
+  ///
+  /// Rows are attributed to the asking extension. Two extensions **compose**
+  /// (the host joins/concatenates in registry order) and neither overwrites
+  /// the other; disabling an extension or replacing it (`/reload`) removes its
+  /// rows on the very next pull, because the host keeps no copy of them.
+  ///
+  /// The host pulls this **once per frame**. That is the whole update path: a
+  /// state change on a key needs no notification. Async work that lands
+  /// between frames calls `lca:host/ui.request-redraw()` (coalesced by the
+  /// frame scheduler; ten calls in one tick are one frame). Never call it from
+  /// this export or once per frame - the pull already happens then.
   render: func(region: ui-region) -> option<list<widget>>;
 }
 

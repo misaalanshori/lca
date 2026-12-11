@@ -490,14 +490,14 @@ Host dialogs (`lca:host/ui-dialogs`: `confirm`, `select`, `input`, `editor`, `no
 
 | Region | Constraint |
 |---|---|
-| `status-line` | One segment, single line, width-limited |
-| `footer` | Up to three lines above the input editor |
+| `status-line` | One segment in the footer's one reserved status row, width-limited |
+| `footer` | At most three lines **in total** above the input editor, width-limited |
 | `panel` | A side column, shown when the user opens it |
 | `modal` | Full-screen dialog, one at a time, user-dismissible |
 
 An extension cannot open a modal during a running turn without the user having invoked it. This stops an extension from interrupting work.
 
-**A status badge is the smallest useful pattern** (gh #409, `ui-example`'s plan-mode badge is the reference). The extension holds the state, and the host **pulls** `render("status-line")` once per frame, so a state change needs no notification at all - the next frame sees it. That makes `request-redraw()` unnecessary for this shape, and it is worth saying plainly because the tempting alternative is a push per update, which is the per-frame-redraw bug in waiting. Two constraints come from the region table above: the badge is **one line inside the region's width** (it shares the row with native and other extensions' statuses), and its meaning must survive a plain theme - put the cue in the words (`plan 2/5`), not only in the role colour (NFR-28).
+**A status badge is the smallest useful pattern** (gh #409, `ui-example`'s plan-mode badge is the reference). The extension holds the state, and the host **pulls** `render("status-line")` once per frame, so a state change needs no notification at all - the next frame sees it. `request-redraw()` is the other ordering: async work that lands between frames asks for one, and the interface coalesces it (ten calls in one tick are one frame, never a repaint per call). Calling it per frame is the #389 bug in a new costume, so the badge shape does not. Three constraints come from the region table above: the badge is **one segment inside the row's width** (it shares the row with native and other extensions' statuses), its meaning must survive a plain theme - put the cue in the words (`plan 2/5`), not only in the role colour (NFR-28) - and the `footer` HUD it may sit beside is capped at three rows for **all** extensions together, because that is what the dock reserved.
 
 Because `footer` and `status-line` are display-only, a badge cannot own a key. An extension that needs a toggle puts it in the `panel` or `modal` - regions it already receives input in - and the badge renders that state. `ui-example` does exactly that: `p` in the panel flips plan mode and `status-line` shows `plan`.
 

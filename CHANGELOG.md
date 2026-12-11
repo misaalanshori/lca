@@ -6,6 +6,24 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Added
+- **An extension can occupy the status line and the footer, and ask for a frame**
+  (gh #407 §4.4). The `ui` world's two host imports, `request-redraw` and
+  `close-modal`, were declared in `wit/` but never registered in the linker, so a
+  guest that called one could not load; both are now satisfied. The region
+  contract is written down where an author reads it: `status-line` is one segment
+  in the footer's reserved row, `footer` is at most three rows **in total** above
+  the editor (the cap is the host's, not the guest's), both elide to the frame
+  width rather than wrapping, rows are per-extension and compose, and `none` adds
+  no row. The host pulls both per frame; a key-driven change needs no
+  notification, and `request-redraw()` is only for async work that lands between
+  frames - the loop coalesces a burst through one-bit latches, so ten calls in
+  one tick are one frame. The view over the registry now reads the live cell, so
+  `/reload` moves the rows and the keys to the fresh handles instead of leaving
+  the startup set drawn. The `conformance` probe exercises both imports, and the
+  headless fence is pinned: a run with a `ui` extension installed outputs the
+  model's answer and no chrome.
+
 ### Changed
 - **`webfetch`'s consent question no longer outlives its fetch** (gh #407 §4.4).
   `lca:host/net` gains `request-with-timeout`, so a caller's budget reaches the

@@ -475,6 +475,36 @@ receipt is `crates/lca-cli/tests/e2e_reload_backend_637.rs`: `/reload`, then
 `/model`, then `/compact`, asserting the summarization request carries the new
 model.
 
+## Ambient regions: where an extension's rows sit (gh #407 §4.4)
+
+An extension that declares `ui` can contribute two ambient surfaces; the host
+pulls both per frame and keeps no copy of either.
+
+- **`status-line`** is one segment in the footer's reserved status row. It shares
+  that row with the turn-status cue, the update notice, the queued count and every
+  other extension's segment (`chat_footer.rs` joins them). `none` contributes
+  nothing; the row itself is native chrome and never collapses, which is gh
+  #388's anti-jitter rule, so an empty region costs no cell but also reclaims no
+  row.
+- **`footer`** is at most three rows in total, appended to the fixed part of the
+  document above the dock (`chat_render.rs`). The cap belongs to the region: the
+  host takes the first three rows across all extensions and stops, and elides each
+  row to the frame width rather than wrapping it. Registry order decides who fills
+  it first; two extensions compose, and disabling one or replacing it on
+  `/reload` removes its rows on the next pull.
+
+The view over the registry reads the **live** cell, not the handles captured at
+startup, so `/reload` moves both the rows and the keys to the fresh set. The
+layout arithmetic reserves the three footer rows and the one status row, which is
+why the caps are the host's: a guest cannot grow the dock by returning more.
+
+Update path: the pull is the path. A state change on a key needs no notification;
+`lca:host/ui.request-redraw()` is for async work that lands between frames, and
+the loop coalesces it through one-bit latches (`run_wake::Latch`) so ten calls in
+one tick wake the loop once and paint one frame. With no interface mounted the
+slot is empty and both ambient imports (`request-redraw`, `close-modal`) are
+no-ops - the headless/print/JSON fence.
+
 ## Tabs: what a tab owns (gh #635)
 
 A tab owns its conversation. `SessionTab` carries the tab's identity and what

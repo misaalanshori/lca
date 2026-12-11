@@ -4,10 +4,22 @@ package lca:host@0.7.0;
 /// the host about drawing that is not rendering itself (capability
 /// catalog `ui`, ADR-0003).
 interface ui {
-  /// Ask the host to redraw the extension's granted regions (a pull
-  /// model also works; this is for a push after async work lands).
+  /// Ask the host for a frame after async work changed what
+  /// `render(region)` would answer (gh #407 §4.4).
+  ///
+  /// The host pulls the granted regions once per frame, so a state change
+  /// made while handling a key needs no call: the next frame already sees
+  /// it. This is for the other ordering - a fetch, a child process or a
+  /// watcher finishing between frames. It asks for **a** frame, not a paint:
+  /// the interface coalesces by its own scheduler, so ten calls in one tick
+  /// are one frame, and the interface may pace a burst rather than run at the
+  /// call rate. Calls are never rejected; with no interface mounted
+  /// (headless, print, JSON) this is a no-op, because there is no frame to
+  /// ask for. Do not call it from `render` and do not call it per frame.
   request-redraw: func();
-  /// Close the modal this extension opened (user dismissal goes
-  /// through the `interaction` world's effect instead).
+  /// Close the modal this extension opened. User dismissal still goes
+  /// through the `interaction` world's effect; this is the async close
+  /// (work finished, the question is moot). With no interface mounted it
+  /// is a no-op.
   close-modal: func();
 }

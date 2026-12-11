@@ -16,6 +16,26 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
+### gh #407 §4.4: the ambient regions and their two imports
+
+The `ui` world's two host imports, `request-redraw` and `close-modal`, were
+declared in `wit/deps/lca-host/ui.wit` but never registered in the linker, so a
+guest that actually called one could not load at all. Both are now satisfied,
+and the `render` export's contract states what was previously only in the
+catalog and the interface code: `status-line` is one segment in the footer's
+reserved row, `footer` is at most three rows **in total** above the editor, both
+are width-limited (elided, never wrapped), rows are per-extension and compose,
+and `none` adds no row. This is documentation plus a host registration, not a
+signature change: a component built against the 0.7 line keeps loading, and a
+guest that wants the new behaviour only has to call the import it already had.
+
+**What an author must do.** Nothing to keep loading. To use an ambient surface:
+answer `render("status-line")` or `render("footer")` from the manifest's
+granted regions, keep the state in your extension, let the per-frame pull show
+a key-driven change, and call `request-redraw()` only after async work lands -
+never per frame or from `render`. The interface coalesces a burst into one frame
+and treats both imports as no-ops when no frame exists (headless/print/JSON).
+
 ### gh #407 §4.4: `net` gains `request-with-timeout`
 
 `lca:host/net` gains `request-with-timeout(method, url, headers, body, timeout-ms)`,
