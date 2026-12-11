@@ -303,13 +303,16 @@ pub fn overlay_box_picker(
     // against the box it will be drawn in and the height can count its rows.
     let provisional = resolve_overlay_layout(&options, width, height, 1);
     let inner = frame_inner(provisional.width as usize);
-    let shell = DialogShell {
-        title,
-        caption: None,
-        legend: Some(legend),
-        ..DialogShell::default()
-    };
-    let (_, legend_rows) = shell_rows(&shell, inner);
+    // The legend's rows, wrapped against the width the box will have. The shell
+    // itself is built once, below, when its title and caption are final.
+    let (_, legend_rows) = shell_rows(
+        &DialogShell {
+            title: "",
+            legend: Some(legend),
+            ..DialogShell::default()
+        },
+        inner,
+    );
     // The granted height bounds the window: two frame rows, the legend's rows
     // (it wraps), and at least one item row visible.
     let legend_height = u16::try_from(legend_rows.len()).unwrap_or(u16::MAX);
@@ -426,7 +429,8 @@ pub fn overlay_box_picker(
     };
     let shell = DialogShell {
         title: &title,
-        ..shell
+        legend: Some(legend),
+        ..DialogShell::default()
     };
     let bottom_note = if end < items_len {
         Some(format!("▼ {} more", items_len - end))
