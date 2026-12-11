@@ -147,13 +147,59 @@ strand a turn. Its rules:
   single loop step rather than the time the child owned the terminal, so the
   countdown does not expire the moment a reader comes back.
 - **Any key cancels it.** The question stays, and so does the worker waiting for
-  an answer.
+  an answer. **One key is not "any key": the cancel chord (`Ctrl+C`).** That chord
+  means *stop*, so it aborts - see below - rather than quieting a question the turn
+  is still waiting on.
 - **Expiry approves once, and says so.** The answer is `Decision::AutoOnce`, which
   the worker records as `auto_once` in the session log - never as a human `once` -
   and the transcript prints *"no answer in 30s - this action was auto-approved
   once; nothing was clicked, and the session log records it as an automatic
   approval, not a decision you made"*. An approval nobody gave must never read
   like one somebody gave.
+
+**Two deadlines can be on screen, and both are printed.** The caption carries the
+countdown ("auto-approves in 27s") and, when the caller set one, the moment the
+tool stops waiting ("the call gives up in 9s"). The second is not decoration: at
+that instant the question is withdrawn and the tool reports a timeout (gh #634),
+so without the number the box would close for a reason nobody could see.
+
+### An abort is not an expiry (gh #407 §4.4)
+
+A question can end three ways, and only one of them is an approval:
+
+| what happened | who completes it | the answer |
+|---|---|---|
+| the user answered (`d`, `Esc`, the picker's `Enter`) | the surface's own key path | their answer |
+| the countdown reached zero | `finish(…, AutoApproved)` | `AutoOnce` - approved, and named as automatic |
+| **nobody is waiting any more** | `overlays::abort` | `Denied` / the dialog's dismissed value |
+
+The third row is the **abort**, and it exists because a countdown that outlived
+its question is worse than no countdown at all: a cancelled turn's prompt would
+still expire and record an approval for work the user had just stopped. An abort
+is therefore the *unanswered* path by construction - it is `finish(Dismissed)`
+for each kind in `overlays::ABORTS`, one function, so a new trigger cannot answer
+one surface and forget another. Two things reach it:
+
+- **the cancel chord while a question is up.** `Ctrl+C` on a permission prompt or
+  on a host dialog answers it denied and cancels the turn; a chord whose whole
+  meaning is "stop" must not leave the work running behind a question it just
+dismissed. With no turn running (a command asking between turns) it simply
+dismisses the question;
+- **a turn cancelled by anything else**, and a **teardown** (a tab switch,
+  `/reload`, a handoff, `/exit`). These are one call - `overlays::abort` - because
+  a cancelled turn and a session going away are the same fact to the worker.
+
+What "aborted" means, surface by surface: the **permission prompt** answers
+`Decision::Denied` (never `AutoOnce`, so no approval is recorded); a **host
+dialog** answers `UiDialog::denied` (the value its own `Escape` gives, so the
+extension sees the dismissal it already knows); the **MCP sign-in screen** has no
+countdown and no turn-owned worker - the user starts it from `/mcp` - so its abort
+is its own `Escape`, which runs the sign-in canceller and the login teardown, and
+a turn cancel deliberately leaves it alone.
+
+An abort is idempotent, like every other completion: the claim is the `take`, so
+the chord aborting and the cancel arm aborting in the same tick answer the worker
+once.
 
 ## The modal editor: the mode in the border, `Escape` in two stages (gh #407 §4.2)
 

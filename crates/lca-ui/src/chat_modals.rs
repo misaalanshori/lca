@@ -26,7 +26,7 @@ impl Chat {
         // surface on screen, which is also what the countdown's visibility rule
         // reads.
         if self.world.overlays.has::<PermissionModal>() {
-            return self.handle_permission(key);
+            return self.handle_permission(data, key);
         }
         // R4: while a background login step runs, the waiting state owns
         // the keyboard. Escape cancels; every other key is swallowed so it
@@ -150,8 +150,24 @@ impl Chat {
     }
 
     /// The permission modal, while open.
-    fn handle_permission(&mut self, key: Option<&str>) -> Option<Action> {
+    fn handle_permission(&mut self, data: &str, key: Option<&str>) -> Option<Action> {
         use lca_permissions::Decision;
+        // Gh #407 §4.4: the cancel chord is an **abort**, not one more key that
+        // merely stops the countdown. It answers the question `Denied` (never
+        // `AutoOnce`, so nothing is logged as an approval nobody gave) and cancels
+        // the turn that was waiting on it - a key whose whole meaning is "stop"
+        // must not leave the work running behind a question it dismissed.
+        //
+        // Every other key keeps FR-UI-18's rule: the question stays and so does
+        // the worker, so a reader who is thinking cannot be auto-approved.
+        if self.keybindings.matches(data, "app.clear") {
+            let _ = crate::overlays::abort(self);
+            return Some(if self.cancellable_turn_visible() {
+                Action::CancelTurn
+            } else {
+                Action::Continue
+            });
+        }
         let crate::state::PermissionModal {
             action,
             respond,

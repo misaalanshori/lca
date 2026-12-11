@@ -294,17 +294,9 @@ impl TurnState {
         // Gh #407 §4.6: the two live surfaces are completed by the one `finish`
         // every other trigger uses, so a teardown cannot answer differently from
         // an `Escape` - and a surface that is already gone is a no-op, not a
-        // second answer.
-        let _ = crate::overlays::finish(
-            chat,
-            crate::overlays::OverlayKind::Permission,
-            crate::overlays::Finish::Dismissed,
-        );
-        let _ = crate::overlays::finish(
-            chat,
-            crate::overlays::OverlayKind::Dialog,
-            crate::overlays::Finish::Dismissed,
-        );
+        // second answer. Gh #407 §4.4 put the pair in one place: a teardown and a
+        // cancelled turn are the same abort, so they cannot drift apart.
+        let _ = crate::overlays::abort(chat);
         // Requests that arrived but were never shown: the worker is blocked on
         // each one's response, and the loop that would have shown them is gone.
         while let Ok(request) = self.prompt_rx.try_recv() {

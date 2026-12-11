@@ -7,6 +7,12 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Changed
+- **The permission question's caption prints both deadlines** (gh #407 §4.4). The
+  auto-approve countdown was already there; when the asking call set its own
+  deadline, the moment it stops waiting is now a second pill - `auto-approves in
+  27s · the call gives up in 9s` - because at that instant the question is
+  withdrawn and the tool reports a timeout, and a box that closes for a reason
+  nobody can read is worse than the number being slightly crowded.
 - **Every dialog now draws one frame** (gh #407 §4.6): the top rule and title, a
   right-aligned caption (a counter, a progress pill, the permission countdown),
   the filter row when the dialog filters, the body slot, and an action compass
@@ -22,6 +28,16 @@ Dates are UTC.
   is the modal editor's, because it is the only surface with a mode to leave.
 
 ### Fixed
+- **`Ctrl+C` on a permission prompt or a host dialog now aborts it instead of
+  quietly disarming the countdown** (gh #407 §4.4). The chord means *stop*, so it
+  answers the question with its denied value - never the countdown's `AutoOnce`,
+  so the session log cannot record an approval nobody gave - and cancels the turn
+  waiting on it. Any *other* key keeps FR-UI-18's rule and leaves the question up.
+- **A cancelled turn stops the questions it was waiting on** (gh #407 §4.4). A
+  permission prompt or an extension dialog used to survive the cancel with its
+  countdown running, so it could still expire and approve, or sit there asking a
+  question whose asker had gone. One `overlays::abort` now completes both - the
+  same call a teardown makes - and it answers denied/ dismissed.
 - **A dismissed dialog answers its worker with the denied value** (gh #407 §4.6):
   a tab switch, `/reload` or a handoff used to clear the field and leave the
   extension's `ask` to notice a dropped channel, which is the same answer by

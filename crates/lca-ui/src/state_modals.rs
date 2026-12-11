@@ -164,7 +164,9 @@ pub struct PermissionModal {
     /// left sitting while `$EDITOR` owned the terminal, expired on schedule and
     /// answered `once` for them. Time now passes only on a tick where this modal
     /// is the **visible top surface** (`counts_down`), so a hidden or
-    /// handed-off question resumes where it stopped. Any key cancels it.
+    /// handed-off question resumes where it stopped. Any key cancels it - except
+    /// the cancel chord, which aborts the question and cancels its turn instead
+    /// (gh #407 §4.4's abort is the third input, and it answers denied).
     pub remaining_auto_approve: Option<std::time::Duration>,
     /// When the countdown last charged for time, so a tick bills only the time
     /// it covers - and at most one loop step of it (see `tick_permission`), so a

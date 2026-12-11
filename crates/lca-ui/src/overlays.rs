@@ -289,6 +289,45 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
     }
 }
 
+/// Every surface an **abort** completes, highest first (gh #407 §4.4).
+///
+/// An abort is the third input a question's deadline gained. #636 slice 2 gave the
+/// countdown two inputs - the user's answer, and the clock - and this is the one
+/// they cannot express: a **signal** from whatever owns the question saying nobody
+/// is waiting any more. The trigger is never the question's own key (that is an
+/// answer); it is the turn being cancelled, or the session going away.
+///
+/// The two surfaces here are the ones a worker **blocks** on, which is why an abort
+/// is a decision rather than a courtesy:
+///
+/// * the permission prompt answers `Decision::Denied` - never `AutoOnce`, so a
+///   question aborted by a cancelled turn cannot reach the session log as an
+///   approval nobody gave. That is the rule this list exists for;
+/// * a host dialog answers [`UiDialog::denied`](lca_protocol::UiDialog::denied) -
+///   the value its own `Escape` gives, so the extension sees the same dismissal an
+///   unanswered question has everywhere else.
+///
+/// Deliberately not here: the MCP sign-in screen. It carries no countdown and no
+/// turn-owned worker (the user starts it from `/mcp`), so its abort is its own
+/// `Escape`, which already runs `finish(Dismissed)` **and** the host's sign-in
+/// canceller - a turn cancel must not close a flow the turn never opened.
+pub(crate) const ABORTS: &[OverlayKind] = &[OverlayKind::Permission, OverlayKind::Dialog];
+
+/// Abort every question somebody stopped waiting for (gh #407 §4.4): one entry
+/// point, so a new completion trigger cannot answer one surface and forget another.
+///
+/// It is [`finish`] with [`Finish::Dismissed`] for each kind in [`ABORTS`], highest
+/// first - the order the shutdown already used, so a surface that covered another
+/// is disposed before the one underneath. `true` means at least one was still up;
+/// a second abort in the same tick is a no-op, because the claim is the `take`.
+pub(crate) fn abort(chat: &mut Chat) -> bool {
+    let mut aborted = false;
+    for kind in ABORTS {
+        aborted |= finish(chat, *kind, Finish::Dismissed);
+    }
+    aborted
+}
+
 /// Dismiss one overlay **through its own handler** (gh #636 §3).
 ///
 /// Clearing a field with `= None` is not closing a surface: the three leaks the

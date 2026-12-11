@@ -180,17 +180,33 @@ impl Chat {
         // used to be body rows, so a reader had to scan the body for the number
         // they were being counted down against; now they sit where every modal
         // puts a state and a compass.
-        let countdown = modal.remaining_auto_approve.map(|remaining| {
-            let seconds = remaining.as_millis().div_ceil(1000);
-            format!("auto-approves in {seconds}s")
-        });
+        //
+        // Gh #407 §4.4: a question can carry **two** deadlines, and both are
+        // numbers that change what the reader is looking at - so both are pills.
+        // The auto-approve one is first because it is the one that *answers*; the
+        // asker's is second because when it fires the box vanishes and a tool
+        // reports a timeout, which is a close nobody could explain otherwise
+        // (gh #634 withdraws the modal there). A question with no asker deadline
+        // shows the one pill it always showed.
+        let caption = {
+            let seconds = |d: std::time::Duration| d.as_millis().div_ceil(1000);
+            let mut pills = Vec::with_capacity(2);
+            if let Some(remaining) = modal.remaining_auto_approve {
+                pills.push(format!("auto-approves in {}s", seconds(remaining)));
+            }
+            if let Some(deadline) = modal.ask_deadline {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                pills.push(format!("the call gives up in {}s", seconds(left)));
+            }
+            (!pills.is_empty()).then(|| pills.join(" \u{b7} "))
+        };
         self.shell_box(
             viewport,
             width,
             height,
             DialogShell {
                 title: "permission required",
-                caption: countdown.as_deref(),
+                caption: caption.as_deref(),
                 legend: Some(PERMISSION_LEGEND),
                 ..DialogShell::default()
             },

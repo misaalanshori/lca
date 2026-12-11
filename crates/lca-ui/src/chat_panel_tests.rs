@@ -429,3 +429,72 @@ fn a_picker_and_an_extension_modal_together_are_the_modal_on_both_paths() {
         "the covered picker's rows are not painted over the question:\n{painted}"
     );
 }
+
+// Verifies: gh #407 §4.4 - **a countdown shows its number where the reader is
+// already looking.** The frame's caption is the one place a modal states a state
+// (§4.6), so every deadline a question carries is a pill there; a question that
+// closes on a clock nobody printed is a box that vanishes for no visible reason.
+//
+// Two deadlines can be live at once and they mean different things: the
+// auto-approve countdown *answers* the question, while the asker's deadline makes
+// it disappear (gh #634 withdraws it and the tool reports a timeout). The row
+// pins both pills, and pins that the number is the time **left** rather than the
+// window it started with.
+#[test]
+fn a_countdown_dialog_shows_its_remaining_time() {
+    let mut chat = chat();
+    chat.world.overlays.set(crate::state::PermissionModal {
+        action: "connect to example.com".into(),
+        respond: None,
+        remaining_auto_approve: Some(std::time::Duration::from_secs(27)),
+        countdown_seen: None,
+        ask_deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(9)),
+    });
+    let painted = strip(&chat.viewport(120, 30, 0)).join("\n");
+    assert!(
+        painted.contains("auto-approves in 27s"),
+        "the remaining countdown is the caption's first pill:\n{painted}"
+    );
+    assert!(
+        painted.contains("the call gives up in 9s"),
+        "and the asker's deadline is the second, so its close is explainable:\n{painted}"
+    );
+    assert!(
+        !painted.contains("30s"),
+        "the pills carry the time left, not the window it started with:\n{painted}"
+    );
+}
+
+// Verifies: gh #407 §4.4 - a question with **one** deadline shows one pill. The
+// asker's column is optional (a tool with no timeout passes none), and a stray
+// `0s` beside the countdown would be a number about nothing.
+#[test]
+fn a_question_without_an_asker_deadline_shows_one_pill() {
+    let mut chat = chat();
+    chat.world.overlays.set(crate::state::PermissionModal {
+        action: "connect to example.com".into(),
+        respond: None,
+        remaining_auto_approve: Some(std::time::Duration::from_secs(12)),
+        countdown_seen: None,
+        ask_deadline: None,
+    });
+    let painted = strip(&chat.viewport(120, 30, 0)).join("\n");
+    assert!(painted.contains("auto-approves in 12s"), "{painted}");
+    assert!(
+        !painted.contains("the call gives up"),
+        "no asker deadline, no pill:\n{painted}"
+    );
+}
+
+// Verifies: gh #407 §4.4 - a question with **no** countdown at all (yolo mode's
+// confirm, or a prompt whose clock was cancelled by a key) still states a truth
+// in its caption: the box carries no pill, and the frame closes on both sides.
+#[test]
+fn a_question_with_no_deadline_still_frames_itself() {
+    let mut chat = chat();
+    permission_up(&mut chat, "shell cargo test");
+    let painted = strip(&chat.viewport(120, 30, 0)).join("\n");
+    assert!(painted.contains("permission required"), "{painted}");
+    assert!(!painted.contains("gives up"), "{painted}");
+    assert!(!painted.contains("auto-approves"), "{painted}");
+}

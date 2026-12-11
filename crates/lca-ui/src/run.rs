@@ -519,6 +519,14 @@ fn handle_input(
         Action::Submit => {}
         Action::CancelTurn => {
             *aborted = true;
+            // Gh #407 §4.4: a cancelled turn **aborts** the questions it was
+            // waiting on. The key path already did it (a question that took the
+            // cancel chord aborts itself before returning `CancelTurn`), so this
+            // is the same `abort` for every other source of the signal - and it is
+            // idempotent, because the claim is the `take`. Without it a cancelled
+            // turn's prompt stayed on screen with its countdown running, and the
+            // expiry could still record an auto-approval for work nobody wanted.
+            let _ = crate::overlays::abort(chat);
             if let Some(cancel) = &cancel_flag {
                 cancel.cancel();
             }

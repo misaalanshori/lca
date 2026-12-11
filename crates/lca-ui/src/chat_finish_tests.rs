@@ -192,3 +192,230 @@ fn the_tab_switch_path_runs_the_same_cleanup_as_escape() {
         "and the surface is gone"
     );
 }
+
+// ===========================================================================
+// gh #407 §4.4: the third completion input - an **abort**.
+//
+// #636 slice 2 taught the countdown to run only while the question was visible
+// and to store the time *left*; this is the one input that rule cannot express,
+// because it does not come from the clock or from the user's answer. It comes
+// from whatever owns the question saying nobody is waiting any more, and it must
+// converge on the **unanswered** path. The failure it closes: a cancelled turn
+// left its question on screen with the countdown running, and FR-UI-18's expiry
+// would then answer `AutoOnce` - an approval, recorded in the session log, for
+// work the user had just cancelled.
+// ===========================================================================
+
+/// A chat with a permission question showing `left` on its countdown and a turn
+/// running, so `cancellable_turn_visible` is the ordinary case.
+fn questioning_chat(
+    left: std::time::Duration,
+) -> (Chat, std::sync::mpsc::Receiver<lca_permissions::Decision>) {
+    let mut chat = chat();
+    chat.turn_running = true;
+    let (respond, decisions) = std::sync::mpsc::sync_channel(1);
+    chat.world.overlays.set(PermissionModal {
+        action: "run `rm -rf build`".into(),
+        respond: Some(respond),
+        remaining_auto_approve: Some(left),
+        countdown_seen: None,
+        ask_deadline: None,
+    });
+    (chat, decisions)
+}
+
+// Verifies: gh #407 §4.4 - **the cancel chord is an abort, not a keypress that
+// merely stops the countdown.**
+//
+// `Ctrl+C` on a permission question used to fall into the modal's catch-all arm:
+// `remaining_auto_approve` was cleared and the question stayed, so the one key
+// whose whole meaning is "stop" appeared to do nothing while the turn ran on. Now
+// it answers the worker `Denied` - the unanswered path, never `AutoOnce` - removes
+// the question, and cancels the turn.
+#[test]
+fn a_cancelled_turn_stops_the_countdown_and_denies() {
+    let (mut chat, decisions) = questioning_chat(std::time::Duration::from_secs(29));
+
+    let action = chat.handle_key("\u{3}");
+    assert!(
+        matches!(action, crate::state::Action::CancelTurn),
+        "the cancel chord cancels the turn, it does not merely quiet the question"
+    );
+    assert_eq!(
+        decisions.try_recv().ok(),
+        Some(lca_permissions::Decision::Denied),
+        "the waiting worker gets a denial - an abort is an unanswered question"
+    );
+    assert!(
+        decisions.try_recv().is_err(),
+        "exactly one answer: the countdown cannot approve what the user stopped"
+    );
+    assert!(
+        !chat.world.overlays.has::<PermissionModal>(),
+        "the question is gone with the turn it belonged to"
+    );
+    // The answer is the *unanswered* one, so the record cannot say `auto_once`:
+    // `Denied` is the only decision an abort can produce.
+    assert_ne!(
+        decisions.try_recv().ok(),
+        Some(lca_permissions::Decision::AutoOnce),
+        "an abort never converges on the auto-approve path"
+    );
+}
+
+// Verifies: gh #407 §4.4 - the same chord aborts a **host dialog**, so the abort is
+// one entry point rather than one per surface. The extension's worker gets the
+// value its own `Escape` would give, and the turn is cancelled.
+#[test]
+fn a_cancelled_turn_aborts_a_host_dialog_too() {
+    let mut chat = chat();
+    chat.turn_running = true;
+    let answers = dialog(&mut chat);
+
+    let action = chat.handle_key("\u{3}");
+    assert!(matches!(action, crate::state::Action::CancelTurn));
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(lca_protocol::DialogAnswer::Confirm(false)),
+        "the guest is answered its dismissed value, not left blocked"
+    );
+    assert!(
+        !chat.world.overlays.has::<DialogModal>(),
+        "and the box is gone"
+    );
+}
+
+// Verifies: gh #407 §4.4 - **a question with no turn behind it still aborts.** A
+// command can ask between turns (`/login`'s endpoint consent), and there
+// `cancellable_turn_visible` is false: the chord must dismiss the question without
+// inventing a turn to cancel.
+#[test]
+fn an_abort_with_no_turn_running_dismisses_and_cancels_nothing() {
+    let (mut chat, decisions) = questioning_chat(std::time::Duration::from_secs(29));
+    chat.turn_running = false;
+
+    let action = chat.handle_key("\u{3}");
+    assert!(
+        matches!(action, crate::state::Action::Continue),
+        "nothing to cancel"
+    );
+    assert_eq!(
+        decisions.try_recv().ok(),
+        Some(lca_permissions::Decision::Denied),
+        "the question is still answered, denied"
+    );
+}
+
+// Verifies: gh #407 §4.4 - the abort is **idempotent**, like every other completion.
+// The chord aborts, then the `CancelTurn` arm aborts again (the programmatic path
+// every other cancel source takes); the second call must find nothing and answer
+// nobody twice.
+#[test]
+fn a_second_abort_in_the_same_tick_is_a_no_op() {
+    let (mut chat, decisions) = questioning_chat(std::time::Duration::from_secs(29));
+    chat.handle_key("\u{3}");
+
+    assert!(
+        !crate::overlays::abort(&mut chat),
+        "there is nothing left to abort"
+    );
+    assert_eq!(
+        decisions.try_recv().ok(),
+        Some(lca_permissions::Decision::Denied),
+        "one answer, and only the first abort's"
+    );
+    assert!(decisions.try_recv().is_err(), "no second answer");
+}
+
+// Verifies: gh #407 §4.4 - a **tab switch** (which is the overlay registry's own
+// sweep, not a dismissal the user pressed) stops both countdowns by completing the
+// surfaces, so nothing behind the tab the user left can still expire and approve.
+#[test]
+fn a_switch_that_hides_a_dialog_stops_its_countdown() {
+    let (mut chat, decisions) = questioning_chat(std::time::Duration::from_secs(20));
+    let answers = dialog(&mut chat);
+
+    crate::overlay_registry::close_tab_overlays(&mut chat);
+
+    assert!(
+        !chat.world.overlays.has::<PermissionModal>() && !chat.world.overlays.has::<DialogModal>(),
+        "both questions belong to the tab that was left"
+    );
+    assert_eq!(
+        decisions.try_recv().ok(),
+        Some(lca_permissions::Decision::Denied),
+        "the permission worker is answered denied, not left waiting"
+    );
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(lca_protocol::DialogAnswer::Confirm(false)),
+        "and so is the guest"
+    );
+    // The countdown cannot fire afterwards: there is no modal to expire, and the
+    // tick is a no-op rather than a late approval.
+    assert!(
+        !crate::chat_poll::tick_permission(&mut chat),
+        "nothing ticked, nothing expired"
+    );
+    assert!(
+        decisions.try_recv().is_err(),
+        "no auto-approval arrived late"
+    );
+}
+
+// Verifies: gh #407 §4.4 - **a question that comes back resumes where it was.** The
+// visibility rule (#636 slice 2) spends no time while the question is off screen,
+// and this row pins the other half: when it returns, the clock continues from the
+// number it stopped at instead of restarting at thirty seconds. The two halves are
+// one property - a resume that re-arms is a fresh countdown nobody was warned
+// about.
+#[test]
+fn a_dialog_that_comes_back_resumes_where_it_was() {
+    let (mut chat, decisions) = questioning_chat(std::time::Duration::from_secs(30));
+    // A visible tick arms the clock; a five-second gap then spends five seconds.
+    crate::chat_poll::tick_permission(&mut chat);
+    {
+        let modal = chat
+            .world
+            .overlays
+            .get_mut::<PermissionModal>()
+            .expect("open");
+        modal.countdown_seen = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
+    }
+    crate::chat_poll::tick_permission(&mut chat);
+    let stopped = chat
+        .world
+        .overlays
+        .get::<PermissionModal>()
+        .expect("open")
+        .remaining_auto_approve
+        .expect("counting");
+    assert!(
+        stopped < std::time::Duration::from_secs(26),
+        "five visible seconds were spent: {stopped:?}"
+    );
+
+    // Away: a `$EDITOR` handoff (or a suspend) owns the terminal, so no tick runs.
+    chat.pause_permission_countdown();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    crate::chat_poll::tick_permission(&mut chat);
+    let back = chat
+        .world
+        .overlays
+        .get::<PermissionModal>()
+        .expect("open")
+        .remaining_auto_approve
+        .expect("counting");
+    assert!(
+        back >= stopped - std::time::Duration::from_millis(50),
+        "the time away is not charged: {stopped:?} -> {back:?}"
+    );
+    assert!(
+        back < std::time::Duration::from_secs(29),
+        "and it resumed where it stopped rather than re-arming at thirty: {back:?}"
+    );
+    assert!(
+        decisions.try_recv().is_err(),
+        "nothing fired while it was away"
+    );
+}

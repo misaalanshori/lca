@@ -103,6 +103,20 @@ fn refilter_dialog(
 /// always denies (dismisses); the worker is never left hanging.
 pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<Action> {
     use lca_protocol::{DialogAnswer, UiDialog};
+    // Gh #407 §4.4: the cancel chord aborts a question the same way it aborts a
+    // permission prompt - the extension's worker gets its dismissed value instead
+    // of a modal that outlives the turn, and the turn itself is cancelled. Every
+    // other key stays the dialog's (`escape` dismisses; the question keeps the
+    // other keys), which is what keeps `select`'s filter and `editor`'s modes
+    // working under a chord that does not belong to them.
+    if chat.keybindings.matches(data, "app.clear") {
+        let _ = crate::overlays::abort(chat);
+        return Some(if chat.cancellable_turn_visible() {
+            Action::CancelTurn
+        } else {
+            Action::Continue
+        });
+    }
     let mut modal = chat.world.overlays.take::<DialogModal>()?;
     // A questionnaire owns its keys through its own module (gh #407): the
     // state machine and the paint live beside each other, and this dispatch
