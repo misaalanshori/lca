@@ -874,6 +874,10 @@ mod depth_frame_tests;
 #[cfg(test)]
 #[path = "chat_finish_tests.rs"]
 mod finish_tests;
+
+// Gh #397 §4: the `/settings` submenu navigation rows (the memory, the chain,
+// and the `Escape` ladder). They need the crate's own fixtures, so they are a
+// sibling of the module they drive rather than a `lib.rs` test crate.
 #[cfg(test)]
 #[path = "chat_image_crop_tests.rs"]
 mod image_crop_tests;
@@ -889,6 +893,9 @@ mod paste_tests;
 #[cfg(test)]
 #[path = "startup_header_wired_tests.rs"]
 mod startup_header_wired_tests;
+#[cfg(test)]
+#[path = "chat_submenu_tests.rs"]
+mod submenu_tests;
 #[cfg(test)]
 #[path = "chat_tests.rs"]
 pub(crate) mod tests;

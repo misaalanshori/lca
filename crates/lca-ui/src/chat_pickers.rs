@@ -503,6 +503,41 @@ impl SettingsPicker {
     }
 }
 
+/// Where a closed submenu sends the `/settings` cursor (gh #397 §4).
+///
+/// pi's `SettingsList` (`packages/tui/src/components/settings-list.ts`) keeps
+/// `submenuItemIndex` while a submenu is open and restores it in
+/// `closeSubmenu()`; its `done(value, {navigateTo})` overrides that memory with
+/// a **named** row. This is that pair as one value, because the two answers are
+/// decided together and a caller that could pass one without the other could
+/// disagree with itself.
+///
+/// A `navigate_to` is an *explicit* navigation, so it wins: the memory is the
+/// fallback, not the rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmenuExit {
+    /// The row that opened the submenu: the cursor's home when nothing else is
+    /// asked for.
+    pub opener: String,
+    /// A row the submenu asks the list to jump to instead (pi's `navigateTo`).
+    pub navigate_to: Option<String>,
+}
+
+impl SubmenuExit {
+    /// A plain close: the cursor goes back to `opener`.
+    pub fn opener(opener: &str) -> SubmenuExit {
+        SubmenuExit {
+            opener: opener.to_string(),
+            navigate_to: None,
+        }
+    }
+
+    /// The row the cursor should end on.
+    pub fn target(&self) -> &str {
+        self.navigate_to.as_deref().unwrap_or(&self.opener)
+    }
+}
+
 /// The `/settings` selector (gh #30): the key/value rows with a filter query,
 /// a value cycle, and a project-override toggle.
 pub struct SettingsPicker {

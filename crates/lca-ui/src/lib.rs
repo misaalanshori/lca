@@ -72,6 +72,7 @@ mod chat_branch_summary;
 mod chat_setting_cycle;
 mod chat_settings_footer;
 pub mod chat_shell;
+mod chat_submenu;
 mod chat_tabs;
 mod chat_toasts;
 mod chat_tree;

@@ -216,6 +216,55 @@ where the reader can find it again (pi's `showStatus`), which is also why it is 
 notice rather than a four-second toast: it is the surface for a fact that has to
 survive the frame.
 
+## `/settings` navigation: a submenu remembers its row, and `Escape` climbs (gh #397 §4)
+
+A settings list is two levels deep, and the reader expects to move between them
+without losing their place. Three rules, and one rule about what the screen shows
+while a change is in flight (below).
+
+**A submenu remembers the row that opened it.** Closing one - by `Escape`, or by
+finishing it - puts the list's cursor back on that row, so a reader who opens
+"Theme", changes something and backs out is not dropped at the top of a list they
+have to re-read. The memory is **per level**, and it is a row **key**:
+
+- each surface owns its own cursor - the list keeps its `selected` row, a wizard
+  keeps its step - so a second level cannot overwrite the first one's place. pi
+  can use one `submenuItemIndex` because its submenus are nested components that
+  render *inside* the list; LCA's are overlays stacked over it, so the list is
+  still there with its own cursor and the close is what has to place it;
+- the link between the levels is the opener's **key**, never an index. `/settings`
+  re-reads its rows after every edit (`refresh_settings_rows`), and a re-read can
+  reorder them or insert new ones - an index remembered across a submenu would
+  point at a different setting, and the next `Enter` would change something the
+  reader never looked at.
+
+**An explicit jump wins over that memory.** `close_submenu` takes a
+`SubmenuExit`: an opener, and optionally a row the submenu asks for instead (pi's
+`done(value, {navigateTo})`). A jump selects the named row and opens its submenu -
+it lands the reader *in* the target rather than merely on it - and the chain, not
+the memory, decides where they end up. A name that is not one of the rows moves
+nothing: guessing at the nearest row is a navigation nobody asked for. (No in-tree
+submenu chains yet; pi has no product caller for its own `navigateTo` either, so
+this is the contract the next submenu - the theme pair submenu, the `/config`
+resource manager - uses.)
+
+**`Escape` climbs one level, and the list has its own two stages.** From inside a
+submenu, one `Escape` completes *the submenu* and returns to the list - it never
+closes `/settings`, because the list was never closed and its context is what the
+reader is working in. From the top-level list, `Escape` clears the filter if there
+is one and only then closes the list (the filter stage is every picker's, gh #272),
+so one press never does both:
+
+| where the reader is | `Escape` does |
+|---|---|
+| a submenu (theme picker, wizard) | closes the submenu; the list stays open, cursor on the opener |
+| the list with a query | clears the query |
+| the list, no query | closes `/settings` |
+
+The stage lives where the surface does: the submenu's own key handler completes it
+through `close_submenu`, and the list's handler owns the query stage. Nothing
+carries a "which level am I on" flag that could disagree with what is on screen.
+
 ## The modal editor: the mode in the border, `Escape` in two stages (gh #407 §4.2)
 
 An extension's `editor` dialog is the app's **own** editor

@@ -55,7 +55,7 @@ impl Chat {
     /// (gh #174) at the stored value; anything else **cycles** in `forward`'s
     /// direction. Returning the picker on every path is what makes "step aside"
     /// work - the caller stores it, so no arm can silently close the list.
-    fn activate_setting_row(
+    pub(super) fn activate_setting_row(
         &mut self,
         mut picker: crate::chat_pickers::SettingsPicker,
         forward: bool,
@@ -275,6 +275,10 @@ impl Chat {
             match key {
                 Some("escape") => {
                     self.set_theme(&picker.original);
+                    // Gh #397 §4: the submenu's own `Escape` returns to the list,
+                    // and the list keeps its place - `/settings` is still open
+                    // underneath and its cursor is the row that opened this.
+                    self.close_submenu(crate::chat_pickers::SubmenuExit::opener("ui.theme"));
                 }
                 Some("enter") => {
                     if let Some(name) = self.theme_names.get(picker.selected).cloned() {
@@ -288,6 +292,7 @@ impl Chat {
                         // this picker answers with what just landed (gh #30).
                         self.refresh_settings_rows();
                     }
+                    self.close_submenu(crate::chat_pickers::SubmenuExit::opener("ui.theme"));
                 }
                 Some("up") | Some("k") => {
                     picker.selected = picker.selected.saturating_sub(1);
@@ -467,15 +472,14 @@ impl Chat {
         if let Some(mut wizard) = self.world.overlays.take::<SteppedWizard>() {
             match key {
                 Some("escape") => {
-                    // Cancel the whole wizard. The opener key puts the cursor
-                    // back where it started, so the reader is not dumped.
+                    // Cancel the whole wizard. Gh #397 §4: the close goes through
+                    // the one navigation contract, which puts the cursor back on
+                    // the row that opened it instead of dumping the reader at the
+                    // top - and keeps `/settings` itself open (this overlay is
+                    // the *submenu*; the list was never closed).
                     wizard.cancel();
                     let opener = wizard.opener_key.clone();
-                    if let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>()
-                        && let Some(index) = picker.rows.iter().position(|row| row.key == opener)
-                    {
-                        picker.selected = crate::chat_pickers::RawIdx(index);
-                    }
+                    self.close_submenu(crate::chat_pickers::SubmenuExit::opener(&opener));
                     self.say("wizard cancelled - nothing changed".to_string());
                 }
                 Some("left") => {
@@ -496,16 +500,11 @@ impl Chat {
                     // Re-read before the mutable borrow, so the rows reflect
                     // what the writes actually did (the borrow checker is
                     // pointing at the same ordering `/settings` uses).
-                    let refreshed = self.settings_rows();
-                    if let Some(picker) = self.world.overlays.get_mut::<SettingsPicker>() {
-                        picker.selected = crate::chat_pickers::RawIdx(
-                            refreshed
-                                .iter()
-                                .position(|row| row.key == opener)
-                                .unwrap_or(picker.selected.0),
-                        );
-                        picker.rows = refreshed;
-                    }
+                    self.refresh_settings_rows();
+                    // Gh #397 §4: a finished wizard is a *close*, so it lands on
+                    // the opener row through the same contract the cancellation
+                    // uses - one place decides where the cursor goes.
+                    self.close_submenu(crate::chat_pickers::SubmenuExit::opener(&opener));
                     if changed.is_empty() {
                         self.say("wizard finished - nothing changed".to_string());
                     } else {
