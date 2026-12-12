@@ -475,10 +475,11 @@ receipt is `crates/lca-cli/tests/e2e_reload_backend_637.rs`: `/reload`, then
 `/model`, then `/compact`, asserting the summarization request carries the new
 model.
 
-## Plan mode: read-only exploration, and the badge that says so (gh #409 §4.1)
+## Plan mode: read-only exploration, the badge, and the live plan HUD (gh #409 §4.1/§4.1b)
 
-Plan mode is a turn-level state with three readers that must agree: the
-model's instruction, the tool gate, and the badge. One cell feeds all three.
+Plan mode is a turn-level state with four readers that must agree: the
+model's instruction, the tool gate, the badge, and the HUD. One cell feeds
+all four, and the badge's count is computed from the HUD's own steps.
 
 - **Enter and leave** with `/plan` or `Ctrl+Alt+P`. The toggle is refused while
   any tab has a turn running: the mode is snapshotted into the turn's config at
@@ -486,8 +487,9 @@ model's instruction, the tool gate, and the badge. One cell feeds all three.
   not using. The change shows on the next frame; the session's log records it
   first, and a failed write leaves the mode unchanged with the reason in the
   transcript.
-- **The badge** is in the footer's status row: `⏸ plan` while planning,
-  `[plan: n/m]` once a plan's progress exists. Both forms are one projection
+- **The badge** is in the footer's status row: `⏸ plan` while the mode has no
+  plan yet, `[plan: n/m]` once its steps exist (including `0/m` on the turn
+  that parses it). Both forms are one projection
   (`PlanSnapshot::badge`), the planning form is the warning role and progress
   the accent role, and the words carry the mode so a plain theme still reads it
   (NFR-28).
@@ -505,11 +507,45 @@ model's instruction, the tool gate, and the badge. One cell feeds all three.
   permission question is asked, because nothing ran. Everything not classified
   read-only is mutating, including `shell`, which the host cannot prove
   harmless without parsing it.
-- **Persistence is a record.** A toggle appends a `custom` entry
-  (`plan-mode`, `data.enabled`) to the active session; the latest entry wins.
-  A resume restores it from the **audit** view (a compaction can suppress the
-  entry from the display records the transcript replays), and a new session or
-  a fork before the toggle starts off.
+- **Persistence is a record plus the plan itself.** A toggle appends a
+  `custom` entry (`plan-mode`, `data.enabled`) to the active session; the
+  latest entry wins and an `off` entry clears the plan. The plan's steps are
+  **not** a second record: they are the model's last `Plan:` block in the
+  assistant records, with `[DONE:n]` folded in order. A resume re-derives the
+  HUD from the **audit** view (a compaction can suppress both the mode entry
+  and the assistant message from the display records), and a new session or a
+  fork before the toggle starts off.
+
+### The plan HUD
+
+While the mode is on and a plan exists, its steps paint above the editor in
+the `footer` region: `✓` done (dimmed and struck through), `•` current (the
+first step not done, accented), `○` pending (muted). The region's three-row
+cap is the host's and is shared with extension footer rows; the HUD goes
+first. A plan longer than three rows shows a **window** around the current
+step (one before it, clamped) rather than always the first three, and a
+finished plan shows its last three - the badge still counts the hidden rows.
+
+The grammar is the model's, written down so formatting drift is visible:
+
+- the header is a line whose whole content is `Plan:` (case-insensitive,
+  optionally bold); the **last** header in a message wins;
+- steps are the numbered lines that follow (`1. …`, `2) …`), with blank lines
+  allowed before the first; a blank line or a non-step line after a step ends
+  the block;
+- a header with no numbered step, or a non-blank line before the first step,
+  is **malformed** and produces a transcript notice naming the line and
+  quoting it. An empty HUD is never the answer to a formatting mistake;
+- a step's text has its Markdown emphasis and backticks stripped; the parsed
+  list's **order** is the identity, not the literal number the model wrote.
+
+`[DONE:n]` is the only way a row flips: the model emits it in its message
+(text **or** reasoning), the host parses it 1-based over the parsed list, flips
+exactly that row, and strips the marker from the transcript's display (the log
+keeps it - it is the history a resume re-derives from). An out-of-range `n` is
+a notice naming the markers and the plan's size, not a clamp onto a neighbour;
+flipping a row twice is idempotent. Prose such as "step 2 is done" is not a
+marker.
 
 The mode is **interface-wide** rather than per tab: an interface-wide "on"
 blocks every tab's writes, which is the safe direction, and each turn snapshots
@@ -529,10 +565,11 @@ pulls both per frame and keeps no copy of either.
   row.
 - **`footer`** is at most three rows in total, appended to the fixed part of the
   document above the dock (`chat_render.rs`). The cap belongs to the region: the
-  host takes the first three rows across all extensions and stops, and elides each
-  row to the frame width rather than wrapping it. Registry order decides who fills
-  it first; two extensions compose, and disabling one or replacing it on
-  `/reload` removes its rows on the next pull.
+  host takes the first three rows across all producers and stops, and elides each
+  row to the frame width rather than wrapping it. The host's own **plan HUD**
+  goes first while a plan is active (gh #409 §4.1b); extension rows fill what is
+  left, in registry order. Two extensions compose, and disabling one or
+  replacing it on `/reload` removes its rows on the next pull.
 
 The view over the registry reads the **live** cell, not the handles captured at
 startup, so `/reload` moves both the rows and the keys to the fresh set. The

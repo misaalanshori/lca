@@ -149,6 +149,23 @@ LCA does not ask before every tool call. Watch the transcript,
 review diffs, and keep credentials out of the room (see
 [Security](security.md)).
 
+## Plan with the model
+
+`/plan` (or `Ctrl+Alt+P`) enters plan mode: the model is told to explore and
+read only, mutating tools are withheld, and a stale write is refused with the
+reminder that `/plan` leaves the mode. This is for the *planning* half of a
+task; execution is a normal turn after you leave.
+
+While the mode is on, the model's `Plan:` block paints as a HUD above the
+editor: `✓` done, `•` the current step, `○` waiting (up to three rows, with the
+window following the current step on a longer plan). The badge in the status
+row counts the same steps as `[plan: n/m]`; before a plan it reads `⏸ plan`.
+`[DONE:n]` is the marker the model emits to flip step `n` (1-based), and it is
+stripped from the transcript you read — the HUD and badge are what you see
+instead. An out-of-range marker is said out loud, not ignored, and the plan is
+part of the session log, so resuming the session brings the HUD back where it
+was.
+
 ## Answer a model's question
 
 An extension can ask you something mid-turn (the bundled `question` tool is the one

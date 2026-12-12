@@ -23,6 +23,19 @@ Dates are UTC.
   a fork before the toggle starts off. The toggle is refused while a turn runs,
   and a failed record write leaves the mode unchanged and says why.
 
+- **Plan mode's plan is a live HUD, and `[DONE:n]` is the only way a step
+  flips** (gh #409 §4.1b). The model's last `Plan:` block - in its answer or its
+  reasoning - becomes up to three rows above the editor: `✓` done (dimmed and
+  struck), `•` current (accented), `○` pending (muted), with the window following
+  the current step on a longer plan. The badge's `[plan: n/m]` is computed from
+  the same steps, so the two surfaces cannot disagree. `[DONE:n]` (1-based over
+  the parsed list) flips exactly that row and is stripped from the transcript;
+  an out-of-range marker is a notice, a second flip is a no-op, and a `Plan:`
+  header with no readable step says which line it could not read instead of
+  painting an empty HUD. The plan is derived from the append-only assistant
+  records (no second store), so a resume - including one over a compaction -
+  restores the same rows and count.
+
 - **An extension can occupy the status line and the footer, and ask for a frame**
   (gh #407 §4.4). The `ui` world's two host imports, `request-redraw` and
   `close-modal`, were declared in `wit/` but never registered in the linker, so a

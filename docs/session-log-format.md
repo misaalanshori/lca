@@ -59,6 +59,12 @@ The `v` field is per record, not per file. A file written across a format upgrad
 
 `assistant` holds one model message. Fields: `id`, `content`, optional `reasoning`, optional `reasoning_signature` (the thinking signature resent verbatim on replay, gh #41), optional `provider_thinking_level` (the level the provider ran at), `model`, `provider`, and `usage` with input tokens, output tokens, cache-read, cache-write, and extended-cache-write tokens, and cost. Reasoning content blocks may carry `signature` beside `reasoning`; old lines without the new fields load with absent values (unknown-fields rule). A response with **several thinking blocks** writes one `Reasoning` block per wire block, in order, each with its own signature (gh #641); the record's `reasoning` is those blocks' display text joined, and `reasoning_signature` keeps the last one for a reader written before the per-block shape. Replay resends the content blocks, not the joined field, so every signature travels with its own text.
 
+In plan mode (gh #409 §4.1b) the latest assistant message containing a
+`Plan:` block is the plan's source: the HUD's steps and the `[DONE:n]` state
+are derived from these assistant records (and the mode's `custom` entry), so
+no separate plan record exists. The markers stay in the record; the transcript
+strips them for display.
+
 `tool-call` holds one call the model requested. Fields: `id`, `call_id`, `name`, `arguments` as a JSON string, and `source` naming whether the tool is built in or comes from an extension.
 
 `tool-result` holds the outcome. Fields: `id`, `call_id` matching the call (a nested call carries `<parent id>/<n>` with `parent_call_id` on the call), `status` of ok, error, denied, or timeout, `content` or an attachment hash, `truncated` as a boolean, `duration_ms` (gh #214) with the worker's active execution time in milliseconds — never the permission-prompt wait — absent on old lines and non-executed results, and (gh #40) `exit_code` plus `full_output_path` when the tool ran a command and spilled: the process exit code and the session-attachments path holding the untruncated output. Non-shell tools leave both absent. `nested` (gh #77) is the bounded
