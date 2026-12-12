@@ -199,3 +199,17 @@ async fn a_read_only_tool_call_still_runs() {
         "and returned the file: {content:?}"
     );
 }
+
+// Verifies: gh #409 §4.1 - the config's Debug view names the mode. It is the
+// line a developer reads when a turn behaved read-only and they need to see
+// whether the host agreed; a missing field hides the answer.
+#[test]
+fn the_debug_view_names_plan_mode() {
+    let mut config = default_config();
+    config.plan_mode = true;
+    let text = format!("{config:?}");
+    assert!(
+        text.contains("plan_mode: true"),
+        "the mode is visible in the config's debug view: {text:?}"
+    );
+}
