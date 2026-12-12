@@ -445,6 +445,12 @@ fn render_assistant(
     keybindings: &lca_tui::engine::keybindings::KeybindingsManager,
     out: &mut Vec<String>,
 ) -> usize {
+    // Gh #409 §4.1b: `[DONE:n]` is plan-mode protocol, not prose. The log
+    // keeps it (it is the history the HUD re-derives from); the display does
+    // not show it.
+    let text = lca_protocol::plan::strip_markers(text);
+    let reasoning = lca_protocol::plan::strip_markers(reasoning);
+    let (text, reasoning) = (text.as_ref(), reasoning.as_ref());
     let start = out.len();
     if !reasoning.is_empty() {
         match thinking {

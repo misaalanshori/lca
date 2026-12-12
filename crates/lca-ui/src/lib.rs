@@ -34,6 +34,7 @@ mod chat_host_dialog;
 mod chat_hub;
 mod chat_jump;
 mod chat_keys;
+mod chat_plan_hud;
 // Gh #407 §4.2: the modal editor (the app editor in a mode, its badge, and
 // the two-stage `Escape`).
 mod chat_modal_editor;

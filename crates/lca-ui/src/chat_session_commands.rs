@@ -245,8 +245,8 @@ impl Chat {
                     // record to a compaction; the host reads the audit view so a
                     // resumed session's mode is not silently off.
                     if let Some(resume) = &self.world.options.hooks.resume_plan_mode {
-                        let enabled = resume(id);
-                        self.world.options.hooks.plan_mode.set_enabled(enabled);
+                        let snapshot = resume(id);
+                        self.world.options.hooks.plan_mode.restore(snapshot);
                     }
                     self.say(format!("switched to session {id}"));
                 }

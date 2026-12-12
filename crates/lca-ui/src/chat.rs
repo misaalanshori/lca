@@ -671,6 +671,17 @@ impl Chat {
         // FR-UI-7: a resumed transcript renders like the live one - user
         // band, markdown, tool cards - instead of `user:`/`assistant:` lines.
         chat.load_records(&initial_records, attachment_loader.as_ref());
+        // Gh #409 §4.1b: the startup `--resume` path has the same compacted
+        // problem `/resume` has - the display records a compaction replaced no
+        // longer carry the plan. The host's audit read corrects the snapshot.
+        if let (Some(id), Some(resume)) = (
+            chat.world.options.hooks.current_session_id.as_ref(),
+            chat.world.options.hooks.resume_plan_mode.as_ref(),
+        ) {
+            let id = id();
+            let snapshot = resume(&id);
+            chat.world.options.hooks.plan_mode.restore(snapshot);
+        }
         for line in &initial_tail {
             chat.transcript.push_raw(line.clone());
         }
@@ -699,16 +710,17 @@ impl Chat {
         records: &[Record],
         attachment: Option<&crate::state::LoadAttachment>,
     ) {
-        // Gh #409 §4.1: the mode travels with the session's records. The
-        // latest `plan-mode` entry wins; no entry is off, which is also what a
-        // fresh session and a fork before the toggle get. A resume over a
-        // compacted session corrects this from the audit view in
-        // `switch_or_announce`.
+        // Gh #409 §4.1b: the mode **and the plan** travel with the session's
+        // records. The mode record gates the assistant messages that carry the
+        // plan and its markers; no entry is off, which is also what a fresh
+        // session and a fork before the toggle get. A resume over a compacted
+        // session corrects this from the audit view (the startup path below and
+        // `switch_or_announce`).
         self.world
             .options
             .hooks
             .plan_mode
-            .set_enabled(lca_protocol::plan::restored_enabled(records));
+            .restore(lca_protocol::plan::snapshot_from_records(records));
         self.transcript.replay_records(records, attachment);
         for record in records {
             if let Record::Assistant {

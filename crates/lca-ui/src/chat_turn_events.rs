@@ -39,7 +39,21 @@ impl Chat {
         match event {
             // Reconstruction events for headless/rpc; rendered elsewhere.
             TurnEvent::TurnStarted | TurnEvent::MessageStarted { .. } => {}
-            TurnEvent::MessageEnded { .. } | TurnEvent::RetryFinished { .. } => {}
+            TurnEvent::RetryFinished { .. } => {}
+            // Gh #409 §4.1b: fold the finished assistant message into the plan
+            // - its `Plan:` block (text **and** reasoning both count) and its
+            // `[DONE:n]` markers. The transcript entry already holds the full
+            // streamed text.
+            TurnEvent::MessageEnded { role } => {
+                if role == "assistant"
+                    && let Some(source) = self.transcript.last_assistant_plan_source()
+                {
+                    let notice = self.world.options.hooks.plan_mode.observe(&source);
+                    if let Some(notice) = notice {
+                        self.say(notice);
+                    }
+                }
+            }
             // Gh #496: the live user is *in* the session when a threshold or
             // overflow compaction fires, so the event that ends one leaves a row.
             // `CompactionStarted` deliberately does not: the separator already

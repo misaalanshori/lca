@@ -332,7 +332,9 @@ pub type LoadAttachment = Arc<dyn Fn(&str) -> Option<(String, Vec<u8>)> + Send +
 /// that disagrees with the badge is worse than a toggle that refused.
 pub type PlanModePersist = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 
-/// The mode a resumed session's own log says it was in (gh #409 §4.1): the
-/// latest `plan-mode` record, read over the audit view so a compaction cannot
-/// hide it. `false` when there is no entry (or the session cannot be read).
-pub type ResumePlanMode = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+/// The mode and plan a resumed session's own log says it had (gh #409
+/// §4.1b): the latest `plan-mode` record and the assistant messages that
+/// carry the `Plan:` block and `[DONE:n]` markers, read over the audit view so
+/// a compaction cannot hide them. The default snapshot (off, no plan) when the
+/// session cannot be read.
+pub type ResumePlanMode = Arc<dyn Fn(&str) -> lca_protocol::plan::PlanSnapshot + Send + Sync>;

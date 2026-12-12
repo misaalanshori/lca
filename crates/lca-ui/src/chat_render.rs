@@ -245,8 +245,8 @@ impl Chat {
         // `plain_mode_never_paints_color` row caught the moment the marker existed.
         crate::prompt_marker::strip_markers_in_place(&mut transcript);
 
-        // Extension footer regions (FR-UI-1) ride with the fixed part of
-        // the frame: they are status, not history.
+        // The `footer` region rides with the fixed part of the frame: it is
+        // status, not history.
         //
         // Gh #407 §4.4: the **region** is capped at three lines, not three
         // lines per extension - the catalog's row cap is what the dock's
@@ -255,26 +255,28 @@ impl Chat {
         // cap is the host's (a guest cannot spend more rows by returning
         // more). Each line is cut to the frame width here, for the same
         // reason: a long row is elided, never wrapped into a second one.
+        //
+        // Gh #409 §4.1b: the plan HUD is host chrome in the same fixed
+        // region, and it goes first - while a plan is active its rows are what
+        // the reader is tracking. The combined cap is still the region's three
+        // rows (slice 7), not three for each producer.
+        let mut footer_rows = self.plan_hud_lines(width);
         if let Some(render) = &self.world.options.render_regions {
-            let lines = render("footer")
+            footer_rows.extend(render("footer").into_iter().flat_map(|(_name, tree)| {
+                widget_lines(
+                    &tree.nodes,
+                    &crate::ext_widgets::widget_ctx(
+                        &self.theme,
+                        "footer",
+                        width as usize,
+                        &self.world.ext_scroll,
+                    ),
+                )
                 .into_iter()
-                .flat_map(|(_name, tree)| {
-                    widget_lines(
-                        &tree.nodes,
-                        &crate::ext_widgets::widget_ctx(
-                            &self.theme,
-                            "footer",
-                            width as usize,
-                            &self.world.ext_scroll,
-                        ),
-                    )
-                })
-                .take(3)
-                .map(|line| {
-                    truncate_to_width(&(self.theme.dim)(&line), width as usize, "…", false)
-                });
-            transcript.extend(lines);
+                .map(|line| truncate_to_width(&(self.theme.dim)(&line), width as usize, "…", false))
+            }));
         }
+        transcript.extend(footer_rows.into_iter().take(3));
 
         let mut dock = Vec::new();
 

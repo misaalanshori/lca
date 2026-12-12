@@ -109,21 +109,22 @@ impl Ui {
         })
     }
 
-    /// The mode a resumed session's own log says it was in (gh #409 §4.1),
-    /// read over the **audit** view: a compaction can suppress the entry from
-    /// the display records the switch already replayed, and a resume that
-    /// silently reset the mode is the defect this read exists for.
+    /// The mode **and plan** a resumed session's own log says it had (gh
+    /// #409 §4.1b), read over the **audit** view: a compaction can suppress the
+    /// plan-mode entry and the assistant message carrying the `Plan:` block
+    /// from the display records the switch already replayed, and a resume that
+    /// silently reset them is the defect this read exists for.
     pub(super) fn resume_plan_mode(&self) -> lca_ui::state::ResumePlanMode {
         let store = self.store.clone();
         let cwd = self.cwd.clone();
-        Arc::new(move |id: &str| -> bool {
+        Arc::new(move |id: &str| -> lca_protocol::plan::PlanSnapshot {
             let Ok(session) = store.open_or_pending(&cwd, id) else {
-                return false;
+                return lca_protocol::plan::PlanSnapshot::default();
             };
             store
                 .read_with(&session, ViewMode::Audit)
-                .map(|read| lca_protocol::plan::restored_enabled(&read.records))
-                .unwrap_or(false)
+                .map(|read| lca_protocol::plan::snapshot_from_records(&read.records))
+                .unwrap_or_default()
         })
     }
 

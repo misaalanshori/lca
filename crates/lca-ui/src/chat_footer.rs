@@ -44,7 +44,7 @@ impl Chat {
         // theme still reads it (NFR-28).
         let plan = self.world.options.hooks.plan_mode.snapshot();
         if let Some(badge) = plan.badge() {
-            let role = if plan.progress.is_some() {
+            let role = if plan.progress().is_some() {
                 crate::theme::Role::Accent
             } else {
                 crate::theme::Role::Warning
