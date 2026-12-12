@@ -99,7 +99,9 @@ The host's own `custom_type` values: `tool-set-change` (gh #77 -
 the active tool set after a mid-turn change, `data.active` naming
 every active tool and `data.discovered` naming tools `tool_search`
 declared (#55); written before the next model request, so the log
-shows what each request declared) and `previous-summary` (gh #36).
+shows what each request declared), `plan-mode` (gh #409 §4.1: the
+session's read-only mode, `data.enabled`; the latest entry wins on
+resume) and `previous-summary` (gh #36).
 
 `custom-message` is extension context injection (gh #47: pi's `custom_message` semantics). Fields: `id`, `custom_type`, `content` (the injected text - a string; content blocks ride a later record version if an extension needs them), `display` (whether the interface shows it with distinct styling), optional `details` (extension metadata, never sent to the model). Writer: the host, like `custom` - on an extension's behalf, or on
 its own for `settle-append` (gh #45: a settle handler's appended

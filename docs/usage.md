@@ -384,6 +384,7 @@ their own `/`-commands to the same menu.
 | `/quit` | leave the interface (`/exit` is the same) |
 | `/permissions` | manage allow/deny rules (session, project, global) |
 | `/persona` | apply a named bundle of model, thinking, tools, and instructions |
+| `/plan` | toggle plan mode: read-only exploration, no write tools (`Ctrl+Alt+P`) |
 | `/reload` | re-run discovery without restarting |
 | `/rename <name>` | rename this session (`/name` is pi's spelling) |
 | `/resume` | search and reopen a session |

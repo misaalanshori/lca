@@ -36,6 +36,8 @@ Deliberately excluded from the core, because extensions cover them:
 
 Sub-agent orchestration, to-do tracking, plan mode, background task supervision, git workflow automation, notification delivery, skills handling, and project-specific prompt libraries. The core provides the hooks and worlds that make these possible. It does not implement them.
 
+*Annotation (2026-12-12, gh #409 §4.1): the core now provides **plan mode's primitive** - the read-only mode the model is told about, its badge, its session record, and the tool gate that withholds mutating calls - because the gate has to sit on the one callability predicate the host already owns, and an extension cannot deny a built-in write through it. What stays out of core is the plan workflow itself: `Plan:`-header step extraction, the execute-choice dialog, the live todo HUD, `[DONE:n]` flipping, and the fleet capsules. The guard's classification is stated in `tui.md` and `extension-authoring.md`; a tool is read-only only when its own claim and its extension's grants agree.
+
 ## Capabilities
 
 The agent has an interactive terminal mode and a headless mode. Interactive mode shows a scrollback of messages, a streaming response area, a status line, and an input editor with history and completion. Headless mode takes a prompt, runs to completion, and writes structured output to standard output for use in scripts and CI.

@@ -7,6 +7,22 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Plan mode: read-only exploration the model is told about** (gh #409 §4.1).
+  `/plan` (or `Ctrl+Alt+P`) enters a turn-level read-only mode: the turn's system
+  prompt says so and how to leave, and the one callability predicate that
+  declaration and execution already share withholds every mutating tool - a
+  read-only built-in (`read`, `list`, `glob`, `grep`, `skill`, `tool_search`) or
+  an extension tool whose spec claims `read_only_hint` **and** whose grants
+  cannot write are the only calls that run. A stale mutating call is answered
+  with a named refusal that says `/plan` is the way out, before permission is
+  asked and before anything executes; `shell` is mutating because the host
+  cannot prove a command harmless. The badge rides the footer's status row as
+  `⏸ plan`, or `[plan: n/m]` once progress exists, from one projection; the mode
+  is recorded as a `custom` `plan-mode` entry so a resumed session restores it
+  (over the audit view, where a compaction cannot hide it), and a new session or
+  a fork before the toggle starts off. The toggle is refused while a turn runs,
+  and a failed record write leaves the mode unchanged and says why.
+
 - **An extension can occupy the status line and the footer, and ask for a frame**
   (gh #407 §4.4). The `ui` world's two host imports, `request-redraw` and
   `close-modal`, were declared in `wit/` but never registered in the linker, so a

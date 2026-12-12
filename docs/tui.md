@@ -475,6 +475,47 @@ receipt is `crates/lca-cli/tests/e2e_reload_backend_637.rs`: `/reload`, then
 `/model`, then `/compact`, asserting the summarization request carries the new
 model.
 
+## Plan mode: read-only exploration, and the badge that says so (gh #409 §4.1)
+
+Plan mode is a turn-level state with three readers that must agree: the
+model's instruction, the tool gate, and the badge. One cell feeds all three.
+
+- **Enter and leave** with `/plan` or `Ctrl+Alt+P`. The toggle is refused while
+  any tab has a turn running: the mode is snapshotted into the turn's config at
+  start, and a badge that flipped mid-turn would describe a guard that turn is
+  not using. The change shows on the next frame; the session's log records it
+  first, and a failed write leaves the mode unchanged with the reason in the
+  transcript.
+- **The badge** is in the footer's status row: `⏸ plan` while planning,
+  `[plan: n/m]` once a plan's progress exists. Both forms are one projection
+  (`PlanSnapshot::badge`), the planning form is the warning role and progress
+  the accent role, and the words carry the mode so a plain theme still reads it
+  (NFR-28).
+- **The model is told** in the turn's system prompt: plan mode is ON, it means
+  read-only exploration, and `/plan` (or `Ctrl+Alt+P`) leaves it. The effective
+  prompt is what compaction checkpoints and change detection compare, so a
+  mode switch is not silently invisible there.
+- **The guard** is the one callability predicate (`ExtensionRegistry::callable`)
+  that declaration and execution already share. In plan mode a call is refused
+  unless it is a read-only built-in (`read`, `list`, `glob`, `grep`, `skill`,
+  `tool_search`) or an extension tool whose spec declares
+  `read_only_hint: true` **and** whose extension's grants cannot write (`fs`
+  read-write, `process`, `pty`, or `tools`). Mutating tools are withheld from
+  the request and a stale call is answered with a refusal naming `/plan`; no
+  permission question is asked, because nothing ran. Everything not classified
+  read-only is mutating, including `shell`, which the host cannot prove
+  harmless without parsing it.
+- **Persistence is a record.** A toggle appends a `custom` entry
+  (`plan-mode`, `data.enabled`) to the active session; the latest entry wins.
+  A resume restores it from the **audit** view (a compaction can suppress the
+  entry from the display records the transcript replays), and a new session or
+  a fork before the toggle starts off.
+
+The mode is **interface-wide** rather than per tab: an interface-wide "on"
+blocks every tab's writes, which is the safe direction, and each turn snapshots
+it at start. Per-turn/per-tab scoping is a later change, and it needs the mode
+to travel on the turn rather than on the registry.
+
 ## Ambient regions: where an extension's rows sit (gh #407 §4.4)
 
 An extension that declares `ui` can contribute two ambient surfaces; the host
