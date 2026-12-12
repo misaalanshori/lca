@@ -10,6 +10,11 @@ use crate::tool_hooks::{
 };
 
 impl lca_ext_abi::ExtensionDispatch for WasmExtension {
+    fn may_mutate_workspace(&self) -> bool {
+        // The engine's grants are the truth the call itself is gated on.
+        self.inner.cap.may_mutate_workspace()
+    }
+
     fn name(&self) -> &str {
         &self.inner.name
     }

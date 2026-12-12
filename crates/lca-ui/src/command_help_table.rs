@@ -15,6 +15,7 @@ pub(crate) fn command_help(command: &str) -> &'static str {
         "/fullscreen" => "toggle terminal scrollback and app-owned screen (fullscreen)",
         "/theme" => "pick a theme with live preview",
         "/thinking" => "set the reasoning level",
+        "/plan" => "toggle plan mode (read-only exploration; Ctrl+Alt+P)",
         "/tree" => "browse the session's entry tree and branch in place",
         "/rename" => "rename this session (usage: /rename <name>)",
         "/name" => "rename this session, pi's spelling (usage: /name <name>)",

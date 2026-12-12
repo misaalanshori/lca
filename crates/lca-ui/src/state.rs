@@ -29,10 +29,10 @@ pub use crate::state_hooks::{
     CompactPoll, CurrentSessionId, DeleteSession, DisplayTuningHook, DoubleEscapeAction,
     ExternalEditor, ForkAt, ForkAtRecord, GrantList, GrantRevoke, InteractiveShell, ListLabels,
     LoadAttachment, LoginCancel, LoginComplete, LoginConfirm, LoginPick, LoginPoll, LoginRequest,
-    McpAction, McpPoll, ModelCycle, ModelList, ModelSave, NewSession, OpenUrl,
+    McpAction, McpPoll, ModelCycle, ModelList, ModelSave, NewSession, OpenUrl, PlanModePersist,
     ProjectSettingPersist, PromptTemplates, RegionInteractor, RegionRenderer, Reload,
-    RenameSession, SaveScopedModels, ScopedModels, ScreenModePersist, SessionList, SetLabel,
-    SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
+    RenameSession, ResumePlanMode, SaveScopedModels, ScopedModels, ScreenModePersist, SessionList,
+    SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
     ThinkingOffered, ThinkingSave, ThinkingSetter, TrustApply, TrustNeeded,
 };
 
@@ -526,6 +526,18 @@ pub struct UiHooks {
     pub display_tuning: Option<DisplayTuningHook>,
     /// The current session's id (gh #82's resume hint).
     pub current_session_id: Option<CurrentSessionId>,
+    /// Plan mode's live state (gh #409 §4.1): the one cell the badge, the
+    /// command/key, and the turn runner read. Global to the interface until a
+    /// turn carries its own mode; the guard's safe direction is that an
+    /// interface-wide "on" blocks every tab's writes.
+    pub plan_mode: Arc<lca_protocol::plan::PlanMode>,
+    /// Append a `plan-mode` record for the active session. Absent in a host
+    /// with no store (a fixture): the toggle still works for this run, and the
+    /// mode is documented as session-only.
+    pub persist_plan_mode: Option<PlanModePersist>,
+    /// Read a resumed session's mode from its log. Absent means the records
+    /// the switch already replayed are the only source.
+    pub resume_plan_mode: Option<ResumePlanMode>,
     /// One step of the model cycle for the cycle keys (`true` = forward).
     pub cycle_model: Option<ModelCycle>,
     /// `Ctrl+S` in the model picker: persist the highlighted model as the

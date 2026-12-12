@@ -168,6 +168,12 @@ impl Chat {
             return Action::Continue;
         }
 
+        // Gh #409 §4.1: plan mode's key. Above the editor, like the panel
+        // toggle, so a mode key is never typed into the prompt.
+        if self.keybindings.matches(data, "app.plan.toggle") {
+            return self.toggle_plan_mode();
+        }
+
         // The extension panel toggle is a host binding, not an extension's.
         if self.keybindings.matches(data, "app.panel.toggle") {
             self.world.panel_open = !self.world.panel_open;

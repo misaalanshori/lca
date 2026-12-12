@@ -218,6 +218,13 @@ pub fn tui_keybindings() -> &'static [(&'static str, KeybindingDefinition)] {
             "app.panel.toggle",
             def!(&["alt+x"], "Toggle the extension panel"),
         ),
+        // Gh #409 §4.1: pi's plan-mode chord. `ctrl+alt+p` is free here
+        // (`alt+p` is the backward model cycle's fallback), and the legacy
+        // encoding ESC + ctrl-p is what tmux sends.
+        (
+            "app.plan.toggle",
+            def!(&["ctrl+alt+p"], "Toggle plan mode (read-only exploration)"),
+        ),
         (
             "app.model.cycleForward",
             def!(&["ctrl+p"], "Cycle to the next model"),

@@ -14,6 +14,7 @@ pub mod login;
 /// The MCP wire kit (gh #645 phase 2): envelope, selector, framing.
 pub mod mcp;
 pub mod message;
+pub mod plan;
 pub mod provider;
 pub mod record;
 /// The one owner of a host response handle (gh #577).

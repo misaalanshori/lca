@@ -251,6 +251,7 @@ fn the_completion_order_is_exactly_the_documented_one() {
             "fullscreen",
             "theme",
             "thinking",
+            "plan",
             // 2. The session.
             "session",
             "tree",

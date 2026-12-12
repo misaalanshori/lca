@@ -83,6 +83,50 @@ impl Ui {
         })
     }
 
+    /// Append plan mode's new value to the active session's log (gh #409
+    /// §4.1). One `custom` entry, the type `plan-mode`; the interface reverts
+    /// and says why when this fails, so a resumed session cannot disagree with
+    /// the badge.
+    pub(super) fn persist_plan_mode(&self) -> lca_ui::state::PlanModePersist {
+        let store = self.store.clone();
+        let session_cell = self.current_session.clone();
+        Arc::new(move |enabled: bool| -> Result<(), String> {
+            let session = session_cell
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let record = Record::Custom {
+                v: lca_protocol::FORMAT_VERSION,
+                ts: lca_session::now_ms(),
+                id: lca_session::new_record_id(),
+                parent: None,
+                custom_type: lca_protocol::plan::PLAN_MODE_RECORD.to_string(),
+                data: serde_json::json!({ "enabled": enabled }),
+            };
+            store
+                .append(&session, record)
+                .map_err(|err| err.to_string())
+        })
+    }
+
+    /// The mode a resumed session's own log says it was in (gh #409 §4.1),
+    /// read over the **audit** view: a compaction can suppress the entry from
+    /// the display records the switch already replayed, and a resume that
+    /// silently reset the mode is the defect this read exists for.
+    pub(super) fn resume_plan_mode(&self) -> lca_ui::state::ResumePlanMode {
+        let store = self.store.clone();
+        let cwd = self.cwd.clone();
+        Arc::new(move |id: &str| -> bool {
+            let Ok(session) = store.open_or_pending(&cwd, id) else {
+                return false;
+            };
+            store
+                .read_with(&session, ViewMode::Audit)
+                .map(|read| lca_protocol::plan::restored_enabled(&read.records))
+                .unwrap_or(false)
+        })
+    }
+
     /// The turn's **write target** (gh #635): point the shared current-session
     /// cell at a tab's session without replaying anything.
     ///

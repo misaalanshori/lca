@@ -59,6 +59,7 @@ pub(crate) const COMPLETION_NAMES: &[&str] = &[
     "fullscreen",
     "theme",
     "thinking",
+    "plan",
     // 2. The session: where it is, how to move.
     "session",
     "tree",

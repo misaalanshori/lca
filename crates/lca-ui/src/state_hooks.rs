@@ -325,3 +325,14 @@ pub type NewSession = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 /// Resolves a user attachment hash to `(media type, bytes)` for the
 /// replayed transcript; `None` when the file is gone.
 pub type LoadAttachment = Arc<dyn Fn(&str) -> Option<(String, Vec<u8>)> + Send + Sync>;
+
+/// Writes plan mode's new value to the session's log (gh #409 §4.1), returning
+/// why a write failed. The interface has toggled its own view already; a
+/// failed write must be reverted and said out loud, because a resumed session
+/// that disagrees with the badge is worse than a toggle that refused.
+pub type PlanModePersist = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
+
+/// The mode a resumed session's own log says it was in (gh #409 §4.1): the
+/// latest `plan-mode` record, read over the audit view so a compaction cannot
+/// hide it. `false` when there is no entry (or the session cannot be read).
+pub type ResumePlanMode = Arc<dyn Fn(&str) -> bool + Send + Sync>;

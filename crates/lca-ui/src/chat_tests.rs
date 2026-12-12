@@ -958,6 +958,9 @@ mod drawer_tests;
 #[path = "chat_region_tests.rs"]
 mod region_tests;
 
+#[path = "chat_plan_tests.rs"]
+mod plan_tests;
+
 #[path = "chat_tooltip_tests.rs"]
 mod tooltip_tests;
 

@@ -44,6 +44,9 @@ pub(crate) mod view;
 pub(crate) use callable::{Callable, DispatchOrigin, Refusal};
 use plan::Route;
 
+#[cfg(test)]
+mod plan_mode_tests;
+
 /// The hook chains (gh #548).
 mod hooks;
 // Gh #198: the pre-turn answer's vocabulary check, so `turn/mod.rs` keeps its
@@ -182,6 +185,7 @@ impl std::fmt::Debug for ExtensionRegistry {
 /// how a plain `registry.rs` reached a sibling file, and a
 /// `registry/mod.rs` declares children by `mod` like any other module.
 mod manage;
+mod plan_mode;
 
 impl ExtensionRegistry {
     /// An empty table.

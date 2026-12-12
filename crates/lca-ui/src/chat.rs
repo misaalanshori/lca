@@ -699,6 +699,16 @@ impl Chat {
         records: &[Record],
         attachment: Option<&crate::state::LoadAttachment>,
     ) {
+        // Gh #409 §4.1: the mode travels with the session's records. The
+        // latest `plan-mode` entry wins; no entry is off, which is also what a
+        // fresh session and a fork before the toggle get. A resume over a
+        // compacted session corrects this from the audit view in
+        // `switch_or_announce`.
+        self.world
+            .options
+            .hooks
+            .plan_mode
+            .set_enabled(lca_protocol::plan::restored_enabled(records));
         self.transcript.replay_records(records, attachment);
         for record in records {
             if let Record::Assistant {

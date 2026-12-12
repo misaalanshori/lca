@@ -143,6 +143,17 @@ pub trait ExtensionDispatch: Send + Sync {
         None
     }
 
+    /// Whether this extension's grants can change the workspace, for plan
+    /// mode's read-only gate (gh #409 §4.1).
+    ///
+    /// **`true` by default**: over-blocking is the safe direction for a mode
+    /// that promises exploration only. The WASM host answers from the
+    /// capability engine's grants - the truth the call is gated on - so a
+    /// tool's `read_only_hint` alone can never open a write-capable owner.
+    fn may_mutate_workspace(&self) -> bool {
+        true
+    }
+
     /// An **administrative disable** happened (gh #629 §3).
     ///
     /// Called by [`ExtensionRegistry::set_enabled`] on the enabled → disabled

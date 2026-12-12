@@ -64,7 +64,8 @@ impl ExtensionRegistry {
         // exposure table this used to spell out lives in
         // [`ExtensionRegistry::callable`], beside the model's own answer, so the
         // two cannot drift.
-        self.callable(name, super::DispatchOrigin::Nested).is_ok()
+        self.callable(name, super::DispatchOrigin::Nested, false)
+            .is_ok()
     }
 
     /// The callable tools for orchestrators (the `tools` import's
@@ -154,6 +155,14 @@ impl ExtensionRegistry {
     /// discovered through `tool_search` (#55). Everything else reaches
     /// the model through orchestration, or not at all.
     pub fn declared_tool_specs(&self) -> Vec<ToolSpec> {
+        self.declared_tool_specs_with_plan_mode(false)
+    }
+
+    /// The extension tools to declare to a turn running in `plan_mode` (gh
+    /// #409 §4.1): the same predicate the executor asks, with the mode's
+    /// read-only gate added. A mutating tool is omitted from the request, so
+    /// the model is never offered what it may not run.
+    pub fn declared_tool_specs_with_plan_mode(&self, plan_mode: bool) -> Vec<ToolSpec> {
         let discovered = self
             .active
             .lock()
@@ -166,7 +175,7 @@ impl ExtensionRegistry {
             .filter(|spec| {
                 // Gh #622: **the same predicate the executor asks.** What this
                 // declares is exactly what a model call may run.
-                self.callable(&spec.name, super::DispatchOrigin::ModelTopLevel)
+                self.callable(&spec.name, super::DispatchOrigin::ModelTopLevel, plan_mode)
                     .is_ok()
             })
             .collect();

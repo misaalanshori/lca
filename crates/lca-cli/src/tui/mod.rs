@@ -259,6 +259,9 @@ pub(crate) struct Ui {
     /// §4.4). Created once per session and shared with every load, so
     /// `request-redraw` reaches the one live loop across `/reload`.
     shared_ui: lca_protocol::ui::SharedUiHost,
+    /// Plan mode's one cell (gh #409 §4.1): created here, shared with the
+    /// interface's badge/toggle and read by each turn at start.
+    plan_mode: Arc<lca_protocol::plan::PlanMode>,
     /// The CLI `--yolo` flag, re-applied when settings reload.
     yolo: bool,
     /// The interface's session-lifetime prompt sender: published into
@@ -574,6 +577,10 @@ impl Ui {
         // loop's callbacks, which is why the load below can precede the first
         // frame without an ordering rule.
         let shared_ui = lca_protocol::ui::SharedUiHost::default();
+        // Gh #409 §4.1: the mode is app-wide, not per tab - an interface-wide
+        // "on" blocks every tab's writes, the safe direction - and the turn
+        // runner snapshots it into that turn's config.
+        let plan_mode = Arc::new(lca_protocol::plan::PlanMode::default());
 
         // Gh #160: this session's temp dir resolves here, from this
         // session - creation failures fail startup, never silently.
@@ -855,6 +862,7 @@ impl Ui {
             shared_prompt,
             shared_dialogs: shared_dialogs.clone(),
             shared_ui,
+            plan_mode,
             yolo,
             prompt_slot,
             dialog_slot,

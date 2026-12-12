@@ -564,6 +564,11 @@ impl Ui {
             },
             session_list: Some(self.session_list()),
             switch_session: Some(self.switch_session()),
+            // Gh #409 §4.1: the mode's one cell, its log write, and the
+            // audit-view read a resume needs when a compaction hid the entry.
+            plan_mode: self.plan_mode.clone(),
+            persist_plan_mode: Some(self.persist_plan_mode()),
+            resume_plan_mode: Some(self.resume_plan_mode()),
             // Gh #635: the teardown flag, shared with this host's blocking
             // seams (the prompt and dialog installers above).
             shutdown: self.shutdown.clone(),

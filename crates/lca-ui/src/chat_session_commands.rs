@@ -241,6 +241,13 @@ impl Chat {
             Some(switch) => match switch(id) {
                 Some(records) => {
                     self.replay_records(&records);
+                    // Gh #409 §4.1: the display view can have lost the mode's
+                    // record to a compaction; the host reads the audit view so a
+                    // resumed session's mode is not silently off.
+                    if let Some(resume) = &self.world.options.hooks.resume_plan_mode {
+                        let enabled = resume(id);
+                        self.world.options.hooks.plan_mode.set_enabled(enabled);
+                    }
                     self.say(format!("switched to session {id}"));
                 }
                 None => self.say(format!("cannot open session {id}")),

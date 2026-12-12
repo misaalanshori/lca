@@ -38,6 +38,19 @@ impl Chat {
         if let Some(cue) = &self.turn_status {
             footer.statuses.push(cue.text.clone());
         }
+        // Gh #409 §4.1: plan mode's badge, from the one snapshot projection.
+        // Planning is a warning (stop and think); execution progress is accent
+        // (the plan is being carried out). The words carry the mode, so a plain
+        // theme still reads it (NFR-28).
+        let plan = self.world.options.hooks.plan_mode.snapshot();
+        if let Some(badge) = plan.badge() {
+            let role = if plan.progress.is_some() {
+                crate::theme::Role::Accent
+            } else {
+                crate::theme::Role::Warning
+            };
+            footer.statuses.push(self.theme.role(role)(&badge));
+        }
         if let Some(notice) = self
             .world
             .options

@@ -103,6 +103,11 @@ pub(crate) enum Refusal {
         /// The name that was called.
         name: String,
     },
+    /// Plan mode is on and this call can change the workspace or the system.
+    PlanMode {
+        /// The name that was called.
+        name: String,
+    },
 }
 
 impl std::fmt::Display for Refusal {
@@ -128,6 +133,11 @@ impl std::fmt::Display for Refusal {
                 f,
                 "`{name}` is not offered by this session's tool selection; nothing ran"
             ),
+            Refusal::PlanMode { name } => write!(
+                f,
+                "`{name}` can change files or run commands, and plan mode is on; nothing \
+                 ran. Leave plan mode with /plan (or Ctrl+Alt+P), then call it again."
+            ),
         }
     }
 }
@@ -151,7 +161,8 @@ impl ExtensionRegistry {
     /// public questions - this one and [`Self::is_callable`] - and one predicate
     /// behind both, so they cannot disagree.
     pub fn is_model_callable(&self, name: &str) -> bool {
-        self.callable(name, DispatchOrigin::ModelTopLevel).is_ok()
+        self.callable(name, DispatchOrigin::ModelTopLevel, false)
+            .is_ok()
     }
 
     /// **The one callability decision** (gh #622).
@@ -181,24 +192,43 @@ impl ExtensionRegistry {
     /// A disabled extension's tools are refused everywhere, and a built-in
     /// excluded from the session's selection is refused at both origins - the
     /// `--no-builtin-tools` hole was the second half of this defect.
-    pub(crate) fn callable(&self, name: &str, origin: DispatchOrigin) -> Result<Callable, Refusal> {
+    pub(crate) fn callable(
+        &self,
+        name: &str,
+        origin: DispatchOrigin,
+        plan_mode: bool,
+    ) -> Result<Callable, Refusal> {
         self.refresh();
-        // Extension tools: the owner, its enabled bit, and its exposure.
+        // Extension tools: the owner, its enabled bit, its exposure, and the
+        // spec's own read-only claim (plan mode, gh #409).
         let found = {
             let table = self.lock_table();
             table.tools.get(name).map(|index| {
+                let spec = table.tool_schemas.get(name);
                 (
                     *index,
-                    table.tool_schemas.get(name).map(|spec| spec.exposure),
+                    spec.map(|spec| spec.exposure),
+                    spec.and_then(|spec| spec.annotations.as_ref())
+                        .and_then(|hints| hints.read_only_hint),
                 )
             })
         };
-        if let Some((index, exposure)) = found {
+        if let Some((index, exposure, read_only_hint)) = found {
             let entry = &self.entries[index];
             if !entry.enabled.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(Refusal::Disabled {
                     name: name.to_string(),
                     extension: entry.handle.name().to_string(),
+                });
+            }
+            if plan_mode
+                && super::plan_mode::mutates(super::plan_mode::ToolFacts::Extension {
+                    handle: entry.handle.as_ref(),
+                    read_only_hint,
+                })
+            {
+                return Err(Refusal::PlanMode {
+                    name: name.to_string(),
                 });
             }
             let exposure = exposure.unwrap_or(ToolExposure::Direct);
@@ -249,6 +279,11 @@ impl ExtensionRegistry {
         };
         if !self.is_builtin_active(canonical) {
             return Err(Refusal::BuiltinInactive {
+                name: name.to_string(),
+            });
+        }
+        if plan_mode && super::plan_mode::mutates(super::plan_mode::ToolFacts::Builtin(canonical)) {
+            return Err(Refusal::PlanMode {
                 name: name.to_string(),
             });
         }

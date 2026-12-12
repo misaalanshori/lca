@@ -88,6 +88,12 @@ pub struct AgentConfig {
     pub max_iterations: u32,
     /// System message prepended to every request.
     pub system_prompt: String,
+    /// Whether this turn runs in plan mode (gh #409 §4.1): read-only
+    /// exploration. Copied from the session's mode when the turn starts, so a
+    /// turn that is already running keeps the mode it began with; the system
+    /// prompt, the tool declaration, and the execution gate all read this one
+    /// bit.
+    pub plan_mode: bool,
     /// The dispatch table: loaded extensions in registration order
     /// (ADR-0019; empty by default).
     pub extensions: Arc<ExtensionRegistry>,
@@ -185,6 +191,7 @@ impl std::fmt::Debug for AgentConfig {
             .field("retry_max_delay", &self.retry_max_delay)
             .field("max_iterations", &self.max_iterations)
             .field("system_prompt", &self.system_prompt)
+            .field("plan_mode", &self.plan_mode)
             .field("extensions", &self.extensions)
             .field("compaction_threshold", &self.compaction_threshold)
             .field("model_context_window", &self.model_context_window)
@@ -193,6 +200,19 @@ impl std::fmt::Debug for AgentConfig {
             // which never reach a log line.
             .field("instruction_sources", &self.instruction_sources)
             .finish()
+    }
+}
+
+impl AgentConfig {
+    /// The system prompt this turn actually sends: the session's own, plus
+    /// plan mode's instruction when [`Self::plan_mode`] is on.
+    ///
+    /// The compaction checkpoint and its change detection read this same
+    /// method, so "the prompt moved" means the prompt the provider saw - not
+    /// the base with the mode's paragraph silently added around it.
+    #[must_use]
+    pub fn system_prompt_effective(&self) -> String {
+        lca_protocol::plan::prompt_for(&self.system_prompt, self.plan_mode)
     }
 }
 
@@ -251,6 +271,7 @@ impl Default for AgentConfig {
                 "You are LCA, a coding agent. Use the tools to read, write, edit, search, \
                  and run commands in the user's workspace."
                     .to_string(),
+            plan_mode: false,
             extensions: Arc::new(ExtensionRegistry::new()),
             compaction_threshold: 0.8,
             compaction_enabled: true,

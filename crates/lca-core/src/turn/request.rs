@@ -104,7 +104,7 @@ impl Agent<'_> {
                     table.insert(hash, attachment);
                 }
             }
-            assemble_with(&records, &self.config.system_prompt, &|hash| {
+            assemble_with(&records, &self.config.system_prompt_effective(), &|hash| {
                 table.get(hash).cloned()
             })
         };
@@ -347,10 +347,18 @@ impl Agent<'_> {
         tools.retain(|spec| {
             self.config
                 .extensions
-                .callable(&spec.name, DispatchOrigin::ModelTopLevel)
+                .callable(
+                    &spec.name,
+                    DispatchOrigin::ModelTopLevel,
+                    self.config.plan_mode,
+                )
                 .is_ok()
         });
-        tools.extend(self.config.extensions.declared_tool_specs());
+        tools.extend(
+            self.config
+                .extensions
+                .declared_tool_specs_with_plan_mode(self.config.plan_mode),
+        );
         // Gh #67: a pinned selection offers `tool_search` only when the
         // flag named it; otherwise the standing rule holds. The predicate reads
         // the same answer (gh #622).

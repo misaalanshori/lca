@@ -305,7 +305,9 @@ impl Agent<'_> {
         let registry = self.config.extensions.clone();
         // Gh #622: the orchestrator's origin, through the one predicate. The
         // refusal names the rule, because the orchestrator (a model too) reads it.
-        if let Err(refusal) = registry.callable(&name, DispatchOrigin::Nested) {
+        if let Err(refusal) =
+            registry.callable(&name, DispatchOrigin::Nested, self.config.plan_mode)
+        {
             refused(refusal.to_string());
             return TurnStep::Continue(());
         }
@@ -526,7 +528,11 @@ impl Agent<'_> {
         // executed when the model called it. The refusal is named and nothing
         // runs, prompts, or validates: a call that should never have been offered
         // is not worth asking the user about.
-        let callable = match registry.callable(&call.name, DispatchOrigin::of_depth(depth)) {
+        let callable = match registry.callable(
+            &call.name,
+            DispatchOrigin::of_depth(depth),
+            self.config.plan_mode,
+        ) {
             Ok(callable) => callable,
             Err(refusal) => {
                 return TurnStep::Continue(ToolResult::error(

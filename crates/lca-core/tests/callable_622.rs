@@ -322,17 +322,23 @@ fn the_declared_tool_set_and_the_runnable_set_come_from_one_predicate() {
     };
     let declared_source = source("registry/tools.rs");
     assert!(
-        declared_source.contains("self.callable(&spec.name, super::DispatchOrigin::ModelTopLevel)"),
-        "declaration reads the one predicate (a second filter here is the defect)"
+        declared_source.contains("self.callable(")
+            && declared_source.contains("DispatchOrigin::ModelTopLevel")
+            && declared_source.contains("plan_mode"),
+        "declaration reads the one predicate, with the turn's plan mode (a second filter here is the defect)"
     );
     let request_source = source("turn/request.rs");
     assert!(
-        request_source.contains(".callable(&spec.name, DispatchOrigin::ModelTopLevel)"),
-        "the request builder reads the one predicate"
+        request_source.contains(".callable(")
+            && request_source.contains("DispatchOrigin::ModelTopLevel")
+            && request_source.contains("self.config.plan_mode"),
+        "the request builder reads the one predicate, with the turn's plan mode"
     );
     let execute_source = source("turn/execute.rs");
     assert!(
-        execute_source.contains("registry.callable(&call.name, DispatchOrigin::of_depth(depth))"),
-        "execution reads the one predicate"
+        execute_source.contains("registry.callable(")
+            && execute_source.contains("DispatchOrigin::of_depth(depth)")
+            && execute_source.contains("self.config.plan_mode"),
+        "execution reads the one predicate, with the turn's plan mode"
     );
 }

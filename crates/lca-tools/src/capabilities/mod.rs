@@ -461,6 +461,26 @@ impl Capabilities {
         }
     }
 
+    /// Whether these grants can change the workspace or the system (gh
+    /// #409 §4.1): a write-capable `fs` scope, process or pty execution, or
+    /// the `tools` capability (which can call a mutating tool of its own).
+    ///
+    /// The capability engine is the truth this answers from - not a tool's
+    /// self-declared hint - so plan mode cannot be talked past by an
+    /// annotation. `state`, `net`, `completion`, `oauth`, `credentials` and
+    /// `serve-http` are outside it: they do not write the workspace, and
+    /// treating a network read as mutation would make exploration useless.
+    #[must_use]
+    pub fn may_mutate_workspace(&self) -> bool {
+        self.grants
+            .fs
+            .iter()
+            .any(|grant| grant.mode == lca_permissions::FsMode::ReadWrite)
+            || self.grants.process
+            || self.grants.pty
+            || self.grants.tools
+    }
+
     /// Share the session's freshness record (gh #628).
     ///
     /// Called by the extension host's `load`, which the front end gives the

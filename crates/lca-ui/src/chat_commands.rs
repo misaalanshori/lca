@@ -157,6 +157,41 @@ impl Chat {
             .set(ThinkingPicker { selected, offered });
     }
 
+    /// Toggle plan mode (gh #409 §4.1): the `/plan` command and the
+    /// `Ctrl+Alt+P` key both land here.
+    ///
+    /// The write lands **before** the in-memory mode, so a failed append
+    /// leaves the badge honest for this run and says why. A turn already
+    /// running is refused: the mode is snapshotted into the turn's config at
+    /// start, and a badge that changed under a running turn would describe a
+    /// guard that turn is not using.
+    pub(crate) fn toggle_plan_mode(&mut self) -> Action {
+        if self.turn_running || self.tabs.iter().any(|tab| tab.running) {
+            self.say(
+                "a turn is running; finish or cancel it before changing plan mode".to_string(),
+            );
+            return Action::Continue;
+        }
+        let next = !self.world.options.hooks.plan_mode.enabled();
+        if let Some(persist) = self.world.options.hooks.persist_plan_mode.clone()
+            && let Err(reason) = persist(next)
+        {
+            self.say(format!(
+                "plan mode not changed: the session could not record it ({reason})"
+            ));
+            return Action::Continue;
+        }
+        self.world.options.hooks.plan_mode.set_enabled(next);
+        self.say(if next {
+            "plan mode on: read-only exploration. Write tools are withheld; \
+             /plan (or Ctrl+Alt+P) leaves it."
+                .to_string()
+        } else {
+            "plan mode off: full access restored.".to_string()
+        });
+        Action::Continue
+    }
+
     /// Dispatch a slash command line.
     pub(crate) fn dispatch_command(&mut self, line: &str) -> Action {
         // Gh #635: every command acts on the conversation the reader is in.
@@ -280,6 +315,11 @@ impl Chat {
                     }
                 ));
                 return Action::Continue;
+            }
+            // Gh #409 §4.1: the same toggle the key runs, so `/plan` works in
+            // a host with no key binding and every script/notice agrees.
+            "plan" => {
+                return self.toggle_plan_mode();
             }
             "theme" => {
                 self.open_theme_picker();

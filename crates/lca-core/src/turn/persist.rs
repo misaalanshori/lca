@@ -324,7 +324,7 @@ impl Agent<'_> {
         let (read_files, modified_files) =
             crate::compact::accumulate_files(&candidate, &records[..cut]);
         if let Some(change) =
-            crate::compact::detect_system_change(records, &self.config.system_prompt)
+            crate::compact::detect_system_change(records, &self.config.system_prompt_effective())
         {
             let _ = self.store.append(self.session, change);
         }
@@ -340,7 +340,7 @@ impl Agent<'_> {
                 first_kept_id: Some(plan.first_kept_id),
                 read_files,
                 modified_files,
-                system_prompt: Some(self.config.system_prompt.clone()),
+                system_prompt: Some(self.config.system_prompt_effective()),
             },
             sink,
             reason,
