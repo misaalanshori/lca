@@ -38,19 +38,39 @@ impl Chat {
     pub(crate) fn apply_turn_event(&mut self, event: TurnEvent, owner: usize) {
         match event {
             // Reconstruction events for headless/rpc; rendered elsewhere.
-            TurnEvent::TurnStarted | TurnEvent::MessageStarted { .. } => {}
+            TurnEvent::TurnStarted => {}
+            TurnEvent::MessageStarted { role } => {
+                // Gh #409 §4.1b: a new assistant message starts a new plan
+                // source. Clearing here is what keeps a tool-only round from
+                // re-parsing the previous message's plan.
+                if role == "assistant" {
+                    self.plan_text.clear();
+                    self.plan_reasoning.clear();
+                }
+            }
             TurnEvent::RetryFinished { .. } => {}
             // Gh #409 §4.1b: fold the finished assistant message into the plan
             // - its `Plan:` block (text **and** reasoning both count) and its
             // `[DONE:n]` markers. The transcript entry already holds the full
             // streamed text.
             TurnEvent::MessageEnded { role } => {
-                if role == "assistant"
-                    && let Some(source) = self.transcript.last_assistant_plan_source()
-                {
-                    let notice = self.world.options.hooks.plan_mode.observe(&source);
-                    if let Some(notice) = notice {
-                        self.say(notice);
+                if role == "assistant" {
+                    // Join the two buffers only when non-empty: an empty part
+                    // adds no blank line, so the notice's line number is the
+                    // user's line in the message.
+                    let mut source = std::mem::take(&mut self.plan_reasoning);
+                    let text = std::mem::take(&mut self.plan_text);
+                    if !text.trim().is_empty() {
+                        if !source.is_empty() {
+                            source.push('\n');
+                        }
+                        source.push_str(&text);
+                    }
+                    if !source.trim().is_empty() {
+                        let notice = self.world.options.hooks.plan_mode.observe(&source);
+                        if let Some(notice) = notice {
+                            self.say(notice);
+                        }
                     }
                 }
             }
@@ -68,8 +88,14 @@ impl Chat {
             TurnEvent::CompactionEnded { reason, success } => {
                 self.note_live_compaction(&reason, success)
             }
-            TurnEvent::TextDelta(delta) => self.transcript.append_text(&delta),
-            TurnEvent::ReasoningDelta(delta) => self.transcript.append_reasoning(&delta),
+            TurnEvent::TextDelta(delta) => {
+                self.plan_text.push_str(&delta);
+                self.transcript.append_text(&delta);
+            }
+            TurnEvent::ReasoningDelta(delta) => {
+                self.plan_reasoning.push_str(&delta);
+                self.transcript.append_reasoning(&delta);
+            }
             TurnEvent::ToolStarted(call) => {
                 // gh #404 gap 1: the parent link rides along so an orphaned
                 // child (a parent card that is not on screen) still renders as a

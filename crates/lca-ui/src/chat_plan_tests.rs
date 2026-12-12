@@ -277,9 +277,16 @@ fn a_resumed_session_shows_the_plan_it_had() {
 fn a_plan_with_no_recognisable_steps_says_why() {
     let mut chat = plan_chat();
     chat.world.options.hooks.plan_mode.set_enabled(true);
-    chat.transcript
-        .append_text("Plan:\nThis is prose, not a step\n1. a late step");
-    chat.transcript.finish_assistant();
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
+        0,
+    );
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::TextDelta(
+            "Plan:\nThis is prose, not a step\n1. a late step".to_string(),
+        ),
+        0,
+    );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
         0,
@@ -300,16 +307,26 @@ fn a_plan_with_no_recognisable_steps_says_why() {
 fn done_n_flips_exactly_that_row_and_the_badge_counts_it() {
     let mut chat = plan_chat();
     chat.world.options.hooks.plan_mode.set_enabled(true);
-    chat.transcript
-        .append_text("Plan:\n1. read\n2. edit\n3. test");
-    chat.transcript.finish_assistant();
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
+        0,
+    );
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::TextDelta("Plan:\n1. read\n2. edit\n3. test".to_string()),
+        0,
+    );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
         0,
     );
-    chat.transcript.begin_assistant();
-    chat.transcript.append_text("step two [DONE:2]");
-    chat.transcript.finish_assistant();
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
+        0,
+    );
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::TextDelta("step two [DONE:2]".to_string()),
+        0,
+    );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
         0,
@@ -326,9 +343,14 @@ fn done_n_flips_exactly_that_row_and_the_badge_counts_it() {
     );
 
     // Twice: still one done row, no notice.
-    chat.transcript.begin_assistant();
-    chat.transcript.append_text("[DONE:2]");
-    chat.transcript.finish_assistant();
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
+        0,
+    );
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::TextDelta("[DONE:2]".to_string()),
+        0,
+    );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
         0,
@@ -338,10 +360,31 @@ fn done_n_flips_exactly_that_row_and_the_badge_counts_it() {
         Some((1, 3))
     );
 
+    // A tool-only assistant message (start/end, no deltas) must not re-parse
+    // the previous plan and reset the done row.
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
+        0,
+    );
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
+        0,
+    );
+    assert_eq!(
+        chat.world.options.hooks.plan_mode.snapshot().progress(),
+        Some((1, 3)),
+        "a tool-only round leaves the plan alone"
+    );
+
     // Out of range: a notice, nothing flips.
-    chat.transcript.begin_assistant();
-    chat.transcript.append_text("[DONE:9]");
-    chat.transcript.finish_assistant();
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
+        0,
+    );
+    chat.apply_turn_event(
+        lca_protocol::TurnEvent::TextDelta("[DONE:9]".to_string()),
+        0,
+    );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
         0,

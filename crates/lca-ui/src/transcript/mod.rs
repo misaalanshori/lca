@@ -513,33 +513,6 @@ impl Transcript {
         &self.entries
     }
 
-    /// The last assistant message's plan source (reasoning + answer), for
-    /// plan mode's parser (gh #409 §4.1b). Reasoning is included because
-    /// reasoning-max models draft the plan and emit `[DONE:n]` there.
-    pub fn last_assistant_plan_source(&self) -> Option<String> {
-        self.entries.iter().rev().find_map(|entry| match entry {
-            Entry::Assistant {
-                text, reasoning, ..
-            } if !text.trim().is_empty() || !reasoning.trim().is_empty() => {
-                // An empty part adds no blank line: the notice's line number
-                // is the user's line in the message, not an artefact of the
-                // join.
-                let mut source = String::new();
-                if !reasoning.trim().is_empty() {
-                    source.push_str(reasoning);
-                }
-                if !text.trim().is_empty() {
-                    if !source.is_empty() {
-                        source.push('\n');
-                    }
-                    source.push_str(text);
-                }
-                Some(source)
-            }
-            _ => None,
-        })
-    }
-
     /// The last assistant message's source text, when it has any: what
     /// `app.message.copy` copies with nothing selected (gh #9). The
     /// stored source, never the rendered rows - plain text by

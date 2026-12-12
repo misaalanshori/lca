@@ -130,6 +130,14 @@ pub struct TabState {
     /// a background turn's `reap` reads the flag beside the transcript that
     /// painted it, never the visible tab's.
     pub turn_error_painted: bool,
+    /// The current assistant message's answer text, accumulated for plan
+    /// mode's parser (gh #409 §4.1b). A tool-only message leaves it empty, so
+    /// a round with no prose cannot re-parse the previous plan; `MessageStarted`
+    /// clears it and `MessageEnded` consumes it.
+    pub plan_text: String,
+    /// The current assistant message's reasoning, for the same fold: models
+    /// that reason at length draft the plan and the marker there.
+    pub plan_reasoning: String,
 }
 
 impl std::fmt::Debug for TabState {
@@ -153,6 +161,8 @@ impl Default for TabState {
             turn_usage: lca_protocol::Usage::default(),
             usage: lca_protocol::Usage::default(),
             turn_error_painted: false,
+            plan_text: String::new(),
+            plan_reasoning: String::new(),
         }
     }
 }
