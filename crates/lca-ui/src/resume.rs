@@ -11,8 +11,29 @@
 //!
 //! An invalid regex does not match anything and does not abort the search
 //! (pi surfaces the error; we keep the row count honest instead).
+//!
+//! # The rows (gh #395 slice 2)
+//!
+//! The list is a **forest** when the query is empty: a fork hangs under its
+//! parent with `│`/`├─`/`└─` connectors, and the rows are composed here rather
+//! than in the painter because only the picker knows the row's parts. The
+//! composition has a width budget with three rules, in this order:
+//!
+//! 1. **the right-hand fields never truncate** - the message count and the age
+//!    are what a reader chooses by, so they are measured first;
+//! 2. **the indent is capped at a third of the row** (and never at more than
+//!    what leaves the title its floor); a deeper tree loses its leading
+//!    ancestor columns to a single `… ` marker, keeping the branch glyph;
+//! 3. **the title is the only part that gives way** - it truncates with `…`,
+//!    and at the row's own floor it gives way entirely.
+//!
+//! The connectors are **chrome**: they are added here and never enter the
+//! searchable text, so a query for `│` finds nothing and a title that happens
+//! to contain one is still found by its own words.
 
 use regex::Regex;
+
+use lca_tui::engine::text::{truncate_to_width, visible_width};
 
 /// One session row the picker shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,12 +318,97 @@ fn build_tree(entries: &[SessionEntry]) -> Vec<TreeNode> {
 /// it is blank rather than `│`. Getting this wrong is the classic tree bug - a bar
 /// drawn under a finished block makes two families look like one.
 fn connector(ancestors_last: &[bool], last: bool) -> String {
-    let mut out = String::new();
-    for ancestor_is_last in ancestors_last {
+    connector_capped(ancestors_last, last, usize::MAX)
+}
+
+/// [`connector`] within a cell budget (gh #395 slice 2).
+///
+/// Every connector cell is one column wide (`│`, `├`, `─`, `└`, space), so the
+/// arithmetic is in cells and the budget can be applied while composing rather
+/// than by truncating a finished string - which would cut the branch glyph off
+/// first, the one part that says "this row is a child".
+///
+/// When the budget is short, the **branch** is kept and the leading ancestor
+/// columns collapse into `… ` (the reader keeps the depth hint and the parent
+/// column nearest the row). Below the branch's own three cells there is no
+/// prefix at all.
+fn connector_capped(ancestors_last: &[bool], last: bool, max: usize) -> String {
+    let branch = if last { "└─ " } else { "├─ " };
+    let full = 3 * ancestors_last.len() + 3;
+    if full <= max {
+        let mut out = String::new();
+        for ancestor_is_last in ancestors_last {
+            out.push_str(if *ancestor_is_last { "   " } else { "│  " });
+        }
+        out.push_str(branch);
+        return out;
+    }
+    if max < 3 {
+        return String::new();
+    }
+    // Room after the branch for `… ` plus whole columns.
+    let room = max - 3;
+    if room < 2 {
+        return branch.to_string();
+    }
+    let kept = ((room - 2) / 3).min(ancestors_last.len());
+    let mut out = String::from("… ");
+    for ancestor_is_last in &ancestors_last[ancestors_last.len() - kept..] {
         out.push_str(if *ancestor_is_last { "   " } else { "│  " });
     }
-    out.push_str(if last { "└─ " } else { "├─ " });
+    out.push_str(branch);
     out
+}
+
+/// The row's fixed left furniture: `" > "` or `"   "` (cursor cell + pads).
+const CURSOR_CELLS: usize = 3;
+/// The title's floor before the indent and the fields have taken their share
+/// (pi's own floor, `session-selector.ts`: `Math.max(10, availableForMsg)`).
+const TITLE_FLOOR: usize = 10;
+
+/// One painted row's tree furniture (gh #395 slice 2): the entry, its depth,
+/// the ancestor columns, and whether it is its parent's last child.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RowShape {
+    /// Index into the picker's `entries`.
+    entry: usize,
+    /// Nesting depth (0 for a root, and for every row of a flat search).
+    depth: usize,
+    /// One flag per ancestor below the root: `true` where that ancestor was the
+    /// last of its siblings (its column is blank, not `│`).
+    columns: Vec<bool>,
+    /// Whether this row is its parent's last child (`└─` rather than `├─`).
+    last: bool,
+}
+
+/// Compose one row: cursor, capped indent, title (the only part that truncates),
+/// bookmark marks, and the right-hand fields (gh #395 slice 2).
+///
+/// The budget order is the module doc's: fields first, then the indent's third,
+/// then the title. `inner` is the frame's inner width (the picker passes
+/// [`crate::render::picker_inner_width`]), so a row is never painted wider than
+/// the box that holds it and the painter never has to cut the fields away.
+fn compose_row(shape: &RowShape, entry: &SessionEntry, selected: bool, inner: usize) -> String {
+    let cursor = if selected { '>' } else { ' ' };
+    let right = format!("({} messages, {})", entry.messages, entry.age);
+    let marks = if entry.labels.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", entry.labels.join(", "))
+    };
+    let right_cells = visible_width(&right) + 1; // the separating space
+    let fixed = CURSOR_CELLS + right_cells + visible_width(&marks);
+    // The indent may take at most a third of the row, and never so much that the
+    // title loses its floor.
+    let indent_budget = (inner / 3).min(inner.saturating_sub(fixed + TITLE_FLOOR));
+    let prefix = if shape.depth == 0 {
+        String::new()
+    } else {
+        connector_capped(&shape.columns, shape.last, indent_budget)
+    };
+    let title_room = inner.saturating_sub(fixed + visible_width(&prefix));
+    let title = truncate_to_width(&entry.title, title_room, "…", false);
+    format!(" {cursor} {prefix}{title}{marks} {right}")
 }
 
 /// The open `/resume` picker.
@@ -367,45 +473,88 @@ impl ResumePicker {
         }
     }
 
-    /// The painted rows, connector prefixes included (gh #395).
-    ///
-    /// The connector needs one column per **ancestor below the root**: a depth-0
-    /// row is a heading, not a boxed row, so it draws no column and a depth-1 child
-    /// starts flush at `├─`. A depth-2 row under a non-last parent draws
-    /// `│  └─`; under a last parent, `   └─`.
-    ///
-    /// `path[d]` holds the `last` flag of the node at depth `d` on the current
-    /// walk, which is what makes the columns correct at every depth without
-    /// re-deriving the parent from the list.
-    pub fn paint_rows(&self) -> Vec<String> {
+    /// One painted row's tree furniture: which entry, how deep, the ancestor
+    /// columns (`true` where that ancestor was the last of its siblings), and
+    /// whether this row is its parent's last child.
+    fn shapes(&self) -> Vec<RowShape> {
         if self.tree.is_empty() {
+            // A query: the flat scored list, no connectors.
             return self
                 .matches
                 .iter()
-                .filter_map(|index| self.entries.get(*index))
-                .map(|entry| entry.title.clone())
+                .map(|index| RowShape {
+                    entry: *index,
+                    depth: 0,
+                    columns: Vec::new(),
+                    last: true,
+                })
                 .collect();
         }
         let mut rows = Vec::with_capacity(self.tree.len());
         let mut path: Vec<bool> = Vec::new();
         for node in &self.tree {
-            let Some(entry) = self.entries.get(node.entry) else {
+            if self.entries.get(node.entry).is_none() {
                 continue;
-            };
+            }
             // Keep only this node's ancestors (depths 0..depth).
             path.truncate(node.depth);
-            // A root is a heading: no column, no connector at all.
-            let prefix = if node.depth == 0 {
-                String::new()
+            // Columns come from ancestors at depth >= 1; the root draws none.
+            let columns = if node.depth == 0 {
+                Vec::new()
             } else {
-                // Columns come from ancestors at depth >= 1; the root draws none.
-                let columns = &path[1.min(path.len())..];
-                connector(columns, node.last)
+                path[1.min(path.len())..].to_vec()
             };
-            rows.push(format!("{prefix}{}", entry.title));
+            rows.push(RowShape {
+                entry: node.entry,
+                depth: node.depth,
+                columns,
+                last: node.last,
+            });
             path.push(node.last);
         }
         rows
+    }
+
+    /// The tree rows as `connector + title`, in painted order, **without** the
+    /// width budget (gh #395 gap 1's shape).
+    ///
+    /// The connector needs one column per **ancestor below the root**: a depth-0
+    /// row is a heading, not a boxed row, so it draws no column and a depth-1
+    /// child starts flush at `├─`. A depth-2 row under a non-last parent draws
+    /// `│  └─`; under a last parent, `   └─`.
+    ///
+    /// This is the shape a test asserts and a reader sees *when there is room*;
+    /// [`Self::paint_rows`] is what the picker paints, with the row's fields and
+    /// the indent budget applied.
+    pub fn tree_rows(&self) -> Vec<String> {
+        self.shapes()
+            .into_iter()
+            .filter_map(|shape| {
+                let entry = self.entries.get(shape.entry)?;
+                let prefix = if shape.depth == 0 {
+                    String::new()
+                } else {
+                    connector(&shape.columns, shape.last)
+                };
+                Some(format!("{prefix}{}", entry.title))
+            })
+            .collect()
+    }
+
+    /// The rows the picker paints at `inner` cells wide (gh #395 slice 2).
+    ///
+    /// One composition for both views: a root or a search row has no prefix, a
+    /// child's prefix is capped, and the row always keeps its right-hand fields
+    /// (see the module doc for the order the budget gives way in).
+    pub fn paint_rows(&self, inner: usize) -> Vec<String> {
+        self.shapes()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(row, shape)| {
+                let entry = self.entries.get(shape.entry)?;
+                Some(compose_row(&shape, entry, row == self.selected, inner))
+            })
+            .collect()
     }
 
     /// Delete the word before the end of the query (gh #395): the search box's
@@ -431,7 +580,25 @@ impl ResumePicker {
     /// rebuilds the list.)
     pub fn refilter(&mut self) {
         self.confirming = None;
+        // Gh #395 slice 2: the selection is **a session, not a row index**. A
+        // query flattens the tree and a cleared query restores it, so the same
+        // row number names a different session on either side of the change;
+        // anchoring by id is what makes "clear the search and you are still on
+        // the session you were on" true rather than lucky.
+        //
+        // A session the new view does not contain (a query that excludes it)
+        // lands on the first match: the anchored row is gone, and the first row
+        // is the predictable answer. The window follows `selected` in the
+        // painter, so the anchored row is also the visible one.
+        let anchor = self.selected_entry().map(|entry| entry.id.clone());
         self.rebuild();
+        self.selected = anchor
+            .and_then(|id| {
+                self.matches
+                    .iter()
+                    .position(|index| self.entries[*index].id == id)
+            })
+            .unwrap_or(0);
         if self.selected >= self.matches.len() {
             self.selected = self.matches.len().saturating_sub(1);
         }

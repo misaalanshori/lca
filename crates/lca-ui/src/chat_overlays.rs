@@ -413,7 +413,11 @@ impl Chat {
             // Gh #395 gap 1: the row's title comes from the tree painter, which
             // supplies the `│/├─/└─` prefix when the query is empty and the bare
             // title when it is not (a search flattens, by design).
-            let painted = picker.paint_rows();
+            // Gh #395 slice 2: the row is composed by the picker at the frame's
+            // own inner width, so the indent budget and the title truncation use
+            // the cells the box actually has (the painter would otherwise cut the
+            // message count and age off the right end).
+            let painted = picker.paint_rows(crate::render::picker_inner_width(width) as usize);
             for (row, index) in picker.matches.iter().enumerate() {
                 let entry = &picker.entries[*index];
                 let cur = if row == picker.selected { '>' } else { ' ' };
@@ -437,16 +441,12 @@ impl Chat {
                 } else {
                     format!(" [{}]", entry.labels.join(", "))
                 };
-                // The painted title carries the tree prefix; the rest of the row
-                // grammar (message count, age) is unchanged.
-                let title = painted
-                    .get(row)
-                    .cloned()
-                    .unwrap_or_else(|| entry.title.clone());
-                body.push(format!(
-                    " {cur} {}{} ({} messages, {})",
-                    title, marks, entry.messages, entry.age
-                ));
+                body.push(painted.get(row).cloned().unwrap_or_else(|| {
+                    format!(
+                        " {cur} {}{} ({} messages, {})",
+                        entry.title, marks, entry.messages, entry.age
+                    )
+                }));
             }
             self.picker_overlay(
                 viewport,

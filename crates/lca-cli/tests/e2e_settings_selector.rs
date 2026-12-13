@@ -9,26 +9,6 @@ mod common;
 #[cfg(unix)]
 use common::*;
 
-#[cfg(unix)]
-/// Wait until the pane no longer shows the needle (an overlay
-/// closed): the inverse of `wait_for`, same loud timeout. Typed
-/// input after an overlay closes must not land in the overlay, so
-/// the close is awaited, never slept through.
-#[cfg(unix)]
-fn wait_for_gone(session: &Tmux, needle: &str, timeout: std::time::Duration) {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        let pane = session.capture();
-        if !pane.contains(needle) {
-            return;
-        }
-        if std::time::Instant::now() > deadline {
-            panic!("`{needle}` never left the pane:\n{pane}");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(150));
-    }
-}
-
 /// Wait until **every** needle is on screen at once, then return that frame.
 ///
 /// The fold-aware wait gh #413 asked for: a selector paints its rows over
@@ -204,11 +184,7 @@ fn settings_changes_a_setting_and_config_toml_carries_it() {
     // box is tall enough to cover the footer row while open (the box
     // wins over the dock), so close it first, then read the footer.
     session.send(&["Escape"]);
-    wait_for_gone(
-        &session,
-        SETTINGS_HEADER,
-        std::time::Duration::from_secs(10),
-    );
+    session.wait_for_gone(SETTINGS_HEADER, std::time::Duration::from_secs(10));
     let pane = session.wait_for("\u{2022} high", std::time::Duration::from_secs(10));
     assert!(
         pane.lines()
@@ -232,11 +208,7 @@ fn settings_changes_a_setting_and_config_toml_carries_it() {
     // The header line is what says the list is live: main-screen rendering
     // appends, so an emptied box frame from an earlier repaint stays in the
     // captured scrollback (waiting for `╰` never fires).
-    wait_for_gone(
-        &session,
-        SETTINGS_HEADER,
-        std::time::Duration::from_secs(10),
-    );
+    session.wait_for_gone(SETTINGS_HEADER, std::time::Duration::from_secs(10));
 
     // 5. The write itself, with the file's other content intact.
     // Gh #397: the wizard leaves the selector open on the opener row (pi's

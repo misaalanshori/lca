@@ -52,6 +52,18 @@ Dates are UTC.
   resumed session restores both. The question is only asked when it means
   something - a clean stop, planning, a stored plan, and the reader's own tab.
 
+- **`/resume`'s tree keeps your place, and its rows fit a narrow pane** (gh #395
+  slice 2). Clearing the search restores the tree with the selection still on the
+  **session** you were on (the picker anchors by id across the flatten/restore,
+  not by row index - the gh #397 rule). Rows are now composed at the frame's own
+  inner width with one order of giving way: the message count and age never
+  truncate, the indent may take at most a third of the row (a deeper tree
+  collapses its leading columns into `… ` and keeps the branch glyph), and the
+  title is what truncates. The sort is stated exactly - subtree-newest, ties by
+  session id - and an orphan's own children keep well-formed connectors. The
+  harness gained `wait_for_gone` (the inverse of `wait_for`) so a row awaits an
+  overlay's close as a fact instead of sleeping through it.
+
 - **An extension can occupy the status line and the footer, and ask for a frame**
   (gh #407 §4.4). The `ui` world's two host imports, `request-redraw` and
   `close-modal`, were declared in `wit/` but never registered in the linker, so a

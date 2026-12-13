@@ -123,7 +123,26 @@ fn the_tree_is_built_once_not_per_frame() {
         !painter.contains("build_tree("),
         "the painter never builds the tree - it reads the one the picker holds:\n{painter}"
     );
-    assert!(painter.contains("self.tree"), "it reads the cached tree");
+    // Gh #395 slice 2 moved the tree walk into `shapes` (the painter composes
+    // rows at a width now), so the cached read lives one function over. The
+    // property is unchanged: the painter is a pure read of a field.
+    assert!(
+        painter.contains("self.shapes()"),
+        "the painter reads the picker's own shape walk:\n{painter}"
+    );
+    let shapes = resume
+        .split("fn shapes(&self)")
+        .nth(1)
+        .and_then(|rest| rest.split("pub fn tree_rows(").next())
+        .expect("shapes is present");
+    assert!(
+        shapes.contains("self.tree"),
+        "and the walk reads the cached tree, not a rebuild:\n{shapes}"
+    );
+    assert!(
+        !shapes.contains("build_tree("),
+        "the walk never builds the tree:\n{shapes}"
+    );
 
     // The build happens where the list changes.
     let rebuild = resume

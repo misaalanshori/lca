@@ -1084,3 +1084,71 @@ fn the_allowance_is_sampled_once_per_process_and_stays_in_range() {
         "the probe is cached: a repeated ask costs nothing"
     );
 }
+
+// Verifies: gh #447's family (gh #395 slice 2's need) - `wait_for_gone` returns
+// only once the surface's text has actually left the pane, and hands back the
+// frame that proved it.
+//
+// The row is the same shape as the input-ready positive: the primitive is the
+// gate, and the property that matters is what a scenario can do after it
+// returns. Here the pane is a real clear (`ESC[2J`), so the needle is gone from
+// the visible screen rather than merely scrolled.
+#[cfg(unix)]
+#[test]
+fn wait_for_gone_returns_the_frame_after_the_text_left() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal rows are Unix-only)");
+        return;
+    }
+    let session = Tmux::new("wait-for-gone-positive");
+    // A relay, not a sleep: the second paint is held on `read` until this row
+    // releases it (gh #489's rule, enforced by the structural row below).
+    session.spawn_raw(
+        "sh -c 'echo needle-447; read line; printf \"\\033[2J\\033[H\"; echo other-447; sleep 30'",
+    );
+    session.wait_for("needle-447", std::time::Duration::from_secs(15));
+    session.send(&["go", "Enter"]);
+    let pane = session.wait_for_gone("needle-447", std::time::Duration::from_secs(15));
+    assert!(
+        !pane.contains("needle-447"),
+        "the returned frame is the one without the needle:\n{pane}"
+    );
+    assert!(
+        pane.contains("other-447"),
+        "and it is the frame after the clear, so a caller may assert what replaced it:\n{pane}"
+    );
+}
+
+// Verifies: gh #447's family - a pane whose text never leaves **fails with the
+// reason and the last frame**, rather than hanging or passing on the first read.
+#[cfg(unix)]
+#[test]
+fn a_pane_whose_text_never_leaves_fails_with_the_reason() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal rows are Unix-only)");
+        return;
+    }
+    let session = Tmux::new("wait-for-gone-negative");
+    session.spawn_raw("sh -c 'echo stuck-447; sleep 30'");
+    session.wait_for("stuck-447", std::time::Duration::from_secs(15));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        session.wait_for_gone("stuck-447", std::time::Duration::from_millis(700));
+    }));
+    let err = outcome.expect_err("text that never leaves must fail, not hang");
+    let message = err
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_else(|| "non-string panic".to_string());
+    assert!(
+        message.contains("never left the pane"),
+        "the failure names what was missing: {message}"
+    );
+    assert!(
+        message.contains("would land in the surface it should have left"),
+        "and says what it means for the scenario, not just for the harness: {message}"
+    );
+    assert!(
+        message.contains("stuck-447"),
+        "and shows the frame that never closed: {message}"
+    );
+}

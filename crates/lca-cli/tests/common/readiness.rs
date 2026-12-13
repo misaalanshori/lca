@@ -25,6 +25,11 @@
 //!    before the scenario is typed at it.
 //! 3. [`retry_once`] — the house pattern from `conformance_diff.rs`, promoted
 //!    so no adopter re-writes it.
+//! 4. [`Tmux::wait_for_gone`] — the inverse of `wait_for`: an overlay's close
+//!    is a fact to await, never a duration to sleep through. Typed input after
+//!    an overlay closes must not land in the overlay (and an `Escape` and the
+//!    next key can arrive in one read as an `ESC`-prefixed chord if nothing
+//!    proves the first was consumed).
 //!
 //! **None of them changes what a row asserts.** They change *when* the row
 //! reads. A row that still fails on a settled frame is a real failure and keeps
@@ -458,6 +463,37 @@ impl Tmux {
                 );
             }
             std::thread::sleep(POLL);
+        }
+    }
+
+    /// Wait until the pane no longer shows `needle`, and return the frame that
+    /// proved it (the inverse of [`Self::wait_for`]).
+    ///
+    /// A close is awaited rather than slept through, for two reasons that are
+    /// the same reason: typed input after an overlay closes must not land in the
+    /// overlay, and two writes with no read between them can arrive as one
+    /// `ESC`-prefixed chord (`Escape` then `/exit` is `alt-/` then `exit`). The
+    /// returned frame is the first one *without* the needle, so a caller can
+    /// assert what replaced it without a second capture racing the paint.
+    ///
+    /// The timeout panics with the last frame, like every other wait here: a
+    /// pane that never closed says something about the product, not the row.
+    pub fn wait_for_gone(&self, needle: &str, timeout: Duration) -> String {
+        let budget = timeout * Self::load_factor();
+        let deadline = Instant::now() + budget;
+        let mut last = self.capture();
+        loop {
+            if !last.contains(needle) {
+                return last;
+            }
+            if Instant::now() >= deadline {
+                panic!(
+                    "`{needle}` never left the pane within {budget:?} (budget {timeout:?} x{} load); the close was never painted, so input sent now would land in the surface it should have left:\n{last}",
+                    Self::load_factor()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            last = self.capture();
         }
     }
 

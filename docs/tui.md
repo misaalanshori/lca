@@ -326,6 +326,48 @@ Two properties make the question safe rather than merely careful:
   naming the session, why, and how long it holds (until that tab is switched away
   or closed). A **fork** of an open session is its own session and deletes normally.
 
+## `/resume`: the tree's sort, its orphans, and the row budget (gh #395 slice 2)
+
+The list threads a fork under its parent (`│`/`├─`/`└─`) and sorts by **subtree**
+activity, then by id:
+
+- **key**: the maximum `modified_ms` over the session and every descendant, so a
+  child that ran an hour ago lifts its whole branch rather than only itself.
+  `modified_ms` is the store's own last-write time (`SessionSummary`), never the
+  rendered age - "3h" cannot order two sessions an hour apart.
+- **tie-break**: session id, ascending. Two sessions with the same timestamp keep
+  one order between opens; the list must not reshuffle because a sort happened to
+  be unstable.
+- **orphans**: a session whose `parent` names one that is not in the list
+  (deleted, or from another project) is a **root**, ordered by its own subtree. It
+  is still resumable, so hiding it would lose work; and its own children keep the
+  normal connectors below it, because the tree is built from the edges that exist,
+  not from the ancestry the missing parent would have had.
+- **malformed linkages** (a self-parent, a cycle) are broken into roots rather
+  than followed: a shape degradation, never a hang.
+
+**A query flattens** to the scored list. Connectors are chrome and never enter the
+searchable text, so a query for `│` finds nothing while every child row paints
+one. Clearing the query restores the tree with the selection **on the same
+session**: the picker anchors by id across the rebuild, not by row index (the
+gh #397 rule) - the tree's row 2 and the flat match's row 0 are the same session.
+A session the new view excludes lands the selection on its first match, and the
+painted window follows it.
+
+**The row budget.** Rows are composed by the picker at the frame's own inner width
+(`render::picker_inner_width`), and the budget gives way in exactly one order:
+
+1. the right-hand fields (`N messages`, the age) never truncate - they are what a
+   reader chooses by;
+2. the indent may take at most **a third of the row**, and never more than leaves
+   the title its 10-cell floor; a deeper tree collapses its leading ancestor
+   columns into `… ` and keeps the branch glyph;
+3. the title truncates with `…`, and at the floor it gives way entirely.
+
+At 60 columns a six-deep chain paints `… └─ Level 5 wi… (1 messages, now)`; at 120
+the whole title fits and there is no marker. Below the box's minimum width the
+fields are all that fit, which is the box's limit, not the row's.
+
 ## The modal editor: the mode in the border, `Escape` in two stages (gh #407 §4.2)
 
 An extension's `editor` dialog is the app's **own** editor

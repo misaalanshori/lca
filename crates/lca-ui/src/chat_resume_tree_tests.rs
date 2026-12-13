@@ -61,7 +61,7 @@ fn family() -> Vec<SessionEntry> {
 /// The rendered rows for a picker, as the painter produces them (the connector
 /// column included), so the rows assert what a reader sees.
 fn tree_rows(picker: &ResumePicker) -> Vec<String> {
-    picker.paint_rows()
+    picker.tree_rows()
 }
 
 // ---------------------------------------------------------------------------
@@ -314,4 +314,193 @@ fn the_selected_row_is_the_one_the_cursor_names() {
     );
     let rows = tree_rows(&picker);
     assert_eq!(rows.len(), 3);
+}
+
+// ---------------------------------------------------------------------------
+// Slice 2: the selection anchor, chrome-only connectors, and the width budget
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #395 slice 2 - **a query flattens and clearing it restores the
+// tree on the same session.** The selection is a session id, not a row index:
+// the tree's row 2 and the flat match's row 0 are the same session, so an index
+// carried across the change lands on a different one (and on clear, on the
+// root). This is the gh #397 slice-1 rule applied to the picker's own rebuild.
+#[test]
+fn a_query_flattens_the_list_and_clearing_it_restores_the_tree_on_the_same_session() {
+    let mut picker = ResumePicker::new(family());
+    // The tree is [root, fork-b (newer), fork-a]; select the younger child.
+    picker.selected = 1;
+    assert_eq!(
+        picker.selected_entry().map(|entry| entry.id.as_str()),
+        Some("fork-b")
+    );
+
+    // A query that matches only the *other* child: the anchor is not in the new
+    // view, so the picker lands on its first (and only) match.
+    picker.query = "try".to_string();
+    picker.refilter();
+    assert_eq!(tree_rows(&picker), vec!["Try the other approach"]);
+    assert_eq!(
+        picker.selected_entry().map(|entry| entry.id.as_str()),
+        Some("fork-a")
+    );
+
+    // Clearing restores the tree with the selection still on `fork-a` - which is
+    // the *last* row of the restored tree, not row 0.
+    picker.query.clear();
+    picker.refilter();
+    assert_eq!(
+        tree_rows(&picker),
+        vec![
+            "Fix the parser",
+            "├─ Docs pass",
+            "└─ Try the other approach"
+        ]
+    );
+    assert_eq!(
+        picker.selected_entry().map(|entry| entry.id.as_str()),
+        Some("fork-a"),
+        "the selection followed the session, not the index"
+    );
+    let painted = picker.paint_rows(80);
+    assert!(
+        painted[2].starts_with(" > ") && painted[2].contains("└─ Try the other approach"),
+        "the cursor is on the restored row: {painted:?}"
+    );
+    assert!(
+        !painted[0].starts_with(" > "),
+        "and not on the root, where an index would have left it: {painted:?}"
+    );
+}
+
+// Verifies: gh #395 slice 2 - **the connectors are chrome, not content.** They
+// are added at paint time, never to the searchable text: a query for a connector
+// glyph finds nothing even though every child row paints one, and a title that
+// happens to contain one is still found by its own words.
+#[test]
+fn the_connectors_are_not_searchable_text() {
+    let mut picker = ResumePicker::new(family());
+    assert!(
+        picker.tree_rows().iter().any(|row| row.contains('├')),
+        "the premise: the painted rows carry connectors"
+    );
+    for query in ["│", "├", "├─", "└─", "│  └─"] {
+        picker.query = query.to_string();
+        picker.refilter();
+        assert!(
+            picker.matches.is_empty(),
+            "`{query}` matches no session, only chrome: {:?}",
+            tree_rows(&picker)
+        );
+    }
+    // A connector glyph inside a *title* is content, and stays findable.
+    let entries = vec![entry("dashes", "Notes ├─ index", 1_000, None)];
+    let mut picker = ResumePicker::new(entries);
+    picker.query = "├─ index".to_string();
+    picker.refilter();
+    assert_eq!(
+        picker.matches,
+        vec![0],
+        "the title's own text is searchable"
+    );
+}
+
+// Verifies: gh #395 slice 2 - **an orphan's family keeps well-formed
+// connectors.** A session whose parent is gone becomes a root (it is still
+// resumable), and its own children hang under it with the same `├─`/`└─` and
+// `│` columns any other family gets - the missing ancestor must not corrupt the
+// columns below it.
+#[test]
+fn an_orphan_with_children_keeps_well_formed_connectors() {
+    let entries = vec![
+        entry("live", "Live root", 1_000, None),
+        entry("orphan", "Orphaned fork", 5_000, Some("deleted-parent")),
+        entry("child-a", "First child", 4_000, Some("orphan")),
+        entry("grand", "Grandchild", 3_000, Some("child-a")),
+        entry("child-b", "Second child", 2_000, Some("orphan")),
+    ];
+    let picker = ResumePicker::new(entries);
+    assert_eq!(
+        tree_rows(&picker),
+        vec![
+            "Orphaned fork",
+            "├─ First child",
+            "│  └─ Grandchild",
+            "└─ Second child",
+            "Live root",
+        ],
+        "the orphan heads its own family, and the column under its non-last child continues"
+    );
+}
+
+// Verifies: gh #395 slice 2 - **the width rule at 60 columns**: the right-hand
+// fields (message count, age) are always painted in full, the indent is capped
+// at a third of the row (a deeper tree collapses its leading columns into `… `
+// and keeps the branch glyph), and the title is the only part that truncates.
+// The budget is the frame's own inner width (`picker_inner_width`), so the row
+// is never wider than the box that holds it.
+#[test]
+fn a_narrow_pane_keeps_the_row_fields_readable() {
+    let mut entries = vec![entry(
+        "d0",
+        "Root session with a long descriptive title",
+        100,
+        None,
+    )];
+    for level in 1..6 {
+        let id = format!("d{level}");
+        entries.push(entry(
+            &id,
+            &format!("Level {level} with a long descriptive title"),
+            100 + level as u64,
+            Some(&format!("d{}", level - 1)),
+        ));
+    }
+    let picker = ResumePicker::new(entries);
+    let narrow = crate::render::picker_inner_width(60) as usize;
+    let rows = picker.paint_rows(narrow);
+    assert_eq!(rows.len(), 6);
+    for row in &rows {
+        assert!(
+            lca_tui::engine::text::visible_width(row) <= narrow,
+            "no row overflows the {narrow}-cell box: {row:?}"
+        );
+        assert!(
+            row.contains("(1 messages, now)"),
+            "the fields survive at every depth: {row:?}"
+        );
+    }
+    // The truncation closes its own styles, so the text assertions read the
+    // stripped row (widths above are measured on the raw one).
+    let plain: Vec<String> = rows
+        .iter()
+        .map(|row| lca_tui::engine::text::strip_terminal_sequences(row))
+        .collect();
+    let deepest = &plain[5];
+    assert!(
+        deepest.starts_with("   … "),
+        "the indent collapsed into the marker (unselected row): {deepest:?}"
+    );
+    assert!(
+        deepest.contains("└─ "),
+        "the branch glyph is the one cell group the cap keeps: {deepest:?}"
+    );
+    assert!(
+        deepest.contains("wi… (1 messages"),
+        "the title is what gave way, truncated with an ellipsis: {deepest:?}"
+    );
+
+    // A wide pane keeps the whole title and no marker: the cap is a budget, not
+    // a permanent decoration.
+    let wide = crate::render::picker_inner_width(120) as usize;
+    let rows = picker.paint_rows(wide);
+    let deepest = &lca_tui::engine::text::strip_terminal_sequences(&rows[5]);
+    assert!(
+        deepest.contains("Level 5 with a long descriptive title"),
+        "the whole title at 120 columns: {deepest:?}"
+    );
+    assert!(
+        !deepest.contains("…"),
+        "no ellipsis and no indent marker when there is room: {deepest:?}"
+    );
 }

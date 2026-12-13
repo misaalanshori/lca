@@ -645,7 +645,13 @@ Two cases that would otherwise be worse than the list it replaced: a session who
 parent has been deleted is shown as a **root** (it is still resumable, so it is
 never hidden), and a malformed linkage — a session naming itself as its parent, or
 two naming each other — is broken into roots rather than followed, so the picker
-cannot hang.
+cannot hang. When two blocks are equally fresh the session id breaks the tie, so
+the list does not reshuffle between opens.
+
+Clearing the search puts you back on the **session** you were on, not on whatever
+row happens to sit at that position in the restored tree. On a narrow pane a deep
+fork's indent gives way first (to a `… ` marker) and the title is what truncates:
+the message count and the age are always readable.
 
 In `/tree`, a session with no forks reads as a flat list - rows indent
 only where the history actually forks, so a hundred-turn conversation
