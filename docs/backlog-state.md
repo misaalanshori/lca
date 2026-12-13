@@ -1,0 +1,217 @@
+# Backlog state — the 2026-12-14 inventory
+
+Produced **2026-12-14** from `36c3e366` by the worker dispatched on
+`LCA-PROMPT-W-AUDIT-20261214-0435.md`. It is a working document: the next briefs
+aim at the `absent`/`partial` rows, and this file is kept current as items land
+(update the row, not the narrative).
+
+## How to read it, and how it was made
+
+Three slices in a row (#395, #407, #397) found their issue text describing work
+that had already landed, so this cycle checked every named behaviour against the
+tree instead of the issue. For each row:
+
+- **state** is `done` (a test proves it), `partial` (the code path exists but a
+  named behaviour or its proof is missing), or `absent` (no path).
+- **evidence** is a test name where one exists — a doc sentence or a commit
+  subject is never enough; a code path (`file.rs`, a function) is the fallback
+  and is why a row is `partial` rather than `done` when no test names it.
+- **what is left** is the file or surface that would have to change.
+
+Issue file:line references were not trusted; every one checked this week had
+moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
+
+## #407 — the UI seams (questionnaire, modal editor, `!`, dialogs, lifecycle, RPC)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Questionnaire tabs, answered `■`/`□` marks, per-tab state preserved | done | `a_three_question_ask_opens_one_modal_with_three_tabs`, `the_tab_row_marks_answered_pending_and_submit`, `tab_and_arrows_switch_tabs_and_preserve_each_tabs_state` | — |
+| Inline "other" editor with `Esc` back, custom answer reviewed as wrote | done | `the_inline_editor_takes_the_arrows_and_esc_returns_to_the_options`, `the_review_marks_a_custom_answer_as_wrote` | — |
+| Submit gate (`[✓ Submit (n/m)]`, jump to the first unanswered) | done | `submit_refuses_while_a_question_is_unanswered_and_jumps_to_it` | — |
+| Modal editor: mode badge in the border, two-stage `Escape`, draft kept | done | `a_modal_editor_opens_inserting_and_says_so`, `the_first_escape_leaves_the_mode_and_keeps_the_draft`, `the_second_escape_closes_the_modal` | — |
+| Steward rule: the modal editor *is* the app editor (non-mode keys delegate) | done | `a_control_chord_still_reaches_the_editor_from_normal_mode` (the editor is `lca_tui::widgets::Editor`) | — |
+| Animation-effect budget: gated timers, glint-not-strobe, run-length SGR dedup per scanline | absent | no `glint`/run-length dedup anywhere in `crates/lca-tui/src` or `crates/lca-ui/src` | a canvas/widget module plus the SGR-run pass |
+| `hasUI` fence: headless/print/JSON deny a dialog instead of mounting it | done | `a_print_mode_run_denies_a_dialog_without_a_record`, `an_interactive_host_emits_no_request_record` (`e2e_rpc_ui.rs`) | — |
+| `!` interactive routing: detector, TTY handoff vs streamed card, warn-then-run | partial | `Action::InteractiveShell` + `UiHooks::run_interactive` exist; the `!i`/pipe-tail detector and a row naming the handoff are not found | `crates/lca-ui/src/run.rs`, `chat/chat_input.rs` |
+| Progressive dialogs: `select`/`confirm`/`input`/`editor`, abortable | done | `e2e_rpc_ui.rs` rows; `overlays::abort` + `DialogExchange` | a per-dialog `timeout` argument is absent (the permission countdown is the only clock) |
+| `notify` → the toast fuse (5 s, max-3, generation-checked) | done | `a_toast_carries_its_own_dwell`, `chat_toasts.rs` | — |
+| Ambient regions + `request-redraw()` (no push imports) | done | `e2e_extui.rs`, gh #407 §4.4's rows | — |
+| Tool-renderer overrides (`renderCall`/`renderResult`, first-class `{expanded, isPartial}`) | absent | no `renderCall`/`renderResult` seam in `wit/` or `crates/lca-ui/src/transcript/` | a renderer-override capability + the transcript card path |
+| Chrome replacement: header/footer regions, custom modal, editor-component override | partial | regions and `ExtensionModal` exist; an editor-component override does not | a `setEditorComponent`-shaped seam in `overlay_stack.rs` |
+| Focus batons (`unfocus({target})`) for composed inputs | absent | no `unfocus` in `crates/lca-ui/src/overlay_stack.rs` | the overlay stack's focus API |
+| Shared shell + idempotent `finish()` (dispose before resolve) | done | `every_dialog_draws_the_same_frame`, `the_shell_list_covers_every_dialog_the_tree_has`, `overlays::finish` | — |
+| Extension UI lifecycle: session-generation guard, branch-scoped widget records, leases | absent | no `generation` in `chat_hub.rs`/`state.rs`; extension state is `custom` records but no per-branch reconstruction row exists | `crates/lca-ui/src/chat_hub.rs`, a lease on `ui_events` |
+| RPC bridge: `extension_ui_request`/`extension_ui_response`, stray-response refusal | done | `a_headless_select_emits_a_request_and_resolves_from_the_response`, `a_stray_response_is_refused_by_name_and_the_turn_carries_on` | ambient fire-and-forget (`setTitle`/`setEditorText`) is not in the request set |
+| Draft-return rule (`setEditorText`, never auto-submit) | done | `fork_choice_switches_and_restores_the_text`, `CommandEffect::InsertText` | — |
+
+## #409 — plan mode, fleet capsules, ambient feedback
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Read-only toggle, `⏸ plan` badge, `Plan:` step extraction, `[DONE:n]` HUD | done | `one_projection_derives_both_badge_forms`, `the_hud_shows_the_plans_steps_with_their_states`, `done_n_flips_exactly_that_row` | — |
+| Execute-choice (track / clear-first / stay / refine), recorded, phase-aware guard | done | `the_execute_choice_offers_four_answers_when_a_plan_exists`, `clear_context_first_keeps_the_plan_across_compaction`, `the_choice_s_phase_is_what_the_guard_reads` | a finished plan does not auto-exit executing (`/plan` is the exit) |
+| Fleet capsules: per-worker rows, rollup, `Ctrl+O` reports, `Escape` abort, no zombies | absent | no subagent runtime or `extensions/subagent`; no fleet renderer | a new extension + a region with more than three rows (or a panel), plus spawn/abort seams |
+| Seams: badge/HUD as extension `render()` state | partial | the regions exist, but the badge/HUD are **host-owned** (slice 3's documented deviation), not an extension's state | an extension-side plan producer if the host-owned placement is ever revisited |
+| Turn caption override with auto-restore | absent | no caption-override surface in `crates/lca-ui/src/status.rs` | the status/caption path |
+| Multi-fetch result-relay replacement (in place, stable order) | partial | tool cards update in place (`transcript/render.rs`); no multi-slot relay row | a widget slot API |
+| Toast fuse for extension `notify` | done | `a_toast_carries_its_own_dwell` (the host side; extension notify reaches it) | — |
+
+## #404 — nested codemode cards, MCP menus, downloads, HTML export
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Nested calls collapse into one parent checklist card (icons, counts, no top-level flood) | done | `a_parent_with_many_children_renders_one_card_with_a_checklist`, `a_collapsed_checklist_keeps_the_tail_and_counts_the_rest_above` | — |
+| Exact micro-costs on nested rows | partial | `format_cost`/usage ride tool cards; no per-child micro-cost row found | `crates/lca-ui/src/transcript/render.rs` |
+| Codemode parent strips only its own wrapper boilerplate | done | `a_codemode_parent_strips_only_its_own_wrapper_boilerplate` | — |
+| MCP menu: live state, subscribe/refresh, cursor restore | done | `a_background_refresh_keeps_the_cursor_on_the_same_server`, `the_modal_sorts_servers_by_attention_not_config_order` | — |
+| SSH OAuth via pasted redirect URL | done | `a_pasted_redirect_url_finishes_the_flow_when_the_loopback_cannot_fire` | — |
+| Download race-then-confirm (hub pulls), exact-ID bypass | partial | `confirm_install` + `InstallConsent` exist; the race matrix and the direct-ID bypass are not found | `crates/lca-ui/src/chat_hub.rs` |
+| HTML export: self-contained page, sidebar, hidden-message toggle | done | `html_export_renders_text_images_and_hidden`, `html_export_writes_beside_the_json_export` | — |
+| HTML export: dual-state collapsed *and* expanded tool views | partial | tool cards export their rendered text; no expand/collapse state per card in the page | `crates/lca-session/src/export_html.rs` |
+| Export theme vars (`pageBg`/`cardBg`/`infoBg`, luminance fallback) | absent | no such keys in `crates/lca-ui/src/theme/` | the theme vocabulary + the exporter |
+| Export branch-tree sidebar for forked sessions, role filter, full-text search, expand/collapse all | absent | the sidebar lists messages, not branches; no filter/search/all controls in `export_html.rs` | the exporter |
+| Reactive views truncate to width | done | `renders_at_eighty_columns`, pervasive `truncate_to_width` | — |
+| `/mcp` action sieve (state-derived actions, no dead choices) | done | `a_detail_shows_only_the_actions_its_state_supports` | — |
+| Warning gate (second explicit confirm for destructive server actions) | partial | confirm dialogs exist; no MCP kill/stop confirm found | `chat_mcp.rs` |
+| Stacked TUIs flush 25 ms on handoff | absent | no flush in `extensions/handoff`; the handoff is a screen teardown | `extensions/handoff/src`, `run_handoff.rs` |
+
+## #397 — settings wizards, theme pairs, the resource manager
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Stepped wizard engine (dynamic steps, preselect, cancel applies nothing) | done | `a_later_step_derives_its_options_from_the_pending_choice`, `a_wizard_cancelled_at_a_later_step_applies_nothing`, `a_completed_wizard_commits_every_step_in_order` | — |
+| Per-model thinking wizard with supported-level filtering | done | `the_wizard_walks_with_existing_keys`, `the_wizard_paints_its_steps_and_pending_values` | — |
+| Cycle lists union the current (custom) value; default stop removes the key | done | `a_custom_value_is_a_stop_on_its_own_cycle`, `the_default_stop_removes_the_key_rather_than_writing_a_value` | — |
+| Theme picker live preview + `Esc` restore | done | `theme_picker_previews_and_restores` | — |
+| Theme **pair** (single + per-mode) preview and mode switch in place | partial | per-theme preview exists; a light/dark pair surface is not found | `crates/lca-ui/src/theme/`, `chat_pickers.rs` |
+| `/config`-style resource manager: header-skipping, `Tab` global↔project, tri-state | done | `tab` handling in `chat_modal_keys.rs`, `the_cycle_writes_absent_then_explicit_values`, `cycling_back_to_inherit_restores_the_file_byte_for_byte` | — |
+| Resources grouped by owning package; `+`/`-` pattern synthesis for packaged files | absent | no package grouping or glob synthesis in `chat_extman.rs` | the resource manager |
+| Dimmed disabled-via-pattern rows, untrusted-project banner | partial | the tri-state row dims (`chat_overlays.rs`); the untrusted banner exists for skills/memory (gh #634) but not in the resource list | `chat_extman.rs` |
+| Custom theme hot-reload (last-valid kept, non-destructive notice) | absent | no file watcher for theme files | a watcher + `theme` reload path |
+| Submenu close restores the opener row; `Esc` returns to the list | done | `close_submenu(SubmenuExit::opener(...))` and the wizard's `Esc` rows | — |
+| Optimistic row render before the disk write | done | `a_failed_write_is_not_hidden_by_the_optimistic_value`, `the_wizard_writes_through_the_shared_persist_path` | — |
+| Descriptions state cost, scope, alternative, with live key names | partial | settings descriptions and `key_text()` exist; cost/scope/alternative wording is not systematic | `command_help_table.rs`, settings rows |
+| Actionable empty states and collection summaries | partial | "No matching settings" and "No model is active…" exist; `none`/`N configured` summaries not found | `chat_pickers.rs` |
+| Preview bursts reuse parsed tokens (no re-lex per cursor move) | absent | no token cache keyed by width/theme | `crates/lca-ui/src/transcript/` |
+| MCP manager rows (status, tool count, exposure, scope badges) | done | `the_tool_inspector_lists_every_tool_with_its_effective_exposure`, `the_exposure_picker_persists_through_the_verb_and_rereads_the_detail` | — |
+
+## #395 — the `/resume` manager
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Threaded tree, subtree-activity sort, orphan roots, cycle guard | done | `the_tree_orders_families_by_their_subtree_activity`, `a_session_whose_parent_is_gone_is_a_root`, `a_self_parent_and_a_two_cycle_do_not_hang` | — |
+| Query flattens; clearing restores the tree on the same session (id anchor) | done | `a_query_flattens_the_list_and_clearing_it_restores_the_tree_on_the_same_session`, `the_connectors_are_not_searchable_text` | — |
+| Row budget (fields never truncate, indent capped, title truncates) | done | `a_narrow_pane_keeps_the_row_fields_readable` | — |
+| Native trash delete, confirm lock, live-session guard, `Ctrl+Backspace` | done | `tests/regressions/395-session-delete-is-the-store-only.rs`; slice 1's rows | — |
+| `Loading n/m` header with streaming batches | absent | `session_list` is one shot; no progress callback | `resume.rs`, `session_hooks.rs` |
+| Selection-touch preservation across background batches | absent | no batches; the id anchor is the invariant the batches would use | the same streaming path |
+| 2-line rich rows (bold title line, muted preview line) | partial | single-line rows with the fields; no conversation-preview line | `resume.rs`'s `compose_row` |
+| Color-coded title/date (named gold, active accent, deleting error) | partial | deleting is the error role; named/active colors not found | `chat_overlays.rs`'s resume branch |
+| Actionable empties | partial | `(no matches)` only; no "widen with Tab" copy | `chat_overlays.rs` |
+| `Tab` scope toggle (Current-Folder ↔ All) | absent | no scope in `ResumePicker` | `resume.rs`, `session_hooks.rs` |
+| Full-transcript search index (lazy per-session text) | absent | the haystack is title/id/labels only | `resume.rs`, a corpus builder |
+| `Ctrl+R` inline rename with validation | absent | no rename key in the resume branch | `chat_modal_keys.rs`, a `rename_session` hook |
+| Responsive hinge panel / detail lens (`width >= 88`) | absent | no second pane in the resume overlay | `chat_overlays.rs`, `render.rs` |
+
+## #364 — `lca-webkanban`
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `capabilities.serve-http` host half (the dependency) | done | `crates/lca-ext-host/src/serve_http.rs`, `wit/world-serve-http.wit`, gh #363 | — |
+| The `webkanban` extension: `kanban` tool, `.lca/kanban/board.json`, web UI, real-time sync | absent | no `extensions/webkanban` in the tree | a new extension crate |
+
+## #224 — the `revert` extension (shadow git snapshots, `/diff`, `/revert`)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Shadow snapshot store, turn checkpoints, `/diff`, `/revert` with a selection modal | absent | no `extensions/revert`; `extensions/` has no snapshot extension | a new extension crate (process + fs capabilities already exist) |
+
+## #223 — the multi-file atomic `patch` extension
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Atomic multi-file `*** Begin Patch` envelope tool | absent | no `extensions/patch`; `hash-edit` (#191) is the sibling precedent, not this tool | a new extension crate |
+
+## #193 — Claude Code plugin ingestion
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `/claude-plugins add/list/install/remove`, marketplace parsing, skills/rules/MCP mapping | absent | no `extensions/claude-plugins`; skills and MCP install paths exist separately | a new extension crate |
+
+## #192 — the QuickJS `js-host` extension
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Embedded QuickJS for codemode scripts and on-the-fly JS tools | absent | no QuickJS dependency or `extensions/js-host` | a new extension crate (a major decision, not a gap to close in passing) |
+
+## #171 — dynamic CLI subcommand delegation
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `clap(external_subcommand)` fallback that delegates to an installed extension | absent | `crates/lca-cli/src/cli_args.rs` has no `external_subcommand`; subcommands are static | `cli_args.rs` + an extension lookup in `lca-cli` |
+
+## #168 — `lca-webcontrol` (browser TUI mirror via wterm)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Loopback HTTP/WebSocket server, ANSI stream mirror, touch key bar | absent | no `extensions/webcontrol`; depends on #135 | #135 first, then a new extension |
+
+## #135 — capability-gated session control
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `capabilities.session-control` + `lca:host/session-control` (submit/steer/abort/inspect/navigate) | absent | no `session-control` in `wit/` or `docs/capabilities.md`; the SDK's `Session` is host-Rust only | a WIT interface + capability gate + consent copy |
+
+## #127 — project trust scope (Pi's `defaultProjectTrust`)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Trust gates project resources: memory, skills, extensions, config | done | `e2e_634_untrusted_memory`, `e2e_634_untrusted_skills`, `e2e_project_ext`; `crates/lca-config`'s trusted layer | — |
+| `defaultProjectTrust` fallback (`ask`/`always`/`never`), flags beat it | done | `trust.default_project` in `docs/configuration.md`; `default_project_trust_defaults_to_ask_and_refuses_project_files`; gh #80 | — |
+| A `project_trust` extension event | done | `wit/world-hooks-trust.wit` | — |
+| Command auto-approval kept as LCA's additional layer (the accepted divergence) | done | ADR-0039; `docs/capabilities.md`'s trust section | — |
+
+## #54 — codemode (a QuickJS script tool)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| A model-written JS script tool (`tools.<name>`, parallelism, `store`/`load`, output budget) | absent | `codemode` in the tree is a tool-**exposure** class for MCP tools (`ToolExposure::Codemode`), not a script engine | #192's engine plus the tool surface, or a Rust-native alternative (the issue's own note) |
+
+## The headline
+
+- **Mostly done**: #127 (trust scope — the whole finding is closed, including the
+  Pi setting and the hook), #395's tree half (threading, sort, orphans, flatten,
+  anchor, budget, trash), #397's wizard/settings half (wizards, cycles, tri-state,
+  navigation memory, optimistic render), #407's dialog half (questionnaire,
+  modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
+- **Genuinely untouched**: #54 and #192 (no script engine), #171 (no CLI
+  delegation), #135 (no session-control capability), #168/#364 (the two browser
+  extensions), #223/#224/#193 (the three backlog extensions), #409's fleet
+  capsules, #395's streaming/scope/rename/full-text/hinge half, #404's export
+  filters and theme vars.
+- **Partial with a named next step** (the ones a brief can aim at directly):
+  #407's `!` interactive detector, tool-renderer overrides, focus batons and
+  lifecycle leases; #397's theme pairs, package grouping and hot-reload; #404's
+  export dual-state and MCP sieve/gate proofs; #395's 2-line rows and empty-state
+  copy.
+
+## The next three, in order
+
+1. **#395's remaining half** (streaming `Loading n/m` + `Tab` scope + rename +
+   full-text). It is the same file and the same picker as the two slices that
+   just landed, the id anchor is already the invariant the batches need, and
+   each item is independently testable. Cheapest real user value on the board.
+2. **#404's export half** (dual-state cards, theme vars, branch sidebar, filters).
+   It is self-contained in `lca-session/src/export_html.rs` with a fixture-based
+   test style, and the export is a user-facing artifact that currently loses
+   collapsed/expanded state.
+3. **#407's `!` interactive detector** (and its handoff row). It is a small,
+   well-bounded classifier in the input path, it is the only remaining item in
+   #407 that changes behaviour rather than adding a seam, and its absence is
+   user-visible (a pipe-tail `!cmd` is streamed when it should hand the TTY
+   over).
+
+Deliberately **not** next: the fleet capsules (#409) and the script engine
+(#54/#192). Both need a design decision and a new subsystem, not a slice of an
+existing one; starting either before the three above would repeat the pattern
+this cycle exists to stop — a brief aimed at text rather than at the tree.
