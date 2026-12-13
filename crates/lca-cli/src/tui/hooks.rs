@@ -563,6 +563,8 @@ impl Ui {
                 }))
             },
             session_list: Some(self.session_list()),
+            start_session_stream: Some(self.start_session_stream()),
+            poll_session_stream: Some(self.poll_session_stream()),
             switch_session: Some(self.switch_session()),
             // Gh #409 §4.1: the mode's one cell, its log write, and the
             // audit-view read a resume needs when a compaction hid the entry.

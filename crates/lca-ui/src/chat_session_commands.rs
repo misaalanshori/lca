@@ -135,13 +135,27 @@ impl Chat {
         match delete(&id) {
             Ok(notice) => {
                 self.say(notice);
+                // Gh #395 slice 3: the row goes **now**, through the picker's own
+                // removal rule, so a host with only the stream (no synchronous
+                // list) still sees it leave and the cursor land on its neighbour.
+                if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
+                    picker.remove(&id);
+                }
+                // The reload is a **finished snapshot**, so the same rule decides
+                // where the cursor lands. It used to assign `entries` and clamp,
+                // which dropped the cursor on the top row whenever the deleted
+                // session was the highlighted one (the id anchor could not find a
+                // deleted id and fell back to 0).
                 if let Some(list) = self.world.options.hooks.session_list.clone() {
                     let rows = list();
+                    let total = rows.len();
                     if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
-                        picker.entries = rows;
-                        picker.refilter();
-                        picker.selected =
-                            picker.selected.min(picker.matches.len().saturating_sub(1));
+                        picker.apply_batch(crate::resume::SessionBatch {
+                            total,
+                            processed: total,
+                            entries: rows,
+                            done: true,
+                        });
                     }
                 }
             }
@@ -152,6 +166,20 @@ impl Chat {
     /// Open the session picker over the current session (gh #110:
     /// bare `-r` opens here at startup; `/resume` opens here on demand).
     pub fn open_resume_picker(&mut self) {
+        // Gh #395 slice 3: a host that can stream opens the picker **empty** and
+        // fills it in, so the first frame is the search box and `Loading …`
+        // instead of a frozen interface. The synchronous list stays as the
+        // fallback for a host (and every existing test) that has only that.
+        if let (Some(start), Some(_)) = (
+            self.world.options.hooks.start_session_stream.clone(),
+            self.world.options.hooks.poll_session_stream.clone(),
+        ) {
+            self.world
+                .overlays
+                .set(crate::resume::ResumePicker::streaming());
+            start();
+            return;
+        }
         let entries = self
             .world
             .options
@@ -167,6 +195,29 @@ impl Chat {
                 .overlays
                 .set(crate::resume::ResumePicker::new(entries));
         }
+    }
+
+    /// Drain the `/resume` stream and apply every batch that arrived since the
+    /// last frame (gh #395 slice 3). Returns whether anything changed, which is
+    /// the caller's one repaint request - a burst of batches therefore costs one
+    /// repaint, not one each.
+    pub fn poll_resume_stream(&mut self) -> bool {
+        let Some(poll) = self.world.options.hooks.poll_session_stream.clone() else {
+            return false;
+        };
+        // Polled even with no picker open: the host's receiver must be drained
+        // (or replaced on the next start) so a stale stream cannot be replayed
+        // into the next picker.
+        let batches = poll();
+        if batches.is_empty() {
+            return false;
+        }
+        if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
+            for batch in batches {
+                picker.apply_batch(batch);
+            }
+        }
+        true
     }
 
     /// Open the `/fork` user-message picker (gh #203): the transcript's

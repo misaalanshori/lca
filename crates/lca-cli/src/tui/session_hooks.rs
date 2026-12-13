@@ -9,6 +9,53 @@ use super::display::age_label;
 use lca_protocol::Record;
 use lca_session::ViewMode;
 
+/// How many sessions one streaming batch carries (gh #395 slice 3).
+///
+/// Eight is a frame's worth of rows on a normal terminal: small enough that the
+/// first batch lands almost immediately, large enough that a hundred sessions are
+/// a dozen snapshots rather than a hundred.
+const STREAM_CHUNK: usize = 8;
+
+/// One listing row from a store summary.
+///
+/// Shared by the synchronous list and the stream (gh #395 slice 3): the two
+/// paths must not disagree about a row's title, age, labels or parent, and the
+/// only way to guarantee that is one body.
+fn entry_for(
+    store: &lca_session::SessionStore,
+    cwd: &std::path::Path,
+    now: u64,
+    summary: lca_session::SessionSummary,
+) -> lca_ui::resume::SessionEntry {
+    let title = summary.display_title();
+    // gh #75: bookmark names ride the row so the picker filter finds them (one
+    // resolved read per session - the picker opens rarely, the list is short,
+    // and listing already reads every log).
+    let labels = store
+        .session(cwd, &summary.id)
+        .ok()
+        .and_then(|session| store.labels(&session).ok())
+        .map(|marks| {
+            let mut names: Vec<String> = marks.into_values().collect();
+            names.sort();
+            names.dedup();
+            names
+        })
+        .unwrap_or_default();
+    lca_ui::resume::SessionEntry {
+        id: summary.id,
+        title,
+        messages: summary.message_count,
+        age: age_label(now, summary.modified_ms),
+        labels,
+        // Gh #395 gap 1: the fork linkage the store already reads from the
+        // child's `fork-point` record (ADR-0046), and the raw timestamp the tree
+        // orders by - "3h" cannot order two sessions an hour apart.
+        modified_ms: summary.modified_ms,
+        parent: summary.parent_session,
+    }
+}
+
 impl Ui {
     /// The `/resume` session list (R2), newest first with ages.
     pub(super) fn session_list(&self) -> lca_ui::state::SessionList {
@@ -20,38 +67,101 @@ impl Ui {
                 .list_sessions(&cwd)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|summary| {
-                    let title = summary.display_title();
-                    // gh #75: bookmark names ride the row so the
-                    // picker filter finds them (one resolved read per
-                    // session - the picker opens rarely, the list is
-                    // short, and listing already reads every log).
-                    let labels = store
-                        .session(&cwd, &summary.id)
-                        .ok()
-                        .and_then(|session| store.labels(&session).ok())
-                        .map(|marks| {
-                            let mut names: Vec<String> = marks.into_values().collect();
-                            names.sort();
-                            names.dedup();
-                            names
-                        })
-                        .unwrap_or_default();
-                    lca_ui::resume::SessionEntry {
-                        id: summary.id,
-                        title,
-                        messages: summary.message_count,
-                        age: age_label(now, summary.modified_ms),
-                        labels,
-                        // Gh #395 gap 1: the fork linkage the store already reads
-                        // from the child's `fork-point` record (ADR-0046), and the
-                        // raw timestamp the tree orders by - "3h" cannot order two
-                        // sessions an hour apart.
-                        modified_ms: summary.modified_ms,
-                        parent: summary.parent_session,
-                    }
-                })
+                .map(|summary| entry_for(&store, &cwd, now, summary))
                 .collect()
+        })
+    }
+
+    /// Start the streaming `/resume` listing (gh #395 slice 3).
+    ///
+    /// The store is read on its own thread: the project's ids first (one
+    /// `read_dir`, cheap), then one summary per session - the same work the
+    /// synchronous list does, which is exactly why it cannot run on the input
+    /// thread. A snapshot goes out every [`STREAM_CHUNK`] sessions and the first
+    /// one goes out **before** any log is read, so the picker can say
+    /// `Loading 0/N` on the frame it opens.
+    ///
+    /// The receiver lives here, not in the picker: starting a new stream replaces
+    /// it, and the old thread's next send fails, which is how a closed or
+    /// re-opened picker stops the work without a cancel flag.
+    pub(super) fn start_session_stream(&self) -> lca_ui::state::SessionStreamStart {
+        let store = self.store.clone();
+        let cwd = self.cwd.clone();
+        let slot = self.session_stream.clone();
+        Arc::new(move || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(rx);
+            let store = store.clone();
+            let cwd = cwd.clone();
+            std::thread::spawn(move || {
+                let ids = match store.session_ids(&cwd) {
+                    Ok(ids) => ids,
+                    Err(_) => {
+                        let _ = tx.send(lca_ui::resume::SessionBatch {
+                            total: 0,
+                            processed: 0,
+                            entries: Vec::new(),
+                            done: true,
+                        });
+                        return;
+                    }
+                };
+                let total = ids.len();
+                // The count, before the rows: the header's denominator is known
+                // on the first frame even though no log has been read yet.
+                if tx
+                    .send(lca_ui::resume::SessionBatch {
+                        total,
+                        processed: 0,
+                        entries: Vec::new(),
+                        done: total == 0,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                let mut entries = Vec::with_capacity(total);
+                for (index, id) in ids.iter().enumerate() {
+                    if let Some(summary) = store.summary(&cwd, id) {
+                        entries.push(entry_for(&store, &cwd, lca_session::now_ms(), summary));
+                    }
+                    let processed = index + 1;
+                    if processed % STREAM_CHUNK == 0 || processed == total {
+                        let batch = lca_ui::resume::SessionBatch {
+                            total,
+                            processed,
+                            entries: entries.clone(),
+                            done: processed == total,
+                        };
+                        if tx.send(batch).is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+        })
+    }
+
+    /// Drain the `/resume` stream's arrived batches (gh #395 slice 3).
+    ///
+    /// Bounded per call so a producer that outruns the frame loop cannot hold the
+    /// input thread: whatever is left waits for the next poll, which is the same
+    /// one-repaint-per-poll rule the interface applies.
+    pub(super) fn poll_session_stream(&self) -> lca_ui::state::SessionStreamPoll {
+        let slot = self.session_stream.clone();
+        Arc::new(move || {
+            let guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(rx) = guard.as_ref() else {
+                return Vec::new();
+            };
+            let mut batches = Vec::new();
+            while batches.len() < 32 {
+                match rx.try_recv() {
+                    Ok(batch) => batches.push(batch),
+                    Err(_) => break,
+                }
+            }
+            batches
         })
     }
 

@@ -633,6 +633,12 @@ A compaction's summary and a branch's summary come back as the same folded cards
 left, never a different one. An extension's message that this build cannot render says
 so in its own band and still shows the text; one that says nothing paints nothing at all.
 
+`/resume` opens immediately, even on a large library: the list fills in as LCA
+reads your sessions, and the header says `Loading 42/180` until it has. Moving the
+cursor before it finishes **keeps** you on that session - the rows arriving behind
+you never move the highlight, and if the session you were on disappears (deleted
+from another window) you land on the row next to it rather than back at the top.
+
 `/resume` shows a **tree** when a project has forks (gh #395). A session that was
 forked heads its own block and its descendants hang under it, indented with
 `├─` / `└─` connectors and a `│` column wherever an earlier sibling continues - so

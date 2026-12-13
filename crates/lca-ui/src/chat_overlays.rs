@@ -407,8 +407,20 @@ impl Chat {
                 ),
                 String::new(),
             ];
-            if picker.matches.is_empty() {
-                body.push("  (no matches)".to_string());
+            // Gh #395 slice 3: while the list is still arriving the header says
+            // how far it has got. It counts **read sessions** (the store's ids),
+            // so it reaches the total even though empty sessions are hidden from
+            // the rows.
+            let loading = picker.loading_line();
+            if let Some(line) = &loading {
+                body.push(line.clone());
+            }
+            if picker.matches.is_empty() && loading.is_none() {
+                body.push(if picker.entries.is_empty() {
+                    "  (no sessions yet)".to_string()
+                } else {
+                    "  (no matches)".to_string()
+                });
             }
             // Gh #395 gap 1: the row's title comes from the tree painter, which
             // supplies the `│/├─/└─` prefix when the query is empty and the bare
@@ -456,7 +468,8 @@ impl Chat {
                 &body,
                 HINT_FILTER,
                 &self.theme,
-                (!picker.matches.is_empty()).then_some(2 + picker.selected),
+                (!picker.matches.is_empty())
+                    .then_some(2 + usize::from(loading.is_some()) + picker.selected),
             );
             return true;
         }

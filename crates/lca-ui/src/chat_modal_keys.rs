@@ -883,17 +883,24 @@ impl Chat {
                         self.switch_or_announce(&id);
                     }
                 }
+                // Gh #395 slice 3: the first move **touches** the selection.
+                // From here the session is the anchor, and a batch that lands
+                // later may reorder the view but must not move the cursor off
+                // it; before here the top row is the anchor.
                 Some("up") => {
+                    picker.touched = true;
                     picker.selected = picker.selected.saturating_sub(1);
                     self.world.overlays.set(picker);
                 }
                 Some("down") => {
+                    picker.touched = true;
                     if !picker.matches.is_empty() {
                         picker.selected = (picker.selected + 1).min(picker.matches.len() - 1);
                     }
                     self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
+                    picker.touched = true;
                     if let Some(next) = key.and_then(|key| {
                         Self::page_selected(
                             picker.selected,

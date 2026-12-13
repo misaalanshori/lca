@@ -338,6 +338,112 @@ impl SessionStore {
         self.rebuild_index_from_key(&self.project_dir(project_dir))
     }
 
+    /// The project's session ids, as the directory listing names them.
+    ///
+    /// One `read_dir`, no log reads: the streaming `/resume` list (gh #395
+    /// slice 3) needs the count before it needs the rows, and this is the only
+    /// part of a listing that is cheap. The ids are unsorted; the picker sorts
+    /// its own view.
+    pub fn session_ids(&self, project_dir: &Path) -> Result<Vec<String>> {
+        let dir = self.project_dir(project_dir);
+        let mut ids = Vec::new();
+        if dir.is_dir() {
+            for entry in std::fs::read_dir(&dir)? {
+                let entry = entry?;
+                if !entry.path().is_dir() {
+                    continue;
+                }
+                ids.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+        Ok(ids)
+    }
+
+    /// One session's listing summary, built exactly as [`Self::list_sessions`]
+    /// builds it - the same resolved view, the same empty-session filter, the
+    /// same label fallback. `None` for a session the listing hides.
+    ///
+    /// This is the streaming path's unit of work (gh #395 slice 3): the picker
+    /// asks for one session at a time instead of waiting for the whole project,
+    /// and it goes through the same per-session body as the synchronous listing,
+    /// so the streamed row and the listing can never disagree about what a
+    /// session is.
+    pub fn summary(&self, project_dir: &Path, id: &str) -> Option<SessionSummary> {
+        if !crate::valid_session_id(id) {
+            return None;
+        }
+        let handle = Session::new(id.to_string(), self.project_dir(project_dir).join(id)).ok()?;
+        self.summary_for(&handle)
+    }
+
+    /// The listing summary for one handle: meta, the resolved display view, the
+    /// message count, the first prompt, and the last activity stamp.
+    ///
+    /// Shared by the synchronous listing and the streaming one - one body, so a
+    /// rule added here (the empty-session filter, the compaction count) reaches
+    /// both.
+    fn summary_for(&self, handle: &Session) -> Option<SessionSummary> {
+        let meta = self.meta(handle).ok()?;
+        let outcome = self.read(handle).unwrap_or_default();
+        // A fork's own log holds only its framing records; its history lives in
+        // the ancestor chain, so count the resolved view (FR-SESS-3), the same
+        // one `lca resume` shows.
+        let resolved = self
+            .read_with(handle, ViewMode::Display)
+            .unwrap_or_default();
+        let message_count = resolved
+            .records
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r,
+                    lca_protocol::Record::User { .. }
+                        | lca_protocol::Record::Assistant { .. }
+                        // gh #253: a compaction summary is resumable content -
+                        // continuing the session appends after it. Counting
+                        // only User/Assistant skipped compacted sessions with
+                        // nothing after the compaction (count 0) even though
+                        // their summary lists and resumes.
+                        | lca_protocol::Record::Compaction { .. }
+                )
+            })
+            .count();
+        // A session with no messages has nothing to resume. The interface
+        // creates one at every launch, so listing them buries real sessions
+        // under a wall of `0 messages` rows - the manual side-by-side against
+        // pi's picker (which never shows an empty session) is what surfaced it,
+        // 2026-10-01. Hidden from the list only: `lca resume <id>` still opens
+        // one directly (FR-SESS-2).
+        if message_count == 0 {
+            return None;
+        }
+        let first_user = resolved.records.iter().find_map(|record| match record {
+            lca_protocol::Record::User { content, .. } => Some(content.clone()),
+            _ => None,
+        });
+        let modified_ms = outcome
+            .records
+            .iter()
+            .filter_map(|r| match r {
+                lca_protocol::Record::User { ts, .. }
+                | lca_protocol::Record::Assistant { ts, .. }
+                | lca_protocol::Record::ToolCall { ts, .. }
+                | lca_protocol::Record::ToolResult { ts, .. } => Some(*ts),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(meta.created_ms);
+        Some(SessionSummary {
+            id: handle.id.clone(),
+            title: meta.title,
+            created_ms: meta.created_ms,
+            modified_ms,
+            message_count,
+            parent_session: meta.parent_session,
+            first_user,
+        })
+    }
+
     pub(super) fn rebuild_index_from_key(&self, project_dir: &Path) -> Result<Vec<SessionSummary>> {
         let mut sessions = Vec::new();
         if project_dir.is_dir() {
@@ -349,69 +455,9 @@ impl SessionStore {
                 }
                 let id = entry.file_name().to_string_lossy().into_owned();
                 let handle = Session::new(id, dir)?;
-                let Ok(meta) = self.meta(&handle) else {
-                    continue;
-                };
-                let outcome = self.read(&handle).unwrap_or_default();
-                // A fork's own log holds only its framing records; its
-                // history lives in the ancestor chain, so count the resolved
-                // view (FR-SESS-3), the same one `lca resume` shows.
-                let resolved = self
-                    .read_with(&handle, ViewMode::Display)
-                    .unwrap_or_default();
-                let message_count = resolved
-                    .records
-                    .iter()
-                    .filter(|r| {
-                        matches!(
-                            r,
-                            lca_protocol::Record::User { .. }
-                                | lca_protocol::Record::Assistant { .. }
-                                // gh #253: a compaction summary is resumable
-                                // content — continuing the session appends
-                                // after it. Counting only User/Assistant
-                                // skipped compacted sessions with nothing
-                                // after the compaction (count 0) even though
-                                // their summary lists and resumes.
-                                | lca_protocol::Record::Compaction { .. }
-                        )
-                    })
-                    .count();
-                // A session with no messages has nothing to resume. The
-                // interface creates one at every launch, so listing them
-                // buries real sessions under a wall of `0 messages` rows -
-                // the manual side-by-side against pi's picker (which never
-                // shows an empty session) is what surfaced it, 2026-10-01.
-                // Hidden from the list only: `lca resume <id>` still opens
-                // one directly (FR-SESS-2).
-                if message_count == 0 {
-                    continue;
+                if let Some(summary) = self.summary_for(&handle) {
+                    sessions.push(summary);
                 }
-                let first_user = resolved.records.iter().find_map(|record| match record {
-                    lca_protocol::Record::User { content, .. } => Some(content.clone()),
-                    _ => None,
-                });
-                let modified_ms = outcome
-                    .records
-                    .iter()
-                    .filter_map(|r| match r {
-                        lca_protocol::Record::User { ts, .. }
-                        | lca_protocol::Record::Assistant { ts, .. }
-                        | lca_protocol::Record::ToolCall { ts, .. }
-                        | lca_protocol::Record::ToolResult { ts, .. } => Some(*ts),
-                        _ => None,
-                    })
-                    .max()
-                    .unwrap_or(meta.created_ms);
-                sessions.push(SessionSummary {
-                    id: handle.id.clone(),
-                    title: meta.title,
-                    created_ms: meta.created_ms,
-                    modified_ms,
-                    message_count,
-                    parent_session: meta.parent_session,
-                    first_user,
-                });
             }
         }
         sessions.sort_by(|a, b| b.id.cmp(&a.id));

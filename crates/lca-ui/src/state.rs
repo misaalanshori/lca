@@ -32,8 +32,9 @@ pub use crate::state_hooks::{
     McpAction, McpPoll, ModelCycle, ModelList, ModelSave, NewSession, OpenUrl, PlanModePersist,
     ProjectSettingPersist, PromptTemplates, RegionInteractor, RegionRenderer, Reload,
     RenameSession, ResumePlanMode, SaveScopedModels, ScopedModels, ScreenModePersist, SessionList,
-    SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
-    ThinkingOffered, ThinkingSave, ThinkingSetter, TrustApply, TrustNeeded,
+    SessionStreamPoll, SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner,
+    StageBug, SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave, ThinkingSetter,
+    TrustApply, TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -538,6 +539,12 @@ pub struct UiHooks {
     /// Read a resumed session's mode from its log. Absent means the records
     /// the switch already replayed are the only source.
     pub resume_plan_mode: Option<ResumePlanMode>,
+    /// Start a streaming `/resume` listing (gh #395 slice 3). Absent means the
+    /// host can only answer `session_list` synchronously, and the picker opens
+    /// with the whole list.
+    pub start_session_stream: Option<SessionStreamStart>,
+    /// Drain the `/resume` stream's arrived batches (gh #395 slice 3).
+    pub poll_session_stream: Option<SessionStreamPoll>,
     /// One step of the model cycle for the cycle keys (`true` = forward).
     pub cycle_model: Option<ModelCycle>,
     /// `Ctrl+S` in the model picker: persist the highlighted model as the

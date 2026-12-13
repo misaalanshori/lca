@@ -316,6 +316,10 @@ pub(crate) struct Ui {
     /// The background `/compact`'s state, read by the interface's
     /// `poll_compact` hook so a summarization call never blocks it.
     compact_state: Arc<Mutex<lca_ui::CompactState>>,
+    /// The `/resume` stream's receiver (gh #395 slice 3): the producer thread
+    /// sends snapshots here, the loop drains them through the poll hook. A new
+    /// picker replaces the receiver, which ends the old thread on its next send.
+    session_stream: Arc<Mutex<Option<std::sync::mpsc::Receiver<lca_ui::resume::SessionBatch>>>>,
     /// The background `/tree` branch summary's state (gh #601): the same shape
     /// one verb over, because that call is a model round-trip too.
     branch_summary_state: Arc<Mutex<lca_ui::BranchSummaryState>>,
@@ -880,6 +884,7 @@ impl Ui {
             login_pending: Arc::new(Mutex::new(None)),
             login_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             compact_state: Arc::new(Mutex::new(lca_ui::CompactState::Idle)),
+            session_stream: Arc::new(Mutex::new(None)),
             branch_summary_state: Arc::new(Mutex::new(lca_ui::BranchSummaryState::Idle)),
             hub_install: Arc::new(Mutex::new(hub::InstallSlot::default())),
             login_handle: Arc::new(Mutex::new(None)),

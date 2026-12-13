@@ -339,3 +339,17 @@ pub type PlanModePersist =
 /// a compaction cannot hide them. The default snapshot (off, no plan) when the
 /// session cannot be read.
 pub type ResumePlanMode = Arc<dyn Fn(&str) -> lca_protocol::plan::PlanSnapshot + Send + Sync>;
+
+/// Start a **streaming** session listing (gh #395 slice 3): the host begins
+/// reading the store on its own thread and hands the picker the first batch
+/// immediately. The receiver lives in the host, not the picker, so the picker
+/// stays plain data and a closed picker cannot leak a thread's channel.
+pub type SessionStreamStart = Arc<dyn Fn() + Send + Sync>;
+
+/// Drain the batches that have arrived since the last poll (gh #395 slice 3).
+///
+/// One call may return several batches - a fast producer can queue a burst
+/// between frames - and the interface applies them all before painting once, so
+/// a burst costs one repaint rather than one per batch. An empty vec means
+/// nothing new.
+pub type SessionStreamPoll = Arc<dyn Fn() -> Vec<crate::resume::SessionBatch> + Send + Sync>;

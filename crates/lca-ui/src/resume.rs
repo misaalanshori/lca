@@ -70,6 +70,31 @@ pub struct SessionEntry {
     pub parent: Option<String>,
 }
 
+/// One chunk of a listing that is still arriving (gh #395 slice 3).
+///
+/// `entries` is a **snapshot of everything read so far**, not a delta: the store
+/// can lose a session between two chunks (a delete in another process, a gc), and
+/// a picker that can only append would keep showing a row the store no longer
+/// has. The cost is one clone of the accumulated rows per chunk - a few hundred
+/// small structs at the sizes a project reaches - which is why the snapshot shape
+/// is the honest one rather than the cheapest.
+///
+/// `processed` is how many of the store's session **ids** have been read, not how
+/// many rows survived the listing's filters (empty sessions are hidden). That is
+/// the count the header shows, so `Loading 180/180` is a true statement even when
+/// 178 sessions are listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionBatch {
+    /// How many sessions the project has (known from the directory listing).
+    pub total: usize,
+    /// How many of them have been read so far.
+    pub processed: usize,
+    /// Everything read so far, in the store's order.
+    pub entries: Vec<SessionEntry>,
+    /// Whether the enumeration finished.
+    pub done: bool,
+}
+
 /// One parsed query term.
 #[derive(Debug, Clone)]
 enum Term {
@@ -431,6 +456,25 @@ pub struct ResumePicker {
     /// fingers, and the confirm would then delete a different session. `None`
     /// means no delete is pending.
     pub confirming: Option<String>,
+    /// Whether the user has moved the cursor (gh #395 slice 3).
+    ///
+    /// The two-anchor rule's first half: before this is set, the list is still
+    /// arriving and the top row stays selected, so a chunk that lands above it
+    /// brings its own selection. After it is set, the **session** is the anchor
+    /// and a chunk may reorder the view around it but never move the cursor off
+    /// it.
+    pub touched: bool,
+    /// How many of the store's sessions have been read so far, for the header.
+    pub processed: usize,
+    /// How many there are; `None` until the first batch names the count.
+    pub total: Option<usize>,
+    /// Whether the enumeration finished (the header hides when it has).
+    pub done: bool,
+    /// A touched session a **partial** batch has not delivered yet (pi's
+    /// `pendingSelectedPath`): the cursor waits at its clamped row and jumps to
+    /// the session the moment it arrives, instead of adopting whichever session
+    /// the index happens to point at.
+    pub pending_anchor: Option<String>,
     /// The tree rows (gh #395), built **once** when the query is empty.
     ///
     /// Empty while a query is active, because an active search paints the flat
@@ -441,19 +485,151 @@ pub struct ResumePicker {
 }
 
 impl ResumePicker {
-    /// Open the picker over a session list (empty query, newest first).
+    /// Open the picker over a complete session list (empty query, newest first).
     pub fn new(entries: Vec<SessionEntry>) -> ResumePicker {
-        let matches = (0..entries.len()).collect();
+        let total = entries.len();
+        let matches = (0..total).collect();
         let mut picker = ResumePicker {
             entries,
             query: String::new(),
             matches,
             selected: 0,
             confirming: None,
+            touched: false,
+            processed: total,
+            total: Some(total),
+            done: true,
+            pending_anchor: None,
             tree: Vec::new(),
         };
         picker.rebuild();
         picker
+    }
+
+    /// Open the picker **empty**, with the list still arriving (gh #395 slice 3).
+    ///
+    /// The first frame is the search box and `Loading …`: the store is read in
+    /// the background, so waiting for it would be the freeze this slice removes.
+    pub fn streaming() -> ResumePicker {
+        ResumePicker {
+            entries: Vec::new(),
+            query: String::new(),
+            matches: Vec::new(),
+            selected: 0,
+            confirming: None,
+            touched: false,
+            processed: 0,
+            total: None,
+            done: false,
+            pending_anchor: None,
+            tree: Vec::new(),
+        }
+    }
+
+    /// Apply one batch of a listing that is still arriving.
+    ///
+    /// The two-anchor rule, in one place:
+    ///
+    /// - **untouched**: the top row stays selected. The cursor is the index 0 of
+    ///   whatever the newest snapshot says, so a chunk that lands a newer session
+    ///   above the old top brings its own selection with it;
+    /// - **touched**: the session is the anchor. A chunk that inserts above it
+    ///   shifts the index and leaves the cursor on the session; a chunk that does
+    ///   not deliver it yet (a partial list) parks it in `pending_anchor`; a
+    ///   chunk that has lost it for good (the stream finished) lands on the
+    ///   **nearest surviving neighbour** - the row now at the old index, clamped
+    ///   - never on the top row.
+    ///
+    /// A pending delete confirmation is deliberately **kept** across batches: it
+    /// is armed by session id, so a chunk cannot retarget it, and clearing it
+    /// would turn the user's `Enter` (meant for the confirm) into a session
+    /// switch. Slice 1's "the confirm dies with the old view" was about a query
+    /// change, which is a different act.
+    pub fn apply_batch(&mut self, batch: SessionBatch) {
+        let old_row = self.selected;
+        let anchor = if self.touched { self.anchor() } else { None };
+        self.entries = batch.entries;
+        self.processed = batch.processed;
+        self.total = Some(batch.total);
+        self.done = batch.done;
+        self.rebuild();
+        if !self.touched {
+            self.selected = 0;
+            return;
+        }
+        self.reanchor(old_row, anchor, old_row);
+    }
+
+    /// Drop one session from the list (the delete path), keeping the cursor on
+    /// its neighbour when the deleted session was the anchored one.
+    ///
+    /// This is the same rule as a batch that removes the anchored row: the old
+    /// row index is the neighbour to land on, clamped to the new length. Before
+    /// this, deleting the highlighted session jumped the cursor to the top of the
+    /// list (the id anchor could not find the deleted id and fell back to 0).
+    pub fn remove(&mut self, id: &str) {
+        let old_row = self.selected;
+        let anchor = self.anchor().filter(|held| held != id);
+        self.entries.retain(|entry| entry.id != id);
+        self.total = self.total.map(|total| total.saturating_sub(1));
+        self.rebuild();
+        if !self.touched {
+            self.selected = 0;
+            return;
+        }
+        self.reanchor(old_row, anchor, old_row);
+    }
+
+    /// The session the cursor is on (or waiting for), as an id.
+    fn anchor(&self) -> Option<String> {
+        self.pending_anchor
+            .clone()
+            .or_else(|| self.selected_entry().map(|entry| entry.id.clone()))
+    }
+
+    /// Put the cursor back on `anchor` after the view changed; `missing` is the
+    /// row to land on when it is gone.
+    ///
+    /// The two callers pass different fallbacks on purpose. A **query** that
+    /// excludes the anchored session lands on its first match (slice 2's rule:
+    /// the filtered list is a new view, and its top is the predictable answer). A
+    /// **batch or a removal** lands on the nearest surviving neighbour at the old
+    /// row index (slice 3's rule: the list changed under the reader, and the row
+    /// beside the one they were on is the nearest thing to "where I was").
+    fn reanchor(&mut self, old_row: usize, anchor: Option<String>, missing: usize) {
+        let last = self.matches.len().saturating_sub(1);
+        if let Some(id) = anchor {
+            if let Some(row) = self
+                .matches
+                .iter()
+                .position(|index| self.entries[*index].id == id)
+            {
+                self.selected = row;
+                self.pending_anchor = None;
+                return;
+            }
+            if !self.done {
+                // The session may still be in a later chunk: wait for it.
+                self.pending_anchor = Some(id);
+                self.selected = old_row.min(last);
+                return;
+            }
+            self.pending_anchor = None;
+        }
+        self.selected = missing.min(last);
+    }
+
+    /// The header's loading line, while the list is still arriving (gh #395
+    /// slice 3): `Loading 42/180` counts **read sessions**, so it reaches the
+    /// total even when the listing hides empty sessions.
+    pub fn loading_line(&self) -> Option<String> {
+        if self.done {
+            return None;
+        }
+        Some(match self.total {
+            Some(total) => format!("  Loading {}/{}", self.processed, total),
+            None => "  Loading …".to_string(),
+        })
     }
 
     /// Recompute `matches` (and the tree when the query is empty) from the current
@@ -586,22 +762,13 @@ impl ResumePicker {
         // anchoring by id is what makes "clear the search and you are still on
         // the session you were on" true rather than lucky.
         //
-        // A session the new view does not contain (a query that excludes it)
-        // lands on the first match: the anchored row is gone, and the first row
-        // is the predictable answer. The window follows `selected` in the
-        // painter, so the anchored row is also the visible one.
-        let anchor = self.selected_entry().map(|entry| entry.id.clone());
+        // Gh #395 slice 3: the same `reanchor` serves a batch and a query change,
+        // so the pending anchor (a session a partial list has not delivered yet)
+        // survives a query typed while the list is still arriving.
+        let old_row = self.selected;
+        let anchor = self.anchor();
         self.rebuild();
-        self.selected = anchor
-            .and_then(|id| {
-                self.matches
-                    .iter()
-                    .position(|index| self.entries[*index].id == id)
-            })
-            .unwrap_or(0);
-        if self.selected >= self.matches.len() {
-            self.selected = self.matches.len().saturating_sub(1);
-        }
+        self.reanchor(old_row, anchor, 0);
     }
 
     /// The highlighted entry, when any.

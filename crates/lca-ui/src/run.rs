@@ -829,6 +829,12 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         if tick_permission(&mut chat) {
             frames.request_stream();
         }
+        // Gh #395 slice 3: the `/resume` stream fills in while the picker is
+        // open. One poll per iteration drains every arrived batch, so a burst is
+        // one repaint.
+        if chat.poll_resume_stream() {
+            frames.request_stream();
+        }
         // R4: a background login/identity step reports back here, so a slow
         // OAuth callback never blocks the loop.
         if poll_login(&mut chat) {

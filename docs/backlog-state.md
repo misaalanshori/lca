@@ -103,8 +103,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Query flattens; clearing restores the tree on the same session (id anchor) | done | `a_query_flattens_the_list_and_clearing_it_restores_the_tree_on_the_same_session`, `the_connectors_are_not_searchable_text` | — |
 | Row budget (fields never truncate, indent capped, title truncates) | done | `a_narrow_pane_keeps_the_row_fields_readable` | — |
 | Native trash delete, confirm lock, live-session guard, `Ctrl+Backspace` | done | `tests/regressions/395-session-delete-is-the-store-only.rs`; slice 1's rows | — |
-| `Loading n/m` header with streaming batches | absent | `session_list` is one shot; no progress callback | `resume.rs`, `session_hooks.rs` |
-| Selection-touch preservation across background batches | absent | no batches; the id anchor is the invariant the batches would use | the same streaming path |
+| `Loading n/m` header with streaming batches | done | `the_header_counts_what_has_loaded`, `the_list_shows_its_first_rows_before_the_store_is_finished`; the store's `session_ids`/`summary` seam and the host's thread + channel (`session_hooks.rs`); pane: `e2e_resume_stream_395c` | — |
+| Selection-touch preservation across background batches | done | `a_batch_landing_before_the_first_touch_keeps_the_top_row_selected`, `a_batch_landing_after_a_touch_keeps_the_touched_session_selected`, `a_batch_that_removes_the_anchored_row_selects_its_neighbour`; a burst is one repaint (`a_burst_of_batches_produces_one_repaint`) | — |
 | 2-line rich rows (bold title line, muted preview line) | partial | single-line rows with the fields; no conversation-preview line | `resume.rs`'s `compose_row` |
 | Color-coded title/date (named gold, active accent, deleting error) | partial | deleting is the error role; named/active colors not found | `chat_overlays.rs`'s resume branch |
 | Actionable empties | partial | `(no matches)` only; no "widen with Tab" copy | `chat_overlays.rs` |

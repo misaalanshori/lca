@@ -36,6 +36,23 @@ Dates are UTC.
   records (no second store), so a resume - including one over a compaction -
   restores the same rows and count.
 
+- **`/resume` opens immediately and fills in while it reads** (gh #395 slice 3).
+  The picker no longer waits for the store: the project's session ids are read
+  first (one directory scan), then one session at a time on a background thread,
+  and a snapshot goes to the picker every eight sessions - so the first frame is
+  the search box and `Loading …`, and rows paint as they arrive. The header
+  counts **sessions read** (`Loading 42/180`), so it reaches the total even
+  though empty sessions are hidden. Two anchors keep the cursor honest: before
+  the reader touches it, the top row is the anchor and a newer batch brings its
+  own selection; after a touch the **session** is the anchor, so a batch may
+  reorder the list around it but never move the highlight - a session a partial
+  list has not delivered yet is remembered and jumped to, and one that is gone
+  lands the cursor on its nearest neighbour instead of the top. The same
+  neighbour rule now covers deleting the highlighted session, which used to jump
+  the cursor to the top. A burst of batches is one repaint, and a pending delete
+  confirmation survives them (it is armed by session id, and clearing it would
+  turn the next `Enter` into a session switch).
+
 - **Plan mode asks what next, and each answer does something specific**
   (gh #409 §4.1 slice 3). When a clean turn ends with a plan on screen while the
   mode is planning, four answers are offered: `track progress` leaves the

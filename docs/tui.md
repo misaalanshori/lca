@@ -354,6 +354,37 @@ gh #397 rule) - the tree's row 2 and the flat match's row 0 are the same session
 A session the new view excludes lands the selection on its first match, and the
 painted window follows it.
 
+**The list arrives while it loads (gh #395 slice 3).** `/resume` opens the picker
+empty and fills it in: the host reads the store on its own thread (the project's
+ids first - one `read_dir` - then one session at a time), sends a snapshot every
+eight sessions, and the first snapshot names the count **before** any log is read.
+So the first frame is the search box and `Loading …`, and the rows that are ready
+paint while the rest are still being read.
+
+The header counts **sessions read**, not rows shown: the listing hides empty
+sessions, so `Loading 180/180` is a true statement even when 178 rows exist. It
+disappears when the enumeration finishes. The batches are drained once per loop
+iteration, so a burst of them is **one repaint**, not one per batch.
+
+Two anchors decide where the cursor is while that happens:
+
+- **before the first touch**, the top row is the anchor. A batch that lands a newer
+  session above it brings its own selection with it - the reader has not chosen
+  anything yet, so the newest session is what they are looking at;
+- **after a touch** (any key that moves the cursor), the **session** is the anchor.
+  A batch may reorder the view around it but never moves the cursor off it. A
+  session a *partial* list has not delivered yet is remembered and jumped to when
+  it arrives; a session that is gone (the stream finished without it) lands the
+  cursor on the **nearest surviving neighbour** - the row now at the old index,
+  clamped - never on the top row.
+
+The same neighbour rule covers a deletion: the picker's own `remove` drops the row
+and re-anchors, so deleting the highlighted session lands on its neighbour (it used
+to jump to the top, because the id anchor could not find a deleted id). A pending
+delete confirmation is **kept** across batches - it is armed by session id, so a
+batch cannot retarget it, and clearing it would turn the reader's `Enter` into a
+session switch.
+
 **The row budget.** Rows are composed by the picker at the frame's own inner width
 (`render::picker_inner_width`), and the budget gives way in exactly one order:
 
