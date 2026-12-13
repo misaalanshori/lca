@@ -882,3 +882,8 @@ mod mcp_prompts_not_surfaced;
 // `delete_session` hook.
 #[path = "395-session-delete-is-the-store-only.rs"]
 mod session_delete_is_the_store_only;
+
+// Gh #660: a sweep never mutates the tree it was run from - `scripts/mutants.sh`
+// refuses `--in-place`, and section 13 carries the four hand-run rules.
+#[path = "660-in-place-never-touches-the-tree.rs"]
+mod in_place_never_touches_the_tree;

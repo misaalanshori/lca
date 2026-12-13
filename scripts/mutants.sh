@@ -119,6 +119,9 @@ PACKAGE...            packages to mutate; default is the Tier 1 set, or - in
   --diff FILE         the diff `gate` restricts mutants to (required by gate)
   --tier-list N       print tier N\'s packages, one per line, and exit
   --shard K/N         mutate only shard K of N (a scheduled sweep is several jobs)
+  --in-place          refused (gh #660): it mutates the real tree, so a cancelled
+                      sweep can leave a sticky mutant behind; the default copy
+                      mode is what makes an interrupted run harmless
 
 environment:
   MUTANTS_JOBS        worker processes (default: half the CPUs, at least 1)
@@ -186,6 +189,15 @@ while [ $# -gt 0 ]; do
         --tier-list=*)
             tier_list="${1#--tier-list=}"
             shift
+            ;;
+        --in-place | --in-place=*)
+            # Gh #660: `--in-place` mutates the checkout this script was run
+            # from, so an interrupted sweep can leave a sticky mutant in the
+            # tree - a green suite over a body nobody wrote. The default copy
+            # mode is what makes an interrupted run harmless, and a disposable
+            # CI container is the only place the flag is defensible.
+            echo "mutants: --in-place is refused (gh #660): it mutates the real tree, so a cancelled sweep can leave a sticky mutant behind. The default copy mode is what makes an interrupted run harmless; run cargo-mutants directly only in a disposable CI container." >&2
+            exit 2
             ;;
         -*)
             echo "mutants: unknown option $1" >&2
