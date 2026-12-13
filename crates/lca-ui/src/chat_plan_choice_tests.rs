@@ -589,3 +589,46 @@ fn the_execution_prompt_numbers_the_remaining_steps() {
         None
     );
 }
+
+// Verifies: gh #409 slice 3 - the toggle is the way out of **executing** too:
+// `/plan` pressed while a plan is being tracked stops the tracking, clears the
+// plan, and says so (the badge and HUD go with it), instead of silently
+// re-entering the read-only phase with a stale plan.
+#[test]
+fn the_toggle_stops_tracking_from_the_executing_phase() {
+    let sink = recorded();
+    let mut chat = chat_recording(sink.clone());
+    chat.world.options.hooks.plan_mode.set_enabled(true);
+    run_plan_turn(&mut chat, THREE_STEPS);
+    assert_eq!(chat.handle_key("\r"), Action::Submit, "track progress");
+    assert_eq!(
+        chat.world.options.hooks.plan_mode.snapshot().phase,
+        PlanPhase::Executing
+    );
+
+    assert_eq!(chat.dispatch_command("/plan"), Action::Continue);
+    let snapshot = chat.world.options.hooks.plan_mode.snapshot();
+    assert_eq!(snapshot.phase, PlanPhase::Off);
+    assert!(snapshot.plan.is_none(), "the tracker's plan is cleared");
+    assert_eq!(snapshot.badge(), None);
+    assert_eq!(
+        changes(&sink).last(),
+        Some(&PlanModeChange::Toggle(false)),
+        "the toggle is what was recorded"
+    );
+    assert!(
+        chat.transcript
+            .notices()
+            .iter()
+            .any(|line| line.contains("plan tracking off")),
+        "the notice names what stopped: {:?}",
+        chat.transcript.notices()
+    );
+    let frame = strip_terminal_sequences(&chat.footer_lines(80).join("\n"));
+    assert!(!frame.contains("[plan:"), "no badge after it: {frame}");
+    let hud = painted(&mut chat);
+    assert!(
+        !hud.contains("• Change the file"),
+        "no HUD after it:\n{hud}"
+    );
+}
