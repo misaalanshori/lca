@@ -40,6 +40,7 @@ use crate::chat_pickers::{
     ForkPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, SteppedWizard, ThemePicker,
     ThinkingPicker, TrustPicker,
 };
+use crate::chat_plan_choice::PlanChoicePicker;
 use crate::chat_tree::TreePicker;
 use crate::overlays::OverlayKind;
 use crate::resume::ResumePicker;
@@ -119,6 +120,8 @@ pub enum Overlay {
     McpManager(McpManager),
     /// The `/ext` manager.
     ExtensionManager(ExtensionManager),
+    /// The plan's execute-choice (gh #409 slice 3).
+    PlanChoice(PlanChoicePicker),
     /// A host-rendered dialog (gh #124).
     Dialog(DialogModal),
     /// An extension's own modal (capability catalog `ui`).
@@ -168,6 +171,7 @@ impl Overlay {
             Overlay::ExtensionHub(_) => OverlayKind::ExtensionHub,
             Overlay::McpManager(_) => OverlayKind::McpManager,
             Overlay::ExtensionManager(_) => OverlayKind::ExtensionManager,
+            Overlay::PlanChoice(_) => OverlayKind::PlanChoice,
             Overlay::Dialog(_) => OverlayKind::Dialog,
             Overlay::ExtensionModal(_) => OverlayKind::ExtensionModal,
             Overlay::LoginWaiting(_) => OverlayKind::LoginWaiting,
@@ -220,6 +224,7 @@ macro_rules! payloads {
 
 payloads! {
     TrustPicker => Trust, OverlayKind::Trust;
+    PlanChoicePicker => PlanChoice, OverlayKind::PlanChoice;
     ResumePicker => Resume, OverlayKind::Resume;
     TreePicker => Tree, OverlayKind::Tree;
     crate::chat_pickers::GrantPicker => Grants, OverlayKind::Grants;

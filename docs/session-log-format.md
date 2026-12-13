@@ -106,8 +106,12 @@ the active tool set after a mid-turn change, `data.active` naming
 every active tool and `data.discovered` naming tools `tool_search`
 declared (#55); written before the next model request, so the log
 shows what each request declared), `plan-mode` (gh #409 §4.1: the
-session's read-only mode, `data.enabled`; the latest entry wins on
-resume) and `previous-summary` (gh #36).
+session's plan mode, `data.enabled` plus `data.phase` - `off`,
+`planning`, or `executing` - and, for an execute-choice answer,
+`data.choice` naming `track`, `clear`, `stay`, or `refine`; the latest entry
+wins on resume, and an entry without `phase` reads as planning when `enabled`
+is true, so a slice-1/2 log keeps its meaning) and `previous-summary`
+(gh #36).
 
 `custom-message` is extension context injection (gh #47: pi's `custom_message` semantics). Fields: `id`, `custom_type`, `content` (the injected text - a string; content blocks ride a later record version if an extension needs them), `display` (whether the interface shows it with distinct styling), optional `details` (extension metadata, never sent to the model). Writer: the host, like `custom` - on an extension's behalf, or on
 its own for `settle-append` (gh #45: a settle handler's appended

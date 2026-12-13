@@ -70,6 +70,7 @@ pub use crate::chat_pickers::{
     ForkPicker, GrantPicker, ModelPicker, ScopedModelsPicker, SettingsPicker, SteppedWizard,
     ThemePicker, ThinkingPicker, TrustPicker,
 };
+pub use crate::chat_plan_choice::PlanChoicePicker;
 pub use crate::chat_tree::TreePicker;
 pub use crate::overlay_stack::{ExtensionModal, Overlay, OverlayPayload, OverlayStack};
 pub use crate::resume::ResumePicker;
@@ -88,6 +89,10 @@ pub enum OverlayKind {
     Search,
     /// `/trust` — the folder-trust picker (ADR-0039).
     Trust,
+    /// The plan's execute-choice (gh #409 slice 3). A security-shaped decision
+    /// like trust: `track`/`clear` stop withholding mutating tools, so no list
+    /// opened from it may cover it.
+    PlanChoice,
     /// The `/resume` session picker.
     Resume,
     /// The `/tree` branch navigator (FR-UI-16).
@@ -226,6 +231,7 @@ pub const OVERLAYS: &[OverlayKind] = &[
     OverlayKind::Search,
     OverlayKind::Panel,
     OverlayKind::Trust,
+    OverlayKind::PlanChoice,
     OverlayKind::Resume,
     OverlayKind::Tree,
     OverlayKind::Grants,
@@ -262,6 +268,7 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
         OverlayKind::Search => chat.search.is_some(),
         OverlayKind::Panel => chat.world.panel_open,
         OverlayKind::Trust => chat.world.overlays.has::<TrustPicker>(),
+        OverlayKind::PlanChoice => chat.world.overlays.has::<PlanChoicePicker>(),
         OverlayKind::Resume => chat.world.overlays.has::<ResumePicker>(),
         OverlayKind::Tree => chat.world.overlays.has::<TreePicker>(),
         OverlayKind::Grants => chat.world.overlays.has::<GrantPicker>(),
@@ -472,6 +479,12 @@ pub(crate) fn finish(chat: &mut Chat, kind: OverlayKind, why: Finish) -> bool {
         OverlayKind::Panel => chat.world.panel_open = false,
         OverlayKind::Trust => {
             chat.world.overlays.clear::<TrustPicker>();
+        }
+        // A teardown of the dialog is a dismissal, and a dismissal is `stay`:
+        // the phase does not change here (a tab switch must not execute a
+        // plan), which is exactly what "the safe answer does nothing" means.
+        OverlayKind::PlanChoice => {
+            chat.world.overlays.clear::<PlanChoicePicker>();
         }
         OverlayKind::Resume => {
             chat.world.overlays.clear::<ResumePicker>();

@@ -165,6 +165,11 @@ impl Chat {
     /// running is refused: the mode is snapshotted into the turn's config at
     /// start, and a badge that changed under a running turn would describe a
     /// guard that turn is not using.
+    ///
+    /// Slice 3 made the mode three phases, so the toggle's meaning is: off ->
+    /// planning, and **anything else -> off**. Pressing it while a plan is
+    /// executing stops the tracker and clears the plan, which is the one way
+    /// out that does not need the dialog.
     pub(crate) fn toggle_plan_mode(&mut self) -> Action {
         if self.turn_running || self.tabs.iter().any(|tab| tab.running) {
             self.say(
@@ -172,9 +177,11 @@ impl Chat {
             );
             return Action::Continue;
         }
-        let next = !self.world.options.hooks.plan_mode.enabled();
+        let phase = self.world.options.hooks.plan_mode.phase();
+        let next = phase == lca_protocol::plan::PlanPhase::Off;
+        let change = lca_protocol::plan::PlanModeChange::Toggle(next);
         if let Some(persist) = self.world.options.hooks.persist_plan_mode.clone()
-            && let Err(reason) = persist(next)
+            && let Err(reason) = persist(change)
         {
             self.say(format!(
                 "plan mode not changed: the session could not record it ({reason})"
@@ -182,10 +189,18 @@ impl Chat {
             return Action::Continue;
         }
         self.world.options.hooks.plan_mode.set_enabled(next);
+        // A toggle closes an open execute-choice: with the mode off there is
+        // nothing to choose, and a dialog that outlived the mode would be a
+        // question about a plan the session no longer tracks.
+        self.world
+            .overlays
+            .clear::<crate::chat_plan_choice::PlanChoicePicker>();
         self.say(if next {
             "plan mode on: read-only exploration. Write tools are withheld; \
              /plan (or Ctrl+Alt+P) leaves it."
                 .to_string()
+        } else if phase == lca_protocol::plan::PlanPhase::Executing {
+            "plan tracking off: the plan is cleared; full access remains.".to_string()
         } else {
             "plan mode off: full access restored.".to_string()
         });

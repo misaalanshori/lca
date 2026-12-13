@@ -74,14 +74,16 @@ fn the_badge_names_the_mode_and_the_progress() {
 // mode and says why.
 #[test]
 fn toggling_the_mode_changes_the_badge_on_the_next_frame() {
-    let written = Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let written = Arc::new(std::sync::Mutex::new(
+        Vec::<lca_protocol::plan::PlanPhase>::new(),
+    ));
     let sink = written.clone();
     let mut opts = options();
     opts.plain = true;
-    opts.hooks.persist_plan_mode = Some(Arc::new(move |enabled: bool| {
+    opts.hooks.persist_plan_mode = Some(Arc::new(move |change| {
         sink.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(enabled);
+            .push(change.phase());
         Ok(())
     }));
     let mut chat = Chat::new(
@@ -103,7 +105,7 @@ fn toggling_the_mode_changes_the_badge_on_the_next_frame() {
         *written
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        vec![true],
+        vec![lca_protocol::plan::PlanPhase::Planning],
         "the record was written before the badge moved"
     );
 
@@ -120,7 +122,10 @@ fn toggling_the_mode_changes_the_badge_on_the_next_frame() {
         *written
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        vec![true, false]
+        vec![
+            lca_protocol::plan::PlanPhase::Planning,
+            lca_protocol::plan::PlanPhase::Off
+        ]
     );
 
     // The failure path: the badge must not claim a mode the log refused.
@@ -171,8 +176,9 @@ fn a_resumed_session_restores_plan_mode() {
     chat.world.options.hooks.switch_session = Some(Arc::new(|_id: &str| Some(Vec::new())));
     chat.world.options.hooks.resume_plan_mode =
         Some(Arc::new(|_id: &str| lca_protocol::plan::PlanSnapshot {
-            enabled: true,
+            phase: lca_protocol::plan::PlanPhase::Planning,
             plan: Some(Arc::new(plan_with(&[1], 3))),
+            choice: None,
         }));
     chat.switch_or_announce("compacted");
     assert!(

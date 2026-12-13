@@ -36,6 +36,22 @@ Dates are UTC.
   records (no second store), so a resume - including one over a compaction -
   restores the same rows and count.
 
+- **Plan mode asks what next, and each answer does something specific**
+  (gh #409 §4.1 slice 3). When a clean turn ends with a plan on screen while the
+  mode is planning, four answers are offered: `track progress` leaves the
+  read-only phase, keeps the plan, HUD and `[plan: n/m]` badge, and starts the
+  execution turn; `clear context first` runs `/compact`'s own path first and
+  starts that turn when the compaction finishes - the plan is the plan mode
+  cell's own state, not a record the summary replaces, so the HUD and the
+  remaining steps survive it; `stay` executes nothing and keeps the next turn
+  read-only; `refine` executes nothing and hands the editor back (never an
+  auto-submit). A dismissal is `stay`. The mode is now three phases (`off`,
+  `planning`, `executing`) and the turn's guard reads the phase, so executing is
+  the one phase where writes run again while the tracker stays alive; the choice
+  and the phase are appended as a `plan-mode` record (with `choice`), so a
+  resumed session restores both. The question is only asked when it means
+  something - a clean stop, planning, a stored plan, and the reader's own tab.
+
 - **An extension can occupy the status line and the footer, and ask for a frame**
   (gh #407 §4.4). The `ui` world's two host imports, `request-redraw` and
   `close-modal`, were declared in `wit/` but never registered in the linker, so a

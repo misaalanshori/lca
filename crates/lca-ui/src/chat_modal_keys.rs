@@ -90,6 +90,18 @@ impl Chat {
 
     /// picker is open, so the editor path runs).
     pub(super) fn handle_picker_key(&mut self, data: &str, key: Option<&str>) -> Option<Action> {
+        // The plan's execute-choice owns the keyboard while it is open (gh #409
+        // slice 3). It is a question about what the turn does next, so it is
+        // routed before every list picker; the four answers and `escape`-as-
+        // stay live in `chat_plan_choice.rs`.
+        if self
+            .world
+            .overlays
+            .has::<crate::chat_plan_choice::PlanChoicePicker>()
+        {
+            let _ = data;
+            return Some(self.handle_plan_choice_key(key));
+        }
         // The `/tree` navigator owns the keyboard while open (FR-UI-16,
         // gh #231): Up/Down walk, Left/Right fold, `f` cycles filters,
         // `e` edits the bookmark, Enter branches in place.

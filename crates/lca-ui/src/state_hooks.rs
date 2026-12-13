@@ -330,7 +330,8 @@ pub type LoadAttachment = Arc<dyn Fn(&str) -> Option<(String, Vec<u8>)> + Send +
 /// why a write failed. The interface has toggled its own view already; a
 /// failed write must be reverted and said out loud, because a resumed session
 /// that disagrees with the badge is worse than a toggle that refused.
-pub type PlanModePersist = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
+pub type PlanModePersist =
+    Arc<dyn Fn(lca_protocol::plan::PlanModeChange) -> Result<(), String> + Send + Sync>;
 
 /// The mode and plan a resumed session's own log says it had (gh #409
 /// §4.1b): the latest `plan-mode` record and the assistant messages that

@@ -34,6 +34,15 @@
 //! number allowed), **1-based over the parsed list's order**, not over the
 //! literal number the model wrote. It is the only way a row flips: prose such
 //! as "step 2 is done" is not a marker.
+//!
+//! # Slice 3: three phases, and the choice that moves between them
+//!
+//! The mode is not a boolean any more. `Planning` is the read-only phase;
+//! `Executing` is entered by the execute-choice's `track`/`clear` answers and
+//! keeps the plan tracked while the turn's guard stops withholding tools;
+//! `Off` drops the plan. A `plan-mode` record carries the phase and the answer,
+//! so a resumed session knows both. See [`PlanChoice`] for the four answers and
+//! [`PlanModeChange`] for the record's shape.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -105,17 +114,186 @@ pub struct PlanRow {
     pub state: PlanRowState,
 }
 
+/// The mode's three phases (gh #409 slice 3).
+///
+/// `Planning` is the read-only phase. `Executing` is the one a choice enters:
+/// the plan is still tracked - the badge keeps `[plan: n/m]` and the HUD keeps
+/// its rows - but the turn's guard stops withholding tools, because the choice
+/// *was* the permission. Keeping the phase separate from "is there a plan" is
+/// what lets the tracker outlive the read-only mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PlanPhase {
+    /// No plan mode at all; no badge, no HUD, and a plan is dropped.
+    #[default]
+    Off = 0,
+    /// Read-only exploration: mutating tools are refused and the badge says
+    /// `⏸ plan` until a plan parses.
+    Planning = 1,
+    /// The user chose to execute: writes are allowed again and the badge/HUD
+    /// track the plan's steps.
+    Executing = 2,
+}
+
+impl PlanPhase {
+    /// The wire spelling, used by the `plan-mode` record.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            PlanPhase::Off => "off",
+            PlanPhase::Planning => "planning",
+            PlanPhase::Executing => "executing",
+        }
+    }
+
+    /// Parse the wire spelling; `None` for anything else, so an unknown phase
+    /// in a log is treated as absent rather than as a guess.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "off" => Some(PlanPhase::Off),
+            "planning" => Some(PlanPhase::Planning),
+            "executing" => Some(PlanPhase::Executing),
+            _ => None,
+        }
+    }
+}
+
+/// The four answers to the execute-choice (gh #409 §4.1 slice 3).
+///
+/// The dialog is offered when a plan exists and the mode is on, and every
+/// answer has one observable effect - see [`PlanChoice::executes`] and the
+/// interface's `apply_plan_choice`, which is the one owner of the effects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanChoice {
+    /// `track progress`: leave plan mode, keep the plan and the HUD, execute,
+    /// and let `[DONE:n]` keep flipping rows.
+    Track,
+    /// `clear context first`: the same, but the conversation is compacted
+    /// before the execution turn starts - the plan survives it.
+    Clear,
+    /// `stay`: stay read-only; nothing executes.
+    Stay,
+    /// `refine`: stay read-only and hand the editor back, submitting nothing.
+    Refine,
+}
+
+impl PlanChoice {
+    /// The answers in dialog order. One list, so the picker, the tests, and
+    /// the docs cannot disagree about what the four answers are.
+    pub const ALL: [PlanChoice; 4] = [
+        PlanChoice::Track,
+        PlanChoice::Clear,
+        PlanChoice::Stay,
+        PlanChoice::Refine,
+    ];
+
+    /// The wire spelling, used by the `plan-mode` record.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            PlanChoice::Track => "track",
+            PlanChoice::Clear => "clear",
+            PlanChoice::Stay => "stay",
+            PlanChoice::Refine => "refine",
+        }
+    }
+
+    /// Parse the wire spelling; `None` for anything else.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        PlanChoice::ALL
+            .into_iter()
+            .find(|choice| choice.name() == raw)
+    }
+
+    /// The row a user reads in the dialog, in the user's words rather than
+    /// the option's internal name.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            PlanChoice::Track => "Track progress as it executes",
+            PlanChoice::Clear => "Clear context first, then execute",
+            PlanChoice::Stay => "Stay in plan mode",
+            PlanChoice::Refine => "Refine the plan",
+        }
+    }
+
+    /// Whether this answer leaves plan mode to execute. The other two stay
+    /// read-only: `stay` deliberately, `refine` because the plan is not
+    /// finished yet.
+    #[must_use]
+    pub fn executes(self) -> bool {
+        matches!(self, PlanChoice::Track | PlanChoice::Clear)
+    }
+}
+
+/// One change to the mode, as the interface asks the host to record it.
+///
+/// The host writes one `plan-mode` record per change, so a resumed session
+/// knows both the phase and (for a choice) which answer was given. The phase
+/// is derived here, not passed beside the choice, so the record and the live
+/// cell cannot disagree about what a choice did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanModeChange {
+    /// `/plan` or `Ctrl+Alt+P`: the old boolean toggle.
+    Toggle(bool),
+    /// One execute-choice answer.
+    Choice(PlanChoice),
+}
+
+impl PlanModeChange {
+    /// The phase this change leaves the mode in.
+    #[must_use]
+    pub fn phase(self) -> PlanPhase {
+        match self {
+            PlanModeChange::Toggle(true) => PlanPhase::Planning,
+            PlanModeChange::Toggle(false) => PlanPhase::Off,
+            PlanModeChange::Choice(choice) if choice.executes() => PlanPhase::Executing,
+            PlanModeChange::Choice(_) => PlanPhase::Planning,
+        }
+    }
+
+    /// The `plan-mode` record's `data` object. One owner for the shape, so the
+    /// writer and [`snapshot_from_records`] are read together.
+    ///
+    /// `enabled` is kept as "is the read-only mode on" for a reader of the
+    /// slice-1/2 shape; `phase` is the field that can express executing.
+    #[must_use]
+    pub fn record_data(self) -> serde_json::Value {
+        let phase = self.phase();
+        let mut data = serde_json::json!({
+            "enabled": phase == PlanPhase::Planning,
+            "phase": phase.name(),
+        });
+        if let PlanModeChange::Choice(choice) = self {
+            data["choice"] = serde_json::Value::String(choice.name().to_string());
+        }
+        data
+    }
+}
+
 /// A consistent copy of the mode's state. The plan is behind an `Arc` so the
 /// badge's per-frame read does not clone the steps.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanSnapshot {
-    /// Whether the mode is on.
-    pub enabled: bool,
+    /// Which phase the mode is in.
+    pub phase: PlanPhase,
     /// The parsed plan, when one exists.
     pub plan: Option<Arc<Plan>>,
+    /// The last execute-choice answer, when one was given. A resumed session
+    /// reads it from the same record the live one wrote.
+    pub choice: Option<PlanChoice>,
 }
 
 impl PlanSnapshot {
+    /// Whether the **read-only** mode is on. This is the turn's guard: a phase
+    /// that is executing is not read-only, so writes are allowed again.
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        self.phase == PlanPhase::Planning
+    }
+
     /// `(done, total)` when a plan exists; `None` while the mode has no plan
     /// yet, or the plan has no steps (which is malformed, never stored).
     #[must_use]
@@ -130,11 +308,13 @@ impl PlanSnapshot {
     }
 
     /// The one badge projection: `None` when the mode is off, `⏸ plan` while
-    /// planning, `[plan: n/m]` once a plan's steps exist. The words carry the
-    /// meaning; the glyph is extra, not the signal (NFR-28).
+    /// planning with no plan yet, `[plan: n/m]` once a plan's steps exist.
+    ///
+    /// The form follows the **plan**, not the phase: an executing mode keeps
+    /// the progress form, which is the whole point of choosing `track`.
     #[must_use]
     pub fn badge(&self) -> Option<String> {
-        if !self.enabled {
+        if self.phase == PlanPhase::Off {
             return None;
         }
         Some(match self.progress() {
@@ -172,25 +352,78 @@ impl PlanSnapshot {
 /// runner, the badge, and the HUD.
 #[derive(Debug, Default)]
 pub struct PlanMode {
-    enabled: std::sync::atomic::AtomicBool,
+    phase: std::sync::atomic::AtomicU8,
     plan: std::sync::Mutex<Option<Arc<Plan>>>,
+    choice: std::sync::Mutex<Option<PlanChoice>>,
 }
 
 impl PlanMode {
-    /// Whether the mode is on.
+    /// The current phase.
     #[must_use]
-    pub fn enabled(&self) -> bool {
-        self.enabled.load(std::sync::atomic::Ordering::SeqCst)
+    pub fn phase(&self) -> PlanPhase {
+        match self.phase.load(std::sync::atomic::Ordering::SeqCst) {
+            1 => PlanPhase::Planning,
+            2 => PlanPhase::Executing,
+            _ => PlanPhase::Off,
+        }
     }
 
-    /// Turn the mode on or off. Leaving the mode drops the plan: a stale HUD
-    /// on the next entry would describe work the session no longer tracks.
+    /// Whether the **read-only** phase is on. The turn's guard asks this, so an
+    /// executing plan deliberately answers `false`.
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        self.phase() == PlanPhase::Planning
+    }
+
+    /// Turn the read-only mode on or off. Leaving the mode drops the plan: a
+    /// stale HUD on the next entry would describe work the session no longer
+    /// tracks.
     pub fn set_enabled(&self, enabled: bool) {
-        self.enabled
-            .store(enabled, std::sync::atomic::Ordering::SeqCst);
-        if !enabled {
+        self.set_phase(if enabled {
+            PlanPhase::Planning
+        } else {
+            PlanPhase::Off
+        });
+    }
+
+    /// Apply an execute-choice answer: record it and enter the phase it names
+    /// (`track`/`clear` -> executing, `stay`/`refine` -> still planning).
+    ///
+    /// A choice is only meaningful while planning, and executing is a promise
+    /// to track something: with no plan stored the mode stays read-only, so a
+    /// caller cannot turn a choice into "full access, no tracker".
+    pub fn choose(&self, choice: PlanChoice) {
+        if self.phase() != PlanPhase::Planning {
+            return;
+        }
+        if choice.executes() && !self.has_plan() {
+            return;
+        }
+        *self
+            .choice
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(choice);
+        self.set_phase(if choice.executes() {
+            PlanPhase::Executing
+        } else {
+            PlanPhase::Planning
+        });
+    }
+
+    /// Store a phase directly, clearing the plan when the mode goes off.
+    fn set_phase(&self, phase: PlanPhase) {
+        self.phase
+            .store(phase as u8, std::sync::atomic::Ordering::SeqCst);
+        if phase == PlanPhase::Off {
             self.set_plan(None);
         }
+    }
+
+    fn has_plan(&self) -> bool {
+        self.plan
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
     }
 
     /// Replace the plan (or clear it). The caller is [`Self::observe`]'s
@@ -206,27 +439,35 @@ impl PlanMode {
     #[must_use]
     pub fn snapshot(&self) -> PlanSnapshot {
         PlanSnapshot {
-            enabled: self.enabled(),
+            phase: self.phase(),
             plan: self
                 .plan
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
+            choice: *self
+                .choice
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
         }
     }
 
     /// Restore a snapshot (a resume's audit fold, or a test fixture).
     pub fn restore(&self, snapshot: PlanSnapshot) {
-        self.enabled
-            .store(snapshot.enabled, std::sync::atomic::Ordering::SeqCst);
+        self.set_phase(snapshot.phase);
         *self
             .plan
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = if snapshot.enabled {
-            snapshot.plan
-        } else {
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = if snapshot.phase == PlanPhase::Off
+        {
             None
+        } else {
+            snapshot.plan
         };
+        *self
+            .choice
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = snapshot.choice;
     }
 
     /// Fold one assistant message into the plan: a new `Plan:` block replaces
@@ -235,8 +476,12 @@ impl PlanMode {
     ///
     /// This is the one live entry; a replay uses [`snapshot_from_records`],
     /// which calls the same fold over the records.
+    ///
+    /// The fold runs in **planning and executing** alike: executing mode is the
+    /// tracker, so refusing markers there would freeze the HUD at the moment
+    /// the user asked for it. Only `Off` stops folding.
     pub fn observe(&self, source: &str) -> Option<String> {
-        if !self.enabled() {
+        if self.phase() == PlanPhase::Off {
             return None;
         }
         let mut plan = self
@@ -512,35 +757,59 @@ pub fn strip_markers(source: &str) -> Cow<'_, str> {
     }
 }
 
-/// The mode and plan a set of records says the session had (gh #409 §4.1b).
+/// The mode and plan a set of records says the session had (gh #409 §4.1b,
+/// slice 3's phase).
 ///
-/// Walks in order: a `plan-mode` entry sets the mode (off clears the plan),
-/// and each assistant message folds its `Plan:` block and `[DONE:n]` markers.
-/// The **display** view is right for a fork or a branch jump (the plan at that
-/// point); a resume over a compacted session must pass the **audit** view,
-/// where the assistant message the summary replaced is still visible.
+/// Walks in order: a `plan-mode` entry sets the phase (off clears the plan;
+/// executing keeps it), and each assistant message folds its `Plan:` block and
+/// `[DONE:n]` markers while the mode is not off. The **display** view is right
+/// for a fork or a branch jump (the plan at that point); a resume over a
+/// compacted session must pass the **audit** view, where the assistant message
+/// the summary replaced is still visible.
+///
+/// A slice-1/2 record has no `phase` field: it reads as planning when
+/// `enabled` is true, so an old log still restores the mode it recorded.
 #[must_use]
 pub fn snapshot_from_records(records: &[Record]) -> PlanSnapshot {
-    let mut enabled = false;
+    let mut phase = PlanPhase::Off;
     let mut plan: Option<Arc<Plan>> = None;
+    let mut choice: Option<PlanChoice> = None;
     for record in records {
         match record {
             Record::Custom {
                 custom_type, data, ..
             } if custom_type == PLAN_MODE_RECORD => {
-                enabled = data.get("enabled").and_then(serde_json::Value::as_bool) == Some(true);
-                if !enabled {
+                phase = data
+                    .get("phase")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(PlanPhase::parse)
+                    .unwrap_or_else(|| {
+                        if data.get("enabled").and_then(serde_json::Value::as_bool) == Some(true) {
+                            PlanPhase::Planning
+                        } else {
+                            PlanPhase::Off
+                        }
+                    });
+                choice = data
+                    .get("choice")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(PlanChoice::parse);
+                if phase == PlanPhase::Off {
                     plan = None;
                 }
             }
-            Record::Assistant { content, .. } if enabled => {
+            Record::Assistant { content, .. } if phase != PlanPhase::Off => {
                 let source = assistant_source(content);
                 let _ = advance(&mut plan, &source);
             }
             _ => {}
         }
     }
-    PlanSnapshot { enabled, plan }
+    PlanSnapshot {
+        phase,
+        plan,
+        choice,
+    }
 }
 
 /// The mode's enabled bit alone, as a cheap read (slice 1's helper; the plan
@@ -591,221 +860,5 @@ fn truncate(text: &str, max: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn plan_with(done: &[usize], total: usize) -> Plan {
-        Plan {
-            steps: (0..total)
-                .map(|index| PlanStep {
-                    text: format!("step {}", index + 1),
-                    done: done.contains(&(index + 1)),
-                })
-                .collect(),
-        }
-    }
-
-    // Verifies: gh #409 §4.1/§4.1b - one projection derives both badge
-    // forms, and the badge's count is the HUD's own steps. No plan -> the
-    // planning form; a plan with done rows -> n/m; off -> no segment.
-    #[test]
-    fn one_projection_derives_both_badge_forms() {
-        let planning = PlanSnapshot {
-            enabled: true,
-            plan: None,
-        };
-        assert_eq!(planning.badge().as_deref(), Some("⏸ plan"));
-        let executing = PlanSnapshot {
-            enabled: true,
-            plan: Some(Arc::new(plan_with(&[1, 3], 5))),
-        };
-        assert_eq!(executing.badge().as_deref(), Some("[plan: 2/5]"));
-        assert_eq!(executing.progress(), Some((2, 5)));
-        assert!(!planning.badge().unwrap().contains('/'));
-        assert_eq!(PlanSnapshot::default().badge(), None, "off is no segment");
-    }
-
-    // Verifies: gh #409 §4.1b - the rows name their states, and the first
-    // undone step is the current one; a finished plan has none.
-    #[test]
-    fn rows_name_the_three_states() {
-        let snapshot = PlanSnapshot {
-            enabled: true,
-            plan: Some(Arc::new(plan_with(&[1], 3))),
-        };
-        let states: Vec<PlanRowState> = snapshot.rows().iter().map(|row| row.state).collect();
-        assert_eq!(
-            states,
-            vec![
-                PlanRowState::Done,
-                PlanRowState::Current,
-                PlanRowState::Pending
-            ]
-        );
-        let finished = PlanSnapshot {
-            enabled: true,
-            plan: Some(Arc::new(plan_with(&[1, 2, 3], 3))),
-        };
-        assert!(
-            finished
-                .rows()
-                .iter()
-                .all(|row| row.state == PlanRowState::Done)
-        );
-    }
-
-    // Verifies: gh #409 §4.1b - the step grammar: the last `Plan:` header
-    // wins, numbered `n.`/`n)` lines are steps, markdown is cleaned, blank
-    // lines before the first step are allowed, and a non-step line after a
-    // step ends the block.
-    #[test]
-    fn the_grammar_reads_numbered_steps() {
-        let source = "Draft:\nPlan:\n1. old\n\nPlan:\n\n1. **Read** the `file`\n2) Edit it\nnot a step\n3. ignored\n";
-        let Extract::Plan(steps) = extract(source) else {
-            panic!("the last header parses");
-        };
-        assert_eq!(steps, vec!["Read the file", "Edit it"]);
-    }
-
-    // Verifies: gh #409 §4.1b - a header with no readable step is malformed
-    // and names the line; a plan is never silently empty.
-    #[test]
-    fn a_malformed_plan_names_its_line() {
-        let Extract::Malformed { line, text, .. } = extract("Plan:\nThis is prose\n1. a step")
-        else {
-            panic!("prose after the header is malformed");
-        };
-        assert_eq!(line, 2);
-        assert!(text.contains("prose"));
-        let Extract::Malformed { line, reason, .. } = extract("Plan:\n") else {
-            panic!("a bare header is malformed");
-        };
-        assert_eq!(line, 1);
-        assert!(reason.contains("no numbered steps"));
-
-        let mode = PlanMode::default();
-        mode.set_enabled(true);
-        let notice = mode.observe("Plan:\nThis is prose").expect("a notice");
-        assert!(notice.contains("line 2"), "{notice:?}");
-        assert!(mode.snapshot().plan.is_none(), "no plan is stored");
-    }
-
-    // Verifies: gh #409 §4.1b - `[DONE:n]` flips exactly that row; the
-    // marker is stripped from display; a second flip is idempotent; an
-    // out-of-range number is a notice, not a clamp.
-    #[test]
-    fn done_n_flips_exactly_that_row() {
-        let mode = PlanMode::default();
-        mode.set_enabled(true);
-        assert!(mode.observe("Plan:\n1. one\n2. two\n3. three").is_none());
-        assert!(mode.observe("working [DONE:2]").is_none());
-        let rows = mode.snapshot().rows();
-        assert!(rows[0].state == PlanRowState::Current);
-        assert!(rows[1].state == PlanRowState::Done);
-        assert!(rows[2].state == PlanRowState::Pending);
-        assert_eq!(mode.snapshot().progress(), Some((1, 3)));
-
-        // Twice: still one done row, and no notice.
-        assert!(mode.observe("[DONE:2] again").is_none());
-        assert_eq!(mode.snapshot().progress(), Some((1, 3)));
-
-        let notice = mode.observe("[DONE:9]").expect("out of range notice");
-        assert!(notice.contains('9') && notice.contains('3'), "{notice:?}");
-        assert_eq!(mode.snapshot().progress(), Some((1, 3)), "nothing flipped");
-
-        assert_eq!(strip_markers("one [DONE:2] two"), "one  two");
-        assert!(matches!(strip_markers("plain"), Cow::Borrowed(_)));
-    }
-
-    // Verifies: gh #409 §4.1b - a marker before any plan is a notice, not a
-    // silent no-op; leaving the mode clears the plan (no stale HUD).
-    #[test]
-    fn a_marker_without_a_plan_and_leaving_the_mode() {
-        let mode = PlanMode::default();
-        mode.set_enabled(true);
-        let notice = mode.observe("nothing yet [DONE:1]").expect("a notice");
-        assert!(notice.contains("before any plan"), "{notice:?}");
-        assert!(mode.observe("Plan:\n1. one").is_none());
-        assert!(mode.snapshot().plan.is_some());
-        mode.set_enabled(false);
-        assert!(mode.snapshot().plan.is_none());
-        assert_eq!(mode.snapshot().badge(), None);
-    }
-
-    // Verifies: gh #409 §4.1b - the instruction names the mode, read-only,
-    // the way out, and the plan/marker grammar; off is byte-identical.
-    #[test]
-    fn the_instruction_names_the_mode_and_the_way_out() {
-        let base = "You are LCA.";
-        assert_eq!(prompt_for(base, false), base);
-        let on = prompt_for(base, true);
-        assert!(on.starts_with(base));
-        for needle in [
-            "Plan mode is ON",
-            "read only",
-            "/plan",
-            "Ctrl+Alt+P",
-            "[DONE:n]",
-        ] {
-            assert!(on.contains(needle), "the instruction says {needle:?}");
-        }
-    }
-
-    // Verifies: gh #409 §4.1b - the plan is the log: the mode record gates
-    // it, a later plan replaces an earlier one, markers fold in order, and an
-    // off record clears it. This is what a resume/fork reads.
-    #[test]
-    fn snapshot_from_records_folds_the_mode_and_the_plan() {
-        let mode_record = |enabled: bool, id: &str| Record::Custom {
-            v: crate::FORMAT_VERSION,
-            ts: 1,
-            id: id.to_string(),
-            parent: None,
-            custom_type: PLAN_MODE_RECORD.to_string(),
-            data: serde_json::json!({ "enabled": enabled }),
-        };
-        let assistant = |id: &str, text: &str| Record::Assistant {
-            v: crate::FORMAT_VERSION,
-            ts: 1,
-            id: id.to_string(),
-            parent: None,
-            content: vec![ContentBlock::Text {
-                text: text.to_string(),
-            }],
-            reasoning: None,
-            reasoning_signature: None,
-            provider_thinking_level: None,
-            model: None,
-            provider: None,
-            usage: None,
-        };
-        let records = vec![
-            assistant("a0", "Plan:\n1. early"),
-            mode_record(true, "m1"),
-            assistant("a1", "Plan:\n1. one\n2. two"),
-            assistant("a2", "[DONE:1]"),
-            assistant("a3", "Plan:\n1. newer"),
-            assistant("a4", "[DONE:1]"),
-        ];
-        let snapshot = snapshot_from_records(&records);
-        assert!(snapshot.enabled);
-        assert_eq!(snapshot.badge().as_deref(), Some("[plan: 1/1]"));
-        assert!(snapshot.rows()[0].state == PlanRowState::Done);
-
-        let off = [mode_record(false, "m2")];
-        assert_eq!(snapshot_from_records(&off), PlanSnapshot::default());
-        assert!(!restored_enabled(&off));
-        assert!(restored_enabled(&[mode_record(true, "m3")]));
-    }
-
-    // Verifies: a reasoning block is parsed too (reasoning-max models put
-    // the plan and markers there), and blocks are joined in content order.
-    #[test]
-    fn reasoning_is_part_of_the_plan_source() {
-        let mode = PlanMode::default();
-        mode.set_enabled(true);
-        let source = "Plan:\n1. read\n2. write\n[DONE:1]";
-        assert!(mode.observe(source).is_none());
-        assert_eq!(mode.snapshot().progress(), Some((1, 2)));
-    }
-}
+#[path = "plan_tests.rs"]
+mod tests;

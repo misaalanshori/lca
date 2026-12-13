@@ -65,7 +65,6 @@ fn the_plan_becomes_a_hud_and_done_n_flips_a_row_on_a_real_pane() {
         "• Inspect the repository",
         std::time::Duration::from_secs(60),
     );
-    session.wait_for("[plan: 0/3]", std::time::Duration::from_secs(10));
     let frame = session.capture();
     assert!(
         frame.contains("○ Change the file"),
@@ -73,9 +72,17 @@ fn the_plan_becomes_a_hud_and_done_n_flips_a_row_on_a_real_pane() {
     );
     assert!(frame.contains("○ Run the check"), "third row: {frame:?}");
 
-    // `[DONE:1]`: row one flips, the badge counts it, the marker is not prose.
-    session.paste_text("do step one");
+    // Gh #409 slice 3: the plan's turn end offers the execute-choice, so the
+    // next move is an answer, not a typed message. `track progress` (row 0)
+    // starts the execution turn - which is what this row is about (the HUD
+    // flipping on `[DONE:1]`), and the dialog is the sanctioned new step. The
+    // badge is checked *after* the answer: the dialog's box covers the footer's
+    // right side while it is up, so waiting for `[plan: 0/3]` before answering
+    // would race the paint.
+    session.wait_for("Plan ready. What next?", std::time::Duration::from_secs(30));
     session.send(&["Enter"]);
+    session.wait_for("[plan: 0/3]", std::time::Duration::from_secs(30));
+    // `[DONE:1]`: row one flips, the badge counts it, the marker is not prose.
     session.wait_for("[plan: 1/3]", std::time::Duration::from_secs(60));
     let frame = session.capture();
     assert!(

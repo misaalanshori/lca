@@ -166,6 +166,22 @@ instead. An out-of-range marker is said out loud, not ignored, and the plan is
 part of the session log, so resuming the session brings the HUD back where it
 was.
 
+When a planning turn ends with a plan on screen, LCA asks what next. The four
+answers do different things:
+
+| answer | what happens |
+|---|---|
+| **Track progress as it executes** | leaves plan mode, keeps the plan and the HUD, and starts the execution turn. The badge keeps counting `[plan: n/m]` and `[DONE:n]` keeps flipping rows. |
+| **Clear context first, then execute** | the same, but the conversation is compacted first (`/compact`'s own path). The plan is not part of what the summary replaces: the HUD, the badge and the remaining steps are still there, and the execution turn starts when the compaction finishes. |
+| **Stay in plan mode** | nothing runs. The next turn is still read-only, and the question is asked again when that turn ends with a plan. |
+| **Refine the plan** | nothing runs, and the editor is yours again with the plan above it — LCA never submits a refinement for you. |
+
+Closing the dialog with `Esc` is **Stay**: the safe answer is the one that does
+nothing. Whatever you choose is written to the session log, so a resumed
+session knows the plan was being executed (or still planned) and which answer
+you gave. `/plan` while a plan is executing stops the tracking and clears the
+plan.
+
 ## Answer a model's question
 
 An extension can ask you something mid-turn (the bundled `question` tool is the one

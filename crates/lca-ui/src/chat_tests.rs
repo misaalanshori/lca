@@ -961,6 +961,9 @@ mod region_tests;
 #[path = "chat_plan_tests.rs"]
 mod plan_tests;
 
+#[path = "chat_plan_choice_tests.rs"]
+mod plan_choice_tests;
+
 #[path = "chat_tooltip_tests.rs"]
 mod tooltip_tests;
 

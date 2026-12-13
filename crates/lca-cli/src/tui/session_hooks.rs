@@ -83,30 +83,36 @@ impl Ui {
         })
     }
 
-    /// Append plan mode's new value to the active session's log (gh #409
-    /// §4.1). One `custom` entry, the type `plan-mode`; the interface reverts
-    /// and says why when this fails, so a resumed session cannot disagree with
-    /// the badge.
+    /// Append a plan-mode change to the active session's log (gh #409 §4.1,
+    /// slice 3's phase and answer). One `custom` entry, the type `plan-mode`;
+    /// the interface refuses the change and says why when this fails, so a
+    /// resumed session cannot disagree with the badge.
+    ///
+    /// The record's shape is [`PlanModeChange::record_data`] - the same
+    /// function that labels the test rows - so the writer and the resume fold
+    /// read one definition.
     pub(super) fn persist_plan_mode(&self) -> lca_ui::state::PlanModePersist {
         let store = self.store.clone();
         let session_cell = self.current_session.clone();
-        Arc::new(move |enabled: bool| -> Result<(), String> {
-            let session = session_cell
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
-            let record = Record::Custom {
-                v: lca_protocol::FORMAT_VERSION,
-                ts: lca_session::now_ms(),
-                id: lca_session::new_record_id(),
-                parent: None,
-                custom_type: lca_protocol::plan::PLAN_MODE_RECORD.to_string(),
-                data: serde_json::json!({ "enabled": enabled }),
-            };
-            store
-                .append(&session, record)
-                .map_err(|err| err.to_string())
-        })
+        Arc::new(
+            move |change: lca_protocol::plan::PlanModeChange| -> Result<(), String> {
+                let session = session_cell
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                let record = Record::Custom {
+                    v: lca_protocol::FORMAT_VERSION,
+                    ts: lca_session::now_ms(),
+                    id: lca_session::new_record_id(),
+                    parent: None,
+                    custom_type: lca_protocol::plan::PLAN_MODE_RECORD.to_string(),
+                    data: change.record_data(),
+                };
+                store
+                    .append(&session, record)
+                    .map_err(|err| err.to_string())
+            },
+        )
     }
 
     /// The mode **and plan** a resumed session's own log says it had (gh

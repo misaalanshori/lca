@@ -507,14 +507,56 @@ all four, and the badge's count is computed from the HUD's own steps.
   permission question is asked, because nothing ran. Everything not classified
   read-only is mutating, including `shell`, which the host cannot prove
   harmless without parsing it.
-- **Persistence is a record plus the plan itself.** A toggle appends a
-  `custom` entry (`plan-mode`, `data.enabled`) to the active session; the
-  latest entry wins and an `off` entry clears the plan. The plan's steps are
+- **Persistence is a record plus the plan itself.** A toggle or a choice
+  appends a `custom` entry (`plan-mode`, `data.enabled`, `data.phase`, and
+  `data.choice` for an answer) to the active session; the latest entry wins, an
+  `off` entry clears the plan, and an old entry without `phase` reads as
+  planning when `enabled` is true. The plan's steps are
   **not** a second record: they are the model's last `Plan:` block in the
   assistant records, with `[DONE:n]` folded in order. A resume re-derives the
   HUD from the **audit** view (a compaction can suppress both the mode entry
   and the assistant message from the display records), and a new session or a
   fork before the toggle starts off.
+
+### The execute-choice (gh #409 §4.1 slice 3)
+
+When a **clean** turn ends while the mode is planning and a plan is stored, the
+interface offers four answers in one picker-shaped dialog (`plan mode`; the
+whole `PlanChoice` vocabulary lives in `lca-protocol`):
+
+| answer | phase after it | effect |
+|---|---|---|
+| `track progress` | `Executing` | the execution prompt runs as a turn now |
+| `clear context first` | `Executing` | `/compact`'s own path runs first; the same prompt is queued on the compaction queue (gh #401) and runs when it finishes |
+| `stay` | `Planning` | nothing runs |
+| `refine` | `Planning` | nothing runs; the editor is the user's (the #397 draft rule - never auto-submit) |
+
+The question is only asked when it means something: the turn's own stop is
+`Ok`/`Stop` (a cancelled or truncated turn leaves a half-written plan), the
+phase is `Planning`, a plan is stored (the HUD's own parser decides it), and the
+turn belonged to the tab the reader is looking at (a background tab's turn
+ending must not take the keyboard - gh #462/#635). While planning it is asked
+again at each clean turn end, because `stay` is a pause rather than a decision,
+and it is the only route back to executing that does not clear the plan first.
+
+The four answers have **one owner** (`Chat::apply_plan_choice`), and the record
+comes before the phase moves: a session that cannot append the `plan-mode`
+entry refuses the choice and says why, exactly as the toggle does. A dismissal
+is `stay` and is recorded as one, so the log never has to guess whether the
+user chose the pause or just pressed `Esc`.
+
+The phase is what the turn's guard reads (`PlanSnapshot::enabled()` is
+"planning", not "a plan exists"), so `Executing` is the mode in which writes are
+allowed again while the badge and HUD keep tracking:
+
+- `Off` - no badge, no HUD, no plan (any plan is dropped);
+- `Planning` - the read-only phase;
+- `Executing` - writes allowed, `[plan: n/m]` and the HUD alive, `[DONE:n]`
+  still folding.
+
+`/plan` and `Ctrl+Alt+P` toggle between `Off` and `Planning`; pressed while
+executing they stop the tracking and clear the plan (the notice says so). A
+toggle also closes an open choice dialog.
 
 ### The plan HUD
 

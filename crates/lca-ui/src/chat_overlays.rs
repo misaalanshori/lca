@@ -301,6 +301,12 @@ impl Chat {
             );
             return true;
         }
+        // Gh #409 slice 3: the plan's execute-choice. It is asked at a turn's
+        // end, so it is normally the only picker up; painting it here keeps it
+        // above the lists a reader could open from it.
+        if self.compose_plan_choice(viewport, width, height) {
+            return true;
+        }
         // Gh #636 slice 3: the `/login` provider list is a **picker** in the table,
         // so it paints with the pickers. It used to live in `compose_modals` because
         // `UiState::modal_active` counted it as a modal - so the stack's correct

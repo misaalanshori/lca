@@ -130,6 +130,17 @@ impl Chat {
     /// untouched. On the owning tab this is a plain call with no swap.
     pub fn on_turn_event(&mut self, event: TurnEvent) {
         let ends_turn = matches!(event, TurnEvent::TurnEnded { .. });
+        // Gh #409 slice 3: the execute-choice is offered only where a plan can
+        // actually be executed, i.e. after a **clean** stop. A cancelled or
+        // truncated turn leaves a half-written plan, and asking "what next?"
+        // about it would offer to execute something the model never finished.
+        let clean_stop = matches!(
+            &event,
+            TurnEvent::TurnEnded {
+                status: lca_protocol::TurnStatus::Ok,
+                stop_reason: lca_protocol::StopReason::Stop,
+            }
+        );
         let owner = self.turn_tab.unwrap_or(self.active_tab);
         // The tab flags are interface-wide facts about a tab, so they are set
         // outside the swap (they live on the tab itself, not on `Chat`).
@@ -140,6 +151,11 @@ impl Chat {
             tab.unread = owner != self.active_tab;
         }
         self.with_tab_state(owner, |chat| chat.apply_turn_event(event, owner));
+        if clean_stop {
+            // Outside the swap on purpose: the reader's tab decides whether a
+            // dialog may take the keyboard, and that is interface-wide state.
+            self.maybe_offer_plan_choice(owner);
+        }
     }
 
     /// Mark a turn as started, with the queue it drains at each boundary.

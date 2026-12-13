@@ -213,3 +213,80 @@ fn the_debug_view_names_plan_mode() {
         "the mode is visible in the config's debug view: {text:?}"
     );
 }
+
+// Verifies: gh #409 slice 3 - the execute-choice's phase is what the guard
+// reads, **by effect**. The turn flag is derived exactly as the host derives it
+// (`PlanMode::snapshot().enabled()`), then the same mutating call is driven
+// twice: after `track progress` it runs and creates the file; after `stay` it
+// is refused and the file is untouched.
+#[tokio::test]
+async fn the_choice_s_phase_is_what_the_guard_reads() {
+    use lca_protocol::plan::{PlanChoice, PlanMode};
+
+    // `track progress`: executing is not read-only, so the write runs.
+    let mode = PlanMode::default();
+    mode.set_enabled(true);
+    assert!(mode.observe("Plan:\n1. write a.txt").is_none());
+    mode.choose(PlanChoice::Track);
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("write", r#"{"path":"a.txt","content":"A"}"#)
+                .usage(fake_usage(10, 5, 0, 0))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(10, 5, 0, 0)))
+        .build();
+    let mut config = default_config();
+    config.plan_mode = mode.snapshot().enabled();
+    let mut h = harness("plan-choice-track", provider, config);
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    turn(&mut h, "execute the plan", &mut sink, &mut prompt).await;
+    assert!(
+        request_tools(&h.provider.requests()[0])
+            .iter()
+            .any(|name| name == "write"),
+        "executing declares the mutating tool again"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.project.join("a.txt"))
+            .ok()
+            .as_deref(),
+        Some("A"),
+        "and the write ran"
+    );
+
+    // `stay`: still planning, so the same call is refused and nothing lands.
+    let mode = PlanMode::default();
+    mode.set_enabled(true);
+    assert!(mode.observe("Plan:\n1. write a.txt").is_none());
+    mode.choose(PlanChoice::Stay);
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("write", r#"{"path":"b.txt","content":"B"}"#)
+                .usage(fake_usage(10, 5, 0, 0))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(10, 5, 0, 0)))
+        .build();
+    let mut config = default_config();
+    config.plan_mode = mode.snapshot().enabled();
+    let mut h = harness("plan-choice-stay", provider, config);
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: Vec::new(),
+        asked: Vec::new(),
+    };
+    turn(&mut h, "stay", &mut sink, &mut prompt).await;
+    assert!(
+        !request_tools(&h.provider.requests()[0])
+            .iter()
+            .any(|name| name == "write"),
+        "staying still withholds the mutating tool"
+    );
+    assert!(
+        !h.project.join("b.txt").exists(),
+        "and nothing wrote the file"
+    );
+}

@@ -209,6 +209,13 @@ fn trust(chat: &mut Chat) {
         .set(crate::chat_pickers::TrustPicker { selected: 0 });
 }
 
+/// The plan's execute-choice (gh #409 slice 3).
+fn plan_choice(chat: &mut Chat) {
+    chat.world
+        .overlays
+        .set(crate::chat_plan_choice::PlanChoicePicker { selected: 0 });
+}
+
 fn thinking(chat: &mut Chat) {
     chat.world
         .overlays
@@ -342,6 +349,13 @@ const SAMPLES: &[Sample] = &[
         title: "trust",
         caption: None,
         legend: "enter apply",
+    },
+    Sample {
+        kind: OverlayKind::PlanChoice,
+        open: plan_choice,
+        title: "plan mode",
+        caption: None,
+        legend: "enter choose",
     },
     Sample {
         kind: OverlayKind::Resume,

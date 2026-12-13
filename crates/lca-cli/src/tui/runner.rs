@@ -83,7 +83,7 @@ fn turn_worker(
         // Gh #409 §4.1: plan mode is snapshotted into this turn, so a mode
         // change during the turn cannot half-apply (the toggle is refused while
         // any turn runs, but the snapshot is what the guard and the prompt read).
-        turn_config.plan_mode = ui.plan_mode.snapshot().enabled;
+        turn_config.plan_mode = ui.plan_mode.snapshot().enabled();
         turn_config.model = choice.id;
         turn_config.model_context_window = choice.window;
         // gh #8 phase 4, read-time: the cell is the session's intent,
