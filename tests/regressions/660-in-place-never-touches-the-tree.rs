@@ -17,8 +17,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
-use crate::mutation_gate::{STUB, Scratch, read, root};
+use crate::mutation_gate::read;
 
+#[cfg(unix)]
+use crate::mutation_gate::{STUB, Scratch, root};
 #[cfg(unix)]
 use std::process::Command;
 
