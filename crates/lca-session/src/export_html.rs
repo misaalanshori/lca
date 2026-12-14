@@ -2,8 +2,26 @@
 //! hidden-message toggle), self-contained (inline style, script, and
 //! images), offline by construction. The renderer is pure and
 //! deterministic, so the golden test pins it byte for byte.
+//!
+//! # A tool card carries both its views (gh #404 slice 1)
+//!
+//! The page used to print a tool call and its result as two unrelated rows, so
+//! the reader could not tell which outcome answered which call and had no way to
+//! go from a one-line summary to the whole output. Each call is now one card: a
+//! `<details>`/`<summary>` pair that carries the collapsed body and the expanded
+//! body at once, with `open` naming the state the interface had when the export
+//! ran ([`HtmlView::expanded`]). No script is involved: the closed card hides
+//! `.view-expanded` and the open one hides `.view-collapsed`, so a page saved to
+//! a disk and opened offline still toggles.
+//!
+//! The two bodies are produced by a **reduced** variant of the transcript
+//! renderer, not by the transcript itself: `lca-session` has no `lca-ui`
+//! dependency and no terminal. What it drops, stated so nobody has to guess:
+//! markdown rendering, syntax highlighting inside fenced blocks, the
+//! width-aware wrapping, and every ANSI role the terminal paints with. What it
+//! keeps is the record's own text, in order, escaped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lca_protocol::Record;
 
@@ -16,15 +34,36 @@ pub struct HtmlImage {
     pub bytes: Vec<u8>,
 }
 
+/// What the reader saw when they exported (gh #404 slice 1).
+///
+/// The page is a reader's artifact: it should open the way the session looked.
+/// Both halves are the interface's knowledge, not the log's - the session log
+/// deliberately does not record view state - so the caller passes them in and
+/// [`HtmlView::default`] is the honest "nobody told me" answer: every card
+/// collapsed, and the stylesheet's own fallback colours.
+#[derive(Debug, Clone, Default)]
+pub struct HtmlView {
+    /// The CSS custom properties the page defines, as `(name, value)` in the
+    /// order the theme produced them (`pageBg`, `cardBg`, ...). Empty means the
+    /// stylesheet's literals are used, which is a readable dark page.
+    pub theme_vars: Vec<(String, String)>,
+    /// The call ids whose tool cards were open in the interface at export time.
+    /// A card here renders `open`; every other card renders collapsed.
+    pub expanded: BTreeSet<String>,
+}
+
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'&' => out.push_str("&amp;"),
-            b'<' => out.push_str("&lt;"),
-            b'>' => out.push_str("&gt;"),
-            b'"' => out.push_str("&quot;"),
-            _ => out.push(byte as char),
+    // Chars, not bytes: this walked `text.bytes()` and pushed `byte as char`,
+    // so every non-ASCII byte became its own Latin-1 codepoint and an exported
+    // transcript of CJK, Cyrillic, or emoji text was mojibake (gh #404 slice 1).
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
         }
     }
     out
@@ -35,13 +74,33 @@ fn escape(text: &str) -> String {
 struct Row {
     id: String,
     label: String,
-    class: &'static str,
+    class: String,
     body: String,
     hidden: bool,
+    /// A tool card: the row's element is a `<details>` and `open` is its
+    /// initial state. `None` renders a plain `<article>` as before.
+    open: Option<bool>,
 }
 
 fn preview(text: &str) -> String {
     text.chars().take(48).collect()
+}
+
+/// The head of a multi-line text: its first non-empty line, clipped, with a
+/// count of what is not shown. This is the collapsed view's whole job.
+fn head(text: &str) -> String {
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let first = lines.next().unwrap_or("");
+    let rest = lines.count();
+    let clipped: String = first.chars().take(160).collect();
+    let elided = first.chars().count() > 160;
+    match (elided, rest) {
+        (_, 0) if !elided => clipped,
+        (true, 0) => format!("{clipped}…"),
+        (false, 1) => format!("{clipped} (1 more line)"),
+        (false, n) => format!("{clipped} ({n} more lines)"),
+        (true, n) => format!("{clipped}… ({n} more lines)"),
+    }
 }
 
 fn image_tag(image: &HtmlImage) -> String {
@@ -56,17 +115,138 @@ fn image_tag(image: &HtmlImage) -> String {
     )
 }
 
+/// One tool card's markup: the summary line plus both views (gh #404 slice 1).
+///
+/// `outcome` is the `ToolResult` that answers this call, when the log has one.
+/// Its absence is a fact, not an error - a turn that was interrupted or is still
+/// streaming leaves a call with no result - so the card says `running` rather
+/// than pretending the tool produced nothing.
+fn tool_card(
+    name: &str,
+    arguments: Option<&str>,
+    outcome: Option<&Record>,
+    attachments: &BTreeMap<String, HtmlImage>,
+) -> (String, String) {
+    let (status, content, truncated, exit_code, duration_ms, images) = match outcome {
+        Some(Record::ToolResult {
+            status,
+            content,
+            truncated,
+            exit_code,
+            duration_ms,
+            images,
+            ..
+        }) => (
+            Some(*status),
+            content.as_deref(),
+            *truncated,
+            *exit_code,
+            *duration_ms,
+            images.as_slice(),
+        ),
+        _ => (None, None, false, None, None, &[][..]),
+    };
+    let state = status.map_or("running", lca_protocol::ToolResultStatus::as_str);
+    let text = content.unwrap_or("[no output]");
+    let mut meta: Vec<String> = vec![state.to_string()];
+    if let Some(code) = exit_code {
+        meta.push(format!("exit {code}"));
+    }
+    if let Some(ms) = duration_ms {
+        meta.push(format!("{:.1} s", ms as f64 / 1000.0));
+    }
+    if truncated {
+        meta.push("result truncated".to_string());
+    }
+    let mut images_html = String::new();
+    for hash in images {
+        if let Some(image) = attachments.get(hash) {
+            images_html.push_str(&image_tag(image));
+        }
+    }
+    let collapsed = if status.is_some() {
+        format!(
+            "<div class=\"view view-collapsed\"><p>{}</p></div>",
+            escape(&head(text))
+        )
+    } else {
+        "<div class=\"view view-collapsed\"><p>running - no result was written</p></div>"
+            .to_string()
+    };
+    // The arguments are the call's; an orphan result has none, and an empty
+    // block would read as "the call carried no arguments" rather than "the call
+    // is not in this log".
+    let args_block = arguments.map_or_else(String::new, |arguments| {
+        format!("<pre class=\"tool-args\">{}</pre>", escape(arguments))
+    });
+    let meta_line = format!("<p class=\"tool-meta\">{}</p>", escape(&meta.join(" · ")));
+    let expanded = format!(
+        "<div class=\"view view-expanded\">{args_block}\
+         <pre class=\"tool-output\">{}</pre>{}{}</div>",
+        escape(text),
+        images_html,
+        meta_line
+    );
+    let preview: String = arguments.unwrap_or_default().chars().take(80).collect();
+    let summary = format!(
+        "<summary><span class=\"tool-name\">{}</span> \
+         <span class=\"tool-state tool-{}\">{}</span> \
+         <span class=\"tool-args-preview\">{}</span></summary>",
+        escape(name),
+        state,
+        escape(state),
+        escape(&preview)
+    );
+    (
+        format!("{summary}{collapsed}{expanded}"),
+        format!("message-tool tool-{state}"),
+    )
+}
+
+/// The sidebar label for a tool card: the name, and the state when it is not a
+/// plain success, so a reader scanning the list sees the failure.
+fn tool_label(name: &str, outcome: Option<&Record>) -> String {
+    match outcome {
+        Some(Record::ToolResult { status, .. })
+            if *status != lca_protocol::ToolResultStatus::Ok =>
+        {
+            format!("tool: {name} ({})", status.as_str())
+        }
+        None => format!("tool: {name} (running)"),
+        _ => format!("tool: {name}"),
+    }
+}
+
 /// Render the records to one self-contained page. Text content is the
 /// transcript's text in order; `display: false` records hide behind
 /// the toggle; unknown hashes leave the stub text standing.
+///
+/// A tool call and its result become one card (gh #404 slice 1); the card opens
+/// when its call id is in [`HtmlView::expanded`]. The theme's colours arrive as
+/// CSS custom properties and are written into a `:root` block; with none, the
+/// stylesheet's own literals (a readable dark page) apply.
 pub fn render_html(
     title: &str,
     records: &[Record],
     attachments: &BTreeMap<String, HtmlImage>,
+    view: &HtmlView,
 ) -> String {
+    // Which outcome answers which call, by call id. A result keeps its own card
+    // when no call claims it (an orphan is data - the log is append-only).
+    let mut answers: HashMap<&str, usize> = HashMap::new();
+    for (index, record) in records.iter().enumerate() {
+        if let Record::ToolResult { call_id, .. } = record {
+            answers.entry(call_id.as_str()).or_insert(index);
+        }
+    }
+    let mut claimed: BTreeSet<usize> = BTreeSet::new();
     let mut rows: Vec<Row> = Vec::new();
     for (index, record) in records.iter().enumerate() {
         let id = format!("m{index}");
+        if claimed.contains(&index) {
+            // Already printed inside its call's card.
+            continue;
+        }
         match record {
             Record::User {
                 content,
@@ -82,9 +262,10 @@ pub fn render_html(
                 rows.push(Row {
                     id,
                     label: format!("you: {}", preview(content)),
-                    class: "message-user",
+                    class: "message-user".to_string(),
                     body,
                     hidden: false,
+                    open: None,
                 });
             }
             Record::Assistant { content, .. } => {
@@ -110,56 +291,53 @@ pub fn render_html(
                 rows.push(Row {
                     id,
                     label: format!("assistant: {}", preview(&text)),
-                    class: "message-assistant",
+                    class: "message-assistant".to_string(),
                     body,
                     hidden: false,
+                    open: None,
                 });
             }
             Record::ToolCall {
-                name, arguments, ..
-            } => rows.push(Row {
-                id,
-                label: format!("tool: {name}"),
-                class: "message-tool-call",
-                body: format!(
-                    "<p><code>{}</code> <code>{}</code></p>",
-                    escape(name),
-                    escape(arguments)
-                ),
-                hidden: false,
-            }),
-            Record::ToolResult {
-                content,
-                images,
-                truncated,
+                call_id,
+                name,
+                arguments,
                 ..
             } => {
-                let mut body = format!(
-                    "<p>{}</p>",
-                    escape(content.as_deref().unwrap_or("[no output]"))
-                );
-                if *truncated {
-                    body.push_str("<p>[result truncated]</p>");
+                let at = answers.get(call_id.as_str()).copied();
+                if let Some(at) = at {
+                    claimed.insert(at);
                 }
-                for hash in images {
-                    if let Some(image) = attachments.get(hash) {
-                        body.push_str(&image_tag(image));
-                    }
-                }
+                let outcome = at.and_then(|at| records.get(at));
+                let (body, class) = tool_card(name, Some(arguments), outcome, attachments);
                 rows.push(Row {
                     id,
-                    label: "tool result".to_string(),
-                    class: "message-tool-result",
+                    label: tool_label(name, outcome),
+                    class,
                     body,
                     hidden: false,
+                    open: Some(view.expanded.contains(call_id)),
+                });
+            }
+            Record::ToolResult { call_id, .. } => {
+                // No call claimed this result; render it as its own card under
+                // the call id so nothing the log holds is dropped.
+                let (body, class) = tool_card(call_id.as_str(), None, Some(record), attachments);
+                rows.push(Row {
+                    id,
+                    label: tool_label(call_id.as_str(), Some(record)),
+                    class,
+                    body,
+                    hidden: false,
+                    open: None,
                 });
             }
             Record::Compaction { summary, .. } => rows.push(Row {
                 id,
                 label: "compaction summary".to_string(),
-                class: "message-compaction",
+                class: "message-compaction".to_string(),
                 body: format!("<p>{}</p>", escape(summary)),
                 hidden: true,
+                open: None,
             }),
             Record::CustomMessage {
                 custom_type,
@@ -169,9 +347,10 @@ pub fn render_html(
             } => rows.push(Row {
                 id,
                 label: custom_type.clone(),
-                class: "message-custom",
+                class: "message-custom".to_string(),
                 body: format!("<p>{}</p>", escape(content)),
                 hidden: !display,
+                open: None,
             }),
             _ => {}
         }
@@ -195,17 +374,39 @@ pub fn render_html(
         // stylesheet's `.message-*` selectors. The base `message` marker, the
         // row's own class, and the hidden marker are three separate tokens.
         let hidden_class = if row.hidden { " message-hidden" } else { "" };
-        main.push_str(&format!(
-            "<article id=\"{}\" class=\"message {}{}\">{}</article>",
-            escape(&row.id),
-            row.class,
-            hidden_class,
-            row.body
-        ));
+        match row.open {
+            // Gh #404 slice 1: a tool card is a `<details>`, so the toggle is
+            // the element's own and needs no script. `open` is the state the
+            // interface had at export time.
+            Some(open) => main.push_str(&format!(
+                "<details id=\"{}\" class=\"message {}{}\"{}>{}</details>",
+                escape(&row.id),
+                row.class,
+                hidden_class,
+                if open { " open" } else { "" },
+                row.body
+            )),
+            None => main.push_str(&format!(
+                "<article id=\"{}\" class=\"message {}{}\">{}</article>",
+                escape(&row.id),
+                row.class,
+                hidden_class,
+                row.body
+            )),
+        }
+    }
+    let mut theme = String::new();
+    if !view.theme_vars.is_empty() {
+        theme.push_str(":root{");
+        for (name, value) in &view.theme_vars {
+            theme.push_str(&format!("--{}:{};", escape(name), escape(value)));
+        }
+        theme.push('}');
     }
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<title>{}</title>\n<style>{}</style>\n</head>\n<body>\n<header><h1>{}</h1><label><input type=\"checkbox\" id=\"toggle-hidden\"/> show hidden messages</label></header>\n<nav id=\"sidebar\">{}</nav>\n<main>{}</main>\n<script>{}</script>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<title>{}</title>\n<style>{}{}</style>\n</head>\n<body>\n<header><h1>{}</h1><label><input type=\"checkbox\" id=\"toggle-hidden\"/> show hidden messages</label></header>\n<nav id=\"sidebar\">{}</nav>\n<main>{}</main>\n<script>{}</script>\n</body>\n</html>\n",
         escape(title),
+        theme,
         STYLE,
         escape(title),
         sidebar,
@@ -216,16 +417,39 @@ pub fn render_html(
 
 /// The page style: sidebar left, transcript right, hidden rows
 /// collapsed until the toggle shows them.
-const STYLE: &str = "body{font-family:system-ui,sans-serif;display:grid;grid-template-columns:220px 1fr;gap:1rem;margin:0}\
-header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;padding:.5rem 1rem;border-bottom:1px solid #ccc}\
-#sidebar{padding:1rem;overflow:auto;border-right:1px solid #ccc;max-height:100vh}\
+///
+/// Every colour is a `var()` with a literal fallback (gh #404 slice 1): the
+/// theme's own values arrive as a `:root` block from the interface, and a page
+/// exported by a caller that has no theme still gets the readable dark pair the
+/// fallbacks spell out. The card rules are what make the toggle work with no
+/// script: a closed `<details>` hides `.view-expanded`, an open one hides
+/// `.view-collapsed`.
+const STYLE: &str = "body{font-family:system-ui,sans-serif;display:grid;grid-template-columns:220px 1fr;gap:1rem;margin:0;background:var(--pageBg,#18181e);color:var(--text,#e6e6e6)}\
+header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;padding:.5rem 1rem;border-bottom:1px solid var(--border,#4a4a52);background:var(--infoBg,#3c3728)}\
+#sidebar{padding:1rem;overflow:auto;border-right:1px solid var(--border,#4a4a52);max-height:100vh}\
 #sidebar a{display:block;padding:.25rem 0;color:inherit;text-decoration:none}\
 main{padding:1rem;max-width:60rem}\
-article{border-bottom:1px solid #eee;padding:.5rem 0}\
+article,details{border-bottom:1px solid var(--border,#4a4a52);padding:.5rem 0;display:block}\
 article img{max-width:100%}\
+.message-user{background:var(--userBg,#2c2d37);color:var(--userText,#e6e6e6);padding:.5rem}\
+.message-compaction,.message-custom{color:var(--muted,#9a9a9a)}\
+.message-tool{background:var(--toolBg,#1e1e24)}\
+.message-tool.tool-ok{background:var(--toolOkBg,#1e1e24)}\
+.message-tool.tool-error,.message-tool.tool-denied,.message-tool.tool-timeout{background:var(--toolErrBg,#3c2828)}\
+.message-tool>summary{cursor:pointer;list-style:revert}\
+.tool-name,.tool-state{font-weight:600}\
+.tool-error .tool-state,.tool-denied .tool-state,.tool-timeout .tool-state{color:var(--toolErrInk,#f5777a)}\
+.tool-ok .tool-state{color:var(--toolOkInk,#38be81)}\
+.tool-running .tool-state{color:var(--muted,#9a9a9a)}\
+.tool-args-preview{color:var(--muted,#9a9a9a)}\
+.message-tool:not([open]) .view-expanded{display:none}\
+.message-tool[open] .view-collapsed{display:none}\
+pre{overflow-x:auto;white-space:pre-wrap;margin:.25rem 0}\
+.tool-output{color:var(--text,#e6e6e6)}\
+.tool-meta{color:var(--muted,#9a9a9a);font-size:.9em}\
 .message-hidden{display:none}\
 body.show-hidden .message-hidden{display:block}\
-code{background:#f4f4f4;padding:.1rem .3rem}";
+code{background:var(--infoBg,#3c3728);padding:.1rem .3rem}";
 
 /// The hidden-message toggle: one checkbox, one class.
 const SCRIPT: &str = "document.getElementById('toggle-hidden').addEventListener('change',function(e){document.body.classList.toggle('show-hidden',e.target.checked);});";
@@ -318,7 +542,17 @@ impl SessionStore {
     /// export (gh #57): the same records (audit-filtered alike),
     /// attachments inlined as data URLs. Missing files resolve to
     /// their stub text, never an error.
-    pub fn export_html(&self, session: &Session, options: ExportOptions) -> Result<PathBuf> {
+    ///
+    /// `view` is what the interface saw (gh #404 slice 1): the theme's colours
+    /// and the tool cards that were open. A caller with no interface - `lca
+    /// export --html` from a script - passes [`HtmlView::default`], and the page
+    /// then opens every card collapsed in the stylesheet's fallback colours.
+    pub fn export_html(
+        &self,
+        session: &Session,
+        options: ExportOptions,
+        view: &HtmlView,
+    ) -> Result<PathBuf> {
         let mode = if options.audit {
             ViewMode::Audit
         } else {
@@ -357,7 +591,7 @@ impl SessionStore {
             .meta(session)
             .map(|meta| meta.title)
             .unwrap_or_else(|_| session.id().to_string());
-        let html = render_html(&title, &records, &images);
+        let html = render_html(&title, &records, &images, view);
         let out = session.dir().join("export.html");
         write_atomic(&out, html.as_bytes())?;
         Ok(out)

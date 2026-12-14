@@ -315,6 +315,45 @@ name a role that is not in the vocabulary, it is **skipped** rather
 than fatal, so a theme written against a newer LCA still loads in an
 older one - only a malformed *value* for a known role is an error.
 
+## Export colours
+
+An exported HTML transcript paints itself from the theme it was exported under
+(gh #404 slice 1), so a dark session does not open as a white page with dark
+text. A theme file may pin the page's three surfaces in an `[export]` table:
+
+```toml
+[colors]
+userMessageBg = "#343541"
+
+[export]
+pageBg = "#18181e"   # the page behind everything
+cardBg = "#1e1e24"   # a tool card, a message bubble
+infoBg = "#3c3728"  # the header, a notice, inline code
+```
+
+Absent keys are **derived from `userMessageBg`**, by pi's rule and its exact
+factors: relative luminance above 0.5 means a light theme (page = band × 0.96,
+card = the band itself, info = red +10, green +5, blue −20); below it, a dark one
+(page = band × 0.7, card = band × 0.85, info = red +20, green +15, blue
+unchanged). A theme that names no `userMessageBg` at all (`plain`, and `system`
+on a terminal that answered nothing) exports pi's literal dark surfaces,
+`#18181e` / `#1e1e24` / `#3c3728`.
+
+The page prints with the theme's own roles for ink (`text`, `muted`, `accent`,
+`border`, `userMessageBg`/`userMessageText`, the three `tool*Bg` and the
+`success`/`error` state inks), and body text is checked against the surface it
+lands on: a theme's `text` is kept when it clears the WCAG AA body floor (4.5:1)
+against the page and replaced with neutral ink when it does not - which is what
+keeps a pinned white page in a dark theme readable. `""` (the vocabulary's
+terminal default) means "derive it" here, because a page has no terminal to fall
+back to. A malformed `[export]` value refuses the file like a malformed role
+would, and says which key.
+
+The colours a page carries are the **resolved** ones for the session that
+exported it: a 256-colour terminal exports the lowered palette (the colours the
+reader actually saw), while `lca export --html` from a script resolves the
+configured theme at truecolor.
+
 ## Model metadata overrides
 
 `~/.lca/models.toml` fixes per-model metadata without a release (gh

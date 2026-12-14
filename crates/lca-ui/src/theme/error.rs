@@ -49,6 +49,18 @@ pub enum ThemeError {
         /// The value, verbatim, so the user can find it.
         value: String,
     },
+    /// A theme file's `[export]` value is not a string (gh #404 slice 1).
+    ExportNotAString {
+        /// The key as the file spelled it (`pageBg`, ...).
+        key: String,
+    },
+    /// A theme file's `[export]` value does not parse as a colour (gh #404).
+    ExportColor {
+        /// The key as the file spelled it.
+        key: String,
+        /// The value, verbatim.
+        value: String,
+    },
     /// **This crate's own fallback table is broken** (gh #387 gap 5).
     ///
     /// A programming defect, never the user's: `theme::parse` reports it
@@ -71,6 +83,12 @@ impl std::fmt::Display for ThemeError {
             Self::RoleNotAString { role } => write!(f, "role `{}` is not a string", role.key()),
             Self::InvalidColor { role, value } => {
                 write!(f, "role `{}` has an invalid color `{value}`", role.key())
+            }
+            Self::ExportNotAString { key } => {
+                write!(f, "export colour `{key}` is not a string")
+            }
+            Self::ExportColor { key, value } => {
+                write!(f, "export colour `{key}` has an invalid color `{value}`")
             }
             Self::TokenTable(reason) => write!(f, "{reason}"),
         }

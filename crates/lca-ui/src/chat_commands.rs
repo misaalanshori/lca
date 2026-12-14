@@ -207,6 +207,24 @@ impl Chat {
         Action::Continue
     }
 
+    /// Record what an export needs from this interface (gh #404 slice 1): the
+    /// tool cards the reader has open and the live theme's colour variables.
+    ///
+    /// Called when `/export` is dispatched, because the two facts are the
+    /// interface's alone (the session log deliberately keeps no view state), and
+    /// the host writes the page. The expansion asked of the transcript is the
+    /// **effective** one - a card's own override over the global Ctrl+O - so a
+    /// card the reader opened exports open even after a global collapse.
+    fn refresh_export_view(&self) {
+        let view = crate::state::ExportView {
+            expanded: self.transcript.expanded_call_ids(),
+            theme_vars: crate::theme::css_vars(&self.theme),
+        };
+        if let Ok(mut cell) = self.world.options.export_view.lock() {
+            *cell = view;
+        }
+    }
+
     /// Dispatch a slash command line.
     pub(crate) fn dispatch_command(&mut self, line: &str) -> Action {
         // Gh #635: every command acts on the conversation the reader is in.
@@ -219,6 +237,13 @@ impl Chat {
         let mut parts = command_line.splitn(2, ' ');
         let name = parts.next().unwrap_or("").to_string();
         let argument = parts.next().unwrap_or("").to_string();
+        // Gh #404 slice 1: `/export` is answered by the host, and what the page
+        // must carry (open cards, live colours) only this side knows. Snapshot
+        // it here, at the one moment the reader asked, rather than keeping a
+        // cell in sync on every toggle.
+        if name == "export" {
+            self.refresh_export_view();
+        }
         // gh #43: pi's `/skill:name` colon form routes like the space
         // form (`/skill name`), so both reach the host's `skill` command.
         // Only the `skill` head splits: other commands keep their colons.

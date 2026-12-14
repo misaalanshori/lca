@@ -581,3 +581,52 @@ fn the_persisted_children_fill_a_card_with_no_live_rows() {
         "both persisted children show: {out:?}"
     );
 }
+
+// Verifies: gh #404 slice 1 - a replayed tool card keeps the record's call id, so
+// an export of a **resumed** session can name the cards the reader has open.
+// Found in a real pane: the replay path dropped the id, so every card in the
+// session a reader actually exports came out collapsed however they had it.
+#[test]
+fn a_replayed_card_keeps_its_call_id_for_the_export() {
+    use lca_protocol::Record;
+    let records = vec![
+        Record::ToolCall {
+            v: 1,
+            ts: 0,
+            id: "a-call0".to_string(),
+            parent: None,
+            call_id: "call-1".to_string(),
+            name: "read".to_string(),
+            arguments: r#"{"path":"a.rs"}"#.to_string(),
+            source: lca_protocol::ToolSource::Builtin,
+        },
+        Record::ToolResult {
+            v: 1,
+            ts: 0,
+            id: "a-result0".to_string(),
+            parent: None,
+            call_id: "call-1".to_string(),
+            status: lca_protocol::ToolResultStatus::Ok,
+            content: Some("one\ntwo".to_string()),
+            attachment: None,
+            truncated: false,
+            duration_ms: None,
+            exit_code: None,
+            full_output_path: None,
+            nested: Vec::new(),
+            images: Vec::new(),
+        },
+    ];
+    let mut transcript = Transcript::new();
+    transcript.replay_records(&records, None);
+    assert!(
+        transcript.expanded_call_ids().is_empty(),
+        "a replay starts collapsed, like the live path"
+    );
+    transcript.toggle_tools_expanded();
+    assert_eq!(
+        transcript.expanded_call_ids(),
+        vec!["call-1".to_string()],
+        "the open card is named by the record's own call id"
+    );
+}

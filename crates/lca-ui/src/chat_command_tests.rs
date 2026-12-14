@@ -1015,3 +1015,82 @@ fn model_picker_opens_instantly_while_discovery_runs() {
     assert_eq!(picker.models.len(), 1, "the rows filled in");
     assert!(started.load(Ordering::SeqCst), "the hook ran off-thread");
 }
+
+// Verifies: gh #404 slice 1 - `/export` snapshots what the page needs from this
+// side: the call ids whose cards are open (by their *effective* expansion, so a
+// global Ctrl+O counts) and the live theme's colour variables. The host writes
+// the file; this cell is the only way the two facts reach it, and it is written
+// at dispatch rather than kept fresh on every toggle.
+#[test]
+fn slash_export_snapshots_the_open_cards_and_the_live_theme() {
+    use crate::transcript::ToolStatus;
+
+    let mut opts = options();
+    opts.slash_commands = vec!["/export".into()];
+    let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    chat.transcript
+        .start_tool_with_id("read", r#"{"path":"a.rs"}"#, None, Some("call-1".into()));
+    chat.transcript
+        .finish_tool(ToolStatus::Ok, Some("ok".into()));
+    chat.transcript
+        .start_tool_with_id("shell", r#"{"command":"ls"}"#, None, Some("call-2".into()));
+    chat.transcript
+        .finish_tool(ToolStatus::Ok, Some("a.rs".into()));
+
+    // Collapsed: nothing is open, so nothing exports open.
+    chat.dispatch_command("/export");
+    let view = chat
+        .world
+        .options
+        .export_view
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    assert!(view.expanded.is_empty(), "both cards were collapsed");
+    assert!(
+        view.theme_vars
+            .iter()
+            .any(|(name, value)| name == "pageBg" && value.starts_with('#')),
+        "the live theme's colours ride along: {:?}",
+        view.theme_vars
+    );
+
+    // Ctrl+O opens every card; the next export says so.
+    chat.transcript.toggle_tools_expanded();
+    chat.dispatch_command("/export");
+    let view = chat
+        .world
+        .options
+        .export_view
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    assert_eq!(
+        view.expanded,
+        vec!["call-1".to_string(), "call-2".to_string()],
+        "the open cards are named by call id"
+    );
+
+    // A per-card override wins over the global: one card closed by hand stays
+    // closed in the page even while the global default is expanded.
+    let first_card = (0..16)
+        .find(|index| chat.transcript.tool_card_expanded(*index).is_some())
+        .expect("the first tool card's index");
+    assert!(
+        chat.transcript.toggle_entry_tool(first_card),
+        "the click lands"
+    );
+    chat.dispatch_command("/export");
+    let view = chat
+        .world
+        .options
+        .export_view
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    assert_eq!(
+        view.expanded,
+        vec!["call-2".to_string()],
+        "the one card the reader closed is not exported open"
+    );
+}

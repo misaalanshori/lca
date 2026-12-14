@@ -27,6 +27,7 @@ fn chat() -> Chat {
             context_window: Arc::new(std::sync::Mutex::new(0)),
             thinking: Arc::new(Mutex::new(None)),
             theme: "auto".to_string(),
+            export_view: Default::default(),
             theme_extra_dirs: Vec::new(),
             themes: lca_ui::theme::THEMES
                 .iter()

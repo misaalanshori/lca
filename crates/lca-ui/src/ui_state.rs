@@ -206,6 +206,7 @@ mod tests {
             context_window: Arc::new(std::sync::Mutex::new(0)),
             thinking: Arc::new(std::sync::Mutex::new(None)),
             theme: "auto".to_string(),
+            export_view: Default::default(),
             theme_extra_dirs: Vec::new(),
             themes: crate::theme::THEMES.iter().map(|s| s.to_string()).collect(),
             initial_lines: Vec::new(),

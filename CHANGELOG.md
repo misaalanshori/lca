@@ -7,6 +7,30 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **An exported session page carries the views the reader saw, under the theme's
+  colours** (gh #404 slice 1, `/export html`). Each tool call and the result that
+  answers it are now **one card** instead of two unrelated rows: a
+  `<details>`/`<summary>` pair that names the tool, its state (`ok`, `error`,
+  `denied`, `timeout`, or `running` when the turn ended with no result written)
+  and an argument preview, and carries **both** views - the collapsed one (the
+  result's first line and a count of the rest) and the expanded one (full
+  arguments, full text, images, exit code, duration). The `open` attribute is the
+  state the interface had when the export ran, keyed by call id, so a card the
+  reader had expanded exports expanded and the rest export collapsed; `lca export
+  --html` has no interface and collapses everything. The toggle is the element
+  itself, so it needs no script and works offline.
+
+  The page paints itself from the export-time theme: fourteen CSS custom
+  properties (`--pageBg`, `--cardBg`, `--infoBg`, `--text`, `--muted`, `--accent`,
+  `--border`, `--userBg`, `--userText`, `--toolBg`/`--toolOkBg`/`--toolErrBg`,
+  `--toolOkInk`/`--toolErrInk`) with a readable dark fallback under every `var()`.
+  The three page surfaces derive from `userMessageBg`'s luminance by pi's factors
+  (light: 0.96 / band / +10+5−20; dark: 0.7 / 0.85 / +20+15), unless the theme
+  pins them in a new `[export]` section (`pageBg`/`cardBg`/`infoBg`) - documented
+  in [`docs/configuration.md`](docs/configuration.md#export-colours). A theme that
+  names no colours exports pi's dark surfaces and derives its ink from the page's
+  own lightness, so the pair is readable by construction.
+
 - **`/resume`'s search reaches the conversation** (gh #395 slice 5). A query now
   matches a session's **messages** (user and assistant text) as well as its title,
   id, labels and project, so a session whose title says nothing is findable by
@@ -52,6 +76,21 @@ Dates are UTC.
   `Ctrl+R` (the highlighted row) run through one seam.
 
 ### Fixed
+- **An exported page could not execute a session's markup, lost every non-ASCII
+  character, and could make a request it should not** (gh #404 slice 1). Text was
+  escaped by *byte* and re-pushed as a Latin-1 codepoint, so every CJK, Cyrillic
+  or emoji character in a transcript exported as mojibake; escaping now walks
+  characters, so the text round-trips exactly. The self-containment and escaping
+  promises are now guarded by rows of their own (`an_export_is_self_contained`,
+  `a_session_containing_markup_is_escaped`): no external URL in an attribute, no
+  `<link>`/`@import`/`url(`, one inline script for the hidden-message toggle, and
+  a `<script>` in a message stays text.
+- **A resumed session's tool cards exported collapsed however the reader had
+  them** (gh #404 slice 1, found by the manual pass against a real pane). The
+  replay path dropped each `tool-call` record's `call_id`, so the export had no
+  name for a card's state - and a resumed session is the one a reader exports. The
+  id now rides the replay, so the page opens what the transcript has open.
+
 - **A resumed session is the one the next prompt is written into** (gh #395
   slice 4, found by the manual pass against a real pane). `/resume`'s in-place
   switch moved only the host's current-session cell, and gh #635's per-turn

@@ -96,6 +96,9 @@ impl Ui {
             context_window: self.context_window_cell.clone(),
             thinking: self.thinking_cell.clone(),
             theme: config.ui_theme().unwrap_or("auto").to_string(),
+            // Gh #404 slice 1: the interface writes this when `/export` is
+            // dispatched; the host reads it to write the page.
+            export_view: self.export_view.clone(),
             // R7: themes live with the rest of the agent's data;
             // gh #70 runs add their explicit `--theme` dirs first.
             theme_extra_dirs: crate::invoke::theme_extra_dirs(
@@ -775,6 +778,19 @@ impl Ui {
             .clone()
     }
 
+    /// What the page carries from the interface (gh #404 slice 1): the cards the
+    /// reader had open and the live theme's colours, as the interface last
+    /// snapshotted them at `/export`. A run that never reached the interface
+    /// leaves the cell empty, and the page then opens every card collapsed in
+    /// its stylesheet's own colours.
+    fn html_view(&self) -> lca_session::export_html::HtmlView {
+        let view = crate::lock(&self.export_view).clone();
+        lca_session::export_html::HtmlView {
+            theme_vars: view.theme_vars,
+            expanded: view.expanded.into_iter().collect(),
+        }
+    }
+
     /// `/export [html]`: write the current session out (gh #57).
     /// Plain `/export` writes the JSON; `/export html` adds the
     /// self-contained transcript. The notice names the files.
@@ -787,7 +803,11 @@ impl Ui {
             Err(err) => return CommandEffect::ShowWidget(format!("export failed: {err}")),
         };
         if argument.trim() == "html" {
-            match store.export_html(&session, lca_session::ExportOptions { audit }) {
+            match store.export_html(
+                &session,
+                lca_session::ExportOptions { audit },
+                &self.html_view(),
+            ) {
                 Ok(html) => CommandEffect::ShowWidget(format!(
                     "exported {}\n{}",
                     json.display(),

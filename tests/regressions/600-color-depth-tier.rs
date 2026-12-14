@@ -42,6 +42,7 @@ fn chat_at(depth: ColorDepth, plain: bool) -> Chat {
             context_window: Arc::new(std::sync::Mutex::new(0)),
             thinking: Arc::new(Mutex::new(None)),
             theme: "dark".to_string(),
+            export_view: Default::default(),
             theme_extra_dirs: Vec::new(),
             themes: lca_ui::theme::THEMES
                 .iter()

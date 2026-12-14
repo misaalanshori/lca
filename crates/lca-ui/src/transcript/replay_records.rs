@@ -130,9 +130,23 @@ impl Transcript {
                 // sees top-level calls here. No parent link to consult, and
                 // none needed - the checklist arrives on `ToolResult.nested`
                 // below.
+                //
+                // Gh #404 slice 1: the card keeps the record's call id. Losing it
+                // here cost more than the id: an exported page names a card's
+                // export-time state by call id, so every card in a **resumed**
+                // session - the session a reader actually exports - exported
+                // collapsed no matter what they had open.
                 Record::ToolCall {
-                    name, arguments, ..
-                } => self.start_tool(name.clone(), arguments.clone()),
+                    call_id,
+                    name,
+                    arguments,
+                    ..
+                } => self.start_tool_with_id(
+                    name.clone(),
+                    arguments.clone(),
+                    None,
+                    Some(call_id.clone()),
+                ),
                 Record::ToolResult {
                     status,
                     content,

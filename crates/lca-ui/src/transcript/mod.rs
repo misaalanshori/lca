@@ -440,6 +440,26 @@ impl Transcript {
         true
     }
 
+    /// The call ids of every tool card the reader has open, by the **effective**
+    /// expansion - a card's own override over the global Ctrl+O (gh #404 slice
+    /// 1). An export opens those cards and collapses the rest, which is what
+    /// makes the page open the way the reader left the transcript.
+    ///
+    /// A card with no call id (a `!` run the editor started, a replayed card
+    /// whose record carried none) cannot be named in the export and is skipped:
+    /// the page can only key the state by the id the log has.
+    pub fn expanded_call_ids(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.tool_card_expanded(*index) == Some(true))
+            .filter_map(|(_, entry)| match entry {
+                Entry::Tool { call_id, .. } => call_id.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// A tool card's effective expansion (gh #210): `None` for
     /// anything that is not a showable card.
     pub fn tool_card_expanded(&self, index: usize) -> Option<bool> {

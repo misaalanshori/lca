@@ -15,6 +15,9 @@ pub mod accents;
 // the logo paints fixed brand hexes rather than roles and must lower too.
 pub(crate) mod depth;
 mod error;
+// Gh #404 slice 1: the exported page's colour sheet (the `userMessageBg`
+// luminance rule and the `[export]` theme section).
+pub mod export;
 mod highlight;
 mod palette;
 // Gh #574: resolving a `ui.theme` setting into a palette.
@@ -27,6 +30,7 @@ pub use scheme::{detect_scheme, scheme_from_colorfgbg};
 pub(crate) mod panels;
 
 pub use error::ThemeError;
+pub use export::{ExportOverrides, css_vars};
 pub use highlight::{SyntaxStyles, highlight};
 pub use palette::Palette;
 // Gh #574: the setting-to-palette resolution, split at the ceiling.
@@ -199,6 +203,26 @@ pub enum Color {
     Rgb(u8, u8, u8),
     /// A 256-color palette index.
     Ansi256(u8),
+}
+
+impl Color {
+    /// This colour as RGB bytes, or `None` for the terminal default.
+    ///
+    /// A destination with no terminal - the exported page - needs bytes or
+    /// nothing; `Default` means "whatever the terminal shows", which is not an
+    /// answer a `.html` file can give. A 256-colour index expands through the
+    /// same standard cube the ANSI-16 lowering reads (gh #404 slice 1).
+    #[must_use]
+    pub fn rgb(self) -> Option<lca_tui::engine::colors::RgbColor> {
+        match self {
+            Self::Default => None,
+            Self::Rgb(r, g, b) => Some(lca_tui::engine::colors::RgbColor { r, g, b }),
+            Self::Ansi256(index) => {
+                let (r, g, b) = ansi256_rgb(index);
+                Some(lca_tui::engine::colors::RgbColor { r, g, b })
+            }
+        }
+    }
 }
 
 /// The SGR parameters that select this color on the given channel, or
@@ -396,6 +420,10 @@ pub struct Theme {
     pub palette: Palette,
     /// The theme's name (a built-in, or the file's stem).
     pub name: String,
+    /// The theme file's optional `[export]` surfaces (gh #404 slice 1): what an
+    /// exported page paints behind its content, when the theme pinned it.
+    /// `Default` derives them from `userMessageBg`'s luminance.
+    pub export: ExportOverrides,
     /// Dim text (reasoning, status).
     pub dim: StyleFn,
     /// Bold text.
@@ -485,6 +513,7 @@ impl Theme {
             colored,
             palette,
             name: name.to_string(),
+            export: ExportOverrides::default(),
             color_support,
             dim: if colored { dim } else { identity() },
             bold: if colored { bold } else { identity() },
@@ -509,7 +538,12 @@ impl Theme {
     /// A plain theme stays plain: `colored == false` forces the `None` rung.
     #[must_use]
     pub fn at_support(&self, support: ColorSupport) -> Theme {
-        Self::from_palette_at(&self.name, self.palette.clone(), self.colored, support)
+        let mut theme =
+            Self::from_palette_at(&self.name, self.palette.clone(), self.colored, support);
+        // The file's export surfaces are the theme's, not the rung's: a 256-colour
+        // terminal still exports a truecolor page.
+        theme.export = self.export;
+        theme
     }
 
     /// The colored theme (the dark-terminal palette).

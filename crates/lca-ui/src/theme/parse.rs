@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use super::Theme;
+use super::export::ExportOverrides;
 
 /// Resolve the `ui.theme` setting (S5): `"plain"`, `"auto"`, a built-in
 /// name, or a custom theme file's name. A custom file overlays the detected
@@ -83,9 +84,17 @@ pub fn load_all(
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        return match base.palette.overlay(&text) {
-            Ok((palette, applied)) => {
-                let theme = Theme::from_palette(setting, palette, base.colored);
+        return match base
+            .palette
+            .overlay(&text)
+            .and_then(|(palette, applied)| Ok((palette, applied, ExportOverrides::parse(&text)?)))
+        {
+            Ok((palette, applied, export)) => {
+                let mut theme = Theme::from_palette(setting, palette, base.colored);
+                // Gh #404 slice 1: the file's own page surfaces, when it pinned
+                // them. A malformed one refuses the file above, exactly like a
+                // malformed role.
+                theme.export = export;
                 let notice = format!("theme `{setting}`: {applied} role(s) applied");
                 (theme, Some(notice))
             }

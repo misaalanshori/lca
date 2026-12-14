@@ -717,6 +717,23 @@ pub struct UiHooks {
     pub markdown_transformers: Vec<lca_tui::widgets::markdown::MarkdownTransformer>,
 }
 
+/// What the interface alone knows about the transcript at export time (gh #404
+/// slice 1): which tool cards the reader had open, and the live theme's colour
+/// variables.
+///
+/// A cell, for the same reason `model_label` and `thinking` are cells: the two
+/// owners are different. The interface sees the state; the host writes the
+/// file. The interface fills it when `/export` is dispatched, so it is exact at
+/// the moment it matters and costs nothing on the frames in between.
+#[derive(Debug, Clone, Default)]
+pub struct ExportView {
+    /// Call ids whose tool card was open when the export was asked for.
+    pub expanded: Vec<String>,
+    /// The page's CSS custom properties, as `(name, #rrggbb)` from the live
+    /// theme (`lca_ui::theme::css_vars`).
+    pub theme_vars: Vec<(String, String)>,
+}
+
 /// Static inputs for the interface.
 pub struct UiOptions {
     /// `provider/model` for the status line - a cell, because the
@@ -732,6 +749,10 @@ pub struct UiOptions {
     /// The configured theme setting (`ui.theme`, S5): a built-in name, a
     /// custom theme's name, or `auto` for the detected terminal scheme.
     pub theme: String,
+    /// What `/export`'s HTML page must carry from this interface: the open tool
+    /// cards and the live theme's colours (gh #404 slice 1). The host reads it
+    /// when it writes the page; a host that never exports ignores it.
+    pub export_view: std::sync::Arc<std::sync::Mutex<ExportView>>,
     /// Where custom theme files resolve, in order (gh #70):
     /// explicit `--theme` dirs first, then `<config>/themes` unless
     /// `--no-themes` skipped it.

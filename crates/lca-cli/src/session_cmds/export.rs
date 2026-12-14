@@ -10,8 +10,44 @@
 use std::path::Path;
 
 use lca_session::ExportOptions;
+use lca_session::export_html::HtmlView;
 
 use super::{exit, open_store};
+
+/// What the page carries when the export runs from the command line (gh #404
+/// slice 1).
+///
+/// There is no interface here, so no card is open and the colours come from the
+/// **user's** configuration: `ui.theme` resolved the way the interface resolves
+/// it, at truecolor (the page is not a terminal, so a 256-colour rung would
+/// export indices a browser cannot paint). The project file is deliberately not
+/// read: it is trust-gated (FR-PERM-9), and a file path read for a colour is not
+/// worth widening that gate. With no configured theme this is `auto`, which is
+/// exactly the interface's own default.
+fn html_view(cwd: &Path) -> HtmlView {
+    let user_file = crate::paths::config_file();
+    let setting = lca_config::Config::load(&lca_config::LoadInput {
+        user_file: user_file.exists().then_some(user_file),
+        env: lca_config::collect_env(),
+        headless: true,
+        ..Default::default()
+    })
+    .ok()
+    .and_then(|config| config.ui_theme().map(str::to_string))
+    .unwrap_or_else(|| "auto".to_string());
+    let dirs =
+        crate::invoke::theme_extra_dirs(&crate::CliFlags::default(), cwd, &crate::data_dir());
+    let (theme, _) = lca_ui::theme::load_all_at(
+        &setting,
+        lca_ui::theme::detect_scheme(),
+        &dirs,
+        lca_ui::theme::ColorSupport::Truecolor,
+    );
+    HtmlView {
+        theme_vars: lca_ui::theme::css_vars(&theme),
+        expanded: std::collections::BTreeSet::new(),
+    }
+}
 
 pub(crate) fn export_command(
     cwd: &Path,
@@ -46,7 +82,7 @@ pub(crate) fn export_command(
             };
             println!("{}", json.display());
             if html {
-                match store.export_html(&session, ExportOptions { audit }) {
+                match store.export_html(&session, ExportOptions { audit }, &html_view(cwd)) {
                     Ok(path) => {
                         let shown = match output {
                             Some(dest) => {

@@ -213,6 +213,11 @@ pub(crate) struct Ui {
     /// The live theme setting (E2): the committed `/theme` pick, so
     /// `/settings` agrees with it the way it agrees on `thinking`.
     theme_cell: Arc<Mutex<String>>,
+    /// What `/export html` must carry from the interface (gh #404 slice 1): the
+    /// tool cards the reader had open and the live theme's colours. The
+    /// interface fills it when the command is dispatched; this side only reads
+    /// it, because the transcript and the palette are the interface's.
+    export_view: Arc<Mutex<lca_ui::state::ExportView>>,
     /// The compaction provider backend, behind the one owner every consumer
     /// reads (gh #637). `/reload` installs the fresh value here; nothing keeps
     /// a second `Arc` to move.
@@ -844,6 +849,7 @@ impl Ui {
             context_window_cell: cells.context_window,
             thinking_cell: cells.thinking,
             theme_cell: Arc::new(Mutex::new(theme_setting)),
+            export_view: Arc::new(Mutex::new(lca_ui::state::ExportView::default())),
             backend,
             shutdown: shutdown_flag.clone(),
             pending_attachments: Arc::new(Mutex::new(
