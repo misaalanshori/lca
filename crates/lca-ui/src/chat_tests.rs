@@ -971,6 +971,10 @@ mod resume_stream_tests;
 #[path = "chat_resume_scope_tests.rs"]
 mod resume_scope_tests;
 
+// Gh #395 slice 4: `Ctrl+R` renames the highlighted session in place.
+#[path = "chat_resume_rename_tests.rs"]
+mod resume_rename_tests;
+
 #[path = "chat_tooltip_tests.rs"]
 mod tooltip_tests;
 

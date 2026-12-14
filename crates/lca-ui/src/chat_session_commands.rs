@@ -151,6 +151,69 @@ impl Chat {
         }
     }
 
+    /// Rename the highlighted session in place (`Ctrl+R`, gh #395 slice 4): the
+    /// one place that decides whether a draft becomes a name.
+    ///
+    /// Two answers, and they differ by **who can fix it**:
+    ///
+    /// - a draft that breaks the name rule (empty after trimming, over the cap)
+    ///   stays in the input with the rule on screen, because the reader's own text
+    ///   is the thing to change;
+    /// - a host refusal (the session is not in this folder, the log cannot be
+    ///   written) closes the input and puts the row back, because nothing the
+    ///   reader can type would change it.
+    ///
+    /// On success the row shows the new title **at once** (the batch rule: a local
+    /// edit is authoritative until the store is read back), the store's own
+    /// append endures it (`session-info` plus `meta.json`), and the list is
+    /// re-enumerated because a rename is activity - the session's `modified_ms`
+    /// moved, so its place in the tree may have too.
+    pub(crate) fn commit_resume_rename(&mut self) {
+        let Some(mut picker) = self.world.overlays.take::<ResumePicker>() else {
+            return;
+        };
+        let Some(edit) = picker.rename.clone() else {
+            self.world.overlays.set(picker);
+            return;
+        };
+        let name = match crate::resume::session_name(&edit.draft) {
+            Ok(name) => name,
+            Err(line) => {
+                picker.status = Some(line);
+                self.world.overlays.set(picker);
+                return;
+            }
+        };
+        let Some(rename) = self.world.options.hooks.rename_session.clone() else {
+            picker.cancel_rename();
+            picker.status = Some("renaming is not available in this host - nothing changed".into());
+            self.world.overlays.set(picker);
+            return;
+        };
+        match rename(&edit.id, &name) {
+            Ok(notice) => {
+                picker.rename_committed(&name);
+                self.world.overlays.set(picker);
+                // The tab bar carries the same title (gh #209), so the visible
+                // tab follows a rename of its own session instead of keeping the
+                // name it was opened with.
+                if self.visible_session_id().as_deref() == Some(edit.id.as_str())
+                    && let Some(title) = self.resolve_tab_title(&edit.id)
+                    && let Some(tab) = self.tabs.get_mut(self.active_tab)
+                {
+                    tab.title = title;
+                }
+                self.say(notice);
+                self.refresh_resume_list();
+            }
+            Err(err) => {
+                picker.cancel_rename();
+                picker.status = Some(err);
+                self.world.overlays.set(picker);
+            }
+        }
+    }
+
     /// Open the session picker over the current session (gh #110:
     /// bare `-r` opens here at startup; `/resume` opens here on demand).
     pub fn open_resume_picker(&mut self) {

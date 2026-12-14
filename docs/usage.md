@@ -648,6 +648,12 @@ where it lives, not here: choosing it prints the `lca --session <dir>` command t
 opens it, because this run's workspace root, trust decision and shell are this
 folder's. A session in *this* project opens in place, as always.
 
+`Ctrl+R` renames the highlighted session in place: the row becomes a field seeded
+with its current title, `Enter` saves and `Escape` leaves the row exactly as it was.
+A name is trimmed, cannot be empty, and stops at 120 characters; two sessions may
+share one, because a session's id is what identifies it. `/name` writes the same
+rule through the same store call, so the command and the picker cannot disagree.
+
 `/resume` shows a **tree** when a project has forks (gh #395). A session that was
 forked heads its own block and its descendants hang under it, indented with
 `├─` / `└─` connectors and a `│` column wherever an earlier sibling continues - so

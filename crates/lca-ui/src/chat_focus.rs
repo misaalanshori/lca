@@ -58,6 +58,8 @@ pub(crate) enum Field {
     ModelSearch,
     /// `/resume` search.
     ResumeSearch,
+    /// `/resume`'s inline rename (`Ctrl+R`, gh #395 slice 4).
+    ResumeRename,
     /// The `/extensions` hub filter.
     ExtensionFilter,
     /// `/settings` type-to-search.
@@ -149,8 +151,15 @@ impl Chat {
         {
             return Some(Field::TreeLabel);
         }
-        if self.world.overlays.has::<ResumePicker>() {
-            return Some(Field::ResumeSearch);
+        if let Some(picker) = self.world.overlays.get::<ResumePicker>() {
+            // Gh #395 slice 4: while the rename input is open it owns the caret,
+            // and the search row paints none - one marker per frame, and it sits
+            // beside the field the reader is typing into.
+            return Some(if picker.rename.is_some() {
+                Field::ResumeRename
+            } else {
+                Field::ResumeSearch
+            });
         }
         if let Some(picker) = self.world.overlays.get::<SettingsPicker>() {
             if picker.editing.is_some() {

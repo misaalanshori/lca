@@ -109,8 +109,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Color-coded title/date (named gold, active accent, deleting error) | partial | deleting is the error role; named/active colors not found | `chat_overlays.rs`'s resume branch |
 | Actionable empties | partial | `(no matches)` only; the scope notice names the scope but not the widening key | `chat_overlays.rs` |
 | `Tab` scope toggle (Current-Folder ↔ All) | done | `tab_widens_the_scope_and_the_header_says_which`, `a_row_in_all_scope_names_its_project`, `a_scope_switch_keeps_a_touched_anchor_that_is_still_in_scope`, `a_scope_switch_to_a_list_without_the_anchor_says_it_fell_back`; e2e `e2e_resume_scope_395d` | — |
-| Full-transcript search index (lazy per-session text) | absent | the haystack is title/id/labels only | `resume.rs`, a corpus builder |
-| `Ctrl+R` inline rename with validation | absent | no rename key in the resume branch | `chat_modal_keys.rs`, a `rename_session` hook |
+| Full-transcript search index (lazy per-session text) | absent | the haystack is title/id/labels/project only | `resume.rs`, a corpus builder |
+| `Ctrl+R` inline rename with validation | done | `ctrl_r_renames_in_place_and_enter_commits`, `escape_restores_the_row_byte_identically`, `a_rename_that_races_a_batch_wins`, `the_delete_lock_holds_while_renaming`, `an_empty_rename_is_refused_and_says_the_rule`; e2e `e2e_resume_rename_395d` | — |
 | Responsive hinge panel / detail lens (`width >= 88`) | absent | no second pane in the resume overlay | `chat_overlays.rs`, `render.rs` |
 
 ## #364 — `lca-webkanban`

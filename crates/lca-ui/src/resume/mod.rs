@@ -31,115 +31,6 @@
 //! searchable text, so a query for `│` finds nothing and a title that happens
 //! to contain one is still found by its own words.
 
-use regex::Regex;
-
-use lca_tui::engine::text::{truncate_to_width, visible_width};
-
-/// Which projects the picker lists (gh #395 slice 4).
-///
-/// Pi's `Tab` widens the list from the current folder to every project it knows.
-/// The distinction is a property of the **listing**, not of a row: the same
-/// session appears in both scopes, and only the `all` scope's rows name the
-/// project they belong to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ResumeScope {
-    /// The folder this interface was opened in.
-    #[default]
-    Current,
-    /// Every project in the data home.
-    All,
-}
-
-impl ResumeScope {
-    /// The other scope - what `Tab` switches to.
-    pub fn toggled(self) -> ResumeScope {
-        match self {
-            ResumeScope::Current => ResumeScope::All,
-            ResumeScope::All => ResumeScope::Current,
-        }
-    }
-
-    /// The phrase the header and the notices use.
-    ///
-    /// Words rather than only a glyph or a colour: the scope decides which
-    /// sessions a reader can even see, so it is named on every frame (a plain
-    /// terminal loses a `◉` and keeps a sentence).
-    pub fn label(self) -> &'static str {
-        match self {
-            ResumeScope::Current => "current folder",
-            ResumeScope::All => "all projects",
-        }
-    }
-}
-
-/// The longest session name the interface accepts, in characters (gh #395
-/// slice 4).
-///
-/// A name is painted in a row, a tab title, a notice and an exported page, so it
-/// is bounded rather than trusted: 120 characters is far more than a title a
-/// reader scans and far less than what would make those surfaces useless. The
-/// limit is a **character** count, not bytes, so a name of non-ASCII text is not
-/// refused early.
-pub const MAX_SESSION_NAME: usize = 120;
-
-/// Validate a session name: trimmed, non-empty, bounded, control characters
-/// escaped (gh #395 slice 4).
-///
-/// **One function for the picker's `Ctrl+R` and the `/rename` command**, because
-/// two rules for one field is how the inline input and the command drift apart
-/// (the gh #456 rule). Names are deliberately **not unique**: a session's id is
-/// its identity, two sessions may honestly share a title, and refusing a
-/// duplicate would make a fork's inherited name un-editable.
-///
-/// The error copy says what to do, not what the subsystem called the failure.
-pub fn session_name(input: &str) -> Result<String, String> {
-    let name = crate::state::sanitize_block(input.trim());
-    if name.is_empty() {
-        return Err(
-            "a session name cannot be empty - type a name, or esc to keep the old one".to_string(),
-        );
-    }
-    let chars = name.chars().count();
-    if chars > MAX_SESSION_NAME {
-        return Err(format!(
-            "a session name is at most {MAX_SESSION_NAME} characters - this one is {chars}"
-        ));
-    }
-    Ok(name)
-}
-
-/// The widest the project column may get in the `all` scope (gh #395 slice 4).
-///
-/// A project path is one of the row's right-hand fields, and they never
-/// truncate (see the module doc's budget), so an unbounded path would eat the
-/// title entirely on a narrow pane. The column keeps the deepest components -
-/// the ones that tell two checkouts apart - and marks the cut with `…`.
-const PROJECT_CELLS: usize = 24;
-
-/// Shorten a project path to `max` cells, keeping its **tail**.
-///
-/// The head of a path (`/home/debian/projects/`) is the same for every row and
-/// says nothing; the last component is what distinguishes `lca` from `pi`. A
-/// path that fits is returned unchanged so the common case carries no marker.
-fn shorten_project(project: &str, max: usize) -> String {
-    if visible_width(project) <= max {
-        return project.to_string();
-    }
-    let mut kept = String::new();
-    for c in project.chars().rev() {
-        // One cell is reserved for the marker, and the path's own tail is what
-        // distinguishes two checkouts (`…/projects/lca`).
-        let mut candidate = String::with_capacity(1 + c.len_utf8() + kept.len());
-        candidate.push(c);
-        candidate.push_str(&kept);
-        if visible_width(&candidate) + 1 > max {
-            break;
-        }
-        kept = candidate;
-    }
-    format!("…{kept}")
-}
-
 /// One session row the picker shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
@@ -210,377 +101,77 @@ pub struct SessionBatch {
     pub done: bool,
 }
 
-/// One parsed query term.
-#[derive(Debug, Clone)]
-enum Term {
-    /// `re:<pattern>`; `None` when the pattern did not compile.
-    Regex(Option<Regex>),
-    /// A case-insensitive substring (quoted phrase or bare word).
-    Substring(String),
-}
-
-/// Split a query into terms, honoring quoted phrases and the `re:` prefix.
+/// Which projects the picker lists (gh #395 slice 4).
 ///
-/// An unclosed quote falls back to plain whitespace tokenization (pi's
-/// graceful fallback), so a half-typed `"foo` still searches for `"foo`
-/// rather than matching nothing.
-fn parse_query(query: &str) -> Vec<Term> {
-    let mut terms = Vec::new();
-    let mut buffer = String::new();
-    let mut quoted = false;
-    for c in query.chars() {
-        match c {
-            '"' if !quoted => {
-                quoted = true;
-            }
-            '"' if quoted => {
-                quoted = false;
-                if !buffer.is_empty() {
-                    terms.push(Term::Substring(buffer.to_lowercase()));
-                    buffer.clear();
-                }
-            }
-            c if c.is_whitespace() && !quoted => {
-                if !buffer.is_empty() {
-                    terms.push(term_for(&buffer));
-                    buffer.clear();
-                }
-            }
-            c => buffer.push(c),
-        }
-    }
-    if !buffer.is_empty() {
-        // An unclosed quote is not special: treat the remainder as one term.
-        terms.push(term_for(&buffer));
-    }
-    terms
+/// Pi's `Tab` widens the list from the current folder to every project it knows.
+/// The distinction is a property of the **listing**, not of a row: the same
+/// session appears in both scopes, and only the `all` scope's rows name the
+/// project they belong to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResumeScope {
+    /// The folder this interface was opened in.
+    #[default]
+    Current,
+    /// Every project in the data home.
+    All,
 }
 
-fn term_for(token: &str) -> Term {
-    let Some(pattern) = token.strip_prefix("re:") else {
-        return Term::Substring(token.to_lowercase());
-    };
-    // `re:/foo/` and `re:foo` are both accepted; the slashes are optional.
-    let pattern = pattern
-        .strip_prefix('/')
-        .and_then(|rest| rest.strip_suffix('/'))
-        .unwrap_or(pattern);
-    Term::Regex(Regex::new(&format!("(?i){pattern}")).ok())
-}
-
-/// Whether one session matches the query (all terms must match).
-pub fn session_matches(entry: &SessionEntry, query: &str) -> bool {
-    let terms = parse_query(query);
-    if terms.is_empty() {
-        return true;
-    }
-    let haystack =
-        format!("{} {} {}", entry.title, entry.id, entry.labels.join(" ")).to_lowercase();
-    terms.iter().all(|term| match term {
-        Term::Substring(needle) => haystack.contains(needle.as_str()),
-        Term::Regex(Some(regex)) => regex.is_match(&haystack),
-        Term::Regex(None) => false,
-    })
-}
-
-/// The indices of the entries that match, in the caller's order (newest
-/// first when the caller lists newest first).
-pub fn filter_sessions(entries: &[SessionEntry], query: &str) -> Vec<usize> {
-    entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| session_matches(entry, query))
-        .map(|(index, _)| index)
-        .collect()
-}
-
-/// One node of the shape the picker paints (gh #395): the entry index, its depth,
-/// and whether it is the last child of its parent.
-///
-/// The prefix is *derived* at paint time rather than stored, because the connector
-/// depends on the ancestors' sibling states - a row's own `last` is not enough to
-/// know whether its parent's column continues.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TreeNode {
-    /// Index into the picker's `entries`.
-    pub entry: usize,
-    /// Nesting depth (0 for a root).
-    pub depth: usize,
-    /// Whether this is the last child of its parent (draws `└─` instead of `├─`).
-    pub last: bool,
-}
-
-/// The entry index a count of subtree activity: the newest `modified_ms` anywhere
-/// below it, the node itself included (gh #395).
-///
-/// A parent sorting by its own last write would sink a family whose work happened
-/// one level deeper - which, after two forks, is exactly where the user's recent
-/// work is.
-fn subtree_activity(entries: &[SessionEntry], children: &[Vec<usize>], node: usize) -> u64 {
-    let mut newest = entries.get(node).map_or(0, |entry| entry.modified_ms);
-    for child in &children[node] {
-        newest = newest.max(subtree_activity(entries, children, *child));
-    }
-    newest
-}
-
-/// Build the tree rows (gh #395): roots in subtree-activity order, each followed by
-/// its descendants depth-first.
-///
-/// # The two guards
-///
-/// **A dangling parent is a root.** A session whose `parent` names a session that is
-/// not in the list is still resumable, so it must get a row - at the top, ordered by
-/// its own activity. Hiding it would lose work silently.
-///
-/// **A cycle is broken, not looped.** Two sessions naming each other, or one naming
-/// itself, would recurse forever. `visited` makes every session appear exactly once:
-/// the first cycle member reached becomes a root and the rest hang off it. That is a
-/// *shape* degradation, never a hang - which is the trade the picker must make,
-/// because a hanging picker is worse than the flat list it replaced.
-fn build_tree(entries: &[SessionEntry]) -> Vec<TreeNode> {
-    let len = entries.len();
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); len];
-    // A parent is only a parent if it is in the list *and* it is not this node:
-    // otherwise the edge is dropped and the child is a root.
-    let mut is_child = vec![false; len];
-    for (index, entry) in entries.iter().enumerate() {
-        let Some(parent) = entry.parent.as_deref() else {
-            continue;
-        };
-        if parent == entry.id {
-            continue;
-        }
-        if let Some(parent_index) = entries.iter().position(|other| other.id == parent) {
-            children[parent_index].push(index);
-            is_child[index] = true;
+impl ResumeScope {
+    /// The other scope - what `Tab` switches to.
+    pub fn toggled(self) -> ResumeScope {
+        match self {
+            ResumeScope::Current => ResumeScope::All,
+            ResumeScope::All => ResumeScope::Current,
         }
     }
 
-    // Break any remaining cycle: walk each node's ancestor chain; a node that
-    // reaches itself is inside a cycle, and the first such node reached in document
-    // order is promoted to a root so the chain below it terminates.
-    for index in 0..len {
-        if !is_child[index] {
-            continue;
-        }
-        let mut seen = vec![false; len];
-        let mut cursor = index;
-        loop {
-            if seen[cursor] {
-                // `index` is in a cycle; cut the edge that points at it.
-                let parent_id = entries[index].parent.clone();
-                if let Some(parent_index) = parent_id
-                    .as_deref()
-                    .and_then(|id| entries.iter().position(|other| other.id == id))
-                {
-                    children[parent_index].retain(|child| *child != index);
-                }
-                is_child[index] = false;
-                break;
-            }
-            seen[cursor] = true;
-            let Some(parent) = entries[cursor].parent.as_deref() else {
-                break;
-            };
-            match entries.iter().position(|other| other.id == parent) {
-                Some(parent_index) if parent_index != cursor => cursor = parent_index,
-                _ => break,
-            }
+    /// The phrase the header and the notices use.
+    ///
+    /// Words rather than only a glyph or a colour: the scope decides which
+    /// sessions a reader can even see, so it is named on every frame (a plain
+    /// terminal loses a `◉` and keeps a sentence).
+    pub fn label(self) -> &'static str {
+        match self {
+            ResumeScope::Current => "current folder",
+            ResumeScope::All => "all projects",
         }
     }
-
-    // Order every sibling list by subtree activity, then by id so equal activity is
-    // deterministic - the list must not reshuffle between opens.
-    let activity: Vec<u64> = (0..len)
-        .map(|index| subtree_activity(entries, &children, index))
-        .collect();
-    for list in children.iter_mut() {
-        list.sort_by(|a, b| {
-            activity[*b]
-                .cmp(&activity[*a])
-                .then_with(|| entries[*a].id.cmp(&entries[*b].id))
-        });
-    }
-
-    // Roots: every node with no parent edge, in the same order.
-    let mut roots: Vec<usize> = (0..len).filter(|index| !is_child[*index]).collect();
-    roots.sort_by(|a, b| {
-        activity[*b]
-            .cmp(&activity[*a])
-            .then_with(|| entries[*a].id.cmp(&entries[*b].id))
-    });
-
-    let mut out = Vec::with_capacity(len);
-    // Depth-first, so a block is contiguous. An explicit stack rather than
-    // recursion: the `visited` set is the cycle guard, and an iterative walk cannot
-    // overflow on a pathological chain either.
-    let mut stack: Vec<(usize, usize, bool)> = roots
-        .into_iter()
-        .rev()
-        .map(|root| (root, 0usize, true))
-        .collect();
-    let mut visited = vec![false; len];
-    while let Some((node, depth, last)) = stack.pop() {
-        if visited[node] {
-            continue;
-        }
-        visited[node] = true;
-        out.push(TreeNode {
-            entry: node,
-            depth,
-            last,
-        });
-        let kids = &children[node];
-        for (position, child) in kids.iter().enumerate().rev() {
-            let is_last = position + 1 == kids.len();
-            stack.push((*child, depth + 1, is_last));
-        }
-    }
-    // A node made unreachable by a broken cycle still deserves a row.
-    for (index, seen) in visited.iter().enumerate() {
-        if !seen {
-            out.push(TreeNode {
-                entry: index,
-                depth: 0,
-                last: true,
-            });
-        }
-    }
-    out
 }
 
-/// The connector prefix for a tree row (gh #395): the ancestor columns, then `├─`
-/// or `└─` for the row itself.
+/// The longest session name the interface accepts, in characters (gh #395
+/// slice 4).
 ///
-/// `ancestors_last` is one flag per ancestor level: `true` where that ancestor was
-/// the last of its siblings, which means no sibling follows it and the column under
-/// it is blank rather than `│`. Getting this wrong is the classic tree bug - a bar
-/// drawn under a finished block makes two families look like one.
-fn connector(ancestors_last: &[bool], last: bool) -> String {
-    connector_capped(ancestors_last, last, usize::MAX)
-}
+/// A name is painted in a row, a tab title, a notice and an exported page, so it
+/// is bounded rather than trusted: 120 characters is far more than a title a
+/// reader scans and far less than what would make those surfaces useless. The
+/// limit is a **character** count, not bytes, so a name of non-ASCII text is not
+/// refused early.
+mod query;
+mod row;
+mod tree;
 
-/// [`connector`] within a cell budget (gh #395 slice 2).
+pub use query::{filter_sessions, session_matches};
+pub use row::{MAX_SESSION_NAME, search_row_with, session_name};
+pub use tree::TreeNode;
+
+use row::{RowShape, compose_row};
+use tree::{build_tree, connector};
+
+/// An in-place rename (gh #395 slice 4): the highlighted row becomes a text
+/// field, `Enter` commits, `Escape` puts the row back.
 ///
-/// Every connector cell is one column wide (`│`, `├`, `─`, `└`, space), so the
-/// arithmetic is in cells and the budget can be applied while composing rather
-/// than by truncating a finished string - which would cut the branch glyph off
-/// first, the one part that says "this row is a child".
-///
-/// When the budget is short, the **branch** is kept and the leading ancestor
-/// columns collapse into `… ` (the reader keeps the depth hint and the parent
-/// column nearest the row). Below the branch's own three cells there is no
-/// prefix at all.
-fn connector_capped(ancestors_last: &[bool], last: bool, max: usize) -> String {
-    let branch = if last { "└─ " } else { "├─ " };
-    let full = 3 * ancestors_last.len() + 3;
-    if full <= max {
-        let mut out = String::new();
-        for ancestor_is_last in ancestors_last {
-            out.push_str(if *ancestor_is_last { "   " } else { "│  " });
-        }
-        out.push_str(branch);
-        return out;
-    }
-    if max < 3 {
-        return String::new();
-    }
-    // Room after the branch for `… ` plus whole columns.
-    let room = max - 3;
-    if room < 2 {
-        return branch.to_string();
-    }
-    let kept = ((room - 2) / 3).min(ancestors_last.len());
-    let mut out = String::from("… ");
-    for ancestor_is_last in &ancestors_last[ancestors_last.len() - kept..] {
-        out.push_str(if *ancestor_is_last { "   " } else { "│  " });
-    }
-    out.push_str(branch);
-    out
-}
-
-/// The row's fixed left furniture: `" > "` or `"   "` (cursor cell + pads).
-const CURSOR_CELLS: usize = 3;
-/// The title's floor before the indent and the fields have taken their share
-/// (pi's own floor, `session-selector.ts`: `Math.max(10, availableForMsg)`).
-const TITLE_FLOOR: usize = 10;
-
-/// One painted row's tree furniture (gh #395 slice 2): the entry, its depth,
-/// the ancestor columns, and whether it is its parent's last child.
+/// Keyed by **id**, like the delete confirm, and for the same reason: a batch can
+/// land while the reader is typing, and an edit that followed a row *index* could
+/// commit the typed name onto a different session. The draft starts as the
+/// session's current title (pi's `renamеInput.setValue`), so the reader edits what
+/// they see rather than retyping it - and an empty field is refused rather than
+/// silently meaning "clear the title".
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct RowShape {
-    /// Index into the picker's `entries`.
-    entry: usize,
-    /// Nesting depth (0 for a root, and for every row of a flat search).
-    depth: usize,
-    /// One flag per ancestor below the root: `true` where that ancestor was the
-    /// last of its siblings (its column is blank, not `│`).
-    columns: Vec<bool>,
-    /// Whether this row is its parent's last child (`└─` rather than `├─`).
-    last: bool,
-}
-
-/// Compose one row: cursor, capped indent, title (the only part that truncates),
-/// bookmark marks, and the right-hand fields (gh #395 slice 2).
-///
-/// The budget order is the module doc's: fields first, then the indent's third,
-/// then the title. `inner` is the frame's inner width (the picker passes
-/// [`crate::render::picker_inner_width`]), so a row is never painted wider than
-/// the box that holds it and the painter never has to cut the fields away.
-fn compose_row(shape: &RowShape, entry: &SessionEntry, selected: bool, inner: usize) -> String {
-    let cursor = if selected { '>' } else { ' ' };
-    // The `all` scope's project column rides the right-hand fields (gh #395
-    // slice 4) so two sessions with the same name are distinguishable at a
-    // glance. It is capped, because the fields never truncate and a whole path
-    // would leave the title nothing on a narrow pane.
-    let right = match entry.project.as_deref() {
-        Some(project) => format!(
-            "{} ({} messages, {})",
-            shorten_project(project, PROJECT_CELLS),
-            entry.messages,
-            entry.age
-        ),
-        None => format!("({} messages, {})", entry.messages, entry.age),
-    };
-    let marks = if entry.labels.is_empty() {
-        String::new()
-    } else {
-        format!(" [{}]", entry.labels.join(", "))
-    };
-    let right_cells = visible_width(&right) + 1; // the separating space
-    let fixed = CURSOR_CELLS + right_cells + visible_width(&marks);
-    // The indent may take at most a third of the row, and never so much that the
-    // title loses its floor.
-    let indent_budget = (inner / 3).min(inner.saturating_sub(fixed + TITLE_FLOOR));
-    let prefix = if shape.depth == 0 {
-        String::new()
-    } else {
-        connector_capped(&shape.columns, shape.last, indent_budget)
-    };
-    let title_room = inner.saturating_sub(fixed + visible_width(&prefix));
-    let title = truncate_to_width(&entry.title, title_room, "…", false);
-    format!(" {cursor} {prefix}{title}{marks} {right}")
-}
-
-/// The picker's search row with the scope right-aligned (gh #395 slice 4).
-///
-/// `left` is the painter's caret-composed search field - the painter owns the IME
-/// marker, so this function only places the padding and the label. The scope is
-/// state, not text the reader typed: it must be on screen on every frame, because
-/// the two scopes show different sessions and the rows alone cannot say which one
-/// is up. The query is what gives way if the row is short (its last cells hold the
-/// caret, so cutting it would move the caret); the label is cut instead, and a
-/// truncated `scope: all proj…` still names itself.
-pub fn search_row_with(left: &str, label: &str, inner: usize) -> String {
-    let left_width = visible_width(left);
-    let room = inner.saturating_sub(left_width);
-    if room <= 1 {
-        return left.to_string();
-    }
-    let label = truncate_to_width(label, room - 1, "…", false);
-    let gap = inner.saturating_sub(left_width + visible_width(&label));
-    format!("{left}{}{label}", " ".repeat(gap))
+pub struct RenameEdit {
+    /// The session being renamed, by id.
+    pub id: String,
+    /// What has been typed so far.
+    pub draft: String,
 }
 
 /// The open `/resume` picker.
@@ -610,6 +201,22 @@ pub struct ResumePicker {
     /// nearest neighbour: the reader asked for a different list, so the top of
     /// the new one is the predictable answer, and they are told why.
     scope_anchor: Option<(String, String)>,
+    /// The rename in progress, if any (gh #395 slice 4). While this is set the
+    /// picker is a **one-field form**: every key goes to the draft or to
+    /// `Enter`/`Escape`, so the delete keys and the cursor keys are dead - the key
+    /// lock the delete confirm established, one mode deeper, because a rename that
+    /// could delete a session or move to another row would be a destructive
+    /// question disguised as a text field.
+    pub rename: Option<RenameEdit>,
+    /// A committed rename the store has not been read back for yet (gh #395 slice
+    /// 4): `(id, title)`.
+    ///
+    /// A batch produced **before** the write landed carries the old title, and it
+    /// can arrive after the commit - so the local edit stays authoritative until a
+    /// snapshot agrees with it (or the row is gone). That is the whole race rule,
+    /// in one field; `apply_batch` reconciles it before the view is rebuilt, so the
+    /// tree, the filter and the row all see the new title.
+    pending_rename: Option<(String, String)>,
     /// The indices into `entries` that match, in order.
     pub matches: Vec<usize>,
     /// The highlighted row (an index into `matches`).
@@ -662,6 +269,8 @@ impl ResumePicker {
             scope: ResumeScope::Current,
             status: None,
             scope_anchor: None,
+            rename: None,
+            pending_rename: None,
             matches,
             selected: 0,
             confirming: None,
@@ -687,6 +296,8 @@ impl ResumePicker {
             scope: ResumeScope::Current,
             status: None,
             scope_anchor: None,
+            rename: None,
+            pending_rename: None,
             matches: Vec::new(),
             selected: 0,
             confirming: None,
@@ -722,6 +333,12 @@ impl ResumePicker {
         let old_row = self.selected;
         let anchor = if self.touched { self.anchor() } else { None };
         self.entries = batch.entries;
+        // The race rule before the view is rebuilt (gh #395 slice 4): a snapshot
+        // produced before a rename landed carries the old title, and the reader
+        // watched it change. Forcing it here means the tree, the filter and the row
+        // all read the same title - reconciling after `rebuild` would filter the
+        // session by a name the row no longer shows.
+        self.reconcile_rename();
         self.processed = batch.processed;
         self.total = Some(batch.total);
         self.done = batch.done;
@@ -787,6 +404,7 @@ impl ResumePicker {
             .flatten();
         self.scope = scope;
         self.status = None;
+        self.rename = None;
         self.entries.clear();
         self.matches.clear();
         self.tree.clear();
@@ -796,6 +414,96 @@ impl ResumePicker {
         self.done = false;
         self.confirming = None;
         self.pending_anchor = None;
+    }
+
+    /// Begin renaming the highlighted session (gh #395 slice 4). `false` when no
+    /// row is highlighted, or when a delete confirm owns the keyboard.
+    ///
+    /// Entering is a **touch**: the reader has named a row, so the batches that
+    /// land while they type re-anchor on that session instead of on the top row.
+    pub fn begin_rename(&mut self) -> bool {
+        if self.confirming.is_some() {
+            return false;
+        }
+        let Some(entry) = self.selected_entry() else {
+            return false;
+        };
+        let edit = RenameEdit {
+            id: entry.id.clone(),
+            draft: entry.title.clone(),
+        };
+        self.touch();
+        self.rename = Some(edit);
+        true
+    }
+
+    /// Append typed text or a paste to the draft (gh #395 slice 4).
+    pub fn rename_type(&mut self, text: &str) {
+        if let Some(edit) = self.rename.as_mut() {
+            edit.draft.push_str(text);
+        }
+    }
+
+    /// Delete the last character of the draft.
+    pub fn rename_backspace(&mut self) {
+        if let Some(edit) = self.rename.as_mut() {
+            edit.draft.pop();
+        }
+    }
+
+    /// Delete the word before the end of the draft - the composer's boundary, the
+    /// same one the search box's `Ctrl+Backspace` uses.
+    pub fn rename_word_kill(&mut self) {
+        if let Some(edit) = self.rename.as_mut() {
+            let chars: Vec<char> = edit.draft.chars().collect();
+            let start = lca_tui::engine::text::word_start_before(&chars, chars.len());
+            edit.draft = chars[..start].iter().collect();
+        }
+    }
+
+    /// Leave the rename input without changing anything (gh #395 slice 4).
+    ///
+    /// `Escape` is **byte-identical** to the row before `Ctrl+R` by construction,
+    /// not by a saved copy: the draft lives here, the row is painted from
+    /// `entries`, and nothing writes to `entries` until the host accepts.
+    pub fn cancel_rename(&mut self) {
+        self.rename = None;
+    }
+
+    /// Show an accepted rename at once (gh #395 slice 4): the row carries the new
+    /// title now, and stays authoritative over the snapshots produced before the
+    /// write landed.
+    pub fn rename_committed(&mut self, name: &str) {
+        let Some(edit) = self.rename.take() else {
+            return;
+        };
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == edit.id) {
+            entry.title = name.to_string();
+        }
+        self.pending_rename = Some((edit.id, name.to_string()));
+        // The title is part of what a query matches, so the filtered view is
+        // rebuilt; the anchor is the session, so the cursor does not move.
+        self.refilter();
+    }
+
+    /// Keep a committed rename authoritative over a snapshot produced before the
+    /// write landed, and retire the override when the store agrees (gh #395 slice
+    /// 4). A row that has left the listing retires it too - there is nothing left
+    /// for the local title to describe.
+    fn reconcile_rename(&mut self) {
+        let Some((id, title)) = self.pending_rename.clone() else {
+            return;
+        };
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) else {
+            self.pending_rename = None;
+            return;
+        };
+        if entry.title == title {
+            // The store caught up: from here its word is the truth again.
+            self.pending_rename = None;
+        } else {
+            entry.title.clone_from(&title);
+        }
     }
 
     /// The scope phrase the picker's header shows (gh #395 slice 4).
@@ -814,6 +522,7 @@ impl ResumePicker {
         let old_row = self.selected;
         let anchor = self.anchor().filter(|held| held != id);
         self.entries.retain(|entry| entry.id != id);
+        self.reconcile_rename();
         self.total = self.total.map(|total| total.saturating_sub(1));
         self.rebuild();
         if !self.touched {
@@ -1041,6 +750,8 @@ impl ResumePicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lca_tui::engine::text::visible_width;
+    use row::shorten_project;
 
     fn entries() -> Vec<SessionEntry> {
         vec![

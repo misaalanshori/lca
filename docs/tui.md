@@ -418,6 +418,49 @@ command that opens it where it lives (`lca --session <dir>`, shell-quoted) inste
 a row that does nothing. This is a documented divergence from pi, whose interface
 follows a session's own folder.
 
+**`Ctrl+R` renames the highlighted session in place (gh #395 slice 4).** The row
+becomes a text field seeded with its current title, so the reader edits what they
+see rather than retyping it; the caret rides the draft and the IME anchor follows it
+(`Field::ResumeRename`, the gh #397 rule: one marker per frame, beside the field the
+reader is typing into - the search row paints none while this is open). The field is
+the search box's own model: **append**, `Backspace` deletes a character,
+`Ctrl+Backspace` deletes a word (the composer's boundary, `word_start_before`), and
+there is no left/right cursor movement yet - the picker's fields are append-only,
+which is why the caret sits at the end of the draft.
+
+| key | while the input is open |
+|---|---|
+| printable keys, a paste | append to the draft |
+| `Backspace`, `Ctrl+Backspace` | delete a character, delete a word |
+| `enter` | **commit**: validate, then write through the host's by-id `rename_session` |
+| `esc` | **cancel**: the row is byte-identically what it was (the draft never touched `entries`) |
+| anything else | swallowed - `Ctrl+D` does not arm a delete, the arrows do not move the cursor off the session, `Tab` does not swap the list |
+
+The name rule is **one function** (`resume::session_name`), shared with `/rename`,
+because two rules for one field is how the two drift apart: the name is **trimmed**,
+**non-empty**, at most **120 characters**, and control characters are escaped
+(`\x1b`) rather than stored raw - a name is painted in rows, tab titles, notices and
+exported pages. Duplicate names are **allowed**: a session's id is its identity, two
+sessions may honestly share a title, and refusing a duplicate would make a fork's
+inherited title un-editable. A committed rename lands as the store's own
+`session-info` record plus `meta.json` (`SessionStore::rename`), not a rewritten file.
+
+Two failure paths, split by **who can fix it**: a draft that breaks the rule stays in
+the input with the sentence on screen (the reader's text is the thing to change); a
+host refusal (that session is not in this folder) closes the input and puts the row
+back, because nothing the reader can type would change it. Either way the one-line
+status under the search box says what happened.
+
+**A rename outranks a batch produced before it.** The write is on disk when the hook
+returns, but a snapshot already in flight carries the *old* title for that id and can
+land after it. So the picker keeps the committed `(id, title)` until a snapshot
+**agrees** with it, and forces it onto the row meanwhile - before the view is
+rebuilt, so the tree, the filter and the row all read the same name. Once a snapshot
+carries the new title the override retires and the store's word is the truth again.
+The list is then re-enumerated (a rename is activity: `modified_ms` moved, so the
+session's place in the tree may have too), and a rename of the visible tab's session
+updates the tab title with it.
+
 **The row budget.** Rows are composed by the picker at the frame's own inner width
 (`render::picker_inner_width`), and the budget gives way in exactly one order:
 

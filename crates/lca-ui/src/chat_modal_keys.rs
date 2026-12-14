@@ -851,6 +851,43 @@ impl Chat {
         // The `/resume` picker owns the keyboard while open (R2): a search
         // box where up/down navigate and printable keys edit the query.
         if let Some(mut picker) = self.world.overlays.take::<ResumePicker>() {
+            // A rename owns the keyboard while it is open (gh #395 slice 4): the
+            // row is a one-field form, so `Ctrl+D`/`Ctrl+Backspace` must not arm a
+            // delete, the arrows must not move the cursor off the session being
+            // edited, and `Tab` must not swap the list under the draft. That is
+            // the delete confirm's key lock one level deeper, and for the same
+            // reason: an act with a second meaning is how a session goes missing.
+            if picker.rename.is_some() {
+                match key {
+                    Some("enter") => {
+                        // Validation and the store call live in one Chat method,
+                        // so the picker goes back before it runs.
+                        self.world.overlays.set(picker);
+                        self.commit_resume_rename();
+                    }
+                    Some("escape") => {
+                        picker.cancel_rename();
+                        self.world.overlays.set(picker);
+                    }
+                    Some("backspace") => {
+                        picker.rename_backspace();
+                        self.world.overlays.set(picker);
+                    }
+                    // The word kill the search box has, applied to the draft: with
+                    // the input open it cannot mean "delete this session".
+                    Some("ctrl+backspace") => {
+                        picker.rename_word_kill();
+                        self.world.overlays.set(picker);
+                    }
+                    _ => {
+                        if let Some(text) = printable(data).or_else(|| paste_text(data)) {
+                            picker.rename_type(&text);
+                        }
+                        self.world.overlays.set(picker);
+                    }
+                }
+                return Some(Action::Continue);
+            }
             // A delete confirm owns **every** key until it resolves (gh #75,
             // gh #395): `enter` deletes, `escape` keeps, and anything else is
             // swallowed rather than becoming a second action - a destructive
@@ -929,6 +966,16 @@ impl Chat {
                 // transcript loses its floor.
                 Some("ctrl+d") => {
                     self.request_resume_delete(&mut picker);
+                    self.world.overlays.set(picker);
+                }
+                // Gh #395 slice 4: `Ctrl+R` renames the highlighted row in place.
+                // Refused while a delete confirm is up (that lock is above, so the
+                // key never reaches here) and on a list with no rows.
+                Some("ctrl+r") => {
+                    if !picker.begin_rename() {
+                        self.world.overlays.set(picker);
+                        return Some(Action::Continue);
+                    }
                     self.world.overlays.set(picker);
                 }
                 // Gh #395: `Ctrl+Backspace` deletes only while the search box is

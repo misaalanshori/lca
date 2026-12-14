@@ -7,6 +7,24 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`Ctrl+R` renames a session in place in `/resume`** (gh #395 slice 4). The row
+  becomes a text field seeded with the current title - caret and IME anchor
+  included (`Field::ResumeRename`) - with `Enter` to save and `Escape` to leave the
+  row byte-identically as it was. It is the search box's field model: append,
+  `Backspace`, and the composer's `Ctrl+Backspace` word kill; the arrows, `Tab` and
+  `Ctrl+D` are swallowed, so a rename can never arm a delete or move the cursor off
+  the session being edited (and a pending delete confirm still swallows `Ctrl+R`).
+  The name rule is one function shared with `/rename` - trimmed, non-empty, at most
+  120 characters, control characters escaped, duplicates allowed because ids are the
+  identity - and it is written through `SessionStore::rename` (the `session-info`
+  record plus `meta.json`), never by rewriting a file. A draft that breaks the rule
+  stays in the field with the sentence on screen; a host refusal closes it and says
+  why. A snapshot produced before the write landed carries the old title, so the
+  committed name is authoritative until a snapshot agrees with it, and the list is
+  then re-enumerated because a rename is activity. The `rename_session` hook takes
+  the session **id** now, so `/rename` (the visible tab's session) and the picker's
+  `Ctrl+R` (the highlighted row) run through one seam.
+
 - **`/resume` widens to every project with `Tab`, and each row names its own**
   (gh #395 slice 4). The header says `scope: current folder` or `scope: all
   projects` in words, right-aligned on the search row, and in the wide scope a

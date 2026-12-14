@@ -52,6 +52,9 @@ pub(crate) fn save_hint(
 /// picker's alone, so they ride here rather than in the shared filter hint.
 const HINT_RESUME: &str =
     "↑↓ move · enter open · tab scope · ctrl+r rename · ctrl+d delete · esc close";
+/// The rename input's own compass (gh #395 slice 4): every other key is dead while
+/// it is open, so the legend names only the three that do something.
+const HINT_RESUME_RENAME: &str = "type the name · enter save · esc cancel";
 /// The cells the tree's cursor prefix takes from a row (`" > "`).
 const TREE_ROW_INSET: usize = 3;
 const HINT_TREE: &str = "↑↓ move · ←/→ fold · alt+←/→ branch · s summarize · f filter · e label · enter show · esc close";
@@ -448,6 +451,20 @@ impl Chat {
             for (row, index) in picker.matches.iter().enumerate() {
                 let entry = &picker.entries[*index];
                 let cur = if row == picker.selected { '>' } else { ' ' };
+                // Gh #395 slice 4: the row being renamed **is** a text field - the
+                // draft replaces its title, the caret rides the draft (the IME
+                // anchor follows it, `Field::ResumeRename`), and the fields it had
+                // stay on the line so the reader still knows which session it is.
+                if let Some(edit) = picker.rename.as_ref().filter(|edit| edit.id == entry.id) {
+                    let prefix = format!(" {cur} rename: ");
+                    body.push(self.caret_row(
+                        &prefix,
+                        &edit.draft,
+                        "",
+                        crate::chat_focus::Field::ResumeRename,
+                    ));
+                    continue;
+                }
                 // gh #75: the confirming row asks inline (same row
                 // count, so the hit map holds), and it is matched by **id** so a
                 // list rebuilt under the prompt cannot move the question to
@@ -481,7 +498,11 @@ impl Chat {
                 height,
                 "resume",
                 &body,
-                HINT_RESUME,
+                if picker.rename.is_some() {
+                    HINT_RESUME_RENAME
+                } else {
+                    HINT_RESUME
+                },
                 &self.theme,
                 (!picker.matches.is_empty())
                     .then_some(2 + usize::from(loading.is_some()) + picker.selected),
