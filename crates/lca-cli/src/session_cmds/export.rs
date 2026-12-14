@@ -24,7 +24,7 @@ use super::{exit, open_store};
 /// read: it is trust-gated (FR-PERM-9), and a file path read for a colour is not
 /// worth widening that gate. With no configured theme this is `auto`, which is
 /// exactly the interface's own default.
-fn html_view(cwd: &Path) -> HtmlView {
+fn html_view(cwd: &Path, flags: &crate::CliFlags) -> HtmlView {
     let user_file = crate::paths::config_file();
     let setting = lca_config::Config::load(&lca_config::LoadInput {
         user_file: user_file.exists().then_some(user_file),
@@ -35,8 +35,10 @@ fn html_view(cwd: &Path) -> HtmlView {
     .ok()
     .and_then(|config| config.ui_theme().map(str::to_string))
     .unwrap_or_else(|| "auto".to_string());
-    let dirs =
-        crate::invoke::theme_extra_dirs(&crate::CliFlags::default(), cwd, &crate::data_dir());
+    // The run's own flag layer (gh #404 slice 1): `--theme <dir>` and
+    // `--no-themes` say where a custom theme resolves, so the page honours them
+    // exactly as the interface does.
+    let dirs = crate::invoke::theme_extra_dirs(flags, cwd, &crate::data_dir());
     let (theme, _) = lca_ui::theme::load_all_at(
         &setting,
         lca_ui::theme::detect_scheme(),
@@ -55,6 +57,7 @@ pub(crate) fn export_command(
     audit: bool,
     html: bool,
     output: Option<&Path>,
+    flags: &crate::CliFlags,
 ) -> i32 {
     let Ok((store, _)) = open_store() else {
         return exit::INTERNAL;
@@ -82,7 +85,7 @@ pub(crate) fn export_command(
             };
             println!("{}", json.display());
             if html {
-                match store.export_html(&session, ExportOptions { audit }, &html_view(cwd)) {
+                match store.export_html(&session, ExportOptions { audit }, &html_view(cwd, flags)) {
                     Ok(path) => {
                         let shown = match output {
                             Some(dest) => {
