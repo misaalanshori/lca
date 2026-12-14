@@ -481,6 +481,70 @@ old id and the next prompt was written into the session the reader had just left
 without the fix). A switch now sets the visible tab's id and title to the session it
 entered - which is also what puts a resumed session under the live-tab delete guard.
 
+**Search reaches the conversation (gh #395 slice 5).** A query matches a row's
+metadata - title, id, labels, project - **and the session's messages** (user and
+assistant text, in log order; reasoning, tool calls and tool results are the
+transcript, not the conversation, and compaction summaries are not indexed either).
+Each field is tested **separately**, so a term never matches across a field
+boundary; a `re:` pattern is compiled **once per rebuild** rather than once per row
+per keystroke.
+
+**A row that matched only in its conversation shows the line that matched**, with
+the hit in context, in the cells its title would have used:
+
+    > …plan the migration of the session store… (12 messages, 3h)
+
+That is the snippet choice, and the reason for it: a row that appears for a reason
+the reader cannot see is what makes full-text search feel random, and a *count*
+("3 matches") would say how many without saying where. The snippet stops at the message's own
+boundaries - it never runs the previous message's tail into the match - collapses
+its whitespace to one row, and marks a cut with `…` only on the side that was cut.
+A row that matched a metadata field keeps its title: the term is already visible
+in it, and the title is the better label.
+
+**The index is lazy, batched, and never in the way.** Nothing is read when the
+picker opens. When a query arrives, the sessions the query could match (every row
+in scope) are handed to the host, which reads their logs on its own thread and
+sends one session per chunk **through the same channel as the listing** - so the
+poll drains both, the interface waits on neither, and a new start still replaces
+the receiver. Rules that fall out of that:
+
+- **the query is answered immediately** from metadata, and each chunk re-answers it
+  as the text arrives: a text match appears when its session is indexed, and the set
+  only grows (text only *adds* to a haystack). Nothing blocks on the store; the
+  header explains the growth with `Indexing 42/180`, which counts the sessions this
+  pass was asked for, exactly as `Loading n/m` counts the listing's;
+- **one pass at a time**, started only once the listing is complete: a pass started
+  from a half-arrived list would cover the rows that are in and be replaced by the
+  next chunk's pass, stranding its ids. What a pass did not deliver is asked for
+  again when the next one starts, so "still missing" is the only state and nothing
+  stays pending forever;
+- **a frame's work is bounded by bytes, not by the producer's speed**: an index
+  chunk is a whole session, so the poll applies at most four of them per frame
+  (versus 32 listing batches), and a burst of chunks is absorbed and re-filtered
+  **once**, not once per chunk. That is what keeps a keystroke from queueing behind
+  a large store;
+- **the index remembers a version, not a time**: each session's text is stored with
+  the listing's `modified_ms` for that row. The next listing snapshot carries the
+  current stamp, so a session that grew since it was indexed is **re-read on the
+  next query** - a cached index that outlived its session's file would be a search
+  that lies. The limit is honest: a session that grows *while the picker is open*
+  is noticed when the listing is refreshed (a delete, a rename, a scope switch) or
+  the picker reopened, because the listing is the only thing carrying the stamp;
+- **a session whose log cannot be read indexes as empty** and is skipped: one
+  corrupt or moved log is a session the query cannot see into, not a failed search.
+  It is not retried until its stamp changes;
+- the text is **capped at its most recent 128 KiB**, on a character boundary: the
+  index holds it twice (as written, and folded for matching) and every keystroke
+  scans it, so a hundred-megabyte session would make the whole list lag. Older
+  turns stay findable by title, id, labels and project. The text is dropped when a
+  listing snapshot no longer carries the session, so a delete cannot keep a
+  megabyte alive.
+
+The grammar is unchanged, including its fallback: an **unclosed quote** is a term,
+not an error, so `"migra` searches for `"migra` and finds `"migration"` in a
+message rather than showing nothing.
+
 **The row budget.** Rows are composed by the picker at the frame's own inner width
 (`render::picker_inner_width`), and the budget gives way in exactly one order:
 

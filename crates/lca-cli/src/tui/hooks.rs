@@ -565,6 +565,9 @@ impl Ui {
             session_list: Some(self.session_list()),
             start_session_stream: Some(self.start_session_stream()),
             poll_session_stream: Some(self.poll_session_stream()),
+            // Gh #395 slice 5: the conversation index, lazily, through the same
+            // channel and poll as the listing.
+            session_index: Some(self.session_index()),
             switch_session: Some(self.switch_session()),
             // Gh #395 slice 4: a row from another project is named by the
             // command that opens it there, not by a switch this run cannot make.

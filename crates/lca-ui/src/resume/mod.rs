@@ -99,6 +99,47 @@ pub struct SessionBatch {
     pub entries: Vec<SessionEntry>,
     /// Whether the enumeration finished.
     pub done: bool,
+    /// Conversation text an **index pass** read (gh #395 slice 5). Empty for a
+    /// listing pass.
+    pub texts: Vec<SessionText>,
+    /// Whether this batch belongs to the **text index** pass rather than the
+    /// listing (gh #395 slice 5). The two share one channel and one poll - that is
+    /// what keeps a frame's work in one place - so `processed`/`total` count one
+    /// pass at a time and this flag says which pass the picker is painting.
+    pub index: bool,
+}
+
+/// One session's conversation, as an index pass read it (gh #395 slice 5).
+///
+/// The text is **user and assistant messages only**, in log order: the
+/// conversation a reader would search. Reasoning, tool calls and tool results are
+/// not messages and are not indexed (their text belongs to the transcript, not to
+/// the conversation). A session whose log could not be read arrives as an empty
+/// text - skipped, never a failed query - and is not retried until its listing
+/// stamp changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionText {
+    /// The session the text belongs to.
+    pub id: String,
+    /// The conversation, or empty when the log could not be read.
+    pub text: String,
+}
+
+/// One session's indexed conversation (gh #395 slice 5).
+///
+/// Two copies of the same text, on purpose: `lower` is folded once at intake so a
+/// keystroke never lowercases a megabyte per row, and `original` is what the
+/// snippet is cut from (a lowercased snippet would read wrong). pi keeps the same
+/// pair (`allMessagesText` plus its lowercased cache).
+#[derive(Debug, Clone)]
+struct IndexedText {
+    /// The listing stamp the text was read for: the `SessionEntry::modified_ms` of
+    /// the row the pass was asked about.
+    modified_ms: u64,
+    /// The conversation, lowercased.
+    lower: String,
+    /// The conversation as the log wrote it.
+    original: String,
 }
 
 /// Which projects the picker lists (gh #395 slice 4).
@@ -154,6 +195,7 @@ pub use query::{filter_sessions, session_matches};
 pub use row::{MAX_SESSION_NAME, search_row_with, session_name};
 pub use tree::TreeNode;
 
+use query::{Evidence, Query, RowText};
 use row::{RowShape, compose_row};
 use tree::{build_tree, connector};
 
@@ -249,6 +291,27 @@ pub struct ResumePicker {
     /// the session the moment it arrives, instead of adopting whichever session
     /// the index happens to point at.
     pub pending_anchor: Option<String>,
+    /// The conversation index (gh #395 slice 5), keyed by session id: what the
+    /// query may match beyond a row's metadata.
+    ///
+    /// Lazy and batched: a session is read only when the query is non-empty and the
+    /// row is in scope, the pass runs on the host's thread, and its chunks arrive
+    /// through the same channel as the listing. `modified_ms` is the stamp the text
+    /// was read for; the listing carries the current one, so "has it changed?" is a
+    /// number comparison, not a file timestamp.
+    index: std::collections::HashMap<String, IndexedText>,
+    /// Ids an index pass was **asked** for and has not delivered yet, with the
+    /// stamp they were asked at (gh #395 slice 5): one pass at a time, and a
+    /// keystroke during it must not ask again.
+    index_pending: std::collections::HashMap<String, u64>,
+    /// How much of the running index pass has arrived (`processed`, `total`), or
+    /// `None` when no pass is running. The header shows it as `Indexing n/m`.
+    index_progress: Option<(usize, usize)>,
+    /// Rows that matched **only** in their conversation, by entry index, with the
+    /// snippet their row shows in place of the title (gh #395 slice 5). Computed by
+    /// the same rebuild that computes `matches`, so a row's label and its reason
+    /// cannot disagree.
+    snippets: std::collections::HashMap<usize, String>,
     /// The tree rows (gh #395), built **once** when the query is empty.
     ///
     /// Empty while a query is active, because an active search paints the flat
@@ -279,6 +342,10 @@ impl ResumePicker {
             total: Some(total),
             done: true,
             pending_anchor: None,
+            index: std::collections::HashMap::new(),
+            index_pending: std::collections::HashMap::new(),
+            index_progress: None,
+            snippets: std::collections::HashMap::new(),
             tree: Vec::new(),
         };
         picker.rebuild();
@@ -306,6 +373,10 @@ impl ResumePicker {
             total: None,
             done: false,
             pending_anchor: None,
+            index: std::collections::HashMap::new(),
+            index_pending: std::collections::HashMap::new(),
+            index_progress: None,
+            snippets: std::collections::HashMap::new(),
             tree: Vec::new(),
         }
     }
@@ -330,18 +401,93 @@ impl ResumePicker {
     /// switch. Slice 1's "the confirm dies with the old view" was about a query
     /// change, which is a different act.
     pub fn apply_batch(&mut self, batch: SessionBatch) {
+        self.apply_batches(vec![batch]);
+    }
+
+    /// Apply every batch a poll drained, and rebuild **once** (gh #395 slice 5).
+    ///
+    /// The poll drains a burst (up to 32 batches, and a few of those can carry a
+    /// whole session's text each); rebuilding per batch would re-filter every row
+    /// once per chunk and make a frame's cost scale with the burst rather than with
+    /// the store. One absorb pass, then one settle: that is the "a burst is one
+    /// repaint" rule from slice 3 extended to the work behind the repaint.
+    pub fn apply_batches(&mut self, batches: Vec<SessionBatch>) {
+        if batches.is_empty() {
+            return;
+        }
         let old_row = self.selected;
         let anchor = if self.touched { self.anchor() } else { None };
+        for batch in batches {
+            self.absorb(batch);
+        }
+        self.settle(old_row, anchor);
+    }
+
+    /// Take one batch's payload - a listing snapshot or index chunks - without
+    /// touching the view; [`Self::settle`] rebuilds once for the whole burst.
+    fn absorb(&mut self, batch: SessionBatch) {
+        if batch.index {
+            let mut settled = Vec::with_capacity(batch.texts.len());
+            for text in batch.texts {
+                // The stamp the pass was asked at is the listing's version of the
+                // session: `modified_ms` describes the row, not the file, and it is
+                // what the next listing snapshot is compared against.
+                let stamp = self
+                    .index_pending
+                    .remove(&text.id)
+                    .or_else(|| {
+                        self.entries
+                            .iter()
+                            .find(|entry| entry.id == text.id)
+                            .map(|entry| entry.modified_ms)
+                    })
+                    .unwrap_or_default();
+                settled.push((text.id, stamp, text.text));
+            }
+            for (id, stamp, text) in settled {
+                self.index.insert(
+                    id,
+                    IndexedText {
+                        modified_ms: stamp,
+                        lower: text.to_lowercase(),
+                        original: text,
+                    },
+                );
+            }
+            self.index_progress = if batch.done {
+                // The pass is over: whatever it did not deliver is asked for again
+                // by the next query, so nothing stays "pending" forever.
+                self.index_pending.clear();
+                None
+            } else {
+                Some((batch.processed, batch.total))
+            };
+            return;
+        }
+        // A listing chunk means the channel was restarted, so any index pass that
+        // was running on it is dead (the start replaced the receiver): its remaining
+        // ids go back to "missing" and are asked for again when this listing
+        // finishes. Leaving the progress flag set would strand them for good.
+        self.index_pending.clear();
+        self.index_progress = None;
         self.entries = batch.entries;
-        // The race rule before the view is rebuilt (gh #395 slice 4): a snapshot
-        // produced before a rename landed carries the old title, and the reader
-        // watched it change. Forcing it here means the tree, the filter and the row
-        // all read the same title - reconciling after `rebuild` would filter the
-        // session by a name the row no longer shows.
-        self.reconcile_rename();
         self.processed = batch.processed;
         self.total = Some(batch.total);
         self.done = batch.done;
+    }
+
+    /// Rebuild the view after a burst and put the cursor back (gh #395 slices 3-5).
+    ///
+    /// The anchor rules are unchanged; what is new is that they run once per frame
+    /// and that the index is pruned when the listing is complete, so a scope switch
+    /// does not leave the other scope's text in memory.
+    fn settle(&mut self, old_row: usize, anchor: Option<String>) {
+        self.reconcile_rename();
+        if self.done {
+            let live: std::collections::HashSet<&str> =
+                self.entries.iter().map(|entry| entry.id.as_str()).collect();
+            self.index.retain(|id, _| live.contains(id.as_str()));
+        }
         self.rebuild();
         // A scope switch's anchor outranks both batch rules (gh #395 slice 4):
         // it is a session the reader was looking at in the *other* list, and the
@@ -374,6 +520,43 @@ impl ResumePicker {
             return;
         }
         self.reanchor(old_row, anchor, old_row);
+    }
+
+    /// The sessions an **index pass** still owes the current query (gh #395 slice
+    /// 5): no text yet, or text read for an older listing stamp.
+    ///
+    /// Every row in scope is asked for, not only the rows that match now: a session
+    /// whose title says nothing and whose messages say everything can only be found
+    /// once its text is in. Ids already asked for are excluded, so typing during a
+    /// pass does not restart it; entries are in the caller's order, so the newest
+    /// sessions are read first.
+    pub fn missing_index(&self) -> Vec<(String, u64)> {
+        if self.query.trim().is_empty() {
+            return Vec::new();
+        }
+        self.entries
+            .iter()
+            .filter(|entry| !self.index_pending.contains_key(&entry.id))
+            .filter(|entry| {
+                self.index
+                    .get(&entry.id)
+                    .is_none_or(|indexed| indexed.modified_ms != entry.modified_ms)
+            })
+            .map(|entry| (entry.id.clone(), entry.modified_ms))
+            .collect()
+    }
+
+    /// Record that an index pass was started for `wanted` (gh #395 slice 5), so the
+    /// same ids are not asked for twice while it runs.
+    pub fn mark_index_requested(&mut self, wanted: &[(String, u64)]) {
+        self.index_pending = wanted.iter().cloned().collect();
+        self.index_progress = Some((0, wanted.len()));
+    }
+
+    /// Whether an index pass is running (gh #395 slice 5). One at a time: a second
+    /// start would replace the host's receiver and strand the first pass's ids.
+    pub fn index_running(&self) -> bool {
+        self.index_progress.is_some()
     }
 
     /// Switch the picker's scope (gh #395 slice 4): the list is emptied and
@@ -414,6 +597,12 @@ impl ResumePicker {
         self.done = false;
         self.confirming = None;
         self.pending_anchor = None;
+        // Gh #395 slice 5: the new listing replaces the host's receiver, so an
+        // in-flight index pass is dead - its ids must be askable again. The text
+        // itself is kept: the ids that survive the switch are still indexed.
+        self.index_pending.clear();
+        self.index_progress = None;
+        self.snippets.clear();
     }
 
     /// Begin renaming the highlighted session (gh #395 slice 4). `false` when no
@@ -522,6 +711,8 @@ impl ResumePicker {
         let old_row = self.selected;
         let anchor = self.anchor().filter(|held| held != id);
         self.entries.retain(|entry| entry.id != id);
+        self.index.remove(id);
+        self.index_pending.remove(id);
         self.reconcile_rename();
         self.total = self.total.map(|total| total.saturating_sub(1));
         self.rebuild();
@@ -584,17 +775,27 @@ impl ResumePicker {
         self.selected = missing.min(last);
     }
 
-    /// The header's loading line, while the list is still arriving (gh #395
-    /// slice 3): `Loading 42/180` counts **read sessions**, so it reaches the
-    /// total even when the listing hides empty sessions.
+    /// The header's progress line (gh #395 slices 3 and 5).
+    ///
+    /// The listing comes first: until it has read the store's ids there are no rows
+    /// to search. While the listing runs the line is `Loading n/m`, counting
+    /// **read sessions** - so it reaches the total even when the listing hides empty
+    /// sessions. Once the list is in, an index pass shows `Indexing n/m`: the rows
+    /// are all there, and what is still arriving is the conversation text a query
+    /// can match. Two different facts, two words, one row.
     pub fn loading_line(&self) -> Option<String> {
-        if self.done {
-            return None;
+        if !self.done {
+            return Some(match self.total {
+                Some(total) => format!("  Loading {}/{}", self.processed, total),
+                None => "  Loading …".to_string(),
+            });
         }
-        Some(match self.total {
-            Some(total) => format!("  Loading {}/{}", self.processed, total),
-            None => "  Loading …".to_string(),
-        })
+        match self.index_progress {
+            Some((processed, total)) if !self.query.trim().is_empty() => {
+                Some(format!("  Indexing {processed}/{total}"))
+            }
+            _ => None,
+        }
     }
 
     /// Recompute `matches` (and the tree when the query is empty) from the current
@@ -608,9 +809,30 @@ impl ResumePicker {
         if self.query.trim().is_empty() {
             self.tree = build_tree(&self.entries);
             self.matches = self.tree.iter().map(|node| node.entry).collect();
+            self.snippets.clear();
         } else {
             self.tree.clear();
-            self.matches = filter_sessions(&self.entries, &self.query);
+            // One parse for the whole view (gh #395 slice 5): a `re:` term used to
+            // be recompiled for every row on every keystroke.
+            let query = Query::parse(&self.query);
+            let mut matches = Vec::new();
+            let mut snippets = std::collections::HashMap::new();
+            for (index, entry) in self.entries.iter().enumerate() {
+                let text = self.index.get(&entry.id).map(|indexed| RowText {
+                    lower: indexed.lower.as_str(),
+                    original: indexed.original.as_str(),
+                });
+                match query.evidence(entry, text) {
+                    Some(Evidence::Metadata) => matches.push(index),
+                    Some(Evidence::Text(snippet)) => {
+                        snippets.insert(index, snippet);
+                        matches.push(index);
+                    }
+                    None => {}
+                }
+            }
+            self.matches = matches;
+            self.snippets = snippets;
         }
     }
 
@@ -693,7 +915,14 @@ impl ResumePicker {
             .enumerate()
             .filter_map(|(row, shape)| {
                 let entry = self.entries.get(shape.entry)?;
-                Some(compose_row(&shape, entry, row == self.selected, inner))
+                let snippet = self.snippets.get(&shape.entry).map(String::as_str);
+                Some(compose_row(
+                    &shape,
+                    entry,
+                    row == self.selected,
+                    inner,
+                    snippet,
+                ))
             })
             .collect()
     }

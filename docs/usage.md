@@ -654,6 +654,15 @@ A name is trimmed, cannot be empty, and stops at 120 characters; two sessions ma
 share one, because a session's id is what identifies it. `/name` writes the same
 rule through the same store call, so the command and the picker cannot disagree.
 
+Search looks **inside the conversations too**, not just at titles: type a phrase you
+remember and the picker matches the messages themselves. A row that was found that
+way shows the line that matched, with your words in context, instead of a title that
+says nothing - so you can see why it is in the list. The conversations are read in
+the background *after* the list appears (`Indexing 42/180` counts them), and typing
+never waits for them: matches appear as their sessions are read. A session whose
+messages changed since it was indexed is read again the next time you search, and one
+whose log cannot be read is simply skipped rather than failing the search.
+
 `/resume` shows a **tree** when a project has forks (gh #395). A session that was
 forked heads its own block and its descendants hang under it, indented with
 `├─` / `└─` connectors and a `│` column wherever an earlier sibling continues - so

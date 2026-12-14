@@ -32,8 +32,8 @@ pub use crate::state_hooks::{
     McpAction, McpPoll, ModelCycle, ModelList, ModelSave, NewSession, OpenUrl, PlanModePersist,
     ProjectSettingPersist, PromptTemplates, RegionInteractor, RegionRenderer, Reload,
     RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels, ScopedModels,
-    ScreenModePersist, SessionList, SessionStreamPoll, SessionStreamStart, SetLabel,
-    SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
+    ScreenModePersist, SessionIndexStart, SessionList, SessionStreamPoll, SessionStreamStart,
+    SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
     ThinkingOffered, ThinkingSave, ThinkingSetter, TrustApply, TrustNeeded,
 };
 
@@ -545,6 +545,10 @@ pub struct UiHooks {
     pub start_session_stream: Option<SessionStreamStart>,
     /// Drain the `/resume` stream's arrived batches (gh #395 slice 3).
     pub poll_session_stream: Option<SessionStreamPoll>,
+    /// Read the conversation of these sessions for `/resume`'s search index
+    /// (gh #395 slice 5). Absent means search covers a row's metadata only, and the
+    /// picker never shows an `Indexing` line.
+    pub session_index: Option<SessionIndexStart>,
     /// One step of the model cycle for the cycle keys (`true` = forward).
     pub cycle_model: Option<ModelCycle>,
     /// `Ctrl+S` in the model picker: persist the highlighted model as the

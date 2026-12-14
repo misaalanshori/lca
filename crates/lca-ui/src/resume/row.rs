@@ -112,11 +112,18 @@ pub(super) struct RowShape {
 /// then the title. `inner` is the frame's inner width (the picker passes
 /// [`crate::render::picker_inner_width`]), so a row is never painted wider than
 /// the box that holds it and the painter never has to cut the fields away.
+///
+/// `snippet` is the row's label when the conversation is the **only** reason the
+/// row is here (gh #395 slice 5): showing the title would leave the reader with no
+/// visible match and no way to tell a hit from a coincidence. It takes the title's
+/// cells and gives way exactly like one - the fields never truncate, and this label
+/// truncates with the same `…`.
 pub(super) fn compose_row(
     shape: &RowShape,
     entry: &SessionEntry,
     selected: bool,
     inner: usize,
+    snippet: Option<&str>,
 ) -> String {
     let cursor = if selected { '>' } else { ' ' };
     // The `all` scope's project column rides the right-hand fields (gh #395
@@ -148,7 +155,7 @@ pub(super) fn compose_row(
         connector_capped(&shape.columns, shape.last, indent_budget)
     };
     let title_room = inner.saturating_sub(fixed + visible_width(&prefix));
-    let title = truncate_to_width(&entry.title, title_room, "…", false);
+    let title = truncate_to_width(snippet.unwrap_or(&entry.title), title_room, "…", false);
     format!(" {cursor} {prefix}{title}{marks} {right}")
 }
 

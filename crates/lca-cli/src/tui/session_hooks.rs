@@ -17,6 +17,92 @@ use lca_ui::resume::{ResumeScope, SessionEntry};
 /// a dozen snapshots rather than a hundred.
 const STREAM_CHUNK: usize = 8;
 
+/// How many index batches one poll applies (gh #395 slice 5). Each can carry a
+/// whole session's text, so the frame's work is bounded by this, not by how fast
+/// the producer can read.
+const INDEX_BATCHES_PER_POLL: usize = 4;
+
+/// How much of a session's conversation the index keeps (gh #395 slice 5), in
+/// bytes of the **most recent** text.
+///
+/// Two reasons, both about the keystroke: the index holds the text twice (as
+/// written, and folded for matching), and every keystroke scans all of it. A
+/// hundred-megabyte session would make the search slow for every query in the
+/// list. 128 KiB is tens of thousands of words - far more than a query's context
+/// needs - and the *newest* turns are the ones a reader is looking for. Older
+/// turns stay findable by title, id, labels and project.
+const INDEX_TEXT_CAP: usize = 128 * 1024;
+
+/// The text a query may match in one session (gh #395 slice 5): its user and
+/// assistant messages, in log order, capped to the most recent
+/// [`INDEX_TEXT_CAP`] bytes on a character boundary.
+///
+/// Messages only: reasoning, tool calls and tool results are not the conversation
+/// (they are the transcript), and a compaction's summary is the model's own
+/// retelling rather than something the user wrote. The resolved **display** view is
+/// read, so a fork's inherited history is searchable where the row shows it.
+fn conversation_text(records: &[Record]) -> String {
+    let mut text = String::new();
+    for record in records {
+        match record {
+            Record::User { content, .. } => {
+                text.push_str(content);
+                text.push('\n');
+            }
+            Record::Assistant { content, .. } => {
+                for block in content {
+                    if let lca_protocol::message::ContentBlock::Text { text: body } = block {
+                        text.push_str(body);
+                        text.push('\n');
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if text.len() <= INDEX_TEXT_CAP {
+        return text;
+    }
+    let mut start = text.len() - INDEX_TEXT_CAP;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].to_string()
+}
+
+/// One session's conversation for the index, or an empty string when its log
+/// cannot be read (gh #395 slice 5).
+///
+/// Empty rather than an error: a corrupt, moved or permission-denied log is one
+/// session the query cannot see into, not a reason to fail the search. The picker
+/// records it as indexed-for-this-stamp, so it is not retried until the session
+/// changes. The handle is resolved the way the listing resolves it - this run's
+/// folder first, then every project, because the `all` scope lists sessions that
+/// are not under `cwd`.
+fn indexed_text(store: &lca_session::SessionStore, cwd: &std::path::Path, id: &str) -> String {
+    let handle = match store.session(cwd, id) {
+        Ok(handle) => handle,
+        Err(_) => {
+            let Some((project, _)) = store
+                .all_session_ids()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|(_, other)| other == id)
+            else {
+                return String::new();
+            };
+            match store.session_in(&project, id) {
+                Ok(handle) => handle,
+                Err(_) => return String::new(),
+            }
+        }
+    };
+    match store.read_with(&handle, ViewMode::Display) {
+        Ok(read) => conversation_text(&read.records),
+        Err(_) => String::new(),
+    }
+}
+
 /// One listing row from a store summary.
 ///
 /// Shared by the synchronous list and the stream, and by both scopes (gh #395
@@ -159,6 +245,8 @@ impl Ui {
                         processed: 0,
                         entries: Vec::new(),
                         done: total == 0,
+                        texts: Vec::new(),
+                        index: false,
                     })
                     .is_err()
                 {
@@ -199,6 +287,8 @@ impl Ui {
                             processed,
                             entries: entries.clone(),
                             done: processed == total,
+                            texts: Vec::new(),
+                            index: false,
                         };
                         if tx.send(batch).is_err() {
                             return;
@@ -209,11 +299,75 @@ impl Ui {
         })
     }
 
-    /// Drain the `/resume` stream's arrived batches (gh #395 slice 3).
+    /// Start the **conversation index** pass for these sessions (gh #395 slice 5).
+    ///
+    /// The same shape as the listing stream, on purpose: its own thread, the same
+    /// receiver slot (so a listing refresh or a scope switch replaces it and the
+    /// pass ends on its next send), and one session per batch so no frame is handed
+    /// several megabytes at once. A session whose log cannot be read still gets a
+    /// batch - with empty text - so the picker's progress reaches `n/n` and the id is
+    /// not asked for again.
+    pub(super) fn session_index(&self) -> lca_ui::state::SessionIndexStart {
+        let store = self.store.clone();
+        let cwd = self.cwd.clone();
+        let slot = self.session_stream.clone();
+        Arc::new(move |ids: Vec<String>| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(rx);
+            let store = store.clone();
+            let cwd = cwd.clone();
+            std::thread::spawn(move || {
+                let total = ids.len();
+                if tx
+                    .send(lca_ui::resume::SessionBatch {
+                        total,
+                        processed: 0,
+                        entries: Vec::new(),
+                        done: total == 0,
+                        texts: Vec::new(),
+                        index: true,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                // **One session per batch**: a batch carries a whole conversation,
+                // and the poll's per-frame budget counts bytes through the batch
+                // count (see `INDEX_BATCHES_PER_POLL`). It also makes `Indexing n/m`
+                // read as sessions rather than chunks.
+                for (index, id) in ids.iter().enumerate() {
+                    let processed = index + 1;
+                    let batch = lca_ui::resume::SessionBatch {
+                        total,
+                        processed,
+                        entries: Vec::new(),
+                        done: processed == total,
+                        texts: vec![lca_ui::resume::SessionText {
+                            id: id.clone(),
+                            text: indexed_text(&store, &cwd, id),
+                        }],
+                        index: true,
+                    };
+                    if tx.send(batch).is_err() {
+                        return;
+                    }
+                }
+            });
+        })
+    }
+
+    /// Drain the `/resume` stream's arrived batches (gh #395 slice 3, slice 5).
     ///
     /// Bounded per call so a producer that outruns the frame loop cannot hold the
     /// input thread: whatever is left waits for the next poll, which is the same
     /// one-repaint-per-poll rule the interface applies.
+    ///
+    /// The budget is counted in **index** batches too (gh #395 slice 5): a listing
+    /// batch is a few hundred small structs, but an index batch can carry a whole
+    /// session's conversation, so at most [`INDEX_BATCHES_PER_POLL`] of those drain
+    /// per frame. The rest wait - a chunk that sits in the channel for one more
+    /// frame costs nothing, while applying all of them at once is what would make
+    /// typing lag behind a large store.
     pub(super) fn poll_session_stream(&self) -> lca_ui::state::SessionStreamPoll {
         let slot = self.session_stream.clone();
         Arc::new(move || {
@@ -222,9 +376,18 @@ impl Ui {
                 return Vec::new();
             };
             let mut batches = Vec::new();
+            let mut index_batches = 0;
             while batches.len() < 32 {
                 match rx.try_recv() {
-                    Ok(batch) => batches.push(batch),
+                    Ok(batch) => {
+                        if batch.index {
+                            index_batches += 1;
+                        }
+                        batches.push(batch);
+                        if index_batches >= INDEX_BATCHES_PER_POLL {
+                            break;
+                        }
+                    }
                     Err(_) => break,
                 }
             }
@@ -437,5 +600,155 @@ impl Ui {
                 }
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The conversation index's host half (gh #395 slice 5): what a query may match
+    //! in a session, and what an unreadable log contributes.
+
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+    use lca_protocol::{ContentBlock, FORMAT_VERSION, Record};
+    use lca_session::SessionStore;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        lca_testkit::scratch_path(name)
+    }
+
+    fn user(id: &str, text: &str) -> Record {
+        Record::User {
+            v: FORMAT_VERSION,
+            ts: 1,
+            id: id.to_string(),
+            parent: None,
+            content: text.to_string(),
+            attachments: Vec::new(),
+            queue: None,
+        }
+    }
+
+    fn assistant(id: &str, blocks: Vec<ContentBlock>) -> Record {
+        Record::Assistant {
+            v: FORMAT_VERSION,
+            ts: 2,
+            id: id.to_string(),
+            parent: None,
+            content: blocks,
+            reasoning: None,
+            reasoning_signature: None,
+            provider_thinking_level: None,
+            model: None,
+            provider: None,
+            usage: None,
+        }
+    }
+
+    fn text(body: &str) -> ContentBlock {
+        ContentBlock::Text {
+            text: body.to_string(),
+        }
+    }
+
+    // Verifies: gh #395 slice 5 - **the index is the conversation**: user and
+    // assistant text, in order. Reasoning and tool calls are the transcript, not the
+    // conversation, and a query for their text is not this feature.
+    #[test]
+    fn conversation_text_keeps_messages_and_drops_tool_calls() {
+        let records = vec![
+            user("u1", "plan the migration"),
+            assistant(
+                "a1",
+                vec![
+                    ContentBlock::Reasoning {
+                        reasoning: "internal musing".to_string(),
+                        signature: None,
+                    },
+                    text("the migration waits on the freeze"),
+                    ContentBlock::ToolCall {
+                        call_id: "c1".to_string(),
+                        name: "shell".to_string(),
+                        arguments: "{\"command\":\"ls\"}".to_string(),
+                    },
+                ],
+            ),
+        ];
+        let indexed = super::conversation_text(&records);
+        assert!(indexed.contains("plan the migration"), "{indexed}");
+        assert!(
+            indexed.contains("the migration waits on the freeze"),
+            "{indexed}"
+        );
+        assert!(
+            !indexed.contains("internal musing") && !indexed.contains("\"command\""),
+            "reasoning and tool calls are not the conversation: {indexed}"
+        );
+        assert!(
+            indexed.find("plan the migration") < indexed.find("the migration waits"),
+            "log order is kept: {indexed}"
+        );
+    }
+
+    // Verifies: gh #395 slice 5 - the text is **capped** to its most recent bytes on
+    // a character boundary: the newest turns are what a search is for, and a
+    // hundred-megabyte session would make every keystroke slow. The cap never splits
+    // a multi-byte character.
+    #[test]
+    fn conversation_text_keeps_the_most_recent_bytes_on_a_char_boundary() {
+        let old = "old ".repeat(super::INDEX_TEXT_CAP);
+        let records = vec![user("u1", &old), user("u2", "最新のメッセージ marmalade")];
+        let indexed = super::conversation_text(&records);
+        assert!(indexed.len() <= super::INDEX_TEXT_CAP, "{}", indexed.len());
+        assert!(
+            indexed.contains("marmalade"),
+            "the newest message survives the cap"
+        );
+        assert!(
+            std::str::from_utf8(indexed.as_bytes()).is_ok(),
+            "the cut lands on a character boundary"
+        );
+    }
+
+    // Verifies: gh #395 slice 5 - **an unreadable log indexes as empty, not as an
+    // error**: the session is skipped for this stamp, and the query still answers for
+    // every other row. A directory where the log should be is the cheapest way to
+    // make the store fail to read one session.
+    #[test]
+    fn an_unreadable_session_indexes_as_empty() {
+        let root = scratch("lca-index-unreadable");
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let store = SessionStore::new(root.join("data"));
+        let session = store.create_session(&project, "broken").expect("session");
+        store
+            .append(&session, user("u1", "readable"))
+            .expect("append");
+        // Replace the log with a directory: the reader cannot open it.
+        std::fs::remove_file(session.log_path()).expect("remove log");
+        std::fs::create_dir_all(session.log_path()).expect("mkdir where the log was");
+
+        assert_eq!(
+            super::indexed_text(&store, &project, session.id()),
+            "",
+            "an unreadable session contributes no text"
+        );
+        assert_eq!(
+            super::indexed_text(&store, &project, "no-such-session"),
+            "",
+            "and neither does one that is not there at all"
+        );
+
+        // A readable session still indexes, so the skip is per session.
+        let good = store.create_session(&project, "good").expect("session");
+        store
+            .append(&good, user("u2", "the migration plan"))
+            .expect("append");
+        assert!(
+            super::indexed_text(&store, &project, good.id()).contains("the migration plan"),
+            "the readable session is indexed"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

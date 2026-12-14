@@ -975,6 +975,10 @@ mod resume_scope_tests;
 #[path = "chat_resume_rename_tests.rs"]
 mod resume_rename_tests;
 
+// Gh #395 slice 5: search reaches the conversation, lazily and in batches.
+#[path = "chat_resume_search_tests.rs"]
+mod resume_search_tests;
+
 #[path = "chat_tooltip_tests.rs"]
 mod tooltip_tests;
 

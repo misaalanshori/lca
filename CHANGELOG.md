@@ -7,6 +7,32 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`/resume`'s search reaches the conversation** (gh #395 slice 5). A query now
+  matches a session's **messages** (user and assistant text) as well as its title,
+  id, labels and project, so a session whose title says nothing is findable by
+  what was said in it. A row that matched only in its conversation shows the line
+  that matched, with the hit in context, in the cells its title would have used -
+  a match the reader cannot see is what makes full-text search feel random, and a
+  bare count would say how many without saying where. Each field is matched
+  separately (a term cannot span two), and a `re:` pattern is compiled once per
+  rebuild instead of once per row per keystroke.
+
+  The index is **lazy and batched**: nothing is read when the picker opens, the
+  sessions a query needs are read on the host's thread one session per chunk
+  through the same channel and poll as the listing, and `Indexing 42/180` counts
+  them beside the listing's `Loading n/m`. The query is answered immediately from
+  metadata and re-answered as each chunk lands (the match set only grows). One
+  pass runs at a time and only once the listing is complete; a frame applies at
+  most four chunks and re-filters **once** per burst, which is what keeps typing
+  responsive while a large store is read. Invalidations are by **session
+  identity**: the text is stored with the listing's `modified_ms`, so a session
+  that grew is re-read on the next query (the one limit, stated: a session that
+  grows while the picker is open is noticed at the next listing refresh or
+  reopen). A log that cannot be read indexes as empty and is skipped rather than
+  failing the search, the text is capped to its most recent 128 KiB on a
+  character boundary, and the shipped unclosed-quote fallback still applies -
+  `"migra` searches rather than matching nothing.
+
 - **`Ctrl+R` renames a session in place in `/resume`** (gh #395 slice 4). The row
   becomes a text field seeded with the current title - caret and IME anchor
   included (`Field::ResumeRename`) - with `Enter` to save and `Escape` to leave the

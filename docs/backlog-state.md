@@ -109,7 +109,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Color-coded title/date (named gold, active accent, deleting error) | partial | deleting is the error role; named/active colors not found | `chat_overlays.rs`'s resume branch |
 | Actionable empties | done | `the_empty_state_names_the_widening_key` (both scopes, and a filtered list) | — |
 | `Tab` scope toggle (Current-Folder ↔ All) | done | `tab_widens_the_scope_and_the_header_says_which`, `a_row_in_all_scope_names_its_project`, `a_scope_switch_keeps_a_touched_anchor_that_is_still_in_scope`, `a_scope_switch_to_a_list_without_the_anchor_says_it_fell_back`; e2e `e2e_resume_scope_395d` | — |
-| Full-transcript search index (lazy per-session text) | absent | the haystack is title/id/labels/project only | `resume.rs`, a corpus builder |
+| Full-transcript search index (lazy per-session text) | done | `a_query_matches_text_inside_a_sessions_messages`, `a_query_is_answered_before_the_index_finishes_and_narrows_as_it_fills`, `one_frame_of_index_chunks_costs_one_rebuild`, `a_session_that_grew_since_it_was_indexed_is_re_indexed`, `an_unreadable_log_is_skipped_and_the_query_still_answers`, `an_unclosed_quote_falls_back_to_fuzzy`; the host's `conversation_text`/`indexed_text`; pane: `e2e_resume_index_395e` | — |
 | `Ctrl+R` inline rename with validation | done | `ctrl_r_renames_in_place_and_enter_commits`, `escape_restores_the_row_byte_identically`, `a_rename_that_races_a_batch_wins`, `the_delete_lock_holds_while_renaming`, `an_empty_rename_is_refused_and_says_the_rule`; e2e `e2e_resume_rename_395d` | — |
 | Responsive hinge panel / detail lens (`width >= 88`) | absent | no second pane in the resume overlay | `chat_overlays.rs`, `render.rs` |
 
@@ -187,20 +187,19 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 - **Genuinely untouched**: #54 and #192 (no script engine), #171 (no CLI
   delegation), #135 (no session-control capability), #168/#364 (the two browser
   extensions), #223/#224/#193 (the three backlog extensions), #409's fleet
-  capsules, #395's streaming/scope/rename/full-text/hinge half, #404's export
-  filters and theme vars.
+  capsules, #395's hinge panel, #404's export filters and theme vars.
 - **Partial with a named next step** (the ones a brief can aim at directly):
   #407's `!` interactive detector, tool-renderer overrides, focus batons and
   lifecycle leases; #397's theme pairs, package grouping and hot-reload; #404's
-  export dual-state and MCP sieve/gate proofs; #395's 2-line rows and empty-state
-  copy.
+  export dual-state and MCP sieve/gate proofs; #395's 2-line rows and colour
+  coding.
 
 ## The next three, in order
 
-1. **#395's remaining half** (streaming `Loading n/m` + `Tab` scope + rename +
-   full-text). It is the same file and the same picker as the two slices that
-   just landed, the id anchor is already the invariant the batches need, and
-   each item is independently testable. Cheapest real user value on the board.
+1. **#395's close-out** (2-line rows and colour coding are the only rows left;
+   the hinge panel is deliberately out of the epic). Everything else in the
+   picker - tree, streaming, touch, scope, rename, full-text - is done, so the
+   remaining work is cosmetic and can ride any future UI slice.
 2. **#404's export half** (dual-state cards, theme vars, branch sidebar, filters).
    It is self-contained in `lca-session/src/export_html.rs` with a fixture-based
    test style, and the export is a user-facing artifact that currently loses

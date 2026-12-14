@@ -38,6 +38,8 @@ fn batch(entries: Vec<SessionEntry>) -> SessionBatch {
         processed: total,
         entries,
         done: true,
+        texts: Vec::new(),
+        index: false,
     }
 }
 
@@ -177,6 +179,8 @@ fn a_scope_switch_keeps_a_touched_anchor_that_is_still_in_scope() {
         processed: 1,
         entries: vec![entry("z", "Zulu", Some("~/pi"))],
         done: false,
+        texts: Vec::new(),
+        index: false,
     });
     assert_eq!(picker.selected, 0, "the cursor waits at the top");
 
@@ -190,6 +194,8 @@ fn a_scope_switch_keeps_a_touched_anchor_that_is_still_in_scope() {
             entry("a", "Alpha", Some("~/lca")),
         ],
         done: true,
+        texts: Vec::new(),
+        index: false,
     });
     assert_eq!(
         picker.selected_entry().map(|entry| entry.id.as_str()),
@@ -221,6 +227,8 @@ fn a_scope_switch_to_a_list_without_the_anchor_says_it_fell_back() {
             entry("d", "Delta", Some("~/pi")),
         ],
         done: true,
+        texts: Vec::new(),
+        index: false,
     });
     assert_eq!(picker.selected, 0, "the top of the new list");
     let status = picker.status.as_deref().expect("the fallback says so");
@@ -274,6 +282,8 @@ fn a_cursor_move_settles_the_scope_switch() {
         processed: 1,
         entries: vec![entry("z", "Zulu", Some("~/pi"))],
         done: false,
+        texts: Vec::new(),
+        index: false,
     });
     // The reader picks a row in the new list before the rest arrives.
     picker.touch();
@@ -409,6 +419,8 @@ fn a_click_or_a_wheel_move_touches_the_selection() {
                     entry("c", "Charlie", None),
                 ],
                 done: true,
+                texts: Vec::new(),
+                index: false,
             });
         assert_eq!(
             chat.world

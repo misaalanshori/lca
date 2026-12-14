@@ -960,6 +960,9 @@ impl Chat {
                     picker.query.pop();
                     picker.refilter();
                     self.world.overlays.set(picker);
+                    // Gh #395 slice 5: the query changed, so the conversation the
+                    // new one needs may not be indexed yet.
+                    self.resume_index_missing();
                 }
                 // gh #75: Ctrl+D asks, then trashes (gh #395: the confirm's own
                 // `enter`). The live session refuses - trash it and the
@@ -990,13 +993,19 @@ impl Chat {
                     picker.word_kill();
                     picker.refilter();
                     self.world.overlays.set(picker);
+                    self.resume_index_missing();
                 }
                 _ => {
-                    if let Some(text) = printable(data).or_else(|| paste_text(data)) {
+                    let typed = printable(data).or_else(|| paste_text(data));
+                    let edited = typed.is_some();
+                    if let Some(text) = typed {
                         picker.query.push_str(&text);
                         picker.refilter();
                     }
                     self.world.overlays.set(picker);
+                    if edited {
+                        self.resume_index_missing();
+                    }
                 }
             }
             return Some(Action::Continue);

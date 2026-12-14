@@ -300,15 +300,17 @@ impl Chat {
                     processed: total,
                     entries: rows,
                     done: true,
+                    texts: Vec::new(),
+                    index: false,
                 });
             }
         }
     }
 
     /// Drain the `/resume` stream and apply every batch that arrived since the
-    /// last frame (gh #395 slice 3). Returns whether anything changed, which is
-    /// the caller's one repaint request - a burst of batches therefore costs one
-    /// repaint, not one each.
+    /// last frame (gh #395 slices 3 and 5). Returns whether anything changed, which
+    /// is the caller's one repaint request - a burst of batches therefore costs one
+    /// repaint **and one rebuild**, not one each.
     pub fn poll_resume_stream(&mut self) -> bool {
         let Some(poll) = self.world.options.hooks.poll_session_stream.clone() else {
             return false;
@@ -321,11 +323,46 @@ impl Chat {
             return false;
         }
         if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
-            for batch in batches {
-                picker.apply_batch(batch);
-            }
+            picker.apply_batches(batches);
         }
+        // The burst may have finished an index pass or delivered rows the index
+        // still owes: ask again, which starts a pass only when none is running.
+        self.resume_index_missing();
         true
+    }
+
+    /// Ask the host for the conversation of the sessions the current query needs
+    /// (gh #395 slice 5).
+    ///
+    /// Called after a query edit and after a poll, and it starts at most one pass
+    /// at a time: a second start would replace the host's receiver and strand the
+    /// first pass's ids. What is left over is asked for when the running pass ends,
+    /// because `poll_resume_stream` calls this again on every burst - so "still
+    /// missing" is all the state there is, and nothing can stay pending forever.
+    pub(crate) fn resume_index_missing(&mut self) {
+        let Some(index) = self.world.options.hooks.session_index.clone() else {
+            return;
+        };
+        let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() else {
+            return;
+        };
+        if picker.index_running() {
+            return;
+        }
+        // Wait for the listing before indexing (gh #395 slice 5): a pass started
+        // from a half-arrived list would cover only the rows that are in, and the
+        // next listing chunk would start another pass - replacing the receiver and
+        // stranding the first one's ids. One pass over the finished list is both
+        // cheaper and what `Indexing n/m` should count against.
+        if !picker.done {
+            return;
+        }
+        let wanted = picker.missing_index();
+        if wanted.is_empty() {
+            return;
+        }
+        picker.mark_index_requested(&wanted);
+        index(wanted.into_iter().map(|(id, _)| id).collect());
     }
 
     /// Open the `/fork` user-message picker (gh #203): the transcript's

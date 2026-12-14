@@ -225,6 +225,8 @@ fn a_rename_that_races_a_batch_wins() {
         processed: 1,
         entries: vec![entry("a", "Alpha")],
         done: true,
+        texts: Vec::new(),
+        index: false,
     });
     assert_eq!(
         picker.selected_entry().map(|entry| entry.title.as_str()),
@@ -238,6 +240,8 @@ fn a_rename_that_races_a_batch_wins() {
         processed: 1,
         entries: vec![entry("a", "Beta")],
         done: true,
+        texts: Vec::new(),
+        index: false,
     });
     assert_eq!(
         picker.selected_entry().map(|entry| entry.title.as_str()),
@@ -249,6 +253,8 @@ fn a_rename_that_races_a_batch_wins() {
         processed: 1,
         entries: vec![entry("a", "Alpha")],
         done: true,
+        texts: Vec::new(),
+        index: false,
     });
     assert_eq!(
         picker.selected_entry().map(|entry| entry.title.as_str()),

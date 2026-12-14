@@ -39,6 +39,8 @@ fn batch(total: usize, processed: usize, entries: Vec<SessionEntry>, done: bool)
         processed,
         entries,
         done,
+        texts: Vec::new(),
+        index: false,
     }
 }
 

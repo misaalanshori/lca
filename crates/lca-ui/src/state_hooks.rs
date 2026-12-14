@@ -363,6 +363,19 @@ pub type PlanModePersist =
 /// session cannot be read.
 pub type ResumePlanMode = Arc<dyn Fn(&str) -> lca_protocol::plan::PlanSnapshot + Send + Sync>;
 
+/// Start the **conversation index** pass for these session ids (gh #395 slice 5).
+///
+/// Lazily and on the host's own thread: reading every log to answer a keystroke
+/// would undo the streaming listing, so a session's text is read when a query needs
+/// it. The chunks come back through the **same** channel as the listing
+/// (`SessionStreamPoll`) - one producer shape, one poll, one repaint rule - and a
+/// new start replaces that channel's receiver, which is why the interface runs one
+/// pass at a time.
+///
+/// `lca-ui::resume::SessionText` is what a chunk carries; an unreadable log is sent
+/// as an empty text rather than an error, so one bad session cannot fail a query.
+pub type SessionIndexStart = Arc<dyn Fn(Vec<String>) + Send + Sync>;
+
 /// Start a **streaming** session listing for a scope (gh #395 slice 3, slice 4):
 /// the host begins reading the store on its own thread and hands the picker the
 /// first batch immediately. The receiver lives in the host, not the picker, so

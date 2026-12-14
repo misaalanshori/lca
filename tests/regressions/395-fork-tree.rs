@@ -184,9 +184,16 @@ fn one_function_owns_the_flatten_and_the_restore() {
         .nth(1)
         .and_then(|rest| rest.split("pub fn paint_rows(").next())
         .expect("rebuild is present");
+    // Gh #395 slice 5 replaced the metadata-only `filter_sessions` call with one
+    // parsed query consulted per row (conversation text included). The property is
+    // the same one - both directions live in this function - so the guard names the
+    // filter's new spelling rather than loosening to "something happens here".
     assert!(
-        rebuild.contains("build_tree(") && rebuild.contains("filter_sessions("),
-        "the query-empty branch builds the tree and the other filters:\n{rebuild}"
+        rebuild.contains("build_tree(")
+            && rebuild.contains("Query::parse(")
+            && rebuild.contains("evidence("),
+        "the query-empty branch builds the tree and the other filters, in this \
+         function:\n{rebuild}"
     );
     // `refilter` - the only path a keystroke takes - goes through it.
     let refilter = resume
