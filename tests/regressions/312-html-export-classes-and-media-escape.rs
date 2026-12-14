@@ -73,7 +73,7 @@ fn visible_articles_have_a_well_formed_class_list() {
         !html.contains("messagemessage"),
         "two class names must never be joined"
     );
-    let main = html.split("<main>").nth(1).expect("the main element");
+    let main = html.split("<main").nth(1).expect("the main element");
     let article = main
         .split("<article ")
         .next()
@@ -98,7 +98,7 @@ fn visible_articles_have_a_well_formed_class_list() {
 #[test]
 fn hidden_articles_carry_three_separate_class_tokens() {
     let html = lca_session::export_html::render_html("t", &records(), &png(), &view());
-    let main = html.split("<main>").nth(1).expect("the main element");
+    let main = html.split("<main").nth(1).expect("the main element");
     let class = main
         .split("<article ")
         .find(|chunk| chunk.contains("message-custom"))

@@ -20,6 +20,39 @@
 //! markdown rendering, syntax highlighting inside fenced blocks, the
 //! width-aware wrapping, and every ANSI role the terminal paints with. What it
 //! keeps is the record's own text, in order, escaped.
+//!
+//! # The page can be navigated (gh #404 slice 2)
+//!
+//! A long conversation is unreadable without a way in, so the page carries four
+//! controls, and one rule shapes all of them: **they are progressive
+//! enhancement**. The page is a file a reader may open with scripting off, so
+//! every row, both card views and every branch marker are in the markup, the
+//! controls are `hidden` there and revealed by the script, and a `<noscript>`
+//! note says which four are missing. The script is one inline classic script
+//! (no module, no `eval`) that touches the DOM only - no storage API, so the
+//! file's `open` attributes stay the state the interface exported.
+//!
+//! - **Roles.** Every row carries `data-role` from the page's own role table: `user`,
+//!   `assistant`, `tool`, `system`. The words are the transcript's own grouping -
+//!   a typed message, a model answer, a call and the result that answered it, and
+//!   the shaping records (a compaction summary, a custom message, a fork marker, a
+//!   branch summary). The filter's fifth choice, `all`, is not a role a row can
+//!   have.
+//! - **Search** reads each row's own `textContent`, so a query matches text in a
+//!   **collapsed** card too, and a hit is made reachable by the script's rule:
+//!   stepping to it opens the card and scrolls it into view.
+//! - **Expand/collapse all** writes `open` on the DOM only. Nothing is persisted,
+//!   so reloading returns to the exported state, which is what keeps the feature
+//!   from fighting the per-card state slice 1 introduced.
+//! - **Branches.** The sidebar lists what one file can honestly carry: every
+//!   `fork-point` in the page (the seam where this session's chain joined its
+//!   parent's), every `label` bookmark on a record in the page, and every
+//!   `branch-summary` (the marker `/tree` navigation leaves where a path was
+//!   abandoned). The boundary is stated on the page and in
+//!   `docs/session-log-format.md`: a fork's log does not copy its parent's
+//!   records, so an export holds the inherited history **up to each fork point**
+//!   plus this session's own records - never the parent's later records, its other
+//!   branches, or an abandoned in-file path.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -69,6 +102,44 @@ fn escape(text: &str) -> String {
     out
 }
 
+/// One page role (gh #404 slice 2): the role filter's vocabulary, and the
+/// `data-role` every row carries so the script can filter it.
+///
+/// Four rows, the transcript's own grouping: a typed message, a model answer, a
+/// tool call and the result that answered it, and every shaping record the page
+/// prints. The filter's fifth choice (`all`) is the absence of a role, not one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageRole {
+    /// A message the reader typed.
+    User,
+    /// A model answer.
+    Assistant,
+    /// A tool call and its outcome, one card.
+    Tool,
+    /// The shaping records: compaction, custom entry, fork marker, branch summary.
+    System,
+}
+
+impl PageRole {
+    /// The four roles a row can have, in the filter's order.
+    const ALL: &'static [PageRole] = &[
+        PageRole::User,
+        PageRole::Assistant,
+        PageRole::Tool,
+        PageRole::System,
+    ];
+
+    /// The role's `data-role` value.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::Tool => "tool",
+            Self::System => "system",
+        }
+    }
+}
+
 /// One transcript row: the anchor id, the sidebar label, the role
 /// class, the body HTML, and whether the toggle hides it.
 struct Row {
@@ -80,6 +151,22 @@ struct Row {
     /// A tool card: the row's element is a `<details>` and `open` is its
     /// initial state. `None` renders a plain `<article>` as before.
     open: Option<bool>,
+    /// What the role filter shows the row under (gh #404 slice 2).
+    role: PageRole,
+}
+
+/// One entry in the sidebar's branch section (gh #404 slice 2).
+struct BranchLink {
+    /// The row it jumps to. `None` when the thing it names is not in this
+    /// export (a bookmark on a record the branch left behind), in which case
+    /// the entry says so instead of linking nowhere.
+    row: Option<String>,
+    /// The entry's text, **already escaped** - it is built here, beside the
+    /// values it interpolates, which is the same rule the rest of the renderer
+    /// follows.
+    text: String,
+    /// `fork`, `label`, or `summary`: the class the stylesheet groups on.
+    kind: &'static str,
 }
 
 fn preview(text: &str) -> String {
@@ -217,6 +304,37 @@ fn tool_label(name: &str, outcome: Option<&Record>) -> String {
     }
 }
 
+/// The bookmark names still standing, in the order they were first written
+/// (gh #404 slice 2): a later `label` on one target replaces the name it
+/// carried, and a clear removes it - the log's own rule
+/// (`docs/session-log-format.md`, `/labels`).
+fn bookmark_names(records: &[Record]) -> Vec<(&str, &str)> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+    for record in records {
+        if let Record::Label {
+            target_id, label, ..
+        } = record
+        {
+            match label {
+                Some(name) => {
+                    if !names.contains_key(target_id.as_str()) {
+                        order.push(target_id.as_str());
+                    }
+                    names.insert(target_id.as_str(), name.as_str());
+                }
+                None => {
+                    names.remove(target_id.as_str());
+                }
+            }
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|target| names.get(target).map(|name| (target, *name)))
+        .collect()
+}
+
 /// Render the records to one self-contained page. Text content is the
 /// transcript's text in order; `display: false` records hide behind
 /// the toggle; unknown hashes leave the stub text standing.
@@ -225,6 +343,9 @@ fn tool_label(name: &str, outcome: Option<&Record>) -> String {
 /// when its call id is in [`HtmlView::expanded`]. The theme's colours arrive as
 /// CSS custom properties and are written into a `:root` block; with none, the
 /// stylesheet's own literals (a readable dark page) apply.
+///
+/// Every row carries its role (gh #404 slice 2), and the sidebar's branch
+/// section lists the fork points, bookmarks and branch summaries the file holds.
 pub fn render_html(
     title: &str,
     records: &[Record],
@@ -239,14 +360,21 @@ pub fn render_html(
             answers.entry(call_id.as_str()).or_insert(index);
         }
     }
+    let bookmarks = bookmark_names(records);
     let mut claimed: BTreeSet<usize> = BTreeSet::new();
     let mut rows: Vec<Row> = Vec::new();
+    // Which row shows which record, so a bookmark (or a summary's abandoned
+    // tip) links to the row a reader sees rather than to a record index.
+    let mut row_of_record: HashMap<String, String> = HashMap::new();
+    let mut fork_links: Vec<BranchLink> = Vec::new();
+    let mut summary_links: Vec<BranchLink> = Vec::new();
     for (index, record) in records.iter().enumerate() {
         let id = format!("m{index}");
         if claimed.contains(&index) {
             // Already printed inside its call's card.
             continue;
         }
+        let before = rows.len();
         match record {
             Record::User {
                 content,
@@ -260,12 +388,13 @@ pub fn render_html(
                     }
                 }
                 rows.push(Row {
-                    id,
+                    id: id.clone(),
                     label: format!("you: {}", preview(content)),
                     class: "message-user".to_string(),
                     body,
                     hidden: false,
                     open: None,
+                    role: PageRole::User,
                 });
             }
             Record::Assistant { content, .. } => {
@@ -289,12 +418,13 @@ pub fn render_html(
                 body.push_str(&format!("<p>{}</p>", escape(&text)));
                 body.push_str(&images_html);
                 rows.push(Row {
-                    id,
+                    id: id.clone(),
                     label: format!("assistant: {}", preview(&text)),
                     class: "message-assistant".to_string(),
                     body,
                     hidden: false,
                     open: None,
+                    role: PageRole::Assistant,
                 });
             }
             Record::ToolCall {
@@ -310,34 +440,44 @@ pub fn render_html(
                 let outcome = at.and_then(|at| records.get(at));
                 let (body, class) = tool_card(name, Some(arguments), outcome, attachments);
                 rows.push(Row {
-                    id,
+                    id: id.clone(),
                     label: tool_label(name, outcome),
                     class,
                     body,
                     hidden: false,
                     open: Some(view.expanded.contains(call_id)),
+                    role: PageRole::Tool,
                 });
+                // The claimed result is shown by this card, so a bookmark on
+                // either id lands on the card.
+                if let Some(at) = at
+                    && let Some(shown) = records.get(at).and_then(Record::id)
+                {
+                    row_of_record.insert(shown.to_string(), id.clone());
+                }
             }
             Record::ToolResult { call_id, .. } => {
                 // No call claimed this result; render it as its own card under
                 // the call id so nothing the log holds is dropped.
                 let (body, class) = tool_card(call_id.as_str(), None, Some(record), attachments);
                 rows.push(Row {
-                    id,
+                    id: id.clone(),
                     label: tool_label(call_id.as_str(), Some(record)),
                     class,
                     body,
                     hidden: false,
                     open: None,
+                    role: PageRole::Tool,
                 });
             }
             Record::Compaction { summary, .. } => rows.push(Row {
-                id,
+                id: id.clone(),
                 label: "compaction summary".to_string(),
                 class: "message-compaction".to_string(),
                 body: format!("<p>{}</p>", escape(summary)),
                 hidden: true,
                 open: None,
+                role: PageRole::System,
             }),
             Record::CustomMessage {
                 custom_type,
@@ -345,27 +485,188 @@ pub fn render_html(
                 display,
                 ..
             } => rows.push(Row {
-                id,
+                id: id.clone(),
                 label: custom_type.clone(),
                 class: "message-custom".to_string(),
                 body: format!("<p>{}</p>", escape(content)),
                 hidden: !display,
                 open: None,
+                role: PageRole::System,
             }),
+            // Gh #404 slice 2: the seam where this session's chain joined its
+            // parent's. The inherited history sits **before** this row, so the
+            // marker is honest about what the export carries and what it does
+            // not (the parent's later records are not in this file).
+            Record::ForkPoint {
+                parent_session,
+                record_id,
+                ..
+            } => {
+                let label = bookmarks
+                    .iter()
+                    .find(|(target, _)| *target == record_id.as_str())
+                    .map(|(_, name)| format!(" (bookmarked `{}`)", escape(name)))
+                    .unwrap_or_default();
+                let body = format!(
+                    "<p>forked from session <code>{}</code> at record <code>{}</code>{label}</p>\
+                     <p class=\"message-note\">the history above came from that chain; nothing after \
+                     this point in the parent is part of this export</p>",
+                    escape(parent_session),
+                    escape(record_id),
+                );
+                rows.push(Row {
+                    id: id.clone(),
+                    label: format!("forked from {parent_session}"),
+                    class: "message-fork".to_string(),
+                    body,
+                    hidden: false,
+                    open: None,
+                    role: PageRole::System,
+                });
+                fork_links.push(BranchLink {
+                    row: Some(id.clone()),
+                    text: format!(
+                        "forked from <code>{}</code> at <code>{}</code>",
+                        escape(parent_session),
+                        escape(record_id)
+                    ),
+                    kind: "fork",
+                });
+            }
+            // Gh #404 slice 2: what `/tree` navigation leaves where a path was
+            // abandoned (`branch-point` is not on the display path, the summary
+            // is). It is model context, so it reads as a row, and the sidebar
+            // links it.
+            Record::BranchSummary {
+                from_id, summary, ..
+            } => {
+                let mut body = format!("<p>{}</p>", escape(summary));
+                match from_id.as_deref() {
+                    Some(from) => match row_of_record.get(from) {
+                        Some(row) => body.push_str(&format!(
+                            "<p class=\"message-note\">the abandoned branch starts at <a href=\"#{}\">\
+                             <code>{}</code></a></p>",
+                            escape(row),
+                            escape(from)
+                        )),
+                        None => body.push_str(&format!(
+                            "<p class=\"message-note\">the abandoned branch it summarises \
+                             (<code>{}</code>) is not part of this export</p>",
+                            escape(from)
+                        )),
+                    },
+                    None => body.push_str(
+                        "<p class=\"message-note\">the abandoned path was empty</p>",
+                    ),
+                }
+                rows.push(Row {
+                    id: id.clone(),
+                    label: "branch summary".to_string(),
+                    class: "message-branch".to_string(),
+                    body,
+                    hidden: false,
+                    open: None,
+                    role: PageRole::System,
+                });
+                summary_links.push(BranchLink {
+                    row: Some(id.clone()),
+                    text: match from_id.as_deref() {
+                        Some(from) => format!(
+                            "branch summary (abandoned tip <code>{}</code>)",
+                            escape(from)
+                        ),
+                        None => "branch summary".to_string(),
+                    },
+                    kind: "summary",
+                });
+            }
+            // A bookmark has no row of its own: it names a row (the sidebar
+            // links that one), which is how `/labels` and `/tree` read it too.
+            Record::Label { .. } => {}
             _ => {}
         }
+        // Every record that got a row of its own is linkable. A claimed result
+        // was mapped to its card above, and a `label`/`branch-point`/... has no
+        // row to map.
+        if rows.len() > before
+            && let Some(record_id) = record.id()
+        {
+            row_of_record.insert(record_id.to_string(), id);
+        }
     }
+    // A bookmark whose target is not on this page is still a fact the file
+    // holds, so it is listed and says why it cannot jump.
+    let label_links: Vec<BranchLink> = bookmarks
+        .iter()
+        .map(|(target, name)| {
+            let row = row_of_record.get(*target).cloned();
+            let said = match &row {
+                Some(row) => rows
+                    .iter()
+                    .find(|candidate| candidate.id == *row)
+                    .map(|candidate| format!(" — {}", escape(&candidate.label)))
+                    .unwrap_or_default(),
+                None => " (the record it names is not in this export)".to_string(),
+            };
+            BranchLink {
+                row,
+                text: format!("<code>[{}]</code>{said}", escape(name)),
+                kind: "label",
+            }
+        })
+        .collect();
     let mut sidebar = String::new();
+    sidebar.push_str(&controls());
+    sidebar.push_str(NOSCRIPT);
+    let branches: Vec<&BranchLink> = fork_links
+        .iter()
+        .chain(label_links.iter())
+        .chain(summary_links.iter())
+        .collect();
+    if !branches.is_empty() {
+        sidebar.push_str(
+            "<nav id=\"branches\" aria-label=\"Branches and bookmarks\"><h2>branches</h2><ul>",
+        );
+        for link in &branches {
+            sidebar.push_str(&format!("<li class=\"branch-{}\">", link.kind));
+            match &link.row {
+                // Gh #312's rule, one interpolation further in: the id is
+                // exporter input, so it is escaped exactly as the target row's
+                // element escapes it.
+                Some(row) => {
+                    sidebar.push_str(&format!("<a href=\"#{}\">{}</a>", escape(row), link.text))
+                }
+                None => sidebar.push_str(&link.text),
+            }
+            sidebar.push_str("</li>");
+        }
+        sidebar.push_str("</ul>");
+        if branches.iter().any(|link| link.kind == "fork") {
+            sidebar.push_str(BRANCH_BOUNDARY);
+        }
+        sidebar.push_str("</nav>");
+    }
+    sidebar.push_str("<nav id=\"index\" aria-label=\"Messages\">");
     for row in &rows {
         // Gh #312: the id is exporter input, so it is escaped here exactly
         // as it is in the article below; the two must name the same anchor.
+        let name = bookmarks
+            .iter()
+            .find(|(target, _)| {
+                row_of_record
+                    .get(*target)
+                    .is_some_and(|mapped| *mapped == row.id)
+            })
+            .map(|(_, name)| format!("[{}] ", escape(name)))
+            .unwrap_or_default();
         sidebar.push_str(&format!(
-            "<a href=\"#{}\" class=\"{}\">{}</a>",
+            "<a href=\"#{}\" class=\"{}\">{name}{}</a>",
             escape(&row.id),
             row.class,
             escape(&row.label)
         ));
     }
+    sidebar.push_str("</nav>");
     let mut main = String::new();
     for row in &rows {
         // Gh #312: `row.class` is already `message-user` / `message-assistant`
@@ -374,12 +675,13 @@ pub fn render_html(
         // stylesheet's `.message-*` selectors. The base `message` marker, the
         // row's own class, and the hidden marker are three separate tokens.
         let hidden_class = if row.hidden { " message-hidden" } else { "" };
+        let role = row.role.as_str();
         match row.open {
             // Gh #404 slice 1: a tool card is a `<details>`, so the toggle is
             // the element's own and needs no script. `open` is the state the
             // interface had at export time.
             Some(open) => main.push_str(&format!(
-                "<details id=\"{}\" class=\"message {}{}\"{}>{}</details>",
+                "<details id=\"{}\" class=\"message {}{}\" data-role=\"{role}\"{}>{}</details>",
                 escape(&row.id),
                 row.class,
                 hidden_class,
@@ -387,7 +689,7 @@ pub fn render_html(
                 row.body
             )),
             None => main.push_str(&format!(
-                "<article id=\"{}\" class=\"message {}{}\">{}</article>",
+                "<article id=\"{}\" class=\"message {}{}\" data-role=\"{role}\">{}</article>",
                 escape(&row.id),
                 row.class,
                 hidden_class,
@@ -404,7 +706,7 @@ pub fn render_html(
         theme.push('}');
     }
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<title>{}</title>\n<style>{}{}</style>\n</head>\n<body>\n<header><h1>{}</h1><label><input type=\"checkbox\" id=\"toggle-hidden\"/> show hidden messages</label></header>\n<nav id=\"sidebar\">{}</nav>\n<main>{}</main>\n<script>{}</script>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<title>{}</title>\n<style>{}{}</style>\n</head>\n<body>\n<header><h1>{}</h1><label><input type=\"checkbox\" id=\"toggle-hidden\"/> show hidden messages</label></header>\n<aside id=\"sidebar\">{}</aside>\n<main id=\"messages\">{}</main>\n<script>{}</script>\n</body>\n</html>\n",
         escape(title),
         theme,
         STYLE,
@@ -415,6 +717,51 @@ pub fn render_html(
     )
 }
 
+/// The page's four controls (gh #404 slice 2), `hidden` in the markup and shown
+/// by the script.
+///
+/// Hidden rather than styled inert on purpose: with scripting off there is
+/// nothing they could do, so the page shows [`NOSCRIPT`]'s note instead of
+/// buttons that refuse. The filter's options are built from [`PageRole::ALL`],
+/// so the enum and the markup cannot drift; the filter is a `<select>` so a
+/// reader can reach every role from the keyboard, and the two search arrows are
+/// buttons because the count they step through is the script's, not the
+/// browser's find-in-page.
+fn controls() -> String {
+    let mut options = String::from("<option value=\"all\">all</option>");
+    for role in PageRole::ALL {
+        let name = role.as_str();
+        options.push_str(&format!("<option value=\"{name}\">{name}</option>"));
+    }
+    format!(
+        "<div id=\"export-controls\" role=\"group\" aria-label=\"page controls\" hidden>\
+<label for=\"role-filter\">role</label><select id=\"role-filter\">{options}</select>\
+<label for=\"page-search\">search</label>\
+<input id=\"page-search\" type=\"search\" autocomplete=\"off\" placeholder=\"search this page\"/>\
+<span id=\"search-status\" role=\"status\" aria-live=\"polite\"></span>\
+<button type=\"button\" id=\"search-prev\">prev</button>\
+<button type=\"button\" id=\"search-next\">next</button>\
+<button type=\"button\" id=\"expand-all\">expand all</button>\
+<button type=\"button\" id=\"collapse-all\">collapse all</button>\
+</div>"
+    )
+}
+
+/// What a page without scripting does not have (gh #404 slice 2). The rows,
+/// both card views and the branch links are all markup, so the page loses only
+/// the four controls.
+const NOSCRIPT: &str = "<noscript><p class=\"message-note\">Role filter, in-page search and \
+expand/collapse need JavaScript; every message, tool card and branch marker in this export stays \
+visible and readable without it.</p></noscript>";
+
+/// The honest boundary of a single-file export (gh #404 slice 2), printed beside
+/// the fork markers: the fork chain is resolved into the export, but nothing the
+/// file never held is.
+const BRANCH_BOUNDARY: &str = "<p class=\"message-note\">One file carries one chain: the history \
+this session inherited up to each fork point, its own records, and the bookmarks and branch \
+summaries on that chain. The parent's later records, its other branches and any abandoned in-file \
+path are not part of this export.</p>";
+
 /// The page style: sidebar left, transcript right, hidden rows
 /// collapsed until the toggle shows them.
 ///
@@ -424,15 +771,24 @@ pub fn render_html(
 /// fallbacks spell out. The card rules are what make the toggle work with no
 /// script: a closed `<details>` hides `.view-expanded`, an open one hides
 /// `.view-collapsed`.
-const STYLE: &str = "body{font-family:system-ui,sans-serif;display:grid;grid-template-columns:220px 1fr;gap:1rem;margin:0;background:var(--pageBg,#18181e);color:var(--text,#e6e6e6)}\
+const STYLE: &str = "body{font-family:system-ui,sans-serif;display:grid;grid-template-columns:240px 1fr;gap:1rem;margin:0;background:var(--pageBg,#18181e);color:var(--text,#e6e6e6)}\
 header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;padding:.5rem 1rem;border-bottom:1px solid var(--border,#4a4a52);background:var(--infoBg,#3c3728)}\
 #sidebar{padding:1rem;overflow:auto;border-right:1px solid var(--border,#4a4a52);max-height:100vh}\
 #sidebar a{display:block;padding:.25rem 0;color:inherit;text-decoration:none}\
+#sidebar h2{font-size:1rem;margin:.5rem 0}\
+#export-controls{display:grid;grid-template-columns:auto 1fr;gap:.25rem .5rem;align-items:center;padding-bottom:.5rem;border-bottom:1px solid var(--border,#4a4a52)}\
+#export-controls input,#export-controls select{background:var(--cardBg,#1e1e24);color:var(--text,#e6e6e6);border:1px solid var(--border,#4a4a52);padding:.1rem .25rem}\
+#export-controls button{cursor:pointer}\
+#search-status{color:var(--muted,#9a9a9a);font-size:.9em}\
+#branches ul{margin:0;padding-left:1rem}\
+.branch-label,.branch-summary{color:var(--muted,#9a9a9a)}\
 main{padding:1rem;max-width:60rem}\
 article,details{border-bottom:1px solid var(--border,#4a4a52);padding:.5rem 0;display:block}\
 article img{max-width:100%}\
+[hidden]{display:none!important}\
 .message-user{background:var(--userBg,#2c2d37);color:var(--userText,#e6e6e6);padding:.5rem}\
-.message-compaction,.message-custom{color:var(--muted,#9a9a9a)}\
+.message-compaction,.message-custom,.message-fork,.message-branch{color:var(--muted,#9a9a9a)}\
+.message-note{color:var(--muted,#9a9a9a);font-size:.9em}\
 .message-tool{background:var(--toolBg,#1e1e24)}\
 .message-tool.tool-ok{background:var(--toolOkBg,#1e1e24)}\
 .message-tool.tool-error,.message-tool.tool-denied,.message-tool.tool-timeout{background:var(--toolErrBg,#3c2828)}\
@@ -444,6 +800,8 @@ article img{max-width:100%}\
 .tool-args-preview{color:var(--muted,#9a9a9a)}\
 .message-tool:not([open]) .view-expanded{display:none}\
 .message-tool[open] .view-collapsed{display:none}\
+.search-hit{outline:1px dashed var(--accent,#ab8ff5)}\
+.search-current{outline:2px solid var(--accent,#ab8ff5)}\
 pre{overflow-x:auto;white-space:pre-wrap;margin:.25rem 0}\
 .tool-output{color:var(--text,#e6e6e6)}\
 .tool-meta{color:var(--muted,#9a9a9a);font-size:.9em}\
@@ -451,8 +809,77 @@ pre{overflow-x:auto;white-space:pre-wrap;margin:.25rem 0}\
 body.show-hidden .message-hidden{display:block}\
 code{background:var(--infoBg,#3c3728);padding:.1rem .3rem}";
 
-/// The hidden-message toggle: one checkbox, one class.
-const SCRIPT: &str = "document.getElementById('toggle-hidden').addEventListener('change',function(e){document.body.classList.toggle('show-hidden',e.target.checked);});";
+/// The page's script (gh #404 slice 2): one inline classic script, no module, no
+/// `eval`, no storage.
+///
+/// **Progressive enhancement.** The controls are `hidden` in the markup; this
+/// script reveals them, so a page opened with scripting off keeps every row,
+/// both card views and every branch marker and loses only the controls (the
+/// `<noscript>` note says which). Every function is a top-level declaration so
+/// the page can be inspected from a console - and so a receipt can call the
+/// rules directly without a browser.
+///
+/// **The rules, stated once:**
+///
+/// - the filter hides rows by `hidden`; `all` shows every role;
+/// - search reads each row's own `textContent`, so a query matches text inside a
+///   **collapsed** card (both views are in the DOM), and the hit count is the
+///   number of *visible* rows that match, so the filter and the search compose;
+/// - stepping to a hit opens its card if it is a `<details>` and scrolls it into
+///   view - the match is made reachable, never merely counted;
+/// - expand/collapse all writes `open` on the DOM and **persists nothing**: the
+///   file's attributes are the exported state, so a reload returns to it.
+const SCRIPT: &str = r##"// The export page's controls (gh #404 slice 2). See the module docs for the
+// rules; nothing here is persisted and no storage API is used.
+function pageRows(root){return Array.prototype.slice.call(root.querySelectorAll("#messages > [data-role]"));}
+function visibleRows(rows, role){return rows.filter(function(row){return role === "all" || row.dataset.role === role;});}
+function searchText(row){return (row.textContent || "").toLowerCase().replace(/\s+/g, " ");}
+function matchingRows(rows, query){if (!query) return []; return rows.filter(function(row){return searchText(row).indexOf(query) !== -1;});}
+function showRole(rows, role){rows.forEach(function(row){row.hidden = role !== "all" && row.dataset.role !== role;});}
+function revealRow(row){if (row.tagName === "DETAILS") row.open = true; row.classList.add("search-current"); row.scrollIntoView({block: "center"});}
+function clearSearch(rows){rows.forEach(function(row){row.classList.remove("search-hit", "search-current");});}
+function setAllOpen(rows, open){rows.forEach(function(row){if (row.tagName === "DETAILS") row.open = open;});}
+(function(){
+  var controls = document.getElementById("export-controls");
+  if (!controls) return;
+  controls.hidden = false;
+  document.getElementById("toggle-hidden").addEventListener("change", function(e){
+    document.body.classList.toggle("show-hidden", e.target.checked);
+  });
+  var role = document.getElementById("role-filter");
+  var query = document.getElementById("page-search");
+  var status = document.getElementById("search-status");
+  var rows = pageRows(document);
+  var hits = [];
+  var current = -1;
+  function count(){
+    status.textContent = query.value.trim()
+      ? (hits.length ? (current + 1) + "/" + hits.length : "0/0")
+      : "";
+  }
+  function refresh(){
+    clearSearch(rows);
+    var needle = query.value.trim().toLowerCase().replace(/\s+/g, " ");
+    hits = matchingRows(visibleRows(rows, role.value), needle);
+    current = -1;
+    hits.forEach(function(row){row.classList.add("search-hit");});
+    count();
+  }
+  function step(direction){
+    if (!hits.length) return;
+    rows.forEach(function(row){row.classList.remove("search-current");});
+    current = (current + direction + hits.length) % hits.length;
+    revealRow(hits[current]);
+    count();
+  }
+  role.addEventListener("change", function(){showRole(rows, role.value); refresh();});
+  query.addEventListener("input", refresh);
+  document.getElementById("search-next").addEventListener("click", function(){step(1);});
+  document.getElementById("search-prev").addEventListener("click", function(){step(-1);});
+  document.getElementById("expand-all").addEventListener("click", function(){setAllOpen(rows, true);});
+  document.getElementById("collapse-all").addEventListener("click", function(){setAllOpen(rows, false);});
+  showRole(rows, role.value);
+})();"##;
 
 use std::path::{Path, PathBuf};
 

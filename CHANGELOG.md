@@ -7,6 +7,33 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **An exported page can be navigated: role filter, in-page search, expand/collapse
+  all, and a branch section** (gh #404 slice 2, `/export html`). Four controls, all
+  progressive enhancement: every row, both card views and every branch marker are
+  in the markup, the controls are `hidden` there and the page's one inline script
+  reveals them, and a `<noscript>` note says what scripting off costs. Nothing is
+  persisted, so the file's `open` attributes stay the exported state.
+
+  The **role filter** offers `all` / `user` / `assistant` / `tool` / `system` by
+  the transcript's own grouping (a typed message; a model answer; a call and the
+  result that answered it; the shaping records - compaction, custom entry, fork
+  marker, branch summary), and every row carries its role as `data-role`. The
+  **search** reads each row's own text, so it matches inside a *collapsed* card
+  (both views are in the DOM), counts the hits and steps prev/next - and stepping
+  to a hit **opens the card** and scrolls it into view. The match set is the rows
+  the filter leaves visible, so the two compose. **Expand/collapse all** writes
+  `open` on the DOM only, so a reload returns to the exported state.
+
+  The **branch section** lists every `fork-point` in the page (the seam where this
+  session's chain joined its parent's, rendered as a `system` row), every `label`
+  bookmark on a record in the page (a bookmark whose record an abandoned branch
+  left behind is listed as such rather than linked nowhere), and every
+  `branch-summary`. The page states the single-file boundary beside the fork
+  markers: a fork's log does not copy its parent's records, so the export carries
+  the inherited history **up to each fork point** plus this session's own records -
+  never the parent's later records, its other branches, or an abandoned in-file
+  path. A bookmark also marks its row in the message index, the way `/tree` does.
+
 - **An exported session page carries the views the reader saw, under the theme's
   colours** (gh #404 slice 1, `/export html`). Each tool call and the result that
   answers it are now **one card** instead of two unrelated rows: a

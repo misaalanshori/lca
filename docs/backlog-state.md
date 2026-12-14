@@ -69,7 +69,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | HTML export: self-contained page, sidebar, hidden-message toggle | done | `html_export_renders_text_images_and_hidden`, `html_export_writes_beside_the_json_export` | — |
 | HTML export: dual-state collapsed *and* expanded tool views | done | `an_exported_card_carries_both_views_and_opens_in_the_state_it_had`, `a_card_that_never_finished_says_so`, `slash_export_snapshots_the_open_cards_and_the_live_theme`, `a_replayed_card_keeps_its_call_id_for_the_export` | — |
 | Export theme vars (`pageBg`/`cardBg`/`infoBg`, luminance fallback) | done | `a_dark_theme_derives_the_page_from_the_user_message_band`, `a_light_theme_derives_a_light_page`, `a_theme_without_colour_roles_falls_back_by_luminance`, `a_theme_file_may_pin_the_page_surfaces`, `an_exported_page_carries_the_themes_colours_as_variables` | the page's `--*` vocabulary is fixed at fourteen roles; a role the page does not print is not exported |
-| Export branch-tree sidebar for forked sessions, role filter, full-text search, expand/collapse all | absent | the sidebar lists messages, not branches; no filter/search/all controls in `export_html.rs` | the exporter (next cycle; it builds on the per-card state this slice introduced) |
+| Export branch sidebar (fork points, bookmarks, branch summaries), role filter, in-page search, expand/collapse all | done | `an_exported_page_filters_by_role`, `the_role_filter_and_the_search_compose`, `a_search_match_inside_a_collapsed_card_is_reachable`, `expand_all_then_reload_returns_to_the_exported_state`, `a_forked_sessions_export_marks_its_branch_points`, `the_page_works_with_scripting_off`, `the_page_still_makes_no_external_request` | — |
 | Reactive views truncate to width | done | `renders_at_eighty_columns`, pervasive `truncate_to_width` | — |
 | `/mcp` action sieve (state-derived actions, no dead choices) | done | `a_detail_shows_only_the_actions_its_state_supports` | — |
 | Warning gate (second explicit confirm for destructive server actions) | partial | confirm dialogs exist; no MCP kill/stop confirm found | `chat_mcp.rs` |
@@ -187,7 +187,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 - **Genuinely untouched**: #54 and #192 (no script engine), #171 (no CLI
   delegation), #135 (no session-control capability), #168/#364 (the two browser
   extensions), #223/#224/#193 (the three backlog extensions), #409's fleet
-  capsules, #395's hinge panel, #404's export sidebar/filters/search.
+  capsules, #395's hinge panel.
 - **Partial with a named next step** (the ones a brief can aim at directly):
   #407's `!` interactive detector, tool-renderer overrides, focus batons and
   lifecycle leases; #397's theme pairs, package grouping and hot-reload; #404's
@@ -199,10 +199,12 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
    the hinge panel is deliberately out of the epic). Everything else in the
    picker - tree, streaming, touch, scope, rename, full-text - is done, so the
    remaining work is cosmetic and can ride any future UI slice.
-2. **#404's export half, remaining** (branch sidebar, role filter, full-text
-   search, expand/collapse all). The per-card state, the tool surfaces and the
-theme variables landed in slice 1 (`export_html.rs`, `theme::export`), so the
-   rest is the page's navigation, not its rendering.
+2. **#404's remaining rows, which are not the export** (exact nested micro-costs,
+   the download race matrix and exact-ID bypass, the MCP warning gate, and the
+   stacked-TUI handoff flush). The export is complete: slice 1 gave it per-card
+   state, the tool surfaces and the theme variables; slice 2 gave it the role
+   filter, in-page search, expand/collapse all and the branch section, with the
+   single-file fork boundary stated on the page.
 3. **#407's `!` interactive detector** (and its handoff row). It is a small,
    well-bounded classifier in the input path, it is the only remaining item in
    #407 that changes behaviour rather than adding a seam, and its absence is

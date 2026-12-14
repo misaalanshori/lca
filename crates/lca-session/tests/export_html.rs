@@ -223,11 +223,20 @@ fn article_classes_are_space_separated_and_well_formed() {
     ] {
         assert!(html.contains(class), "well-formed class list {class:?}");
     }
-    // No class attribute may end with a space before the quote.
-    assert!(
-        !html.contains(" \"\u{3e}") && !html.contains(" \" "),
-        "no class attribute ends with a dangling space"
-    );
+    // No class attribute may carry an empty token or a dangling space. Scanned
+    // per attribute value rather than over the whole page: the inline script has
+    // plenty of `" "` in it and is not a class list.
+    for chunk in html.split("class=\"").skip(1) {
+        let value = chunk.split('"').next().unwrap_or_default();
+        assert!(
+            !value.is_empty() && !value.starts_with(' ') && !value.ends_with(' '),
+            "a class attribute is a list of non-empty tokens: {value:?}"
+        );
+        assert!(
+            !value.contains("  "),
+            "a class attribute has no empty token: {value:?}"
+        );
+    }
 }
 
 // Verifies: gh #312 - a hidden record carries both the base marker and the
@@ -246,7 +255,7 @@ fn a_hidden_record_carries_both_markers_as_separate_classes() {
     // The custom (hidden) record's article: base marker, then hidden marker.
     // Scoped to `<main>`: the sidebar carries the same class on its link, and
     // this row is about the article.
-    let main = html.split("<main>").nth(1).expect("the main element");
+    let main = html.split("<main").nth(1).expect("the main element");
     let article = main
         .split("<article ")
         .find(|chunk| chunk.contains("message-custom"))
@@ -333,7 +342,21 @@ fn the_article_id_and_the_sidebar_href_agree() {
     );
     anchors.sort();
     ids.sort();
-    assert_eq!(anchors, ids, "every sidebar link targets a rendered row");
+    // Gh #404 slice 2: a branch link may name a row the index also names, so
+    // anchors can repeat; every target must exist, and every row must be
+    // reachable.
+    for anchor in &anchors {
+        assert!(
+            ids.binary_search(anchor).is_ok(),
+            "the link #{anchor} names a rendered row"
+        );
+    }
+    for id in &ids {
+        assert!(
+            anchors.binary_search(id).is_ok(),
+            "the row #{id} is reachable from the sidebar"
+        );
+    }
 }
 
 // Verifies: gh #404 slice 1 - every tool card carries **both** views, and opens
@@ -499,12 +522,11 @@ fn an_export_is_self_contained() {
         !html.contains("<script src"),
         "the page's one script is inline"
     );
-    // ... and that one script is the hidden-message toggle only: the card
-    // toggle is `<details>`, which needs no script at all.
-    assert_eq!(
-        html.matches("addEventListener('change'").count(),
-        1,
-        "one inline listener, for the hidden-message toggle"
+    // ... and the card toggle is still `<details>`, which needs no script at
+    // all: the hidden-message binding is the one the header's checkbox owns.
+    assert!(
+        html.contains("getElementById(\"toggle-hidden\").addEventListener(\"change\""),
+        "the hidden-message checkbox is wired"
     );
 }
 
@@ -586,4 +608,499 @@ fn a_session_containing_markup_is_escaped() {
         2,
         "both interpolations are escaped"
     );
+}
+
+// ---------------------------------------------------------------------------
+// gh #404 slice 2: the page can be navigated - roles, search, expand-all,
+// branches, and the progressive-enhancement rule that shapes all four.
+// ---------------------------------------------------------------------------
+
+/// One user record, as a log writes it.
+fn user(id: &str, text: &str) -> Record {
+    Record::User {
+        v: 1,
+        ts: 1,
+        id: id.to_string(),
+        parent: None,
+        content: text.to_string(),
+        attachments: Vec::new(),
+        queue: None,
+    }
+}
+
+/// A fixture with a row of every role the filter offers: a typed message, a model
+/// answer, a tool card, and the shaping records the page prints as `system`.
+fn role_records() -> Vec<Record> {
+    let mut records = vec![
+        user("r1", "ask the model"),
+        Record::Assistant {
+            v: 1,
+            ts: 2,
+            id: "r2".to_string(),
+            parent: None,
+            content: vec![lca_protocol::ContentBlock::Text {
+                text: "the model answered".to_string(),
+            }],
+            reasoning: None,
+            reasoning_signature: None,
+            provider_thinking_level: None,
+            model: None,
+            provider: None,
+            usage: None,
+        },
+    ];
+    records.extend(card_records().into_iter().take(2));
+    records.push(Record::Compaction {
+        v: 1,
+        ts: 20,
+        id: "k1".to_string(),
+        parent: None,
+        replaced_from: "r1".to_string(),
+        replaced_to: "r2".to_string(),
+        first_kept_id: "r2".to_string(),
+        summary: "a compaction summary".to_string(),
+        strategy: "default".to_string(),
+        usage: None,
+        read_files: Vec::new(),
+        modified_files: Vec::new(),
+        system_prompt: None,
+    });
+    records.push(Record::CustomMessage {
+        v: 1,
+        ts: 21,
+        id: "c9".to_string(),
+        parent: None,
+        custom_type: "notes".to_string(),
+        content: "an extension's note".to_string(),
+        display: true,
+        details: None,
+    });
+    records.push(Record::BranchSummary {
+        v: 1,
+        ts: 22,
+        id: "b1".to_string(),
+        parent: None,
+        from_id: Some("r2".to_string()),
+        summary: "the abandoned path taught us this".to_string(),
+    });
+    records
+}
+
+// Verifies: gh #404 slice 2 - every row carries the role the filter reads, the
+// template's four roles plus the filter's `all` are exactly the `<select>`'s
+// options, and the script filters on `data-role`. The option list is asserted
+// against the page's own rows as well as the fixed vocabulary, so a new role in
+// the markup without a filter choice (or the reverse) fails here.
+#[test]
+fn an_exported_page_filters_by_role() {
+    let html = render(&role_records(), &HtmlView::default());
+    let mut roles: BTreeSet<String> = BTreeSet::new();
+    for chunk in html.split("data-role=\"").skip(1) {
+        roles.insert(chunk.split('"').next().expect("a role value").to_string());
+    }
+    for role in ["user", "assistant", "tool", "system"] {
+        assert!(
+            roles.contains(role),
+            "the fixture has a {role} row and it is tagged: {roles:?}"
+        );
+    }
+    assert_eq!(
+        roles,
+        BTreeSet::from([
+            "user".to_string(),
+            "assistant".to_string(),
+            "tool".to_string(),
+            "system".to_string(),
+        ]),
+        "no row carries a role outside the vocabulary"
+    );
+    let select = html
+        .split("<select id=\"role-filter\">")
+        .nth(1)
+        .and_then(|rest| rest.split("</select>").next())
+        .expect("the role filter");
+    let options: Vec<&str> = select
+        .split("<option value=\"")
+        .skip(1)
+        .filter_map(|chunk| chunk.split('"').next())
+        .collect();
+    assert_eq!(
+        options,
+        vec!["all", "user", "assistant", "tool", "system"],
+        "the filter offers the four roles and `all`"
+    );
+    // The filter's rule, in the page's own words: a row is hidden when a role is
+    // chosen and it is not that role.
+    assert!(
+        html.contains("function showRole(rows, role){rows.forEach(function(row){row.hidden = role !== \"all\" && row.dataset.role !== role;});}"),
+        "the filter hides rows by data-role"
+    );
+}
+
+// Verifies: gh #404 slice 2 - the search composes with the filter: the match set
+// is taken over the rows the filter leaves visible, and changing the role
+// recomputes it. Search reads each row's own text, which includes both card
+// views, so the assertion that a closed card's output is in the DOM is the
+// server-side half of "a collapsed card is searchable".
+#[test]
+fn the_role_filter_and_the_search_compose() {
+    let html = render(&card_records(), &HtmlView::default());
+    assert!(
+        html.contains("hits = matchingRows(visibleRows(rows, role.value), needle);"),
+        "the match set is the visible rows, so a hidden row cannot be a hit"
+    );
+    assert!(
+        html.contains(
+            "role.addEventListener(\"change\", function(){showRole(rows, role.value); refresh();});"
+        ),
+        "a role change recomputes the search"
+    );
+    assert!(
+        html.contains("function searchText(row){return (row.textContent || \"\").toLowerCase().replace(/\\s+/g, \" \");}"),
+        "search reads the row's text"
+    );
+    // The card is closed, and its result text is still in the page: that is what
+    // makes a query match inside a collapsed card at all.
+    assert!(!card_is_open(&html, "shell"), "shell starts collapsed");
+    assert!(
+        html.contains("running 42 tests") && html.contains("all 42 passed"),
+        "both the collapsed head and the expanded text are in the DOM"
+    );
+}
+
+// Verifies: gh #404 slice 2 - a hit inside a closed card is made **reachable**:
+// stepping to it opens the card (`row.open = true`) and scrolls it into view.
+// The rule is pinned here, in both halves of the page that have to agree: the
+// card's text is in the DOM while closed (above), and the jump opens it.
+#[test]
+fn a_search_match_inside_a_collapsed_card_is_reachable() {
+    let html = render(&card_records(), &HtmlView::default());
+    assert!(
+        html.contains(
+            "function revealRow(row){if (row.tagName === \"DETAILS\") row.open = true; row.classList.add(\"search-current\"); row.scrollIntoView({block: \"center\"});}"
+        ),
+        "a jump opens the card it lands in and scrolls to it"
+    );
+    assert!(
+        html.contains("current = (current + direction + hits.length) % hits.length;"),
+        "next/prev wrap around the match list"
+    );
+    assert!(
+        html.contains("status.textContent = query.value.trim()"),
+        "the count is shown while a query is typed"
+    );
+}
+
+// Verifies: gh #404 slice 2 - expand-all is **not persisted**. The script writes
+// `open` on the DOM and touches no storage, so reloading the file restores the
+// exported state (the `<details open>` attributes the interface chose), not
+// "everything expanded". The last assertions are that state itself: the
+// expanded card exports open, the collapsed one does not.
+#[test]
+fn expand_all_then_reload_returns_to_the_exported_state() {
+    let html = render(&card_records(), &HtmlView::default());
+    assert!(
+        html.contains("function setAllOpen(rows, open){rows.forEach(function(row){if (row.tagName === \"DETAILS\") row.open = open;});}"),
+        "expand/collapse all writes the element's own open flag"
+    );
+    for forbidden in [
+        "localStorage",
+        "sessionStorage",
+        "document.cookie",
+        "indexedDB",
+        "history.replaceState",
+        "history.pushState",
+    ] {
+        assert!(
+            !html.contains(forbidden),
+            "nothing about the card state is persisted: found {forbidden:?}"
+        );
+    }
+    let view = HtmlView {
+        expanded: BTreeSet::from(["c-t2".to_string()]),
+        ..HtmlView::default()
+    };
+    let exported = render(&card_records(), &view);
+    assert!(
+        !card_is_open(&exported, "shell"),
+        "shell exported collapsed"
+    );
+    assert!(card_is_open(&exported, "read"), "read exported open");
+}
+
+// Verifies: gh #404 slice 2 - a fork's export marks where the inherited chain
+// joined: the `fork-point` becomes a `system` row and a sidebar entry, the
+// inherited record is in the page, and the parent's **later** record is not -
+// the honest single-file boundary. A bookmark written in the child on an
+// inherited record links the row it names, and a branch summary whose abandoned
+// tip is not on the page says so instead of linking nowhere.
+#[test]
+fn a_forked_sessions_export_marks_its_branch_points() {
+    let root = lca_testkit::scratch_path("lca-export-fork");
+    let store = SessionStore::new(root.join("data"));
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    let parent = store.create_session(&project, "parent").expect("parent");
+    store
+        .append(&parent, user("r1", "inherited one"))
+        .expect("r1");
+    store
+        .append(&parent, user("r2", "parent later"))
+        .expect("r2");
+    let child = store.fork(&parent, "r1").expect("fork");
+    store.append(&child, user("c1", "child asks")).expect("c1");
+    store
+        .append(
+            &child,
+            Record::Label {
+                v: 1,
+                ts: 5,
+                id: "l1".to_string(),
+                parent: None,
+                target_id: "r1".to_string(),
+                label: Some("start".to_string()),
+            },
+        )
+        .expect("label");
+    store
+        .append(
+            &child,
+            Record::BranchSummary {
+                v: 1,
+                ts: 6,
+                id: "s1".to_string(),
+                parent: None,
+                from_id: Some("r2".to_string()),
+                summary: "the abandoned path taught us this".to_string(),
+            },
+        )
+        .expect("summary");
+    let path = store
+        .export_html(
+            &child,
+            lca_session::ExportOptions { audit: false },
+            &HtmlView::default(),
+        )
+        .expect("export");
+    let html = std::fs::read_to_string(path).expect("read");
+
+    // The fork is a row of its own, in the `system` role, naming the chain edge.
+    assert!(
+        html.contains("class=\"message message-fork\" data-role=\"system\""),
+        "the fork marker is a system row"
+    );
+    assert!(
+        html.contains(&format!(
+            "forked from session <code>{}</code> at record <code>r1</code>",
+            parent.id()
+        )),
+        "the marker names the parent session and the forked-at record"
+    );
+    // The inherited record is in the file; the parent's later one is not.
+    assert!(
+        html.contains("inherited one"),
+        "the inherited record is here"
+    );
+    assert!(
+        html.contains("child asks"),
+        "the child's own record is here"
+    );
+    assert!(
+        !html.contains("parent later"),
+        "the parent's later records are not part of the export"
+    );
+    assert!(
+        html.contains("the parent's later records, its other branches")
+            || html.contains("The parent's later records, its other branches"),
+        "the page states the single-file boundary"
+    );
+
+    // The sidebar links the fork row, the bookmark and the summary.
+    let fork_row = row_id_with_class(&html, "message-fork");
+    assert!(
+        html.contains(&format!(
+            "<li class=\"branch-fork\"><a href=\"#{fork_row}\">forked from <code>"
+        )),
+        "the branches section links the fork marker"
+    );
+    let inherited_row = row_id_containing(&html, "inherited one");
+    assert!(
+        html.contains(&format!(
+            "<li class=\"branch-label\"><a href=\"#{inherited_row}\"><code>[start]</code>"
+        )),
+        "the bookmark jumps to the row it names"
+    );
+    assert!(
+        html.contains("class=\"message message-branch\" data-role=\"system\""),
+        "the branch summary is a row"
+    );
+    assert!(
+        html.contains(
+            "the abandoned branch it summarises (<code>r2</code>) is not part of this export"
+        ),
+        "a summary whose tip is off the page says so"
+    );
+    assert!(
+        html.contains("class=\"branch-summary\""),
+        "the branches section lists the summary"
+    );
+}
+
+/// The `id` of the row whose opening tag carries `class`'s message class.
+fn row_id_with_class(html: &str, class: &str) -> String {
+    let needle = format!("class=\"message {class}\"");
+    for chunk in html.split("<article ").chain(html.split("<details ")) {
+        let Some(rest) = chunk.strip_prefix("id=\"") else {
+            continue;
+        };
+        let id = rest.split('"').next().unwrap_or_default();
+        let head = chunk.split('>').next().unwrap_or_default();
+        if head.contains(&needle) {
+            return id.to_string();
+        }
+    }
+    panic!("no row with {needle}");
+}
+
+/// The `id` of the row whose body contains `text`.
+fn row_id_containing(html: &str, text: &str) -> String {
+    for chunk in html.split("<article ").chain(html.split("<details ")) {
+        let Some(rest) = chunk.strip_prefix("id=\"") else {
+            continue;
+        };
+        let id = rest.split('"').next().unwrap_or_default();
+        // `split_once` keeps the body whole: the body's own first tag ends
+        // differently from the row's.
+        let body = chunk
+            .split_once('>')
+            .map(|(_, rest)| rest)
+            .unwrap_or_default();
+        if body.contains(text) {
+            return id.to_string();
+        }
+    }
+    panic!("no row containing {text:?}");
+}
+
+// Verifies: gh #404 slice 2 - the page works with scripting off: the controls
+// are `hidden` in the markup (the script reveals them), a `<noscript>` note says
+// which four are unavailable, no row is hidden by the filter's attribute, and
+// every record's text - including the compaction the toggle hides and both card
+// views - is in the DOM. What a browser without JS actually paints is not
+// assertable from a Rust string; the receipt in the cycle report covers the
+// executed page.
+#[test]
+fn the_page_works_with_scripting_off() {
+    let html = render(&role_records(), &HtmlView::default());
+    let controls = html
+        .split("<div id=\"export-controls\"")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .expect("the controls container");
+    assert!(
+        controls.contains("hidden"),
+        "the controls are hidden until the script reveals them: {controls:?}"
+    );
+    assert!(
+        html.contains("<noscript><p class=\"message-note\">Role filter, in-page search and expand/collapse need JavaScript;"),
+        "the note names what scripting off costs"
+    );
+    for chunk in html.split("<article ").chain(html.split("<details ")) {
+        let head = chunk.split('>').next().unwrap_or_default();
+        assert!(
+            !head.contains(" hidden"),
+            "no row is hidden by markup (the filter runs only with the script): {head}"
+        );
+    }
+    for text in [
+        "ask the model",
+        "the model answered",
+        "running 42 tests",
+        "all 42 passed",
+        "a compaction summary",
+        "an extension's note",
+        "the abandoned path taught us this",
+    ] {
+        assert!(
+            html.contains(text),
+            "the page carries {text:?} with no script needed"
+        );
+    }
+    assert!(
+        html.contains("controls.hidden = false;"),
+        "the script is what reveals the controls"
+    );
+}
+
+// Verifies: gh #404 slice 2 - the page still makes no external request now that
+// it carries a script: every attribute that can load something points inside the
+// page, there is exactly one script and it is inline, and the script itself has
+// no network primitive (no `fetch`, no `XMLHttpRequest`, no dynamic import, no
+// `eval`, no beacon). This is slice 1's promise re-checked over the new code.
+#[test]
+fn the_page_still_makes_no_external_request() {
+    let mut attachments = BTreeMap::new();
+    attachments.insert(
+        "hash-a".to_string(),
+        lca_session::export_html::HtmlImage {
+            media_type: "image/png".to_string(),
+            bytes: vec![0x89, b'P', b'N', b'G'],
+        },
+    );
+    let html = lca_session::export_html::render_html(
+        "shot",
+        &fixture_records(),
+        &attachments,
+        &HtmlView::default(),
+    );
+    for attribute in ["src=\"", "href=\""] {
+        for value in html.split(attribute).skip(1) {
+            let value = value.split('"').next().unwrap_or_default();
+            assert!(
+                value.starts_with("data:") || value.starts_with('#'),
+                "{attribute} points inside the page, got {value:?}"
+            );
+        }
+    }
+    for forbidden in [
+        "<link",
+        "@import",
+        "url(",
+        "<iframe",
+        "<object",
+        "<embed",
+        "<script src",
+        "<base ",
+    ] {
+        assert!(
+            !html.contains(forbidden),
+            "the page loads nothing from outside: found {forbidden:?}"
+        );
+    }
+    assert_eq!(
+        html.matches("<script>").count(),
+        1,
+        "exactly one inline script"
+    );
+    let script = html
+        .split("<script>")
+        .nth(1)
+        .and_then(|rest| rest.split("</script>").next())
+        .expect("the inline script");
+    for forbidden in [
+        "http",
+        "fetch(",
+        "XMLHttpRequest",
+        "WebSocket",
+        "sendBeacon",
+        "import(",
+        "eval(",
+        "document.write",
+        "Function(",
+    ] {
+        assert!(
+            !script.contains(forbidden),
+            "the script has no network or eval primitive: found {forbidden:?}"
+        );
+    }
 }

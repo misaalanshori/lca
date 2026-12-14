@@ -111,7 +111,7 @@ fn an_exported_page_carries_the_themes_colours_as_variables() {
     assert_eq!(var(&html, "cardBg"), "#2c2d37");
     assert_eq!(var(&html, "text"), "#d4d4d4");
     assert!(
-        html.contains("class=\"message message-tool tool-ok\" open>"),
+        html.contains("class=\"message message-tool tool-ok\" data-role=\"tool\" open>"),
         "the card the reader had open is exported open"
     );
     // The page paints itself from those variables, not from literals.
@@ -148,7 +148,7 @@ fn an_exported_page_without_theme_roles_is_still_readable() {
         "the fallback ink clears the body-text floor: {text} on {page}"
     );
     assert!(
-        html.contains("class=\"message message-tool tool-ok\">"),
+        html.contains("class=\"message message-tool tool-ok\" data-role=\"tool\">"),
         "with nothing expanded, the card stays collapsed"
     );
 }
@@ -167,11 +167,11 @@ fn a_caller_with_no_view_opens_every_card_collapsed() {
         "the card is a details pair"
     );
     assert!(
-        !collapsed.contains(" tool-ok\" open>"),
+        !collapsed.contains("tool-ok\" data-role=\"tool\" open>"),
         "no card is open without a view"
     );
     assert!(
-        open.contains(" tool-ok\" open>"),
+        open.contains("tool-ok\" data-role=\"tool\" open>"),
         "the same card is open with one"
     );
     // Both views are in the page either way: the toggle is a client-side
