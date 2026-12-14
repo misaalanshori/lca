@@ -16,7 +16,7 @@
 
 use super::{Entry, ToolStatus, Transcript};
 use crate::theme::{Role, Theme};
-use crate::transcript::render::render_key_hint;
+use crate::transcript::render::{format_duration_ms, render_key_hint};
 use lca_tui::engine::text::wrap_text_with_ansi;
 
 /// One nested call, as the parent's checklist draws it (gh #404 gap 1).
@@ -33,6 +33,11 @@ pub struct ChildCall {
     pub status: ChildStatus,
     /// The head of its content, for a failed child's indented error.
     pub head: String,
+    /// How long this child took, in milliseconds (gh #404 slice 3): the one
+    /// measured cost a child call has. `None` when the log never recorded one
+    /// (an older record, or a child refused before it ran), and the row then
+    /// shows `—` rather than a `0.0s` nobody measured.
+    pub duration_ms: Option<u64>,
 }
 
 /// A nested call's state, which decides its glyph.
@@ -153,10 +158,24 @@ pub(super) fn render_checklist(
             ChildStatus::Denied => (theme.warn)(&glyph.to_string()),
             ChildStatus::Running => (theme.dim)(&glyph.to_string()),
         };
-        let name = truncate(&child.name, inner.saturating_sub(6));
+        // Gh #404 slice 3: the child's own measured cost, right-aligned on the
+        // row - the duration the turn's dispatch timer recorded for it. There is
+        // no per-child dollar figure in the log (the turn attributes nested-model
+        // usage to the parent, which prints `Model calls: $…`), so a child shows
+        // its time or `—`, never an invented `$0.0000`.
+        let cost = child
+            .duration_ms
+            .map_or_else(|| "—".to_string(), format_duration_ms);
+        // Reserve the cost column and the two spaces before it, so a name long
+        // enough to need truncating does not push the cost off the row.
+        let name = truncate(
+            &child.name,
+            inner.saturating_sub(6 + cost.chars().count() + 2),
+        );
         out.push(format!(
-            "  {styled_glyph} {}",
-            (theme.role(Role::ToolOutput))(&name)
+            "  {styled_glyph} {}  {}",
+            (theme.role(Role::ToolOutput))(&name),
+            (theme.role(Role::Muted))(&cost)
         ));
         // A failed child's error, indented under it and bounded. Only when
         // expanded: collapsed, the glyph is the whole message, and eight
@@ -294,6 +313,7 @@ impl Transcript {
                         name: name.clone(),
                         status: ChildStatus::Running,
                         head: String::new(),
+                        duration_ms: None,
                     });
                     break;
                 }
@@ -305,6 +325,7 @@ impl Transcript {
             return;
         }
         self.entries.push(Entry::Tool {
+            nested_cost: None,
             name,
             args: args.into(),
             status: ToolStatus::Running,
@@ -350,7 +371,7 @@ impl Transcript {
         duration_ms: Option<u64>,
         children: Vec<ChildCall>,
     ) {
-        self.finish_tool_with_id(status, result, diff, duration_ms, children, None);
+        self.finish_tool_with_id(status, result, diff, duration_ms, children, None, None);
     }
 
     /// [`Transcript::finish_tool_with_children`] for a call whose id is known.
@@ -359,6 +380,7 @@ impl Transcript {
     /// its start created, rather than creating or settling a card. Without the
     /// id the finish would look like an ordinary result and land on the parent -
     /// which is still running, so it would be the one amended.
+    #[allow(clippy::too_many_arguments)] // the finish carries five fields the row owns plus the two the card adds (gh #404 slice 3)
     pub fn finish_tool_with_id(
         &mut self,
         status: ToolStatus,
@@ -367,6 +389,7 @@ impl Transcript {
         duration_ms: Option<u64>,
         children: Vec<ChildCall>,
         call_id: Option<String>,
+        nested_cost: Option<f64>,
     ) {
         self.invalidate_cache();
         // gh #404 gap 1: when the card already collected live child rows, the
@@ -401,6 +424,7 @@ impl Transcript {
                 {
                     row.status = child_status;
                     row.head = head;
+                    row.duration_ms = duration_ms;
                     return;
                 }
             }
@@ -413,6 +437,7 @@ impl Transcript {
                 diff: d,
                 duration_ms: ms,
                 children: kids,
+                nested_cost: cost,
                 ..
             } = entry
                 && *s == ToolStatus::Running
@@ -421,6 +446,7 @@ impl Transcript {
                 *r = result;
                 *d = diff;
                 *ms = duration_ms;
+                *cost = nested_cost;
                 kids.extend(children);
                 return;
             }

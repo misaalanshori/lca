@@ -50,11 +50,13 @@ fn the_live_turn_event_carries_nested_children_into_the_card() {
             name: "grep-a".to_string(),
             status: ToolResultStatus::Ok,
             content_head: "hit".to_string(),
+            duration_ms: Some(1_250),
         },
         NestedCallRecord {
             name: "grep-b".to_string(),
             status: ToolResultStatus::Error,
             content_head: "no such file".to_string(),
+            duration_ms: None,
         },
     ];
     let children = result
@@ -64,6 +66,7 @@ fn the_live_turn_event_carries_nested_children_into_the_card() {
             name: nested.name.clone(),
             status: nested.status.into(),
             head: nested.content_head.clone(),
+            duration_ms: nested.duration_ms,
         })
         .collect();
     transcript.finish_tool_with_children(

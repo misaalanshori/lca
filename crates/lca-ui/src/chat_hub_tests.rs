@@ -503,3 +503,244 @@ fn an_unreachable_catalog_says_so_in_the_transcript() {
     );
     assert!(hub.take_notice().is_none(), "and only once");
 }
+
+// ---------------------------------------------------------------------------
+// gh #404 slice 3: the consent race matrix and the gate on every path.
+// ---------------------------------------------------------------------------
+
+/// Open the hub over the fixture rows and settle the loader.
+fn settled_hub() -> (
+    crate::chat::Chat,
+    Arc<std::sync::Mutex<Vec<InstallConsent>>>,
+) {
+    let (mut chat, confirmed) = hub_chat();
+    chat.dispatch_extensions();
+    chat.world
+        .overlays
+        .get_mut::<ExtensionHub>()
+        .expect("hub")
+        .drain_hub();
+    (chat, confirmed)
+}
+
+/// Ask for the catalog row whose name matches `name` with Enter on the hub.
+fn request_install(chat: &mut crate::chat::Chat, name: &str) {
+    {
+        let hub = chat.world.overlays.get_mut::<ExtensionHub>().expect("hub");
+        hub.query = name.to_string();
+        hub.refilter();
+        assert_eq!(
+            hub.selected_row().map(|row| row.name.as_str()),
+            Some(name),
+            "the filter lands on {name}"
+        );
+    }
+    chat.handle_extension_hub_key("", Some("enter"));
+}
+
+// Verifies: gh #404 slice 3 - **the race, by effect.** A second install request
+// arriving while a consent prompt is open must not replace it or open a second
+// one: the prompt the reader is answering stays the one that was asked first,
+// whether the second request names the same row or a different one, and nothing
+// installs until that prompt is answered.
+#[test]
+fn a_second_install_request_while_consent_is_open_does_not_replace_the_prompt() {
+    let (mut chat, confirmed) = settled_hub();
+    request_install(&mut chat, "acme-deploy");
+    let first = chat
+        .world
+        .overlays
+        .get::<InstallConsent>()
+        .cloned()
+        .expect("the first request opens a prompt");
+    assert_eq!(first.name, "acme-deploy");
+
+    // (a) Two requests, different ids: the second row's request is refused and
+    // the first prompt is untouched.
+    let rows = crate::chat_hub::fixture_rows();
+    let other = rows
+        .iter()
+        .find(|row| !row.installed && row.name != "acme-deploy")
+        .map(|row| row.name.clone())
+        .expect("a second catalog row");
+    request_install(&mut chat, &other);
+    let after = chat
+        .world
+        .overlays
+        .get::<InstallConsent>()
+        .cloned()
+        .expect("the prompt is still open");
+    assert_eq!(after, first, "the open prompt was not replaced");
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .unwrap_or("")
+            .contains("acme-deploy"),
+        "the refusal says which prompt is waiting: {:?}",
+        chat.last_notice()
+    );
+
+    // (b) Two requests, the same id: refused the same way, still one prompt.
+    request_install(&mut chat, "acme-deploy");
+    assert_eq!(
+        chat.world.overlays.get::<InstallConsent>().cloned(),
+        Some(first.clone()),
+        "a repeat request does not open a second prompt"
+    );
+
+    // Nothing has fired on any of the three requests.
+    assert!(
+        confirmed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty(),
+        "no install fires while the prompt is unanswered"
+    );
+
+    // The prompt that is open answers for what it asked: approving installs the
+    // first snapshot, once.
+    chat.handle_install_consent_key("", Some("enter"));
+    let confirmed = confirmed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert_eq!(confirmed.len(), 1, "one approval, one install");
+    assert_eq!(confirmed[0], first);
+}
+
+// Verifies: gh #404 slice 3 - **a request whose metadata changes under the
+// prompt.** The consent is a snapshot of the row taken at Enter: a hub refresh
+// landing while the prompt is open replaces the hub's rows, never the prompt, so
+// the reader keeps looking at - and approves - exactly the artifact the prompt
+// named. (The host re-verifies the pulled manifest against that snapshot before
+// writing: `verify_against_row`'s "catalog entry is stale" refusal.)
+#[test]
+fn a_refresh_under_the_prompt_cannot_change_what_the_reader_approves() {
+    let (mut chat, confirmed) = settled_hub();
+    request_install(&mut chat, "acme-deploy");
+    let asked = chat
+        .world
+        .overlays
+        .get::<InstallConsent>()
+        .cloned()
+        .expect("the prompt is open");
+
+    // A background refresh lands with the row's version and artifact moved.
+    let mut moved = crate::chat_hub::fixture_rows();
+    for row in &mut moved {
+        if row.name == "acme-deploy" {
+            row.version = "9.9.9".to_string();
+            row.oci_ref = "ghcr.io/acme/deploy:9.9.9".to_string();
+        }
+    }
+    let installed = moved.iter().filter(|row| row.installed).cloned().collect();
+    let available = moved.into_iter().filter(|row| !row.installed).collect();
+    {
+        let hub = chat.world.overlays.get_mut::<ExtensionHub>().expect("hub");
+        hub.apply_rows(HubData {
+            installed,
+            available,
+            notice: None,
+        });
+    }
+    assert_eq!(
+        chat.world.overlays.get::<InstallConsent>(),
+        Some(&asked),
+        "the prompt still names the snapshot it was opened with"
+    );
+    chat.handle_install_consent_key("y", None);
+    let confirmed = confirmed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(
+        confirmed[0].artifact_ref, "ghcr.io/acme/deploy:1.2.0",
+        "the install takes the consented ref, not the refreshed row's"
+    );
+}
+
+// Verifies: gh #404 slice 3 - **the gate is on every path** in the interface: no
+// `/extensions` verb installs by id, a bare dispatch only opens the hub, and the
+// host's `confirm_install` is reachable from exactly one place - the consent
+// answer, under `approved`. The second half is read from the source, so it
+// cannot be satisfied by editing a list.
+#[test]
+fn an_install_by_id_still_passes_the_consent_gate() {
+    let (mut chat, confirmed) = settled_hub();
+    // A direct-ID verb: none exists. `/extensions install acme-deploy` opens the
+    // hub, sets no consent and fires nothing.
+    let _ = chat.dispatch_command("/extensions install acme-deploy");
+    assert!(
+        chat.world.overlays.has::<ExtensionHub>(),
+        "the command still opens the hub"
+    );
+    assert!(
+        !chat.world.overlays.has::<InstallConsent>(),
+        "no consent is skipped or synthesised"
+    );
+    assert!(
+        confirmed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty(),
+        "nothing installed without a prompt"
+    );
+    // ... and the row still goes through it: Enter opens, approve fires once.
+    // (The bare dispatch reopened the hub, so its rows land again first.)
+    chat.world
+        .overlays
+        .get_mut::<ExtensionHub>()
+        .expect("hub")
+        .drain_hub();
+    request_install(&mut chat, "acme-deploy");
+    assert!(chat.world.overlays.has::<InstallConsent>(), "the gate");
+    assert!(
+        confirmed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty(),
+        "opening the prompt is not consent"
+    );
+    chat.handle_install_consent_key("y", None);
+    assert_eq!(
+        confirmed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len(),
+        1,
+        "approval fires exactly the one install"
+    );
+
+    // Source shape: `confirm(consent)` appears once, inside
+    // `answer_install_consent`, after `if !approved { return; }`; and
+    // `InstallConsent {` is built only by `hub_install_consent`.
+    let hub = include_str!("chat_hub.rs");
+    assert_eq!(
+        hub.matches("confirm(consent)").count(),
+        1,
+        "the host's confirm hook has one call site"
+    );
+    let gate = hub
+        .find("fn answer_install_consent")
+        .expect("the consent answer exists");
+    let call = hub.find("confirm(consent)").expect("the call exists");
+    assert!(call > gate, "the call sits inside the consent answer");
+    let refusal = hub[gate..call]
+        .find("if !approved")
+        .expect("the answer refuses before it fires");
+    assert!(
+        refusal < call - gate,
+        "a denial returns before the hook is reached"
+    );
+    assert_eq!(
+        hub.lines()
+            .filter(|line| line.trim_start().starts_with("InstallConsent {"))
+            .count(),
+        1,
+        "one struct literal builds a consent, so no path can invent one"
+    );
+    assert_eq!(
+        hub.matches("hub_install_consent(&row)").count(),
+        1,
+        "the one constructor has the one call site, in the hub's Enter arm"
+    );
+}

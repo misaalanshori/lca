@@ -245,6 +245,23 @@ impl Chat {
             }
             Some("enter") => {
                 let next = hub.selected_row().cloned();
+                // Gh #404 slice 3: **one consent at a time, and never silently
+                // replaced.** The overlay stack holds one payload per kind, so a
+                // second `set(InstallConsent)` would displace the first without a
+                // word - and an answer meant for one artifact would then approve
+                // another. Key routing already offers the open consent the keys
+                // first (`chat_modal_keys.rs`), so this guard is the belt: the
+                // handler itself refuses a second request while a prompt is up,
+                // whatever path asks (a direct call, or a future second producer).
+                if let Some(open) = self.world.overlays.get::<InstallConsent>() {
+                    let open = (open.name.clone(), open.version.clone());
+                    self.say(format!(
+                        "an install prompt is already open for {} {}; answer it first",
+                        open.0, open.1
+                    ));
+                    self.world.overlays.set(hub);
+                    return None;
+                }
                 self.world.overlays.set(hub);
                 match next {
                     Some(row) if row.installed => {

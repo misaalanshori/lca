@@ -330,6 +330,68 @@ Two properties make the question safe rather than merely careful:
   naming the session, why, and how long it holds (until that tab is switched away
   or closed). A **fork** of an open session is its own session and deletes normally.
 
+## `/mcp`: a destructive action asks twice, and the safe answer is one key away (gh #404 slice 3)
+
+`/mcp`'s detail screen runs a reversible action on one `Enter` (reconnect, exposure,
+enable). Two actions destroy something the opposite key cannot bring back, so they
+ask a **second time** on the same screen:
+
+| action | why it asks | the question (painted in the error role) |
+|---|---|---|
+| **Disable** a server that is **running** (`connected` or `connecting`) | `disable` persists the knob and rebuilds the bridge, which kills the process and anything in flight in it | `stop '<server>'? it is running - disabling it kills its process (enter/esc)` |
+| **Sign out** | forgets the stored OAuth tokens; signing in again is the only way back | `sign out '<server>'? its stored tokens are forgotten (enter/esc)` |
+
+| key | what it does while the question is up |
+|---|---|
+| `enter` | runs the verb the question captured |
+| `esc` | cancels: runs nothing, stays on the server's detail |
+| any other key (`y`, `n`, a letter, an arrow, a second `enter` is the confirm) | **swallowed** - the same rule as `/resume`'s delete question |
+
+Three properties make the question safe:
+
+- **it names the server and the verb, not the row.** The armed confirm carries the
+  server's name and the verb (`disable` / `logout`) captured when it was armed, so
+  a background refresh that reorders the action list - or flips `enabled` so the row
+  reads "Enable" - cannot turn "stop it" into "start it";
+- **disabling a stopped server does not ask.** It is a config write the Enable row
+  undoes; a second confirm on a reversible toggle is a confirm nobody reads;
+- **there is no "remove from config" action to confirm.** `/mcp` offers no verb that
+  deletes a server entry from `mcp.json` (the verbs are list, detail, reconnect,
+  enable, disable, exposure, login, logout), so none was invented here.
+
+The question is drawn **on the action row** in the error role with the hint
+`enter confirm · esc cancel`: it is the one row the reader is looking at, and the
+colour says at a glance that it is not an ordinary action (NFR-28: the words carry
+it too).
+
+## `/extensions`: one install consent at a time, and it is a snapshot (gh #404 slice 3)
+
+The `/extensions` hub installs only through its consent modal (publisher, exact
+origin, artifact ref, declared capabilities - FR-PERM-2). Three rules keep that gate
+honest under a background refresh or a second request:
+
+- **one consent at a time, never silently replaced.** The overlay stack holds one
+  payload per kind, so a second `set(InstallConsent)` would displace the first
+  without a word and an answer meant for one artifact would approve another. The
+  hub's `Enter` arm refuses a request while a consent is already open (saying which
+  prompt is waiting), whether the second request names the same row or a different
+  one. Key routing already hands the open consent the keys first; the guard is the
+  belt for any other path.
+- **the consent is a snapshot.** `InstallConsent` copies the row's name, version,
+  publisher, source, artifact ref and capabilities at the moment `Enter` opened it.
+  A hub refresh landing under the prompt replaces the hub's rows, never the prompt,
+  so the reader approves exactly what they were shown - and the host re-verifies the
+  pulled manifest against that snapshot before writing anything
+  (`verify_against_row`: a stale artifact aborts the install rather than installing
+  a different version than the one consented to).
+- **the gate is on every interface path.** No `/extensions` verb installs by id
+  (`/extensions install <name>` opens the hub like bare `/extensions`), the host's
+  `confirm_install` hook has exactly one call site - the consent answer, after the
+  denial branch - and one constructor builds an `InstallConsent`
+  (source guards in `chat_hub_tests.rs`). The command-line
+  installer (`lca ext install <id>`) is a separate surface: without `--yes` it
+  prompts, and `--yes` is the explicit non-interactive consent.
+
 ## `/resume`: the tree's sort, its orphans, and the row budget (gh #395 slice 2)
 
 The list threads a fork under its parent (`│`/`├─`/`└─`) and sorts by **subtree**

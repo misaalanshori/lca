@@ -142,7 +142,8 @@ fn mcp_hit_box(manager: &crate::chat_mcp::McpManager, chat: &Chat) -> PanelHitBo
     // pasted-redirect field when that field owns the keyboard. The caret does not
     // change the row count, so the body length is the same either way.
     let auth_hint = chat.mcp_sign_in_url().map(|url| chat.auth_url_hint(&url));
-    let (_, body, _) = crate::chat_mcp_render::mcp_overlay(manager, auth_hint.as_deref());
+    let (_, body, _) =
+        crate::chat_mcp_render::mcp_overlay(manager, auth_hint.as_deref(), &chat.theme);
     if !matches!(manager.screen, McpScreen::List) {
         // Every other screen is a form or a set of facts: the keys are the
         // interface, so the whole box consumes and selects nothing.

@@ -125,6 +125,64 @@ impl McpActionRow {
     }
 }
 
+/// A destructive action waiting on a second, explicit answer (gh #404 slice 3).
+///
+/// It names the **server** and the **verb**, never the action's row index: the
+/// detail screen rebuilds its action list from the server's state on every
+/// refresh, so an armed confirm holding an index could answer for a different
+/// action after a reconnect - and one holding only the row's *label* could turn
+/// "stop it" into "start it" when `enabled` flipped under the prompt. The verb is
+/// captured at arming time for exactly that reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpConfirm {
+    /// The server the question is about.
+    pub server: String,
+    /// The action row the reader pressed Enter on, so the armed row is the one
+    /// painted as the question.
+    pub action: McpActionRow,
+    /// The verb that runs on `enter`, captured when the question was armed.
+    pub verb: &'static str,
+    /// The question, in the words the error-role row shows.
+    pub prompt: String,
+}
+
+/// The second confirm a destructive action needs right now, if any (gh #404
+/// slice 3): `(verb, question)`.
+///
+/// Destructive means it destroys something the opposite key cannot get back:
+///
+/// - **disabling a running server** (`state` is `connected` or `connecting`)
+///   kills its process and anything in flight inside it;
+/// - **signing out** forgets the stored OAuth tokens.
+///
+/// Disabling a server that is not running, or reverting a project override, is a
+/// config write the opposite action undoes, so it runs at once - a second confirm
+/// on every key press is a confirm nobody reads.
+#[must_use]
+pub fn destructive_confirm(
+    server: &str,
+    action: &McpActionRow,
+    detail: &McpServerDetail,
+) -> Option<(&'static str, String)> {
+    match action {
+        McpActionRow::Enable
+            if detail.enabled && matches!(detail.state.as_str(), "connected" | "connecting") =>
+        {
+            Some((
+                "disable",
+                format!(
+                    "stop '{server}'? it is running - disabling it kills its process (enter/esc)"
+                ),
+            ))
+        }
+        McpActionRow::SignOut => Some((
+            "logout",
+            format!("sign out '{server}'? its stored tokens are forgotten (enter/esc)"),
+        )),
+        _ => None,
+    }
+}
+
 /// The open modal.
 #[derive(Debug, Clone, Default)]
 pub struct McpManager {
@@ -144,6 +202,10 @@ pub struct McpManager {
     pub tool_selected: usize,
     /// Warnings or config errors the manager reported with the rows.
     pub warnings: Vec<String>,
+    /// The destructive action waiting on a second Enter (gh #404 slice 3). While
+    /// it is set the detail screen paints the question in the error role, `enter`
+    /// runs the verb it captured, `esc` cancels, and every other key is swallowed.
+    pub confirm: Option<McpConfirm>,
 }
 
 impl McpManager {
@@ -160,6 +222,7 @@ impl McpManager {
             action_selected: 0,
             tool_selected: 0,
             warnings,
+            confirm: None,
         }
     }
 

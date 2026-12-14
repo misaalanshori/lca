@@ -338,3 +338,47 @@ fn export_strips_audit_only_vocabulary_unless_audited() {
     assert!(text.contains("cache_warm"), "audit keeps usage");
     assert!(text.contains("router"), "audit keeps custom");
 }
+
+// Verifies: gh #404 slice 3 - a nested call's record keeps the child's measured
+// duration, additively: a new line carries `duration_ms`, an older line without
+// the field loads with `None` (the card then shows `—`, never `0.0s`), and the
+// value survives a write/read round trip through the store.
+#[test]
+fn a_nested_record_keeps_its_child_duration_and_old_lines_load_without_one() {
+    let new: lca_protocol::Record = serde_json::from_str(
+        r#"{"v":1,"t":"tool-result","ts":1,"id":"r1","call_id":"c1","status":"ok",
+            "content":"done","nested":[{"name":"grep","status":"ok","content_head":"hit",
+            "duration_ms":1250}]}"#,
+    )
+    .expect("a nested record with a duration parses");
+    let old: lca_protocol::Record = serde_json::from_str(
+        r#"{"v":1,"t":"tool-result","ts":1,"id":"r1","call_id":"c1","status":"ok",
+            "content":"done","nested":[{"name":"grep","status":"ok","content_head":"hit"}]}"#,
+    )
+    .expect("an old line without the field still parses");
+    let durations = |record: &lca_protocol::Record| match record {
+        lca_protocol::Record::ToolResult { nested, .. } => nested
+            .iter()
+            .map(|entry| entry.duration_ms)
+            .collect::<Vec<_>>(),
+        other => panic!("not a tool-result: {other:?}"),
+    };
+    assert_eq!(durations(&new), vec![Some(1250)]);
+    assert_eq!(
+        durations(&old),
+        vec![None],
+        "an old line has no measurement"
+    );
+
+    // Round trip: the store writes it and reads it back.
+    let store = store("nested-duration");
+    let project = scratch("nested-duration-project");
+    let session = store.create_session(&project, "test").expect("create");
+    store.append(&session, new).expect("append");
+    let ReadOutcome { records, .. } = store.read(&session).expect("read");
+    let written = records
+        .iter()
+        .find(|record| matches!(record, lca_protocol::Record::ToolResult { .. }))
+        .expect("the tool result");
+    assert_eq!(durations(written), vec![Some(1250)]);
+}

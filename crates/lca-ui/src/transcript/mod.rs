@@ -106,6 +106,13 @@ pub enum Entry {
         /// it), because the events arrive in pairs and the transcript cannot
         /// assume the most recent running card is the one being answered.
         call_id: Option<String>,
+        /// The nested-model cost the turn drained into this call (gh #404 slice
+        /// 3), when the host's completion backend reported one (#49). It is the
+        /// parent's money: the turn attributes nested completions to the top-level
+        /// call that nested them, so the card prints pi's `Model calls: $…` and the
+        /// child rows print their own measured durations instead of a per-child
+        /// dollar figure nothing measured.
+        nested_cost: Option<f64>,
     },
     /// A meta event folded to one self-describing line (gh #393): a compaction
     /// summary, a branch summary, a skill invocation, or an extension's custom
@@ -620,6 +627,7 @@ impl Transcript {
     /// Record a tool call the model asked for.
     pub fn start_tool(&mut self, name: impl Into<String>, args: impl Into<String>) {
         self.entries.push(Entry::Tool {
+            nested_cost: None,
             name: name.into(),
             args: args.into(),
             status: ToolStatus::Running,
@@ -652,6 +660,7 @@ impl Transcript {
         excluded: bool,
     ) {
         self.entries.push(Entry::Tool {
+            nested_cost: None,
             name: name.into(),
             args: args.into(),
             status: ToolStatus::Running,
@@ -853,6 +862,7 @@ impl Transcript {
         duration_ms: u64,
     ) {
         self.entries.push(Entry::Tool {
+            nested_cost: None,
             name: name.to_string(),
             args: args.to_string(),
             status: ToolStatus::Ok,

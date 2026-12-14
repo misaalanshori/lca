@@ -254,6 +254,7 @@ fn a_nested_call_does_not_duplicate_a_diff() {
         Some(SMALL_DIFF.to_string()),
     );
     let children = vec![super::nested::ChildCall {
+        duration_ms: None,
         name: "edit".to_string(),
         status: super::nested::ChildStatus::Ok,
         head: String::new(),

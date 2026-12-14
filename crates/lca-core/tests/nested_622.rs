@@ -540,3 +540,56 @@ async fn a_nested_call_that_ends_the_turn_still_finishes() {
     }
     assert!(open.is_empty(), "unpaired calls: {open:?}");
 }
+
+// Verifies: gh #404 slice 3 - the child's measured duration reaches the parent's
+// bounded nested record: a child that runs gets `duration_ms` stamped by the
+// dispatch timer, and the parent's persisted `nested` entry carries it (the
+// timeline the checklist row shows, and a resumed session keeps).
+#[test]
+fn a_nested_child_records_its_duration_on_the_parents_record() {
+    let (inside_tx, inside_rx) = tokio::sync::oneshot::channel();
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel();
+    let orchestrator = Arc::new(Orchestrator::new(inside_tx, go_rx));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let registry = Arc::new({
+        let mut registry = ExtensionRegistry::new();
+        registry.register(orchestrator.clone());
+        registry.register(Arc::new(Target { runs: runs.clone() }));
+        registry
+    });
+    let mut a = harness_shared("nested-duration", calling("orchestrate"), registry);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let mut sink = CollectingSink::default();
+    // Release the orchestrator as soon as it reports it is inside.
+    let releaser = std::thread::spawn(move || {
+        let _ = inside_rx.blocking_recv();
+        let _ = go_tx.send(());
+    });
+    runtime.block_on(turn(&mut a, "go", &mut sink));
+    releaser.join().expect("releaser");
+
+    let parent = sink
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TurnEvent::ToolFinished(result) if result.content.contains("nested said") => {
+                Some(result.clone())
+            }
+            _ => None,
+        })
+        .expect("the orchestrator's result");
+    assert_eq!(
+        parent.nested.len(),
+        1,
+        "one nested record: {:?}",
+        parent.nested
+    );
+    assert!(
+        parent.nested[0].duration_ms.is_some(),
+        "the child's duration is recorded, not dropped: {:?}",
+        parent.nested[0]
+    );
+}

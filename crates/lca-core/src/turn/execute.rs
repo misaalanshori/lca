@@ -74,6 +74,8 @@ pub(super) struct NestedSummary {
     status: ToolResultStatus,
     /// The content's head.
     content_head: String,
+    /// How long the child took, when the dispatch measured it (gh #404 slice 3).
+    duration_ms: Option<u64>,
 }
 
 /// The turn's nested-call server (gh #77): the `tools` import sends
@@ -344,6 +346,7 @@ impl Agent<'_> {
                 name,
                 status: result.status,
                 content_head: result.content.chars().take(NESTED_CONTENT_HEAD).collect(),
+                duration_ms: result.duration_ms,
             });
         }
         registry.on_post_tool_use(&call, &result).await;
@@ -437,6 +440,7 @@ impl Agent<'_> {
                 name: summary.name,
                 status: summary.status,
                 content_head: summary.content_head,
+                duration_ms: summary.duration_ms,
             })
             .collect();
         // Gh #113: the tool's image bytes persist content-addressed

@@ -61,19 +61,19 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
 | Nested calls collapse into one parent checklist card (icons, counts, no top-level flood) | done | `a_parent_with_many_children_renders_one_card_with_a_checklist`, `a_collapsed_checklist_keeps_the_tail_and_counts_the_rest_above` | — |
-| Exact micro-costs on nested rows | partial | `format_cost`/usage ride tool cards; no per-child micro-cost row found | `crates/lca-ui/src/transcript/render.rs` |
+| Exact micro-costs on nested rows | done | `a_nested_child_row_carries_its_own_cost`, `a_child_without_usage_shows_dash_not_zero`, `the_parent_card_states_its_nested_model_cost`, `a_nested_child_records_its_duration_on_the_parents_record`, `a_nested_record_keeps_its_child_duration_and_old_lines_load_without_one`, `cost_prints_two_decimals_from_a_cent_and_two_significant_digits_below_it` | the child's cost is its duration (`NestedCallRecord.duration_ms`, additive); per-child dollars do not exist - nested-model usage is attributed to the parent's `extras[\"usage\"]` and stated there as pi's `Model calls: $…`. The `format_cost` this row named did not exist (the footer's `$0.0000` is a session total); one micro-cost formatter now lives in `lca_ui::format_cost` |
 | Codemode parent strips only its own wrapper boilerplate | done | `a_codemode_parent_strips_only_its_own_wrapper_boilerplate` | — |
 | MCP menu: live state, subscribe/refresh, cursor restore | done | `a_background_refresh_keeps_the_cursor_on_the_same_server`, `the_modal_sorts_servers_by_attention_not_config_order` | — |
 | SSH OAuth via pasted redirect URL | done | `a_pasted_redirect_url_finishes_the_flow_when_the_loopback_cannot_fire` | — |
-| Download race-then-confirm (hub pulls), exact-ID bypass | partial | `confirm_install` + `InstallConsent` exist; the race matrix and the direct-ID bypass are not found | `crates/lca-ui/src/chat_hub.rs` |
+| Download race-then-confirm (hub pulls), exact-ID bypass | done | `a_second_install_request_while_consent_is_open_does_not_replace_the_prompt`, `a_refresh_under_the_prompt_cannot_change_what_the_reader_approves`, `an_install_by_id_still_passes_the_consent_gate` | there never was an install-by-id path in `chat_hub.rs` (one `confirm_install` call site, one `InstallConsent` constructor, source-guarded); the guard against a second request while a prompt is open was added (it used to be prevented only by key routing) |
 | HTML export: self-contained page, sidebar, hidden-message toggle | done | `html_export_renders_text_images_and_hidden`, `html_export_writes_beside_the_json_export` | — |
 | HTML export: dual-state collapsed *and* expanded tool views | done | `an_exported_card_carries_both_views_and_opens_in_the_state_it_had`, `a_card_that_never_finished_says_so`, `slash_export_snapshots_the_open_cards_and_the_live_theme`, `a_replayed_card_keeps_its_call_id_for_the_export` | — |
 | Export theme vars (`pageBg`/`cardBg`/`infoBg`, luminance fallback) | done | `a_dark_theme_derives_the_page_from_the_user_message_band`, `a_light_theme_derives_a_light_page`, `a_theme_without_colour_roles_falls_back_by_luminance`, `a_theme_file_may_pin_the_page_surfaces`, `an_exported_page_carries_the_themes_colours_as_variables` | the page's `--*` vocabulary is fixed at fourteen roles; a role the page does not print is not exported |
 | Export branch sidebar (fork points, bookmarks, branch summaries), role filter, in-page search, expand/collapse all | done | `an_exported_page_filters_by_role`, `the_role_filter_and_the_search_compose`, `a_search_match_inside_a_collapsed_card_is_reachable`, `expand_all_then_reload_returns_to_the_exported_state`, `a_forked_sessions_export_marks_its_branch_points`, `the_page_works_with_scripting_off`, `the_page_still_makes_no_external_request` | — |
 | Reactive views truncate to width | done | `renders_at_eighty_columns`, pervasive `truncate_to_width` | — |
 | `/mcp` action sieve (state-derived actions, no dead choices) | done | `a_detail_shows_only_the_actions_its_state_supports` | — |
-| Warning gate (second explicit confirm for destructive server actions) | partial | confirm dialogs exist; no MCP kill/stop confirm found | `chat_mcp.rs` |
-| Stacked TUIs flush 25 ms on handoff | absent | no flush in `extensions/handoff`; the handoff is a screen teardown | `extensions/handoff/src`, `run_handoff.rs` |
+| Warning gate (second explicit confirm for destructive server actions) | done | `a_destructive_mcp_action_asks_a_second_time_and_cancels_safely`, `disabling_a_stopped_server_does_not_ask`, `signing_out_asks_a_second_time`, `a_refresh_under_the_armed_confirm_cannot_turn_stop_into_start` | the modal has no remove-from-config action, so none was invented; the two destructive actions it does have - disable a running server, sign out - ask a second time, painted in the error role |
+| Stacked TUIs flush 25 ms on handoff | not-applicable | `the_writer_flushes_every_write_behind_one_gate` (gh #403 slice 3) | LCA has no stacked TUIs: trust is answered inside the main interface, there is one `Screen`, and `raw_write` writes and flushes synchronously behind the hangup gate - the pi behaviour this row names was removed by this architecture, so there is no handoff to flush for |
 
 ## #397 — settings wizards, theme pairs, the resource manager
 
@@ -188,24 +188,23 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   delegation), #135 (no session-control capability), #168/#364 (the two browser
   extensions), #223/#224/#193 (the three backlog extensions), #409's fleet
   capsules, #395's hinge panel.
+- **Closed since the inventory**: #404 (all rows `done`, its one remaining
+  `absent` row re-classified `not-applicable` - LCA has no stacked TUIs to flush),
+  in slices `a8ad61e1`/`8f3380df` (export state + theme), `57966b3b` (export
+  navigation) and the slice-3 commit (nested micro-costs, the hub download race
+  and the MCP warning gate).
 - **Partial with a named next step** (the ones a brief can aim at directly):
   #407's `!` interactive detector, tool-renderer overrides, focus batons and
-  lifecycle leases; #397's theme pairs, package grouping and hot-reload; #404's
-  MCP sieve/gate proofs; #395's 2-line rows and colour coding.
+  lifecycle leases; #397's theme pairs, package grouping and hot-reload; #395's
+  2-line rows and colour coding.
 
-## The next three, in order
+## The next two, in order
 
 1. **#395's close-out** (2-line rows and colour coding are the only rows left;
    the hinge panel is deliberately out of the epic). Everything else in the
    picker - tree, streaming, touch, scope, rename, full-text - is done, so the
    remaining work is cosmetic and can ride any future UI slice.
-2. **#404's remaining rows, which are not the export** (exact nested micro-costs,
-   the download race matrix and exact-ID bypass, the MCP warning gate, and the
-   stacked-TUI handoff flush). The export is complete: slice 1 gave it per-card
-   state, the tool surfaces and the theme variables; slice 2 gave it the role
-   filter, in-page search, expand/collapse all and the branch section, with the
-   single-file fork boundary stated on the page.
-3. **#407's `!` interactive detector** (and its handoff row). It is a small,
+2. **#407's `!` interactive detector** (and its handoff row). It is a small,
    well-bounded classifier in the input path, it is the only remaining item in
    #407 that changes behaviour rather than adding a seam, and its absence is
    user-visible (a pipe-tail `!cmd` is streamed when it should hand the TTY
@@ -213,5 +212,5 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 Deliberately **not** next: the fleet capsules (#409) and the script engine
 (#54/#192). Both need a design decision and a new subsystem, not a slice of an
-existing one; starting either before the three above would repeat the pattern
+existing one; starting either before the two above would repeat the pattern
 this cycle exists to stop — a brief aimed at text rather than at the tree.

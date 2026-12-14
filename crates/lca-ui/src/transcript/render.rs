@@ -567,6 +567,7 @@ fn render_tool(
         children,
         parent_link: _,
         call_id: _,
+        nested_cost,
     } = entry
     else {
         return;
@@ -741,6 +742,15 @@ fn render_tool(
     // parent's own result, so the card reads "what it did, then what it did it
     // with" - and expanding the card expands the checklist with it.
     super::nested::render_checklist(children, expanded, inner, theme, keybindings, &mut rows);
+    // Gh #404 slice 3: the parent's nested-model spend, in pi's own line
+    // (`codemode/renderer.ts`: `Model calls: ${formatCost(total)}`). The turn
+    // attributes nested completions to the top-level call that nested them, so
+    // this is the one dollar figure the log measured; a call that drained none
+    // prints no line rather than `$0.00`.
+    if let Some(cost) = nested_cost {
+        let line = format!("  Model calls: {}", crate::format::format_cost(*cost));
+        rows.push((theme.role(Role::Muted))(&line));
+    }
 
     // The card's background is the call's state (pi's `updateDisplay`):
     // `toolPendingBg` while the call is in flight or its output is still

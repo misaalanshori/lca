@@ -174,6 +174,7 @@ impl Transcript {
                             name: entry.name.clone(),
                             status: entry.status.into(),
                             head: entry.content_head.clone(),
+                            duration_ms: entry.duration_ms,
                         })
                         .collect();
                     self.finish_tool_with_children(
@@ -318,6 +319,7 @@ impl Transcript {
             }
         }
         self.entries.push(Entry::Tool {
+            nested_cost: None,
             name: "tool".into(),
             args: String::new(),
             status: ToolStatus::Running,

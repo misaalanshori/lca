@@ -25,6 +25,7 @@ fn strip(lines: &[String]) -> Vec<String> {
 /// One nested child as the transcript holds it.
 fn child(name: &str, status: lca_protocol::ToolResultStatus, head: &str) -> ChildCall {
     ChildCall {
+        duration_ms: None,
         name: name.to_string(),
         status: status.into(),
         head: head.to_string(),
@@ -321,9 +322,10 @@ fn a_codemode_parent_strips_only_its_own_wrapper_boilerplate() {
     );
 }
 
-// Verifies: gh #404 gap 1 / design point 5 - no invented micro-costs.
-// `ToolResult` carries no usage, so there is nothing to show; a `$0.00000` would
-// be a worse lie than silence.
+// Verifies: gh #404 gap 1 / design point 5 - no invented micro-costs, kept
+// through slice 3: a child row never prints a `$` figure (the turn attributes
+// nested-model usage to the parent, which states `Model calls: $…`), and a child
+// whose record measured nothing shows the dash rather than a zero.
 #[test]
 fn the_checklist_shows_no_cost_because_the_record_carries_none() {
     use lca_protocol::ToolResultStatus as S;
@@ -385,11 +387,13 @@ fn a_replayed_parent_renders_the_same_checklist() {
             full_output_path: None,
             nested: vec![
                 NestedCallRecord {
+                    duration_ms: None,
                     name: "grep-a".to_string(),
                     status: lca_protocol::ToolResultStatus::Ok,
                     content_head: "hit".to_string(),
                 },
                 NestedCallRecord {
+                    duration_ms: None,
                     name: "grep-b".to_string(),
                     status: lca_protocol::ToolResultStatus::Error,
                     content_head: "no such file".to_string(),
@@ -440,6 +444,7 @@ fn a_nested_start_and_finish_pair_becomes_one_checklist_row() {
         Some(7),
         Vec::new(),
         Some("call-1/1".to_string()),
+        None,
     );
     // The parent settles, carrying the persisted record too. It must not
     // duplicate the row the live pair already added.
@@ -492,6 +497,7 @@ fn a_failed_live_child_settles_to_its_failure_state() {
         None,
         Vec::new(),
         Some("call-1/1".to_string()),
+        None,
     );
     transcript.toggle_tools_expanded();
     let out = strip(&transcript.render(100, &plain()));
@@ -529,6 +535,7 @@ fn a_child_arriving_by_both_paths_is_one_row() {
         None,
         Vec::new(),
         Some("call-1/1".to_string()),
+        None,
     );
     // Path 2: the parent's persisted record for the same child.
     transcript.finish_tool_with_children(
@@ -537,6 +544,7 @@ fn a_child_arriving_by_both_paths_is_one_row() {
         None,
         None,
         vec![ChildCall {
+            duration_ms: None,
             name: "grep".to_string(),
             status: ChildStatus::Ok,
             head: "hit".to_string(),
@@ -563,11 +571,13 @@ fn the_persisted_children_fill_a_card_with_no_live_rows() {
         None,
         vec![
             ChildCall {
+                duration_ms: None,
                 name: "from-record-a".to_string(),
                 status: ChildStatus::Ok,
                 head: "x".to_string(),
             },
             ChildCall {
+                duration_ms: None,
                 name: "from-record-b".to_string(),
                 status: ChildStatus::Error,
                 head: "y".to_string(),
@@ -628,5 +638,108 @@ fn a_replayed_card_keeps_its_call_id_for_the_export() {
         transcript.expanded_call_ids(),
         vec!["call-1".to_string()],
         "the open card is named by the record's own call id"
+    );
+}
+
+// Verifies: gh #404 slice 3 - each child row carries **its own** measured cost:
+// the duration the turn's dispatch timer recorded for that child, right-aligned
+// on its row. Driven through the live pair (start, then the child's finish with
+// its `duration_ms`), so the assertion is on the wiring and not only on a
+// hand-built `ChildCall`.
+#[test]
+fn a_nested_child_row_carries_its_own_cost() {
+    let mut transcript = Transcript::new();
+    transcript.start_tool_with_id("codemode", "{}", None, Some("call-1".to_string()));
+    transcript.start_tool_with_id(
+        "grep",
+        r#"{"pattern":"x"}"#,
+        Some("call-1".to_string()),
+        Some("call-1/1".to_string()),
+    );
+    transcript.finish_tool_with_id(
+        ToolStatus::Ok,
+        Some("hit".to_string()),
+        None,
+        Some(1_250),
+        Vec::new(),
+        Some("call-1/1".to_string()),
+        None,
+    );
+    transcript.finish_tool_with_children(
+        ToolStatus::Ok,
+        Some("done".to_string()),
+        None,
+        Some(4_000),
+        Vec::new(),
+    );
+    let out = strip(&transcript.render(100, &plain()));
+    let row = out
+        .iter()
+        .find(|line| line.contains("grep"))
+        .expect("the child row");
+    assert!(
+        row.contains("1.2s"),
+        "the child row carries the child's own duration: {row:?}"
+    );
+    assert!(
+        !row.contains("4.0s"),
+        "the parent's duration is not the child's: {row:?}"
+    );
+}
+
+// Verifies: gh #404 slice 3 - a child with no recorded duration (an older line, a
+// refused child) shows `—`, not `0.0s`: a zero nobody measured reads as a call
+// that took no time.
+#[test]
+fn a_child_without_usage_shows_dash_not_zero() {
+    let out = render_parent(
+        vec![child("grep", lca_protocol::ToolResultStatus::Ok, "hit")],
+        false,
+    );
+    let row = out
+        .iter()
+        .find(|line| line.contains("grep"))
+        .expect("the child row");
+    assert!(row.contains('—'), "no measurement reads as a dash: {row:?}");
+    assert!(
+        !row.contains("0.0s") && !row.contains('$'),
+        "neither a zero nor a dollar figure is invented: {row:?}"
+    );
+}
+
+// Verifies: gh #404 slice 3 - the parent's nested-model spend prints as pi's
+// `Model calls: $…` line, in the one cost formatter's rule (`$0.00038`, `$0.12`),
+// and a call that drained no nested usage prints no line at all rather than a
+// `$0.00` it never spent.
+#[test]
+fn the_parent_card_states_its_nested_model_cost() {
+    let render_with = |cost: Option<f64>| {
+        let mut transcript = Transcript::new();
+        transcript.start_tool_with_id("codemode", "{}", None, Some("call-1".to_string()));
+        transcript.finish_tool_with_id(
+            ToolStatus::Ok,
+            Some("found 3 matches".to_string()),
+            None,
+            Some(1_500),
+            Vec::new(),
+            Some("call-1".to_string()),
+            cost,
+        );
+        strip(&transcript.render(100, &plain())).join("\n")
+    };
+    let micro = render_with(Some(0.00038));
+    assert!(
+        micro.contains("Model calls: $0.00038"),
+        "a sub-cent total keeps its significant digits: {micro}"
+    );
+    let dollars = render_with(Some(0.12));
+    assert!(
+        dollars.contains("Model calls: $0.12"),
+        "a total from a cent up prints two decimals: {dollars}"
+    );
+    let none = render_with(None);
+    assert!(
+        !none.contains("Model calls"),
+        "no usage drained means no line, never $0.00: {none}"
     );
 }

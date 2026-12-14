@@ -981,7 +981,7 @@ impl Chat {
             // confirmation) as the login wait.
             let auth_hint = self.mcp_sign_in_url().map(|url| self.auth_url_hint(&url));
             let (title, mut body, hint) =
-                crate::chat_mcp_render::mcp_overlay(manager, auth_hint.as_deref());
+                crate::chat_mcp_render::mcp_overlay(manager, auth_hint.as_deref(), &self.theme);
             // Gh #371 bug 3: the sign-in screen's pasted-redirect field is the
             // ninth keyboard-owning text field, and the same rule applies to it:
             // while it owns the keyboard its caret rides at the insertion point,

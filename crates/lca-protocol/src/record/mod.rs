@@ -25,6 +25,13 @@ pub struct NestedCallRecord {
     pub status: ToolResultStatus,
     /// The content's head (at most `NESTED_CONTENT_HEAD` chars).
     pub content_head: String,
+    /// How long this child call took, in milliseconds (gh #404 slice 3).
+    ///
+    /// Additive: an older line has no field and loads with `None`, which the
+    /// card renders as `—` rather than as a `0.0s` the log never measured.
+    /// Absent for a child that was refused before it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 /// One line of a session log.

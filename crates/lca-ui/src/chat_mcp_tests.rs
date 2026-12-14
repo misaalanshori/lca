@@ -549,7 +549,8 @@ fn a_config_warning_is_shown_above_the_list() {
     chat.open_mcp_manager();
     let manager = chat.world.overlays.get::<McpManager>().expect("open");
     assert_eq!(manager.warnings.len(), 1);
-    let (_, body, _) = crate::chat_mcp_render::mcp_overlay(manager, None);
+    let (_, body, _) =
+        crate::chat_mcp_render::mcp_overlay(manager, None, &crate::theme::Theme::plain());
     let joined = body.join("\n");
     assert!(joined.contains("WARNINGS"), "{joined}");
     assert!(joined.contains("typo"), "{joined}");
@@ -608,5 +609,265 @@ fn an_mcp_landing_repaints_the_modal() {
     assert!(
         !chat.tick(),
         "and the tick settles once it has seen that version"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// gh #404 slice 3: a destructive MCP action asks a second time, safely.
+// ---------------------------------------------------------------------------
+
+/// Open `server`'s detail and move the action cursor onto the action whose
+/// label starts with `label`.
+fn open_action(chat: &mut Chat, server: &str, label: &str) {
+    open_on(chat, server);
+    chat.handle_mcp_manager_key("", Some("enter"));
+    let manager = chat.world.overlays.get::<McpManager>().expect("open");
+    let index = manager
+        .actions
+        .iter()
+        .position(|action| {
+            action
+                .label(manager.detail.as_ref().expect("detail"))
+                .starts_with(label)
+        })
+        .unwrap_or_else(|| panic!("no action labelled {label}"));
+    for _ in 0..index {
+        chat.handle_mcp_manager_key("", Some("down"));
+    }
+}
+
+// Verifies: gh #404 slice 3 - **a destructive action asks a second time and
+// cancels safely.** Stopping a running server takes two presses: the first arms
+// the question (painted in the error role, naming the server), the second runs
+// the verb; `esc` cancels and runs nothing; and while the question is up every
+// other key - `y`, `n`, an arrow, a letter - is swallowed, so a stray keystroke
+// cannot kill a process.
+#[test]
+fn a_destructive_mcp_action_asks_a_second_time_and_cancels_safely() {
+    let rows = vec![row("srv", "connected")];
+    let (mut chat, verbs) = mcp_modal_chat(rows, vec![detail("srv", "connected")]);
+    open_action(&mut chat, "srv", "Disable");
+
+    // First Enter: arms the question, runs nothing.
+    chat.handle_mcp_manager_key("", Some("enter"));
+    assert!(
+        verbs.lock().expect("verbs").is_empty(),
+        "the first press only asks"
+    );
+    let armed = chat
+        .world
+        .overlays
+        .get::<McpManager>()
+        .expect("open")
+        .confirm
+        .clone()
+        .expect("the question is armed");
+    assert_eq!(armed.server, "srv");
+    assert_eq!(armed.verb, "disable");
+    assert_eq!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .screen,
+        McpScreen::Detail {
+            server: "srv".to_string()
+        },
+        "the question is asked on the detail screen, not a new one"
+    );
+
+    // The question is on screen, in a foreground role of its own (a coloured
+    // theme makes the error role observable; the plain theme strips colour and
+    // the words still carry the question).
+    chat.theme = crate::theme::Theme::colored();
+    let frame = chat.viewport(110, 32, 0);
+    let asked: Vec<&String> = frame
+        .iter()
+        .filter(|row| row.contains("stop 'srv'? it is running"))
+        .collect();
+    assert_eq!(asked.len(), 1, "exactly one row asks: {asked:?}");
+    assert!(
+        asked[0].contains("38;") || asked[0].contains("31") || asked[0].contains("91"),
+        "painted in the error role, not left as body text: {:?}",
+        asked[0]
+    );
+    assert!(
+        frame.iter().any(|row| row.contains("enter confirm")),
+        "the hint says what the next key does: {:?}",
+        &frame[frame.len() - 2..]
+    );
+
+    // Every other key is swallowed while the question is up.
+    for key in [Some("down"), Some("up"), None] {
+        chat.handle_mcp_manager_key(if key.is_none() { "y" } else { "" }, key);
+        assert!(
+            verbs.lock().expect("verbs").is_empty(),
+            "key {key:?} runs nothing"
+        );
+        assert!(
+            chat.world
+                .overlays
+                .get::<McpManager>()
+                .expect("open")
+                .confirm
+                .is_some(),
+            "key {key:?} leaves the question up"
+        );
+    }
+    for letter in ["y", "n"] {
+        chat.handle_mcp_manager_key(letter, None);
+        assert!(
+            verbs.lock().expect("verbs").is_empty(),
+            "{letter:?} is not an answer here"
+        );
+    }
+
+    // Esc cancels: nothing ran, the server stays, the question is gone.
+    chat.handle_mcp_manager_key("", Some("escape"));
+    assert!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .confirm
+            .is_none(),
+        "esc drops the question"
+    );
+    assert_eq!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .screen,
+        McpScreen::Detail {
+            server: "srv".to_string()
+        },
+        "and stays on the server's detail"
+    );
+    assert!(
+        verbs.lock().expect("verbs").is_empty(),
+        "a cancelled question runs nothing"
+    );
+
+    // Ask again, then confirm: the verb runs once.
+    chat.handle_mcp_manager_key("", Some("enter"));
+    assert!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .confirm
+            .is_some(),
+        "armed again"
+    );
+    chat.handle_mcp_manager_key("", Some("enter"));
+    assert_eq!(
+        *verbs.lock().expect("verbs"),
+        vec![("disable".to_string(), "srv".to_string())],
+        "the confirmed verb runs exactly once"
+    );
+    assert!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .confirm
+            .is_none(),
+        "the question settled"
+    );
+}
+
+// Verifies: gh #404 slice 3 - the second confirm is for *destructive* actions
+// only: disabling a server that is not running (a config write the Enable row
+// undoes) runs at once, so a reader is not asked twice for a reversible toggle.
+#[test]
+fn disabling_a_stopped_server_does_not_ask() {
+    let rows = vec![row("srv", "disconnected")];
+    let (mut chat, verbs) = mcp_modal_chat(rows, vec![detail("srv", "disconnected")]);
+    open_action(&mut chat, "srv", "Disable");
+    chat.handle_mcp_manager_key("", Some("enter"));
+    assert!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .confirm
+            .is_none(),
+        "a stopped server is not asked about"
+    );
+    assert_eq!(
+        *verbs.lock().expect("verbs"),
+        vec![("disable".to_string(), "srv".to_string())],
+        "the toggle runs on the first press"
+    );
+}
+
+// Verifies: gh #404 slice 3 - **signing out asks too**: it forgets the stored
+// OAuth tokens, which the opposite key cannot bring back (the reader must sign
+// in again), so it is a second-confirm action like stopping a running server.
+#[test]
+fn signing_out_asks_a_second_time() {
+    let rows = vec![row("srv", "connected")];
+    let mut oauth = detail("srv", "connected");
+    oauth.has_oauth = true;
+    let (mut chat, verbs) = mcp_modal_chat(rows, vec![oauth]);
+    open_action(&mut chat, "srv", "Sign out");
+    chat.handle_mcp_manager_key("", Some("enter"));
+    assert!(
+        verbs.lock().expect("verbs").is_empty(),
+        "the first press asks"
+    );
+    let armed = chat
+        .world
+        .overlays
+        .get::<McpManager>()
+        .expect("open")
+        .confirm
+        .clone()
+        .expect("armed");
+    assert_eq!(armed.verb, "logout");
+    assert!(armed.prompt.contains("stored tokens"), "{}", armed.prompt);
+    chat.handle_mcp_manager_key("", Some("enter"));
+    assert_eq!(
+        *verbs.lock().expect("verbs"),
+        vec![("logout".to_string(), "srv".to_string())],
+        "the confirmed verb runs once"
+    );
+}
+
+// Verifies: gh #404 slice 3 - **the armed question names the server and the verb,
+// not the row.** A refresh that lands while the question is up (the server was
+// disabled from another tab, say) changes the action list under the prompt; the
+// confirmed press still runs the verb it captured, so "stop it" can never become
+// "start it".
+#[test]
+fn a_refresh_under_the_armed_confirm_cannot_turn_stop_into_start() {
+    let rows = vec![row("srv", "connected")];
+    let (mut chat, verbs) = mcp_modal_chat(rows, vec![detail("srv", "connected")]);
+    open_action(&mut chat, "srv", "Disable");
+    chat.handle_mcp_manager_key("", Some("enter"));
+    assert!(
+        chat.world
+            .overlays
+            .get::<McpManager>()
+            .expect("open")
+            .confirm
+            .is_some()
+    );
+
+    // The server is now disabled and stopped: its detail shows `enabled: false`
+    // and its Enable row would read "Enable".
+    let stopped = detail("srv", "disabled");
+    chat.world.options.hooks.mcp_detail = Some(Arc::new(move |server: &str| {
+        (server == "srv").then(|| stopped.clone())
+    }));
+    chat.refresh_mcp_rows();
+    chat.open_mcp_detail("srv");
+
+    chat.handle_mcp_manager_key("", Some("enter"));
+    assert_eq!(
+        *verbs.lock().expect("verbs"),
+        vec![("disable".to_string(), "srv".to_string())],
+        "the captured verb runs; the row's new label does not decide it"
     );
 }

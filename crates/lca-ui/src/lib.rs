@@ -20,6 +20,10 @@ mod autocomplete_command_tests;
 pub mod autocomplete_issues;
 pub mod autocomplete_provider;
 pub mod chat;
+// Gh #404 slice 3: the one money formatter (`format_cost`), shared by the card's
+// micro-cost line so no second money format is written anywhere else.
+mod format;
+pub use format::format_cost;
 mod chat_commands;
 mod chat_confirm;
 mod chat_ext_commands;

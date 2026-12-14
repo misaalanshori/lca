@@ -69,10 +69,16 @@ strips them for display.
 
 `tool-result` holds the outcome. Fields: `id`, `call_id` matching the call (a nested call carries `<parent id>/<n>` with `parent_call_id` on the call), `status` of ok, error, denied, or timeout, `content` or an attachment hash, `truncated` as a boolean, `duration_ms` (gh #214) with the worker's active execution time in milliseconds — never the permission-prompt wait — absent on old lines and non-executed results, and (gh #40) `exit_code` plus `full_output_path` when the tool ran a command and spilled: the process exit code and the session-attachments path holding the untruncated output. Non-shell tools leave both absent. `nested` (gh #77) is the bounded
 nested-call record: one entry per directly nested call (`name`,
-`status`, `content_head` capped at 500 characters), the first twenty
-winning; calls that nested nothing carry none. Nested calls never
-appear as their own records - the parent's result is where they
-persist. `truncated = true` with an `attachment` means the display shown to the model was cut and the full text is in that attachment; `truncated = true` with no attachment means the content was dropped (no session was attached, as in one-shot use). `images` (gh #113) carries image attachment hashes a tool returned: the bytes live content-addressed in `attachments/`, assembly resolves them to image blocks, and lines written before the field load with none (no version bump, same additive rule as `model-change` above). The **transcript's replay resolves them too** (gh #602): a resumed session draws the images a tool returned, in the same place the live turn put them (after the tool card), and a hash whose file is gone keeps the record's own text rather than inventing a placeholder — resolution is a display fact, so the store's shape and gc's walk are unchanged.
+`status`, `content_head` capped at 500 characters, and `duration_ms` - the
+child's own measured execution time, gh #404 slice 3, absent on old lines and
+on a child refused before it ran, so a resumed checklist shows `—` rather than a
+`0.0s` nobody measured), the first twenty winning; calls that nested nothing
+carry none. Nested calls never appear as their own records - the parent's result
+is where they persist. The **parent's** `extras["usage"]` carries the nested
+model completions the turn drained into it (gh #49) - the token and dollar total
+of model work done *inside* the call, which is the one cost figure a nested call
+has: nothing attributes usage to an individual child, so the card states the
+parent's `Model calls: $…` and each child states its own duration. `truncated = true` with an `attachment` means the display shown to the model was cut and the full text is in that attachment; `truncated = true` with no attachment means the content was dropped (no session was attached, as in one-shot use). `images` (gh #113) carries image attachment hashes a tool returned: the bytes live content-addressed in `attachments/`, assembly resolves them to image blocks, and lines written before the field load with none (no version bump, same additive rule as `model-change` above). The **transcript's replay resolves them too** (gh #602): a resumed session draws the images a tool returned, in the same place the live turn put them (after the tool card), and a hash whose file is gone keeps the record's own text rather than inventing a placeholder — resolution is a display fact, so the store's shape and gc's walk are unchanged.
 
 `permission` records a grant decision made during the session. Fields: `action`, `decision` of once, auto_once, always, or denied, and `pattern` when the decision was always. `auto_once` (gh #636) is the interface's 30-second countdown answering with no human there: the same allowance as `once`, recorded apart so an approval nobody gave cannot be read as one somebody gave. This is a record of what happened, not the grant store itself.
 

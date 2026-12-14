@@ -131,8 +131,18 @@ impl Chat {
                         name: nested.name.clone(),
                         status: nested.status.into(),
                         head: nested.content_head.clone(),
+                        duration_ms: nested.duration_ms,
                     })
                     .collect();
+                // Gh #404 slice 3: the nested-model usage the turn drained into
+                // this call (#49) rides `extras["usage"]`; the card states it as
+                // pi's `Model calls: $…` line. It is the *parent's* money - the
+                // turn attributes nested completions here, not per child.
+                let nested_cost = result
+                    .extras
+                    .get("usage")
+                    .and_then(|json| serde_json::from_str::<lca_protocol::Usage>(json).ok())
+                    .map(|usage| usage.cost);
                 self.transcript.finish_tool_with_id(
                     status,
                     Some(result.content.clone()),
@@ -140,6 +150,7 @@ impl Chat {
                     result.duration_ms,
                     children,
                     Some(result.call_id.clone()),
+                    nested_cost,
                 );
                 // R5: a tool that read an image shows it through the ladder.
                 for image in &result.images {

@@ -142,6 +142,11 @@ fn the_extras_decode_is_the_same_type_not_a_second_parser() {
 ///   transcript). Both sides are ours, so a rename is an internal refactor with no
 ///   interop risk; `Record` even carries an explicit `rename_all = "kebab-case"`
 ///   for its variant tags.
+/// - `Usage` as a tool result's `extras["usage"]` (gh #404 slice 3): the turn
+///   writes it with `serde_json::to_string(&Usage)` in `lca-core/src/turn/execute.rs`
+///   and the interface reads it back for the card's `Model calls: $…` line. Both
+///   sides are ours, like the nested transcript - and the WIT crossing the finding
+///   named is structural (`from_wit_usage`), never JSON.
 ///
 /// This row pins the discriminator rather than the list: an `annotations`-shaped
 /// decode must go through a type whose rename matches the payload it is given.
@@ -185,7 +190,7 @@ fn no_second_protocol_type_is_decoded_from_foreign_json_without_a_rename() {
     for entry in &foreign_decodes {
         let name = entry.split(':').next().unwrap_or("");
         assert!(
-            name == "Record" || name == "ToolAnnotations",
+            name == "Record" || name == "ToolAnnotations" || name == "Usage",
             "a new protocol type is being JSON-decoded: {entry} - check its wire \
              spelling against whoever writes that JSON (gh #454's class)"
         );

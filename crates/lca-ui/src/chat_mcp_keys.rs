@@ -18,7 +18,9 @@
 
 use super::chat::Chat;
 use super::chat_commands::{paste_text, printable};
-use super::chat_mcp::{EXPOSURE_LEVELS, McpActionRow, McpManager, McpScreen};
+use super::chat_mcp::{
+    EXPOSURE_LEVELS, McpActionRow, McpConfirm, McpManager, McpScreen, destructive_confirm,
+};
 use super::state::Action;
 
 impl Chat {
@@ -67,8 +69,33 @@ impl Chat {
         self.world.overlays.set(manager.clone());
     }
 
-    /// One server's detail: up/down over the actions, enter runs one.
+    /// One server's detail: up/down over the actions, enter runs one - or arms a
+    /// destructive one's second question (gh #404 slice 3).
     fn mcp_detail_key(&mut self, manager: &mut McpManager, key: Option<&str>, server: &str) {
+        // Gh #404 slice 3: an armed destructive question owns the keyboard, the
+        // `/resume` delete rule (`docs/tui.md`): `enter` runs the verb the
+        // question captured, `esc` keeps the server and stays on its detail, and
+        // every other key - `y`, `n`, an arrow, a letter - is swallowed. A
+        // destructive question with a third meaning is a process killed for a
+        // reason nobody chose.
+        if let Some(confirm) = manager.confirm.clone() {
+            match key {
+                Some("enter") => {
+                    manager.confirm = None;
+                    self.world.overlays.set(manager.clone());
+                    self.call_mcp_verb(confirm.verb, &confirm.server);
+                    self.open_mcp_detail(&confirm.server);
+                }
+                Some("escape") => {
+                    manager.confirm = None;
+                    self.world.overlays.set(manager.clone());
+                }
+                _ => {
+                    self.world.overlays.set(manager.clone());
+                }
+            }
+            return;
+        }
         match key {
             Some("escape") => {
                 // Back to the list, keeping the cursor on this server.
@@ -88,9 +115,29 @@ impl Chat {
             }
             Some("enter") => {
                 let action = manager.actions.get(manager.action_selected).cloned();
+                let detail = manager.detail.clone();
                 self.world.overlays.set(manager.clone());
                 if let Some(action) = action {
-                    self.run_mcp_action(server, &action);
+                    // Gh #404 slice 3: a destructive action asks a second time
+                    // instead of running on this press.
+                    let second = detail.as_ref().and_then(|detail| {
+                        destructive_confirm(server, &action, detail).map(|(verb, prompt)| {
+                            McpConfirm {
+                                server: server.to_string(),
+                                action: action.clone(),
+                                verb,
+                                prompt,
+                            }
+                        })
+                    });
+                    match second {
+                        Some(confirm) => {
+                            if let Some(manager) = self.world.overlays.get_mut::<McpManager>() {
+                                manager.confirm = Some(confirm);
+                            }
+                        }
+                        None => self.run_mcp_action(server, &action),
+                    }
                 }
                 return;
             }

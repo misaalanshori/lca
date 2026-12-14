@@ -7,6 +7,30 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **A nested checklist row carries its own measured cost, and the parent states its
+  nested-model spend** (gh #404 slice 3). Each child row of a parent card now shows
+  the time that child took (`1.2s`), right-aligned, taken from the child's own
+  `ToolFinished` event and - additively - from a new `duration_ms` on the
+  `tool-result`'s bounded `nested` record, so a resumed session keeps it. A child
+  whose record measured nothing (an older line, a call refused before it ran) shows
+  `—`, never a `0.0s` nobody measured, and never a `$` figure: no usage is attributed
+  to an individual child. The **parent** card prints the one dollar figure the log
+  has - pi's `Model calls: $…` line - from the nested-completion usage the turn
+  drains into the call's `extras["usage"]` (#49), formatted by one new
+  `lca_ui::format_cost` (pi's `formatCost` rule: `$0.12` from a cent up, two
+  significant digits below it, `$0.00038`; zero as `$0.0`). The footer's session
+  total keeps its `$0.0000` presentation, as pi's footer does.
+
+- **Destructive `/mcp` actions ask a second time** (gh #404 slice 3). Disabling a
+  server that is **running** (which kills its process) and **signing out** (which
+  forgets the stored tokens) now ask on the action row, painted in the error role:
+  `stop 'srv'? it is running - disabling it kills its process (enter/esc)`. `enter`
+  runs the verb the question captured, `esc` cancels and runs nothing, and every
+  other key is swallowed - the `/resume` delete-question rule. The armed confirm
+  names the server and the verb, so a background refresh cannot turn "stop it" into
+  "start it"; disabling a *stopped* server, and reverting a project override, still
+  run on one press.
+
 - **An exported page can be navigated: role filter, in-page search, expand/collapse
   all, and a branch section** (gh #404 slice 2, `/export html`). Four controls, all
   progressive enhancement: every row, both card views and every branch marker are
@@ -103,6 +127,17 @@ Dates are UTC.
   `Ctrl+R` (the highlighted row) run through one seam.
 
 ### Fixed
+- **A second install request can no longer displace an open consent prompt** (gh #404
+  slice 3). The overlay stack holds one payload per kind, so a second
+  `set(InstallConsent)` would have replaced the open prompt without a word and let
+  an answer meant for one artifact approve another. The `/extensions` hub's `Enter`
+  arm now refuses a request while a prompt is open (naming the prompt that is
+  waiting), whether it names the same row or a different one. The consent was
+  already a snapshot - a hub refresh under the prompt cannot change what the reader
+  approves, and the host re-verifies the pulled manifest against it - and the gate
+  is on every interface path: `/extensions install <name>` opens the hub, one
+  `confirm_install` call site sits behind the consent answer's approval branch, and
+  one constructor builds a consent (both source-guarded in `chat_hub_tests.rs`).
 - **An exported page could not execute a session's markup, lost every non-ASCII
   character, and could make a request it should not** (gh #404 slice 1). Text was
   escaped by *byte* and re-pushed as a Latin-1 codepoint, so every CJK, Cyrillic

@@ -20,10 +20,14 @@ use super::chat_mcp::{McpManager, McpScreen, STDERR_VIEW_ROWS, exposure_options,
 /// `auth_hint` is the sign-in screen's copy affordance (gh #398 gap 1): the
 /// caller builds it because it needs the live key binding and the copy
 /// confirmation, both of which live on `Chat`, not on the modal's own state.
-pub fn mcp_overlay(manager: &McpManager, auth_hint: Option<&str>) -> (String, Vec<String>, String) {
+pub fn mcp_overlay(
+    manager: &McpManager,
+    auth_hint: Option<&str>,
+    theme: &crate::theme::Theme,
+) -> (String, Vec<String>, String) {
     match &manager.screen {
         McpScreen::List => list_screen(manager),
-        McpScreen::Detail { server } => detail_screen(manager, server),
+        McpScreen::Detail { server } => detail_screen(manager, server, theme),
         McpScreen::Tools { server } => tools_screen(manager, server),
         McpScreen::Exposure { server, selected } => exposure_screen(manager, server, *selected),
         McpScreen::SignIn {
@@ -82,7 +86,11 @@ fn list_screen(manager: &McpManager) -> (String, Vec<String>, String) {
 }
 
 /// One server's detail (§3.4 item 2): header facts, the failure, then actions.
-fn detail_screen(manager: &McpManager, server: &str) -> (String, Vec<String>, String) {
+fn detail_screen(
+    manager: &McpManager,
+    server: &str,
+    theme: &crate::theme::Theme,
+) -> (String, Vec<String>, String) {
     let mut body = vec![String::new()];
     if let Some(detail) = &manager.detail {
         body.push(format!("  {server}"));
@@ -128,23 +136,38 @@ fn detail_screen(manager: &McpManager, server: &str) -> (String, Vec<String>, St
 
     body.push(String::new());
     body.push("  ACTIONS".to_string());
+    // Gh #404 slice 3: an armed destructive action replaces its own row with the
+    // question, painted in the **error** role (gh #395's rule, NFR-28: a
+    // destructive confirmation has to read at a glance as not an ordinary row).
+    let armed = manager
+        .confirm
+        .as_ref()
+        .filter(|confirm| confirm.server == server);
     for (index, action) in manager.actions.iter().enumerate() {
         let cursor = if index == manager.action_selected {
             '>'
         } else {
             ' '
         };
+        if let Some(confirm) = armed
+            && confirm.action == *action
+        {
+            let line = format!(" {cursor} {}", confirm.prompt);
+            body.push((theme.role(crate::theme::Role::Error))(&line));
+            continue;
+        }
         let label = match &manager.detail {
             Some(detail) => action.label(detail),
             None => format!("{action:?}"),
         };
         body.push(format!(" {cursor} {label}"));
     }
-    (
-        format!("MCP server {}", display_name(server)),
-        body,
-        "enter run · esc back".to_string(),
-    )
+    let hint = if armed.is_some() {
+        "enter confirm · esc cancel".to_string()
+    } else {
+        "enter run · esc back".to_string()
+    };
+    (format!("MCP server {}", display_name(server)), body, hint)
 }
 
 /// The tool inspector (§3.4 item 2, `Tools`).
