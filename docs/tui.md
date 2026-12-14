@@ -320,6 +320,10 @@ Two properties make the question safe rather than merely careful:
 - **it names a session, not a row.** The pending confirm holds the id it was armed
   with, so a list rebuilt underneath it (a background refresh, or the scrolling the
   streaming list will add) cannot move the answer onto another session;
+- **a refusal lands where the reader is looking.** The overlay covers the
+  transcript, so the refusal is also the picker's one-line status under the search
+  box (`… is open in a tab here …`) - a notice alone made the key look dead - and it
+  is still recorded as a notice for after the picker closes;
 - **the live session cannot be asked about.** Every tab is live - the visible one is
   being written to and a background tab's transcript is in memory - so the guard is
   the whole tab list, not the host's current-session cell. The refusal is a notice
@@ -394,8 +398,10 @@ terminal loses a glyph but keeps the sentence. The key hint reads
 `tab scope`. In the `all` scope every row carries its project on the right, before
 the message count and the age (`~/projects/lca (12 messages, 3h)`), so two sessions
 with the same title are distinguishable. The project column is capped at 24 cells
-and shortened **from the left** (`…projects/lca`): the row's right-hand fields never
-truncate, and a whole path would leave the title nothing on a narrow pane.
+and shortened **from the left, on a path separator** (`…/projects/lca`): the row's
+right-hand fields never truncate, and a whole path would leave the title nothing on
+a narrow pane. Whole components only, because `…ome/debian/projects/lca` reads like
+a typo.
 
 A scope switch is a **rebuild**, not a filter: the list empties, `Loading n/m`
 counts against the new scope, and the query **survives** (a scope is a widening of
@@ -409,6 +415,11 @@ is retired by the next cursor move, query change or scope switch. Moving the cur
 during the rebuild settles it: the row the reader picked wins over the session they
 left behind. A pending delete confirmation does **not** survive a scope switch - the
 question was about a row that is no longer on screen.
+
+An empty list names the **widening key** rather than only the absence: in the
+narrow scope `(no sessions in this folder - tab for all projects)`, and a query
+that matches nothing says `(no matches here - tab to search all projects)`. The wide
+scope, which has nowhere else to look, says so plainly instead.
 
 A session from another project cannot be **opened** in place, so it is not: this
 run's workspace root, trust decision, permission store and shell were resolved at
@@ -460,6 +471,15 @@ carries the new title the override retires and the store's word is the truth aga
 The list is then re-enumerated (a rename is activity: `modified_ms` moved, so the
 session's place in the tree may have too), and a rename of the visible tab's session
 updates the tab title with it.
+
+**A switch adopts the session in the visible tab (gh #635 x gh #395 slice 4).** The
+tab's id is the turn's **write target**: `TurnState` binds it before every turn and
+before every session-scoped command. Until 2026-12-14 a `/resume` switch moved only
+the host's current-session cell, so the next binding put that cell back on the tab's
+old id and the next prompt was written into the session the reader had just left
+(found by the manual pane pass; `e2e_resume_switch_395d` reads the logs and fails
+without the fix). A switch now sets the visible tab's id and title to the session it
+entered - which is also what puts a resumed session under the live-tab delete guard.
 
 **The row budget.** Rows are composed by the picker at the frame's own inner width
 (`render::picker_inner_width`), and the budget gives way in exactly one order:

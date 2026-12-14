@@ -48,6 +48,20 @@ fn read(relative: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {path:?}: {error}"))
 }
 
+/// The `/resume` module's source, every file of it.
+///
+/// Gh #395 slice 4 took `resume.rs` past gate 11's ceiling and split it into
+/// `resume/{mod,query,tree,row}.rs`; the properties below are about the **module**,
+/// not about one file, so the walk reads them in declaration order - the same way
+/// the `store` and `record` rows above read their module directories.
+fn resume_module() -> String {
+    ["mod.rs", "query.rs", "tree.rs", "row.rs"]
+        .into_iter()
+        .map(|file| read(&format!("crates/lca-ui/src/resume/{file}")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Strip `//`-prefixed comment lines so a rule named in prose cannot satisfy a
 /// guard meant to check code.
 fn code_lines(text: &str) -> String {
@@ -85,14 +99,14 @@ fn the_fork_linkage_is_the_stores_parent_session() {
 
     // The picker entry exposes it - and it is the store's field, not a pi-shaped
     // one invented for the picker.
-    let resume = code_lines(&read("crates/lca-ui/src/resume.rs"));
+    let resume = code_lines(&resume_module());
     assert!(
         resume.contains("pub parent: Option<String>"),
         "the picker entry carries the parent"
     );
     for pi_name in ["parentSessionPath", "parent_session_path"] {
         assert!(
-            !code_lines(&read("crates/lca-ui/src/resume.rs")).contains(pi_name),
+            !code_lines(&resume_module()).contains(pi_name),
             "no pi-shaped field `{pi_name}` is invented"
         );
     }
@@ -113,7 +127,7 @@ fn the_fork_linkage_is_the_stores_parent_session() {
 // the guard is that `paint_rows` is a pure read of a field the picker already has.
 #[test]
 fn the_tree_is_built_once_not_per_frame() {
-    let resume = code_lines(&read("crates/lca-ui/src/resume.rs"));
+    let resume = code_lines(&resume_module());
     let painter = resume
         .split("pub fn paint_rows(")
         .nth(1)
@@ -164,7 +178,7 @@ fn the_tree_is_built_once_not_per_frame() {
 // Both directions and the same entry point is what prevents it.
 #[test]
 fn one_function_owns_the_flatten_and_the_restore() {
-    let resume = code_lines(&read("crates/lca-ui/src/resume.rs"));
+    let resume = code_lines(&resume_module());
     let rebuild = resume
         .split("fn rebuild(&mut self)")
         .nth(1)
@@ -192,7 +206,7 @@ fn one_function_owns_the_flatten_and_the_restore() {
 // visited set, and the symptom would be a frozen picker rather than a red test.
 #[test]
 fn the_tree_build_guards_against_a_cycle() {
-    let resume = code_lines(&read("crates/lca-ui/src/resume.rs"));
+    let resume = code_lines(&resume_module());
     let build = resume
         .split("fn build_tree(")
         .nth(1)

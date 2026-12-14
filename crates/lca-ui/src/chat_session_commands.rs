@@ -98,7 +98,13 @@ impl Chat {
     ///   question to another row before it is answered.
     pub(crate) fn request_resume_delete(&mut self, picker: &mut ResumePicker) {
         if self.world.options.hooks.delete_session.is_none() {
-            self.say("deleting sessions is not available in this host".to_string());
+            // The transcript is **under** the overlay, so a notice alone would be
+            // invisible at the moment it matters: the refusal is also the picker's
+            // one-line status, where the reader is looking (2026-12-14's manual
+            // pass: `Ctrl+D` on the live session looked like a dead key).
+            let line = "deleting sessions is not available in this host";
+            self.say(line.to_string());
+            picker.status = Some(line.to_string());
             return;
         }
         let target = picker
@@ -110,11 +116,13 @@ impl Chat {
             return;
         };
         if self.session_is_open(&id) {
-            self.say(format!(
+            let line = format!(
                 "'{title}' is open in a tab here, so it cannot be deleted until you switch that \
                  tab to another session or close it - deleting it would take the log out from \
                  under it"
-            ));
+            );
+            self.say(line.clone());
+            picker.status = Some(line);
             return;
         }
         picker.confirming = Some(id);
@@ -424,6 +432,24 @@ impl Chat {
                     if let Some(resume) = &self.world.options.hooks.resume_plan_mode {
                         let snapshot = resume(id);
                         self.world.options.hooks.plan_mode.restore(snapshot);
+                    }
+                    // The visible tab now **shows** this session, so it must own it
+                    // too. Until this, an in-place switch moved only the host's
+                    // current-session cell, and gh #635's per-turn binding then put
+                    // that cell back on the tab's *old* id - so the next prompt was
+                    // written into the session the reader had just left (found by
+                    // the 2026-12-14 manual pass: `/resume`, switch, type, and the
+                    // user record lands in the launch session). The tab id is the
+                    // write target, so adopting the session here is what makes
+                    // "resume and continue" true; it also puts the session under the
+                    // live-tab guard, so a resumed session can no longer be deleted
+                    // with `Ctrl+D` while it is the one being continued.
+                    let title = self.resolve_tab_title(id);
+                    if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                        tab.session_id = id.to_string();
+                        if let Some(title) = title {
+                            tab.title = title;
+                        }
                     }
                     self.say(format!("switched to session {id}"));
                 }

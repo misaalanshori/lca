@@ -81,6 +81,30 @@ fn asked(deleted: &Deleted) -> Vec<String> {
         .clone()
 }
 
+// Verifies: gh #395 slice 4 - **a refusal is visible where the reader is looking.**
+// The picker covers the transcript, so a notice alone made `Ctrl+D` on the live
+// session look like a dead key: the refusal is also the picker's own status line.
+#[test]
+fn a_refusal_under_the_picker_is_visible_on_the_picker() {
+    let (mut chat, deleted) = resume_chat(&[("a", "alpha")], "a");
+    chat.handle_key("\x04"); // Ctrl+D on the live session
+    let status = chat
+        .world
+        .overlays
+        .get::<crate::resume::ResumePicker>()
+        .and_then(|picker| picker.status.clone())
+        .unwrap_or_default();
+    assert!(
+        status.contains("open in a tab"),
+        "the sentence is on the picker's status line, not only under it: {status:?}"
+    );
+    assert!(
+        chat.last_notice().is_some(),
+        "and it is recorded as a notice"
+    );
+    assert!(asked(&deleted).is_empty(), "nothing was deleted");
+}
+
 // Verifies: gh #395 (issue §4 "safe delete" #4) - **a pending delete consumes
 // every key but `enter` and `escape`.**
 ///

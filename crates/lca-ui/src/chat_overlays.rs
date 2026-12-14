@@ -434,10 +434,24 @@ impl Chat {
                 body.push(format!("  {status}"));
             }
             if picker.matches.is_empty() && loading.is_none() {
-                body.push(if picker.entries.is_empty() {
-                    "  (no sessions yet)".to_string()
-                } else {
-                    "  (no matches)".to_string()
+                // Gh #395 slice 4: the empty state names the **widening key**, not
+                // just the absence (pi's rule, and the backlog's "actionable
+                // empties" row). With `Tab` in the picker, "no sessions in this
+                // folder" now has an answer one key away, and saying so is the
+                // difference between an empty list and a dead end.
+                body.push(match (picker.query.trim().is_empty(), picker.scope) {
+                    (true, crate::resume::ResumeScope::Current) => {
+                        "  (no sessions in this folder - tab for all projects)".to_string()
+                    }
+                    (true, crate::resume::ResumeScope::All) => {
+                        "  (no sessions in any project yet)".to_string()
+                    }
+                    (false, crate::resume::ResumeScope::Current) => {
+                        "  (no matches here - tab to search all projects)".to_string()
+                    }
+                    (false, crate::resume::ResumeScope::All) => {
+                        "  (no matches in any project)".to_string()
+                    }
                 });
             }
             // Gh #395 gap 1: the row's title comes from the tree painter, which

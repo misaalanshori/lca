@@ -722,3 +722,87 @@ fn flushing_a_compaction_queue_never_steers_another_tabs_turn() {
         "it parks in Tab 1's own queue"
     );
 }
+
+// Verifies: gh #635 x gh #395 slice 4 - **a `/resume` switch adopts the session
+// in the visible tab.** The tab id is the turn's write target (`bind_session_for`
+// reads it), so a switch that moved only the host's current-session cell made the
+// next prompt land in the session the reader had just left: found by the
+// 2026-12-14 manual pass, after `resume`, a switch, and one prompt wrote its user
+// record into the launch session instead of the resumed one.
+#[test]
+fn resuming_a_session_moves_the_tab_and_its_write_target() {
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    let mut opts = tabbed_options();
+    // Model the host: its current-session cell follows the switch, which is what
+    // makes "the session the tab left" no longer open anywhere.
+    let host_cell: Arc<std::sync::Mutex<String>> =
+        Arc::new(std::sync::Mutex::new("s1".to_string()));
+    let cell = host_cell.clone();
+    opts.hooks.current_session_id = Some(Arc::new(move || {
+        cell.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }));
+    let cell = host_cell.clone();
+    let switching = opts
+        .hooks
+        .switch_session
+        .clone()
+        .expect("the fixture switches");
+    opts.hooks.switch_session = Some(Arc::new(move |id: &str| {
+        let records = switching(id);
+        if records.is_some() {
+            *cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = id.to_string();
+        }
+        records
+    }));
+    let bound: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let log = bound.clone();
+    opts.hooks.bind_session = Some(Arc::new(move |id: &str| {
+        log.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(id.to_string());
+        true
+    }));
+    let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    assert_eq!(chat.visible_session_id().as_deref(), Some("s1"));
+
+    for c in "/resume".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    assert!(
+        chat.world.overlays.has::<crate::resume::ResumePicker>(),
+        "the picker opens"
+    );
+    chat.handle_key("\x1b[B"); // down: s2
+    chat.handle_key("\r");
+
+    assert_eq!(
+        chat.visible_session_id().as_deref(),
+        Some("s2"),
+        "the visible tab owns the session the reader resumed"
+    );
+    assert!(
+        chat.session_is_open("s2"),
+        "so it is the live session, and the delete guard refuses it"
+    );
+    assert!(
+        !chat.session_is_open("s1"),
+        "the session the tab left is no longer open here"
+    );
+
+    // The write target a turn (or a session-scoped command) binds is the tab's
+    // id, which is now the resumed session.
+    chat.bind_live_session();
+    assert_eq!(
+        bound
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .last()
+            .cloned()
+            .as_deref(),
+        Some("s2"),
+        "the next turn writes into the session the reader resumed"
+    );
+}

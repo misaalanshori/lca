@@ -321,3 +321,102 @@ fn a_session_from_another_project_is_not_opened_and_the_command_is_named() {
         "the refusal names where it lives and how to open it: {notice:?}"
     );
 }
+
+// Verifies: gh #395 slice 4 - **the empty state names the widening key.** An empty
+// list with `Tab` in the picker has an answer one key away, so the copy says which
+// key and what it does - in both scopes, and for a query that matches nothing
+// (pi's rule; the backlog's "actionable empties" row).
+#[test]
+fn the_empty_state_names_the_widening_key() {
+    let (mut chat, _) = scoped_chat(|_| Vec::new());
+    // A current folder with nothing in it: the picker still opens (the host
+    // answered, it just has no rows), and the copy points at the wide scope.
+    chat.world.overlays.set(ResumePicker::new(Vec::new()));
+    let frame = painted(&mut chat);
+    assert!(
+        frame.contains("tab for all projects"),
+        "the empty narrow scope names the key:\n{frame}"
+    );
+
+    chat.handle_key("\t");
+    let frame = painted(&mut chat);
+    assert!(
+        frame.contains("no sessions in any project"),
+        "the wide scope says there is nowhere else to look:\n{frame}"
+    );
+
+    // A query that matches nothing still has the widening answer in the narrow
+    // scope.
+    chat.handle_key("\t");
+    let mut picker = ResumePicker::new(vec![entry("a", "Alpha", None)]);
+    picker.query = "zzz".to_string();
+    picker.refilter();
+    chat.world.overlays.set(picker);
+    let frame = painted(&mut chat);
+    assert!(
+        frame.contains("no matches here - tab to search all projects"),
+        "a filtered empty list names the key too:\n{frame}"
+    );
+}
+
+// Verifies: gh #395 slice 4 - **a click and a wheel move touch the selection.**
+// The slice-3 rule was written for keys; the pointer reaches the same list (in the
+// fullscreen renderer, where the app owns the mouse), and a clicked row that was
+// not marked touched was snapped back to the top by the next batch - the cursor
+// moving under the reader's pointer with no key pressed.
+#[test]
+fn a_click_or_a_wheel_move_touches_the_selection() {
+    let mut chat = Chat::new(
+        {
+            let mut opts = options();
+            opts.plain = true;
+            opts
+        },
+        Arc::new(lca_tui::engine::keybindings::KeybindingsManager::new()),
+    );
+    for (set, item) in [("click", 2usize), ("wheel", 1usize)] {
+        chat.world.overlays.set(ResumePicker::new(vec![
+            entry("a", "Alpha", None),
+            entry("b", "Bravo", None),
+            entry("c", "Charlie", None),
+        ]));
+        match set {
+            "click" => chat.select_picker_item(item),
+            _ => chat.wheel_picker(1),
+        }
+        let picker = chat.world.overlays.get::<ResumePicker>().expect("open");
+        assert!(
+            picker.touched,
+            "a {set} is a choice: the selection is touched"
+        );
+        let anchored = picker
+            .selected_entry()
+            .map(|entry| entry.id.clone())
+            .expect("a row");
+
+        // A batch that lands *above* the chosen row must keep the cursor on it.
+        chat.world
+            .overlays
+            .get_mut::<ResumePicker>()
+            .expect("open")
+            .apply_batch(SessionBatch {
+                total: 4,
+                processed: 4,
+                entries: vec![
+                    entry("z", "Zulu", None),
+                    entry("a", "Alpha", None),
+                    entry("b", "Bravo", None),
+                    entry("c", "Charlie", None),
+                ],
+                done: true,
+            });
+        assert_eq!(
+            chat.world
+                .overlays
+                .get::<ResumePicker>()
+                .and_then(|picker| picker.selected_entry().map(|entry| entry.id.clone())),
+            Some(anchored.clone()),
+            "the {set}ed session is still the cursor's, not the top row"
+        );
+    }
+}

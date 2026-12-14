@@ -861,9 +861,17 @@ mod tests {
     fn a_deep_project_path_keeps_its_tail() {
         assert_eq!(shorten_project("~/lca", 24), "~/lca");
         let deep = shorten_project("~/work/a/very/long/directory/name/pi-2", 24);
-        assert!(deep.starts_with('…'), "{deep}");
+        assert!(
+            deep.starts_with("…/"),
+            "the cut falls on a separator: {deep}"
+        );
         assert!(deep.ends_with("pi-2"), "{deep}");
         assert!(visible_width(&deep) <= 24, "{deep}");
+        let absolute = shorten_project("/home/debian/projects/lca", 24);
+        assert_eq!(
+            absolute, "…/debian/projects/lca",
+            "as much as fits, cut on a separator so no component is half a word"
+        );
     }
 
     // Gh #395 slice 4: one name rule for `Ctrl+R` and `/rename` - trimmed,

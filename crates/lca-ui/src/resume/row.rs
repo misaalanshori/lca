@@ -66,17 +66,22 @@ pub(super) fn shorten_project(project: &str, max: usize) -> String {
     }
     let mut kept = String::new();
     for c in project.chars().rev() {
-        // One cell is reserved for the marker, and the path's own tail is what
+        // Two cells are reserved for `…/`, and the path's own tail is what
         // distinguishes two checkouts (`…/projects/lca`).
         let mut candidate = String::with_capacity(1 + c.len_utf8() + kept.len());
         candidate.push(c);
         candidate.push_str(&kept);
-        if visible_width(&candidate) + 1 > max {
+        if visible_width(&candidate) + 2 > max {
             break;
         }
         kept = candidate;
     }
-    format!("…{kept}")
+    // Cut on a **separator** where one is in reach: `…ome/debian/projects/lca`
+    // reads like a typo, and a path's components are its units.
+    match kept.find('/') {
+        Some(at) => format!("…/{}", &kept[at + 1..]),
+        None => format!("…{kept}"),
+    }
 }
 
 /// The row's fixed left furniture: `" > "` or `"   "` (cursor cell + pads).

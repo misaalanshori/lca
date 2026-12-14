@@ -25,6 +25,25 @@ Dates are UTC.
   the session **id** now, so `/rename` (the visible tab's session) and the picker's
   `Ctrl+R` (the highlighted row) run through one seam.
 
+### Fixed
+- **A resumed session is the one the next prompt is written into** (gh #395
+  slice 4, found by the manual pass against a real pane). `/resume`'s in-place
+  switch moved only the host's current-session cell, and gh #635's per-turn
+  binding then put that cell back on the *tab's* old id - so after resuming a
+  session and typing, the user record was written into the launch session instead
+  of the resumed one, and the resumed session was not under the live-tab guard
+  (`Ctrl+D` could trash the session the reader had just continued). The switch now
+  adopts the session in the visible tab: the tab id is the write target, the tab
+  bar title follows, and the delete guard refuses the session it is continuing.
+  Guarded twice: `resuming_a_session_moves_the_tab_and_its_write_target` (the tab,
+  the delete guard and the binding the next turn reads) and
+  `e2e_resume_switch_395d`, which reads the *logs* on a real pane - that row fails
+  without the fix.
+- **A refusal under `/resume` is visible on the picker** (gh #395 slice 4). The
+  overlay covers the transcript, so `Ctrl+D` on the live session - which answers
+  with a notice - looked like a dead key. The refusal is also the picker's
+  one-line status, where the reader is looking.
+
 - **`/resume` widens to every project with `Tab`, and each row names its own**
   (gh #395 slice 4). The header says `scope: current folder` or `scope: all
   projects` in words, right-aligned on the search row, and in the wide scope a

@@ -47,16 +47,36 @@ fn rename_chat(
     // marker (the plain theme paints the bare marker - FR-UI-5).
     opts.plain = false;
     opts.theme = "dark".to_string();
-    let listed = vec![entry("a", "Alpha"), entry("b", "Docs pass")];
+    // The listing is the host's, and a rename changes it: `resolve_tab_title` and
+    // the post-commit refresh both read this, so the fixture moves it like the
+    // store does.
+    let listed: Arc<std::sync::Mutex<Vec<SessionEntry>>> = Arc::new(std::sync::Mutex::new(vec![
+        entry("a", "Alpha"),
+        entry("b", "Docs pass"),
+    ]));
+    let rows = listed.clone();
     opts.hooks.session_list = Some(Arc::new(move |_: crate::resume::ResumeScope| {
-        listed.clone()
+        rows.lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
     }));
     opts.hooks.current_session_id = Some(Arc::new(|| "a".to_string()));
+    let rows = listed.clone();
     opts.hooks.rename_session = Some(Arc::new(move |id: &str, name: &str| {
         log.lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .push((id.to_string(), name.to_string()));
-        outcome(id, name)
+        let outcome = outcome(id, name);
+        if outcome.is_ok()
+            && let Some(row) = rows
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .iter_mut()
+                .find(|row| row.id == id)
+        {
+            row.title = name.to_string();
+        }
+        outcome
     }));
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     for c in "/resume".chars() {
@@ -153,6 +173,10 @@ fn ctrl_r_renames_in_place_and_enter_commits() {
         chat.last_notice().as_deref(),
         Some("renamed to 'Beta'"),
         "the host's notice is what the reader sees"
+    );
+    assert_eq!(
+        chat.tabs[chat.active_tab].title, "Beta",
+        "the tab bar carries the new name too, not the one it was opened with"
     );
 }
 
