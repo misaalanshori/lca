@@ -80,7 +80,7 @@ fn ctrl_x_copies_the_oauth_url_on_the_waiting_screen() {
 #[test]
 fn open_resume_picker_lists_sessions_or_says_none() {
     let mut opts = options();
-    opts.hooks.session_list = Some(Arc::new(|| {
+    opts.hooks.session_list = Some(Arc::new(|_scope: crate::resume::ResumeScope| {
         vec![crate::resume::SessionEntry {
             id: "s1".into(),
             title: "first".into(),
@@ -89,6 +89,7 @@ fn open_resume_picker_lists_sessions_or_says_none() {
             labels: Vec::new(),
             modified_ms: 0,
             parent: None,
+            project: None,
         }]
     }));
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
@@ -99,7 +100,7 @@ fn open_resume_picker_lists_sessions_or_says_none() {
     );
 
     let mut opts = options();
-    opts.hooks.session_list = Some(Arc::new(Vec::new));
+    opts.hooks.session_list = Some(Arc::new(|_: crate::resume::ResumeScope| Vec::new()));
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     chat.open_resume_picker();
     assert!(
@@ -744,7 +745,12 @@ fn tree_selection_and_rename_refuse_without_a_host() {
 #[test]
 fn rename_names_the_session_through_the_host() {
     let mut options = options();
-    options.hooks.rename_session = Some(Arc::new(|name: &str| {
+    // Gh #395 slice 4: the command names the session it renames, so the host can
+    // rename one that is not its current cell - and a rename from `/resume` runs
+    // through the same seam.
+    options.hooks.current_session_id = Some(Arc::new(|| "s1".to_string()));
+    options.hooks.rename_session = Some(Arc::new(|id: &str, name: &str| {
+        assert_eq!(id, "s1", "the live session's id reaches the host");
         assert_eq!(name, "fresh title");
         Ok("renamed to 'fresh title'".to_string())
     }));

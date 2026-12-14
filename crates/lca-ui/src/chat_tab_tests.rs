@@ -32,7 +32,7 @@ fn tabbed_options() -> crate::state::UiOptions {
             queue: None,
         }])
     }));
-    opts.hooks.session_list = Some(Arc::new(|| {
+    opts.hooks.session_list = Some(Arc::new(|_: crate::resume::ResumeScope| {
         ["s1", "s2", "s3"]
             .into_iter()
             .map(|id| crate::resume::SessionEntry {
@@ -43,6 +43,7 @@ fn tabbed_options() -> crate::state::UiOptions {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             })
             .collect()
     }));

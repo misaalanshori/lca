@@ -162,3 +162,59 @@ fn row_labels_are_sanitized_and_bounded() {
     assert_eq!(label.chars().count(), 81, "80 columns plus the ellipsis");
     assert!(label.ends_with('…'), "{label}");
 }
+
+// Verifies: gh #395 slice 4 - the ids a streamed listing starts from are
+// **newest first**, without reading a log. A query typed while the list is still
+// arriving filters this order, so `read_dir` order would have made a search
+// result list older sessions above newer ones (the picker's own tree sorts by
+// activity, but a filtered list is the caller's order).
+#[test]
+fn session_ids_are_newest_first() {
+    let store = store("ids-order");
+    let project = scratch("ids-order-project");
+    let mut created = Vec::new();
+    for title in ["one", "two", "three"] {
+        let session = store.create_session(&project, title).expect("create");
+        store
+            .append(&session, user_record("r0", "hello"))
+            .expect("append");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        created.push(session.id().to_string());
+    }
+    created.reverse();
+    let ids = store.session_ids(&project).expect("ids");
+    assert_eq!(ids, created, "newest first, before any log is read");
+}
+
+// Verifies: gh #395 slice 4 - **the all-projects scope's seam**: every session
+// in the data home, with the project directory that holds it, newest first
+// across projects; and `summary_in` reads one from a directory already in hand
+// (the all-projects stream has no workspace path to name).
+#[test]
+fn all_session_ids_span_projects_and_summary_in_reads_from_the_key() {
+    let store = store("all-scope");
+    let first = scratch("all-scope-a");
+    let second = scratch("all-scope-b");
+    let one = store.create_session(&first, "in a").expect("create");
+    store
+        .append(&one, user_record("r0", "hello"))
+        .expect("append");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let two = store.create_session(&second, "in b").expect("create");
+    store.append(&two, user_record("r1", "hi")).expect("append");
+
+    let all = store.all_session_ids().expect("all ids");
+    let ids: Vec<&str> = all.iter().map(|(_, id)| id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![two.id(), one.id()],
+        "one order across projects, newest first"
+    );
+    for (project_dir, id) in &all {
+        let summary = store
+            .summary_in(project_dir, id)
+            .unwrap_or_else(|| panic!("{id} lists from its own project directory"));
+        let expected = if id == two.id() { "in b" } else { "in a" };
+        assert_eq!(summary.title, expected);
+    }
+}

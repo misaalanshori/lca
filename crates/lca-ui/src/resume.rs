@@ -35,6 +35,111 @@ use regex::Regex;
 
 use lca_tui::engine::text::{truncate_to_width, visible_width};
 
+/// Which projects the picker lists (gh #395 slice 4).
+///
+/// Pi's `Tab` widens the list from the current folder to every project it knows.
+/// The distinction is a property of the **listing**, not of a row: the same
+/// session appears in both scopes, and only the `all` scope's rows name the
+/// project they belong to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResumeScope {
+    /// The folder this interface was opened in.
+    #[default]
+    Current,
+    /// Every project in the data home.
+    All,
+}
+
+impl ResumeScope {
+    /// The other scope - what `Tab` switches to.
+    pub fn toggled(self) -> ResumeScope {
+        match self {
+            ResumeScope::Current => ResumeScope::All,
+            ResumeScope::All => ResumeScope::Current,
+        }
+    }
+
+    /// The phrase the header and the notices use.
+    ///
+    /// Words rather than only a glyph or a colour: the scope decides which
+    /// sessions a reader can even see, so it is named on every frame (a plain
+    /// terminal loses a `◉` and keeps a sentence).
+    pub fn label(self) -> &'static str {
+        match self {
+            ResumeScope::Current => "current folder",
+            ResumeScope::All => "all projects",
+        }
+    }
+}
+
+/// The longest session name the interface accepts, in characters (gh #395
+/// slice 4).
+///
+/// A name is painted in a row, a tab title, a notice and an exported page, so it
+/// is bounded rather than trusted: 120 characters is far more than a title a
+/// reader scans and far less than what would make those surfaces useless. The
+/// limit is a **character** count, not bytes, so a name of non-ASCII text is not
+/// refused early.
+pub const MAX_SESSION_NAME: usize = 120;
+
+/// Validate a session name: trimmed, non-empty, bounded, control characters
+/// escaped (gh #395 slice 4).
+///
+/// **One function for the picker's `Ctrl+R` and the `/rename` command**, because
+/// two rules for one field is how the inline input and the command drift apart
+/// (the gh #456 rule). Names are deliberately **not unique**: a session's id is
+/// its identity, two sessions may honestly share a title, and refusing a
+/// duplicate would make a fork's inherited name un-editable.
+///
+/// The error copy says what to do, not what the subsystem called the failure.
+pub fn session_name(input: &str) -> Result<String, String> {
+    let name = crate::state::sanitize_block(input.trim());
+    if name.is_empty() {
+        return Err(
+            "a session name cannot be empty - type a name, or esc to keep the old one".to_string(),
+        );
+    }
+    let chars = name.chars().count();
+    if chars > MAX_SESSION_NAME {
+        return Err(format!(
+            "a session name is at most {MAX_SESSION_NAME} characters - this one is {chars}"
+        ));
+    }
+    Ok(name)
+}
+
+/// The widest the project column may get in the `all` scope (gh #395 slice 4).
+///
+/// A project path is one of the row's right-hand fields, and they never
+/// truncate (see the module doc's budget), so an unbounded path would eat the
+/// title entirely on a narrow pane. The column keeps the deepest components -
+/// the ones that tell two checkouts apart - and marks the cut with `…`.
+const PROJECT_CELLS: usize = 24;
+
+/// Shorten a project path to `max` cells, keeping its **tail**.
+///
+/// The head of a path (`/home/debian/projects/`) is the same for every row and
+/// says nothing; the last component is what distinguishes `lca` from `pi`. A
+/// path that fits is returned unchanged so the common case carries no marker.
+fn shorten_project(project: &str, max: usize) -> String {
+    if visible_width(project) <= max {
+        return project.to_string();
+    }
+    let mut kept = String::new();
+    for c in project.chars().rev() {
+        // One cell is reserved for the marker, and the path's own tail is what
+        // distinguishes two checkouts (`…/projects/lca`).
+        let mut candidate = String::with_capacity(1 + c.len_utf8() + kept.len());
+        candidate.push(c);
+        candidate.push_str(&kept);
+        if visible_width(&candidate) + 1 > max {
+            break;
+        }
+        kept = candidate;
+    }
+    format!("…{kept}")
+}
+
 /// One session row the picker shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
@@ -68,6 +173,16 @@ pub struct SessionEntry {
     /// that treats a dangling parent as a root, so a deleted parent never hides a
     /// resumable session.
     pub parent: Option<String>,
+    /// The project this session lives in, as a display path (`~/lca`), for the
+    /// `all` scope's row (gh #395 slice 4); `None` in the current-folder scope,
+    /// where every row is in the same project and the column would repeat the
+    /// same string down the list.
+    ///
+    /// A **display** path, not the canonical one: the row shows it, and the
+    /// `\\?\` verbatim prefix a canonical Windows path carries is noise a reader
+    /// never typed. Nothing resolves a session through this field - the host
+    /// owns that - so shortening it is free.
+    pub project: Option<String>,
 }
 
 /// One chunk of a listing that is still arriving (gh #395 slice 3).
@@ -415,7 +530,19 @@ struct RowShape {
 /// the box that holds it and the painter never has to cut the fields away.
 fn compose_row(shape: &RowShape, entry: &SessionEntry, selected: bool, inner: usize) -> String {
     let cursor = if selected { '>' } else { ' ' };
-    let right = format!("({} messages, {})", entry.messages, entry.age);
+    // The `all` scope's project column rides the right-hand fields (gh #395
+    // slice 4) so two sessions with the same name are distinguishable at a
+    // glance. It is capped, because the fields never truncate and a whole path
+    // would leave the title nothing on a narrow pane.
+    let right = match entry.project.as_deref() {
+        Some(project) => format!(
+            "{} ({} messages, {})",
+            shorten_project(project, PROJECT_CELLS),
+            entry.messages,
+            entry.age
+        ),
+        None => format!("({} messages, {})", entry.messages, entry.age),
+    };
     let marks = if entry.labels.is_empty() {
         String::new()
     } else {
@@ -436,6 +563,26 @@ fn compose_row(shape: &RowShape, entry: &SessionEntry, selected: bool, inner: us
     format!(" {cursor} {prefix}{title}{marks} {right}")
 }
 
+/// The picker's search row with the scope right-aligned (gh #395 slice 4).
+///
+/// `left` is the painter's caret-composed search field - the painter owns the IME
+/// marker, so this function only places the padding and the label. The scope is
+/// state, not text the reader typed: it must be on screen on every frame, because
+/// the two scopes show different sessions and the rows alone cannot say which one
+/// is up. The query is what gives way if the row is short (its last cells hold the
+/// caret, so cutting it would move the caret); the label is cut instead, and a
+/// truncated `scope: all proj…` still names itself.
+pub fn search_row_with(left: &str, label: &str, inner: usize) -> String {
+    let left_width = visible_width(left);
+    let room = inner.saturating_sub(left_width);
+    if room <= 1 {
+        return left.to_string();
+    }
+    let label = truncate_to_width(label, room - 1, "…", false);
+    let gap = inner.saturating_sub(left_width + visible_width(&label));
+    format!("{left}{}{label}", " ".repeat(gap))
+}
+
 /// The open `/resume` picker.
 #[derive(Debug, Clone)]
 pub struct ResumePicker {
@@ -443,6 +590,26 @@ pub struct ResumePicker {
     pub entries: Vec<SessionEntry>,
     /// The typed search query.
     pub query: String,
+    /// Which projects the list spans (gh #395 slice 4): `Tab` toggles it, and
+    /// the header names it on every frame.
+    pub scope: ResumeScope,
+    /// One line of feedback under the search box (gh #395 slice 4): what a scope
+    /// switch did with a selection it could not keep, and why a rename was
+    /// refused. Cleared when the reader moves the view on (a cursor move, a
+    /// scope switch, a committed rename), never by typing itself - a keystroke
+    /// into a search box must not erase the sentence explaining the list.
+    pub status: Option<String>,
+    /// The session a **scope switch** has to land back on, by id and title
+    /// (gh #395 slice 4).
+    ///
+    /// A scope switch empties the list and refills it from another enumeration,
+    /// so the anchor cannot be resolved when the key is pressed. This holds it
+    /// across the rebuild: the cursor jumps to it when a snapshot delivers it,
+    /// and the switch **falls back to the top** - saying so - when the stream
+    /// finishes without it. That fallback is deliberately not the batch rule's
+    /// nearest neighbour: the reader asked for a different list, so the top of
+    /// the new one is the predictable answer, and they are told why.
+    scope_anchor: Option<(String, String)>,
     /// The indices into `entries` that match, in order.
     pub matches: Vec<usize>,
     /// The highlighted row (an index into `matches`).
@@ -492,6 +659,9 @@ impl ResumePicker {
         let mut picker = ResumePicker {
             entries,
             query: String::new(),
+            scope: ResumeScope::Current,
+            status: None,
+            scope_anchor: None,
             matches,
             selected: 0,
             confirming: None,
@@ -514,6 +684,9 @@ impl ResumePicker {
         ResumePicker {
             entries: Vec::new(),
             query: String::new(),
+            scope: ResumeScope::Current,
+            status: None,
+            scope_anchor: None,
             matches: Vec::new(),
             selected: 0,
             confirming: None,
@@ -553,11 +726,81 @@ impl ResumePicker {
         self.total = Some(batch.total);
         self.done = batch.done;
         self.rebuild();
+        // A scope switch's anchor outranks both batch rules (gh #395 slice 4):
+        // it is a session the reader was looking at in the *other* list, and the
+        // list it belongs to is being enumerated right now.
+        if let Some((id, title)) = self.scope_anchor.clone() {
+            if let Some(row) = self
+                .matches
+                .iter()
+                .position(|index| self.entries[*index].id == id)
+            {
+                self.selected = row;
+                self.scope_anchor = None;
+                return;
+            }
+            // While the rest arrives the cursor waits at the top of the new
+            // list; once the enumeration is done without it, nothing more can
+            // deliver it, so the fallback is taken and **said**.
+            self.selected = 0;
+            if self.done {
+                self.scope_anchor = None;
+                self.status = Some(format!(
+                    "'{title}' is not in {} - showing the newest session",
+                    self.scope.label()
+                ));
+            }
+            return;
+        }
         if !self.touched {
             self.selected = 0;
             return;
         }
         self.reanchor(old_row, anchor, old_row);
+    }
+
+    /// Switch the picker's scope (gh #395 slice 4): the list is emptied and
+    /// refilled by the host, and the session the reader was on is remembered so
+    /// the rebuild can land back on it.
+    ///
+    /// The reader's **query survives** - pi's rule: a scope is a widening, not a
+    /// different question, and retyping the filter to see the same search across
+    /// projects would make `Tab` useless on a filtered list. So does `touched`:
+    /// a reader who has chosen a row is still the one choosing, and the batches
+    /// that land after the switch re-anchor by session as usual once the scope
+    /// anchor has been settled.
+    ///
+    /// A pending delete confirmation is **dropped**: the question was asked about
+    /// a row in the view being replaced, and a confirm whose row is off screen is
+    /// the one thing the key lock cannot make safe. It is keyed by id, so nothing
+    /// it could do would retarget - it simply stops being asked.
+    pub fn switch_scope(&mut self, scope: ResumeScope) {
+        if scope == self.scope {
+            return;
+        }
+        self.scope_anchor = self
+            .touched
+            .then(|| {
+                self.selected_entry()
+                    .map(|entry| (entry.id.clone(), entry.title.clone()))
+            })
+            .flatten();
+        self.scope = scope;
+        self.status = None;
+        self.entries.clear();
+        self.matches.clear();
+        self.tree.clear();
+        self.selected = 0;
+        self.processed = 0;
+        self.total = None;
+        self.done = false;
+        self.confirming = None;
+        self.pending_anchor = None;
+    }
+
+    /// The scope phrase the picker's header shows (gh #395 slice 4).
+    pub fn scope_label(&self) -> String {
+        format!("scope: {}", self.scope.label())
     }
 
     /// Drop one session from the list (the delete path), keeping the cursor on
@@ -578,6 +821,19 @@ impl ResumePicker {
             return;
         }
         self.reanchor(old_row, anchor, old_row);
+    }
+
+    /// The reader moved the cursor (gh #395 slice 4).
+    ///
+    /// One method because it is one act with three consequences: the selection is
+    /// **touched** (so later batches re-anchor by session), a pending scope
+    /// anchor is abandoned (the reader has chosen a row in the new list rather
+    /// than waiting for the old one), and the fallback notice retires (it
+    /// explained the list they have now moved on from).
+    pub fn touch(&mut self) {
+        self.touched = true;
+        self.scope_anchor = None;
+        self.status = None;
     }
 
     /// The session the cursor is on (or waiting for), as an id.
@@ -756,6 +1012,9 @@ impl ResumePicker {
     /// rebuilds the list.)
     pub fn refilter(&mut self) {
         self.confirming = None;
+        // Gh #395 slice 4: a query change is a new view too, so the one line of
+        // feedback about the old one retires with it.
+        self.status = None;
         // Gh #395 slice 2: the selection is **a session, not a row index**. A
         // query flattens the tree and a cleared query restores it, so the same
         // row number names a different session on either side of the change;
@@ -793,6 +1052,7 @@ mod tests {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             },
             SessionEntry {
                 id: "s2".into(),
@@ -802,6 +1062,7 @@ mod tests {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             },
             SessionEntry {
                 id: "s3".into(),
@@ -811,6 +1072,7 @@ mod tests {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             },
         ]
     }
@@ -864,5 +1126,56 @@ mod tests {
         assert_eq!(picker.matches, vec![1]);
         assert_eq!(picker.selected, 0);
         assert_eq!(picker.selected_entry().map(|e| e.id.as_str()), Some("s2"));
+    }
+
+    // Gh #395 slice 4: the scope rides the search row, right-aligned, and the
+    // typed query keeps its cells - its last cell is the caret, so cutting the
+    // left side would move the insertion point.
+    #[test]
+    fn the_scope_is_right_aligned_and_the_query_is_never_cut() {
+        let row = search_row_with("  search: fix", "scope: all projects", 40);
+        assert_eq!(visible_width(&row), 40, "the row fills the box: {row:?}");
+        assert!(row.starts_with("  search: fix"), "{row:?}");
+        assert!(row.ends_with("scope: all projects"), "{row:?}");
+
+        // Too narrow for both: the label gives way, the query does not.
+        let narrow = search_row_with("  search: fix", "scope: all projects", 16);
+        assert!(narrow.starts_with("  search: fix"), "{narrow:?}");
+        assert_eq!(visible_width(&narrow), 16, "{narrow:?}");
+    }
+
+    // Gh #395 slice 4: the project column keeps the path's **tail** - the head is
+    // the same for every row - and a path that fits carries no marker.
+    #[test]
+    fn a_deep_project_path_keeps_its_tail() {
+        assert_eq!(shorten_project("~/lca", 24), "~/lca");
+        let deep = shorten_project("~/work/a/very/long/directory/name/pi-2", 24);
+        assert!(deep.starts_with('…'), "{deep}");
+        assert!(deep.ends_with("pi-2"), "{deep}");
+        assert!(visible_width(&deep) <= 24, "{deep}");
+    }
+
+    // Gh #395 slice 4: one name rule for `Ctrl+R` and `/rename` - trimmed,
+    // non-empty, bounded, and control characters escaped rather than stored raw
+    // (a name is painted in rows, tab titles and notices).
+    #[test]
+    fn a_session_name_is_trimmed_and_bounded() {
+        assert_eq!(session_name("  my title  "), Ok("my title".to_string()));
+        let empty = session_name("   ").expect_err("an empty name is refused");
+        assert!(empty.contains("cannot be empty"), "{empty}");
+        let long = "x".repeat(MAX_SESSION_NAME + 1);
+        let refused = session_name(&long).expect_err("a name over the cap is refused");
+        assert!(refused.contains(&MAX_SESSION_NAME.to_string()), "{refused}");
+        assert_eq!(
+            session_name(&format!("{}y", "x".repeat(MAX_SESSION_NAME - 1)))
+                .map(|name| name.chars().count()),
+            Ok(MAX_SESSION_NAME),
+            "the cap itself is allowed"
+        );
+        assert_eq!(
+            session_name("a\x1bb"),
+            Ok("a\\x1bb".to_string()),
+            "a control character is escaped, not stored raw"
+        );
     }
 }

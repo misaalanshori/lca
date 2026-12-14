@@ -99,6 +99,7 @@ fn resume_chat() -> crate::chat::Chat {
                 labels: Vec::new(),
                 modified_ms: 2,
                 parent: None,
+                project: None,
             },
             crate::resume::SessionEntry {
                 id: "s2".into(),
@@ -108,6 +109,7 @@ fn resume_chat() -> crate::chat::Chat {
                 labels: Vec::new(),
                 modified_ms: 1,
                 parent: None,
+                project: None,
             },
         ]));
     chat

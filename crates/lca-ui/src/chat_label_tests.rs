@@ -168,6 +168,7 @@ fn resume_filter_matches_bookmark_names() {
         labels: vec!["checkpoint-1".into()],
         modified_ms: 0,
         parent: None,
+        project: None,
     }];
     assert_eq!(filter_sessions(&entries, "checkpoint").len(), 1);
     assert!(filter_sessions(&entries, "nope").is_empty());

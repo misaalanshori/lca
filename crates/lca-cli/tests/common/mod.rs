@@ -15,6 +15,9 @@
 mod hosts;
 #[cfg(unix)]
 mod pointer;
+// Gh #395 slice 4: the second-project helpers (gate 11 split).
+#[cfg(unix)]
+mod projects;
 #[cfg(unix)]
 mod sockets;
 #[cfg(unix)]

@@ -967,6 +967,10 @@ mod plan_choice_tests;
 #[path = "chat_resume_stream_tests.rs"]
 mod resume_stream_tests;
 
+// Gh #395 slice 4: `Tab` widens `/resume` to every project.
+#[path = "chat_resume_scope_tests.rs"]
+mod resume_scope_tests;
+
 #[path = "chat_tooltip_tests.rs"]
 mod tooltip_tests;
 

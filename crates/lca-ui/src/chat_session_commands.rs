@@ -15,7 +15,7 @@
 
 use super::chat::Chat;
 use crate::chat_pickers::TreePicker;
-use crate::resume::ResumePicker;
+use crate::resume::{ResumePicker, ResumeScope};
 
 impl Chat {
     /// Commit a tree label edit (gh #231): the hook bookmarks (or
@@ -141,23 +141,11 @@ impl Chat {
                 if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
                     picker.remove(&id);
                 }
-                // The reload is a **finished snapshot**, so the same rule decides
-                // where the cursor lands. It used to assign `entries` and clamp,
-                // which dropped the cursor on the top row whenever the deleted
-                // session was the highlighted one (the id anchor could not find a
-                // deleted id and fell back to 0).
-                if let Some(list) = self.world.options.hooks.session_list.clone() {
-                    let rows = list();
-                    let total = rows.len();
-                    if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
-                        picker.apply_batch(crate::resume::SessionBatch {
-                            total,
-                            processed: total,
-                            entries: rows,
-                            done: true,
-                        });
-                    }
-                }
+                // Gh #395 slice 4: the reload is the same re-enumeration a scope
+                // switch makes, so a streaming host re-reads the store's truth and
+                // a synchronous one hands back a finished snapshot - one path, and
+                // the cursor rule is the picker's either way.
+                self.refresh_resume_list();
             }
             Err(err) => self.say(err),
         }
@@ -170,14 +158,13 @@ impl Chat {
         // fills it in, so the first frame is the search box and `Loading …`
         // instead of a frozen interface. The synchronous list stays as the
         // fallback for a host (and every existing test) that has only that.
-        if let (Some(start), Some(_)) = (
-            self.world.options.hooks.start_session_stream.clone(),
-            self.world.options.hooks.poll_session_stream.clone(),
-        ) {
+        if self.world.options.hooks.start_session_stream.is_some()
+            && self.world.options.hooks.poll_session_stream.is_some()
+        {
             self.world
                 .overlays
                 .set(crate::resume::ResumePicker::streaming());
-            start();
+            self.refresh_resume_list();
             return;
         }
         let entries = self
@@ -186,7 +173,7 @@ impl Chat {
             .hooks
             .session_list
             .as_ref()
-            .map(|list| list())
+            .map(|list| list(ResumeScope::Current))
             .unwrap_or_default();
         if entries.is_empty() {
             self.say("no sessions yet".to_string());
@@ -194,6 +181,56 @@ impl Chat {
             self.world
                 .overlays
                 .set(crate::resume::ResumePicker::new(entries));
+        }
+    }
+
+    /// Toggle the picker's scope (`Tab`, gh #395 slice 4): the list is rebuilt
+    /// from the other scope, and the reader's session is remembered so the
+    /// rebuild can land back on it.
+    pub(crate) fn toggle_resume_scope(&mut self) {
+        let Some(mut picker) = self.world.overlays.take::<ResumePicker>() else {
+            return;
+        };
+        let scope = picker.scope.toggled();
+        picker.switch_scope(scope);
+        self.world.overlays.set(picker);
+        self.refresh_resume_list();
+    }
+
+    /// Refill the open picker's list from the store (gh #395 slice 3's stream,
+    /// slice 4's scope switch and post-rename refresh).
+    ///
+    /// Three callers, one body, and the picker keeps its own state (query,
+    /// selection, pending anchors): a refresh is a **re-enumeration of the same
+    /// view**, not a new picker. A streaming host starts again - which replaces
+    /// the receiver, so the previous thread ends on its next send - and a
+    /// synchronous host answers with one finished snapshot through the same
+    /// `apply_batch` every batch goes through.
+    pub(crate) fn refresh_resume_list(&mut self) {
+        let scope = self
+            .world
+            .overlays
+            .get::<ResumePicker>()
+            .map(|picker| picker.scope)
+            .unwrap_or(ResumeScope::Current);
+        if let (Some(start), Some(_)) = (
+            self.world.options.hooks.start_session_stream.clone(),
+            self.world.options.hooks.poll_session_stream.clone(),
+        ) {
+            start(scope);
+            return;
+        }
+        if let Some(list) = self.world.options.hooks.session_list.clone() {
+            let rows = list(scope);
+            let total = rows.len();
+            if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
+                picker.apply_batch(crate::resume::SessionBatch {
+                    total,
+                    processed: total,
+                    entries: rows,
+                    done: true,
+                });
+            }
         }
     }
 
@@ -278,6 +315,32 @@ impl Chat {
         }
     }
 
+    /// The session the visible tab is on (gh #395 slice 4): the id `/rename`
+    /// names to the host, and the row a rename from `/resume` may have to
+    /// refresh.
+    ///
+    /// The tab's own id first: a background tab's session is not the one the
+    /// reader is talking about. A host that seeds no tab id (an embedder without
+    /// tabs, and every fixture that predates them) still answers
+    /// `current_session_id`, so that cell is the fallback rather than a second
+    /// rule - `seed_tabs` reads the same cell, so the two cannot disagree about
+    /// a tab that has an id.
+    pub(crate) fn visible_session_id(&self) -> Option<String> {
+        self.tabs
+            .get(self.active_tab)
+            .map(|tab| tab.session_id.clone())
+            .filter(|id| !id.is_empty())
+            .or_else(|| {
+                self.world
+                    .options
+                    .hooks
+                    .current_session_id
+                    .as_ref()
+                    .map(|current| current())
+                    .filter(|id| !id.is_empty())
+            })
+    }
+
     /// Switch to a session in place when the host supports it (R3), else
     /// print the resume command. Refused while a turn runs: the agent and
     /// its stream must not be swapped mid-flight.
@@ -301,7 +364,24 @@ impl Chat {
                     }
                     self.say(format!("switched to session {id}"));
                 }
-                None => self.say(format!("cannot open session {id}")),
+                None => {
+                    // Gh #395 slice 4: a row from another project cannot be
+                    // switched to in place (the workspace root, trust decision and
+                    // shell are this folder's), so the host names the command that
+                    // opens it where it lives. A host that names nothing keeps the
+                    // plain refusal rather than inventing a command.
+                    let hint = self
+                        .world
+                        .options
+                        .hooks
+                        .resume_elsewhere
+                        .as_ref()
+                        .and_then(|hint| hint(id));
+                    match hint {
+                        Some(line) => self.say(line),
+                        None => self.say(format!("cannot open session {id}")),
+                    }
+                }
             },
             None => {
                 self.say(format!("resume this branch with: lca --resume {id}"));

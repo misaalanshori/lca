@@ -21,7 +21,7 @@ fn resume_delete_confirms_and_trashes() {
         ("b".to_string(), "beta".to_string()),
     ]));
     let listed = entries.clone();
-    opts.hooks.session_list = Some(Arc::new(move || {
+    opts.hooks.session_list = Some(Arc::new(move |_: crate::resume::ResumeScope| {
         listed
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -34,6 +34,7 @@ fn resume_delete_confirms_and_trashes() {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             })
             .collect()
     }));

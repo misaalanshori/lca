@@ -385,6 +385,39 @@ delete confirmation is **kept** across batches - it is armed by session id, so a
 batch cannot retarget it, and clearing it would turn the reader's `Enter` into a
 session switch.
 
+**`Tab` widens the list to every project (gh #395 slice 4).** The two scopes are
+`current folder` (the default, and the folder this interface was opened in) and
+`all projects` (every project under the data home). The **header** names the scope
+in words, right-aligned on the search row - `scope: all projects` - because the two
+scopes list different sessions and the rows alone cannot say which is up; a plain
+terminal loses a glyph but keeps the sentence. The key hint reads
+`tab scope`. In the `all` scope every row carries its project on the right, before
+the message count and the age (`~/projects/lca (12 messages, 3h)`), so two sessions
+with the same title are distinguishable. The project column is capped at 24 cells
+and shortened **from the left** (`…projects/lca`): the row's right-hand fields never
+truncate, and a whole path would leave the title nothing on a narrow pane.
+
+A scope switch is a **rebuild**, not a filter: the list empties, `Loading n/m`
+counts against the new scope, and the query **survives** (a scope is a widening of
+the same question). The reader's session survives too, if the new scope has it: the
+cursor waits at the top of the arriving list and jumps to the session the moment a
+snapshot delivers it. If the enumeration finishes without it, the cursor stays at
+the **top of the new list** and one line under the search box says so
+(`'<title>' is not in all projects - showing the newest session`) - the top, not a
+batch's nearest neighbour, because the reader asked for a different list. That line
+is retired by the next cursor move, query change or scope switch. Moving the cursor
+during the rebuild settles it: the row the reader picked wins over the session they
+left behind. A pending delete confirmation does **not** survive a scope switch - the
+question was about a row that is no longer on screen.
+
+A session from another project cannot be **opened** in place, so it is not: this
+run's workspace root, trust decision, permission store and shell were resolved at
+startup for one folder, and replaying another project's transcript here would point
+its tools at the wrong tree. The picker keeps the row, and choosing it prints the
+command that opens it where it lives (`lca --session <dir>`, shell-quoted) instead of
+a row that does nothing. This is a documented divergence from pi, whose interface
+follows a session's own folder.
+
 **The row budget.** Rows are composed by the picker at the frame's own inner width
 (`render::picker_inner_width`), and the budget gives way in exactly one order:
 

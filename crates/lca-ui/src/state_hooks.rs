@@ -266,8 +266,14 @@ pub type StageBug = Arc<dyn Fn() -> Result<BugReview, String> + Send + Sync>;
 /// cannot land.
 pub type BranchHere = Arc<dyn Fn(&str) -> Option<Vec<lca_protocol::Record>> + Send + Sync>;
 
-/// Renames the live session, returning the notice (gh #37).
-pub type RenameSession = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+/// Renames a session **by id**, returning the notice (gh #37, gh #395 slice 4).
+///
+/// The id, not "the live session": `Ctrl+R` in `/resume` renames any row, and a
+/// seam that only knew the host's current-session cell could only rename the one
+/// the reader is already in. The interface passes the live tab's id for
+/// `/rename`, so both verbs run through one function and cannot disagree about
+/// what a rename is.
+pub type RenameSession = Arc<dyn Fn(&str, &str) -> Result<String, String> + Send + Sync>;
 
 /// Fork the live session at the nth user message.
 pub type ForkAt = Arc<dyn Fn(usize) -> ForkReport + Send + Sync>;
@@ -297,8 +303,25 @@ pub type CloneSession =
 /// Re-runs discovery without restarting (gh #130).
 pub type Reload = Arc<dyn Fn() -> ReloadReport + Send + Sync>;
 
-/// Lists the project's sessions, newest first (`/resume`, R2).
-pub type SessionList = Arc<dyn Fn() -> Vec<crate::resume::SessionEntry> + Send + Sync>;
+/// Lists a scope's sessions, newest first (`/resume`, R2, gh #395 slice 4).
+///
+/// The scope is the whole difference between the two listings, so it is the
+/// argument rather than a second hook: one listing body, one empty-session
+/// filter, one order.
+pub type SessionList =
+    Arc<dyn Fn(crate::resume::ResumeScope) -> Vec<crate::resume::SessionEntry> + Send + Sync>;
+
+/// The command that opens a session this interface **cannot switch to in
+/// place**, ready to paste (gh #395 slice 4); `None` when the host cannot name
+/// one.
+///
+/// A row can belong to another project - the `all` scope lists them - and LCA's
+/// workspace root, trust decision, permission store and shell are resolved at
+/// startup for one folder. Switching a session from another project in place
+/// would point its tools at the wrong tree, so the host refuses and this hook
+/// says how to open it where it lives (`lca --session <dir>`). One sentence,
+/// and the reader is never left with a row that does nothing.
+pub type ResumeElsewhere = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Switches the live session to `id` and returns its records (R3); `None`
 /// when the session cannot be opened. Records rather than lines: the
@@ -340,11 +363,13 @@ pub type PlanModePersist =
 /// session cannot be read.
 pub type ResumePlanMode = Arc<dyn Fn(&str) -> lca_protocol::plan::PlanSnapshot + Send + Sync>;
 
-/// Start a **streaming** session listing (gh #395 slice 3): the host begins
-/// reading the store on its own thread and hands the picker the first batch
-/// immediately. The receiver lives in the host, not the picker, so the picker
-/// stays plain data and a closed picker cannot leak a thread's channel.
-pub type SessionStreamStart = Arc<dyn Fn() + Send + Sync>;
+/// Start a **streaming** session listing for a scope (gh #395 slice 3, slice 4):
+/// the host begins reading the store on its own thread and hands the picker the
+/// first batch immediately. The receiver lives in the host, not the picker, so
+/// the picker stays plain data and a closed picker cannot leak a thread's
+/// channel. Starting again replaces the receiver, which is what a scope switch
+/// and a post-rename refresh both do.
+pub type SessionStreamStart = Arc<dyn Fn(crate::resume::ResumeScope) + Send + Sync>;
 
 /// Drain the batches that have arrived since the last poll (gh #395 slice 3).
 ///

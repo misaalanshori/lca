@@ -7,6 +7,25 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`/resume` widens to every project with `Tab`, and each row names its own**
+  (gh #395 slice 4). The header says `scope: current folder` or `scope: all
+  projects` in words, right-aligned on the search row, and in the wide scope a
+  row carries its project beside the message count (`~/projects/lca (12
+  messages, 3h)`), capped at 24 cells and shortened from the left so the title
+  never loses its cells to a path. A scope switch is a rebuild: `Loading n/m`
+  counts against the new scope, the query survives (a scope is a widening of the
+  same question), and the session you were on survives too - the cursor waits at
+  the top of the arriving list and jumps to it when a snapshot delivers it. If the
+  enumeration finishes without it, the picker stays at the top and **says so** in
+  one line under the search box. A session from another project cannot be opened
+  in place (this run's workspace, trust decision, permissions and shell are one
+  folder's), so choosing it prints the `lca --session <dir>` command that opens it
+  where it lives. The store gained the seams this needs - `session_ids` is newest
+  first now, `all_session_ids` spans projects, and `session_id`/`summary_in` read
+  from a project directory already in hand - and the streaming producer and the
+  synchronous listing share one row body, one empty-session filter and one order
+  for both scopes.
+
 - **Plan mode: read-only exploration the model is told about** (gh #409 §4.1).
   `/plan` (or `Ctrl+Alt+P`) enters a turn-level read-only mode: the turn's system
   prompt says so and how to leave, and the one callability predicate that

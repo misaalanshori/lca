@@ -185,7 +185,11 @@ impl Chat {
     /// until messages land. `None` keeps the current title.
     pub(crate) fn resolve_tab_title(&self, id: &str) -> Option<String> {
         let list = self.world.options.hooks.session_list.as_ref()?;
-        let entry = list().into_iter().find(|entry| entry.id == id)?;
+        // A tab's session is this run's, so the narrow scope is the one that
+        // can name it (gh #395 slice 4).
+        let entry = list(crate::resume::ResumeScope::Current)
+            .into_iter()
+            .find(|entry| entry.id == id)?;
         (!entry.title.trim().is_empty()).then(|| entry.title.clone())
     }
 

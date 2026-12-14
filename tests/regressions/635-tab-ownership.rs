@@ -109,7 +109,7 @@ fn tabbed_options(switches: Switches, binds: Binds) -> UiOptions {
             .push(id.to_string());
         true
     }));
-    opts.hooks.session_list = Some(Arc::new(|| {
+    opts.hooks.session_list = Some(Arc::new(|_: lca_ui::resume::ResumeScope| {
         ["s1", "s2", "s3"]
             .into_iter()
             .map(|id| lca_ui::resume::SessionEntry {
@@ -120,6 +120,7 @@ fn tabbed_options(switches: Switches, binds: Binds) -> UiOptions {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             })
             .collect()
     }));

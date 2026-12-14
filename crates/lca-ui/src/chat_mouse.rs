@@ -830,6 +830,11 @@ impl Chat {
         if let Some(picker) = self.world.overlays.get_mut::<TreePicker>() {
             picker.selected = item.min(picker.visible_len().saturating_sub(1));
         } else if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
+            // Gh #395 slice 4: a click chooses a row as much as an arrow does, so
+            // it touches the selection - otherwise the next batch would snap the
+            // cursor back to the top under the reader's pointer (the rule slice 3
+            // stated for keys, reached by the mouse).
+            picker.touch();
             picker.selected = item.min(picker.matches.len().saturating_sub(1));
         } else if let Some(picker) = self.world.overlays.get_mut::<ForkPicker>() {
             picker.selected = item.min(picker.messages.len().saturating_sub(1));
@@ -879,6 +884,7 @@ impl Chat {
                 delta,
             );
         } else if let Some(picker) = self.world.overlays.get_mut::<ResumePicker>() {
+            picker.touch();
             picker.selected = step(
                 picker.selected,
                 picker.matches.len().saturating_sub(1),

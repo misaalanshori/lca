@@ -31,10 +31,10 @@ pub use crate::state_hooks::{
     LoadAttachment, LoginCancel, LoginComplete, LoginConfirm, LoginPick, LoginPoll, LoginRequest,
     McpAction, McpPoll, ModelCycle, ModelList, ModelSave, NewSession, OpenUrl, PlanModePersist,
     ProjectSettingPersist, PromptTemplates, RegionInteractor, RegionRenderer, Reload,
-    RenameSession, ResumePlanMode, SaveScopedModels, ScopedModels, ScreenModePersist, SessionList,
-    SessionStreamPoll, SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner,
-    StageBug, SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave, ThinkingSetter,
-    TrustApply, TrustNeeded,
+    RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels, ScopedModels,
+    ScreenModePersist, SessionList, SessionStreamPoll, SessionStreamStart, SetLabel,
+    SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
+    ThinkingOffered, ThinkingSave, ThinkingSetter, TrustApply, TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -598,7 +598,8 @@ pub struct UiHooks {
     pub label_record: Option<LabelRecord>,
     /// Branch at a tree row in place (gh #37, FR-UI-16).
     pub branch_here: Option<BranchHere>,
-    /// Rename the live session (gh #37).
+    /// Rename a session by id (gh #37, gh #395 slice 4): `/rename` passes the
+    /// live tab's id, `/resume`'s `Ctrl+R` passes the highlighted row's.
     pub rename_session: Option<RenameSession>,
     /// Fork at the nth user message (0-based), reporting the new branch
     /// (FR-UI-16, gh #203).
@@ -615,8 +616,12 @@ pub struct UiHooks {
     pub list_labels: Option<ListLabels>,
     /// Re-run discovery without restarting (gh #130).
     pub reload: Option<Reload>,
-    /// List the project's sessions for `/resume` (R2).
+    /// List a scope's sessions for `/resume` (R2, gh #395 slice 4).
     pub session_list: Option<SessionList>,
+    /// The command that opens a session the interface cannot switch to in
+    /// place, for a row from another project (gh #395 slice 4). Absent keeps
+    /// the plain "cannot open" notice.
+    pub resume_elsewhere: Option<ResumeElsewhere>,
     /// Switch the live session in place, returning its records (R3).
     pub switch_session: Option<SwitchSession>,
     /// Point the host's current-session cell at a tab's session without

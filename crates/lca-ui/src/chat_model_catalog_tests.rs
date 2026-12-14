@@ -86,7 +86,11 @@ fn empty_discovery_falls_through_to_consent() {
 #[test]
 fn slash_name_renames_through_the_host() {
     let mut opts = options();
-    opts.hooks.rename_session = Some(Arc::new(|name: &str| Ok(format!("renamed to '{name}'"))));
+    opts.hooks.current_session_id = Some(Arc::new(|| "s1".to_string()));
+    opts.hooks.rename_session = Some(Arc::new(|id: &str, name: &str| {
+        assert_eq!(id, "s1");
+        Ok(format!("renamed to '{name}'"))
+    }));
     let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
     for c in "/name my title".chars() {
         chat.handle_key(&c.to_string());

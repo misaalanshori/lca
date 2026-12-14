@@ -178,16 +178,26 @@ impl Ui {
         })
     }
 
-    /// Rename the live session (gh #37): the entry trails in the log,
-    /// the title resolves as before.
+    /// Rename a session **by id** (gh #37, gh #395 slice 4): the entry trails in
+    /// the log, the title resolves as before.
+    ///
+    /// The id rather than the current-session cell, because `/resume`'s `Ctrl+R`
+    /// renames the highlighted row and `/rename` passes the live tab's id through
+    /// the same seam - one function, one rule, and a rename of a session that is
+    /// not open in a tab is the same operation as one that is.
     pub(super) fn rename_session(&self) -> lca_ui::state::RenameSession {
         let store = self.store.clone();
-        let session_cell = self.current_session.clone();
-        Arc::new(move |name: &str| {
-            let session = session_cell
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone();
+        let cwd = self.cwd.clone();
+        Arc::new(move |id: &str, name: &str| {
+            // `open_or_pending`, not `session`: a rename **is content**, so it
+            // materializes a session that has not written a record yet (gh #625) -
+            // `/name` on a fresh session is the ordinary case, and a strict lookup
+            // would refuse the one rename that has no log to check.
+            let session = store.open_or_pending(&cwd, id).map_err(|_| {
+                format!(
+                    "cannot rename '{name}': that session is not in this folder - nothing changed"
+                )
+            })?;
             match store.rename(&session, name) {
                 Ok(()) => Ok(format!("renamed to '{name}'")),
                 Err(err) => Err(format!("cannot rename: {err}")),

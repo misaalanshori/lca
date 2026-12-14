@@ -114,7 +114,7 @@ fn a_fork_threads_under_its_parent_and_a_query_flattens_then_restores_it() {
     // `Escape` followed immediately by `/exit` can arrive in one read as an
     // `ESC`-prefixed chord.
     session.send(&["Escape"]);
-    session.wait_for_gone("type to filter", std::time::Duration::from_secs(15));
+    session.wait_for_gone("tab scope", std::time::Duration::from_secs(15));
     session.send(&["/exit"]);
     session.send(&["Enter"]);
     wait_for_pane_end(&session, std::time::Duration::from_secs(15));

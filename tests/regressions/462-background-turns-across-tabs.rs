@@ -106,7 +106,7 @@ fn tabbed_options() -> UiOptions {
             queue: None,
         }])
     }));
-    opts.hooks.session_list = Some(Arc::new(|| {
+    opts.hooks.session_list = Some(Arc::new(|_: lca_ui::resume::ResumeScope| {
         ["s1", "s2", "s3"]
             .into_iter()
             .map(|id| lca_ui::resume::SessionEntry {
@@ -117,6 +117,7 @@ fn tabbed_options() -> UiOptions {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             })
             .collect()
     }));

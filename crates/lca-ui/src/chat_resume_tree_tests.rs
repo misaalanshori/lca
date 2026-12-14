@@ -46,6 +46,7 @@ fn entry(id: &str, title: &str, modified_ms: u64, parent: Option<&str>) -> Sessi
         labels: Vec::new(),
         modified_ms,
         parent: parent.map(str::to_string),
+        project: None,
     }
 }
 

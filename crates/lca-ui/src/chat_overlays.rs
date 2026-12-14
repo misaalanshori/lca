@@ -48,7 +48,10 @@ pub(crate) fn save_hint(
     let tail = if filter { " · type to filter" } else { "" };
     format!("↑↓ move · enter select{save} · esc cancel{tail}")
 }
-const HINT_FILTER: &str = "↑↓ move · enter apply · esc close · type to filter";
+/// `/resume`'s own compass (gh #395 slice 4): the scope and rename keys are the
+/// picker's alone, so they ride here rather than in the shared filter hint.
+const HINT_RESUME: &str =
+    "↑↓ move · enter open · tab scope · ctrl+r rename · ctrl+d delete · esc close";
 /// The cells the tree's cursor prefix takes from a row (`" > "`).
 const TREE_ROW_INSET: usize = 3;
 const HINT_TREE: &str = "↑↓ move · ←/→ fold · alt+←/→ branch · s summarize · f filter · e label · enter show · esc close";
@@ -398,13 +401,18 @@ impl Chat {
             return true;
         }
         if let Some(picker) = self.world.overlays.get::<ResumePicker>() {
+            // Gh #395 slice 4: the header names the scope beside the search field,
+            // in words - rows alone cannot say whether this list is one folder or
+            // all of them.
+            let inner = crate::render::picker_inner_width(width) as usize;
+            let search = self.caret_row(
+                "  search: ",
+                &picker.query,
+                "",
+                crate::chat_focus::Field::ResumeSearch,
+            );
             let mut body = vec![
-                self.caret_row(
-                    "  search: ",
-                    &picker.query,
-                    "",
-                    crate::chat_focus::Field::ResumeSearch,
-                ),
+                crate::resume::search_row_with(&search, &picker.scope_label(), inner),
                 String::new(),
             ];
             // Gh #395 slice 3: while the list is still arriving the header says
@@ -414,6 +422,13 @@ impl Chat {
             let loading = picker.loading_line();
             if let Some(line) = &loading {
                 body.push(line.clone());
+            }
+            // Gh #395 slice 4: one line of feedback - what a scope switch did with
+            // a selection it could not keep, and why a rename was refused. It sits
+            // where the loading line does (the list's own header) so it cannot be
+            // mistaken for a transcript notice the overlay is covering.
+            if let Some(status) = &picker.status {
+                body.push(format!("  {status}"));
             }
             if picker.matches.is_empty() && loading.is_none() {
                 body.push(if picker.entries.is_empty() {
@@ -466,7 +481,7 @@ impl Chat {
                 height,
                 "resume",
                 &body,
-                HINT_FILTER,
+                HINT_RESUME,
                 &self.theme,
                 (!picker.matches.is_empty())
                     .then_some(2 + usize::from(loading.is_some()) + picker.selected),

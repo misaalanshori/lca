@@ -888,19 +888,19 @@ impl Chat {
                 // later may reorder the view but must not move the cursor off
                 // it; before here the top row is the anchor.
                 Some("up") => {
-                    picker.touched = true;
+                    picker.touch();
                     picker.selected = picker.selected.saturating_sub(1);
                     self.world.overlays.set(picker);
                 }
                 Some("down") => {
-                    picker.touched = true;
+                    picker.touch();
                     if !picker.matches.is_empty() {
                         picker.selected = (picker.selected + 1).min(picker.matches.len() - 1);
                     }
                     self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
-                    picker.touched = true;
+                    picker.touch();
                     if let Some(next) = key.and_then(|key| {
                         Self::page_selected(
                             picker.selected,
@@ -911,6 +911,13 @@ impl Chat {
                         picker.selected = next;
                     }
                     self.world.overlays.set(picker);
+                }
+                // Gh #395 slice 4: `Tab` widens the list to every project. The
+                // picker is put back before the switch because the switch reads
+                // it out of the overlay stack again - one owner at a time.
+                Some("tab") => {
+                    self.world.overlays.set(picker);
+                    self.toggle_resume_scope();
                 }
                 Some("backspace") => {
                     picker.query.pop();

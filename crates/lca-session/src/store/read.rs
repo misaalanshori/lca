@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::Result;
 use crate::view::ViewMode;
@@ -338,17 +338,53 @@ impl SessionStore {
         self.rebuild_index_from_key(&self.project_dir(project_dir))
     }
 
-    /// The project's session ids, as the directory listing names them.
+    /// The project's session ids, **newest first**.
     ///
     /// One `read_dir`, no log reads: the streaming `/resume` list (gh #395
     /// slice 3) needs the count before it needs the rows, and this is the only
-    /// part of a listing that is cheap. The ids are unsorted; the picker sorts
-    /// its own view.
+    /// part of a listing that is cheap. Ids are `<ms>-<entropy>`, so sorting them
+    /// descending is the newest-first order (FR-SESS-2) without reading a log -
+    /// and it is what makes a query typed *while* the list streams list its
+    /// matches newest first instead of in `read_dir` order (gh #395 slice 4).
     pub fn session_ids(&self, project_dir: &Path) -> Result<Vec<String>> {
-        let dir = self.project_dir(project_dir);
+        self.ids_in(&self.project_dir(project_dir))
+    }
+
+    /// Every session in the data home, across projects (gh #395 slice 4): the
+    /// **all projects** scope's cheap half.
+    ///
+    /// One `read_dir` of `sessions/` plus one per project, no log reads, so the
+    /// picker's denominator arrives before any row does. Each pair is the
+    /// project's directory **inside the store** (the keyed directory, not the
+    /// workspace path) and the session id - [`Self::summary_in`] takes the first
+    /// half back. The list is one order across projects: newest first, so a
+    /// query that spans them reads the same way the current-folder list does.
+    pub fn all_session_ids(&self) -> Result<Vec<(PathBuf, String)>> {
+        let mut all = Vec::new();
+        let root = self.sessions_dir();
+        if !root.is_dir() {
+            return Ok(all);
+        }
+        for entry in std::fs::read_dir(&root)? {
+            let entry = entry?;
+            let project = entry.path();
+            if !project.is_dir() {
+                continue;
+            }
+            for id in self.ids_in(&project)? {
+                all.push((project.clone(), id));
+            }
+        }
+        all.sort_by(|left, right| right.1.cmp(&left.1));
+        Ok(all)
+    }
+
+    /// The session ids of one project **directory inside the store**, newest
+    /// first. The one body both listings share, so they cannot order differently.
+    fn ids_in(&self, project_key_dir: &Path) -> Result<Vec<String>> {
         let mut ids = Vec::new();
-        if dir.is_dir() {
-            for entry in std::fs::read_dir(&dir)? {
+        if project_key_dir.is_dir() {
+            for entry in std::fs::read_dir(project_key_dir)? {
                 let entry = entry?;
                 if !entry.path().is_dir() {
                     continue;
@@ -356,6 +392,7 @@ impl SessionStore {
                 ids.push(entry.file_name().to_string_lossy().into_owned());
             }
         }
+        ids.sort_by(|left, right| right.cmp(left));
         Ok(ids)
     }
 
@@ -369,10 +406,37 @@ impl SessionStore {
     /// so the streamed row and the listing can never disagree about what a
     /// session is.
     pub fn summary(&self, project_dir: &Path, id: &str) -> Option<SessionSummary> {
+        self.summary_in(&self.project_dir(project_dir), id)
+    }
+
+    /// One session's handle from a project directory **already in hand** - the
+    /// store's keyed directory, which is what [`Self::all_session_ids`] returns
+    /// (gh #395 slice 4).
+    ///
+    /// The all-projects listing has no workspace path for a project it has only
+    /// seen as a directory, and re-deriving the key from a key would be a second
+    /// mapping with its own way to be wrong. The label read and the summary both
+    /// start here, so the two paths cannot disagree about which session a row is.
+    pub fn session_in(&self, project_key_dir: &Path, id: &str) -> Result<Session> {
         if !crate::valid_session_id(id) {
-            return None;
+            return Err(crate::Error::InvalidId { id: id.to_string() });
         }
-        let handle = Session::new(id.to_string(), self.project_dir(project_dir).join(id)).ok()?;
+        let dir = project_key_dir.join(id);
+        if !dir.join("meta.json").is_file() {
+            return Err(crate::Error::UnknownSession { id: id.to_string() });
+        }
+        Session::new(id.to_string(), dir)
+    }
+
+    /// One session's listing summary from a project directory **already in
+    /// hand** - the store's keyed directory, which is what
+    /// [`Self::all_session_ids`] returns (gh #395 slice 4).
+    ///
+    /// The all-projects stream cannot name a workspace path for a project it has
+    /// only seen as a directory, and re-deriving the key from a key would be a
+    /// second mapping with its own way to be wrong. One body, one filter.
+    pub fn summary_in(&self, project_key_dir: &Path, id: &str) -> Option<SessionSummary> {
+        let handle = self.session_in(project_key_dir, id).ok()?;
         self.summary_for(&handle)
     }
 

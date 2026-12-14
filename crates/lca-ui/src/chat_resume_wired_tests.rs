@@ -12,7 +12,7 @@ use crate::resume::ResumePicker;
 #[test]
 fn resume_picker_searches_sessions() {
     let mut chat = chat();
-    chat.world.options.hooks.session_list = Some(Arc::new(|| {
+    chat.world.options.hooks.session_list = Some(Arc::new(|_: crate::resume::ResumeScope| {
         vec![
             crate::resume::SessionEntry {
                 id: "a".into(),
@@ -22,6 +22,7 @@ fn resume_picker_searches_sessions() {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             },
             crate::resume::SessionEntry {
                 id: "b".into(),
@@ -31,6 +32,7 @@ fn resume_picker_searches_sessions() {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             },
         ]
     }));

@@ -28,6 +28,7 @@ fn entry(id: &str, title: &str, modified_ms: u64) -> SessionEntry {
         labels: Vec::new(),
         modified_ms,
         parent: None,
+        project: None,
     }
 }
 
@@ -51,7 +52,7 @@ fn painted(chat: &mut Chat) -> String {
 fn stream_chat(polls: Vec<Vec<SessionBatch>>) -> Chat {
     let mut opts = options();
     opts.plain = true;
-    opts.hooks.start_session_stream = Some(Arc::new(|| {}));
+    opts.hooks.start_session_stream = Some(Arc::new(|_: crate::resume::ResumeScope| {}));
     let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
         polls,
     )));
@@ -349,7 +350,7 @@ fn deleting_the_selected_session_lands_on_its_neighbour() {
     let mut opts = options();
     opts.plain = true;
     let rows = listed.clone();
-    opts.hooks.session_list = Some(Arc::new(move || {
+    opts.hooks.session_list = Some(Arc::new(move |_: crate::resume::ResumeScope| {
         rows.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
@@ -392,7 +393,7 @@ fn deleting_the_selected_session_lands_on_its_neighbour() {
 fn deleting_with_no_list_hook_still_lands_on_its_neighbour() {
     let mut opts = options();
     opts.plain = true;
-    opts.hooks.start_session_stream = Some(Arc::new(|| {}));
+    opts.hooks.start_session_stream = Some(Arc::new(|_: crate::resume::ResumeScope| {}));
     let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
         vec![vec![batch(
             3,

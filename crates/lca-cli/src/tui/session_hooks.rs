@@ -8,6 +8,7 @@ use super::Ui;
 use super::display::age_label;
 use lca_protocol::Record;
 use lca_session::ViewMode;
+use lca_ui::resume::{ResumeScope, SessionEntry};
 
 /// How many sessions one streaming batch carries (gh #395 slice 3).
 ///
@@ -18,23 +19,25 @@ const STREAM_CHUNK: usize = 8;
 
 /// One listing row from a store summary.
 ///
-/// Shared by the synchronous list and the stream (gh #395 slice 3): the two
-/// paths must not disagree about a row's title, age, labels or parent, and the
-/// only way to guarantee that is one body.
+/// Shared by the synchronous list and the stream, and by both scopes (gh #395
+/// slice 4): the paths must not disagree about a row's title, age, labels,
+/// parent or project, and the only way to guarantee that is one body. The
+/// **handle** is passed in rather than derived from `cwd`, because the `all`
+/// scope's sessions do not live under this run's folder.
 fn entry_for(
     store: &lca_session::SessionStore,
-    cwd: &std::path::Path,
+    handle: &lca_session::Session,
     now: u64,
     summary: lca_session::SessionSummary,
-) -> lca_ui::resume::SessionEntry {
+    project: Option<String>,
+) -> SessionEntry {
     let title = summary.display_title();
     // gh #75: bookmark names ride the row so the picker filter finds them (one
     // resolved read per session - the picker opens rarely, the list is short,
     // and listing already reads every log).
     let labels = store
-        .session(cwd, &summary.id)
+        .labels(handle)
         .ok()
-        .and_then(|session| store.labels(&session).ok())
         .map(|marks| {
             let mut names: Vec<String> = marks.into_values().collect();
             names.sort();
@@ -42,7 +45,7 @@ fn entry_for(
             names
         })
         .unwrap_or_default();
-    lca_ui::resume::SessionEntry {
+    SessionEntry {
         id: summary.id,
         title,
         messages: summary.message_count,
@@ -53,58 +56,99 @@ fn entry_for(
         // orders by - "3h" cannot order two sessions an hour apart.
         modified_ms: summary.modified_ms,
         parent: summary.parent_session,
+        project,
     }
 }
 
+/// The project column for a row in the `all` scope (gh #395 slice 4): the
+/// session's own working directory, `~`-shortened.
+///
+/// Read from `meta.json` rather than from the listing summary, which carries no
+/// working directory - and the meta is the record of where the session actually
+/// ran, so a project whose folder has since moved still reads as the place the
+/// work happened. `None` when the host cannot name it: that row is still
+/// resumable, and the current-folder scope never asks.
+fn project_label(
+    store: &lca_session::SessionStore,
+    handle: &lca_session::Session,
+) -> Option<String> {
+    let meta = store.meta(handle).ok()?;
+    let path = lca_session::display_path(std::path::Path::new(&meta.working_dir));
+    Some(lca_ui::footer::shorten_home(
+        &path,
+        lca_ui::footer::home_dir().as_deref(),
+    ))
+}
+
 impl Ui {
-    /// The `/resume` session list (R2), newest first with ages.
+    /// The `/resume` session list for a scope (R2, gh #395 slice 4), newest
+    /// first with ages.
     pub(super) fn session_list(&self) -> lca_ui::state::SessionList {
         let store = self.store.clone();
         let cwd = self.cwd.clone();
-        Arc::new(move || {
+        Arc::new(move |scope: ResumeScope| {
             let now = lca_session::now_ms();
-            store
-                .list_sessions(&cwd)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|summary| entry_for(&store, &cwd, now, summary))
-                .collect()
+            let mut rows = Vec::new();
+            match scope {
+                ResumeScope::Current => {
+                    for summary in store.list_sessions(&cwd).unwrap_or_default() {
+                        let Ok(handle) = store.session(&cwd, &summary.id) else {
+                            continue;
+                        };
+                        rows.push(entry_for(&store, &handle, now, summary, None));
+                    }
+                }
+                ResumeScope::All => {
+                    for (project_dir, id) in store.all_session_ids().unwrap_or_default() {
+                        let Some(summary) = store.summary_in(&project_dir, &id) else {
+                            continue;
+                        };
+                        let Ok(handle) = store.session_in(&project_dir, &id) else {
+                            continue;
+                        };
+                        let project = project_label(&store, &handle);
+                        rows.push(entry_for(&store, &handle, now, summary, project));
+                    }
+                }
+            }
+            rows
         })
     }
 
-    /// Start the streaming `/resume` listing (gh #395 slice 3).
+    /// Start the streaming `/resume` listing for a scope (gh #395 slice 3,
+    /// slice 4).
     ///
-    /// The store is read on its own thread: the project's ids first (one
-    /// `read_dir`, cheap), then one summary per session - the same work the
+    /// The store is read on its own thread: the ids first (one `read_dir` per
+    /// project, cheap), then one summary per session - the same work the
     /// synchronous list does, which is exactly why it cannot run on the input
     /// thread. A snapshot goes out every [`STREAM_CHUNK`] sessions and the first
     /// one goes out **before** any log is read, so the picker can say
     /// `Loading 0/N` on the frame it opens.
     ///
     /// The receiver lives here, not in the picker: starting a new stream replaces
-    /// it, and the old thread's next send fails, which is how a closed or
-    /// re-opened picker stops the work without a cancel flag.
+    /// it, and the old thread's next send fails, which is how a closed picker, a
+    /// scope switch and a post-rename refresh all stop the previous work without
+    /// a cancel flag.
     pub(super) fn start_session_stream(&self) -> lca_ui::state::SessionStreamStart {
         let store = self.store.clone();
         let cwd = self.cwd.clone();
         let slot = self.session_stream.clone();
-        Arc::new(move || {
+        Arc::new(move |scope: ResumeScope| {
             let (tx, rx) = std::sync::mpsc::channel();
             *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(rx);
             let store = store.clone();
             let cwd = cwd.clone();
             std::thread::spawn(move || {
-                let ids = match store.session_ids(&cwd) {
-                    Ok(ids) => ids,
-                    Err(_) => {
-                        let _ = tx.send(lca_ui::resume::SessionBatch {
-                            total: 0,
-                            processed: 0,
-                            entries: Vec::new(),
-                            done: true,
-                        });
-                        return;
-                    }
+                // The ids, cheapest first: one `read_dir` per project in the
+                // `all` scope, and none of them reads a log.
+                let ids: Vec<(std::path::PathBuf, String)> = match scope {
+                    ResumeScope::Current => store
+                        .session_ids(&cwd)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|id| (cwd.clone(), id))
+                        .collect(),
+                    ResumeScope::All => store.all_session_ids().unwrap_or_default(),
                 };
                 let total = ids.len();
                 // The count, before the rows: the header's denominator is known
@@ -121,9 +165,32 @@ impl Ui {
                     return;
                 }
                 let mut entries = Vec::with_capacity(total);
-                for (index, id) in ids.iter().enumerate() {
-                    if let Some(summary) = store.summary(&cwd, id) {
-                        entries.push(entry_for(&store, &cwd, lca_session::now_ms(), summary));
+                for (index, (place, id)) in ids.iter().enumerate() {
+                    // `Current` passes the workspace and `All` the store's keyed
+                    // directory; `session_in` is the one that takes the key form,
+                    // so the current scope asks the id-shaped seam it always did.
+                    let handle = match scope {
+                        ResumeScope::Current => store.session(&cwd, id).ok(),
+                        ResumeScope::All => store.session_in(place, id).ok(),
+                    };
+                    if let Some(handle) = handle {
+                        let summary = match scope {
+                            ResumeScope::Current => store.summary(&cwd, id),
+                            ResumeScope::All => store.summary_in(place, id),
+                        };
+                        if let Some(summary) = summary {
+                            let project = match scope {
+                                ResumeScope::All => project_label(&store, &handle),
+                                ResumeScope::Current => None,
+                            };
+                            entries.push(entry_for(
+                                &store,
+                                &handle,
+                                lca_session::now_ms(),
+                                summary,
+                                project,
+                            ));
+                        }
                     }
                     let processed = index + 1;
                     if processed % STREAM_CHUNK == 0 || processed == total {
@@ -162,6 +229,40 @@ impl Ui {
                 }
             }
             batches
+        })
+    }
+
+    /// The command that opens a session this interface cannot switch to in place
+    /// (gh #395 slice 4).
+    ///
+    /// The `all` scope lists sessions from other projects, and this run's
+    /// workspace root, trust decision, permission store and shell are one
+    /// folder's: replaying another project's session here would point its tools
+    /// at the wrong tree. So the answer is the command that opens it where it
+    /// lives - `lca --session <dir>`, which does not depend on the folder the
+    /// reader is in and is already shell-quoted by `resume_command`.
+    ///
+    /// `None` when nothing names the session: the interface then keeps its plain
+    /// "cannot open" copy rather than printing a command that would fail.
+    pub(super) fn resume_elsewhere(&self) -> lca_ui::state::ResumeElsewhere {
+        let store = self.store.clone();
+        Arc::new(move |id: &str| {
+            let (project_dir, _) = store
+                .all_session_ids()
+                .ok()?
+                .into_iter()
+                .find(|(_, other)| other == id)?;
+            let handle = store.session_in(&project_dir, id).ok()?;
+            let meta = store.meta(&handle).ok()?;
+            let project = lca_ui::footer::shorten_home(
+                &lca_session::display_path(std::path::Path::new(&meta.working_dir)),
+                lca_ui::footer::home_dir().as_deref(),
+            );
+            let command = lca_ui::resume_command::resume_command(id, Some(handle.dir()));
+            Some(format!(
+                "'{}' belongs to {project} - open it there with: {command}",
+                meta.title
+            ))
         })
     }
 

@@ -24,6 +24,7 @@ fn entries(rows: &[(&str, &str)]) -> Vec<crate::resume::SessionEntry> {
             labels: Vec::new(),
             modified_ms: 0,
             parent: None,
+            project: None,
         })
         .collect()
 }
@@ -41,7 +42,9 @@ fn resume_chat(rows: &[(&str, &str)], live: &str) -> (Chat, Deleted) {
     // escapes to read; the plain theme renders none at all (FR-UI-5).
     opts.plain = false;
     let listed = entries(rows);
-    opts.hooks.session_list = Some(Arc::new(move || listed.clone()));
+    opts.hooks.session_list = Some(Arc::new(move |_: crate::resume::ResumeScope| {
+        listed.clone()
+    }));
     opts.hooks.delete_session = Some(Arc::new(move |id: &str| -> Result<String, String> {
         log.lock()
             .unwrap_or_else(|poison| poison.into_inner())

@@ -249,7 +249,7 @@ fn a_large_store_streams_in_and_the_cursor_stays_on_the_touched_row() {
     );
 
     session.send(&["Escape"]);
-    session.wait_for_gone("type to filter", std::time::Duration::from_secs(15));
+    session.wait_for_gone("tab scope", std::time::Duration::from_secs(15));
     session.send(&["/exit"]);
     session.send(&["Enter"]);
     wait_for_pane_end(&session, std::time::Duration::from_secs(15));

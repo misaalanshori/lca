@@ -107,8 +107,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Selection-touch preservation across background batches | done | `a_batch_landing_before_the_first_touch_keeps_the_top_row_selected`, `a_batch_landing_after_a_touch_keeps_the_touched_session_selected`, `a_batch_that_removes_the_anchored_row_selects_its_neighbour`; a burst is one repaint (`a_burst_of_batches_produces_one_repaint`) | — |
 | 2-line rich rows (bold title line, muted preview line) | partial | single-line rows with the fields; no conversation-preview line | `resume.rs`'s `compose_row` |
 | Color-coded title/date (named gold, active accent, deleting error) | partial | deleting is the error role; named/active colors not found | `chat_overlays.rs`'s resume branch |
-| Actionable empties | partial | `(no matches)` only; no "widen with Tab" copy | `chat_overlays.rs` |
-| `Tab` scope toggle (Current-Folder ↔ All) | absent | no scope in `ResumePicker` | `resume.rs`, `session_hooks.rs` |
+| Actionable empties | partial | `(no matches)` only; the scope notice names the scope but not the widening key | `chat_overlays.rs` |
+| `Tab` scope toggle (Current-Folder ↔ All) | done | `tab_widens_the_scope_and_the_header_says_which`, `a_row_in_all_scope_names_its_project`, `a_scope_switch_keeps_a_touched_anchor_that_is_still_in_scope`, `a_scope_switch_to_a_list_without_the_anchor_says_it_fell_back`; e2e `e2e_resume_scope_395d` | — |
 | Full-transcript search index (lazy per-session text) | absent | the haystack is title/id/labels only | `resume.rs`, a corpus builder |
 | `Ctrl+R` inline rename with validation | absent | no rename key in the resume branch | `chat_modal_keys.rs`, a `rename_session` hook |
 | Responsive hinge panel / detail lens (`width >= 88`) | absent | no second pane in the resume overlay | `chat_overlays.rs`, `render.rs` |

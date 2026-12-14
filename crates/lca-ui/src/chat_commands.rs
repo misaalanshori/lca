@@ -592,17 +592,29 @@ impl Chat {
             // Gh #37: rename the live session (the entry trails in the
             // log as `session-info`; `/resume` keeps showing the title).
             // Gh #75: pi's `/name` is the same verb under its own name.
+            //
+            // Gh #395 slice 4: the hook names the **session** now, not "the
+            // host's current cell", because `/resume`'s `Ctrl+R` renames any row
+            // through it. One rule for the name itself (`resume::session_name`)
+            // so this verb and the inline input cannot disagree about empty,
+            // trimmed, or too long.
             "rename" | "name" => {
                 let Some(rename) = self.world.options.hooks.rename_session.clone() else {
                     self.say("renaming is not available in this host".to_string());
                     return Action::Continue;
                 };
-                let name = argument.trim();
-                if name.is_empty() {
-                    self.say("usage: /rename <name>".to_string());
+                let name = match crate::resume::session_name(&argument) {
+                    Ok(name) => name,
+                    Err(line) => {
+                        self.say(line);
+                        return Action::Continue;
+                    }
+                };
+                let Some(id) = self.visible_session_id() else {
+                    self.say("renaming is not available in this host".to_string());
                     return Action::Continue;
-                }
-                match rename(name) {
+                };
+                match rename(&id, &name) {
                     Ok(notice) => self.say(notice),
                     Err(err) => self.say(err),
                 }

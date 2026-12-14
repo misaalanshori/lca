@@ -143,6 +143,7 @@ fn paste_into_the_resume_picker_search_filters_the_list() {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             },
             crate::resume::SessionEntry {
                 id: "b".into(),
@@ -152,6 +153,7 @@ fn paste_into_the_resume_picker_search_filters_the_list() {
                 labels: Vec::new(),
                 modified_ms: 0,
                 parent: None,
+                project: None,
             },
         ]));
     chat.handle_key(&bracketed("beta"));

@@ -639,6 +639,15 @@ cursor before it finishes **keeps** you on that session - the rows arriving behi
 you never move the highlight, and if the session you were on disappears (deleted
 from another window) you land on the row next to it rather than back at the top.
 
+`Tab` widens the list from **this folder** to **all projects**: the header says
+which scope is up, and in the wide scope each row names the project it belongs to,
+so two sessions with the same name are distinguishable. Your search and your place
+survive the switch - and if the session you were on is not in the new scope, the
+picker says so and shows the newest one. A session from another project opens
+where it lives, not here: choosing it prints the `lca --session <dir>` command that
+opens it, because this run's workspace root, trust decision and shell are this
+folder's. A session in *this* project opens in place, as always.
+
 `/resume` shows a **tree** when a project has forks (gh #395). A session that was
 forked heads its own block and its descendants hang under it, indented with
 `├─` / `└─` connectors and a `│` column wherever an earlier sibling continues - so

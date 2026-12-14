@@ -35,7 +35,7 @@ fn untrusted_launch_with_resume(with_resume: bool) -> (Chat, Arc<Mutex<Vec<Trust
     let mut opts = options();
     opts.hooks.trust_needed = Some(Arc::new(|| true));
     opts.hooks.trust_apply = Some(apply);
-    opts.hooks.session_list = Some(Arc::new(|| {
+    opts.hooks.session_list = Some(Arc::new(|_: crate::resume::ResumeScope| {
         vec![crate::resume::SessionEntry {
             id: "s1".into(),
             title: "a previous session".into(),
@@ -44,6 +44,7 @@ fn untrusted_launch_with_resume(with_resume: bool) -> (Chat, Arc<Mutex<Vec<Trust
             labels: Vec::new(),
             modified_ms: 1,
             parent: None,
+            project: None,
         }]
     }));
     opts.open_resume_picker = with_resume;
@@ -401,7 +402,7 @@ fn chat_from(opts: crate::state::UiOptions) -> Chat {
 fn a_trusted_launch_opens_the_resume_picker_immediately() {
     let mut opts = options();
     opts.hooks.trust_needed = Some(Arc::new(|| false));
-    opts.hooks.session_list = Some(Arc::new(|| {
+    opts.hooks.session_list = Some(Arc::new(|_: crate::resume::ResumeScope| {
         vec![crate::resume::SessionEntry {
             id: "s1".into(),
             title: "a previous session".into(),
@@ -410,6 +411,7 @@ fn a_trusted_launch_opens_the_resume_picker_immediately() {
             labels: Vec::new(),
             modified_ms: 1,
             parent: None,
+            project: None,
         }]
     }));
     opts.open_resume_picker = true;

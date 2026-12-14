@@ -40,7 +40,7 @@ fn tabbed() -> Chat {
             queue: None,
         }])
     }));
-    opts.hooks.session_list = Some(Arc::new(|| {
+    opts.hooks.session_list = Some(Arc::new(|_: crate::resume::ResumeScope| {
         vec![crate::resume::SessionEntry {
             id: "s1".to_string(),
             title: "title s1".to_string(),
@@ -49,6 +49,7 @@ fn tabbed() -> Chat {
             labels: Vec::new(),
             modified_ms: 0,
             parent: None,
+            project: None,
         }]
     }));
     opts.hooks.current_session_id = Some(Arc::new(|| "s1".to_string()));
