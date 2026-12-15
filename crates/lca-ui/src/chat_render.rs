@@ -337,6 +337,18 @@ impl Chat {
             };
             dock.push((self.theme.dim)(&format!("  ⏳ {mark}: {}", pending.text)));
         }
+        // Gh #397 slice 2: a mid-write or removed custom theme file leaves the
+        // last valid palette painted and says so here, without touching the
+        // transcript; the next valid save clears it.
+        if let Some(notice) = &self.theme_watch_notice {
+            let row = format!("  {notice}");
+            dock.push((self.theme.warn)(&truncate_to_width(
+                &row,
+                width as usize,
+                "…",
+                false,
+            )));
+        }
         let queued = self.pending.len() + self.compaction_queued.len();
         if queued > 0 {
             // The key comes from the live registry, so a rebound dequeue

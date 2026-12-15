@@ -426,7 +426,7 @@ their own `/`-commands to the same menu.
 | `/settings` | show the merged configuration and where each value came from |
 | `/skill [name]` | list or load a skill |
 | `/stats` | show session statistics (a native extension fills this slot) |
-| `/theme` | pick a theme with live preview |
+| `/theme` | pick a theme with live preview; `m` switches a light/dark pair in place |
 | `/thinking` | set the reasoning level |
 | `/tree` | browse the session's entry tree and branch in place |
 | `/trust` | trust the project folder |

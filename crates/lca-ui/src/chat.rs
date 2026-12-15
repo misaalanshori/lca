@@ -404,6 +404,15 @@ pub struct Chat {
     color_support: crate::theme::ColorSupport,
     /// The startup colour query's lifecycle (gh #379 gap 1).
     theme_query: crate::theme_query::ThemeQuery,
+    /// The theme watcher's lease host (gh #397 slice 2): private, separate
+    /// from the extension UI host so a theme switch revokes the watch without
+    /// touching an extension's own session generation.
+    pub(crate) theme_watch_host: lca_protocol::ui::SharedUiHost,
+    /// The active custom theme file watch, when armed (gh #397 slice 2).
+    pub(crate) theme_watch: Option<theme_watch::ThemeWatch>,
+    /// The non-destructive notice for a mid-write or removed theme file
+    /// (gh #397 slice 2); cleared by the next valid save.
+    pub(crate) theme_watch_notice: Option<String>,
     /// Where the launch is in its sequence (gh #636 §2). `AwaitingTrust` means
     /// the folder-trust question is unanswered and everything the launch asked
     /// for is queued behind it, so a picker cannot be opened over the question.
@@ -637,6 +646,9 @@ impl Chat {
             color_support: session_support,
             terminal_bg: None,
             theme_query: crate::theme_query::ThemeQuery::new(),
+            theme_watch_host: lca_protocol::ui::SharedUiHost::default(),
+            theme_watch: None,
+            theme_watch_notice: None,
             startup: if trust_prompt {
                 crate::startup::StartupGate::awaiting()
             } else {
@@ -699,6 +711,7 @@ impl Chat {
         if let Some(notice) = chat_head {
             chat.say(notice);
         }
+        chat.rearm_theme_watch();
         chat
     }
 
@@ -745,6 +758,9 @@ impl Chat {
                 self.fold_turn_usage(usage);
             }
         }
+        // Gh #397 slice 2: a session switch revokes the old theme watcher's
+        // lease and re-arms it for this session's active theme.
+        self.rearm_theme_watch();
     }
 
     /// The current model label, resolved from the shared cell.
@@ -882,7 +898,9 @@ pub(crate) use crate::chat_search::SearchFrame;
 // struct keeps its one definition and every method keeps its path.
 mod chat_input;
 mod chat_theme_keys;
+// Gh #397 slice 2: the custom theme file watcher and its lease.
 mod chat_turn_state;
+mod theme_watch;
 // Gh #388 gap 2's test seam, beside the lifecycle it fakes (gh #574).
 #[cfg(test)]
 mod chat_turn_test_seams;

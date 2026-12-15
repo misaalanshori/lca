@@ -245,8 +245,8 @@ it lands the reader *in* the target rather than merely on it - and the chain, no
 the memory, decides where they end up. A name that is not one of the rows moves
 nothing: guessing at the nearest row is a navigation nobody asked for. (No in-tree
 submenu chains yet; pi has no product caller for its own `navigateTo` either, so
-this is the contract the next submenu - the theme pair submenu, the `/config`
-resource manager - uses.)
+this is the contract a future chained submenu - the `/config` resource manager -
+uses. The theme pair submenu uses the plain close path above.)
 
 **`Escape` climbs one level, and the list has its own two stages.** From inside a
 submenu, one `Escape` completes *the submenu* and returns to the list - it never
@@ -301,6 +301,45 @@ The limit worth stating: the write itself is synchronous on the interface thread
 so a disk that *hangs* still stops the loop - after the choice is on screen, not
 before it. Moving the writer to a worker is a change to the write path as a whole
 (session appends share the same property), not to this screen.
+
+### The `/theme` submenu previews a pair, and a saved theme file repaints (gh #397 slice 2)
+
+**A pair is one name with two halves.** When both `<name>.light.toml` and
+`<name>.dark.toml` exist in a theme directory, `/theme` lists the bare name
+once, marked `(light/dark)`. Selecting it previews the half terminal detection
+resolves; pressing `m` switches the previewed side **in place** - the submenu
+stays open and the transcript repaints from the other file - and navigating to
+another row resets the side to detection. Enter commits the bare name through
+the existing setting path (detection still chooses the committed half); a
+single `.toml` is unchanged.
+
+**Leaving without choosing rolls back through the close dispatcher.** The
+preview is not a choice, so `Escape` and the #636 completion path
+(`overlays::finish` for the theme kind) both restore the theme the picker
+remembered. There is no second backup field beside the close dispatcher's own
+restore.
+
+**A preview burst does not re-lex the transcript.** The transcript's per-entry
+cache is keyed by **width** and the non-theme inputs; its rows are laid out
+theme-free, with the palette encoded as reserved placeholder SGR parameters
+(`Theme::marker_theme`) and decoded at paint time (`transcript::paint`). A
+palette move - an arrow in `/theme`, a pair side switch, a `/theme` commit, a
+detected scheme answer, a hot reload - substitutes those parameters per row,
+costs no markdown parse or re-wrap, and still moves the render epoch a pinned
+jump reads. A width or non-theme input change (`Ctrl+O`, a rebind, a streaming
+delta, a display tuning) invalidates the cache as before.
+
+**A saved custom theme file hot-reloads without a restart.** The loop polls the
+active custom file's content once per tick. A watch carries a lease from a
+private `SharedUiHost` (the gh #407 slice 8 generation shape); a theme switch,
+a preview move, a session switch and exit bump that generation, so a stale
+watch is dropped and cannot apply an old file's contents. A valid save re-parses
+the file against the same scheme base and repaints through the late-paint cache
+with no transcript re-parse. A file that is mid-write and invalid - or a file
+that was deleted - **keeps the last valid palette** and shows a non-destructive
+dock notice naming the file and the parse error (or removal); the notice is
+not a transcript entry, and the next valid save clears it. `/reload` remains
+the manual path for theme names added or removed from the directory.
 
 ## `/resume`: one destructive question, and two ways to ask it (gh #395)
 

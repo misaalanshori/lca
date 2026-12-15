@@ -56,12 +56,9 @@ impl Chat {
     pub(crate) fn set_theme(&mut self, name: &str) {
         // Gh #600: the same rung the startup resolution used, so a `/theme` change
         // never upgrades a 256-colour terminal to bytes it cannot render.
-        let (theme, notice) = crate::theme::load_all_at(
-            name,
-            crate::theme::detect_scheme(),
-            &self.theme_extra_dirs,
-            self.color_support(),
-        );
+        let scheme = crate::theme::detect_scheme();
+        let (theme, notice) =
+            crate::theme::load_all_at(name, scheme, &self.theme_extra_dirs, self.color_support());
         self.theme = theme;
         // Gh #397 slice 2: the cached rows are theme-free (late paint), so a
         // palette move only bumps the paint epoch - it never drops the parse cache.
@@ -75,6 +72,8 @@ impl Chat {
         if let Some(notice) = notice {
             self.say(notice);
         }
+        // Gh #397 slice 2: every committed theme switch revokes the old watch.
+        self.arm_theme_watch_for(name, scheme);
     }
 
     /// Apply a terminal color-scheme detection (R10): only while the theme
@@ -153,6 +152,10 @@ impl Chat {
             );
             self.theme = theme;
             self.transcript.note_theme_change();
+            // The watch follows the displayed theme: a preview move revokes
+            // the previous theme's watch and (when the preview is a custom
+            // file) watches the new one until cancel/commit re-arms.
+            self.arm_theme_watch_for(&name, scheme);
         }
     }
 

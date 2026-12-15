@@ -861,6 +861,10 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         if chat.poll_branch_summary() {
             frames.request_stream();
         }
+        // Gh #397 slice 2: a saved custom theme file repaints without a restart.
+        if chat.poll_theme_watch() {
+            frames.request_stream();
+        }
         // ...and a background `/mcp login`: the browser flow outlives
         // the command that started it.
         if crate::chat_commands::poll_mcp(&mut chat) {
@@ -1079,6 +1083,8 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
     // guest's async work that resolves after this finds no generation to match,
     // which is the exit arm of "revoked on session switch, /reload or exit".
     chat.world.options.ui_host.begin_session();
+    // Gh #397 slice 2: the theme watcher's lease dies with the interface too.
+    chat.stop_theme_watch();
     // Gh #403 gap 4: **dispose before touching the terminal.** The writes below are
     // gated at `raw_write`, so this is about not *trying*: a dead fd must not be left
     // to `drain_input` (which would spin on `POLLHUP` for its full window) and the

@@ -7,6 +7,22 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Theme pairs preview both halves in place, and a saved theme file repaints
+  without a restart** (gh #397 slice 2). `/theme` lists a `<name>.light.toml` /
+  `<name>.dark.toml` pair once as `name (light/dark)`; `m` switches the preview
+  between the two halves without leaving the submenu, and leaving without
+  choosing rolls back through the shared overlay close dispatcher. Preview
+  bursts no longer re-parse the transcript: its per-entry cache is keyed by
+  width and non-theme inputs only, holds theme-free layout rows with palette
+  placeholders, and applies the live palette at paint time (so a palette move
+  costs no markdown parse or re-wrap, while widths, streaming deltas and
+  display settings still invalidate as before). The active custom theme file is
+  watched through a lease that dies on theme switch, preview move, session
+  switch and exit; a valid save re-parses and repaints, while a mid-write
+  invalid save or a deleted file keeps the last valid palette and shows a
+  non-destructive dock notice naming the file and error until the next valid
+  save clears it.
+
 - **An extension's UI now dies with its session: a generation guard, branch-scoped
   widget state, and a lease for async work** (gh #407 §4.7). Three rules, one
   counter:

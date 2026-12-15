@@ -75,17 +75,8 @@ pub fn load_all(
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
-        return match base
-            .palette
-            .overlay(&text)
-            .and_then(|(palette, applied)| Ok((palette, applied, ExportOverrides::parse(&text)?)))
-        {
-            Ok((palette, applied, export)) => {
-                let mut theme = Theme::from_palette(setting, palette, base.colored);
-                // Gh #404 slice 1: the file's own page surfaces, when it pinned
-                // them. A malformed one refuses the file above, exactly like a
-                // malformed role.
-                theme.export = export;
+        return match apply_file_text(setting, &text, &base) {
+            Ok((theme, applied)) => {
                 let notice = format!("theme `{setting}`: {applied} role(s) applied");
                 (theme, Some(notice))
             }
@@ -150,6 +141,36 @@ fn candidate_paths(
         candidates.push(dir.join(format!("{setting}.toml")));
     }
     candidates
+}
+
+/// Apply a custom theme file's text over `base`: the role overlay plus the
+/// file's optional `[export]` surfaces. Shared by `load_all` and the hot-reload
+/// watcher so the two can never parse a file differently.
+fn apply_file_text(
+    setting: &str,
+    text: &str,
+    base: &Theme,
+) -> Result<(Theme, usize), super::ThemeError> {
+    let (palette, applied) = base.palette.overlay(text)?;
+    let export = ExportOverrides::parse(text)?;
+    let mut theme = Theme::from_palette(setting, palette, base.colored);
+    theme.export = export;
+    Ok((theme, applied))
+}
+
+/// Re-parse a saved custom theme file's text at the session's colour rung
+/// (gh #397 slice 2's watcher). The base palette is the scheme's built-in one,
+/// exactly like a fresh `load_all` of the setting, so an overlay omission
+/// resolves identically.
+pub fn apply_file_at(
+    setting: &str,
+    text: &str,
+    scheme: Option<lca_tui::engine::colors::ColorScheme>,
+    support: super::ColorSupport,
+) -> Result<(Theme, usize), super::ThemeError> {
+    let base = Theme::for_scheme(scheme).with_name(setting);
+    let (theme, applied) = apply_file_text(setting, text, &base)?;
+    Ok((theme.at_support(support), applied))
 }
 
 /// Whether a custom theme name has **both** sides on disk: `<name>.light.toml`

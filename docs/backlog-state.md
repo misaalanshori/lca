@@ -83,16 +83,16 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Per-model thinking wizard with supported-level filtering | done | `the_wizard_walks_with_existing_keys`, `the_wizard_paints_its_steps_and_pending_values` | — |
 | Cycle lists union the current (custom) value; default stop removes the key | done | `a_custom_value_is_a_stop_on_its_own_cycle`, `the_default_stop_removes_the_key_rather_than_writing_a_value` | — |
 | Theme picker live preview + `Esc` restore | done | `theme_picker_previews_and_restores` | — |
-| Theme **pair** (single + per-mode) preview and mode switch in place | partial | per-theme preview exists; a light/dark pair surface is not found | `crates/lca-ui/src/theme/`, `chat_pickers.rs` |
+| Theme **pair** (single + per-mode) preview and mode switch in place | done | `the_theme_submenu_previews_a_pair_and_switches_modes_in_place`, `leaving_the_theme_submenu_without_choosing_rolls_back` | — |
 | `/config`-style resource manager: header-skipping, `Tab` global↔project, tri-state | done | `tab` handling in `chat_modal_keys.rs`, `the_cycle_writes_absent_then_explicit_values`, `cycling_back_to_inherit_restores_the_file_byte_for_byte` | — |
 | Resources grouped by owning package; `+`/`-` pattern synthesis for packaged files | absent | no package grouping or glob synthesis in `chat_extman.rs` | the resource manager |
 | Dimmed disabled-via-pattern rows, untrusted-project banner | partial | the tri-state row dims (`chat_overlays.rs`); the untrusted banner exists for skills/memory (gh #634) but not in the resource list | `chat_extman.rs` |
-| Custom theme hot-reload (last-valid kept, non-destructive notice) | absent | no file watcher for theme files | a watcher + `theme` reload path |
+| Custom theme hot-reload (last-valid kept, non-destructive notice) | done | `saving_a_theme_file_repaints_without_a_restart`, `an_invalid_theme_save_keeps_the_last_valid_theme_and_names_the_error`, `the_next_valid_save_clears_the_notice`, `a_deleted_theme_file_keeps_the_last_valid_theme_and_says_so`, `a_theme_watch_does_not_outlive_the_session_or_a_theme_switch` | — |
 | Submenu close restores the opener row; `Esc` returns to the list | done | `close_submenu(SubmenuExit::opener(...))` and the wizard's `Esc` rows | — |
 | Optimistic row render before the disk write | done | `a_failed_write_is_not_hidden_by_the_optimistic_value`, `the_wizard_writes_through_the_shared_persist_path` | — |
 | Descriptions state cost, scope, alternative, with live key names | partial | settings descriptions and `key_text()` exist; cost/scope/alternative wording is not systematic | `command_help_table.rs`, settings rows |
 | Actionable empty states and collection summaries | partial | "No matching settings" and "No model is active…" exist; `none`/`N configured` summaries not found | `chat_pickers.rs` |
-| Preview bursts reuse parsed tokens (no re-lex per cursor move) | absent | no token cache keyed by width/theme | `crates/lca-ui/src/transcript/` |
+| Preview bursts reuse parsed tokens (no re-lex per cursor move) | done | `a_preview_burst_does_not_re_lex_the_transcript`; width-keyed late-paint layout cache (`transcript/paint.rs`) | — |
 | MCP manager rows (status, tool count, exposure, scope badges) | done | `the_tool_inspector_lists_every_tool_with_its_effective_exposure`, `the_exposure_picker_persists_through_the_verb_and_rereads_the_detail` | — |
 
 ## #395 — the `/resume` manager
@@ -195,8 +195,10 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   and the MCP warning gate).
 - **Partial with a named next step** (the ones a brief can aim at directly):
   #407's `!` interactive detector, tool-renderer overrides and focus batons (the
-  animation budget and the UI lifecycle leases are landed); #397's theme pairs,
-  package grouping and hot-reload; #395's 2-line rows and colour coding.
+  animation budget and the UI lifecycle leases are landed); #397's package
+  grouping and settings descriptions (the theme pairs, preview-burst cache and
+  custom-theme hot-reload rows closed in the 2026-12-15 slice); #395's 2-line
+  rows and colour coding.
 
 ## The next two, in order
 

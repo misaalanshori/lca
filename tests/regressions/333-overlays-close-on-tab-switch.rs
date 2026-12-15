@@ -152,6 +152,12 @@ const NON_OVERLAY_EXEMPTIONS: &[&str] = &[
     "waker",
     "auth_url",
     "url_copied_at",
+    // Gh #397 slice 2: the custom-theme file watcher and its sticky invalid-file
+    // notice. Neither is an overlay; the watcher is revoked and re-armed by
+    // `Chat::load_records` on a session switch (the other direction from a tab
+    // switch dropping a surface), and the notice belongs to the active theme.
+    "theme_watch",
+    "theme_watch_notice",
 ];
 
 /// The overlay-shaped field names on one struct, minus the exemptions.

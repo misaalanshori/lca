@@ -34,7 +34,7 @@ pub use export::{ExportOverrides, css_vars};
 pub use highlight::{SyntaxStyles, highlight};
 pub use palette::Palette;
 // Gh #574: the setting-to-palette resolution, split at the ceiling.
-pub use parse::{is_pair, load, load_all, load_all_at, pair_sides, theme_file};
+pub use parse::{apply_file_at, is_pair, load, load_all, load_all_at, pair_sides, theme_file};
 
 use std::collections::BTreeMap;
 use std::path::Path;
