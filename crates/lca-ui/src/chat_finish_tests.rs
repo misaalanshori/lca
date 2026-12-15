@@ -175,6 +175,7 @@ fn the_tab_switch_path_runs_the_same_cleanup_as_escape() {
     chat.world.overlays.set(crate::chat_pickers::ThemePicker {
         selected: 1,
         original: original.clone(),
+        preview_side: None,
     });
     // A preview: the live theme changed, the picker remembers what to restore.
     chat.set_theme(if original == "dark" { "light" } else { "dark" });

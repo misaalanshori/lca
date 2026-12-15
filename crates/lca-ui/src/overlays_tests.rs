@@ -510,6 +510,7 @@ fn closing_a_tab_runs_every_overlay_handler() {
     chat.world.overlays.set(crate::chat_pickers::ThemePicker {
         original: "current".to_string(),
         selected: 1,
+        preview_side: None,
     });
 
     crate::overlay_registry::close_tab_overlays(&mut chat);

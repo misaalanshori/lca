@@ -286,7 +286,11 @@ impl Chat {
         if let Some(mut picker) = self.world.overlays.take::<ThemePicker>() {
             match key {
                 Some("escape") => {
-                    self.set_theme(&picker.original);
+                    // Gh #397 slice 2: the preview rollback lives in the #636
+                    // close dispatcher, not a second backup field. Put the
+                    // picker back so the dispatcher takes it and restores.
+                    self.world.overlays.set(picker);
+                    crate::overlays::dismiss(self, crate::overlays::OverlayKind::Theme);
                     // Gh #397 §4: the submenu's own `Escape` returns to the list,
                     // and the list keeps its place - `/settings` is still open
                     // underneath and its cursor is the row that opened this.
@@ -305,15 +309,38 @@ impl Chat {
                     }
                     self.close_submenu(crate::chat_pickers::SubmenuExit::opener("ui.theme"));
                 }
+                Some("m") => {
+                    if let Some(name) = self.theme_names.get(picker.selected).cloned()
+                        && self.theme_is_pair(&name)
+                    {
+                        let current = picker.preview_side.unwrap_or_else(|| {
+                            crate::theme::detect_scheme()
+                                .unwrap_or(lca_tui::engine::colors::ColorScheme::Dark)
+                        });
+                        let next = match current {
+                            lca_tui::engine::colors::ColorScheme::Light => {
+                                lca_tui::engine::colors::ColorScheme::Dark
+                            }
+                            lca_tui::engine::colors::ColorScheme::Dark => {
+                                lca_tui::engine::colors::ColorScheme::Light
+                            }
+                        };
+                        picker.preview_side = Some(next);
+                        self.preview_theme_at(picker.selected, Some(next));
+                    }
+                    self.world.overlays.set(picker);
+                }
                 Some("up") | Some("k") => {
                     picker.selected = picker.selected.saturating_sub(1);
-                    self.preview_theme(picker.selected);
+                    picker.preview_side = None;
+                    self.preview_theme_at(picker.selected, None);
                     self.world.overlays.set(picker);
                 }
                 Some("down") | Some("j") => {
                     picker.selected =
                         (picker.selected + 1).min(self.theme_names.len().saturating_sub(1));
-                    self.preview_theme(picker.selected);
+                    picker.preview_side = None;
+                    self.preview_theme_at(picker.selected, None);
                     self.world.overlays.set(picker);
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
@@ -326,7 +353,8 @@ impl Chat {
                     }) {
                         picker.selected = next;
                     }
-                    self.preview_theme(picker.selected);
+                    picker.preview_side = None;
+                    self.preview_theme_at(picker.selected, None);
                     self.world.overlays.set(picker);
                 }
                 _ => {

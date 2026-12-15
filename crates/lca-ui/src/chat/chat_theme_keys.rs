@@ -135,18 +135,31 @@ impl Chat {
         }
     }
 
-    /// Preview a theme without committing it (FR-UI-17).
-    pub(crate) fn preview_theme(&mut self, index: usize) {
+    /// Preview the row at `index` on an explicit pair side (gh #397 slice 2):
+    /// `side` overrides terminal detection so a pair's other half paints in
+    /// place without leaving the submenu. `None` follows detection.
+    pub(crate) fn preview_theme_at(
+        &mut self,
+        index: usize,
+        side: Option<lca_tui::engine::colors::ColorScheme>,
+    ) {
         if let Some(name) = self.theme_names.get(index).cloned() {
+            let scheme = side.or_else(crate::theme::detect_scheme);
             let (theme, _) = crate::theme::load_all_at(
                 &name,
-                crate::theme::detect_scheme(),
+                scheme,
                 &self.theme_extra_dirs,
                 self.color_support(),
             );
             self.theme = theme;
             self.transcript.note_theme_change();
         }
+    }
+
+    /// Whether `name` is a light/dark pair on disk (gh #397 slice 2): both
+    /// `<name>.light.toml` and `<name>.dark.toml` exist in a theme dir.
+    pub(crate) fn theme_is_pair(&self, name: &str) -> bool {
+        crate::theme::is_pair(name, &self.theme_extra_dirs)
     }
 
     /// The rung this session's theme is built at (gh #600).

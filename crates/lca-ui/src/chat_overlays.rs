@@ -623,7 +623,22 @@ impl Chat {
             return true;
         }
         if let Some(picker) = self.world.overlays.get::<ThemePicker>() {
-            let mut body = vec!["Theme (live preview):".to_string(), String::new()];
+            let selected_name = self.theme_names.get(picker.selected);
+            let pair = selected_name.is_some_and(|name| self.theme_is_pair(name));
+            let heading = if pair {
+                let side = picker.preview_side.unwrap_or_else(|| {
+                    crate::theme::detect_scheme()
+                        .unwrap_or(lca_tui::engine::colors::ColorScheme::Dark)
+                });
+                let side = match side {
+                    lca_tui::engine::colors::ColorScheme::Light => "light",
+                    lca_tui::engine::colors::ColorScheme::Dark => "dark",
+                };
+                format!("Theme: previewing {side} (m switches):")
+            } else {
+                "Theme (live preview):".to_string()
+            };
+            let mut body = vec![heading, String::new()];
             for (index, name) in self.theme_names.iter().enumerate() {
                 let cur = if index == picker.selected { '>' } else { ' ' };
                 let current = if *name == self.theme_name {
@@ -631,15 +646,25 @@ impl Chat {
                 } else {
                     ""
                 };
-                body.push(format!(" {cur} {name}{current}"));
+                let pair_note = if self.theme_is_pair(name) {
+                    "  (light/dark)"
+                } else {
+                    ""
+                };
+                body.push(format!(" {cur} {name}{pair_note}{current}"));
             }
+            let hint = if pair {
+                "↑↓ preview · m switch light/dark · enter apply · esc restore"
+            } else {
+                HINT_THEME
+            };
             self.picker_overlay(
                 viewport,
                 width,
                 height,
                 "theme",
                 &body,
-                HINT_THEME,
+                hint,
                 &self.theme,
                 Some(2 + picker.selected),
             );

@@ -41,6 +41,7 @@ impl Chat {
                 .position(|name| *name == self.theme_name)
                 .unwrap_or(0),
             original: self.theme_name.clone(),
+            preview_side: None,
         });
     }
 

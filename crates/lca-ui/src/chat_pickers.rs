@@ -143,6 +143,10 @@ pub struct ThemePicker {
     pub selected: usize,
     /// The theme name to restore when the picker is cancelled.
     pub original: String,
+    /// For a light/dark **pair** (gh #397 slice 2): the side being previewed
+    /// when the reader switched modes in place. `None` follows terminal
+    /// detection; choosing another row resets it.
+    pub preview_side: Option<lca_tui::engine::colors::ColorScheme>,
 }
 
 /// The `/trust` picker (ADR-0039): trust the project folder, so safe

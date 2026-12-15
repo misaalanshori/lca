@@ -846,8 +846,9 @@ impl Chat {
             let selected = item.min(self.theme_names.len().saturating_sub(1));
             if let Some(picker) = self.world.overlays.get_mut::<ThemePicker>() {
                 picker.selected = selected;
+                picker.preview_side = None;
             }
-            self.preview_theme(selected);
+            self.preview_theme_at(selected, None);
         } else if let Some(picker) = self.world.overlays.get_mut::<TrustPicker>() {
             picker.selected = item.min(TRUST_OPTIONS.len().saturating_sub(1));
         } else if let Some(picker) = self.world.overlays.get_mut::<ThinkingPicker>() {
@@ -916,8 +917,9 @@ impl Chat {
             );
             if let Some(picker) = self.world.overlays.get_mut::<ThemePicker>() {
                 picker.selected = selected;
+                picker.preview_side = None;
             }
-            self.preview_theme(selected);
+            self.preview_theme_at(selected, None);
         } else if let Some(picker) = self.world.overlays.get_mut::<TrustPicker>() {
             picker.selected = step(
                 picker.selected,

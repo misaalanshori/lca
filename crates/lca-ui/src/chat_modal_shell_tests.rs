@@ -200,6 +200,7 @@ fn theme(chat: &mut Chat) {
     chat.world.overlays.set(crate::chat_pickers::ThemePicker {
         selected: 0,
         original: "default".into(),
+        preview_side: None,
     });
 }
 
