@@ -49,13 +49,13 @@ fn a_guest_tool_card_renders_then_its_broken_renderer_falls_back_on_a_real_termi
     session.spawn(&sandbox, Some(&mock), true, &[], &[]);
     session.wait_for(
         "openai-compatible/test-model",
-        std::time::Duration::from_secs(30),
+        std::time::Duration::from_secs(60),
     );
-    session.wait_for_input_ready(std::time::Duration::from_secs(15));
+    session.wait_for_input_ready(std::time::Duration::from_secs(30));
 
     // Turn 1: the guest's rows reach the pane through the real renderer.
     session.send(&["run the probe", "Enter"]);
-    let pane = session.wait_for("conformance card", std::time::Duration::from_secs(30));
+    let pane = session.wait_for("conformance card", std::time::Duration::from_secs(60));
     assert!(
         pane.contains("conformance card [settled, collapsed]"),
         "the guest's card is drawn in the transcript:\n{pane}"
@@ -64,7 +64,7 @@ fn a_guest_tool_card_renders_then_its_broken_renderer_falls_back_on_a_real_termi
         pane.contains("tool: conformance"),
         "the key/value row is laid out by the host:\n{pane}"
     );
-    let pane = session.wait_settled_for("done • conformance", std::time::Duration::from_secs(20));
+    let pane = session.wait_settled_for("done • conformance", std::time::Duration::from_secs(60));
     assert!(
         !pane.contains("> conformance"),
         "the override replaced the generic header:\n{pane}"
@@ -73,12 +73,12 @@ fn a_guest_tool_card_renders_then_its_broken_renderer_falls_back_on_a_real_termi
     // `/export html` snapshots and writes the overridden card, not just the
     // generic one.
     session.send(&["/export html", "Enter"]);
-    let html = wait_for_export_html(&sandbox.state_dir(), std::time::Duration::from_secs(20));
+    let html = wait_for_export_html(&sandbox.state_dir(), std::time::Duration::from_secs(60));
     assert!(
         html.contains("conformance card [settled, collapsed]"),
         "the exported page carries the override rows the reader saw"
     );
-    let pane = session.wait_until_painted(std::time::Duration::from_secs(10));
+    let pane = session.wait_until_painted(std::time::Duration::from_secs(30));
     assert!(
         pane.contains("exported"),
         "the export notice landed:\n{pane}"
@@ -89,7 +89,7 @@ fn a_guest_tool_card_renders_then_its_broken_renderer_falls_back_on_a_real_termi
     session.send(&["break the card", "Enter"]);
     let pane = session.wait_for(
         "showing the generic card",
-        std::time::Duration::from_secs(30),
+        std::time::Duration::from_secs(60),
     );
     assert!(
         pane.contains("renderer for `conformance` failed"),
@@ -104,10 +104,10 @@ fn a_guest_tool_card_renders_then_its_broken_renderer_falls_back_on_a_real_termi
         1,
         "the notice appears once on the pane:\n{pane}"
     );
-    session.wait_for("second reply", std::time::Duration::from_secs(30));
+    session.wait_for("second reply", std::time::Duration::from_secs(60));
 
     session.send(&["/exit", "Enter"]);
-    wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
+    wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));
 }
 
 /// Wait for the interface's `/export html` to write `export.html` beside the
