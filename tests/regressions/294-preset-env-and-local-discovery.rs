@@ -350,11 +350,7 @@ fn the_local_grant_does_not_reach_a_public_host() {
 /// than a silent omission.
 #[test]
 fn both_delivery_modes_wire_net_local_into_their_capabilities() {
-    let host = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/crates/lca-ext-host/src/lib.rs"
-    ))
-    .expect("the ext host source is readable");
+    let host = crate::module_text("crates/lca-ext-host/src/lib.rs");
     assert!(
         host.contains("manifest.capability_grants()"),
         "the WASM host takes its grants from the manifest's one mapping"

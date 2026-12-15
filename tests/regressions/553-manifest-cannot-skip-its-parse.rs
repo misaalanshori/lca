@@ -91,7 +91,7 @@ fn a_manifest_cannot_skip_its_parse() {
 // aborting the process (`panic = "abort"` in release).
 #[test]
 fn a_refused_engine_or_linker_is_an_error_not_an_abort() {
-    let host = read("crates/lca-ext-host/src/lib.rs");
+    let host = crate::module_text("crates/lca-ext-host/src/lib.rs");
     assert!(
         !host.contains("allow(clippy::expect_used)"),
         "no `expect_used` allowance is left in the host's production paths"

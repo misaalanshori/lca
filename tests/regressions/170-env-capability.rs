@@ -337,11 +337,7 @@ mod leak {
         // the invariant is not "the value is unreachable" but "nothing writes
         // it down". Pin the structural form of that: the grant lives in
         // `Inner.granted_env`, whose only reader is the `WasiCtx` builder.
-        let host_src = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/crates/lca-ext-host/src/lib.rs"
-        ))
-        .expect("the host source is readable");
+        let host_src = crate::module_text("crates/lca-ext-host/src/lib.rs");
         let uses: Vec<&str> = host_src
             .lines()
             .filter(|line| line.contains("granted_env"))

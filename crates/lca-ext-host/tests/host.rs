@@ -340,6 +340,7 @@ fn manifest_parses_identity_fields() {
             "compaction".to_string(),
             "context-transform".to_string(),
             "ui".to_string(),
+            "tool-renderer".to_string(),
             // Gh #363: the fixture exercises every world, so the list grows
             // with each one. Asserted as a list rather than a count so a
             // dropped world cannot hide behind an added one.

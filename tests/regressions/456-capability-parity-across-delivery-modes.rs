@@ -325,13 +325,11 @@ fn a_bare_manifest_grants_nothing() {
 // agree today". The equality row above covers agreement; this covers existence.
 #[test]
 fn both_paths_call_the_one_constructor() {
-    let root = env!("CARGO_MANIFEST_DIR");
     for (path, why) in [
         ("crates/lca-cli/src/secrets.rs", "the native provider path"),
         ("crates/lca-ext-host/src/lib.rs", "the WASM host"),
     ] {
-        let source = std::fs::read_to_string(format!("{root}/{path}"))
-            .unwrap_or_else(|err| panic!("{path} is readable: {err}"));
+        let source = crate::module_text(path);
         assert!(
             source.contains("capability_grants("),
             "{path} ({why}) must call `Manifest::capability_grants` rather than \
