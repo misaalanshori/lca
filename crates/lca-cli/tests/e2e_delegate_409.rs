@@ -72,11 +72,16 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 /// Wait until the process tree under `root` has no `--mode json` child.
+/// The parent `lca --tools delegate` itself may sit between `root` (a pane
+/// shell on some platforms) and the child, so only the worker counts.
 #[cfg(unix)]
 fn wait_no_child(root: u32, timeout: std::time::Duration) {
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        let remaining = descendants(root);
+        let remaining: Vec<_> = descendants(root)
+            .into_iter()
+            .filter(|(_, args)| args.contains("--mode") && args.contains("json"))
+            .collect();
         if remaining.is_empty() {
             return;
         }
