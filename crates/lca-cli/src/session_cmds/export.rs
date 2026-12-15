@@ -48,6 +48,7 @@ fn html_view(cwd: &Path, flags: &crate::CliFlags) -> HtmlView {
     HtmlView {
         theme_vars: lca_ui::theme::css_vars(&theme),
         expanded: std::collections::BTreeSet::new(),
+        cards: std::collections::BTreeMap::new(),
     }
 }
 

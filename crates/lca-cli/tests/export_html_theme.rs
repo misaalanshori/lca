@@ -59,6 +59,7 @@ fn exported(theme: &lca_ui::theme::Theme, expanded: &[&str]) -> String {
     let view = HtmlView {
         theme_vars: lca_ui::theme::css_vars(theme),
         expanded: expanded.iter().map(|id| (*id).to_string()).collect(),
+        ..HtmlView::default()
     };
     let path = store
         .export_html(&session, lca_session::ExportOptions { audit: false }, &view)

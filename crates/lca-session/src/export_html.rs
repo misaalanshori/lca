@@ -83,6 +83,11 @@ pub struct HtmlView {
     /// The call ids whose tool cards were open in the interface at export time.
     /// A card here renders `open`; every other card renders collapsed.
     pub expanded: BTreeSet<String>,
+    /// Overridden card rows keyed by call id, both states (gh #407 §4.4):
+    /// what the interface saw an extension render for a tool card. A card here
+    /// carries those rows in both views instead of the generic preview; a card
+    /// without an entry keeps the generic card.
+    pub cards: BTreeMap<String, lca_protocol::ToolCardViews>,
 }
 
 fn escape(text: &str) -> String {
@@ -213,6 +218,7 @@ fn tool_card(
     arguments: Option<&str>,
     outcome: Option<&Record>,
     attachments: &BTreeMap<String, HtmlImage>,
+    override_views: Option<&lca_protocol::ToolCardViews>,
 ) -> (String, String) {
     let (status, content, truncated, exit_code, duration_ms, images) = match outcome {
         Some(Record::ToolResult {
@@ -251,29 +257,47 @@ fn tool_card(
             images_html.push_str(&image_tag(image));
         }
     }
-    let collapsed = if status.is_some() {
-        format!(
-            "<div class=\"view view-collapsed\"><p>{}</p></div>",
-            escape(&head(text))
+    let (collapsed, expanded) = if let Some(views) = override_views {
+        // Gh #407 §4.4: the override's rows are the card the reader saw, so
+        // the page carries them in both states and keeps the generic markup
+        // only for cards that had no override.
+        let meta_line = format!("<p class=\"tool-meta\">{}</p>", escape(&meta.join(" · ")));
+        (
+            format!(
+                "<div class=\"view view-collapsed\"><pre class=\"tool-override\">{}</pre></div>",
+                escape(&views.collapsed.join("\n"))
+            ),
+            format!(
+                "<div class=\"view view-expanded\"><pre class=\"tool-override\">{}</pre>{images_html}{meta_line}</div>",
+                escape(&views.expanded.join("\n"))
+            ),
         )
     } else {
-        "<div class=\"view view-collapsed\"><p>running - no result was written</p></div>"
-            .to_string()
+        let collapsed = if status.is_some() {
+            format!(
+                "<div class=\"view view-collapsed\"><p>{}</p></div>",
+                escape(&head(text))
+            )
+        } else {
+            "<div class=\"view view-collapsed\"><p>running - no result was written</p></div>"
+                .to_string()
+        };
+        // The arguments are the call's; an orphan result has none, and an empty
+        // block would read as "the call carried no arguments" rather than "the call
+        // is not in this log".
+        let args_block = arguments.map_or_else(String::new, |arguments| {
+            format!("<pre class=\"tool-args\">{}</pre>", escape(arguments))
+        });
+        let meta_line = format!("<p class=\"tool-meta\">{}</p>", escape(&meta.join(" · ")));
+        let expanded = format!(
+            "<div class=\"view view-expanded\">{args_block}\
+             <pre class=\"tool-output\">{}</pre>{}{}</div>",
+            escape(text),
+            images_html,
+            meta_line
+        );
+        (collapsed, expanded)
     };
-    // The arguments are the call's; an orphan result has none, and an empty
-    // block would read as "the call carried no arguments" rather than "the call
-    // is not in this log".
-    let args_block = arguments.map_or_else(String::new, |arguments| {
-        format!("<pre class=\"tool-args\">{}</pre>", escape(arguments))
-    });
-    let meta_line = format!("<p class=\"tool-meta\">{}</p>", escape(&meta.join(" · ")));
-    let expanded = format!(
-        "<div class=\"view view-expanded\">{args_block}\
-         <pre class=\"tool-output\">{}</pre>{}{}</div>",
-        escape(text),
-        images_html,
-        meta_line
-    );
     let preview: String = arguments.unwrap_or_default().chars().take(80).collect();
     let summary = format!(
         "<summary><span class=\"tool-name\">{}</span> \
@@ -438,7 +462,13 @@ pub fn render_html(
                     claimed.insert(at);
                 }
                 let outcome = at.and_then(|at| records.get(at));
-                let (body, class) = tool_card(name, Some(arguments), outcome, attachments);
+                let (body, class) = tool_card(
+                    name,
+                    Some(arguments),
+                    outcome,
+                    attachments,
+                    view.cards.get(call_id),
+                );
                 rows.push(Row {
                     id: id.clone(),
                     label: tool_label(name, outcome),
@@ -459,7 +489,13 @@ pub fn render_html(
             Record::ToolResult { call_id, .. } => {
                 // No call claimed this result; render it as its own card under
                 // the call id so nothing the log holds is dropped.
-                let (body, class) = tool_card(call_id.as_str(), None, Some(record), attachments);
+                let (body, class) = tool_card(
+                    call_id.as_str(),
+                    None,
+                    Some(record),
+                    attachments,
+                    view.cards.get(call_id.as_str()),
+                );
                 rows.push(Row {
                     id: id.clone(),
                     label: tool_label(call_id.as_str(), Some(record)),

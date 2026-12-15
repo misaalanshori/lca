@@ -157,6 +157,7 @@ fn chat_with_models() -> Chat {
             keybinding_overrides: Default::default(),
             keybinding_error: None,
             render_regions: None,
+            tool_cards: None,
             ui_events: None,
             ui_host: lca_protocol::ui::SharedUiHost::default(),
             update_notice: None,

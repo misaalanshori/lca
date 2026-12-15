@@ -34,7 +34,7 @@ pub use crate::state_hooks::{
     RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels, ScopedModels,
     ScreenModePersist, SessionIndexStart, SessionList, SessionStreamPoll, SessionStreamStart,
     SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
-    ThinkingOffered, ThinkingSave, ThinkingSetter, TrustApply, TrustNeeded,
+    ThinkingOffered, ThinkingSave, ThinkingSetter, ToolCardRenderer, TrustApply, TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -732,6 +732,10 @@ pub struct ExportView {
     /// The page's CSS custom properties, as `(name, #rrggbb)` from the live
     /// theme (`lca_ui::theme::css_vars`).
     pub theme_vars: Vec<(String, String)>,
+    /// Overridden card rows keyed by call id (gh #407 §4.4), both states, so
+    /// the exported page carries what the reader saw rather than only the
+    /// generic cards.
+    pub cards: std::collections::BTreeMap<String, lca_protocol::ToolCardViews>,
 }
 
 /// Static inputs for the interface.
@@ -847,6 +851,9 @@ pub struct UiOptions {
     /// Extension trees per region (`None`: no ui-capable extension is
     /// registered, which is the default).
     pub render_regions: Option<RegionRenderer>,
+    /// The tool-card override view (`None`: no extension grants the
+    /// capability, so every card takes the generic path).
+    pub tool_cards: Option<ToolCardRenderer>,
     /// User interactions routed to extensions (FR-UI-6's only source).
     pub ui_events: Option<RegionInteractor>,
     /// The interface's ambient-ui callbacks (gh #407 §4.4): the slot the

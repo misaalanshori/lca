@@ -293,6 +293,7 @@ fix. The vocabulary is:
 | `compaction` | replace a record range with a summary |
 | `context-transform` | reshape or reject the outgoing message list |
 | `ui` | render a widget tree into the four regions |
+| `tool-renderer` | draw the transcript cards for named tools (gh #407 §4.4) |
 | `serve-http` | answer HTTP requests on the host's own loopback listener (gh #363) |
 
 The `hooks-*` names are a **fixed set**, not a `hooks-` prefix: `hooks-tpyo` is
@@ -746,6 +747,20 @@ answer with its own pickers (the contract is in
 `questionnaire` is the one call to reach for when an ask has more than one question: it takes a title and a list of `question` records (header, prompt, options, `multiple`) and returns one `answer` per question, **in the order asked** - position is the identity, so two questions may share a `header`. The host paints a tab per question with a review-and-submit end-cap, so N questions cost the user one modal and one submit rather than N pickers; a dismissal is `ok(none)`, exactly like `select`. Keep the one-question shape for a single question - a tab and a review step for one answer is chrome nobody asked for.
 
 An `answer` carries `picks: list<pick>`, and a `pick` is `text` plus `custom` (gh #634). One piece for a single-choice answer; one per toggled or typed piece, in the order the user gave them, for a `multiple` one. Report each piece as it arrives: `custom: true` means that piece came from the inline editor and is what the user wrote, not a choice, and a piece's text is an option string exactly as you offered it. There is no joined string to split - the old shape joined with `", "`, which meant a typed answer containing a comma could not be told apart from two picks.
+
+**Tool-card overrides (`tool-renderer`, gh #407 §4.4).** A tool that knows what its own output means - a search hit list, a diff, a table - can draw that card instead of the host's generic name/args/preview. Declare the world and the exact tool names in the manifest:
+
+```toml
+worlds = ["tool-renderer"]
+
+[capabilities.tool-renderer]
+tools = ["search"]
+reason = "Draws search hits as a ranked table."
+```
+
+Export the `tool-card` interface's `render(card) -> result<list<widget>, string>`. The `card` record carries `tool-name`, `arguments` (JSON text, possibly a partial prefix while the call streams), `content: option<string>` (the result so far, `none` before any arrives), and the two booleans `expanded` and `is-partial`. Return rows in the same widget arena the `ui` world uses (node0 is the root; an empty list, out-of-range child index or cycle is an invalid row), or return `err(reason)` to refuse that card. The host lays the rows out inside the card's state-tinted band and still owns the collapse/expand state, the state colour and the click-to-toggle; the guest cannot pin a card open.
+
+The pull is per card draw. While a call runs the host asks with `is-partial: true` and the content that exists, then asks again with `false` on the settle - a preview that grows, not a card that blanks until the tool finishes. A refusal, a trap or an invalid row degrades that one card to the generic card: the transcript stays usable, the failure is journaled once per tool and one notice names the tool. If the guest is not loaded when the card is painted (disabled, removed, or no interface mounted) the generic card is used silently. `/export html` snapshots both the collapsed and expanded override rows with the view state, so the page carries the overridden card too. The `conformance` extension is the reference guest; `docs/capabilities.md` carries the grant's consent rule.
 
 The `compaction` world replaces an old range of session records with a summary when the host decides usage has crossed a threshold, or when the user runs a manual compact command. It exports a single `compact` function taking the candidate record range and returning a summary; the host writes the result as a durable record, and every later read of the session uses it without recomputing anything. A mechanical strategy, dropping the oldest turns or keeping only errored tool results, needs no capability beyond what it already reads through `fs` or the session state the host passes in. A strategy that summarizes with a model needs `completion`. An extension implementing `compaction` typically also implements `command`, for the manual trigger. See ADR-0015.
 

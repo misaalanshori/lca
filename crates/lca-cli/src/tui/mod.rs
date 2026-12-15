@@ -69,7 +69,7 @@ use lca_permissions::{GrantStore, Proposals, SharedPrompt};
 use lca_provider::Provider;
 use lca_session::{Session, SessionStore};
 use lca_tools::ToolExecutor;
-use lca_ui::{RegionInteractor, RegionRenderer};
+use lca_ui::{RegionInteractor, RegionRenderer, ToolCardRenderer};
 
 use crate::lock;
 
@@ -89,7 +89,9 @@ pub(in crate::tui) use cells::{
 pub use cells::summarization_budget_site_for_tests as apply_summarization_budget_for_tests;
 // Was `pub(super)` in this file, which is `pub(crate)`; see `cells.rs`.
 pub(crate) use cells::apply_models_scope;
-pub(in crate::tui) use open::{region_interactor, region_renderer, resolve_model_id};
+pub(in crate::tui) use open::{
+    region_interactor, region_renderer, resolve_model_id, tool_card_renderer,
+};
 
 /// Collect pre-parse markdown transforms from extension handles (gh
 /// #12): each native handle's optional Rust-side transform becomes one
@@ -294,6 +296,8 @@ pub(crate) struct Ui {
     consent_in_flight: Arc<std::sync::atomic::AtomicBool>,
     /// Extension render regions (FR-UI-1).
     render_regions: Option<RegionRenderer>,
+    /// Extension tool-card overrides (gh #407 §4.4).
+    tool_cards: Option<ToolCardRenderer>,
     /// Extension ui events (FR-UI-6).
     ui_events: Option<RegionInteractor>,
     /// The initial transcript: warnings that frame it (head), the session's
@@ -786,6 +790,7 @@ impl Ui {
         // regions register here (FR-UI-1's pull table; deny-by-default
         // comes from ui_regions returning empty).
         let render_regions = region_renderer(registry_cell.clone());
+        let tool_cards = tool_card_renderer(registry_cell.clone());
         let ui_events = region_interactor(registry_cell.clone());
 
         // E5: name the login preset when one was stored, else the extension.
@@ -880,6 +885,7 @@ impl Ui {
             offered_cache: Mutex::new(OfferedCache::default()),
             consent_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             render_regions,
+            tool_cards,
             ui_events,
             initial_head,
             initial_header,

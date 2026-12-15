@@ -100,6 +100,16 @@ pub type BugResolve = Arc<dyn Fn(bool) -> String + Send + Sync>;
 pub type RegionRenderer =
     Arc<dyn Fn(&str) -> Vec<(String, lca_protocol::WidgetTree)> + Send + Sync>;
 
+/// Which extensions draw a tool card (gh #407 §4.4): the CLI's view over the
+/// registry. Each answer is `(extension name, rows-or-refusal)` in registry
+/// order; the interface takes the first valid rows and falls back to its
+/// generic card when none arrives.
+pub type ToolCardRenderer = Arc<
+    dyn Fn(&lca_protocol::ToolCard) -> Vec<(String, Result<lca_protocol::WidgetTree, String>)>
+        + Send
+        + Sync,
+>;
+
 /// Deliver one user interaction to the extensions registered for that
 /// region; the first `Some` answers and the host applies its effect.
 /// Effects only ever originate here - from real user input - which is

@@ -169,8 +169,8 @@ pub use state::{
     McpServerDetail, McpServerRow, McpSnapshot, McpSubmitRedirect, McpToolRow, ModelRow,
     PickerOption, ProjectOverride, ProjectSettingPersist, PromptRequest, RegionInteractor,
     RegionRenderer, SettingRow, SettingsRows, ShellEvent, ShellHandle, ShellRunner, SwitchConfirm,
-    TreeFilterMode, TreeRow, TreeRowKind, TurnChannels, TurnRunner, UiHooks, UiOptions, UiState,
-    display_path, sanitize_block, sanitize_text,
+    ToolCardRenderer, TreeFilterMode, TreeRow, TreeRowKind, TurnChannels, TurnRunner, UiHooks,
+    UiOptions, UiState, display_path, sanitize_block, sanitize_text,
 };
 pub use state::{
     BranchSummaryPoll, BranchSummaryStart, BranchSummaryState, CompactOutcome, CompactPoll,

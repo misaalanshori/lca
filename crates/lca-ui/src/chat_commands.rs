@@ -220,10 +220,20 @@ impl Chat {
         let view = crate::state::ExportView {
             expanded: self.transcript.expanded_call_ids(),
             theme_vars: crate::theme::css_vars(&self.theme),
+            cards: self.transcript.override_cards_for_export(),
         };
         if let Ok(mut cell) = self.world.options.export_view.lock() {
             *cell = view;
         }
+    }
+
+    /// Re-ask the tool-card renderer after a `/reload` (gh #407 §4.4). The
+    /// renderer closure reads the live registry cell, so installing the same
+    /// view is enough; dropping the transcript cache is what makes the next
+    /// frame actually call through it.
+    fn invalidate_tool_card_cache(&mut self) {
+        let renderer = self.world.options.tool_cards.clone();
+        self.transcript.set_tool_card_renderer(renderer);
     }
 
     /// Dispatch a slash command line.
@@ -461,6 +471,10 @@ impl Chat {
                 // watcher from the replaced handle must not keep painting, and a
                 // delivery it stamped is dropped by the same bump.
                 self.world.options.ui_host.begin_session();
+                // Gh #407 §4.4: a `/reload` replaces the handles behind the
+                // tool-card renderer, so the cached cards must re-ask the new
+                // registry (and a removed renderer must fall back to generic).
+                self.invalidate_tool_card_cache();
                 // gh #233: a rebuilt registry offers a new catalog.
                 self.invalidate_models();
                 // Interface-owned state refreshes here; the host did

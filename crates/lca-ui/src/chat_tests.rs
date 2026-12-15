@@ -958,6 +958,10 @@ mod drawer_tests;
 #[path = "chat_region_tests.rs"]
 mod region_tests;
 
+// Gh #407 §4.4: the declarative tool-card override rows.
+#[path = "chat_tool_card_tests.rs"]
+mod tool_card_tests;
+
 #[path = "chat_plan_tests.rs"]
 mod plan_tests;
 

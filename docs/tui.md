@@ -1017,6 +1017,12 @@ one tick wake the loop once and paint one frame. With no interface mounted the
 slot is empty and both ambient imports (`request-redraw`, `close-modal`) are
 no-ops - the headless/print/JSON fence.
 
+## Tool cards: an override supplies the rows (gh #407 §4.4)
+
+A tool whose extension declares `capabilities.tool-renderer.tools` can replace the content of its transcript card. The host asks the guest's `tool-card.render` when it draws the row, passing the tool name, the arguments, the result content that exists, `expanded` (the reader's effective collapse state: per-card click over the global Ctrl+O) and `is-partial` (the call is still running). It lays the returned widget arena out with the same vocabulary and theme roles the ambient regions use, at the card's inner width, and replaces the generic header/preview with those rows. The host still draws the card's state-tinted band (`toolPendingBg`/`toolSuccessBg`/`toolErrorBg`) and keeps the collapse/expand state, so the guest cannot trap the reader in an open card.
+
+Streaming is part of the contract: while the call runs the host asks with `is-partial: true` and the content received so far, and asks again with `false` when the result settles, so the preview grows with the output instead of appearing blank. A refusal, a trap, or an invalid arena falls back to the generic card for that card only - the transcript stays usable, the notice names the tool once, and the extension's denial journal records the failure once per tool. A guest that is not loaded at paint (disabled, removed by `/reload`, or no interface mounted) leaves the generic card silently. `/export html` snapshots the override's collapsed and expanded rows in the same view-state cell as the open cards and theme colours, so the exported page carries the card the reader saw.
+
 ## Tabs: what a tab owns (gh #635)
 
 A tab owns its conversation. `SessionTab` carries the tab's identity and what

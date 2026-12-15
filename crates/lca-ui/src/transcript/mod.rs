@@ -267,6 +267,13 @@ pub struct Transcript {
     /// pi's `registerMarkdownTransformer`. Empty by default - no
     /// consumer, no rewriting.
     markdown_transformers: Vec<lca_tui::widgets::markdown::MarkdownTransformer>,
+    /// The tool-card override view (gh #407 §4.4): `None` keeps the generic
+    /// card for every tool.
+    tool_cards: Option<crate::state::ToolCardRenderer>,
+    /// `(extension, tool)` pairs whose broken renderer already earned a notice
+    /// (gh #407 §4.4), mapped to the entry index that shows it: one notice per
+    /// pair, staying with its card across repaints, never repeated elsewhere.
+    card_notices: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
     /// The live display tunables (gh #82): margin, image display,
     /// mermaid mode, and code indent, synced from the config hook.
     tuning: crate::state::DisplayTuning,
@@ -375,6 +382,15 @@ impl Transcript {
         self.codeblock_border = border;
     }
 
+    /// Install the tool-card override view (gh #407 §4.4). The renderer is a
+    /// live view over the registry, so a `/reload` swaps the handles without a
+    /// second install; the cache drops here so the next frame re-asks.
+    pub fn set_tool_card_renderer(&mut self, renderer: Option<crate::state::ToolCardRenderer>) {
+        self.tool_cards = renderer;
+        self.card_notices.borrow_mut().clear();
+        self.invalidate_cache();
+    }
+
     /// Sync the display tunables from the config hook (gh #82) and drop
     /// the render cache they key: a margin or mode change re-renders.
     pub fn apply_display(&mut self, tuning: &crate::state::DisplayTuning) {
@@ -474,6 +490,16 @@ impl Transcript {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The overridden card rows, keyed by call id, both states (gh #407
+    /// §4.4): what `/export` snapshots so the page carries the card the reader
+    /// saw. A card whose renderer failed or is absent has no entry and exports
+    /// on the generic path.
+    pub fn override_cards_for_export(
+        &self,
+    ) -> std::collections::BTreeMap<String, lca_protocol::ToolCardViews> {
+        tool_card::export_views(self)
     }
 
     /// A tool card's effective expansion (gh #210): `None` for
@@ -842,6 +868,7 @@ impl Transcript {
     pub fn clear(&mut self) {
         self.invalidate_cache();
         self.entries.clear();
+        self.card_notices.borrow_mut().clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -1010,6 +1037,17 @@ impl Transcript {
             let mut lines = Vec::new();
             #[cfg(test)]
             self.entry_renders.set(self.entry_renders.get() + 1);
+            let card_choice = if matches!(entry, Entry::Tool { .. }) {
+                tool_card::choose(
+                    i,
+                    entry,
+                    self.tools_expanded,
+                    self.tool_cards.as_ref(),
+                    &self.card_notices,
+                )
+            } else {
+                None
+            };
             let thinking_rows = render_entry(
                 entry,
                 width,
@@ -1021,6 +1059,7 @@ impl Transcript {
                 &self.markdown_transformers,
                 &self.tuning,
                 self.keybindings.as_ref(),
+                card_choice.as_ref(),
                 &mut lines,
             );
             out.extend(paint::paint_lines(&lines, theme));
@@ -1063,6 +1102,7 @@ pub use RowStage as TranscriptStage;
 pub use nested::{COLLAPSED_CHILDREN, ChildCall, ChildStatus};
 mod preview;
 mod render;
+mod tool_card;
 // Gh #574: the replay path and its appenders.
 mod replay_records;
 use render::*;

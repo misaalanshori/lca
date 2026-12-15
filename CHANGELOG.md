@@ -7,6 +7,22 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **A tool can draw its own transcript card, and a broken renderer falls back
+  cleanly** (gh #407 §4.4). A new opt-in `tool-renderer` world exports
+  `tool-card.render(card) -> result<list<widget>, string>`; the host pulls it
+  when it draws a card for a tool the manifest grants in
+  `[capabilities.tool-renderer] tools = [...]` (exact names, consent names
+  them), passing the tool name, arguments, result content, `expanded` and
+  `is-partial`. The rows reuse the region widget vocabulary and are laid out
+  inside the host's state-tinted band, while the host keeps the collapse/expand
+  toggle. Streaming asks with `is-partial: true` and the content that exists,
+  then again on settle; a refusal, a trap, or an invalid arena (empty,
+  dangling child index, cycle) degrades only that card to the generic one, with
+  one notice naming the tool and one journal entry per tool. `/export html`
+  snapshots both override views so the page carries the card the reader saw.
+  The conformance guest exercises the world in both delivery modes, and a real
+  tmux row drives the override → export → fallback path.
+
 - **Composed inputs share one explicit focus baton** (gh #407 §4.5).
   `OverlayStack` now carries `FocusTarget::{Composer, Surface(kind),
   Field(field)}` with `focus`/`unfocus`: a mounted surface can stay visible

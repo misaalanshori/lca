@@ -149,6 +149,7 @@ impl Ui {
                 .unwrap_or_default(),
             invoke_command,
             render_regions: self.render_regions.clone(),
+            tool_cards: self.tool_cards.clone(),
             ui_events: self.ui_events.clone(),
             ui_host: self.shared_ui.clone(),
             update_notice: Some(self.update_notice.clone()),
@@ -788,6 +789,7 @@ impl Ui {
         lca_session::export_html::HtmlView {
             theme_vars: view.theme_vars,
             expanded: view.expanded.into_iter().collect(),
+            cards: view.cards,
         }
     }
 

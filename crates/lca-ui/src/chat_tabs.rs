@@ -289,16 +289,21 @@ impl Chat {
     /// [`SessionTab::state`]. This pair is the whole of the multiplexing, and
     /// after the decomposition it is the whole of the swap too.
     fn live_into(&mut self, index: usize) {
+        let renderer = self.world.options.tool_cards.clone();
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
         // A tab that never parked anything takes a fresh state; the swap then
         // leaves `live` empty for the caller's next step (`enter_tab_session`
         // replays into it, or `live_from` fills it).
-        std::mem::swap(
-            &mut self.live,
-            tab.state.get_or_insert_with(TabState::default),
-        );
+        if tab.state.is_none() {
+            let mut fresh = TabState::default();
+            fresh.transcript.set_tool_card_renderer(renderer);
+            tab.state = Some(fresh);
+        }
+        if let Some(state) = tab.state.as_mut() {
+            std::mem::swap(&mut self.live, state);
+        }
     }
 
     /// Take `tab`'s live state back into `Chat` (gh #462), leaving what `self`

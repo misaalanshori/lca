@@ -359,6 +359,46 @@ fn the_article_id_and_the_sidebar_href_agree() {
     }
 }
 
+// Verifies: gh #407 §4.4 - the exported page carries an overridden card's
+// rows in both views (the interface's `HtmlView::cards` snapshot), keyed by
+// call id; a card with no override keeps the generic card.
+#[test]
+fn the_exported_page_carries_an_overridden_card_in_both_views() {
+    let view = HtmlView {
+        cards: BTreeMap::from([(
+            "c-t1".to_string(),
+            lca_protocol::ToolCardViews {
+                collapsed: vec!["COLLAPSED OVERRIDE".to_string()],
+                expanded: vec!["EXPANDED OVERRIDE".to_string(), "second row".to_string()],
+            },
+        )]),
+        ..HtmlView::default()
+    };
+    let html = render(&card_records(), &view);
+    assert!(
+        html.contains("COLLAPSED OVERRIDE"),
+        "the collapsed override rows reach the page"
+    );
+    assert!(
+        html.contains("EXPANDED OVERRIDE\nsecond row"),
+        "the expanded override rows reach the page, joined as lines"
+    );
+    assert_eq!(
+        html.matches("view view-collapsed").count(),
+        2,
+        "both cards keep a collapsed view"
+    );
+    assert_eq!(
+        html.matches("view view-expanded").count(),
+        2,
+        "both cards keep an expanded view"
+    );
+    assert!(
+        html.contains("no such file: missing.rs"),
+        "the un-overridden card keeps its generic body"
+    );
+}
+
 // Verifies: gh #404 slice 1 - every tool card carries **both** views, and opens
 // in the state the interface had at export time: the reader left `shell`
 // collapsed and had `read` open, so exactly that card renders `open` while both

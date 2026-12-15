@@ -145,6 +145,7 @@ pub(super) fn render_entry(
     transformers: &[MarkdownTransformer],
     tuning: &crate::state::DisplayTuning,
     keybindings: &lca_tui::engine::keybindings::KeybindingsManager,
+    card_override: Option<&super::tool_card::Chosen>,
     out: &mut Vec<String>,
 ) -> usize {
     match entry {
@@ -180,7 +181,15 @@ pub(super) fn render_entry(
             out,
         ),
         Entry::Tool { .. } => {
-            render_tool(entry, tools_expanded, width, theme, keybindings, out);
+            render_tool(
+                entry,
+                tools_expanded,
+                width,
+                theme,
+                keybindings,
+                card_override,
+                out,
+            );
             0
         }
         Entry::Notice(text) => {
@@ -551,6 +560,7 @@ fn render_tool(
     width: u16,
     theme: &Theme,
     keybindings: &lca_tui::engine::keybindings::KeybindingsManager,
+    card_override: Option<&super::tool_card::Chosen>,
     out: &mut Vec<String>,
 ) {
     let Entry::Tool {
@@ -575,6 +585,14 @@ fn render_tool(
     let expanded = card_expanded.unwrap_or(expanded);
     let width = width as usize;
     let inner = width.saturating_sub(3).max(1);
+    // Gh #407 §4.4: a renderer's rows replace the card's content wholesale;
+    // the host still owns the framing and the state-tinted band below.
+    if let Some(super::tool_card::Chosen::Rows(tree)) = card_override {
+        let rows = super::tool_card::layout_rows(tree, inner, theme);
+        draw_card(out, &rows, *status, width, theme);
+        return;
+    }
+    let tool_name = name.clone();
     let summary = format_tool_args(name, args);
     let status_text = match status {
         ToolStatus::Ok => (theme.success)(status.label()),
@@ -752,17 +770,43 @@ fn render_tool(
         rows.push((theme.role(Role::Muted))(&line));
     }
 
-    // The card's background is the call's state (pi's `updateDisplay`):
-    // `toolPendingBg` while the call is in flight or its output is still
-    // streaming, the quiet success tint when it settled, the error tint
-    // when it did not (`messages.md` §6).
+    // Gh #407 §4.4: a broken renderer degrades this card to the generic one
+    // and says so once, naming the tool; the transcript never fails.
+    if let Some(super::tool_card::Chosen::Failed {
+        extension,
+        reason,
+        notice: true,
+    }) = card_override
+    {
+        let text = format!(
+            "! {extension}'s renderer for `{tool_name}` failed: {reason} - showing the generic card"
+        );
+        for line in wrap_text_with_ansi(&text, inner.saturating_sub(2).max(1)) {
+            rows.push(format!("  {}", (theme.role(Role::Error))(&line)));
+        }
+    }
+
+    draw_card(out, &rows, *status, width, theme);
+}
+
+/// Frame one tool card's rows in the state-tinted band (pi's `updateDisplay`:
+/// `toolPendingBg` while running, the quiet success tint settled, the error
+/// tint on failure). One helper so an override and the generic card cannot
+/// drift on the frame.
+fn draw_card(
+    out: &mut Vec<String>,
+    rows: &[String],
+    status: ToolStatus,
+    width: usize,
+    theme: &Theme,
+) {
     let bg = theme.bg(match status {
         ToolStatus::Running => Role::ToolPendingBg,
         ToolStatus::Ok => Role::ToolSuccessBg,
         ToolStatus::Error | ToolStatus::Denied | ToolStatus::Timeout => Role::ToolErrorBg,
     });
     out.push(band_row("", width, &bg));
-    for row in &rows {
+    for row in rows {
         out.push(band_row(&format!(" {row}"), width, &bg));
     }
     out.push(band_row("", width, &bg));

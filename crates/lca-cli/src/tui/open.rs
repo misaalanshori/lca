@@ -19,7 +19,7 @@ use lca_core::ExtensionRegistry;
 use lca_permissions::GrantStore;
 use lca_provider::Provider;
 use lca_session::{Session, SessionStore};
-use lca_ui::{RegionInteractor, RegionRenderer};
+use lca_ui::{RegionInteractor, RegionRenderer, ToolCardRenderer};
 
 use crate::lock;
 
@@ -236,6 +236,35 @@ pub(super) fn region_renderer(
                 .collect()
         },
     ) as RegionRenderer)
+}
+
+/// The extension tool-card renderer view (gh #407 §4.4): the same live cell
+/// as [`region_renderer`], so a `/reload` swaps the handles the next card ask
+/// reaches, and a disabled extension leaves its tool's card on the generic
+/// path on the very next paint.
+pub(super) fn tool_card_renderer(
+    registry: Arc<Mutex<Arc<ExtensionRegistry>>>,
+) -> Option<ToolCardRenderer> {
+    Some(std::sync::Arc::new(
+        move |card: &lca_protocol::ToolCard|
+              -> Vec<(String, Result<lca_protocol::WidgetTree, String>)> {
+            let registry = crate::lock(&registry).clone();
+            registry
+                .enabled()
+                .filter_map(|handle| {
+                    let tools = handle.tool_card_tools();
+                    if !tools.iter().any(|tool| tool == &card.tool_name) {
+                        return None;
+                    }
+                    let name = handle.name().to_string();
+                    let answer = handle
+                        .render_tool_card(card)
+                        .unwrap_or_else(|err| Err(err.to_string()));
+                    Some((name, answer))
+                })
+                .collect()
+        },
+    ) as ToolCardRenderer)
 }
 
 /// The extension ui-event router (FR-UI-6's only source). Same live cell as
