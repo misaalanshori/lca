@@ -584,6 +584,11 @@ pub trait ExtensionDispatch: Send + Sync {
     /// session.
     fn set_turn_source(&self, _turns: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
 
+    /// Install the branch-scoped UI-state source (gh #407 §4.7), type-free
+    /// like [`set_turn_source`](Self::set_turn_source): the host wraps it in
+    /// `lca_tools::SharedUiState` and a capable handle downcasts it back.
+    fn set_ui_state_source(&self, _state: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
+
     /// Start-of-turn bookkeeping on the host side: clear the
     /// cancellation `interrupt` left behind, so the next turn's first
     /// call is not pre-cancelled by the previous turn's cancel

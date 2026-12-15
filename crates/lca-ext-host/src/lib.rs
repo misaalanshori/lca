@@ -240,8 +240,14 @@ struct HostState {
     log_limit: usize,
     cap: Arc<Capabilities>,
     dialogs: SharedDialogs,
-    /// The interface's ambient-ui callbacks (gh #407 §4.4).
+    /// The interface's ambient-ui callbacks and session generation (gh #407
+    /// §4.4, §4.7).
     ui_host: lca_protocol::ui::SharedUiHost,
+    /// The session generation **this call began in**, captured by `arm` (gh #407
+    /// §4.7): `request-redraw` and `close-modal` are stamped with it, so a guest
+    /// call that started before a session switch has its delivery dropped rather
+    /// than landing in the next session's interface.
+    ui_generation: u64,
     /// The tool registry surface (gh #77): installed per handle by
     /// the running turn, read by the `tools` import from blocking
     /// threads. Empty outside a turn; the import refuses without it.
@@ -902,6 +908,11 @@ impl Inner {
         // trap (which drops the store without a checkin) can release exactly them.
         self.cap.set_handle_owner(scope.generation());
         store.data_mut().scope = Some(scope);
+        // Gh #407 §4.7: the lease this call's UI deliveries carry. Read here,
+        // at the call boundary, so it is the generation the guest's work started
+        // in - not whatever the interface is on when the guest finally calls
+        // `request-redraw`/`close-modal`.
+        store.data_mut().ui_generation = self.ui_host.generation();
         store
             .set_fuel(self.limits.fuel_per_call)
             .map_err(|err| CallError::InvalidArguments(err.to_string()))?;
@@ -958,6 +969,7 @@ impl Inner {
                 log_limit: self.limits.log_limit_bytes,
                 cap: self.cap.clone(),
                 dialogs: self.dialogs.clone(),
+                ui_generation: self.ui_host.generation(),
                 ui_host: self.ui_host.clone(),
                 trusted: self.trusted.clone(),
                 notices: self.notices.clone(),

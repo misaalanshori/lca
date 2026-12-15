@@ -7,6 +7,31 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **An extension's UI now dies with its session: a generation guard, branch-scoped
+  widget state, and a lease for async work** (gh #407 §4.7). Three rules, one
+  counter:
+  - **The generation guard.** The interface's UI host carries a session UI
+    generation, bumped on every session switch, `/tree` branch jump, `/reload`
+    and exit. `request-redraw` and `close-modal` are stamped with the generation
+    the guest's call began in, and a delivery from an older generation is dropped
+    - so a late result from the session the reader left cannot close the modal the
+    new session has open or wake the loop for it.
+  - **Branch-scoped widget state.** `lca:host/ui` gains `read-state`/`write-state`:
+    a widget's state is an extension's `ui-state` `custom` record in the session
+    log, folded latest-wins over the **active branch** (ancestry from the tip,
+    compaction unsuppressed). Write on a branch, jump in `/tree`, and the state
+    time-travels with the branch; a widget with no record reads `none` and starts
+    empty; `write-state(key, none)` clears.
+  - **The refresh lease, with no new registry.** `lca:host/ui.session-generation()`
+    is the lease: a poll or watcher keeps the value it started in and stops when
+    it moves. One bump revokes every lease taken before it; a tick that runs
+    anyway has its redraw dropped, and stopping releases the timer or thread.
+
+  The audit found `ui_events` needs nothing: it runs synchronously on the loop
+  thread, so a session switch cannot interleave with it. The hole was the async
+  channel, which had no session concept at all. `wit/CHANGELOG.md` records the
+  additive imports; `docs/extension-authoring.md` states what an author must do.
+
 - **A nested checklist row carries its own measured cost, and the parent states its
   nested-model spend** (gh #404 slice 3). Each child row of a parent card now shows
   the time that child took (`1.2s`), right-aligned, taken from the child's own

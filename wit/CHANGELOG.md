@@ -16,6 +16,37 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
+### gh #407 §4.7: the `ui` world's session lifecycle
+
+`lca:host/ui` gains three additions, and `request-redraw`/`close-modal` gain a
+contract they always wanted:
+
+- **`session-generation() -> u64`** - a counter the host bumps whenever what an
+  extension's UI is *of* changes: a session switch, a `/tree` branch jump,
+  `/reload`, or the interface exiting. An extension that caches session-keyed
+  state compares against the value it cached; a poll or watcher checks it each
+  tick and stops when it moves - the **refresh lease**, with no new registry:
+  the value is the lease and one bump revokes every one of them.
+- **`read-state(key) -> option<string>`** and **`write-state(key, value:
+  option<string>) -> result<_, error>`** - the extension's **branch-scoped
+  widget state**, persisted as a `ui-state` `custom` record in the session log
+  and folded latest-wins over the *active branch* (compaction unsuppressed). A
+  write on one branch is invisible after a `/tree` jump and returns after
+  jumping back; `none` clears; a widget with no record reads `none` and starts
+  empty. Keys follow the `state` bag's identifier rule; values are capped at
+  64 KiB.
+- **`request-redraw` and `close-modal` are stamped with the generation their
+  call began in.** A guest call that started before a session switch has its
+  delivery dropped by the host, so a stale `close-modal` can never close the
+  new session's modal. A guest needs no code for this.
+
+**What an author must do.** Nothing to keep loading (`ui-example` and every
+other `ui` guest loads unchanged). To make a widget's state survive `/resume`
+and `/tree`: keep it with `write-state` on change and read it with `read-state`
+when `session-generation()` differs from the one you last rendered for. To keep
+a long poll or watcher from outliving its session: hold the generation you
+started in and stop when it moves.
+
 ### gh #407 §4.4: the ambient regions and their two imports
 
 The `ui` world's two host imports, `request-redraw` and `close-modal`, were

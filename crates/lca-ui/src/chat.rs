@@ -710,6 +710,15 @@ impl Chat {
         records: &[Record],
         attachment: Option<&crate::state::LoadAttachment>,
     ) {
+        // Gh #407 §4.7: a session switch or a `/tree` branch jump begins a new UI
+        // generation, and that one bump **revokes every lease** taken before it
+        // (the cell's counter is the whole registry; there is no list to walk).
+        // Every path that replaces the transcript wholesale - `/resume`, a tab
+        // switch, `/fork`, a branch jump, startup's first load - comes through
+        // here, so an extension's late async result (a `request-redraw` or
+        // `close-modal` stamped with the old generation) is dropped instead of
+        // landing in the session the reader moved to.
+        self.world.options.ui_host.begin_session();
         // Gh #409 §4.1b: the mode **and the plan** travel with the session's
         // records. The mode record gates the assistant messages that carry the
         // plan and its markers; no entry is off, which is also what a fresh
@@ -939,6 +948,12 @@ pub(crate) mod tests_support;
 #[cfg(test)]
 #[path = "usage_tests.rs"]
 mod usage_tests;
+// Gh #407 §4.7: the extension UI lifecycle rows - the session generation, the
+// lease revocation on switch and /reload, and the late result that changes
+// nothing.
+#[cfg(test)]
+#[path = "chat_ui_lifecycle_tests.rs"]
+mod ui_lifecycle_tests;
 
 /// The caret's paint decision for rows outside this crate (gh #371 bug 4): a
 /// wrapper, not a `pub use`, because `chat_focus::paint_caret` is `pub(crate)` -

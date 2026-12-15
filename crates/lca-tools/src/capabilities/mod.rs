@@ -55,6 +55,9 @@ mod tls;
 mod traits;
 #[cfg(test)]
 mod turn_feed_tests;
+#[cfg(test)]
+#[path = "ui_state_tests.rs"]
+mod ui_state_tests;
 
 pub use oauth_page::{decode_query_component, loopback_oauth_page, parse_callback_query};
 use tls::proxied_stack;
@@ -83,7 +86,7 @@ pub use model::{
     BrowserOpener, CapabilityGrants, Denial, FlowId, MAX_FEED_TEXT, MAX_OAUTH_FLOW_HOSTS,
     MAX_TURN_TEXT, MAX_TURNS, RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES,
     RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES,
-    SharedTurns, TurnMessage, TurnSource, default_user_agent,
+    SharedTurns, SharedUiState, TurnMessage, TurnSource, UiStateSource, default_user_agent,
 };
 pub(crate) use model::{
     clamp_turn_text, collect_resources, lock, resolve_addrs, resource_relative, resource_under,
@@ -386,6 +389,9 @@ pub struct Capabilities {
     /// only gate is the numeric one - [`MAX_TURNS`] and [`MAX_TURN_TEXT`].
     /// Empty until installed, which is honest for a host with no session.
     turns: Arc<Mutex<Option<Arc<dyn TurnSource>>>>,
+    /// The session's branch-scoped UI state, when the host has installed a
+    /// source (gh #407 §4.7): the `ui` world's `read-state`/`write-state`.
+    ui_state: Arc<Mutex<Option<Arc<dyn UiStateSource>>>>,
     /// The session's file-freshness record (gh #628). A bare engine starts with
     /// its **own** tracker and the gate off (what an extension write did before
     /// the gate existed, gh #436); the host injects the session's instance with
@@ -457,6 +463,7 @@ impl Capabilities {
             next_flow: std::sync::atomic::AtomicU32::new(1),
             resources: ResourceSource::None,
             turns: Arc::new(Mutex::new(None)),
+            ui_state: Arc::new(Mutex::new(None)),
             freshness: Arc::new(crate::freshness::FileFreshnessTracker::new(false)),
         }
     }
@@ -619,6 +626,61 @@ impl Capabilities {
     /// store and installs one source per session; the import answers through it.
     pub fn set_turn_source(&self, source: Arc<dyn TurnSource>) {
         *lock(&self.turns) = Some(source);
+    }
+
+    /// Install the branch-scoped UI-state source (gh #407 §4.7) every `ui`
+    /// render and interaction reads through.
+    pub fn set_ui_state_source(&self, source: Arc<dyn UiStateSource>) {
+        *lock(&self.ui_state) = Some(source);
+    }
+
+    /// The active branch's UI state for `(self.name(), key)` (gh #407 §4.7).
+    ///
+    /// `None` for no record, for a cleared key, or when no source is installed
+    /// (a host with no session): a widget starts empty, never failed. A key
+    /// outside the identifier rule answers `None` too - the write side refuses
+    /// it, so nobody can have written one.
+    pub fn read_ui_state(&self, key: &str) -> Option<String> {
+        if !lca_protocol::ui_state::valid_key(key) {
+            return None;
+        }
+        let source = lock(&self.ui_state).clone()?;
+        source.read(&self.name, key)
+    }
+
+    /// Persist `key`'s value for this extension on the active branch (gh #407
+    /// §4.7). `None` writes a tombstone that clears it.
+    ///
+    /// Key and value are checked **here**, at the boundary, with the same rule
+    /// the `state` bag applies: a key is an identifier, and a value is bounded
+    /// because the session log is append-only.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::Invalid`] for a bad key or an oversized value,
+    /// [`CapabilityError::Io`] when the append itself fails (no session open, a
+    /// store error).
+    pub fn write_ui_state(&self, key: &str, value: Option<&str>) -> Result<(), CapabilityError> {
+        if !lca_protocol::ui_state::valid_key(key) {
+            return Err(CapabilityError::Invalid(format!(
+                "ui state key `{key}` is not a safe identifier (1-200 ASCII letters, digits, `.`, `_`, `-`, not starting with `.`)"
+            )));
+        }
+        if let Some(value) = value
+            && value.len() > lca_protocol::ui_state::UI_STATE_VALUE_MAX
+        {
+            return Err(CapabilityError::Invalid(format!(
+                "ui state value is {} bytes; the cap is {} bytes",
+                value.len(),
+                lca_protocol::ui_state::UI_STATE_VALUE_MAX
+            )));
+        }
+        let source = lock(&self.ui_state).clone().ok_or_else(|| {
+            CapabilityError::Io("this host has no session to store UI state in".to_string())
+        })?;
+        source
+            .write(&self.name, key, value)
+            .map_err(CapabilityError::Io)
     }
 
     /// The session's most recent display turns (gh #354, ADR-0052), clamped to

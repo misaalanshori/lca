@@ -307,3 +307,102 @@ fn export_carries_meta_records_and_no_extra_state() {
         assert!(value.get(key).is_none(), "{key} never exported");
     }
 }
+
+// Verifies: gh #407 §4.7 - **a widget's state reconstructs for the branch after
+// a `/tree` jump.** A `custom` `ui-state` record written on one branch reads back
+// after jumping away and back, the other branch's write is invisible while the
+// reader is on this one, and a compaction on the branch cannot hide the state (it
+// is not conversation). Read over `branch_records`, the same list the extension
+// host folds for `lca:host/ui.read-state`.
+#[test]
+fn a_widgets_state_reconstructs_for_the_branch_after_a_tree_jump() {
+    fn ui_state(id: &str, value: &str) -> Record {
+        Record::Custom {
+            v: 1,
+            ts: 1,
+            id: id.to_string(),
+            parent: None,
+            custom_type: lca_protocol::ui_state::UI_STATE_RECORD.to_string(),
+            data: lca_protocol::ui_state::record_data("todo", "todos", Some(value)),
+        }
+    }
+    let store = store("branch-ui-state");
+    let project = scratch("branch-ui-state-project");
+    let session = store.create_session(&project, "test").expect("create");
+    store
+        .append(&session, user_record("r1", "first"))
+        .expect("r1");
+    store
+        .append(&session, ui_state("s-a", "alpha"))
+        .expect("s-a");
+    store
+        .append(&session, user_record("r3", "on branch A"))
+        .expect("r3");
+
+    let state = |store: &lca_session::SessionStore| {
+        let records = store.branch_records(&session).expect("branch records");
+        lca_protocol::ui_state::branch_state(&records, "todo", "todos")
+    };
+    assert_eq!(state(&store).as_deref(), Some("alpha"), "branch A's state");
+
+    // `/tree` back to r1: the abandoned path's write is not on this branch.
+    store.branch_at(&session, "r1").expect("branch");
+    assert_eq!(
+        state(&store),
+        None,
+        "a fresh branch starts with no widget state, not the abandoned one"
+    );
+    store
+        .append(&session, ui_state("s-b", "beta"))
+        .expect("s-b");
+    store
+        .append(&session, user_record("r5", "on branch B"))
+        .expect("r5");
+    assert_eq!(state(&store).as_deref(), Some("beta"), "branch B's state");
+
+    // A compaction on branch B must not hide the widget's state from the fold.
+    store
+        .append(
+            &session,
+            Record::Compaction {
+                v: 1,
+                ts: 2,
+                id: "k1".to_string(),
+                parent: None,
+                replaced_from: "r1".to_string(),
+                replaced_to: "r5".to_string(),
+                first_kept_id: "r5".to_string(),
+                summary: "compacted".to_string(),
+                strategy: "default".to_string(),
+                usage: None,
+                read_files: Vec::new(),
+                modified_files: Vec::new(),
+                system_prompt: None,
+            },
+        )
+        .expect("compaction");
+    assert_eq!(
+        state(&store).as_deref(),
+        Some("beta"),
+        "a compaction does not forget the branch's widget state"
+    );
+    let display = store
+        .read_with(&session, lca_session::ViewMode::Display)
+        .expect("display");
+    assert!(
+        !display
+            .records
+            .iter()
+            .any(|record| record.id() == Some("s-b")),
+        "the display view does suppress what the compaction replaced"
+    );
+
+    // Jump back to branch A: its state is the one it had, unaffected by B's
+    // writes and the compaction made elsewhere.
+    store.branch_at(&session, "s-a").expect("branch back");
+    assert_eq!(
+        state(&store).as_deref(),
+        Some("alpha"),
+        "the widget time-travels with the branch"
+    );
+}

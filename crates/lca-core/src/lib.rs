@@ -24,6 +24,7 @@ mod quota;
 mod registry;
 mod turn;
 mod turns;
+mod ui_state;
 
 pub mod ext_provider;
 pub mod pricing;
@@ -43,6 +44,7 @@ pub use registry::{
 };
 pub use turn::{catalog_context_window, effective_context_window};
 pub use turns::{StoreTurns, recent_turns};
+pub use ui_state::StoreUiState;
 // The turn types live in the protocol layer so the interface and the
 // embedding SDK can render them without depending on this crate.
 pub use lca_protocol::{StopReason, TurnEvent, TurnOutcome, TurnStatus};

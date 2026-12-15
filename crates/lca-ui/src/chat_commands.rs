@@ -455,6 +455,11 @@ impl Chat {
                     return Action::Continue;
                 };
                 let report = reload();
+                // Gh #407 §4.7: `/reload` replaces the registry, so every lease
+                // an old extension instance held is revoked with it - a poll or
+                // watcher from the replaced handle must not keep painting, and a
+                // delivery it stamped is dropped by the same bump.
+                self.world.options.ui_host.begin_session();
                 // gh #233: a rebuilt registry offers a new catalog.
                 self.invalidate_models();
                 // Interface-owned state refreshes here; the host did

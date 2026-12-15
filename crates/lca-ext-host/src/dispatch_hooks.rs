@@ -450,6 +450,14 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         }
     }
 
+    /// Install the branch-scoped UI-state source (gh #407 §4.7). Anything else
+    /// downcasts to nothing and is ignored, like the turn feed above.
+    fn set_ui_state_source(&self, state: &Arc<dyn std::any::Any + Send + Sync>) {
+        if let Ok(shared) = state.clone().downcast::<lca_tools::SharedUiState>() {
+            self.inner.cap.set_ui_state_source(shared.0.clone());
+        }
+    }
+
     fn turn_started(&self) {
         // Gh #627: the boundary owns **the turn's own** cancellation record and
         // nothing else. A call's scope clears itself when the call ends, so

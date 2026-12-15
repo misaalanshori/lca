@@ -27,6 +27,7 @@ pub mod stream_failure;
 pub mod tool;
 pub mod turn;
 pub mod ui;
+pub mod ui_state;
 pub mod usage;
 /// Streaming UTF-8 decoding (gh #405 gap 4): hold a split codepoint, keep text valid.
 pub mod utf8;

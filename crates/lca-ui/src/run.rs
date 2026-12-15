@@ -1075,6 +1075,10 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
     };
 
     turns.shutdown(&mut chat);
+    // Gh #407 §4.7: the interface is going away, so every lease dies with it: a
+    // guest's async work that resolves after this finds no generation to match,
+    // which is the exit arm of "revoked on session switch, /reload or exit".
+    chat.world.options.ui_host.begin_session();
     // Gh #403 gap 4: **dispose before touching the terminal.** The writes below are
     // gated at `raw_write`, so this is about not *trying*: a dead fd must not be left
     // to `drain_input` (which would spin on `POLLHUP` for its full window) and the

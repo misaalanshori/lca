@@ -14,6 +14,7 @@ use lca_tools::dialog_gate as gate;
 pub use lca_tools::without_dialogs;
 
 use lca_ext_abi::host::tool::lca::host::ui_dialogs::{Answer, Pick, Question};
+use lca_protocol::CapabilityError;
 
 /// The `ui-dialogs` import (gh #124/gh #172): through the session's
 /// live slot, or the denied values with nothing installed (the
@@ -233,12 +234,59 @@ impl lca_ext_abi::host::tool_catalog::lca::host::tools::Host for HostState {
 /// anyway and a per-frame request is gh #389's bug. Coalescing belongs to the
 /// interface's frame scheduler, so ten requests in one tick are one frame.
 impl lca_ext_abi::host::ui::lca::host::ui::Host for HostState {
+    /// Gh #407 §4.7: stamped with the session generation this **call** began in
+    /// (`arm` captured it). A guest's async work that started before the reader
+    /// switched sessions, jumped branches or reloaded has its ask dropped here
+    /// instead of waking the new session's interface.
     fn request_redraw(&mut self) {
-        self.ui_host.request_redraw();
+        self.ui_host.request_redraw_from(self.ui_generation);
     }
 
+    /// Stamped like `request_redraw`: a stale `close-modal` must never close the
+    /// modal the *new* session has open.
     fn close_modal(&mut self) {
-        self.ui_host.close_modal();
+        self.ui_host.close_modal_from(self.ui_generation);
+    }
+
+    /// The current session UI generation: the lease an extension checks before
+    /// reusing session-keyed state, and before its own long poll keeps going.
+    fn session_generation(&mut self) -> u64 {
+        self.ui_host.generation()
+    }
+
+    /// The active branch's stored value for this extension's `key` (gh #407
+    /// §4.7). `none` when there is no record, or when the newest write cleared
+    /// it: a widget starts empty, never failed.
+    fn read_state(&mut self, key: String) -> Option<String> {
+        self.cap.read_ui_state(&key)
+    }
+
+    /// Persist this extension's widget state for `key` into the session log on
+    /// the active branch; `value: none` clears it.
+    fn write_state(
+        &mut self,
+        key: String,
+        value: Option<String>,
+    ) -> Result<(), lca_ext_abi::host::ui::lca::host::ui::Error> {
+        self.cap
+            .write_ui_state(&key, value.as_deref())
+            .map_err(ui_state_error)
+    }
+}
+
+/// One capability refusal as the `ui` import's error: the key/value rule is
+/// `invalid`, a missing grant or session is `permission`, and the store's own
+/// refusal is `io` - the same three-way shape the `state` bag uses.
+fn ui_state_error(err: CapabilityError) -> lca_ext_abi::host::ui::lca::host::ui::Error {
+    use lca_ext_abi::host::ui::lca::host::ui::Error as E;
+    match err {
+        CapabilityError::Invalid(detail) => E::Invalid(detail),
+        CapabilityError::Permission(detail) | CapabilityError::NotGranted(detail) => {
+            E::Permission(detail)
+        }
+        CapabilityError::NotFound(detail)
+        | CapabilityError::Io(detail)
+        | CapabilityError::Timeout(detail) => E::Io(detail),
     }
 }
 

@@ -484,7 +484,7 @@ Grants the right to render in named regions. See ADR-0003 for the rendering mode
 regions = ["status-line", "panel"]
 ```
 
-Import interface: `lca:host/ui`. Functions to request a redraw and to close a modal the extension opened. Rendering itself is an export on the extension, not an import.
+Import interface: `lca:host/ui`: `request-redraw` and `close-modal` (the two push imports, stamped with the session generation their call began in so a stale delivery is dropped), `session-generation` (the session UI generation: the refresh lease and the "re-read your state" signal), and `read-state`/`write-state` (the branch-scoped widget state, persisted as `ui-state` `custom` records in the session log and folded over the active branch). Rendering itself is an export on the extension, not an import; `docs/extension-authoring.md` carries the three lifecycle rules.
 
 Host dialogs (`lca:host/ui-dialogs`: `confirm`, `select`, `input`, `editor`, `notify`, `questionnaire`) need no `ui` grant: every question is its own consent on host chrome. The widget vocabulary is `text`, `styled-text`, `markdown`, `button`, `table`, `scroll-container`, `image`, `boxed` (title, border role, background tint), `row`, `column`, `spinner`, `progress`, `keyvalue`. Clicks map on the modal and panel regions; footer and status-line stay display-only.
 

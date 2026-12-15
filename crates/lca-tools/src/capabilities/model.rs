@@ -182,6 +182,34 @@ pub trait TurnSource: Send + Sync {
     fn recent_turns(&self, max_turns: usize) -> Vec<Vec<TurnMessage>>;
 }
 
+/// The session's branch-scoped **UI state** (gh #407 §4.7): what an extension's
+/// widget persists into the session log, read back for the active branch.
+///
+/// The peer of [`TurnSource`] for the `ui` capability: implemented by the host
+/// that owns the store (over the same store the transcript reads), installed
+/// into every extension's capability engine when the registry is built. The
+/// engine above the trait validates keys and values; this trait answers what an
+/// honest host has.
+pub trait UiStateSource: Send + Sync {
+    /// The active branch's value for `key` as `extension` wrote it, or `None`
+    /// when it has none (never written, or cleared by a tombstone).
+    fn read(&self, extension: &str, key: &str) -> Option<String>;
+    /// Append `extension`'s write of `key` to the active session. `None` is a
+    /// tombstone that clears the key.
+    ///
+    /// # Errors
+    ///
+    /// A sentence naming why the write could not land (no session open, the
+    /// store refused the append).
+    fn write(&self, extension: &str, key: &str, value: Option<&str>) -> Result<(), String>;
+}
+
+/// A [`UiStateSource`] behind a type-free boundary, the way [`SharedTurns`] is:
+/// the extension-dispatch trait cannot name this crate, so the host wraps the
+/// `Arc` in this sized carrier and the capability engine downcasts it back.
+#[derive(Clone)]
+pub struct SharedUiState(pub Arc<dyn UiStateSource>);
+
 /// One message of the turn feed: the session's own, flattened the way the ABI's
 /// `lca:host/types.message` record carries it (one text string, the tool calls,
 /// the call this answers).

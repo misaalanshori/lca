@@ -466,6 +466,20 @@ pub(super) fn load_registry(
         flags,
         freshness,
     );
+    // Gh #407 §4.7: the branch-scoped UI-state source a `ui` render or
+    // interaction reads and writes through `lca:host/ui.read-state` /
+    // `write-state`. Installed here - at registry build AND at `/reload`,
+    // because the loop pulls regions on any frame and a UI event can arrive
+    // outside the command seam - and over the live session cell, so `/resume`,
+    // `/tabs` and a `/tree` jump all answer for wherever the reader is without
+    // reinstalling anything.
+    let ui_state: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(lca_tools::SharedUiState(Arc::new(
+            lca_core::StoreUiState::new(store.clone(), session_cell.clone()),
+        )));
+    for handle in registry.handles() {
+        handle.set_ui_state_source(&ui_state);
+    }
     (registry, manager, warnings)
 }
 

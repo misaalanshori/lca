@@ -40,7 +40,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Chrome replacement: header/footer regions, custom modal, editor-component override | partial | regions and `ExtensionModal` exist; an editor-component override does not | a `setEditorComponent`-shaped seam in `overlay_stack.rs` |
 | Focus batons (`unfocus({target})`) for composed inputs | absent | no `unfocus` in `crates/lca-ui/src/overlay_stack.rs` | the overlay stack's focus API |
 | Shared shell + idempotent `finish()` (dispose before resolve) | done | `every_dialog_draws_the_same_frame`, `the_shell_list_covers_every_dialog_the_tree_has`, `overlays::finish` | — |
-| Extension UI lifecycle: session-generation guard, branch-scoped widget records, leases | absent | no `generation` in `chat_hub.rs`/`state.rs`; extension state is `custom` records but no per-branch reconstruction row exists | `crates/lca-ui/src/chat_hub.rs`, a lease on `ui_events` |
+| Extension UI lifecycle: session-generation guard, branch-scoped widget records, leases | done | `a_late_ui_result_from_the_previous_session_changes_nothing`, `a_session_switch_revokes_every_lease`, `a_reload_revokes_every_lease`, `a_revoked_lease_callback_does_nothing_and_releases_its_timer`, `a_widgets_state_reconstructs_for_the_branch_after_a_tree_jump` (session + core), `a_widget_with_no_record_starts_empty_not_failed` | the generation is `SharedUiHost`'s counter (bumped in `Chat::load_records`, `/reload`, loop exit), `request-redraw`/`close-modal` are stamped with the call's generation at `arm`, and `lca:host/ui` carries `session-generation`/`read-state`/`write-state` over `ui-state` `custom` records; `ui_events` needs no lease because it runs synchronously on the loop thread |
 | RPC bridge: `extension_ui_request`/`extension_ui_response`, stray-response refusal | done | `a_headless_select_emits_a_request_and_resolves_from_the_response`, `a_stray_response_is_refused_by_name_and_the_turn_carries_on` | ambient fire-and-forget (`setTitle`/`setEditorText`) is not in the request set |
 | Draft-return rule (`setEditorText`, never auto-submit) | done | `fork_choice_switches_and_restores_the_text`, `CommandEffect::InsertText` | — |
 
@@ -194,9 +194,9 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   navigation) and the slice-3 commit (nested micro-costs, the hub download race
   and the MCP warning gate).
 - **Partial with a named next step** (the ones a brief can aim at directly):
-  #407's `!` interactive detector, tool-renderer overrides, focus batons and
-  lifecycle leases; #397's theme pairs, package grouping and hot-reload; #395's
-  2-line rows and colour coding.
+  #407's `!` interactive detector, tool-renderer overrides and focus batons (the
+  animation budget and the UI lifecycle leases are landed); #397's theme pairs,
+  package grouping and hot-reload; #395's 2-line rows and colour coding.
 
 ## The next two, in order
 

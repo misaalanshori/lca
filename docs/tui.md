@@ -330,6 +330,12 @@ Two properties make the question safe rather than merely careful:
   naming the session, why, and how long it holds (until that tab is switched away
   or closed). A **fork** of an open session is its own session and deletes normally.
 
+## A widget's state belongs to the branch (gh #407 §4.7)
+
+An extension's widget state (a todo list, a chosen mode, a badge's count) is persisted **in the session log**, not in the extension's own bag, so it follows the conversation rather than the machine. Jump branches in `/tree` and the widget time-travels: the state written on the branch you land on is the state you see, a branch that never wrote any starts empty, and jumping back shows what that branch had. `/resume` shows the session's own branch state, and a compaction does not forget it (a widget's state is not conversation, so suppressing the range must not hide it).
+
+What the reader sees: an extension modal the *old* session opened is never closed by the old session's late work, and an extension whose async result lands after a session switch simply shows nothing new - the switch revoked its lease. The instance is one counter on the interface's UI host, bumped on every session switch, `/tree` jump, `/reload` and exit; the record shape is `ui-state` (`docs/session-log-format.md`), and the author-facing rules are in `docs/extension-authoring.md`.
+
 ## `/mcp`: a destructive action asks twice, and the safe answer is one key away (gh #404 slice 3)
 
 `/mcp`'s detail screen runs a reversible action on one `Enter` (reconnect, exposure,

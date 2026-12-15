@@ -48,6 +48,23 @@ impl SessionStore {
         Ok(live_path(outcome.records).0)
     }
 
+    /// The records on this session's **active branch**, oldest first, with forks
+    /// and `/tree` branch jumps followed and **compaction unsuppressed**
+    /// (gh #407 §4.7).
+    ///
+    /// This is the list a branch-scoped extension widget state is folded over
+    /// ([`lca_protocol::ui_state::branch_state`]): the ancestry walk from the tip
+    /// is what makes a state write on one branch invisible while the reader is
+    /// on another and visible again after jumping back, and *unsuppressed* is
+    /// why it is not the display view - a compaction replaces conversation, and a
+    /// widget's saved state is not conversation, so a compacted session must not
+    /// silently forget its widgets. Wider than audit on purpose: audit is the
+    /// whole file, sibling branches included, and a branch-scoped read must never
+    /// see a sibling's write.
+    pub fn branch_records(&self, session: &Session) -> Result<Vec<Record>> {
+        self.live_records(session)
+    }
+
     /// All raw records of this session and its ancestors, forks followed:
     /// the ancestors stop at the fork point, and the child's own
     /// `session-start` is dropped once a parent contributed history.

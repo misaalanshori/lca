@@ -713,6 +713,28 @@ The `ui` world renders. It returns a widget tree for a named region: text spans,
 
 **A badge, a HUD, and the redraw rule (gh #407 §4.4).** `status-line` is one segment in the footer's reserved status row (below the editor, beside the native figures); `footer` is at most three rows in total, in the fixed part of the dock above the editor. Both are display-only, so the key that changes them belongs to `panel` or `modal`. Keep the state in the extension, answer `render(region)` from it, and let the host's **per-frame pull** do the rest: a key that flips a mode needs no notification at all, because the next frame asks again. The one case that needs `lca:host/ui.request-redraw()` is async work that lands *between* frames (a fetch, a child process, a watcher); it asks for a frame, the interface coalesces it, and ten calls in one tick are one frame. Never call it from `render`, and never call it per frame - the pull already happened. Return `none` rather than empty text when there is nothing to say: the status row is native chrome and stays reserved (gh #388), while the `footer` slots return to the transcript. The host caps and elides both regions itself, so a guest that returns five rows or a 200-column line loses the excess rather than growing the dock.
 
+**Async UI work, widget state and the session lease (gh #407 §4.7).** Three rules keep an extension's UI from outliving the session it was drawn for.
+
+*The generation guard.* `lca:host/ui.session-generation()` is a counter the host bumps whenever what your UI is *of* changes: a session switch (`/resume`, a tab switch, `/fork`), a `/tree` branch jump, `/reload`, or the interface exiting. Read it once when you start a long call or an async fetch, and compare before you act on the result: if it moved, drop the result silently - the reader is somewhere else. The host enforces the same rule on the two push imports: `request-redraw()` and `close-modal()` are **stamped with the generation your call began in**, so a call that started before a switch has its delivery dropped. A late `close-modal` therefore never closes the modal the *new* session has open, and you need no code for that half.
+
+*The widget record (branch-scoped state).* State that belongs to *this conversation* - a todo list, a chosen mode, a badge's count - does not go in `lca:host/state` (that bag is per extension and per machine, and survives a restart). Persist it with `lca:host/ui.write-state(key, value)`: one `ui-state` `custom` record is appended to the session log on the branch you are on, and `read-state(key)` returns the newest value **on the active branch** - the ancestry from the session tip with forks and `/tree` jumps followed, and *not* suppressed by compaction (a widget's state is not conversation, so a compaction must not forget it). That makes the widget time-travel with the branch: write `"alpha"` on one branch, jump to another, and `read-state` there is `none` until you write again; jump back and `"alpha"` is what you read. `write-state(key, none)` appends a tombstone that clears the key. A widget with no record reads `none`: start empty, never fail. Keys are identifiers (1-200 ASCII letters, digits, `.`, `_`, `-`, not starting with `.`, the `state` bag's rule) and values are capped at 64 KiB, because the log is append-only.
+
+*A lease, for anything that polls.* There is no separate lease object to create: the generation **is** the lease. A poll, a watcher or a subscription that ticks repeatedly keeps the `session-generation()` it was started in and checks it at the top of every tick:
+
+```rust
+let lease = lca::host::ui::session_generation();
+loop {
+    if lca::host::ui::session_generation() != lease {
+        break; // the session moved on: stop the timer and let the thread end
+    }
+    // ... do the work, then:
+    lca::host::ui::request_redraw();
+    sleep(interval);
+}
+```
+
+One switch, one `/reload` or one exit bumps the counter, so **every** lease taken before it is dead at once - the host walks no list, because the counter is the whole registry. A tick that runs anyway has its `request-redraw` dropped (see the guard above); stopping on the generation is what releases the timer or the thread so nothing is left ticking behind the reader.
+
 Interaction arrives through the `interaction` export of the same `ui` world (it is not a world of its own): keys, submissions, and dismissals as before, plus mouse - `click-widget(id)` for a declared button, `click(col, row)` relative to the region's content origin, and `scroll(+1/-1)` for the wheel. Clicks map on the modal and panel regions; the footer and status-line regions stay display-only (their rows pack native and extension statuses together, so a cell cannot name one owner). Input of every kind goes to the first extension registered for the region.
 
 For questions, do not build a modal: call `lca:host/ui-dialogs` (`confirm`, `select`, `input`, `editor` for several lines of text, `notify`, and `questionnaire` for several questions at once) from a tool or a hook and the host asks on its native chrome. No capability grant is needed - each question is its own consent, answered on host chrome the extension cannot forge. `render`, `interaction`, and command `invoke` run on the interface thread, so a dialog there is refused with a message instead of deadlocking; ask from tools and hooks. Headless answers the denied values (`false`/`None`, notify dropped) without asking

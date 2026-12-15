@@ -436,12 +436,21 @@ pub struct SharedUiHost {
     inner: std::sync::Arc<std::sync::Mutex<UiHostCallbacks>>,
 }
 
-/// The installed callbacks. `None` is "nobody is listening", which is a
-/// normal state rather than an error.
+/// The installed callbacks and the session generation (gh #407 §4.7).
+///
+/// `None` is "nobody is listening", which is a normal state rather than an
+/// error. The generation is the **session's UI generation**: one counter the
+/// interface bumps whenever what an extension's UI is *of* changes (a session
+/// switch, a `/tree` branch jump, `/reload`, exit). A delivery stamped with an
+/// older generation is a late result from the session the reader left, and it is
+/// dropped here, before any callback runs - so a stale `close-modal` cannot
+/// close the new session's modal and a stale `request-redraw` cannot wake the
+/// loop for nothing.
 #[derive(Default)]
 struct UiHostCallbacks {
     redraw: Option<UiCallback>,
     close_modal: Option<UiCallback>,
+    generation: u64,
 }
 
 impl std::fmt::Debug for SharedUiHost {
@@ -469,31 +478,149 @@ impl SharedUiHost {
         self.lock().close_modal = Some(callback);
     }
 
-    /// The guest asked for a frame. No-op when no interface is mounted.
-    pub fn request_redraw(&self) {
-        let callback = self
-            .lock()
-            .redraw
-            .clone()
-            .unwrap_or_else(|| std::sync::Arc::new(|| {}));
-        callback();
+    /// The current session UI generation (gh #407 §4.7).
+    ///
+    /// A caller that starts async UI work reads it once and keeps it - or,
+    /// better, holds a [`UiLease`], which is this value already bound to the
+    /// cell.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.lock().generation
     }
 
-    /// The guest asked to close the modal it opened. No-op when no
-    /// interface is mounted.
+    /// A new session (or branch, or extension load set) is now the one the UI
+    /// belongs to: bump the generation, which **revokes every lease** taken
+    /// before this call. Returns the new generation.
+    ///
+    /// The interface calls this on every session switch, `/tree` branch jump,
+    /// `/reload` and at exit. It is one increment: there is no list of leases to
+    /// walk, because a lease *is* a generation value compared against this one -
+    /// the same single-owner shape the interface's registry cell uses.
+    pub fn begin_session(&self) -> u64 {
+        let mut callbacks = self.lock();
+        callbacks.generation = callbacks.generation.wrapping_add(1);
+        callbacks.generation
+    }
+
+    /// A lease on the current session, for async UI work that must not outlive
+    /// it. See [`UiLease`].
+    #[must_use]
+    pub fn lease(&self) -> UiLease {
+        UiLease {
+            host: self.clone(),
+            generation: self.generation(),
+        }
+    }
+
+    /// The guest asked for a frame, on behalf of the current session. No-op
+    /// when no interface is mounted.
+    pub fn request_redraw(&self) {
+        let generation = self.generation();
+        self.request_redraw_from(generation);
+    }
+
+    /// The guest asked to close the modal it opened, on behalf of the current
+    /// session. No-op when no interface is mounted.
     pub fn close_modal(&self) {
-        let callback = self
-            .lock()
-            .close_modal
-            .clone()
-            .unwrap_or_else(|| std::sync::Arc::new(|| {}));
-        callback();
+        let generation = self.generation();
+        self.close_modal_from(generation);
+    }
+
+    /// [`request_redraw`](Self::request_redraw) stamped with the session the
+    /// ask **belongs to** (the generation the caller saw when its work began).
+    ///
+    /// `false` means the ask was dropped because the session moved on - a late
+    /// result from generation N arriving in N+1 changes nothing.
+    pub fn request_redraw_from(&self, generation: u64) -> bool {
+        let callback = {
+            let callbacks = self.lock();
+            if callbacks.generation != generation {
+                return false;
+            }
+            callbacks.redraw.clone()
+        };
+        if let Some(callback) = callback {
+            callback();
+        }
+        true
+    }
+
+    /// [`close_modal`](Self::close_modal) stamped with the session it belongs
+    /// to: `false` when the generation is stale and nothing was closed.
+    pub fn close_modal_from(&self, generation: u64) -> bool {
+        let callback = {
+            let callbacks = self.lock();
+            if callbacks.generation != generation {
+                return false;
+            }
+            callbacks.close_modal.clone()
+        };
+        if let Some(callback) = callback {
+            callback();
+        }
+        true
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, UiHostCallbacks> {
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// One async UI producer's **session lease** (gh #407 §4.7): a handle on the
+/// [`SharedUiHost`] cell stamped with the session generation it was taken in.
+///
+/// A lease is the whole of the "refresh lease" contract, and it is deliberately
+/// not a new registry: the cell is the one owner, the lease is a value compared
+/// against the cell's counter, and revocation is the owner's single
+/// [`SharedUiHost::begin_session`] bump - the same "one owner per controller"
+/// shape as the extension registry cell and a mounted guest. Every lease taken
+/// before a session switch, a `/reload` or exit goes dead at once, with no list
+/// to keep in step.
+///
+/// What the holder does with a dead lease is the rest of the contract: a poll or
+/// watcher checks [`is_live`](Self::is_live) at the top of every tick and
+/// **returns**, dropping its timer or thread; a delivery through
+/// [`redraw`](Self::redraw) or [`close_modal`](Self::close_modal) is a no-op.
+/// That is how a revoked lease leaves zero zombie timers behind.
+#[derive(Clone)]
+pub struct UiLease {
+    host: SharedUiHost,
+    generation: u64,
+}
+
+impl std::fmt::Debug for UiLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UiLease")
+            .field("generation", &self.generation)
+            .field("live", &self.is_live())
+            .finish()
+    }
+}
+
+impl UiLease {
+    /// Whether the session this lease was taken in is still the current one.
+    #[must_use]
+    pub fn is_live(&self) -> bool {
+        self.host.generation() == self.generation
+    }
+
+    /// The generation this lease was taken in.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Ask for a frame, if the lease is still live. `false` when it is not.
+    pub fn redraw(&self) -> bool {
+        self.host.request_redraw_from(self.generation)
+    }
+
+    /// Close the extension's modal, if the lease is still live. `false` when it
+    /// is not - a modal the new session opened is never closed by a stale one.
+    pub fn close_modal(&self) -> bool {
+        self.host.close_modal_from(self.generation)
     }
 }
 
@@ -539,6 +666,114 @@ mod ui_host_tests {
         assert!(
             !format!("{slot:?}").contains("redraw: true"),
             "nothing is installed, and the debug view says so"
+        );
+    }
+
+    // Verifies: gh #407 §4.7 - **a late UI result from the previous session
+    // changes nothing.** A delivery stamped with the generation its work began in
+    // is dropped once the interface has begun a new session: neither callback
+    // runs, so a stale `close-modal` cannot close the new session's modal and a
+    // stale `request-redraw` cannot wake the loop. The next generation's
+    // delivery lands, so the drop is about the stamp and not about the slot.
+    #[test]
+    fn a_late_delivery_from_the_previous_generation_changes_nothing() {
+        let slot = SharedUiHost::default();
+        let redraws = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let count = redraws.clone();
+        slot.install_redraw(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let count = closes.clone();
+        slot.install_close_modal(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let previous = slot.generation();
+        let current = slot.begin_session();
+        assert_ne!(previous, current, "a new session bumps the generation");
+        assert!(
+            !slot.request_redraw_from(previous),
+            "the stale redraw is refused"
+        );
+        assert!(
+            !slot.close_modal_from(previous),
+            "the stale close is refused"
+        );
+        assert_eq!(redraws.load(Ordering::SeqCst), 0, "nothing painted");
+        assert_eq!(closes.load(Ordering::SeqCst), 0, "nothing closed");
+        assert!(slot.request_redraw_from(current), "the current one lands");
+        assert_eq!(redraws.load(Ordering::SeqCst), 1);
+    }
+
+    // Verifies: gh #407 §4.7 - **a revoked lease callback does nothing and the
+    // timer is released.** A poller holds a lease and ticks in a loop, asking for
+    // a frame each tick; a session switch revokes the lease, the tick's delivery
+    // is refused, and the loop exits so no timer is left behind (asserted by the
+    // thread joining and the redraw count staying put afterwards).
+    #[test]
+    fn a_revoked_lease_callback_does_nothing_and_releases_its_timer() {
+        let slot = SharedUiHost::default();
+        let redraws = Arc::new(AtomicUsize::new(0));
+        let count = redraws.clone();
+        slot.install_redraw(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let lease = slot.lease();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let ticker = lease.clone();
+        let poller = std::thread::spawn(move || {
+            let mut ticks = 0usize;
+            let _ = started_tx.send(());
+            while ticker.is_live() {
+                ticks += 1;
+                if !ticker.redraw() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            let _ = done_tx.send(ticks);
+        });
+        started_rx.recv().expect("the poller started");
+        // Let it tick at least once, then move the session.
+        while redraws.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let revoked_at = redraws.load(Ordering::SeqCst);
+        let current = slot.begin_session();
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the poller stopped on its own: the timer is released");
+        poller.join().expect("the poller joined");
+        assert!(!lease.is_live(), "the lease is dead");
+        assert_eq!(
+            lease.generation() + 1,
+            current,
+            "one bump revokes it, no list walked"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(
+            redraws.load(Ordering::SeqCst),
+            revoked_at,
+            "no tick after the revocation reached the interface"
+        );
+    }
+
+    // Verifies: gh #407 §4.7 - one bump revokes **every** lease taken before it
+    // (two holders from one session), and a lease taken after the bump is live -
+    // the generation is the whole lease registry.
+    #[test]
+    fn a_session_switch_revokes_every_lease() {
+        let slot = SharedUiHost::default();
+        let first = slot.lease();
+        let second = slot.lease();
+        assert!(first.is_live() && second.is_live());
+        slot.begin_session();
+        assert!(!first.is_live(), "the first lease is revoked");
+        assert!(!second.is_live(), "the second lease is revoked");
+        assert!(
+            slot.lease().is_live(),
+            "a lease taken now belongs to the new session"
         );
     }
 

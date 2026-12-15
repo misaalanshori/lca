@@ -21,5 +21,57 @@ interface ui {
   /// through the `interaction` world's effect; this is the async close
   /// (work finished, the question is moot). With no interface mounted it
   /// is a no-op.
+  ///
+  /// Both this and `request-redraw` are stamped with the **session the call
+  /// began in** by the host (gh #407 §4.7): a call that started before the
+  /// reader switched sessions, jumped branches, or reloaded extensions has its
+  /// delivery dropped, so a late `close-modal` can never close the new
+  /// session's modal. A guest needs no code for that - it is the host's side of
+  /// the contract.
   close-modal: func();
+
+  /// Why a branch-scoped state write was refused.
+  variant error {
+    /// The key is not a safe identifier, or the value exceeds the cap.
+    invalid(string),
+    /// This extension has no `ui` grant on this host / no session to write to.
+    permission(string),
+    /// The session log could not be appended.
+    io(string),
+  }
+
+  /// The **session UI generation** (gh #407 §4.7): a counter the host bumps
+  /// whenever what an extension's UI is *of* changes - a session switch, a
+  /// `/tree` branch jump, `/reload`, or the interface exiting.
+  ///
+  /// An extension that caches anything keyed to the session compares this
+  /// against the value it cached and re-reads [`read-state`] when it moved.
+  /// A generation read once is also the **lease** on async work: work started
+  /// in generation `g` is dead once `session-generation()` returns anything
+  /// else, and its `request-redraw`/`close-modal` will be dropped anyway.
+  session-generation: func() -> u64;
+
+  /// The active branch's stored value for `key`, or `none` (gh #407 §4.7).
+  ///
+  /// The value is this extension's own state persisted into the **session log**
+  /// as a `ui-state` `custom` record, folded latest-wins over the records on
+  /// the *active branch* - the ancestry from the session tip, forks and `/tree`
+  /// jumps followed, with compaction NOT suppressing it (a widget's state is
+  /// not conversation, so a compaction must not forget it). A widget with no
+  /// record yet, or whose newest write was a clear, gets `none`: start empty,
+  /// never fail. Sibling branches and other extensions' keys are invisible.
+  read-state: func(key: string) -> option<string>;
+
+  /// Persist this extension's widget state for `key` into the **session log**
+  /// (gh #407 §4.7): appends one `custom` record of type `ui-state` on the
+  /// active branch, so the state **time-travels with the branch** - a write on
+  /// one branch is not seen after jumping to another, and jumping back shows
+  /// the first branch's value again. `none` clears the key (a tombstone).
+  ///
+  /// Keys follow the `state` bag's rule: 1-200 ASCII letters, digits, `.`, `_`
+  /// or `-`, not starting with `.`. Values are capped at 64 KiB, because a
+  /// session log is append-only and one widget cannot be allowed to grow it
+  /// without bound. The record is stripped from a default export (like every
+  /// `custom` record) and never rendered in the transcript.
+  write-state: func(key: string, value: option<string>) -> result<_, error>;
 }
