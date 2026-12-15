@@ -70,6 +70,10 @@ pub fn drain_dialog(chat: &mut Chat, dialog_rx: &Receiver<DialogExchange>) -> bo
                 questionnaire,
                 modal_editor,
             });
+            // Gh #407 slice 9: the stack owns the initial baton (a free-text-only
+            // questionnaire opens with its inline field focused; every other
+            // dialog starts on its body/search as its state decides).
+            chat.sync_composed_focus();
         }
         return true;
     }
@@ -129,6 +133,7 @@ pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<A
             }
             None => {
                 chat.world.overlays.set(modal);
+                chat.sync_composed_focus();
             }
         }
         return Some(Action::Continue);
@@ -235,6 +240,7 @@ pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<A
         }
         None => {
             chat.world.overlays.set(modal);
+            chat.sync_composed_focus();
         }
     }
     Some(Action::Continue)

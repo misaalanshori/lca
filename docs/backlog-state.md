@@ -38,7 +38,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Ambient regions + `request-redraw()` (no push imports) | done | `e2e_extui.rs`, gh #407 §4.4's rows | — |
 | Tool-renderer overrides (`renderCall`/`renderResult`, first-class `{expanded, isPartial}`) | absent | no `renderCall`/`renderResult` seam in `wit/` or `crates/lca-ui/src/transcript/` | a renderer-override capability + the transcript card path |
 | Chrome replacement: header/footer regions, custom modal, editor-component override | partial | regions and `ExtensionModal` exist; an editor-component override does not | a `setEditorComponent`-shaped seam in `overlay_stack.rs` |
-| Focus batons (`unfocus({target})`) for composed inputs | absent | no `unfocus` in `crates/lca-ui/src/overlay_stack.rs` | the overlay stack's focus API |
+| Focus batons (`unfocus({target})`) for composed inputs | done | `enter_moves_the_baton_into_the_inline_editor_and_escape_returns_it_to_the_list`, `an_escape_ladder_on_a_composed_surface_is_field_then_list_then_close`, `a_floating_reference_stays_visible_while_the_field_has_the_keyboard`, `only_the_focused_target_owns_the_caret_marker`; `overlays::FocusTarget`/`focus`/`unfocus` in `overlay_stack.rs` | — |
 | Shared shell + idempotent `finish()` (dispose before resolve) | done | `every_dialog_draws_the_same_frame`, `the_shell_list_covers_every_dialog_the_tree_has`, `overlays::finish` | — |
 | Extension UI lifecycle: session-generation guard, branch-scoped widget records, leases | done | `a_late_ui_result_from_the_previous_session_changes_nothing`, `a_session_switch_revokes_every_lease`, `a_reload_revokes_every_lease`, `a_revoked_lease_callback_does_nothing_and_releases_its_timer`, `a_widgets_state_reconstructs_for_the_branch_after_a_tree_jump` (session + core), `a_widget_with_no_record_starts_empty_not_failed` | the generation is `SharedUiHost`'s counter (bumped in `Chat::load_records`, `/reload`, loop exit), `request-redraw`/`close-modal` are stamped with the call's generation at `arm`, and `lca:host/ui` carries `session-generation`/`read-state`/`write-state` over `ui-state` `custom` records; `ui_events` needs no lease because it runs synchronously on the loop thread |
 | RPC bridge: `extension_ui_request`/`extension_ui_response`, stray-response refusal | done | `a_headless_select_emits_a_request_and_resolves_from_the_response`, `a_stray_response_is_refused_by_name_and_the_turn_carries_on` | ambient fire-and-forget (`setTitle`/`setEditorText`) is not in the request set |
@@ -194,8 +194,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   navigation) and the slice-3 commit (nested micro-costs, the hub download race
   and the MCP warning gate).
 - **Partial with a named next step** (the ones a brief can aim at directly):
-  #407's `!` interactive detector, tool-renderer overrides and focus batons (the
-  animation budget and the UI lifecycle leases are landed); #397's package
+  #407's `!` interactive detector and tool-renderer overrides (the animation
+  budget, the UI lifecycle leases and focus batons are landed); #397's package
   grouping and settings descriptions (the theme pairs, preview-burst cache and
   custom-theme hot-reload rows closed in the 2026-12-15 slice); #395's 2-line
   rows and colour coding.

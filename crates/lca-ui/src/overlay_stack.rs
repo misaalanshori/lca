@@ -34,6 +34,7 @@
 use std::collections::BTreeMap;
 
 use crate::chat_extman::ExtensionManager;
+use crate::chat_focus::Field;
 use crate::chat_hub::{ExtensionHub, InstallConsent};
 use crate::chat_mcp::McpManager;
 use crate::chat_pickers::{
@@ -251,6 +252,43 @@ payloads! {
     PermissionModal => Permission, OverlayKind::Permission;
 }
 
+/// Who holds the keyboard baton (gh #407 slice 9).
+///
+/// A mounted surface is still **visible** when the baton names the composer or
+/// another target; visibility is the map of surfaces, focus is this one value.
+/// A field target belongs to its surface and is only valid while that surface
+/// is mounted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusTarget {
+    /// The main composer beneath the overlays.
+    Composer,
+    /// A surface's own body/list (its default target).
+    Surface(OverlayKind),
+    /// One inline field inside its owning surface.
+    Field(Field),
+}
+
+/// Whether `target` names a field/body of `kind`.
+fn target_belongs_to(target: FocusTarget, kind: OverlayKind) -> bool {
+    match target {
+        FocusTarget::Composer => false,
+        FocusTarget::Surface(owner) => owner == kind,
+        FocusTarget::Field(field) => field.owner_kind() == kind,
+    }
+}
+
+impl From<OverlayKind> for FocusTarget {
+    fn from(kind: OverlayKind) -> Self {
+        FocusTarget::Surface(kind)
+    }
+}
+
+impl From<Field> for FocusTarget {
+    fn from(field: Field) -> Self {
+        FocusTarget::Field(field)
+    }
+}
+
 /// The open overlays, one per kind, ordered by `OverlayKind` (which is the
 /// order in `overlays::OVERLAYS`, bottom first).
 ///
@@ -259,18 +297,26 @@ payloads! {
 /// order. A `Vec` would need a same-kind sweep on every push and a comparison
 /// on every read; this needs neither.
 #[derive(Default)]
-pub struct OverlayStack(BTreeMap<OverlayKind, Overlay>);
+pub struct OverlayStack {
+    surfaces: BTreeMap<OverlayKind, Overlay>,
+    /// The explicit baton when one was set; `None` derives the top surface's
+    /// body (or the composer) so existing keyboard precedence is unchanged.
+    focus: Option<FocusTarget>,
+}
 
 impl std::fmt::Debug for OverlayStack {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_set().entries(self.0.keys()).finish()
+        f.debug_set().entries(self.surfaces.keys()).finish()
     }
 }
 
 impl OverlayStack {
     /// An empty stack.
     pub fn new() -> OverlayStack {
-        OverlayStack(BTreeMap::new())
+        OverlayStack {
+            surfaces: BTreeMap::new(),
+            focus: None,
+        }
     }
 
     /// Open `value`'s surface, returning the payload it displaced.
@@ -281,22 +327,36 @@ impl OverlayStack {
     /// permission worker, a `/bug` review) can answer it instead of stranding
     /// it. Callers that do not care discard the `Option`.
     pub fn push<T: OverlayPayload>(&mut self, value: T) -> Option<Overlay> {
-        self.0.insert(T::KIND, value.into_overlay())
+        // A newly mounted surface takes the keyboard by the table's precedence;
+        // an explicit baton naming another kind or the composer cannot leave a
+        // new question unfocused. Replacing the same kind (a `take`/`set`
+        // mutation) keeps its own target so an inline field does not lose the
+        // baton on every keypress.
+        if !self.surfaces.contains_key(&T::KIND)
+            && self
+                .focus
+                .is_some_and(|target| !target_belongs_to(target, T::KIND))
+        {
+            self.focus = None;
+        }
+        self.surfaces.insert(T::KIND, value.into_overlay())
     }
 
     /// `value`'s surface, if open.
     pub fn get<T: OverlayPayload>(&self) -> Option<&T> {
-        self.0.get(&T::KIND).and_then(T::from_overlay)
+        self.surfaces.get(&T::KIND).and_then(T::from_overlay)
     }
 
     /// `value`'s surface mutably, if open.
     pub fn get_mut<T: OverlayPayload>(&mut self) -> Option<&mut T> {
-        self.0.get_mut(&T::KIND).and_then(T::from_overlay_mut)
+        self.surfaces
+            .get_mut(&T::KIND)
+            .and_then(T::from_overlay_mut)
     }
 
     /// Whether `value`'s surface is open.
     pub fn has<T: OverlayPayload>(&self) -> bool {
-        self.0.contains_key(&T::KIND)
+        self.surfaces.contains_key(&T::KIND)
     }
 
     /// Remove `value`'s surface and hand its payload back **without** running
@@ -304,7 +364,11 @@ impl OverlayStack {
     /// the payload out and runs that surface's handler; this is the key
     /// handler's "take it, mutate it, push it back" idiom.
     pub fn take<T: OverlayPayload>(&mut self) -> Option<T> {
-        self.0.remove(&T::KIND).and_then(T::from_owned)
+        let removed = self.surfaces.remove(&T::KIND).and_then(T::from_owned);
+        if removed.is_some() {
+            self.release_focus_of(T::KIND);
+        }
+        removed
     }
 
     /// Same kind as [`push`](Self::push), under the name the moved fields used
@@ -315,28 +379,32 @@ impl OverlayStack {
 
     /// Close `value`'s surface with no cleanup (see [`take`](Self::take)).
     pub fn clear<T: OverlayPayload>(&mut self) -> Option<Overlay> {
-        self.0.remove(&T::KIND)
+        let removed = self.surfaces.remove(&T::KIND);
+        if removed.is_some() {
+            self.release_focus_of(T::KIND);
+        }
+        removed
     }
 
     /// Whether no surface is open.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.surfaces.is_empty()
     }
 
     /// How many surfaces are open.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.surfaces.len()
     }
 
     /// Whether `kind` is open.
     pub fn contains(&self, kind: OverlayKind) -> bool {
-        self.0.contains_key(&kind)
+        self.surfaces.contains_key(&kind)
     }
 
     /// The top surface and its kind: the highest **keyboard-owning** kind, so a
     /// composited layer (`Panel`) never answers "who is on top".
     pub fn top(&self) -> Option<(OverlayKind, &Overlay)> {
-        self.0
+        self.surfaces
             .iter()
             .rev()
             .find(|(kind, _)| kind.layer().owns_keyboard())
@@ -350,22 +418,85 @@ impl OverlayStack {
 
     /// The payload of `kind`, whatever it is.
     pub fn by_kind(&self, kind: OverlayKind) -> Option<&Overlay> {
-        self.0.get(&kind)
+        self.surfaces.get(&kind)
     }
 
     /// Remove `kind`'s surface, whatever it is, **without** cleanup.
     pub fn take_kind(&mut self, kind: OverlayKind) -> Option<Overlay> {
-        self.0.remove(&kind)
+        let removed = self.surfaces.remove(&kind);
+        if removed.is_some() {
+            self.release_focus_of(kind);
+        }
+        removed
+    }
+
+    /// Give the keyboard baton to `target` (gh #407 slice 9).
+    ///
+    /// The target must name a mounted surface (or one of its fields) or the
+    /// composer. `false` leaves the baton untouched when the surface is gone.
+    pub fn focus(&mut self, target: impl Into<FocusTarget>) -> bool {
+        let target = target.into();
+        if !self.target_available(target) {
+            return false;
+        }
+        self.focus = Some(target);
+        true
+    }
+
+    /// Release the focused surface to `target` **without unmounting it**
+    /// (pi's `handle.unfocus({target})`, gh #407 slice 9). The surface stays
+    /// mounted and painted; only the keyboard baton and caret move.
+    pub fn unfocus(&mut self, target: impl Into<FocusTarget>) -> bool {
+        self.focus(target)
+    }
+
+    /// The effective owner of the keyboard baton: the explicit target when it
+    /// still names a mounted surface/field, else the highest surface's body,
+    /// else the composer.
+    #[must_use]
+    pub fn focused(&self) -> FocusTarget {
+        if let Some(target) = self.explicit_focus() {
+            return target;
+        }
+        self.top()
+            .map(|(kind, _)| FocusTarget::Surface(kind))
+            .unwrap_or(FocusTarget::Composer)
+    }
+
+    /// The explicit baton, when it still names a mounted surface/field.
+    #[must_use]
+    pub fn explicit_focus(&self) -> Option<FocusTarget> {
+        self.focus.filter(|target| self.target_available(*target))
+    }
+
+    /// Whether `target` names something currently mounted.
+    #[must_use]
+    pub fn target_available(&self, target: FocusTarget) -> bool {
+        match target {
+            FocusTarget::Composer => true,
+            FocusTarget::Surface(kind) => self.surfaces.contains_key(&kind),
+            FocusTarget::Field(field) => self.surfaces.contains_key(&field.owner_kind()),
+        }
+    }
+
+    /// Drop an explicit baton that named a surface just removed.
+    fn release_focus_of(&mut self, kind: OverlayKind) {
+        if self
+            .focus
+            .is_some_and(|target| target_belongs_to(target, kind))
+        {
+            self.focus = None;
+        }
     }
 
     /// Every open kind, top first: the paint order.
     pub fn kinds_top_down(&self) -> impl Iterator<Item = OverlayKind> + '_ {
-        self.0.keys().rev().copied()
+        self.surfaces.keys().rev().copied()
     }
 
     /// Every open surface, bottom first.
     pub fn iter(&self) -> impl Iterator<Item = (OverlayKind, &Overlay)> {
-        self.0.iter().map(|(kind, overlay)| (*kind, overlay))
+        self.surfaces.iter().map(|(kind, overlay)| (*kind, overlay))
     }
 }
 

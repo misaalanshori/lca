@@ -717,3 +717,304 @@ fn the_caret_helpers_follow_the_predicate() {
             .contains(CURSOR_MARKER)
     );
 }
+
+// ===========================================================================
+// gh #407 slice 9: the focus baton on the overlay stack
+// ===========================================================================
+
+/// A questionnaire modal with one two-option question, opened the way the
+/// dialog drain does.
+fn questionnaire_chat() -> (
+    crate::chat::Chat,
+    std::sync::mpsc::Receiver<lca_protocol::DialogAnswer>,
+) {
+    let mut chat = colored_chat();
+    let question = lca_protocol::UiQuestion {
+        header: "Scope".to_string(),
+        prompt: "Which scope?".to_string(),
+        options: vec!["first".to_string(), "second".to_string()],
+        multiple: false,
+    };
+    let (respond, rx) = std::sync::mpsc::sync_channel(1);
+    chat.world.overlays.set(DialogModal {
+        exchange: DialogExchange {
+            dialog: UiDialog::Questionnaire {
+                title: "Setup".to_string(),
+                questions: vec![question],
+            },
+            respond,
+        },
+        query: String::new(),
+        matches: Vec::new(),
+        selected: 0,
+        input: String::new(),
+        questionnaire: Some(crate::chat_questionnaire::Questionnaire::new(&[{
+            lca_protocol::UiQuestion {
+                header: "Scope".to_string(),
+                prompt: "Which scope?".to_string(),
+                options: vec!["first".to_string(), "second".to_string()],
+                multiple: false,
+            }
+        }])),
+        modal_editor: None,
+    });
+    chat.sync_composed_focus();
+    (chat, rx)
+}
+
+/// Enter the custom row of the first question (down twice, Enter).
+fn enter_questionnaire_editor(chat: &mut crate::chat::Chat) {
+    chat.handle_key("\x1b[B");
+    chat.handle_key("\x1b[B");
+    chat.handle_key("\r");
+}
+
+// Verifies: gh #407 slice 9 - `Enter` hands the baton from the question's list
+// into its inline editor, and `Escape` returns it to the list **without closing
+// the modal**. The stack's `focused()` names the owner at each stop.
+#[test]
+fn enter_moves_the_baton_into_the_inline_editor_and_escape_returns_it_to_the_list() {
+    let (mut chat, _answers) = questionnaire_chat();
+    assert_eq!(
+        chat.world.overlays.focused(),
+        crate::overlays::FocusTarget::Surface(crate::overlays::OverlayKind::Dialog),
+        "the list owns the baton when the modal opens"
+    );
+    enter_questionnaire_editor(&mut chat);
+    assert_eq!(
+        chat.world.overlays.focused(),
+        crate::overlays::FocusTarget::Field(Field::DialogWrite),
+        "Enter moved the baton into the inline editor"
+    );
+    assert!(
+        chat.world.overlays.has::<DialogModal>(),
+        "the modal is still open"
+    );
+    let frame = paint(&mut chat);
+    assert_eq!(
+        markers(&frame).0,
+        1,
+        "the inline editor owns the single caret marker:\n{}",
+        plain(&mut chat).join("\n")
+    );
+
+    chat.handle_key("\x1b");
+    assert!(
+        chat.world.overlays.has::<DialogModal>(),
+        "Escape in the field returns to the list, not out of the modal"
+    );
+    assert_eq!(
+        chat.world.overlays.focused(),
+        crate::overlays::FocusTarget::Surface(crate::overlays::OverlayKind::Dialog),
+        "the baton is back on the list"
+    );
+}
+
+// Verifies: gh #407 slice 9 - a composed surface's full Escape ladder is
+// **field → list → close**, one stage per press, with the modal surviving the
+// first press and dismissing on the second.
+#[test]
+fn an_escape_ladder_on_a_composed_surface_is_field_then_list_then_close() {
+    let (mut chat, answers) = questionnaire_chat();
+    enter_questionnaire_editor(&mut chat);
+    assert_eq!(
+        chat.world.overlays.focused(),
+        crate::overlays::FocusTarget::Field(Field::DialogWrite),
+        "stage 0: the field holds the baton"
+    );
+
+    chat.handle_key("\x1b"); // stage 1: field -> list
+    assert!(
+        chat.world.overlays.has::<DialogModal>(),
+        "the first Escape kept the modal"
+    );
+    assert_eq!(
+        chat.world.overlays.focused(),
+        crate::overlays::FocusTarget::Surface(crate::overlays::OverlayKind::Dialog),
+        "the first Escape returned to the list"
+    );
+
+    chat.handle_key("\x1b"); // stage 2: list -> close
+    assert!(
+        !chat.world.overlays.has::<DialogModal>(),
+        "the second Escape closed the modal"
+    );
+    assert_eq!(
+        chat.world.overlays.focused(),
+        crate::overlays::FocusTarget::Composer,
+        "with the surface gone the composer owns the keyboard"
+    );
+    assert_eq!(
+        answers.try_recv().ok(),
+        Some(lca_protocol::DialogAnswer::Questionnaire(None)),
+        "the close answered nothing (declined)"
+    );
+}
+
+// Verifies: gh #407 slice 9 - a visible surface does not vanish when the
+// keyboard is elsewhere. The inline editor's field can hold the caret while the
+// options stay in the frame as a reference, and `unfocus(Composer)` hands the
+// keyboard to the composer while the modal stays mounted and painted.
+#[test]
+fn a_floating_reference_stays_visible_while_the_field_has_the_keyboard() {
+    let (mut chat, _answers) = questionnaire_chat();
+    enter_questionnaire_editor(&mut chat);
+    chat.handle_key("d");
+    chat.handle_key("r");
+    chat.handle_key("a");
+    chat.handle_key("f");
+    chat.handle_key("t");
+    let frame = paint(&mut chat);
+    let text = frame
+        .iter()
+        .map(|row| strip(row))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("Which scope?") && text.contains("1. first") && text.contains("draft"),
+        "the reference options and the field stay together:\n{text}"
+    );
+    assert_eq!(
+        markers(&frame).0,
+        1,
+        "the field owns the only caret marker:\n{text}"
+    );
+
+    // Release the surface to the composer without closing it: the modal stays
+    // painted while the main editor (a field) takes the keyboard and its caret.
+    assert!(
+        chat.world
+            .overlays
+            .unfocus(crate::overlays::FocusTarget::Composer),
+        "unfocus to the composer succeeds"
+    );
+    chat.handle_key("x");
+    assert_eq!(chat.editor.text(), "x", "the composer took the typed key");
+    assert!(
+        chat.world.overlays.has::<DialogModal>(),
+        "unfocusing does not mount-remove the surface"
+    );
+    let frame = paint(&mut chat);
+    let text = frame
+        .iter()
+        .map(|row| strip(row))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("Setup") && text.contains("1. first") && text.contains("draft"),
+        "the unfocused surface stays visible with its reference:\n{text}"
+    );
+    assert_eq!(
+        markers(&frame).0,
+        1,
+        "one marker, now on the composer instead of the field:\n{text}"
+    );
+    let prefix = caret_prefix(&frame).unwrap_or_default();
+    assert!(
+        !prefix.contains("Your answer:") && prefix.trim_end().ends_with('x'),
+        "the marker sits on the composer after `x`, not the modal field: {prefix:?}"
+    );
+}
+
+// Verifies: gh #407 slice 9 - only the focused target emits `CURSOR_MARKER`.
+// The `/resume` picker paints two composed inputs at once (its search box and
+// an inline rename field); the baton decides which one carries the single
+// marker, and unfocusing moves that marker to the composer without removing
+// either input from the frame.
+#[test]
+fn only_the_focused_target_owns_the_caret_marker() {
+    let mut chat = colored_chat();
+    chat.world
+        .overlays
+        .set(crate::resume::ResumePicker::new(vec![
+            crate::resume::SessionEntry {
+                id: "s1".into(),
+                title: "first session".into(),
+                messages: 2,
+                age: "today".into(),
+                labels: Vec::new(),
+                modified_ms: 2,
+                parent: None,
+                project: None,
+            },
+            crate::resume::SessionEntry {
+                id: "s2".into(),
+                title: "second session".into(),
+                messages: 4,
+                age: "yesterday".into(),
+                labels: Vec::new(),
+                modified_ms: 1,
+                parent: None,
+                project: None,
+            },
+        ]));
+    chat.handle_key("\x12"); // Ctrl+R: search field + inline rename field both painted
+    let frame = paint(&mut chat);
+    let text = frame
+        .iter()
+        .map(|row| strip(row))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("search:") && text.contains("rename:"),
+        "two composed inputs are on screen together:\n{text}"
+    );
+    assert_eq!(markers(&frame).0, 1, "one caret marker, not two:\n{text}");
+    assert!(
+        caret_prefix(&frame).is_some_and(|prefix| prefix.contains("rename:")),
+        "the focused inline editor owns it:\n{text}"
+    );
+
+    chat.handle_key("\x1b"); // back to the list: search field owns the marker
+    let frame = paint(&mut chat);
+    let text = frame
+        .iter()
+        .map(|row| strip(row))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(markers(&frame).0, 1, "still one marker:\n{text}");
+    assert!(
+        caret_prefix(&frame).is_some_and(|prefix| prefix.contains("search:")),
+        "the list's search field owns it now:\n{text}"
+    );
+
+    assert!(
+        chat.world
+            .overlays
+            .unfocus(crate::overlays::FocusTarget::Composer)
+    );
+    let frame = paint(&mut chat);
+    let text = frame
+        .iter()
+        .map(|row| strip(row))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        markers(&frame).0,
+        1,
+        "unfocus keeps exactly one marker:\n{text}"
+    );
+    assert!(
+        text.contains("search:"),
+        "the surface stays visible while unfocused:\n{text}"
+    );
+    assert!(
+        !caret_prefix(&frame).is_some_and(|prefix| prefix.contains("search:")),
+        "the picker field no longer claims the marker:\n{text}"
+    );
+    assert!(
+        chat.world
+            .overlays
+            .focus(crate::overlays::FocusTarget::Surface(
+                crate::overlays::OverlayKind::Resume
+            )),
+        "focus returns the baton to the picker"
+    );
+    let frame = paint(&mut chat);
+    assert_eq!(markers(&frame).0, 1, "one marker after refocus");
+    assert!(
+        caret_prefix(&frame).is_some_and(|prefix| prefix.contains("search:")),
+        "and it is back on the search field:\n{}",
+        plain(&mut chat).join("\n")
+    );
+}

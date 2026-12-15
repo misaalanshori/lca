@@ -132,3 +132,43 @@ fn the_stack_is_ordered_by_the_table_not_by_arrival() {
         "the table is already sorted by the enum's derived order"
     );
 }
+
+// Verifies: gh #407 slice 9 - `focus`/`unfocus` move the baton while every
+// mounted surface stays on the stack; a target that names an unmounted surface
+// or field is refused, and removing the focused surface drops the baton back to
+// the next surface (or the composer).
+#[test]
+fn focus_and_unfocus_move_the_baton_without_unmounting_a_surface() {
+    let mut stack = OverlayStack::new();
+    assert_eq!(stack.focused(), FocusTarget::Composer);
+    stack.push(trust(0));
+    assert_eq!(stack.focused(), FocusTarget::Surface(OverlayKind::Trust));
+
+    stack.push(secret("field"));
+    assert_eq!(stack.focused(), FocusTarget::Surface(OverlayKind::Secret));
+    assert!(stack.focus(FocusTarget::Surface(OverlayKind::Trust)));
+    assert_eq!(stack.focused(), FocusTarget::Surface(OverlayKind::Trust));
+    assert_eq!(stack.len(), 2, "both surfaces remain mounted");
+    assert!(
+        stack.unfocus(FocusTarget::Composer),
+        "unfocus to the composer keeps the surfaces"
+    );
+    assert_eq!(stack.focused(), FocusTarget::Composer);
+    assert_eq!(stack.len(), 2, "unfocus does not remove anything");
+
+    // Focusing a kind that is not mounted, or a field whose surface is absent,
+    // is refused and leaves the baton where it was.
+    assert!(!stack.focus(OverlayKind::Dialog));
+    assert!(!stack.unfocus(crate::chat_focus::Field::DialogWrite));
+    assert_eq!(stack.focused(), FocusTarget::Composer);
+
+    // Removing the surface under an explicit field target falls back to the
+    // remaining surface rather than a dangling field.
+    assert!(stack.focus(crate::chat_focus::Field::Secret));
+    assert_eq!(
+        stack.focused(),
+        FocusTarget::Field(crate::chat_focus::Field::Secret)
+    );
+    stack.take::<SecretPrompt>();
+    assert_eq!(stack.focused(), FocusTarget::Surface(OverlayKind::Trust));
+}

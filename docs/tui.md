@@ -718,6 +718,58 @@ value and `--mode rpc` carries it over the wire
 ([headless](headless.md#the-extension-ui-sub-protocol-gh-407-48)); neither paints
 a frame, so neither can show a badge or mount a modal editor.
 
+## Focus batons: one keyboard owner, the rest still visible (gh #407 §4.5)
+
+A composed input has more than one place the keyboard can be. The overlay stack
+owns that fact as an explicit **baton** — one focused target at a time — rather
+than inferring it from "this surface is closed" or a second local flag:
+
+- `overlays::FocusTarget::Composer` — the main prompt editor below;
+- `overlays::FocusTarget::Surface(kind)` — a mounted surface's list/body;
+- `overlays::FocusTarget::Field(field)` — one inline field inside its owning
+  surface (`FocusField`, the same `Field` enum the caret helpers use).
+
+`OverlayStack::focus(target)` gives the baton to a mounted target and `unfocus(target)`
+releases the focused surface to another target **without unmounting it** — the
+surface stays on the stack, stays painted, and keeps its state while the keyboard
+(and the caret) is elsewhere. `focused()` resolves the explicit baton (when its
+surface or field is still mounted); otherwise it derives the highest surface's
+body, and the composer when the stack is empty. A target naming an unmounted
+surface or field is refused, and removing a surface clears a baton aimed at it.
+A newly mounted surface takes the baton by the table's precedence; replacing the
+same kind keeps its target so an inline field does not lose focus on each key.
+
+**The field baton.** `Enter` (or typing on the custom row) in a composed list
+hands the baton from the list into its inline editor via `FocusTarget::Field`;
+the list stays on screen as reference while the field has the keyboard. The
+stack's `focused()` is the authority the caret helpers read, so the frame has
+one owner even when two inputs are painted at once (e.g. `/resume`'s search box
+and inline rename). `Enter`/paste/Backspace edit the field; `Escape` returns the
+baton to the list and **keeps the modal open**. The full `Escape` ladder for a
+composed surface is therefore:
+
+| where the baton is | `Escape` does |
+|---|---|
+| an inline field of a composed list (questionnaire "other", `/resume` rename, `/tree` label, `/settings` inline edit) | returns to that surface's list/body; the modal stays open (an optionless questionnaire has no list, so its first `Escape` closes) |
+| a list/body (including a surface's search field) | dismisses/closes the surface (a non-empty `/settings` search clears its query first, then the next `Escape` closes the list) |
+| the modal editor's mode (separate, gh #407 §4.2) | `INSERT` → `NORMAL` (draft kept), `NORMAL` → close |
+
+The two-stage modal-editor Escape and the field→list→close composed ladder are
+one stack rule: the stage is the current focus target, never a timer.
+
+**Marker follows focus.** There is one `CURSOR_MARKER` constant in the tree
+(`lca_tui::engine::core::CURSOR_MARKER`), and the engine takes the **last**
+marker in the frame. `Chat::keyboard_owner()` reads the stack's explicit baton
+first: `Composer` returns the composer's caret, a `Field` returns that field,
+and a `Surface` falls back to that surface's default field (its search row or
+single field). Every `caret_row`/`caret_field`/`caret_row_at` gates on that one
+predicate, so two composed inputs (search + inline editor) never both emit:
+the focused one emits, the other paints its text without a marker. Unfocusing
+to `Composer` keeps a mounted surface visible while the composer emits the one
+marker; fieldless surfaces keep the composer marker (the recorded gh #371
+deviation). Key dispatch honours the same baton: while the explicit target is
+`Composer`, the modal/picker handlers skip the key so the composer receives it.
+
 ## Handing the terminal to a child
 
 `$EDITOR` (`Ctrl+X Ctrl+E`), an interactive `!cmd` and `Ctrl+Z` all give the

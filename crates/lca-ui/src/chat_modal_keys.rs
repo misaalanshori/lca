@@ -90,6 +90,11 @@ impl Chat {
 
     /// picker is open, so the editor path runs).
     pub(super) fn handle_picker_key(&mut self, data: &str, key: Option<&str>) -> Option<Action> {
+        // Gh #407 slice 9: a surface unfocused to the composer stays visible
+        // but no longer takes keys.
+        if self.overlay_keyboard_paused() {
+            return None;
+        }
         // The plan's execute-choice owns the keyboard while it is open (gh #409
         // slice 3). It is a question about what the turn does next, so it is
         // routed before every list picker; the four answers and `escape`-as-
@@ -112,11 +117,13 @@ impl Chat {
                     Some("escape") => {
                         picker.editing = None;
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                     Some("enter") => {
                         let name = picker.editing.take().unwrap_or_default();
                         let id = picker.selected_id().unwrap_or_default();
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                         self.commit_tree_label(&id, name.trim());
                     }
                     Some("backspace") => {
@@ -124,6 +131,7 @@ impl Chat {
                             buffer.pop();
                         }
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                     _ => {
                         if let Some(text) = printable(data).or_else(|| paste_text(data))
@@ -132,6 +140,7 @@ impl Chat {
                             buffer.push_str(&text);
                         }
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                 }
                 return Some(Action::Continue);
@@ -211,6 +220,7 @@ impl Chat {
                     let current = picker.visible_label(picker.selected).unwrap_or_default();
                     picker.editing = Some(current);
                     self.world.overlays.set(picker);
+                    self.sync_composed_focus();
                 }
                 Some("pageup" | "pageUp" | "pagedown" | "pageDown" | "home" | "end") => {
                     if let Some(next) = key.and_then(|key| {
@@ -584,6 +594,7 @@ impl Chat {
                     Some("escape") => {
                         picker.editing = None;
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                     Some("enter") => {
                         let buffer = picker.editing.take().unwrap_or_default();
@@ -606,12 +617,14 @@ impl Chat {
                         // already on the row and the write is queued, so a read
                         // now would undo it. The flush re-reads after the paint.
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                     Some("backspace") => {
                         if let Some(buffer) = picker.editing.as_mut() {
                             buffer.pop();
                         }
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                     _ => {
                         if let Some(text) = printable(data).or_else(|| paste_text(data))
@@ -620,6 +633,7 @@ impl Chat {
                             buffer.push_str(&text);
                         }
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                 }
                 return Some(Action::Continue);
@@ -681,6 +695,7 @@ impl Chat {
                 Some("space") if picker.space_activates_row() => {
                     picker = self.activate_setting_row(picker, true);
                     self.world.overlays.set(picker);
+                    self.sync_composed_focus();
                 }
                 // Gh #397: `Tab` cycles the **project override**, the
                 // three-state control (`inherit → on → off → inherit`) that a
@@ -706,6 +721,7 @@ impl Chat {
                     let forward = key != Some("left");
                     picker = self.activate_setting_row(picker, forward);
                     self.world.overlays.set(picker);
+                    self.sync_composed_focus();
                 }
                 _ => {
                     // A printable keystroke is a search term, not a dead
@@ -891,27 +907,32 @@ impl Chat {
                         // Validation and the store call live in one Chat method,
                         // so the picker goes back before it runs.
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                         self.commit_resume_rename();
                     }
                     Some("escape") => {
                         picker.cancel_rename();
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                     Some("backspace") => {
                         picker.rename_backspace();
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                     // The word kill the search box has, applied to the draft: with
                     // the input open it cannot mean "delete this session".
                     Some("ctrl+backspace") => {
                         picker.rename_word_kill();
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                     _ => {
                         if let Some(text) = printable(data).or_else(|| paste_text(data)) {
                             picker.rename_type(&text);
                         }
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                     }
                 }
                 return Some(Action::Continue);
@@ -1005,9 +1026,11 @@ impl Chat {
                 Some("ctrl+r") => {
                     if !picker.begin_rename() {
                         self.world.overlays.set(picker);
+                        self.sync_composed_focus();
                         return Some(Action::Continue);
                     }
                     self.world.overlays.set(picker);
+                    self.sync_composed_focus();
                 }
                 // Gh #395: `Ctrl+Backspace` deletes only while the search box is
                 // empty. With a query it is a **word kill in the field**, the same

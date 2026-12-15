@@ -7,6 +7,20 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Composed inputs share one explicit focus baton** (gh #407 §4.5).
+  `OverlayStack` now carries `FocusTarget::{Composer, Surface(kind),
+  Field(field)}` with `focus`/`unfocus`: a mounted surface can stay visible
+  while the keyboard and `CURSOR_MARKER` move to the composer or another
+  target, and removing a surface clears a target aimed at it. `Enter` hands the
+  baton from a question's/list's custom row into its inline editor and `Escape`
+  returns it to the list without closing the modal — the recorded
+  field → list → close ladder alongside the modal editor's mode → close. The
+  questionnaire inline editor, `/resume` rename, `/tree` label and `/settings`
+  inline edit sync through that one target; `keyboard_owner` reads it so two
+  composed inputs never both claim the single caret marker, and key dispatch
+  skips a surface unfocused to the composer. Docs: `docs/tui.md` gains the
+  baton, ladder, and marker-ownership contract.
+
 - **Theme pairs preview both halves in place, and a saved theme file repaints
   without a restart** (gh #397 slice 2). `/theme` lists a `<name>.light.toml` /
   `<name>.dark.toml` pair once as `name (light/dark)`; `m` switches the preview

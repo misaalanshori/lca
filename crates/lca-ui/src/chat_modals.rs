@@ -14,6 +14,11 @@ use lca_tui::engine::keys;
 impl Chat {
     /// Handle a key while a modal or the panel owns the keyboard.
     pub(crate) fn handle_modal_key(&mut self, data: &str) -> Option<Action> {
+        // Gh #407 slice 9: a surface unfocused to the composer stays visible
+        // but no longer takes keys.
+        if self.overlay_keyboard_paused() {
+            return None;
+        }
         let key = keys::parse_key(data);
         let key = key.as_deref();
         // Gh #636 §3: a permission question is answered **first**, because it is

@@ -64,6 +64,8 @@ use crate::layer_stack::Layer;
 // nameable without widening those modules or documenting their internals as
 // public API (gh #636 slice 3).
 pub use crate::chat_extman::ExtensionManager;
+/// A named inline field target for the overlay focus baton (gh #407 slice 9).
+pub use crate::chat_focus::Field as FocusField;
 pub use crate::chat_hub::{ExtensionHub, InstallConsent};
 pub use crate::chat_mcp::McpManager;
 pub use crate::chat_pickers::{
@@ -72,7 +74,9 @@ pub use crate::chat_pickers::{
 };
 pub use crate::chat_plan_choice::PlanChoicePicker;
 pub use crate::chat_tree::TreePicker;
-pub use crate::overlay_stack::{ExtensionModal, Overlay, OverlayPayload, OverlayStack};
+pub use crate::overlay_stack::{
+    ExtensionModal, FocusTarget, Overlay, OverlayPayload, OverlayStack,
+};
 pub use crate::resume::ResumePicker;
 pub use crate::state::{
     BugReview, CommandConfirm, DialogModal, GrantPrompt, PermissionModal, PickerPrompt,

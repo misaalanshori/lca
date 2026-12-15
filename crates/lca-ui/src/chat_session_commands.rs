@@ -182,6 +182,7 @@ impl Chat {
         };
         let Some(edit) = picker.rename.clone() else {
             self.world.overlays.set(picker);
+            self.sync_composed_focus();
             return;
         };
         let name = match crate::resume::session_name(&edit.draft) {
@@ -189,6 +190,7 @@ impl Chat {
             Err(line) => {
                 picker.status = Some(line);
                 self.world.overlays.set(picker);
+                self.sync_composed_focus();
                 return;
             }
         };
@@ -196,12 +198,14 @@ impl Chat {
             picker.cancel_rename();
             picker.status = Some("renaming is not available in this host - nothing changed".into());
             self.world.overlays.set(picker);
+            self.sync_composed_focus();
             return;
         };
         match rename(&edit.id, &name) {
             Ok(notice) => {
                 picker.rename_committed(&name);
                 self.world.overlays.set(picker);
+                self.sync_composed_focus();
                 // The tab bar carries the same title (gh #209), so the visible
                 // tab follows a rename of its own session instead of keeping the
                 // name it was opened with.
@@ -218,6 +222,7 @@ impl Chat {
                 picker.cancel_rename();
                 picker.status = Some(err);
                 self.world.overlays.set(picker);
+                self.sync_composed_focus();
             }
         }
     }

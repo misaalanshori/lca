@@ -53,7 +53,7 @@ pub(crate) fn paint_caret(theme_is_colored: bool, show_hardware_cursor: bool) ->
 /// Those frames carry no marker at all, which is pi's behaviour for a focused
 /// component that emits none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Field {
+pub enum Field {
     /// `/model` search.
     ModelSearch,
     /// `/resume` search.
@@ -80,6 +80,27 @@ pub(crate) enum Field {
     McpRedirect,
     /// The `Ctrl+R` transcript search readout.
     TranscriptSearch,
+}
+
+impl Field {
+    /// The overlay surface that owns this field (gh #407 slice 9: the overlay
+    /// stack validates a focus baton against the surface actually mounted).
+    pub(crate) fn owner_kind(self) -> crate::overlays::OverlayKind {
+        use crate::overlays::OverlayKind;
+        match self {
+            Field::ModelSearch => OverlayKind::Model,
+            Field::ResumeSearch | Field::ResumeRename => OverlayKind::Resume,
+            Field::ExtensionFilter => OverlayKind::ExtensionHub,
+            Field::SettingsSearch | Field::SettingsEdit => OverlayKind::Settings,
+            Field::TreeLabel => OverlayKind::Tree,
+            Field::Secret => OverlayKind::Secret,
+            Field::DialogInput | Field::DialogSelect | Field::DialogWrite => OverlayKind::Dialog,
+            Field::McpRedirect => OverlayKind::McpManager,
+            // The transcript search is a dock readout, not a stacked surface;
+            // its focus never travels through the overlay baton.
+            Field::TranscriptSearch => OverlayKind::Search,
+        }
+    }
 }
 
 /// Who holds the keyboard this frame - the **single** answer both sides read.
@@ -109,6 +130,16 @@ impl Chat {
     /// modal, and the transcript search readout (dock chrome, drawn under both)
     /// ranks below them.
     pub(crate) fn keyboard_owner(&self) -> Focus {
+        // Gh #407 slice 9: the overlay stack's explicit focus baton is the
+        // owner when it names a target. `Composer` unfocuses a mounted surface
+        // while it stays visible; a named inline field owns the caret instead of
+        // the surface's list. `Surface` falls through to the per-surface default
+        // below (the list's search or a single-field modal).
+        match self.world.overlays.explicit_focus() {
+            Some(crate::overlays::FocusTarget::Composer) => return Focus::Composer,
+            Some(crate::overlays::FocusTarget::Field(field)) => return Focus::Field(field),
+            _ => {}
+        }
         // A picker or modal is open: its field takes the caret. A surface with
         // no field (a `[y/n]` confirm, a permission prompt) answers `Composer`,
         // deliberately - the engine has no markerless-frame contract, and a
@@ -132,6 +163,70 @@ impl Chat {
             Some(crate::layer_stack::Layer::Search) => Focus::Field(Field::TranscriptSearch),
             // The panel owns no keyboard, and an empty stack means the editor.
             Some(crate::layer_stack::Layer::Panel) | None => Focus::Composer,
+        }
+    }
+
+    /// Whether the focused overlay handed the keyboard back to the composer
+    /// (gh #407 slice 9): the surface stays mounted and visible, but the key
+    /// path must skip the modal/picker handlers so the editor takes the keys.
+    pub(crate) fn overlay_keyboard_paused(&self) -> bool {
+        self.world.overlays.explicit_focus() == Some(crate::overlays::FocusTarget::Composer)
+    }
+
+    /// Re-derive and install the overlay stack's focus target from the mounted
+    /// composed surface's state (gh #407 slice 9). Called after a surface opens
+    /// or a key moves its baton, so the stack — not a second local flag — is the
+    /// authority for who owns the caret and the Escape stages.
+    pub(crate) fn sync_composed_focus(&mut self) {
+        use crate::overlays::{FocusTarget, OverlayKind};
+        use lca_protocol::UiDialog;
+        let target = if let Some(dialog) = self.world.overlays.get::<DialogModal>() {
+            match &dialog.exchange.dialog {
+                UiDialog::Questionnaire { .. } => dialog
+                    .questionnaire
+                    .as_ref()
+                    .filter(|state| state.editing())
+                    .map(|_| FocusTarget::Field(Field::DialogWrite))
+                    .or(Some(FocusTarget::Surface(OverlayKind::Dialog))),
+                UiDialog::Input { .. } => Some(FocusTarget::Field(Field::DialogInput)),
+                UiDialog::Select { .. } if !dialog.query.is_empty() => {
+                    Some(FocusTarget::Field(Field::DialogSelect))
+                }
+                UiDialog::Editor { .. } => Some(FocusTarget::Surface(OverlayKind::Dialog)),
+                _ => Some(FocusTarget::Surface(OverlayKind::Dialog)),
+            }
+        } else if let Some(picker) = self.world.overlays.get::<crate::resume::ResumePicker>() {
+            Some(if picker.rename.is_some() {
+                FocusTarget::Field(Field::ResumeRename)
+            } else {
+                FocusTarget::Surface(OverlayKind::Resume)
+            })
+        } else if let Some(picker) = self.world.overlays.get::<TreePicker>() {
+            Some(if picker.editing.is_some() {
+                FocusTarget::Field(Field::TreeLabel)
+            } else {
+                FocusTarget::Surface(OverlayKind::Tree)
+            })
+        } else if let Some(picker) = self.world.overlays.get::<SettingsPicker>() {
+            Some(if picker.editing.is_some() {
+                FocusTarget::Field(Field::SettingsEdit)
+            } else {
+                FocusTarget::Surface(OverlayKind::Settings)
+            })
+        } else if self
+            .world
+            .overlays
+            .get::<McpManager>()
+            .is_some_and(|manager| {
+                matches!(manager.screen, crate::chat_mcp::McpScreen::SignIn { .. })
+            })
+        {
+            Some(FocusTarget::Field(Field::McpRedirect))
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            self.world.overlays.focus(target);
         }
     }
 
