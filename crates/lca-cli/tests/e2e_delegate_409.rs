@@ -88,6 +88,30 @@ fn wait_no_child(root: u32, timeout: std::time::Duration) {
     }
 }
 
+/// Every session log under `state` (the parent and a delegate child each own
+/// one, so a helper that took only the first path would race the directory
+/// order).
+#[cfg(unix)]
+fn session_logs(state: &std::path::Path) -> Vec<std::path::PathBuf> {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.file_name().is_some_and(|name| name == "log.jsonl") {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(state, &mut found);
+    found.sort();
+    found
+}
+
 /// Wait for a tool-result record whose content contains `needle`, returning
 /// the whole record.
 #[cfg(unix)]
@@ -98,9 +122,10 @@ fn wait_for_result_containing(
 ) -> serde_json::Value {
     let deadline = std::time::Instant::now() + timeout;
     loop {
-        if let Some(log) = find_session_log(state)
-            && let Ok(text) = std::fs::read_to_string(&log)
-        {
+        for log in session_logs(state) {
+            let Ok(text) = std::fs::read_to_string(&log) else {
+                continue;
+            };
             for line in text.lines() {
                 let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else {
                     continue;
@@ -117,6 +142,29 @@ fn wait_for_result_containing(
         assert!(
             std::time::Instant::now() < deadline,
             "no tool-result containing {needle:?} under {}",
+            state.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+}
+
+/// Wait until some session under `state` has written its `session-end`
+/// (the child's killed log has none, the parent's exit does).
+#[cfg(unix)]
+fn wait_for_any_session_end(state: &std::path::Path, timeout: std::time::Duration) {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let ended = session_logs(state).iter().any(|log| {
+            std::fs::read_to_string(log)
+                .map(|text| text.contains("\"t\":\"session-end\""))
+                .unwrap_or(false)
+        });
+        if ended {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no session-end record under {}",
             state.display()
         );
         std::thread::sleep(std::time::Duration::from_millis(150));
@@ -193,7 +241,7 @@ fn a_delegate_runs_with_a_live_fleet_row_and_finishes() {
         "the settled row stays in the footer:\n{pane}"
     );
     session.send(&["/exit", "Enter"]);
-    wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));
+    wait_for_any_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));
 }
 
 // Verifies: gh #409 §4.2 - `Escape` while a delegate runs kills the child
@@ -272,5 +320,5 @@ fn escape_aborts_a_running_delegate_and_leaves_no_child_process() {
         "the footer records the aborted worker row:\n{pane}"
     );
     session.send(&["/exit", "Enter"]);
-    wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));
+    wait_for_any_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));
 }
