@@ -112,6 +112,10 @@ pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
                         facts.insert(format!("oauth:{path}"));
                     }
                 }
+                "tool-renderer" => {
+                    facts.insert("tool-renderer:declared".to_string());
+                    push_strings(&mut facts, "tool-renderer", value.get("tools"));
+                }
                 "serve-http" => match value.get("port").and_then(|v| v.as_integer()) {
                     Some(port) => {
                         facts.insert(format!("serve-http:{port}"));
@@ -338,6 +342,22 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
             "ui" => lines.push(
                 "Show a segment in the status line and content in the side panel.".to_string(),
             ),
+            "tool-renderer" => {
+                let tools: Vec<&str> = value
+                    .get("tools")
+                    .and_then(|v| v.as_array())
+                    .map(|items| items.iter().filter_map(|item| item.as_str()).collect())
+                    .unwrap_or_default();
+                let names = if tools.is_empty() {
+                    "none".to_string()
+                } else {
+                    tools.join(", ")
+                };
+                lines.push(format!(
+                    "{} This lets it draw the transcript cards for: {names}.",
+                    reason(value, "reason")
+                ));
+            }
             // Gh #363 / ADR-0049: the inbound HTTP grant. The reach is stated
             // plainly - "on this machine" is not "private to LCA", and a user
             // approving a local port should know that any program on it can

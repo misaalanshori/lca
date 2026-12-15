@@ -35,6 +35,7 @@ fn manifest_declaring(capability: &str) -> String {
         "net-local" | "pty" | "ui" | "credentials" | "oauth" => {
             format!("[capabilities.{capability}]\n")
         }
+        "tool-renderer" => "[capabilities.tool-renderer]\ntools = [\"conformance\"]\nreason = \"Draws the probe's card.\"\n".to_string(),
         other => format!("[capabilities.{other}]\nreason = \"a reason\"\n"),
     }
 }

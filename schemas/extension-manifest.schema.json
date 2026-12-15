@@ -50,6 +50,7 @@
           "hooks-compaction",
           "hooks-cache",
           "hooks-trust",
+          "tool-renderer",
           "serve-http"
         ]
       },
@@ -115,6 +116,9 @@
         },
         "serve-http": {
           "$ref": "#/$defs/serveHttpCapability"
+        },
+        "tool-renderer": {
+          "$ref": "#/$defs/toolRendererCapability"
         }
       }
     },
@@ -365,6 +369,35 @@
           },
           "minItems": 1,
           "maxItems": 4,
+          "uniqueItems": true
+        }
+      }
+    },
+    "toolRendererCapability": {
+      "type": "object",
+      "description": "The right to draw the transcript cards for named tools (gh #407 §4.4). The host asks the extension's `tool-renderer` export when it draws a card for one of the named tools, passing the arguments, the result content, `expanded` and `is-partial`; the guest returns rows in the same widget vocabulary the regions use, or refuses and the host falls back to its generic card.",
+      "required": [
+        "tools",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
+          "minLength": 10,
+          "maxLength": 200
+        },
+        "tools": {
+          "type": "array",
+          "description": "The exact tool names whose transcript cards this extension may draw (built-ins or its own tools). The install screen names them; a wildcard is refused because the names are the whole gate, the same rule `env.keys` and `net.hosts` follow.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:/-]+$"
+          },
+          "minItems": 1,
           "uniqueItems": true
         }
       }

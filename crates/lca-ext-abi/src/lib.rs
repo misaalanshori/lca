@@ -115,6 +115,9 @@ pub enum World {
     /// (`serve-http` world, gh #363, ADR-0049). The direction is
     /// inverted: the host calls in, the guest never binds a socket.
     ServeHttp,
+    /// Draw named tools' transcript cards (`tool-renderer` world, gh #407
+    /// §4.4): the host asks when it draws a tool row.
+    ToolRenderer,
 }
 
 /// One nested tool request (gh #77): a tool calling another through
@@ -226,6 +229,7 @@ pub const WORLDS: &[(&str, World)] = &[
     ("compaction", World::Compaction),
     ("context-transform", World::ContextTransform),
     ("ui", World::Ui),
+    ("tool-renderer", World::ToolRenderer),
     ("serve-http", World::ServeHttp),
 ];
 

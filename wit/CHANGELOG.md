@@ -2,7 +2,8 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #407 §4.4 (below) gives
+The interface changes on this line, newest first: gh #407 §4.4 (below) adds the
+`tool-renderer` world, gh #407 §4.4 (below) gives
 `net` an abortable consent budget, gh #634 (the questionnaire's answer shape,
 below) is a **breaking** one that touches no guest export, gh #581 and gh #352 add
 cases to exported
@@ -15,6 +16,39 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #407 §4.4: the `tool-renderer` world draws named tools' cards
+
+A new opt-in world, `tool-renderer`, exports one interface that lets an extension say how one tool's transcript card looks (pi's `renderCall`/`renderResult` with first-class `{expanded, isPartial}`). It is a **new world**, so every component built against `@0.7.0` keeps loading unchanged; only a guest that declares `worlds = ["tool-renderer"]` rebuilds.
+
+```wit
+world tool-renderer {
+  import lca:host/log@0.7.0;
+  import lca:host/resources@0.7.0;
+  import lca:host/state@0.7.0;
+  import lca:host/ui@0.7.0;
+  import lca:host/ui-dialogs@0.7.0;
+  export tool-card;
+}
+
+interface tool-card {
+  use types.{widget};
+
+  record card {
+    tool-name: string,
+    arguments: string,
+    content: option<string>,
+    expanded: bool,
+    is-partial: bool,
+  }
+
+  render: func(card: card) -> result<list<widget>, string>;
+}
+```
+
+The host pulls `render` when it draws a card for a tool the manifest's new `[capabilities.tool-renderer]` capability grants (`tools = ["..."]`, exact names only, with a required `reason`; the install consent names them). The rows are the same arena widget vocabulary the regions use. A refusal (`err(reason)`), a trap, or an invalid arena (empty, out-of-range child index, or cycle) falls back to the host's generic card for that card only, records one denial per tool, and shows one notice naming the tool; an absent or disabled guest leaves the generic card silently. `is-partial` is true while the result is still arriving and the host re-asks with `false` on the settle; `expanded` is the host's collapse state. The manifest schema gains `tool-renderer` in `worlds` and `capabilities`, and the capability's authority hash emits one `tool-renderer:<tool>` fact per named tool. The in-tree `conformance` guest implements the world in both delivery modes and its committed fixture is rebuilt.
+
+**What an author must do.** Nothing to keep loading. To draw a tool's card: declare the world in `worlds`, add `[capabilities.tool-renderer] tools = ["..."]` with a `reason`, export `tool-card.render`, and return rows in the region vocabulary (or `err(reason)` to fall back). The line stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
 
 ### gh #407 §4.7: the `ui` world's session lifecycle
 

@@ -904,6 +904,7 @@ mod dialogs;
 mod questionnaire;
 use questionnaire::ask_questionnaire;
 mod scripts;
+mod tool_card_shared;
 
 pub use scripts::{
     compact_excerpts, compact_script, provider_models, provider_models_default, reasoning_report,
@@ -911,6 +912,7 @@ pub use scripts::{
     scripted_login_submit, scripted_logout, scripted_usage, scripted_usage_report,
     scripted_usage_report_with, transform_script, ui_event_script, ui_script,
 };
+pub use tool_card_shared::{tool_card_script, tool_card_should_trap};
 
 // ---------------------------------------------------------------------------
 // Native delivery mode (compiled into the host, unsandboxed, labeled so)
@@ -1040,6 +1042,14 @@ mod ui_world;
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)] // generated wit-bindgen export shims
 mod serve_http_world;
+
+// ---------------------------------------------------------------------------
+// WASM delivery mode: the tool-renderer world (gh #407 §4.4)
+// ---------------------------------------------------------------------------
+
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)] // generated wit-bindgen export shims
+mod tool_card_world;
 
 // ---------------------------------------------------------------------------
 // The `serve-http` script both delivery modes share (NFR-25)

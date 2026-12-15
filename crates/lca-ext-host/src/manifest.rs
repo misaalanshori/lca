@@ -74,6 +74,10 @@ pub struct Manifest {
     /// The `ui` regions this manifest declares (capability catalog's
     /// four-region enum; empty means no rendering rights at all).
     pub ui_regions: Vec<lca_protocol::UiRegion>,
+    /// The tool names whose transcript cards this manifest grants its
+    /// `tool-renderer` export (`capabilities.tool-renderer.tools`, gh #407
+    /// §4.4). Empty means no card-override rights at all.
+    pub tool_cards: Vec<String>,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -281,6 +285,7 @@ impl Manifest {
         let mut parsed_completion = false;
         let mut tools = false;
         let mut parsed_ui_regions: Vec<lca_protocol::UiRegion> = Vec::new();
+        let mut parsed_tool_cards: Vec<String> = Vec::new();
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -288,7 +293,7 @@ impl Manifest {
             for key in table.keys() {
                 match key.as_str() {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
-                    | "completion" | "ui" | "tools" | "env" | "serve-http" => {}
+                    | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
                             "unknown capability `{other}`"
@@ -558,6 +563,47 @@ impl Manifest {
                 }
             }
             parsed_ui_regions = ui_regions;
+            // Gh #407 §4.4: the transcript-card override grant. Exact tool
+            // names only - a wildcard would make the consent screen name
+            // nothing, the rule `env.keys` and `net.hosts` already follow.
+            if let Some(cap) = table.get("tool-renderer") {
+                reason_of(cap, "capabilities.tool-renderer")?;
+                let tools = cap
+                    .get("tools")
+                    .and_then(|value| value.as_array())
+                    .ok_or_else(|| {
+                        LoadError::InvalidManifest(
+                            "`capabilities.tool-renderer.tools` must be a list".into(),
+                        )
+                    })?;
+                if tools.is_empty() {
+                    return Err(LoadError::InvalidManifest(
+                        "`capabilities.tool-renderer.tools` must name at least one tool".into(),
+                    ));
+                }
+                for tool in tools {
+                    let tool = tool.as_str().ok_or_else(|| {
+                        LoadError::InvalidManifest(
+                            "`capabilities.tool-renderer.tools` entries are strings".into(),
+                        )
+                    })?;
+                    if tool.trim().is_empty()
+                        || tool.len() > 128
+                        || tool.contains(['*', '?'])
+                        || tool.chars().any(|c| c.is_whitespace() || c.is_control())
+                    {
+                        return Err(LoadError::InvalidManifest(format!(
+                            "`{tool}` is not a tool name: exact names only, no wildcards or whitespace"
+                        )));
+                    }
+                    if parsed_tool_cards.iter().any(|known| known == tool) {
+                        return Err(LoadError::InvalidManifest(format!(
+                            "duplicate tool-renderer tool `{tool}`"
+                        )));
+                    }
+                    parsed_tool_cards.push(tool.to_string());
+                }
+            }
         }
 
         // gh #287: `[limits]` is a resource hint, not a capability. It used
@@ -599,6 +645,7 @@ impl Manifest {
             completion: parsed_completion,
             tools,
             ui_regions: parsed_ui_regions,
+            tool_cards: parsed_tool_cards,
             limits: parsed_limits,
             login_env_base_url,
         })

@@ -184,6 +184,51 @@ async fn ui_regions_and_effects_agree_across_modes() {
     );
 }
 
+// Verifies: gh #407 §4.4 - the `tool-renderer` world agrees in both delivery
+// modes: the same card ask produces the same rows in WASM and native, the
+// expanded/partial inputs are passed through, and a refusal/invalid row is the
+// guest's own inner error in both modes.
+#[test]
+fn the_tool_card_rows_agree_across_modes() {
+    let fixture = Fixture::new("diff-tool-card");
+    let (wasm, native, _engine) = fixture.both_modes();
+    assert_eq!(wasm.tool_card_tools(), native.tool_card_tools());
+    assert_eq!(wasm.tool_card_tools(), vec!["conformance".to_string()]);
+    let card = |args: &str, expanded: bool, is_partial: bool| lca_protocol::ToolCard {
+        tool_name: "conformance".to_string(),
+        arguments: args.to_string(),
+        content: Some("probe result".to_string()),
+        expanded,
+        is_partial,
+    };
+    for (args, expanded, partial) in [
+        (r#"{"mode":"ok"}"#, false, false),
+        (r#"{"mode":"ok"}"#, true, false),
+        (r#"{"mode":"ok"}"#, false, true),
+    ] {
+        let ask = card(args, expanded, partial);
+        let wasm_answer = wasm.render_tool_card(&ask).expect("wasm call");
+        let native_answer = native.render_tool_card(&ask).expect("native call");
+        assert_eq!(wasm_answer, native_answer, "card rows diverge for {ask:?}");
+        let tree = wasm_answer.expect("the scripted card renders");
+        tree.validate().expect("the scripted tree is a valid arena");
+    }
+    let refused = card(r#"{"card":"refuse"}"#, false, false);
+    let wasm_refusal = wasm.render_tool_card(&refused).expect("wasm call");
+    let native_refusal = native.render_tool_card(&refused).expect("native call");
+    assert_eq!(wasm_refusal, native_refusal);
+    assert!(wasm_refusal.is_err(), "the refusal is the inner error");
+    let invalid = card(r#"{"card":"bad-tree"}"#, false, false);
+    let wasm_invalid = wasm.render_tool_card(&invalid).expect("wasm call");
+    let native_invalid = native.render_tool_card(&invalid).expect("native call");
+    assert_eq!(wasm_invalid, native_invalid);
+    let wasm_invalid = wasm_invalid.expect_err("the invalid row is refused");
+    assert!(
+        wasm_invalid.contains("invalid row"),
+        "the refusal names the arena defect: {wasm_invalid}"
+    );
+}
+
 // Verifies: gh #124 - a conformance tool asking `ui.confirm` hears the
 // same verdict in both modes: the WASM twin crosses the real host
 // import, the native twin answers through its injected prompter, and

@@ -507,6 +507,22 @@ Consent text names the regions: "Show a segment in the status line and content i
 
 On denial: the extension's render export is never called.
 
+### tool-renderer
+
+Grants the right to draw the transcript cards for named tools (gh #407 §4.4, pi's `renderCall`/`renderResult` with first-class `{expanded, isPartial}`). The host still owns the card's state-tinted band and the reader's collapse/expand state; the extension supplies the rows.
+
+```toml
+[capabilities.tool-renderer]
+tools = ["search", "my-tool"]
+reason = "Draws search hits as a table instead of a raw output preview."
+```
+
+Import interface: none of its own. A `tool-renderer` component imports the same `lca:host/ui`, `lca:host/ui-dialogs`, `log`, `resources` and `state` interfaces as the `ui` world, and exports the `tool-card` interface's `render(card: card) -> result<list<widget>, string>`. The record is `{ tool-name: string, arguments: string, content: option<string>, expanded: bool, is-partial: bool }`; the rows reuse the widget vocabulary (`text`, `styled-text`, `markdown`, `table`, `keyvalue`, `column`, ...), with node0 as the root.
+
+The host **pulls** `render` when it draws a card for one of the named tools. The manifest's `tools` list is exact names only (built-ins or the extension's own tools): a wildcard is refused at parse, the install consent names every tool, and an ungranted tool never reaches the guest (recorded as a denial). While a result is still arriving the host asks with `is-partial: true` and whatever content exists, then asks again with `false` on the settle so the preview grows rather than blanks. `expanded` is the reader's toggle (Ctrl+O or a click), never a guest-controlled state.
+
+A guest that refuses (`err(reason)`), traps, or returns an invalid arena (empty, a dangling child index, or a cycle) falls back to the generic card for that card only; the transcript stays usable, the failure is journaled once per tool (`lca:host` denial journal), and the interface shows one notice naming the tool. When the guest is not loaded at paint - absent, disabled, or removed by `/reload` - the generic card is used with no notice. `/export html` snapshots the override's collapsed and expanded rows with the rest of the view state, so the exported page carries what the reader saw.
+
 ### completion
 
 Grants the right to ask the host for a response from whichever provider is currently active, rather than the extension making its own model call. Added in 1.0 by ADR-0015, having been deliberately deferred pending a real forcing case; the default compaction strategy's need to summarize well is that case.

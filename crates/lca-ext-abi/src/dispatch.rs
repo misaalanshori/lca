@@ -498,6 +498,28 @@ pub trait ExtensionDispatch: Send + Sync {
         Ok(None)
     }
 
+    /// The tool names this handle may draw cards for (`tool-renderer` world,
+    /// gh #407 §4.4): the manifest's `capabilities.tool-renderer.tools` list.
+    /// Empty by default, which is why the interface never asks a handle that
+    /// did not declare the capability or the world.
+    fn tool_card_tools(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Draw one tool card (`tool-renderer` world, gh #407 §4.4). The outer
+    /// `Result` is the host transport (missing world, trap, disabled
+    /// extension); the inner one is the guest's own refusal or a tree the host
+    /// could not lay out. Both fall back to the generic card in the interface.
+    fn render_tool_card(
+        &self,
+        _card: &lca_protocol::ToolCard,
+    ) -> Result<Result<lca_protocol::WidgetTree, String>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "tool-renderer",
+        })
+    }
+
     /// One user interaction in, one effect out (`ui` world,
     /// FR-UI-6): the host delivers these only in response to real
     /// user input, which is what makes "no modal without the user"

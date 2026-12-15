@@ -164,7 +164,7 @@ fn every_shipped_manifest_implements_a_world_or_declares_a_resource() {
 
 // Verifies: gh #340 - **the `worlds` entries are the vocabulary.**
 //
-// The schema's 17-entry enum and `lca_ext_abi::WORLDS` are already pinned as
+// The schema's 18-entry enum and `lca_ext_abi::WORLDS` are already pinned as
 // equal sets by gh #288's rows; this one closes the *third* copy: what the
 // shipped manifests actually spell. A manifest naming a world the code does not
 // dispatch is a silent no-op at load.

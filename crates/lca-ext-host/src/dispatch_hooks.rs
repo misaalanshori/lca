@@ -388,6 +388,63 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
             .map_err(|err| to_dispatch(err, self.name()))
     }
 
+    fn tool_card_tools(&self) -> Vec<String> {
+        if !self.worlds().contains(&World::ToolRenderer) {
+            return Vec::new();
+        }
+        self.inner.tool_cards.clone()
+    }
+
+    /// Gh #407 §4.4: the pull-shaped tool-card seam. The host asks only for a
+    /// tool the manifest granted; a refusal, an invalid tree or a trap answers
+    /// the fallback path rather than failing the transcript, and the failure is
+    /// journaled once per tool (`Inner::note_tool_card_failure`).
+    fn render_tool_card(
+        &self,
+        card: &lca_protocol::ToolCard,
+    ) -> Result<Result<lca_protocol::WidgetTree, String>, DispatchError> {
+        if !self.worlds().contains(&World::ToolRenderer) {
+            return Err(DispatchError::MissingWorld {
+                extension: self.name().to_string(),
+                world: "tool-renderer",
+            });
+        }
+        if !self
+            .inner
+            .tool_cards
+            .iter()
+            .any(|tool| tool == &card.tool_name)
+        {
+            let reason = format!(
+                "the manifest does not declare `{}` for tool cards",
+                card.tool_name
+            );
+            self.inner.note_tool_card_failure(&card.tool_name, &reason);
+            return Ok(Err(reason));
+        }
+        let asked = card.clone();
+        match self.blocking(move |inner| render_tool_card_work(inner, &asked)) {
+            Ok(Ok(tree)) => {
+                if let Err(problem) = tree.validate() {
+                    let reason = format!("invalid row: {problem}");
+                    self.inner.note_tool_card_failure(&card.tool_name, &reason);
+                    return Ok(Err(reason));
+                }
+                Ok(Ok(tree))
+            }
+            Ok(Err(reason)) => {
+                self.inner.note_tool_card_failure(&card.tool_name, &reason);
+                Ok(Err(reason))
+            }
+            Err(err) => {
+                let dispatch = to_dispatch(err, self.name());
+                self.inner
+                    .note_tool_card_failure(&card.tool_name, &dispatch.to_string());
+                Err(dispatch)
+            }
+        }
+    }
+
     fn on_ui_event(
         &self,
         region: &str,

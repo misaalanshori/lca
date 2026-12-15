@@ -66,8 +66,8 @@ pub use turn::{
     TurnStatus, steer_queue,
 };
 pub use ui::{
-    DialogAnswer, TextStyle, UiAnswer, UiDialog, UiEffect, UiInput, UiPick, UiQuestion, UiRegion,
-    Widget, WidgetTree,
+    DialogAnswer, TextStyle, ToolCard, ToolCardViews, UiAnswer, UiDialog, UiEffect, UiInput,
+    UiPick, UiQuestion, UiRegion, Widget, WidgetTree,
 };
 pub use usage::Usage;
 pub use utf8::{REPLACEMENT, Utf8Stream};

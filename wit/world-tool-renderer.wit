@@ -1,0 +1,62 @@
+package lca:ext@0.7.0;
+
+/// The `tool-renderer` world: say how one tool's transcript card looks
+/// (gh #407 §4.4, pi's `renderCall`/`renderResult` with first-class
+/// `{expanded, isPartial}`). The host owns the collapse/expand state and
+/// the state-tinted band; the guest supplies only the card's rows.
+///
+/// The seam is pull-shaped, like the `ui` world's regions: the host asks
+/// this export when it draws a tool card whose name the manifest's
+/// `capabilities.tool-renderer.tools` grants. A guest that is not asked
+/// never renders, and a guest that is not loaded at paint leaves the
+/// host's generic card in place. A refusal, a trap, or a tree the host
+/// cannot lay out falls back to the generic card for that call and never
+/// fails the transcript.
+world tool-renderer {
+  import lca:host/log@0.7.0;
+  import lca:host/resources@0.7.0;
+  import lca:host/state@0.7.0;
+  import lca:host/ui@0.7.0;
+  import lca:host/ui-dialogs@0.7.0;
+  export tool-card;
+}
+
+/// One tool card's content, host-pulled for each draw.
+interface tool-card {
+  use types.{widget};
+
+  /// Everything the host tells a renderer about the card it is drawing.
+  record card {
+    /// The tool's registered name (namespaced when the registration was).
+    tool-name: string,
+    /// The call's arguments, as JSON text. It can be a partial prefix while
+    /// the model is still streaming the call.
+    arguments: string,
+    /// The result content that exists so far, or `none` while the call is
+    /// running and no output has arrived yet.
+    content: option<string>,
+    /// The reader has this card open. The host owns the toggle: the guest
+    /// cannot pin a card open, and every click or Ctrl+O reaches the next
+    /// pull as a new value.
+    expanded: bool,
+    /// The result is still arriving (the call is running). The host asks
+    /// again with `false` when the result settles, so a preview can grow
+    /// rather than blank until the call finishes.
+    is-partial: bool,
+  }
+
+  /// The card's rows, in the same arena widget vocabulary the regions use
+  /// (node0 is the root), or a refusal naming why.
+  ///
+  /// The host lays the rows out inside the card's state-tinted band, so a
+  /// guest never touches the terminal or chooses the card's status colour.
+  /// A refusal is the guest's own verdict; a trap is the host's to contain.
+  /// Both fall back to the generic card, and the host names the tool once in
+  /// a notice so one broken renderer degrades one card, never the transcript.
+  ///
+  /// The tree must be a well-formed arena: at least one node (node0 is the
+  /// root), every child index in range, and no cycle. An empty list, an
+  /// out-of-range child, or a cyclic arena is an invalid row and takes the
+  /// same fallback path as a refusal.
+  render: func(card: card) -> result<list<widget>, string>;
+}

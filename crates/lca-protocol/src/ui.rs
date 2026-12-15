@@ -197,6 +197,76 @@ impl WidgetTree {
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
+
+    /// Whether the arena is well-formed: at least one node (node0 is the root),
+    /// every child index in range, and no cycle. The tool-renderer seam uses
+    /// this as its "invalid row" rule (gh #407 §4.4): a guest that answers an
+    /// empty list, a dangling index or a cycle takes the generic-card fallback
+    /// rather than painting a truncated or looping tree.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.nodes.is_empty() {
+            return Err("the tree has no root row".to_string());
+        }
+        fn walk(nodes: &[Widget], index: usize, state: &mut [u8]) -> Result<(), String> {
+            let Some(node) = nodes.get(index) else {
+                return Err(format!("child index {index} is out of range"));
+            };
+            match state[index] {
+                1 => return Err(format!("the arena has a cycle at node {index}")),
+                2 => return Ok(()),
+                _ => {}
+            }
+            state[index] = 1;
+            match node {
+                Widget::Row(children) | Widget::Column(children) => {
+                    for child in children {
+                        walk(nodes, *child as usize, state)?;
+                    }
+                }
+                Widget::ScrollContainer { children, .. } => {
+                    for child in children {
+                        walk(nodes, *child as usize, state)?;
+                    }
+                }
+                Widget::Boxed { child, .. } => walk(nodes, *child as usize, state)?,
+                _ => {}
+            }
+            state[index] = 2;
+            Ok(())
+        }
+        let mut state = vec![0u8; self.nodes.len()];
+        for index in 0..self.nodes.len() {
+            walk(&self.nodes, index, &mut state)?;
+        }
+        Ok(())
+    }
+}
+
+/// One tool card's inputs (`tool-renderer` world, gh #407 §4.4): everything
+/// the host passes a guest when it asks for that tool's card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCard {
+    /// The tool's registered name.
+    pub tool_name: String,
+    /// The call's arguments as JSON text (possibly partial while streaming).
+    pub arguments: String,
+    /// The result content that exists so far, absent when none has arrived.
+    pub content: Option<String>,
+    /// The reader has this card open.
+    pub expanded: bool,
+    /// The result is still arriving (the call is running).
+    pub is_partial: bool,
+}
+
+/// An override card's rows in both export states (gh #407 §4.4): what the
+/// interface snapshots at `/export` so the HTML page carries what the reader
+/// saw, keyed by call id. Rows are plain text (the page has no terminal).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCardViews {
+    /// The collapsed card's rows.
+    pub collapsed: Vec<String>,
+    /// The expanded card's rows.
+    pub expanded: Vec<String>,
 }
 
 /// One user interaction delivered to a registered extension (the

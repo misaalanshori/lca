@@ -794,6 +794,13 @@ impl Capabilities {
         self.record("ui", region, "the manifest does not declare this region");
     }
 
+    /// Note a `tool-renderer` card failure or ungranted ask (gh #407 §4.4):
+    /// the journal records which tool's renderer broke and why, once per tool,
+    /// while the interface keeps drawing the generic card.
+    pub fn note_tool_card_denial(&self, tool: &str, reason: &str) {
+        self.record("tool-renderer", tool, reason);
+    }
+
     /// Every URL this extension asked the host to open, in order: how
     /// a test (or an audit) sees the authorization URL a login built.
     pub fn oauth_opened(&self) -> Vec<String> {

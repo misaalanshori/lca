@@ -63,6 +63,95 @@ fn to_wit_region(
     }
 }
 
+/// Convert a `tool-card` interface's widget case into the protocol widget.
+///
+/// The `tool-card` export generates its own Rust enum over the shared WIT
+/// `types.widget` variant, so it is a sibling of [`from_wit_widget`], not a
+/// copy of a second styling vocabulary.
+fn from_tool_card_widget(
+    widget: lca_ext_abi::host::tool_renderer::exports::lca::ext::tool_card::Widget,
+) -> lca_protocol::Widget {
+    use lca_ext_abi::host::tool_renderer::exports::lca::ext::tool_card::Widget as Wit;
+    use lca_protocol::Widget as W;
+    match widget {
+        Wit::Text((content, role)) => W::Text { content, role },
+        Wit::StyledText((content, style)) => W::StyledText {
+            content,
+            style: lca_protocol::TextStyle {
+                fg: style.fg,
+                bg: style.bg,
+                bold: style.bold,
+                dim: style.dim,
+                italic: style.italic,
+                underline: style.underline,
+            },
+        },
+        Wit::Markdown(source) => W::Markdown { source },
+        Wit::Button((id, label)) => W::Button { id, label },
+        Wit::Table((headers, rows)) => W::Table { headers, rows },
+        Wit::ScrollContainer((max_height, children)) => W::ScrollContainer {
+            max_height,
+            children,
+        },
+        Wit::Image((media_type, bytes)) => W::Image { media_type, bytes },
+        Wit::Boxed((title, border, background, child)) => W::Boxed {
+            title,
+            border,
+            background,
+            child,
+        },
+        Wit::Row(children) => W::Row(children),
+        Wit::Column(children) => W::Column(children),
+        Wit::Spinner(frames) => W::Spinner { frames },
+        Wit::Progress((label, fill)) => W::Progress { label, fill },
+        Wit::Keyvalue(pairs) => W::KeyValue(pairs),
+        Wit::Vendor(kind) => W::Vendor(kind),
+    }
+}
+
+/// One tool card ask (`tool-renderer` world, gh #407 §4.4). Loop-thread
+/// dispatch, like the regions: a dialog here would wait for the loop that is
+/// painting the row, so `without_dialogs` refuses it.
+pub(super) fn render_tool_card_work(
+    inner: &Inner,
+    card: &lca_protocol::ToolCard,
+) -> Result<Result<lca_protocol::WidgetTree, String>, CallError> {
+    use lca_ext_abi::host::tool_renderer::exports::lca::ext::tool_card::Card as WasmCard;
+    super::host_imports::without_dialogs(|| {
+        let (mut store, instance) = inner.checkout_tool_renderer(CallKind::OutOfTurn)?;
+        let wasm_card = WasmCard {
+            tool_name: card.tool_name.clone(),
+            arguments: card.arguments.clone(),
+            content: card.content.clone(),
+            expanded: card.expanded,
+            is_partial: card.is_partial,
+        };
+        let answer = instance
+            .lca_ext_tool_card()
+            .call_render(&mut store, &wasm_card)
+            .map_err(|err| inner.classify(err))?;
+        inner.checkin_tool_renderer(store, instance);
+        Ok(match answer {
+            Ok(nodes) => Ok(lca_protocol::WidgetTree {
+                nodes: nodes.into_iter().map(from_tool_card_widget).collect(),
+            }),
+            Err(reason) => Err(reason),
+        })
+    })
+}
+
+impl Inner {
+    /// Record one tool-card renderer failure at most once per tool (gh #407
+    /// §4.4): the journal carries the first reason, while the interface's own
+    /// notice naming the tool is deduplicated per card paint.
+    pub(super) fn note_tool_card_failure(&self, tool: &str, reason: &str) {
+        let first = lock(&self.tool_card_failures).insert(tool.to_string());
+        if first {
+            self.cap.note_tool_card_denial(tool, reason);
+        }
+    }
+}
+
 pub(super) fn render_work(
     inner: &Inner,
     region: lca_protocol::UiRegion,

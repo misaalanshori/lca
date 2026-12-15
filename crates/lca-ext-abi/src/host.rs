@@ -48,6 +48,11 @@ pub mod ui {
     wasmtime::component::bindgen!({ path: "../../wit", world: "ui" });
 }
 
+/// The `tool-renderer` world (gh #407 §4.4).
+pub mod tool_renderer {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "tool-renderer" });
+}
+
 /// The `tool-catalog` world (gh #77): multi-tool registration.
 /// The `tool` module above stays the single-tool world.
 pub mod tool_catalog {

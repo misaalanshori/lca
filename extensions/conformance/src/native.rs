@@ -421,6 +421,7 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
             lca_ext_abi::World::Compaction,
             lca_ext_abi::World::ContextTransform,
             lca_ext_abi::World::Ui,
+            lca_ext_abi::World::ToolRenderer,
             lca_ext_abi::World::ServeHttp,
         ]
     }
@@ -439,6 +440,29 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
         Some(Arc::new(NativeServeHttpMount {
             session: session.to_string(),
         }))
+    }
+
+    fn tool_card_tools(&self) -> Vec<String> {
+        vec!["conformance".to_string()]
+    }
+
+    fn render_tool_card(
+        &self,
+        card: &lca_protocol::ToolCard,
+    ) -> Result<Result<lca_protocol::WidgetTree, String>, lca_protocol::DispatchError> {
+        if crate::tool_card_should_trap(card) {
+            // Guest-only by design: a native panic would take the host process
+            // with it (the same split the tool world's `trap` mode uses).
+            return Ok(Err("the conformance trap probe is guest-only".to_string()));
+        }
+        let answer = crate::tool_card_script(card).and_then(|nodes| {
+            let tree = lca_protocol::WidgetTree { nodes };
+            match tree.validate() {
+                Ok(()) => Ok(tree),
+                Err(problem) => Err(format!("invalid row: {problem}")),
+            }
+        });
+        Ok(answer)
     }
 
     fn ui_regions(&self) -> Vec<String> {

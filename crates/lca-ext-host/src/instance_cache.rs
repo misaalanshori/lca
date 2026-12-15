@@ -58,6 +58,10 @@ pub(super) struct InstanceCache {
         lca_ext_abi::host::context_transform::ContextTransform,
     )>,
     ui: Option<(Store<HostState>, lca_ext_abi::host::ui::Ui)>,
+    tool_renderer: Option<(
+        Store<HostState>,
+        lca_ext_abi::host::tool_renderer::ToolRenderer,
+    )>,
     hooks_message: Option<(
         Store<HostState>,
         lca_ext_abi::host::hooks_message::HooksMessage,
@@ -197,6 +201,14 @@ impl Inner {
         ui,
         lca_ext_abi::host::ui::Ui,
         CallError::InvalidArguments("no ui world".into())
+    );
+    cached_world!(
+        tool_renderer,
+        checkout_tool_renderer,
+        checkin_tool_renderer,
+        tool_renderer,
+        lca_ext_abi::host::tool_renderer::ToolRenderer,
+        CallError::InvalidArguments("no tool-renderer world".into())
     );
     cached_world!(
         hooks_message,
