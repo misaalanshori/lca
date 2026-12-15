@@ -438,3 +438,39 @@ fn the_core_and_config_thinking_vocabularies_are_one_list() {
         "a level the setting accepts must be a level an override may name"
     );
 }
+
+// Verifies: gh #409 §4.2 - `delegate` is an opt-in built-in: naming it in
+// `--tools` selects it, and `--no-builtin-tools` / `--exclude-tools` switch it
+// off through the same selection subtraction as every other built-in.
+#[test]
+fn delegate_is_selected_by_tools_flag_and_no_builtin_tools_switches_it_off() {
+    let all = tool_names(&["read", "delegate", "ext-docs"]);
+    let builtin = tool_names(&["read", "delegate"]);
+    let (sel, unknown) = select_tools(&all, &all, &builtin, Some("delegate"), None, false, false);
+    assert!(unknown.is_empty());
+    let selected = sel.builtin.expect("a builtin selection");
+    assert!(selected.contains("delegate"), "named in --tools");
+
+    let (sel, _) = select_tools(&all, &all, &builtin, Some("delegate"), None, true, false);
+    let selected = sel.builtin.expect("a builtin selection");
+    assert!(
+        !selected.contains("delegate"),
+        "--no-builtin-tools subtracts it after --tools"
+    );
+
+    let (sel, _) = select_tools(
+        &all,
+        &all,
+        &builtin,
+        Some("read,delegate"),
+        Some("delegate"),
+        false,
+        false,
+    );
+    let selected = sel.builtin.expect("a builtin selection");
+    assert!(selected.contains("read"));
+    assert!(
+        !selected.contains("delegate"),
+        "--exclude-tools subtracts it"
+    );
+}

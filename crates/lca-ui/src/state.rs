@@ -854,6 +854,9 @@ pub struct UiOptions {
     /// The tool-card override view (`None`: no extension grants the
     /// capability, so every card takes the generic path).
     pub tool_cards: Option<ToolCardRenderer>,
+    /// The live delegate fleet state (`None`: no fleet surface wired, so the
+    /// footer shows no fleet rows).
+    pub fleet: Option<lca_protocol::SharedFleet>,
     /// User interactions routed to extensions (FR-UI-6's only source).
     pub ui_events: Option<RegionInteractor>,
     /// The interface's ambient-ui callbacks (gh #407 §4.4): the slot the

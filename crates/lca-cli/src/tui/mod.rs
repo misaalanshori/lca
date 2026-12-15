@@ -298,6 +298,9 @@ pub(crate) struct Ui {
     render_regions: Option<RegionRenderer>,
     /// Extension tool-card overrides (gh #407 §4.4).
     tool_cards: Option<ToolCardRenderer>,
+    /// The live delegate fleet state (gh #409 §4.2), shared with the tool
+    /// executor that writes it.
+    fleet: lca_protocol::SharedFleet,
     /// Extension ui events (FR-UI-6).
     ui_events: Option<RegionInteractor>,
     /// The initial transcript: warnings that frame it (head), the session's
@@ -538,6 +541,10 @@ impl Ui {
             config.tool_result_limit_bytes() as usize,
             crate::configured_tool_timeout(&config),
         )));
+        let fleet = {
+            let guard = tools.lock().unwrap_or_else(|p| p.into_inner());
+            guard.fleet()
+        };
         // V1 (#20): the resolved shell, mirrored out of the executor once,
         // because `/settings` renders on the input thread while the turn
         // worker holds `tools` for the whole turn - locking it there froze
@@ -886,6 +893,7 @@ impl Ui {
             consent_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             render_regions,
             tool_cards,
+            fleet,
             ui_events,
             initial_head,
             initial_header,

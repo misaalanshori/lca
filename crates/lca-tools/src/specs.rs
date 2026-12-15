@@ -123,6 +123,15 @@ impl ToolExecutor {
                 &["pattern"],
             ),
             spec(
+                "delegate",
+                "Delegate a self-contained task to a worker agent with its own fresh session and isolated context. The worker runs `lca --mode json` in this workspace and streams its progress to the fleet row; only a compact summary returns here. Include it in --tools to enable.",
+                serde_json::json!({
+                    "task": {"type": "string", "description": "The complete task for the worker; it sees nothing of this conversation unless the task says so"},
+                    "name": {"type": "string", "description": "Optional short role/name for the fleet row (default: worker)"},
+                }),
+                &["task"],
+            ),
+            spec(
                 "shell",
                 &shell_description(shell),
                 serde_json::json!({
@@ -147,6 +156,11 @@ impl ToolExecutor {
                     ..Default::default()
                 },
                 "shell" => lca_protocol::ToolAnnotations {
+                    destructive_hint: Some(true),
+                    open_world_hint: Some(true),
+                    ..Default::default()
+                },
+                "delegate" => lca_protocol::ToolAnnotations {
                     destructive_hint: Some(true),
                     open_world_hint: Some(true),
                     ..Default::default()

@@ -261,6 +261,10 @@ impl Chat {
         // the reader is tracking. The combined cap is still the region's three
         // rows (slice 7), not three for each producer.
         let mut footer_rows = self.plan_hud_lines(width);
+        // Gh #409 §4.2: the delegate fleet rides the same fixed footer region
+        // after the plan HUD (host chrome) and before extension rows; the
+        // combined take(3) below is still the region's cap.
+        footer_rows.extend(self.fleet_lines(width));
         if let Some(render) = &self.world.options.render_regions {
             footer_rows.extend(render("footer").into_iter().flat_map(|(_name, tree)| {
                 widget_lines(

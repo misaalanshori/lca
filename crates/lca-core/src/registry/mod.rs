@@ -70,8 +70,20 @@ pub struct NamespaceView {
 /// Built-in tool names are reserved (FR-TOOL-1's set; an extension
 /// registering one is the later registration and loses, FR-EXT-11).
 pub const BUILTIN_TOOLS: &[&str] = &[
-    "read", "write", "edit", "list", "glob", "grep", "shell", "skill",
+    "read", "write", "edit", "list", "glob", "grep", "shell", "skill", "delegate",
 ];
+
+/// Built-ins that are **opt-in**: they are reserved like every built-in, but
+/// are not declared to the model unless the session's tool selection names them
+/// (`--tools delegate`, or including `delegate` in `--tools`). `--no-builtin-tools`
+/// and `--exclude-tools` still switch an enabled one off like any other built-in
+/// (gh #622's one callability predicate).
+pub const OPT_IN_BUILTINS: &[&str] = &["delegate"];
+
+/// Whether `name` is an opt-in built-in (`delegate`, gh #409 §4.2).
+pub fn is_opt_in_builtin(name: &str) -> bool {
+    OPT_IN_BUILTINS.contains(&name)
+}
 
 /// Pi-name aliases dispatch as built-ins (gh #119), so they are
 /// reserved exactly like the canonical names: an extension registering

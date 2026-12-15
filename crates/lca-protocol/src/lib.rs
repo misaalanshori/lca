@@ -8,6 +8,8 @@
 
 pub mod capability;
 pub mod dispatch;
+pub mod fleet;
+pub mod format;
 /// The inbound HTTP capability's contract (gh #363, ADR-0049).
 pub mod http;
 pub mod login;
@@ -38,6 +40,8 @@ pub use dispatch::{
     PostToolObservation, SettleDecision, ToolCallPatch, ToolReplacement, ToolResultPatch,
     TrustVote,
 };
+pub use fleet::{Fleet, FleetStatus, FleetTotals, FleetWorker, SharedFleet};
+pub use format::format_cost;
 pub use login::{LoginAnswer, LoginOption};
 pub use message::{ChatMessage, ContentBlock, MessageRole, base64_encode, sniff_image_media_type};
 pub use provider::{

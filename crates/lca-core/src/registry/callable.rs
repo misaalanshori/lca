@@ -98,6 +98,12 @@ pub(crate) enum Refusal {
         /// The name that was called.
         name: String,
     },
+    /// An opt-in built-in that the default selection does not declare (gh #409
+    /// §4.2): unlike an excluded built-in, there is a flag that offers it.
+    BuiltinNotEnabled {
+        /// The name that was called.
+        name: String,
+    },
     /// `tool_search` is not offered by this session's selection.
     SearchNotOffered {
         /// The name that was called.
@@ -128,6 +134,10 @@ impl std::fmt::Display for Refusal {
             Refusal::BuiltinInactive { name } => write!(
                 f,
                 "`{name}` is a built-in this session excluded from its tool selection; nothing ran"
+            ),
+            Refusal::BuiltinNotEnabled { name } => write!(
+                f,
+                "`{name}` is an opt-in built-in; include it in --tools (for example `--tools delegate`) to offer it; nothing ran"
             ),
             Refusal::SearchNotOffered { name } => write!(
                 f,
@@ -278,6 +288,11 @@ impl ExtensionRegistry {
             });
         };
         if !self.is_builtin_active(canonical) {
+            if super::is_opt_in_builtin(canonical) && self.builtin_selection_is_default() {
+                return Err(Refusal::BuiltinNotEnabled {
+                    name: name.to_string(),
+                });
+            }
             return Err(Refusal::BuiltinInactive {
                 name: name.to_string(),
             });

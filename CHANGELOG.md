@@ -7,6 +7,20 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **One delegated worker with a live fleet row and a clean abort** (gh #409
+  §4.2). A new opt-in built-in `delegate` (declared only when named in
+  `--tools`; `--no-builtin-tools`/`--exclude-tools` switch it off through the
+  gh #622 predicate) spawns a child `lca --mode json` process with the task
+  prompt, a fresh resumable session id and an isolated context, returning a
+  bounded summary (with the child's turns/tokens/cost and session id) to the
+  parent while the child's bulk stays out of the parent's context. The child's
+  JSONL events drive a live `footer` row per worker — status icon, role/name,
+  turns, `↑↓` tokens, cost, task, and `▸ <current tool>` while a call runs —
+  with a rollup header line first; the three-row region cap still holds. `Esc`
+  kills and reaps the child process group (no zombies), marks the row `⏹`,
+  and answers the parent with `aborted by the user` plus the resumable child
+  session id. Docs: `docs/tui.md` and `docs/usage.md`.
+
 - **A tool can draw its own transcript card, and a broken renderer falls back
   cleanly** (gh #407 §4.4). A new opt-in `tool-renderer` world exports
   `tool-card.render(card) -> result<list<widget>, string>`; the host pulls it

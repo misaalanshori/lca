@@ -149,6 +149,46 @@ LCA does not ask before every tool call. Watch the transcript,
 review diffs, and keep credentials out of the room (see
 [Security](security.md)).
 
+## Delegate a task to a worker
+
+`delegate` is an opt-in built-in: it is not declared to the model until you
+name it in the run's tool selection. Enable it for a run with
+`--tools delegate` (or include it in a list such as `--tools read,delegate`);
+`--exclude-tools delegate` and `--no-builtin-tools` switch it off through the
+same selection rules as every other built-in.
+
+When the model calls it, LCA starts one child `lca --mode json` process in the
+workspace with a fresh session id. The child gets its own isolated context:
+the task text is its only prompt, nothing of your current transcript is
+forwarded, and it uses the same configuration, credentials, and saved trust
+decisions as the parent. It returns a compact, bounded summary to the parent
+(with its turns/tokens/cost and its session id), so the worker's bulk stays out
+of the main context window.
+
+While it runs, the child's row is live in the footer above the editor:
+
+```
+fleet 1 worker · 2 turns · ↑12 ↓5 · $0.0
+⏳ scout · 2 turns · ↑12 ↓5 · $0.0 · inspect the project ▸ shell sleep 2
+```
+
+The row shows the status icon (`⏳` running, `✓` done, `✗` failed, `⏹` aborted),
+the role/name you gave the task, the child's own turns, `↑` input / `↓` output
+tokens and cost (from its JSONL `usage` events, not an estimate), the task, and
+`▸ <current tool>` while a call is in flight. The `fleet` line is the rollup of
+every worker in the current turn.
+
+Press `Esc` while a worker runs to abort it: the child process group is killed
+and reaped (no zombies), the row flips to `⏹`, and the parent's result says
+`aborted by the user`. The child's session id is recorded in the result and the
+row, so abandoned work is never lost — resume it with
+`lca --resume <child-session-id>`. The child's usage is its own
+(`↑`/`↓` and cost on its row and summary); the parent session's own counters
+stay the parent's.
+
+Named as not this slice: parallel/chained fleets, `Ctrl+O` per-worker reports,
+the recent-tools ring, and role presets.
+
 ## Plan with the model
 
 `/plan` (or `Ctrl+Alt+P`) enters plan mode: the model is told to explore and

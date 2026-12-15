@@ -31,7 +31,7 @@ use crate::code_lines;
 /// Adding a row here is a deliberate act: a new seam must say *why* it is covered,
 /// which is the whole point of pinning the list instead of only scanning for the
 /// pairing.
-const SEAMS: [(&str, &str); 3] = [
+const SEAMS: [(&str, &str); 4] = [
     (
         "crates/lca-tools/src/process.rs",
         "the tree seam and the interactive handoff both arm a DeathWatch here",
@@ -44,6 +44,11 @@ const SEAMS: [(&str, &str); 3] = [
     (
         "crates/lca-tools/src/ops.rs",
         "the shell tool's piped transport arms a DeathWatch beside its pgid",
+    ),
+    (
+        "crates/lca-tools/src/delegate.rs",
+        "the delegate worker arms a DeathWatch beside its child process group (and a \
+         Job Object on Windows), refusing to run a tree it could not kill",
     ),
 ];
 

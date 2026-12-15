@@ -38,7 +38,13 @@ impl Chat {
     pub(crate) fn apply_turn_event(&mut self, event: TurnEvent, owner: usize) {
         match event {
             // Reconstruction events for headless/rpc; rendered elsewhere.
-            TurnEvent::TurnStarted => {}
+            TurnEvent::TurnStarted => {
+                // Gh #409 §4.2: a new turn starts a fresh fleet; the previous
+                // turn's rows leave the footer with it.
+                if let Some(fleet) = &self.world.options.fleet {
+                    lca_protocol::fleet::lock(fleet).clear();
+                }
+            }
             TurnEvent::MessageStarted { role } => {
                 // Gh #409 §4.1b: a new assistant message starts a new plan
                 // source. Clearing here is what keeps a tool-only round from

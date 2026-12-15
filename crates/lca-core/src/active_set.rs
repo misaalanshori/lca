@@ -121,13 +121,30 @@ impl ExtensionRegistry {
     }
 
     /// Whether a built-in tool shows (gh #67).
+    ///
+    /// The default set (`None`) is every built-in **except** the opt-in ones
+    /// (gh #409 §4.2): `delegate` is reserved and selectable, but is declared
+    /// only when the user names it in `--tools`. A pinned selection
+    /// (`Some`) is exact, so `--no-builtin-tools` and `--exclude-tools` switch
+    /// it off through the same path as every other built-in.
     pub fn is_builtin_active(&self, name: &str) -> bool {
+        let active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        match &active.builtin {
+            None => !super::registry::is_opt_in_builtin(name),
+            Some(names) => names.contains(name),
+        }
+    }
+
+    /// Whether no tool-selection flag pinned the built-in set.
+    pub(crate) fn builtin_selection_is_default(&self) -> bool {
         self.active
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .builtin
-            .as_ref()
-            .is_none_or(|names| names.contains(name))
+            .is_none()
     }
 
     /// Whether the model discovered this deferred tool through `tool_search`

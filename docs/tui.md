@@ -986,6 +986,29 @@ blocks every tab's writes, which is the safe direction, and each turn snapshots
 it at start. Per-turn/per-tab scoping is a later change, and it needs the mode
 to travel on the turn rather than on the registry.
 
+### The delegate fleet HUD (gh #409 §4.2)
+
+When the `delegate` built-in is enabled (`--tools delegate`), a live fleet row
+paints in the same fixed `footer` region, after the plan HUD and before any
+extension footer rows. The rollup is the **first** row and each worker occupies
+one row, so two workers plus their total fit the region's three-row cap exactly
+and the total is what survives a narrow frame:
+
+```
+fleet 2 workers · 3 turns · ↑320 ↓80 · $0.03
+⏳ scout · 1 turn · ↑120 ↓30 · $0.01 · inspect the auth path ▸ read src/auth.rs
+✓ reviewer · 2 turns · ↑200 ↓50 · $0.02 · check the tests
+```
+
+Each worker row carries its status icon (`⏳` running, `✓` done, `✗` failed,
+`⏹` aborted), role/name, turns, input/output tokens, cost, task, and the live
+`▸ <current tool>` suffix while a call is in flight. The numbers are the child's
+own `usage`/`turn-start` events read from its `--mode json` stream, never an
+estimate; the rollup sums the same snapshot so the header and rows cannot
+disagree. A new turn or session starts with an empty fleet, so the previous
+turn's rows leave with it. Parallel/chained fleets, `+N more` and `Ctrl+O`
+reports hang off this same `Fleet` snapshot in a later slice.
+
 ## Ambient regions: where an extension's rows sit (gh #407 §4.4)
 
 An extension that declares `ui` can contribute two ambient surfaces; the host
@@ -1001,7 +1024,8 @@ pulls both per frame and keeps no copy of either.
   document above the dock (`chat_render.rs`). The cap belongs to the region: the
   host takes the first three rows across all producers and stops, and elides each
   row to the frame width rather than wrapping it. The host's own **plan HUD**
-  goes first while a plan is active (gh #409 §4.1b); extension rows fill what is
+  goes first while a plan is active (gh #409 §4.1b), then the **delegate fleet**
+  rows while a delegate has run (gh #409 §4.2); extension rows fill what is
   left, in registry order. Two extensions compose, and disabling one or
   replacing it on `/reload` removes its rows on the next pull.
 

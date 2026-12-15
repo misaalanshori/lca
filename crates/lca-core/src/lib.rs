@@ -40,7 +40,7 @@ pub use compact::{
 pub use ext_provider::ExtensionProvider;
 pub use registry::{
     BUILTIN_COMMANDS, BUILTIN_TOOL_ALIASES, BUILTIN_TOOLS, CollisionReport, ExtensionRegistry,
-    accept_pre_turn_override,
+    OPT_IN_BUILTINS, accept_pre_turn_override, canonical_builtin,
 };
 pub use turn::{catalog_context_window, effective_context_window};
 pub use turns::{StoreTurns, recent_turns};

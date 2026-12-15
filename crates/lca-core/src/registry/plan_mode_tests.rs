@@ -69,7 +69,7 @@ fn the_classification_is_one_predicate() {
     for name in ["write", "edit", "shell"] {
         assert!(mutates(ToolFacts::Builtin(name)), "`{name}` mutates");
     }
-    assert_eq!(BUILTIN_TOOLS.len(), 8, "the table this row enumerates");
+    assert_eq!(BUILTIN_TOOLS.len(), 9, "the table this row enumerates");
 }
 
 // Verifies: gh #409 §4.1 - an extension tool is read-only only when **both**

@@ -22,6 +22,7 @@
 mod bridge;
 mod cancel;
 mod capabilities;
+mod delegate;
 pub mod dialogs;
 mod diff;
 mod edit;
@@ -134,6 +135,12 @@ pub struct ToolExecutor {
     /// (gh #219): the executor lives as long as the session, so this
     /// set is the at-most-once record.
     loaded_instructions: std::collections::HashSet<std::path::PathBuf>,
+    /// The live fleet state delegate calls update and the interface's footer
+    /// reads (gh #409 §4.2).
+    fleet: lca_protocol::SharedFleet,
+    /// The child program for `delegate`; `None` uses this process's own
+    /// executable.
+    delegate_bin: Option<PathBuf>,
 }
 
 /// A process-wide counter for unique spill temp names (gh #629 §2).
@@ -173,6 +180,8 @@ impl ToolExecutor {
             skills_roots: None,
             session_env: None,
             loaded_instructions: std::collections::HashSet::new(),
+            fleet: std::sync::Arc::new(std::sync::Mutex::new(lca_protocol::Fleet::default())),
+            delegate_bin: None,
         }
     }
 
@@ -439,6 +448,7 @@ impl ToolExecutor {
             "list" => self.list(call, &args).await,
             "glob" => self.glob(call, &args).await,
             "grep" => self.grep(call, &args).await,
+            "delegate" => self.delegate(call, &args, cancel).await,
             "shell" => self.shell(call, &args, on_output, cancel).await,
             other => ToolResult::error(call.call_id.clone(), format!("unknown tool `{other}`")),
         };

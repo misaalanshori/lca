@@ -733,6 +733,9 @@ impl Chat {
         // `close-modal` stamped with the old generation) is dropped instead of
         // landing in the session the reader moved to.
         self.world.options.ui_host.begin_session();
+        if let Some(fleet) = &self.world.options.fleet {
+            lca_protocol::fleet::lock(fleet).clear();
+        }
         // Gh #409 §4.1b: the mode **and the plan** travel with the session's
         // records. The mode record gates the assistant messages that carry the
         // plan and its markers; no entry is off, which is also what a fresh

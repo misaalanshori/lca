@@ -958,6 +958,10 @@ mod drawer_tests;
 #[path = "chat_region_tests.rs"]
 mod region_tests;
 
+// Gh #409 §4.2: the delegate fleet's live footer rows.
+#[path = "chat_fleet_tests.rs"]
+mod fleet_tests;
+
 // Gh #407 §4.4: the declarative tool-card override rows.
 #[path = "chat_tool_card_tests.rs"]
 mod tool_card_tests;

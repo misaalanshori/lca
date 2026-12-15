@@ -50,7 +50,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 |---|---|---|---|
 | Read-only toggle, `⏸ plan` badge, `Plan:` step extraction, `[DONE:n]` HUD | done | `one_projection_derives_both_badge_forms`, `the_hud_shows_the_plans_steps_with_their_states`, `done_n_flips_exactly_that_row` | — |
 | Execute-choice (track / clear-first / stay / refine), recorded, phase-aware guard | done | `the_execute_choice_offers_four_answers_when_a_plan_exists`, `clear_context_first_keeps_the_plan_across_compaction`, `the_choice_s_phase_is_what_the_guard_reads` | a finished plan does not auto-exit executing (`/plan` is the exit) |
-| Fleet capsules: per-worker rows, rollup, `Ctrl+O` reports, `Escape` abort, no zombies | absent | no subagent runtime or `extensions/subagent`; no fleet renderer | a new extension + a region with more than three rows (or a panel), plus spawn/abort seams |
+| Fleet capsules: per-worker rows, rollup, `Ctrl+O` reports, `Escape` abort, no zombies | partial | `a_fleet_row_shows_the_childs_status_tokens_and_current_call`, `the_fleet_rollup_sums_the_childrens_usage`, `a_delegate_returns_a_compact_summary_and_leaves_the_childs_bulk_out`, `an_aborted_fleet_leaves_no_child_process_and_records_the_abort`, `a_delegate_is_a_builtin_that_no_builtin_tools_can_switch_off`, `e2e_delegate_409.rs`; `crates/lca-tools/src/delegate.rs`, `crates/lca-ui/src/chat_fleet.rs`, `lca_protocol::fleet` | single-worker `delegate` landed end to end (opt-in built-in, live row in the footer, rollup, isolated child context, resumable session id, Escape process-group abort); left: parallel/chained fleet modes, `Ctrl+O` per-worker Markdown reports, the recent-tools ring with `+N more`, role presets |
 | Seams: badge/HUD as extension `render()` state | partial | the regions exist, but the badge/HUD are **host-owned** (slice 3's documented deviation), not an extension's state | an extension-side plan producer if the host-owned placement is ever revisited |
 | Turn caption override with auto-restore | absent | no caption-override surface in `crates/lca-ui/src/status.rs` | the status/caption path |
 | Multi-fetch result-relay replacement (in place, stable order) | partial | tool cards update in place (`transcript/render.rs`); no multi-slot relay row | a widget slot API |
@@ -186,8 +186,10 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
 - **Genuinely untouched**: #54 and #192 (no script engine), #171 (no CLI
   delegation), #135 (no session-control capability), #168/#364 (the two browser
-  extensions), #223/#224/#193 (the three backlog extensions), #409's fleet
-  capsules, #395's hinge panel.
+  extensions), #223/#224/#193 (the three backlog extensions), #395's hinge
+  panel. #409's fleet capsules are now partial: the single-worker delegate,
+  live row, rollup and abort landed; parallel/chain modes, `Ctrl+O` reports and
+  the tools ring remain.
 - **Closed since the inventory**: #404 (all rows `done`, its one remaining
   `absent` row re-classified `not-applicable` - LCA has no stacked TUIs to flush),
   in slices `a8ad61e1`/`8f3380df` (export state + theme), `57966b3b` (export
