@@ -63,9 +63,9 @@ impl Chat {
             self.color_support(),
         );
         self.theme = theme;
-        // The transcript caches styled lines per entry: a new palette
-        // invalidates every one of them, or the bands keep the old colors.
-        self.transcript.invalidate();
+        // Gh #397 slice 2: the cached rows are theme-free (late paint), so a
+        // palette move only bumps the paint epoch - it never drops the parse cache.
+        self.transcript.note_theme_change();
         self.theme_name = name.to_string();
         // gh #10: a `system` pick follows detection from here on, so a
         // later OSC 11 / DSR answer rebuilds it; the setting travels
@@ -101,7 +101,7 @@ impl Chat {
         };
         self.theme_name = theme.name.clone();
         self.theme = theme;
-        self.transcript.invalidate();
+        self.transcript.note_theme_change();
     }
 
     /// Whether the startup colour query is still accepting replies (gh #379 gap 1).
@@ -129,7 +129,7 @@ impl Chat {
             self.theme = crate::theme::Theme::system_theme(Some(background), None)
                 .at_support(self.color_support());
             self.theme_name = self.theme.name.clone();
-            self.transcript.invalidate();
+            self.transcript.note_theme_change();
         } else {
             self.apply_detected_scheme(background.scheme());
         }
@@ -145,7 +145,7 @@ impl Chat {
                 self.color_support(),
             );
             self.theme = theme;
-            self.transcript.invalidate();
+            self.transcript.note_theme_change();
         }
     }
 

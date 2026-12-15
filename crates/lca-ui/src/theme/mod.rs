@@ -546,6 +546,34 @@ impl Theme {
         theme
     }
 
+    /// The **late-paint** theme (gh #397 slice 2): every style function emits a
+    /// reserved placeholder colour encoding its role, so the transcript's
+    /// width-keyed cache can hold theme-free layout rows and apply the live
+    /// palette at paint time (`transcript::paint`).
+    pub(crate) fn marker_theme() -> &'static Theme {
+        static MARKER: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
+        MARKER.get_or_init(|| Self::from_palette("marker", Palette::marker(), true))
+    }
+
+    /// The SGR parameter for one role on a channel (`38` fg, `48` bg) at this
+    /// theme's colour rung, or the empty string for the terminal default.
+    /// The late-paint decoder calls this once per marker span.
+    pub(crate) fn role_sgr(&self, role: Role, channel: u8) -> String {
+        if !self.colored {
+            return String::new();
+        }
+        channel_sgr(self.palette.get(role), channel, self.color_support)
+    }
+
+    /// The SGR parameter for a fixed RGB value at this theme's colour rung
+    /// (the logo's brand hexes and any raw truecolor a cached row carries).
+    pub(crate) fn rgb_sgr(&self, r: u8, g: u8, b: u8, channel: u8) -> String {
+        if !self.colored {
+            return String::new();
+        }
+        channel_sgr(Color::Rgb(r, g, b), channel, self.color_support)
+    }
+
     /// The colored theme (the dark-terminal palette).
     pub fn colored() -> Self {
         Self::from_palette("dark", Palette::dark(), true)

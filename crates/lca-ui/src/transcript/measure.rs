@@ -111,7 +111,14 @@ impl Transcript {
     /// Lives here rather than beside the cache because it belongs to the same question
     /// as `user_offsets`: "is the row I recorded still the row I would get?".
     pub fn epoch(&self) -> u64 {
-        self.cache_epoch
+        self.cache_epoch.wrapping_add(self.theme_epoch)
+    }
+
+    /// Note a palette move without dropping the theme-free layout cache (gh
+    /// #397 slice 2): the painted bytes change at paint time, and only the
+    /// jump pin's epoch needs to move.
+    pub(crate) fn note_theme_change(&mut self) {
+        self.theme_epoch = self.theme_epoch.wrapping_add(1);
     }
 
     /// Drop every cached frame and bump the epoch, so nothing rendered under the

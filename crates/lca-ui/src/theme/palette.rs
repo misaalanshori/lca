@@ -149,6 +149,22 @@ impl Palette {
         palette
     }
 
+    /// The **late-paint** palette (gh #397 slice 2): every role carries a
+    /// reserved placeholder RGB that encodes its role index, so a transcript
+    /// cached once at a width can be painted through any palette at paint time
+    /// without re-parsing or re-wrapping markdown. `0, 1, index` is never a
+    /// real theme colour: the transcript feeds it through [`parse_color`]'s
+    /// reserved space and only internal marker themes construct it.
+    pub(crate) fn marker() -> Palette {
+        let mut colors = BTreeMap::new();
+        let last = Role::ALL.len().saturating_sub(1).min(255) as u8;
+        for (index, role) in Role::ALL.iter().enumerate() {
+            let index = u8::try_from(index).unwrap_or(last);
+            colors.insert(*role, Color::Rgb(0, 1, index));
+        }
+        Palette { colors }
+    }
+
     /// Build from `(role, hex)` pairs. A malformed hex is skipped so a
     /// hand-written file cannot take the interface down.
     pub fn from(pairs: &[(Role, &str)]) -> Palette {

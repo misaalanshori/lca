@@ -1168,3 +1168,7 @@ mod overlay_close_tests;
 #[cfg(test)]
 #[path = "chat_truncation_tests.rs"]
 mod truncation_tests;
+
+// Gh #397 slice 2: theme pairs, preview bursts, and hot reload.
+#[path = "chat_theme_tests.rs"]
+mod theme_tests;

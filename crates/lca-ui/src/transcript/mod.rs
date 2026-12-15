@@ -284,6 +284,10 @@ pub struct Transcript {
     /// acceptance row for gh #410 would have passed only while the cache was
     /// cold. Cheap to keep honest: an integer compare per entry.
     cache_epoch: u64,
+    /// Bumped by a palette move (gh #397 slice 2): the cached layout rows are
+    /// theme-free, so a theme change no longer drops this cache - but a pinned
+    /// jump still needs an epoch that moves to re-resolve on the next frame.
+    theme_epoch: u64,
     /// Which kitty images this terminal already holds (gh #324 gap 1).
     ///
     /// A repaint of an image already in here emits a **placement**, not a
@@ -309,6 +313,11 @@ pub struct Transcript {
     /// rendered; a streaming append invalidates only the last entry, so a
     /// long transcript is not re-rendered from scratch on every delta.
     cache: std::cell::RefCell<Vec<CachedRender>>,
+    /// Test seam (gh #397 slice 2): how many entries actually went through
+    /// `render_entry` (the markdown parse path). A palette move must not bump
+    /// this; a width or content change must.
+    #[cfg(test)]
+    entry_renders: std::cell::Cell<usize>,
     /// How many times the whole transcript was *replaced* (gh #403).
     ///
     /// Only [`Transcript::clear`] bumps this - appends never do. The run loop
@@ -538,6 +547,13 @@ impl Transcript {
     /// The entries.
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// How many entries went through the renderer (the parse path) in this
+    /// process - a test seam for the preview-burst cache (gh #397 slice 2).
+    #[cfg(test)]
+    pub(crate) fn entry_renders_for_test(&self) -> usize {
+        self.entry_renders.get()
     }
 
     /// The last assistant message's source text, when it has any: what
@@ -970,7 +986,7 @@ impl Transcript {
                 && *cached_width == width
                 && *cached_epoch == self.cache_epoch
             {
-                out.extend(lines.iter().cloned());
+                out.extend(paint::paint_lines(lines, theme));
                 continue;
             }
             // Gh #599: a JPEG has no kitty `f=` code (gh #598), so kitty gets a
@@ -992,10 +1008,12 @@ impl Transcript {
                 continue;
             }
             let mut lines = Vec::new();
+            #[cfg(test)]
+            self.entry_renders.set(self.entry_renders.get() + 1);
             let thinking_rows = render_entry(
                 entry,
                 width,
-                theme,
+                crate::theme::Theme::marker_theme(),
                 protocol,
                 self.tools_expanded,
                 self.thinking,
@@ -1005,7 +1023,7 @@ impl Transcript {
                 self.keybindings.as_ref(),
                 &mut lines,
             );
-            out.extend(lines.iter().cloned());
+            out.extend(paint::paint_lines(&lines, theme));
             cache[i] = Some((width, self.cache_epoch, lines, thinking_rows));
         }
         if stage == RowStage::Final && protocol == lca_tui::widgets::image::ImageProtocol::Kitty {
@@ -1034,6 +1052,7 @@ impl Transcript {
 mod image_blocks;
 mod image_display;
 mod meta_card;
+mod paint;
 pub use image_blocks::RowStage;
 mod measure;
 pub use measure::image_label;
