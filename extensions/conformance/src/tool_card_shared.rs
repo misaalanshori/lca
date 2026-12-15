@@ -30,10 +30,21 @@ pub fn tool_card_script(
             child: 99,
         }]);
     }
-    let result = card
+    let full = card
         .content
         .clone()
         .unwrap_or_else(|| "(pending)".to_string());
+    // A collapsed card carries a bounded summary, not the whole result: the
+    // reader's Ctrl+O (or click) asks again with `expanded: true` for the rest.
+    let result = if card.expanded {
+        full.clone()
+    } else {
+        let mut head: String = full.chars().take(24).collect();
+        if full.chars().count() > 24 {
+            head.push('…');
+        }
+        head
+    };
     let state = if card.is_partial {
         "partial"
     } else {
