@@ -50,9 +50,9 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 |---|---|---|---|
 | Read-only toggle, `⏸ plan` badge, `Plan:` step extraction, `[DONE:n]` HUD | done | `one_projection_derives_both_badge_forms`, `the_hud_shows_the_plans_steps_with_their_states`, `done_n_flips_exactly_that_row` | — |
 | Execute-choice (track / clear-first / stay / refine), recorded, phase-aware guard | done | `the_execute_choice_offers_four_answers_when_a_plan_exists`, `clear_context_first_keeps_the_plan_across_compaction`, `the_choice_s_phase_is_what_the_guard_reads` | a finished plan does not auto-exit executing (`/plan` is the exit) |
-| Fleet capsules: per-worker rows, rollup, `Ctrl+O` reports, `Escape` abort, no zombies | partial | `a_fleet_row_shows_the_childs_status_tokens_and_current_call`, `the_fleet_rollup_sums_the_childrens_usage`, `the_fleet_rollup_sums_parallel_workers`, `a_parallel_delegate_runs_each_task_in_its_own_child_with_a_row`, `the_parallel_cap_is_enforced`, `a_chained_delegate_feeds_the_previous_summary_into_the_next_task`, `a_failed_chain_step_stops_the_chain_and_says_which`, `ctrl_o_expands_the_fleet_to_per_worker_markdown_reports`, `the_reports_collapse_again`, `escape_aborts_a_parallel_fleet_and_leaves_no_child_process`, `a_delegate_returns_a_compact_summary_and_leaves_the_childs_bulk_out`, `an_aborted_fleet_leaves_no_child_process_and_records_the_abort`, `a_delegate_is_a_builtin_that_no_builtin_tools_can_switch_off`, `e2e_delegate_409.rs`; `crates/lca-tools/src/delegate.rs`, `crates/lca-ui/src/chat_fleet.rs`, `crates/lca-ui/src/transcript/fleet_report.rs`, `lca_protocol::fleet` | single, parallel (cap 4) and chained (cap 8, summary handoff, fail-stop) fleets, live rows, summed rollup, `Ctrl+O` per-worker Markdown reports with tool history, and Escape abort across all children landed; left: the recent-tools ring with `+N more` and role presets |
+| Fleet capsules: per-worker rows, rollup, `Ctrl+O` reports, `Escape` abort, no zombies | partial | `a_fleet_row_shows_the_childs_status_tokens_and_current_call`, `a_worker_row_shows_its_recent_tools_and_plus_n_more`, `a_running_tool_in_the_ring_is_the_current_one`, `the_fleet_rollup_sums_the_childrens_usage`, `the_fleet_rollup_sums_parallel_workers`, `a_parallel_delegate_runs_each_task_in_its_own_child_with_a_row`, `the_parallel_cap_is_enforced`, `a_chained_delegate_feeds_the_previous_summary_into_the_next_task`, `a_failed_chain_step_stops_the_chain_and_says_which`, `ctrl_o_expands_the_fleet_to_per_worker_markdown_reports`, `the_reports_collapse_again`, `escape_aborts_a_parallel_fleet_and_leaves_no_child_process`, `a_delegate_returns_a_compact_summary_and_leaves_the_childs_bulk_out`, `an_aborted_fleet_leaves_no_child_process_and_records_the_abort`, `a_delegate_is_a_builtin_that_no_builtin_tools_can_switch_off`, `e2e_delegate_409.rs`; `crates/lca-tools/src/delegate.rs`, `crates/lca-ui/src/chat_fleet.rs`, `crates/lca-ui/src/transcript/fleet_report.rs`, `lca_protocol::fleet` | single, parallel (cap 4) and chained (cap 8, summary handoff, fail-stop) fleets, live rows, recent-tools ring (last 3, width-fit, `+N more`, transcript status glyph/role, current-call agreement), summed rollup, `Ctrl+O` per-worker Markdown reports with tool history, and Escape abort across all children landed; left: role presets (`scout`/`planner`/…) |
 | Seams: badge/HUD as extension `render()` state | partial | the regions exist, but the badge/HUD are **host-owned** (slice 3's documented deviation), not an extension's state | an extension-side plan producer if the host-owned placement is ever revisited |
-| Turn caption override with auto-restore | absent | no caption-override surface in `crates/lca-ui/src/status.rs` | the status/caption path |
+| Turn caption override with auto-restore | done | `a_turn_caption_shows_while_the_turn_is_live_and_restores_on_end`, `an_explicit_clear_restores_the_status_immediately`, `a_caption_set_during_a_fleet_does_not_survive_the_fleets_end`; `crates/lca-ui/src/status.rs` (`CaptionOwner`/`WorkingCaption`, `Chat::set_working_caption`/`clear_working_caption`, `delegate_caption`), `crates/lca-ui/src/separator.rs` (render + `idle()` auto-restore), `crates/lca-ui/src/chat_turn_events.rs` (fleet install/Fleet-end clear) | — |
 | Multi-fetch result-relay replacement (in place, stable order) | partial | tool cards update in place (`transcript/render.rs`); no multi-slot relay row | a widget slot API |
 | Toast fuse for extension `notify` | done | `a_toast_carries_its_own_dwell` (the host side; extension notify reaches it) | — |
 
@@ -188,9 +188,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   delegation), #135 (no session-control capability), #168/#364 (the two browser
   extensions), #223/#224/#193 (the three backlog extensions), #395's hinge
   panel. #409's fleet capsules are now partial: single/parallel/chain fleets,
-  live rows, rollup, `Ctrl+O` reports and the whole-fleet abort landed; the
-  recent-tools ring and role presets remain (the caption override is its own
-  absent row).
+  live rows, recent-tools ring, rollup, `Ctrl+O` reports, whole-fleet abort,
+  and the self-restoring working caption landed; only role presets remain.
 - **Closed since the inventory**: #404 (all rows `done`, its one remaining
   `absent` row re-classified `not-applicable` - LCA has no stacked TUIs to flush),
   in slices `a8ad61e1`/`8f3380df` (export state + theme), `57966b3b` (export
@@ -209,9 +208,9 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
    the hinge panel is deliberately out of the epic). Everything else in the
    picker - tree, streaming, touch, scope, rename, full-text - is done, so the
    remaining work is cosmetic and can ride any future UI slice.
-2. **#409's remaining items** (the recent-tools ring with `+N more`, role
-   presets, and the turn-caption override) or the script engine, whichever the
-   owner picks next. #407 has no rows left.
+2. **#409's remaining item** (role presets, `scout`/`planner`/… - the recent-tools
+   ring and the turn-caption override landed) or the script engine, whichever
+   the owner picks next. #407 has no rows left.
 
 Deliberately **not** next: the fleet capsules (#409) and the script engine
 (#54/#192). Both need a design decision and a new subsystem, not a slice of an

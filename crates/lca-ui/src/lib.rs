@@ -183,5 +183,6 @@ pub use state::{
     CompactState,
 };
 pub use state_persona::{PersonaApply, PersonaBundle, PersonaCheck, PersonaList};
+pub use status::{CaptionOwner, WorkingCaption};
 pub use theme::Theme;
 pub use transcript::{Entry, EntryHit, ToolStatus, Transcript, image_label};

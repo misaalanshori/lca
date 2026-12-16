@@ -4,6 +4,11 @@
 //! Behavior unchanged: a waiting modal reports blocked, a running turn
 //! working, otherwise the last outcome rests (done/error) or the editor
 //! idles. Emits on change only; the terminal suppresses when unsupported.
+//!
+//! Also owns the working-caption override's owner rule (gh #409 §4.4): a
+//! transient caption replaces only the separator's `Working` label, is scoped
+//! to its owner (a turn or a delegate fleet), and restores the ordinary label
+//! when that owner ends or the override is explicitly cleared.
 
 use lca_tui::engine::program_status::ProgramState;
 use lca_tui::engine::terminal::Terminal;
@@ -40,6 +45,102 @@ pub const BLOCKED_MODALS: &[&str] = &[
     // user exactly like a permission prompt, and was the one omission.
     "install_consent",
 ];
+
+/// Who owns a working-caption override (gh #409 §4.4).
+///
+/// The caption is an override **with an owner**: a turn owns one until the
+/// turn ends, a delegate fleet owns one until its delegate call settles.
+/// Dropping the override restores the ordinary label, and restore is always
+/// computed fresh from the live `SeparatorState` and theme - never from a
+/// cached string, so a theme or state change made under the override is
+/// respected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptionOwner {
+    /// The running turn; auto-restored when the turn ends.
+    Turn,
+    /// A running delegate fleet; auto-restored when the fleet's call ends.
+    Fleet,
+}
+
+/// A transient override of the status row's `Working` label (gh #409 §4.4).
+///
+/// It replaces only the `Working` row's word: a more specific state
+/// (`Retrying`, `Compacting`, `Summarizing branch`) keeps its own words, and
+/// an idle row stays plain dashes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkingCaption {
+    /// The scope that owns this override.
+    pub owner: CaptionOwner,
+    /// The one-line text shown in place of `Working`.
+    pub text: String,
+}
+
+impl WorkingCaption {
+    /// Build a one-line caption: control characters are escaped and runs of
+    /// whitespace collapse to one space (a caption is one row, NFR-28).
+    /// Blank text is no caption.
+    #[must_use]
+    pub fn new(owner: CaptionOwner, text: &str) -> Option<WorkingCaption> {
+        let one_line = crate::state::sanitize_text(text)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        (!one_line.is_empty()).then_some(WorkingCaption {
+            owner,
+            text: one_line,
+        })
+    }
+}
+
+/// The caption a delegate call shows while its fleet runs (gh #409 §4.4):
+/// the single task's text or the worker count, plus the live interrupt-key
+/// hint when one is bound.
+#[must_use]
+pub(crate) fn delegate_caption(arguments: &str, interrupt_key: &str) -> String {
+    let args: serde_json::Value =
+        serde_json::from_str(arguments).unwrap_or(serde_json::Value::Null);
+    let task = args
+        .get("task")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|task| !task.is_empty());
+    let count = ["tasks", "chain"].into_iter().find_map(|field| {
+        args.get(field)
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len)
+    });
+    let subject = match (task, count) {
+        (Some(task), _) => format!("delegating: {}", task.chars().take(80).collect::<String>()),
+        (None, Some(1)) => "delegating a worker".to_string(),
+        (None, Some(n)) => format!("delegating {n} workers"),
+        (None, None) => "delegating a worker".to_string(),
+    };
+    let key = interrupt_key.trim();
+    if key.is_empty() {
+        subject
+    } else {
+        format!("{subject} ({key} to interrupt)")
+    }
+}
+
+impl Chat {
+    /// Override the status row's `Working` label for `owner` (gh #409 §4.4).
+    ///
+    /// The host owns this surface: extensions answer the pulled `status-line`
+    /// region instead of pushing a caption. The caption shows only on the
+    /// `Working` row and is restored to the ordinary label when `owner` ends
+    /// or [`Self::clear_working_caption`] is called; restore reads the live
+    /// state and theme freshly.
+    pub fn set_working_caption(&mut self, owner: CaptionOwner, text: &str) {
+        self.separator.set_caption(WorkingCaption::new(owner, text));
+    }
+
+    /// Remove the working-caption override immediately (gh #409 §4.4): the
+    /// next frame shows the ordinary label for the current state.
+    pub fn clear_working_caption(&mut self) {
+        self.separator.clear_caption();
+    }
+}
 
 /// Which kind of work the agent is doing (gh #369). All three map to
 /// `working`, but the distinction is what lets a caller/tests name the
@@ -237,5 +338,126 @@ mod tests {
                 "`{modal}` is in BLOCKED_MODALS but has no reader in `worlds`"
             );
         }
+    }
+
+    fn rendered_rows(chat: &mut Chat) -> String {
+        chat.viewport(100, 40, 0)
+            .iter()
+            .map(|row| lca_tui::engine::text::strip_terminal_sequences(row))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    // Verifies: gh #409 §4.4 - a caption shows in the status row while the
+    // turn is live, is gone when the turn ends, and the next turn's status is
+    // the ordinary `Working` again. Both halves on rendered rows.
+    #[test]
+    fn a_turn_caption_shows_while_the_turn_is_live_and_restores_on_end() {
+        let mut chat = crate::run::tests::chat();
+        chat.begin_turn(Default::default());
+        chat.set_working_caption(
+            CaptionOwner::Turn,
+            "Auditing OAuth flow… (esc to interrupt)",
+        );
+        let live = rendered_rows(&mut chat);
+        assert!(
+            live.contains("── ⠋ Auditing OAuth flow… (esc to interrupt) ─"),
+            "the caption replaces the working label while the turn is live:\n{live}"
+        );
+        assert!(
+            !live.contains("⠋ Working"),
+            "and the default label is not painted beside it:\n{live}"
+        );
+
+        chat.on_turn_event(lca_protocol::TurnEvent::TurnEnded {
+            status: lca_protocol::TurnStatus::Ok,
+            stop_reason: lca_protocol::StopReason::Stop,
+        });
+        let ended = rendered_rows(&mut chat);
+        assert!(
+            !ended.contains("Auditing OAuth"),
+            "the turn's end auto-restores the caption away:\n{ended}"
+        );
+
+        chat.begin_turn(Default::default());
+        let next = rendered_rows(&mut chat);
+        assert!(
+            next.contains("⠋ Working"),
+            "the next turn's status is the ordinary one:\n{next}"
+        );
+        assert!(
+            !next.contains("Auditing OAuth"),
+            "the previous turn's caption did not leak into it:\n{next}"
+        );
+    }
+
+    // Verifies: gh #409 §4.4 - an explicit clear restores the ordinary label
+    // on the next frame, without waiting for the turn to end.
+    #[test]
+    fn an_explicit_clear_restores_the_status_immediately() {
+        let mut chat = crate::run::tests::chat();
+        chat.begin_turn(Default::default());
+        chat.set_working_caption(CaptionOwner::Turn, "Auditing OAuth flow…");
+        assert!(
+            rendered_rows(&mut chat).contains("Auditing OAuth flow…"),
+            "the caption is visible before the clear"
+        );
+        chat.clear_working_caption();
+        let rows = rendered_rows(&mut chat);
+        assert!(
+            rows.contains("⠋ Working"),
+            "the ordinary working label returns immediately:\n{rows}"
+        );
+        assert!(
+            !rows.contains("Auditing OAuth flow…"),
+            "the override is gone:\n{rows}"
+        );
+    }
+
+    // Verifies: gh #409 §4.4 - a fleet-owned caption ends when the fleet's
+    // delegate call ends, while the turn keeps running; the status returns to
+    // the ordinary `Working` label instead of lingering on the turn.
+    #[test]
+    fn a_caption_set_during_a_fleet_does_not_survive_the_fleets_end() {
+        let mut options = crate::run::tests::options();
+        let shared: lca_protocol::fleet::SharedFleet =
+            std::sync::Arc::new(std::sync::Mutex::new(lca_protocol::fleet::Fleet::new()));
+        options.fleet = Some(shared.clone());
+        let mut chat = Chat::new(
+            options,
+            std::sync::Arc::new(lca_tui::engine::keybindings::KeybindingsManager::new()),
+        );
+        chat.begin_turn(Default::default());
+        {
+            let mut fleet = lca_protocol::fleet::lock(&shared);
+            fleet.start_worker(lca_protocol::fleet::FleetWorker::new(
+                "call-delegate",
+                "scout",
+                "inspect the auth path",
+                None,
+                None,
+            ));
+        }
+        chat.set_working_caption(
+            CaptionOwner::Fleet,
+            "Auditing OAuth flow… (esc to interrupt)",
+        );
+        assert!(
+            rendered_rows(&mut chat).contains("Auditing OAuth flow… (esc to interrupt)"),
+            "the caption shows while the fleet runs"
+        );
+
+        chat.on_turn_event(lca_protocol::TurnEvent::ToolFinished(
+            lca_protocol::ToolResult::ok("call-delegate", "child finished"),
+        ));
+        let after = rendered_rows(&mut chat);
+        assert!(
+            !after.contains("Auditing OAuth flow"),
+            "the fleet's end clears its caption:\n{after}"
+        );
+        assert!(
+            after.contains("⠋ Working"),
+            "the turn's ordinary status is back:\n{after}"
+        );
     }
 }

@@ -354,3 +354,143 @@ fn the_reports_collapse_again() {
         "the compact rollup row remains:\n{collapsed}"
     );
 }
+
+// Verifies: gh #409 §4.2 - a worker row carries a recent-tools ring over the
+// tail of its tool history: at most three calls, newest last, oldest calls
+// outside the cap counted in `+N more`, and each entry carries the transcript's
+// status glyph and role (ok success, error error).
+#[test]
+fn a_worker_row_shows_its_recent_tools_and_plus_n_more() {
+    let (chat, shared) =
+        chat_with_fleet(None::<fn(&str) -> Vec<(String, lca_protocol::WidgetTree)>>);
+    {
+        let mut fleet = lca_protocol::fleet::lock(&shared);
+        let mut w = FleetWorker::new(
+            "c1",
+            "scout",
+            "map the auth path",
+            Some("delegate-c1".to_string()),
+            Some(1),
+        );
+        w.turns = 4;
+        w.status = FleetStatus::Completed;
+        w.note_tool_call("t1".to_string(), "read".to_string(), "a.rs".to_string());
+        w.note_tool_result("t1", "ok");
+        w.note_tool_call("t2".to_string(), "grep".to_string(), "/token/".to_string());
+        w.note_tool_result("t2", "ok");
+        w.note_tool_call(
+            "t3".to_string(),
+            "shell".to_string(),
+            "$ cargo test".to_string(),
+        );
+        w.note_tool_result("t3", "error");
+        w.note_tool_call("t4".to_string(), "write".to_string(), "b.rs".to_string());
+        w.note_tool_result("t4", "ok");
+        fleet.start_worker(w);
+    }
+    let lines = chat.fleet_lines(180);
+    assert_eq!(lines.len(), 2, "rollup + one worker row");
+    let row = &lines[1];
+    let plain = strip(std::slice::from_ref(row)).remove(0);
+    for needle in ["✓ grep", "✗ shell", "✓ write", "+1 more"] {
+        assert!(plain.contains(needle), "{needle:?} missing from:\n{plain}");
+    }
+    assert!(
+        !plain.contains("read"),
+        "the oldest call falls outside the ring and is counted in `+1 more`:\n{plain}"
+    );
+    assert!(
+        row.contains(&(chat.theme.success)("✓ grep")),
+        "an ok call carries the transcript's success SGR: {row:?}"
+    );
+    assert!(
+        row.contains(&(chat.theme.error)("✗ shell")),
+        "an error call carries the transcript's error SGR: {row:?}"
+    );
+    assert!(
+        plain.contains("✓ grep · ✗ shell · ✓ write · +1 more"),
+        "the ring is the tail in call order followed by the hidden count:\n{plain}"
+    );
+}
+
+// Verifies: gh #409 §4.2 - the live `▸ <current tool>` line and the ring
+// agree: the in-flight call is the ring's running entry (dim `…`), its name
+// is the one the `▸` line reports, and no other entry claims to be running.
+#[test]
+fn a_running_tool_in_the_ring_is_the_current_one() {
+    let (chat, shared) =
+        chat_with_fleet(None::<fn(&str) -> Vec<(String, lca_protocol::WidgetTree)>>);
+    {
+        let mut fleet = lca_protocol::fleet::lock(&shared);
+        let mut w = FleetWorker::new(
+            "c1",
+            "scout",
+            "map the auth path",
+            Some("delegate-c1".to_string()),
+            Some(1),
+        );
+        w.turns = 3;
+        w.note_tool_call(
+            "t1".to_string(),
+            "read".to_string(),
+            "src/auth.rs".to_string(),
+        );
+        w.note_tool_result("t1", "ok");
+        w.note_tool_call("t2".to_string(), "grep".to_string(), "/token/".to_string());
+        w.note_tool_result("t2", "ok");
+        w.note_tool_call(
+            "t3".to_string(),
+            "shell".to_string(),
+            "{\"command\":\"sleep 2\"}".to_string(),
+        );
+        w.current_tool = Some("shell $ sleep 2".to_string());
+        fleet.start_worker(w);
+    }
+    let lines = chat.fleet_lines(180);
+    let row = &lines[1];
+    let plain = strip(std::slice::from_ref(row)).remove(0);
+    assert!(
+        plain.contains("▸ shell $ sleep 2"),
+        "the live line names the current call:\n{plain}"
+    );
+    assert!(
+        plain.contains("… shell"),
+        "the ring marks the same call running:\n{plain}"
+    );
+    assert!(
+        row.contains(&(chat.theme.dim)("… shell")),
+        "the running entry carries the transcript's dim SGR: {row:?}"
+    );
+    assert_eq!(
+        plain.matches('…').count(),
+        1,
+        "only the current call is marked running:\n{plain}"
+    );
+    let live_tool = plain
+        .split("▸ ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or("");
+    assert_eq!(
+        live_tool, "shell",
+        "the ▸ line and the ring's running entry name the same tool:\n{plain}"
+    );
+
+    {
+        let mut fleet = lca_protocol::fleet::lock(&shared);
+        if let Some(w) = fleet.worker_mut("c1") {
+            w.note_tool_result("t3", "ok");
+            w.current_tool = None;
+        }
+    }
+    let settled = chat.fleet_lines(180);
+    let plain = strip(&settled).remove(1);
+    assert!(
+        plain.contains("✓ shell"),
+        "the settled call remains in the ring as ok:\n{plain}"
+    );
+    assert!(
+        !plain.contains("▸"),
+        "the current-call line leaves when the call settles:\n{plain}"
+    );
+}

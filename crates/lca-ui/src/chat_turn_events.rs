@@ -10,6 +10,7 @@ use lca_protocol::{StopReason, TurnEvent, TurnStatus};
 
 use crate::chat::Chat;
 use crate::state::TurnStatusLine;
+use crate::status::{CaptionOwner, delegate_caption};
 use crate::transcript::ToolStatus;
 
 /// What a truncated turn says (gh #390 gap 1).
@@ -40,10 +41,12 @@ impl Chat {
             // Reconstruction events for headless/rpc; rendered elsewhere.
             TurnEvent::TurnStarted => {
                 // Gh #409 §4.2: a new turn starts a fresh fleet; the previous
-                // turn's rows leave the footer with it.
+                // turn's rows leave the footer with it. A fleet-owned caption
+                // ends with the fleet too (gh #409 §4.4).
                 if let Some(fleet) = &self.world.options.fleet {
                     lca_protocol::fleet::lock(fleet).clear();
                 }
+                self.separator.clear_caption_for(CaptionOwner::Fleet);
             }
             TurnEvent::MessageStarted { role } => {
                 // Gh #409 §4.1b: a new assistant message starts a new plan
@@ -103,6 +106,15 @@ impl Chat {
                 self.transcript.append_reasoning(&delta);
             }
             TurnEvent::ToolStarted(call) => {
+                // Gh #409 §4.4: a delegate call owns a transient caption while
+                // its fleet runs (the task text or the worker count, plus the
+                // bound interrupt key); its ToolFinished restores the ordinary
+                // status. This is the host's own surface, not a push import.
+                if call.name == "delegate" {
+                    let key = self.keybindings.display_keys("app.interrupt");
+                    let caption = delegate_caption(&call.arguments, &key);
+                    self.set_working_caption(CaptionOwner::Fleet, &caption);
+                }
                 // gh #404 gap 1: the parent link rides along so an orphaned
                 // child (a parent card that is not on screen) still renders as a
                 // top-level card instead of vanishing.
@@ -114,6 +126,25 @@ impl Chat {
                 );
             }
             TurnEvent::ToolFinished(result) => {
+                // Gh #409 §4.4: a fleet-owned caption ends when the fleet's
+                // delegate call finishes - the worker ids carry its call id
+                // (`call_id` for a single worker, `call_id-N` for a fleet).
+                let fleet_caption_ends = self.world.options.fleet.as_ref().is_some_and(|fleet| {
+                    let fleet = lca_protocol::fleet::lock(fleet);
+                    if fleet.is_empty() {
+                        // A refused delegate call never landed a row; its own
+                        // ToolFinished still ends the caption it installed.
+                        true
+                    } else {
+                        let prefix = format!("{}-", result.call_id);
+                        fleet.workers().iter().any(|worker| {
+                            worker.id == result.call_id || worker.id.starts_with(&prefix)
+                        })
+                    }
+                });
+                if fleet_caption_ends {
+                    self.separator.clear_caption_for(CaptionOwner::Fleet);
+                }
                 let status = match result.status {
                     lca_protocol::ToolResultStatus::Ok => ToolStatus::Ok,
                     lca_protocol::ToolResultStatus::Error => ToolStatus::Error,

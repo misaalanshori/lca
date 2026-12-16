@@ -192,10 +192,16 @@ fleet 2 workers · 3 turns · ↑320 ↓80 · $0.03
 
 The row shows the status icon (`⏳` running, `✓` done, `✗` failed, `⏹` aborted),
 the role/name you gave the task, the child's own turns, `↑` input / `↓` output
-tokens and cost (from its JSONL `usage` events, not an estimate), the task, and
-`▸ <current tool>` while a call is in flight. The `fleet` line is the rollup of
-every worker in the current turn (the footer keeps the rollup and the first two
-worker rows under its three-row cap; every worker is in the reports).
+tokens and cost (from its JSONL `usage` events, not an estimate), the task, a
+recent-tools ring, and `▸ <current tool>` while a call is in flight. The ring
+shows the last three tools the worker called (`✓`/`✗`/`…`, coloured by the
+transcript's ok/error/running roles), drops older ones first when the row is
+narrow and counts them in `+N more`; the live `▸` line names the running ring
+entry. The `fleet` line is the rollup of every worker in the current turn (the
+footer keeps the rollup and the first two worker rows under its three-row cap;
+every worker is in the reports). While a delegate fleet runs, the separator row
+shows its own caption (`delegating: <task>` or `delegating N workers`, with the
+interrupt key) and restores `Working` when the delegate call ends.
 
 Press `Ctrl+O` to expand the fleet into a Markdown report per worker — task,
 status, usage/cost, final summary, and the worker's own top-level tool history
@@ -211,8 +217,7 @@ never lost — resume it with `lca --resume <child-session-id>`. Each child's
 usage is its own (`↑`/`↓` and cost on its row and summary); the parent
 session's own counters stay the parent's.
 
-Named as not this slice: the recent-tools ring with `+N more`, role presets
-(`scout`/`planner`/…), and the turn-caption override.
+Named as not implemented yet: role presets (`scout`/`planner`/…).
 
 ## Plan with the model
 

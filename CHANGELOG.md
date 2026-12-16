@@ -7,6 +7,23 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **A working caption that restores itself, and a worker's recent-tools ring**
+  (gh #409 §4.4/§4.2). The separator row's `Working` label can carry a
+  transient caption (`── ⠋ Auditing OAuth flow… (esc to interrupt) ───`) through
+  the host-only `Chat::set_working_caption` surface with an owner
+  (`CaptionOwner::Turn` or `CaptionOwner::Fleet`); it replaces only the
+  `Working` word (retry/compacting/branch-summary states keep their own), is
+  cleared when the turn ends (`Separator::idle`, the same working-effect
+  cleanup seam the badge uses) or the fleet's delegate call finishes, and an
+  explicit clear restores the ordinary label immediately with the current
+  state and theme read fresh. A `delegate` call installs a fleet caption from
+  its task/worker count plus the bound interrupt key while its fleet runs. Each
+  fleet worker row now also carries a recent-tools ring: the last 3 tool calls
+  from its JSONL history, oldest dropped first to fit the row width, hidden
+  calls counted in `+N more`, each entry `{glyph} {name}` coloured by the
+  transcript's ok/error/timeout/running status vocabulary, with the live
+  `▸ <current tool>` line naming the ring's running entry. Docs: `docs/tui.md`,
+  `docs/usage.md`, `docs/backlog-state.md`.
 - **An extension can redraw the composer without replacing it**
   (gh #407 §4.4). A new opt-in `editor-component` world exports
   `editor.render(composer) -> result<list<widget>, string>`: the host pulls it

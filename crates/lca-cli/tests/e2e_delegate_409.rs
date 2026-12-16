@@ -230,6 +230,10 @@ fn a_delegate_runs_with_a_live_fleet_row_and_finishes() {
         "the live call line names the current tool and args:\n{pane}"
     );
     assert!(
+        pane.contains("delegating: inspect the project") && pane.contains("to interrupt"),
+        "the fleet owns a working caption while it runs:\n{pane}"
+    );
+    assert!(
         pane.contains('⏳'),
         "the running status icon is painted:\n{pane}"
     );
@@ -244,6 +248,10 @@ fn a_delegate_runs_with_a_live_fleet_row_and_finishes() {
     assert!(
         pane.contains("✓ scout") || pane.contains("scout"),
         "the settled row stays in the footer:\n{pane}"
+    );
+    assert!(
+        !pane.contains("delegating:"),
+        "the fleet's caption is restored when its call ends:\n{pane}"
     );
     session.send(&["/exit", "Enter"]);
     wait_for_any_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));

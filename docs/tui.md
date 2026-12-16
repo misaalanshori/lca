@@ -1050,12 +1050,37 @@ fleet 2 workers · 3 turns · ↑320 ↓80 · $0.03
 ```
 
 Each worker row carries its status icon (`⏳` running, `✓` done, `✗` failed,
-`⏹` aborted), role/name, turns, input/output tokens, cost, task, and the live
-`▸ <current tool>` suffix while a call is in flight. The numbers are the child's
-own `usage`/`turn-start` events read from its `--mode json` stream, never an
-estimate; the rollup sums the same snapshot so the header and rows cannot
-disagree. A new turn or session starts with an empty fleet, so the previous
-turn's rows leave with it.
+`⏹` aborted), role/name, turns, input/output tokens, cost, task, a
+**recent-tools ring**, and the live `▸ <current tool>` suffix while a call is
+in flight. The numbers are the child's own `usage`/`turn-start` events read from
+its `--mode json` stream, never an estimate; the rollup sums the same snapshot
+so the header and rows cannot disagree. A new turn or session starts with an
+empty fleet, so the previous turn's rows leave with it.
+
+The **recent-tools ring** (gh #409 §4.2) is the one-line summary of the worker's
+tool history, taken from the same child `tool-call`/`tool-result` records the
+`Ctrl+O` report lists:
+
+```
+⏳ scout · 4 turns · ↑120 ↓30 · $0.01 · inspect the auth path · ✓ grep · ✗ shell · ✓ write · +1 more ▸ read src/auth.rs
+```
+
+- **Recent = the tail.** At most the last **3** calls (`RECENT_TOOLS_CAP`),
+  oldest first, newest last right before the live `▸` line. The full history
+  stays in the `Ctrl+O` per-worker report.
+- **How many fit is the row's width.** The base row and the `▸` suffix are paid
+  first; the ring spends what is left, dropping the oldest kept call first and
+  moving it into the hidden count. When the newest call itself cannot fit, the
+  ring is omitted rather than clipped mid-entry.
+- **`+N more`** is every call not in the ring (older than the cap plus anything
+  dropped for width), muted. Four calls at a wide row show three entries and
+  `+1 more`.
+- **Status colours it through the transcript's vocabulary.** Each entry is
+  `{glyph} {name}`: `✓` success for `ok`, `✗` error for `error`/`denied`, `✗`
+  warning for `timeout`, `…` dim for `running` (NFR-28: the glyph carries the
+  state under a plain theme). The in-flight call is the ring's running entry
+  and the `▸ <current tool>` line names the same call, so the two cannot
+  disagree.
 
 The same `Fleet` snapshot holds **parallel** and **chained** fleets. A parallel
 `delegate` call (at most **4** tasks; the cap is enforced before any child
@@ -1083,6 +1108,37 @@ existing surfaces — startup resources, transcript tool cards — **and** the
 fleet reports together, additively; it never shadows the transcript toggle, and
 with no fleet the old behavior is unchanged. The compact fleet rows remain in
 the footer whether the reports are expanded or collapsed.
+
+### The working caption: an override with an owner (gh #409 §4.4)
+
+A transient caption can replace the separator row's `Working` word while work
+runs: `── ⠋ Auditing OAuth flow… (esc to interrupt) ─────…`.
+
+- **Who may set it.** The host only, through `Chat::set_working_caption(owner,
+  text)` (or `clear_working_caption`). Extensions do **not** push a caption -
+  their `status-line` region is a footer segment, and ADR-0003 rejects push
+  imports. The delegate fleet uses the surface: a `delegate` call installs a
+  `CaptionOwner::Fleet` caption derived from its arguments (`delegating: <task>`
+  for one worker, `delegating N workers` for a parallel or chained fleet) plus
+  the live bound interrupt key, while its workers run.
+- **What it replaces.** Only the `Working` row's label; the spinner, row width
+  and degradation ladder are unchanged. A more specific separator state still
+  wins in its own words (`Retrying (n/m) in Ns...`, `Compacting (reason)`,
+  `Summarizing branch`), and an idle row stays plain dashes. The caption is
+  collapsed to one line and control characters are escaped like any other
+  status text.
+- **Restore.** The override is owned: `CaptionOwner::Turn` and
+  `CaptionOwner::Fleet` are cleared by owner-scoped boundaries. The turn's end
+  (`Separator::idle`, the same seam `TurnEnded` and `reap` use to rest the
+  working indicator and freeze `WorkingEffect`) drops any caption, so it can
+  never leak into the next turn; the fleet's delegate call finishing
+  (`ToolFinished` for that call id, or `TurnStarted` clearing the fleet) drops a
+  fleet-owned caption while the turn continues; `clear_working_caption` drops it
+  immediately. Restore is computed fresh from the current `SeparatorState` and
+  theme on the next frame - there is no cached label to put back, so a theme or
+  state change made under the override is respected. The override lives on the
+  tab's `Separator`, so a background tab's caption never shows on the visible
+  one.
 
 ## Ambient regions: where an extension's rows sit (gh #407 §4.4)
 

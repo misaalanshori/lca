@@ -594,12 +594,7 @@ fn render_tool(
     }
     let tool_name = name.clone();
     let summary = format_tool_args(name, args);
-    let status_text = match status {
-        ToolStatus::Ok => (theme.success)(status.label()),
-        ToolStatus::Error | ToolStatus::Denied => (theme.error)(status.label()),
-        ToolStatus::Timeout => (theme.warn)(status.label()),
-        ToolStatus::Running => (theme.dim)(status.label()),
-    };
+    let status_text = status.style(theme)(status.label());
     // pi's tool-card roles, read off its renderers (`renderers/*.ts` and
     // `tool-execution.ts`): the name is `toolTitle` **plus bold** -
     // `bashMode` for the editor's own `!` runs, which pi draws as its own

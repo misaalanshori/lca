@@ -25,13 +25,52 @@ pub enum ToolStatus {
 }
 
 impl ToolStatus {
-    fn label(self) -> &'static str {
+    /// The status word the transcript card paints beside the call.
+    pub(crate) fn label(self) -> &'static str {
         match self {
             ToolStatus::Running => "…",
             ToolStatus::Ok => "ok",
             ToolStatus::Error => "error",
             ToolStatus::Denied => "denied",
             ToolStatus::Timeout => "timeout",
+        }
+    }
+
+    /// Parse a fleet call's JSONL status word (`running`, `ok`, `error`,
+    /// `denied`, `timeout`; delegate's defensive `done` default settles as
+    /// `ok`) into the transcript's status vocabulary (gh #409 §4.2).
+    #[must_use]
+    pub(crate) fn from_fleet_word(word: &str) -> ToolStatus {
+        match word {
+            "running" => ToolStatus::Running,
+            "error" => ToolStatus::Error,
+            "denied" => ToolStatus::Denied,
+            "timeout" => ToolStatus::Timeout,
+            _ => ToolStatus::Ok,
+        }
+    }
+
+    /// The glyph that carries the state without colour (NFR-28): the same
+    /// table the nested checklist uses.
+    #[must_use]
+    pub(crate) fn glyph(self) -> char {
+        match self {
+            ToolStatus::Running => '…',
+            ToolStatus::Ok => '✓',
+            ToolStatus::Error | ToolStatus::Timeout => '✗',
+            ToolStatus::Denied => '⊘',
+        }
+    }
+
+    /// The transcript's status-label style for this state: ok success,
+    /// error/denied error, timeout warning, running dim.
+    #[must_use]
+    pub(crate) fn style(self, theme: &Theme) -> crate::theme::StyleFn {
+        match self {
+            ToolStatus::Ok => theme.success.clone(),
+            ToolStatus::Error | ToolStatus::Denied => theme.error.clone(),
+            ToolStatus::Timeout => theme.warn.clone(),
+            ToolStatus::Running => theme.dim.clone(),
         }
     }
 }

@@ -8,6 +8,11 @@
 //! interface's tick. Every state is exactly one row and fills the width,
 //! and every state says its condition in words, so color is never the
 //! only signal (NFR-28).
+//!
+//! A transient working caption (`set_caption`, gh #409 §4.4) is an override of
+//! the `Working` label with an owner: it never suppresses a more specific
+//! state's words, and the turn's end ([`Separator::idle`]) drops it, so the
+//! next turn's status is the ordinary one.
 
 use std::time::{Duration, Instant};
 
@@ -15,6 +20,7 @@ use lca_tui::engine::effect::EffectGate;
 use lca_tui::engine::text::{truncate_to_width, visible_width};
 
 use crate::chat_effect::WorkingEffect;
+use crate::status::{CaptionOwner, WorkingCaption};
 use crate::theme::{Role, StyleFn, Theme};
 
 /// pi's braille spinner frames and cadence (`pi-tui` `loader.ts`).
@@ -100,6 +106,8 @@ pub struct Separator {
     /// The gated spinner effect (gh #407 §4.2): its pulse frame is the
     /// spinner index, and its cleanup is the surface's cleanup.
     effect: WorkingEffect,
+    /// A transient override of the `Working` label, with its owner (gh #409 §4.4).
+    caption: Option<WorkingCaption>,
 }
 
 impl Default for Separator {
@@ -107,6 +115,7 @@ impl Default for Separator {
         Separator {
             state: SeparatorState::Idle,
             effect: WorkingEffect::new(),
+            caption: None,
         }
     }
 }
@@ -120,6 +129,37 @@ impl Separator {
     /// The state on display.
     pub fn state(&self) -> &SeparatorState {
         &self.state
+    }
+
+    /// Install (or replace) the working-caption override (gh #409 §4.4).
+    /// `None` clears it. The label is applied at render time only on the
+    /// `Working` row, so a specific state keeps its own words.
+    pub fn set_caption(&mut self, caption: Option<WorkingCaption>) {
+        self.caption = caption;
+    }
+
+    /// Remove the override immediately: the next render derives the ordinary
+    /// label from the current state and theme (gh #409 §4.4).
+    pub fn clear_caption(&mut self) {
+        self.caption = None;
+    }
+
+    /// Drop the override only when `owner` owns it, so a fleet boundary cannot
+    /// clear a turn-owned caption (gh #409 §4.4).
+    pub fn clear_caption_for(&mut self, owner: CaptionOwner) {
+        if self
+            .caption
+            .as_ref()
+            .is_some_and(|caption| caption.owner == owner)
+        {
+            self.caption = None;
+        }
+    }
+
+    /// The override currently held (gh #409 §4.4).
+    #[must_use]
+    pub fn caption(&self) -> Option<&WorkingCaption> {
+        self.caption.as_ref()
     }
 
     /// Arm the spinner's gated effect the first time a live state is entered.
@@ -162,9 +202,12 @@ impl Separator {
 
     /// Say the turn ended (or nothing is running): the rest state. pi
     /// clears its indicator the same way - the transcript's own error line
-    /// and the footer's status carry a stop that was not clean.
+    /// and the footer's status carry a stop that was not clean. A working
+    /// caption auto-restores here (gh #409 §4.4), so it cannot leak into the
+    /// next turn.
     pub fn idle(&mut self) {
         self.state = SeparatorState::Idle;
+        self.caption = None;
         self.effect.finish();
         self.effect.reset();
     }
@@ -319,7 +362,13 @@ impl Separator {
                     None => border(&"─".repeat(width)),
                 };
             }
-            SeparatorState::Working => (border.clone(), border.clone(), "Working".to_string()),
+            SeparatorState::Working => {
+                let label = self
+                    .caption
+                    .as_ref()
+                    .map_or_else(|| "Working".to_string(), |caption| caption.text.clone());
+                (border.clone(), border.clone(), label)
+            }
             // Gh #388 gap 2: a compaction is work, so it takes the working
             // row (pi paints a running indicator the same way) and names its
             // reason. The state word leads, so a narrow row drops the reason
