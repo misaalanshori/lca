@@ -252,6 +252,10 @@ pub enum EntryHit {
     MetaCard(usize),
 }
 
+/// The per-worker Markdown fleet reports (gh #409 §4.2): rendered as a
+/// transcript tail while `Ctrl+O`'s `tools_expanded` is on.
+mod fleet_report;
+
 /// The transcript: an ordered list of entries.
 #[derive(Default)]
 pub struct Transcript {
@@ -270,6 +274,10 @@ pub struct Transcript {
     /// The tool-card override view (gh #407 §4.4): `None` keeps the generic
     /// card for every tool.
     tool_cards: Option<crate::state::ToolCardRenderer>,
+    /// The live delegate fleet (gh #409 §4.2). While `tools_expanded` is on,
+    /// [`fleet_report`] appends one Markdown report per worker after the
+    /// transcript entries; with no fleet this renders nothing.
+    fleet: Option<lca_protocol::SharedFleet>,
     /// `(extension, tool)` pairs whose broken renderer already earned a notice
     /// (gh #407 §4.4), mapped to the entry index that shows it: one notice per
     /// pair, staying with its card across repaints, never repeated elsewhere.
@@ -350,6 +358,12 @@ impl Transcript {
     pub fn toggle_tools_expanded(&mut self) {
         self.tools_expanded = !self.tools_expanded;
         self.invalidate_cache();
+    }
+
+    /// Attach the live delegate fleet cell (gh #409 §4.2), so `Ctrl+O`
+    /// can expand its per-worker Markdown reports as transcript content.
+    pub fn set_fleet(&mut self, fleet: Option<lca_protocol::SharedFleet>) {
+        self.fleet = fleet;
     }
 
     /// Install the interface's live keybindings, so every hint this transcript
@@ -1064,6 +1078,21 @@ impl Transcript {
             );
             out.extend(paint::paint_lines(&lines, theme));
             cache[i] = Some((width, self.cache_epoch, lines, thinking_rows));
+        }
+        if self.tools_expanded
+            && let Some(fleet) = &self.fleet
+        {
+            let options = lca_tui::widgets::markdown::MarkdownOptions {
+                padding_x: 0,
+                padding_y: 0,
+                streaming: false,
+                codeblock_border: self.codeblock_border,
+                transformers: self.markdown_transformers.clone(),
+                mermaid: lca_tui::widgets::markdown::MermaidMode::parse(&self.tuning.mermaid),
+                code_indent: self.tuning.code_block_indent.clone(),
+                ..Default::default()
+            };
+            out.extend(fleet_report::render(fleet, width, theme, &options));
         }
         if stage == RowStage::Final && protocol == lca_tui::widgets::image::ImageProtocol::Kitty {
             self.uploaded_images.borrow_mut().substitute(&mut out);

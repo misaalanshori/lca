@@ -1055,8 +1055,34 @@ Each worker row carries its status icon (`⏳` running, `✓` done, `✗` failed
 own `usage`/`turn-start` events read from its `--mode json` stream, never an
 estimate; the rollup sums the same snapshot so the header and rows cannot
 disagree. A new turn or session starts with an empty fleet, so the previous
-turn's rows leave with it. Parallel/chained fleets, `+N more` and `Ctrl+O`
-reports hang off this same `Fleet` snapshot in a later slice.
+turn's rows leave with it.
+
+The same `Fleet` snapshot holds **parallel** and **chained** fleets. A parallel
+`delegate` call (at most **4** tasks; the cap is enforced before any child
+starts, because each child is a full `lca` process with its own runtimes and
+the editor plus parent must stay responsive on an 8 GB box) starts every
+worker at once, each with its own isolated context, fresh session id and row;
+the rollup sums all of them. A chain call (at most **8** sequential steps) runs
+one worker at a time and passes each completed step's bounded summary into the
+next step's prompt (`{previous}` is replaced when present, otherwise the
+summary is appended under `Previous step summary:`). A failed or aborted chain
+step stops the chain — the next step has no summary to act on — and the parent
+result names the failed step and the steps that did not start; there is no
+automatic retry in this slice (the failed worker's session id is in the result
+for `lca --resume`). The parent always receives each worker's compact summary
+plus the rollup, never a child's bulk.
+
+**`Ctrl+O` expands the fleet** into per-worker Markdown reports rendered as
+transcript content (scrollable in fullscreen, absent when collapsed): each
+report carries the worker's task, status, turns/tokens/cost, resumable session
+id, final summary and its top-level **tool history** (`name + one-line args —
+status`, read from the child's own `tool-call`/`tool-result` JSONL records).
+The same chord collapses them. Composition rule: `app.tools.expand`
+(`Ctrl+O`) is one "show me the detail" chord and toggles **all** of its
+existing surfaces — startup resources, transcript tool cards — **and** the
+fleet reports together, additively; it never shadows the transcript toggle, and
+with no fleet the old behavior is unchanged. The compact fleet rows remain in
+the footer whether the reports are expanded or collapsed.
 
 ## Ambient regions: where an extension's rows sit (gh #407 §4.4)
 

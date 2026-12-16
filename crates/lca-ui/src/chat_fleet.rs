@@ -6,9 +6,10 @@
 //! The region holds at most three rows across all producers. The rollup is the
 //! first row (a header line), then up to two worker rows one each - which is
 //! why two children plus their total fit exactly in the reserved three, and
-//! why the rollup is the line that survives a narrow/truncated fleet. The
-//! wider modes (parallel/chained fleets, `+N more`, `Ctrl+O` reports) hang off
-//! this same `Fleet` snapshot.
+//! why the rollup is the line that survives a narrow/truncated fleet. Parallel
+//! and chained fleets share this same compact view; the rest of the workers
+//! and each worker's task/status/usage/summary/tool history live in the
+//! `Ctrl+O` reports (`transcript/fleet_report.rs`).
 
 use lca_protocol::fleet::{FleetStatus, FleetWorker, lock as lock_fleet};
 use lca_tui::engine::text::truncate_to_width;

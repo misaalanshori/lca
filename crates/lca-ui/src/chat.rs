@@ -539,6 +539,7 @@ impl Chat {
         editor.set_paint_caret(theme.colored);
         let mut transcript = Transcript::new();
         transcript.set_tool_card_renderer(world.options.tool_cards.clone());
+        transcript.set_fleet(world.options.fleet.clone());
         // gh #23: one key-hint line on the first frame (pi's startup shape, our
         // wording). Gh #410: it renders from the **live** keybindings each frame,
         // so a `/reload` rebind reaches the first line a user reads - it used to

@@ -20,6 +20,7 @@
 //! | `write`, `edit`, `list`, `ls`, `glob` | `path` (`~`-shortened + linked) |
 //! | `grep` | `/pattern/` |
 //! | `bash`, `shell` | the command, plus a muted-shape `(timeout Ns)` when the call sets one |
+//! | `delegate` | single `name: task`; parallel/chain `label (N): name=task · …` (expanded: one line per task) |
 //! | anything else | `name key="value" …`, capped at 100 characters |
 //!
 //! # The defensive numeric coercion, and the trap it exists for
@@ -361,8 +362,13 @@ fn unknown_summary(args: &str) -> String {
 /// A non-string value is reported as `[invalid arg]` rather than as its raw JSON: the card's
 /// job is to say what the argument *is*, and a raw token is the same blob the collapsed row
 /// was already too long to read. `null` is the streaming state, so it prints the muted `...`
-/// shape instead of pretending the argument is set.
+/// shape instead of pretending the argument is set. `delegate` is the one built-in whose
+/// valid arguments include arrays (`tasks`/`chain`), so it has a small typed rendering of
+/// its own below rather than the raw `[invalid arg]` shape.
 pub(crate) fn format_tool_args_expanded(name: &str, args: &str) -> Vec<String> {
+    if name == "delegate" {
+        return delegate_expanded(args);
+    }
     if !is_unknown(name) {
         return Vec::new();
     }
@@ -387,6 +393,116 @@ fn is_unknown(name: &str) -> bool {
         name,
         "read" | "write" | "edit" | "list" | "ls" | "glob" | "grep" | "bash" | "shell"
     )
+}
+
+/// The one-line `delegate` summary (gh #409 §4.2): single, parallel and chain modes
+/// each name what ran rather than printing the JSON array on the collapsed row.
+fn delegate_summary(args: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(args).ok()?;
+    if let Some(task) = value.get("task").and_then(serde_json::Value::as_str) {
+        let name = value
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("worker");
+        return Some(cap_summary(format!("{name}: {}", one_line(task))));
+    }
+    let (label, items) =
+        if let Some(items) = value.get("tasks").and_then(serde_json::Value::as_array) {
+            ("parallel", items)
+        } else {
+            (
+                "chain",
+                value.get("chain").and_then(serde_json::Value::as_array)?,
+            )
+        };
+    let parts: Vec<String> = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let (name, task) = delegate_item(item, index, label);
+            format!("{name}={}", one_line(task))
+        })
+        .collect();
+    Some(cap_summary(format!(
+        "{label} ({}): {}",
+        items.len(),
+        parts.join(" · ")
+    )))
+}
+
+/// The expanded `delegate` card: one line per worker/task, never `[invalid arg]`.
+fn delegate_expanded(args: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(args) else {
+        return vec!["...".to_string()];
+    };
+    if let Some(task) = value.get("task").and_then(serde_json::Value::as_str) {
+        let name = value
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("worker");
+        return vec![format!("name: {name}"), format!("task: {}", one_line(task))];
+    }
+    let (label, items) =
+        if let Some(items) = value.get("tasks").and_then(serde_json::Value::as_array) {
+            ("parallel", items)
+        } else if let Some(items) = value.get("chain").and_then(serde_json::Value::as_array) {
+            ("chain", items)
+        } else {
+            return vec!["...".to_string()];
+        };
+    let unit = if label == "parallel" {
+        if items.len() == 1 { "task" } else { "tasks" }
+    } else if items.len() == 1 {
+        "step"
+    } else {
+        "steps"
+    };
+    let mut lines = vec![format!("mode: {label} ({} {unit})", items.len())];
+    for (index, item) in items.iter().enumerate() {
+        let (name, task) = delegate_item(item, index, label);
+        lines.push(format!("{}. {name}: {}", index + 1, one_line(task)));
+    }
+    lines
+}
+
+fn delegate_item<'a>(item: &'a serde_json::Value, index: usize, label: &str) -> (String, &'a str) {
+    if let Some(task) = item.as_str() {
+        let fallback = if label == "parallel" {
+            format!("worker {}", index + 1)
+        } else {
+            format!("step {}", index + 1)
+        };
+        return (fallback, task);
+    }
+    let name = item
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if label == "parallel" {
+                format!("worker {}", index + 1)
+            } else {
+                format!("step {}", index + 1)
+            }
+        });
+    let task = item
+        .get("task")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("...");
+    (name, task)
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn cap_summary(text: String) -> String {
+    if text.chars().count() <= UNKNOWN_SUMMARY_CAP {
+        return text;
+    }
+    let mut capped: String = text.chars().take(UNKNOWN_SUMMARY_CAP - 1).collect();
+    capped.push('…');
+    capped
 }
 
 /// A shell call's timeout suffix: `(timeout 60s)`, or nothing when the call sets none.
@@ -448,6 +564,7 @@ pub(crate) fn format_tool_args(name: &str, args: &str) -> String {
             Some(pattern) => format!("/{pattern}/"),
             None => careful_fallback(args),
         },
+        "delegate" => delegate_summary(args).unwrap_or_else(|| unknown_summary(args)),
         _ => unknown_summary(args),
     }
 }

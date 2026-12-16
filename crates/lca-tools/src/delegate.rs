@@ -1,13 +1,16 @@
 //! The `delegate` built-in (gh #409 §4.2): one child `lca --mode json`
-//! worker, its isolated session, its live fleet row, and an abort that kills
-//! the whole child tree and reaps it.
+//! worker, a parallel fleet of up to four, or a sequential chain of up to
+//! eight steps — each with its isolated session, live fleet row, tool history
+//! and an abort that kills every child tree and reaps it.
 //!
-//! The child inherits this process's environment and workspace but nothing of
-//! the parent's transcript: the task text is the worker's only prompt, a fresh
+//! Each child inherits this process's environment and workspace but nothing of
+//! the parent's transcript: the task text (plus, for a chain step after the
+//! first, the previous step's bounded summary) is the worker's prompt, a fresh
 //! session id is generated before spawn (so an abandoned worker is resumable),
-//! and the parent receives a bounded summary rather than the child's stream.
-//! The child's own JSONL events update the shared [`lca_protocol::Fleet`] as
-//! they arrive; the interface's footer renders that snapshot.
+//! and the parent receives bounded compact summaries rather than the child's
+//! stream. The child's own JSONL events update the shared
+//! [`lca_protocol::Fleet`] as they arrive; the interface's footer and expanded
+//! reports render that snapshot.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,7 +21,13 @@ use lca_protocol::{ToolCall, ToolResult, Usage};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-use crate::{CancelFlag, ToolExecutor};
+use crate::{CancelFlag, SessionEnv, ToolExecutor};
+
+mod plan;
+mod report;
+
+use plan::{DelegateMode, DelegateTask, chain_prompt, parse_delegate_mode};
+use report::{MultiMode, WorkerOutcome, multi_result, single_result};
 
 /// How much child text reaches the parent's context: enough to orient the
 /// parent, never the worker's whole transcript.
@@ -27,7 +36,6 @@ const SUMMARY_MAX_BYTES: usize = 4096;
 const SUMMARY_MAX_LINES: usize = 80;
 /// The stderr tail kept for a failed worker's reason.
 const STDERR_MAX_BYTES: usize = 4096;
-
 static DELEGATE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// One child's parsed progress, kept beside the fleet row while it runs.
@@ -52,390 +60,570 @@ impl ToolExecutor {
         self.delegate_bin = Some(program);
     }
 
-    /// The `delegate` tool (gh #409 §4.2).
+    /// The `delegate` tool (gh #409 §4.2): one worker, a parallel fleet, or a
+    /// sequential chain. Parallel and chain workers share the single-worker
+    /// spawn/stream/abort path; the parent only receives compact summaries.
     pub(crate) async fn delegate(
         &mut self,
         call: &ToolCall,
         args: &Value,
         cancel: &CancelFlag,
     ) -> ToolResult {
-        let Some(task) = args
-            .get("task")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|task| !task.is_empty())
-        else {
-            return ToolResult::error(
-                call.call_id.clone(),
-                "delegate needs a `task` string; nothing ran".to_string(),
-            );
+        let mode = match parse_delegate_mode(args) {
+            Ok(mode) => mode,
+            Err(reason) => return ToolResult::error(call.call_id.clone(), reason),
         };
-        let name: String = args
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or("worker")
-            .chars()
-            .take(40)
-            .collect();
-        let session_id = fresh_session_id();
-        let fleet = self.fleet.clone();
-        {
-            let mut fleet = lock_fleet(&fleet);
-            fleet.start_worker(FleetWorker::new(
-                call.call_id.clone(),
-                name.clone(),
-                single_line(task),
-                Some(session_id.clone()),
-                None,
-            ));
-        }
-
         let program = self
             .delegate_bin
             .clone()
             .or_else(|| std::env::current_exe().ok())
             .unwrap_or_else(|| PathBuf::from("lca"));
-        let mut command = tokio::process::Command::new(&program);
-        command
-            .arg("--mode")
-            .arg("json")
-            .arg("--session-id")
-            .arg(&session_id)
-            .arg("--print")
-            .arg(task)
-            .current_dir(&self.cwd)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        // The child sees the parent's session context (provider/model/thinking
-        // identifiers, not secrets), so it runs the model the parent is on.
-        if let Some(env) = &self.session_env {
-            if !env.provider.is_empty() {
-                command.env("LCA_PROVIDER", &env.provider);
+        let cwd = self.cwd.clone();
+        let session_env = self.session_env.clone();
+        let fleet = self.fleet.clone();
+        match mode {
+            DelegateMode::Single(task) => {
+                let worker_id = call.call_id.clone();
+                let session_id = fresh_session_id();
+                {
+                    let mut fleet = lock_fleet(&fleet);
+                    fleet.start_worker(FleetWorker::new(
+                        worker_id.clone(),
+                        task.name.clone(),
+                        task.task.clone(),
+                        Some(session_id.clone()),
+                        None,
+                    ));
+                }
+                let launch = WorkerLaunch {
+                    index: 0,
+                    worker_id,
+                    name: task.name,
+                    prompt: task.task,
+                    session_id,
+                };
+                let outcome =
+                    run_worker(program, cwd, session_env, fleet, cancel.clone(), launch).await;
+                single_result(call, outcome)
             }
-            if !env.model.is_empty() {
-                command.env("LCA_MODEL", &env.model);
+            DelegateMode::Parallel(tasks) => {
+                parallel_delegate(call, tasks, program, cwd, session_env, fleet, cancel).await
             }
-            if let Some(thinking) = &env.thinking {
-                command.env("LCA_THINKING", thinking);
+            DelegateMode::Chain(steps) => {
+                chain_delegate(call, steps, program, cwd, session_env, fleet, cancel).await
             }
-            if !env.data_dir.as_os_str().is_empty() {
-                command.env("LCA_DATA_DIR", &env.data_dir);
-            }
-            command.env("LCA_SESSION_ID", &session_id);
         }
-        #[cfg(unix)]
-        {
-            command.process_group(0);
-        }
+    }
+}
 
-        let mut child = match command.spawn() {
-            Ok(child) => child,
+/// One worker's spawn metadata.
+struct WorkerLaunch {
+    index: usize,
+    worker_id: String,
+    name: String,
+    prompt: String,
+    session_id: String,
+}
+
+async fn parallel_delegate(
+    call: &ToolCall,
+    tasks: Vec<DelegateTask>,
+    program: PathBuf,
+    cwd: PathBuf,
+    session_env: Option<SessionEnv>,
+    fleet: SharedFleet,
+    cancel: &CancelFlag,
+) -> ToolResult {
+    let count = tasks.len();
+    let mut launches = Vec::with_capacity(count);
+    let mut rows = Vec::with_capacity(count);
+    for (index, task) in tasks.into_iter().enumerate() {
+        let worker_id = format!("{}-{}", call.call_id, index + 1);
+        let session_id = fresh_session_id();
+        rows.push(FleetWorker::new(
+            worker_id.clone(),
+            task.name.clone(),
+            task.task.clone(),
+            Some(session_id.clone()),
+            None,
+        ));
+        launches.push(WorkerLaunch {
+            index,
+            worker_id,
+            name: task.name,
+            prompt: task.task,
+            session_id,
+        });
+    }
+    {
+        let mut fleet = lock_fleet(&fleet);
+        for row in rows {
+            fleet.start_worker(row);
+        }
+    }
+    let mut handles = Vec::with_capacity(count);
+    let mut metas = Vec::with_capacity(count);
+    for launch in launches {
+        metas.push((
+            launch.index,
+            launch.worker_id.clone(),
+            launch.name.clone(),
+            launch.session_id.clone(),
+        ));
+        let program = program.clone();
+        let cwd = cwd.clone();
+        let session_env = session_env.clone();
+        let fleet = fleet.clone();
+        let cancel = cancel.clone();
+        handles.push(tokio::spawn(async move {
+            run_worker(program, cwd, session_env, fleet, cancel, launch).await
+        }));
+    }
+    let mut outcomes: Vec<Option<WorkerOutcome>> = (0..count).map(|_| None).collect();
+    for (handle_index, handle) in handles.into_iter().enumerate() {
+        match handle.await {
+            Ok(outcome) => {
+                if let Some(slot) = outcomes.get_mut(outcome.index) {
+                    *slot = Some(outcome);
+                }
+            }
             Err(err) => {
-                let reason = format!("cannot start delegated worker: {err}");
-                return self.finish_delegate(
-                    call,
-                    &name,
-                    &session_id,
-                    FleetStatus::Failed,
-                    Some(reason),
-                    None,
-                    "",
-                    &fleet,
-                );
-            }
-        };
-        let pid = child.id();
-
-        #[cfg(unix)]
-        let (pgid, mut watch) = match pid {
-            Some(pid) => match crate::process::DeathWatch::arm(pid) {
-                Ok(watch) => (pid, Some(watch)),
-                Err(err) => {
-                    crate::process::kill_process_group(pid);
-                    let _ = child.start_kill();
-                    let _ = child.wait().await;
-                    let reason =
-                        format!("cannot guard the delegated worker's process group: {err}");
-                    return self.finish_delegate(
-                        call,
+                if let Some((index, worker_id, name, session_id)) = metas.get(handle_index).cloned()
+                    && let Some(slot) = outcomes.get_mut(index)
+                {
+                    *slot = Some(finish_worker(
+                        &fleet,
+                        &worker_id,
                         &name,
+                        index,
                         &session_id,
                         FleetStatus::Failed,
-                        Some(reason),
+                        Some(format!("the worker task did not finish: {err}")),
                         None,
-                        "",
-                        &fleet,
-                    );
+                        String::new(),
+                    ));
                 }
-            },
-            None => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                let reason = "the delegated worker has no pid".to_string();
-                return self.finish_delegate(
-                    call,
-                    &name,
-                    &session_id,
-                    FleetStatus::Failed,
-                    Some(reason),
-                    None,
-                    "",
-                    &fleet,
-                );
             }
-        };
-        #[cfg(windows)]
-        let job = match pid.and_then(crate::ops::windows_job::Job::attach) {
-            Some(job) => job,
-            None => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                let reason = "cannot assign the delegated worker to a Job Object".to_string();
-                return self.finish_delegate(
-                    call,
-                    &name,
-                    &session_id,
-                    FleetStatus::Failed,
-                    Some(reason),
-                    None,
-                    "",
-                    &fleet,
-                );
-            }
-        };
-
-        if let Some(worker) = lock_fleet(&fleet).worker_mut(&call.call_id) {
-            worker.pid = pid;
         }
-        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-            stop_child(
-                &mut child,
-                #[cfg(unix)]
-                pgid,
-                #[cfg(unix)]
-                &mut watch,
-                #[cfg(windows)]
-                job,
-            )
-            .await;
-            let reason = "the delegated worker's output pipes were not captured".to_string();
-            return self.finish_delegate(
-                call,
-                &name,
-                &session_id,
+    }
+    let outcomes: Vec<WorkerOutcome> = outcomes.into_iter().flatten().collect();
+    let totals = lock_fleet(&fleet).totals();
+    multi_result(call, MultiMode::Parallel, &outcomes, &totals, None)
+}
+
+/// Run a chain: one child at a time, each step after the first receiving the
+/// previous step's summary as input. A failed or aborted step stops the chain
+/// (the next step has no previous summary to act on); unstarted steps are named
+/// in the result and there is no automatic retry.
+#[allow(clippy::too_many_arguments)]
+async fn chain_delegate(
+    call: &ToolCall,
+    steps: Vec<DelegateTask>,
+    program: PathBuf,
+    cwd: PathBuf,
+    session_env: Option<SessionEnv>,
+    fleet: SharedFleet,
+    cancel: &CancelFlag,
+) -> ToolResult {
+    let total = steps.len();
+    let labels: Vec<String> = steps.iter().map(|step| step.name.clone()).collect();
+    let mut outcomes: Vec<WorkerOutcome> = Vec::new();
+    let mut previous_summary: Option<String> = None;
+    let mut stopped_at: Option<(usize, String, FleetStatus)> = None;
+    for (index, task) in steps.into_iter().enumerate() {
+        let worker_id = format!("{}-{}", call.call_id, index + 1);
+        let session_id = fresh_session_id();
+        {
+            let mut fleet = lock_fleet(&fleet);
+            fleet.start_worker(FleetWorker::new(
+                worker_id.clone(),
+                task.name.clone(),
+                task.task.clone(),
+                Some(session_id.clone()),
+                None,
+            ));
+        }
+        let prompt = chain_prompt(&task.task, previous_summary.as_deref());
+        let launch = WorkerLaunch {
+            index,
+            worker_id,
+            name: task.name.clone(),
+            prompt,
+            session_id,
+        };
+        let outcome = run_worker(
+            program.clone(),
+            cwd.clone(),
+            session_env.clone(),
+            fleet.clone(),
+            cancel.clone(),
+            launch,
+        )
+        .await;
+        let status = outcome.status;
+        if status == FleetStatus::Completed {
+            previous_summary = Some(outcome.summary.clone());
+        }
+        outcomes.push(outcome);
+        if status != FleetStatus::Completed {
+            let not_started: Vec<String> = (index + 1..total)
+                .map(|later| format!("step {} ({})", later + 1, labels[later]))
+                .collect();
+            stopped_at = Some((index, not_started.join(", "), status));
+            break;
+        }
+    }
+    let totals = lock_fleet(&fleet).totals();
+    multi_result(
+        call,
+        MultiMode::Chain { total },
+        &outcomes,
+        &totals,
+        stopped_at,
+    )
+}
+
+/// Run one child from spawn through reap, keeping its fleet row live and
+/// returning its settled outcome. `program`/`cwd`/`session_env` are owned so a
+/// parallel bundle can spawn several of these concurrently.
+async fn run_worker(
+    program: PathBuf,
+    cwd: PathBuf,
+    session_env: Option<SessionEnv>,
+    fleet: SharedFleet,
+    cancel: CancelFlag,
+    launch: WorkerLaunch,
+) -> WorkerOutcome {
+    if cancel.is_cancelled() {
+        return finish_worker(
+            &fleet,
+            &launch.worker_id,
+            &launch.name,
+            launch.index,
+            &launch.session_id,
+            FleetStatus::Aborted,
+            Some("aborted by the user".to_string()),
+            None,
+            String::new(),
+        );
+    }
+    let mut command = tokio::process::Command::new(&program);
+    command
+        .arg("--mode")
+        .arg("json")
+        .arg("--session-id")
+        .arg(&launch.session_id)
+        .arg("--print")
+        .arg(&launch.prompt)
+        .current_dir(&cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    // The child sees the parent's session context (provider/model/thinking
+    // identifiers, not secrets), so it runs the model the parent is on.
+    if let Some(env) = &session_env {
+        if !env.provider.is_empty() {
+            command.env("LCA_PROVIDER", &env.provider);
+        }
+        if !env.model.is_empty() {
+            command.env("LCA_MODEL", &env.model);
+        }
+        if let Some(thinking) = &env.thinking {
+            command.env("LCA_THINKING", thinking);
+        }
+        if !env.data_dir.as_os_str().is_empty() {
+            command.env("LCA_DATA_DIR", &env.data_dir);
+        }
+        command.env("LCA_SESSION_ID", &launch.session_id);
+    }
+    #[cfg(unix)]
+    {
+        command.process_group(0);
+    }
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            let reason = format!("cannot start delegated worker: {err}");
+            return finish_worker(
+                &fleet,
+                &launch.worker_id,
+                &launch.name,
+                launch.index,
+                &launch.session_id,
                 FleetStatus::Failed,
                 Some(reason),
                 None,
-                "",
-                &fleet,
-            );
-        };
-
-        let mut out_lines = BufReader::new(stdout).lines();
-        let mut err_pipe = stderr;
-        let mut stderr_tail: Vec<u8> = Vec::new();
-        let mut state = RunState::default();
-        let mut aborted = cancel.is_cancelled();
-        if !aborted {
-            let mut out_done = false;
-            let mut err_done = false;
-            let mut buf = [0u8; 1024];
-            while !out_done || !err_done {
-                tokio::select! {
-                    biased;
-                    _ = cancel.wait_cancelled() => {
-                        aborted = true;
-                        break;
-                    }
-                    line = out_lines.next_line(), if !out_done => {
-                        match line {
-                            Ok(Some(line)) => apply_event(&fleet, &call.call_id, &line, &mut state),
-                            Ok(None) | Err(_) => out_done = true,
-                        }
-                    }
-                    read = err_pipe.read(&mut buf), if !err_done => {
-                        match read {
-                            Ok(0) | Err(_) => err_done = true,
-                            Ok(n) => append_tail(&mut stderr_tail, &buf[..n], STDERR_MAX_BYTES),
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut exit_code = None;
-        if aborted {
-            stop_child(
-                &mut child,
-                #[cfg(unix)]
-                pgid,
-                #[cfg(unix)]
-                &mut watch,
-                #[cfg(windows)]
-                job,
-            )
-            .await;
-        } else {
-            aborted = cancel.is_cancelled();
-            if aborted {
-                stop_child(
-                    &mut child,
-                    #[cfg(unix)]
-                    pgid,
-                    #[cfg(unix)]
-                    &mut watch,
-                    #[cfg(windows)]
-                    job,
-                )
-                .await;
-            } else {
-                match child.wait().await {
-                    Ok(status) => exit_code = status.code(),
-                    Err(err) => {
-                        if state.last_error.is_none() {
-                            state.last_error = Some(format!("cannot wait for the worker: {err}"));
-                        }
-                    }
-                }
-            }
-        }
-
-        let stderr_text = String::from_utf8_lossy(&stderr_tail).trim().to_string();
-        let summary = truncate_summary(&state.final_text);
-        if aborted {
-            return self.finish_delegate(
-                call,
-                &name,
-                &session_id,
-                FleetStatus::Aborted,
-                Some("aborted by the user".to_string()),
-                exit_code,
-                &summary,
-                &fleet,
+                String::new(),
             );
         }
-        let ok = exit_code == Some(0) && state.turn_ok != Some(false);
-        if ok {
-            self.finish_delegate(
-                call,
-                &name,
-                &session_id,
-                FleetStatus::Completed,
-                None,
-                exit_code,
-                &summary,
+    };
+    let pid = child.id();
+
+    #[cfg(unix)]
+    let (pgid, mut watch) = match pid {
+        Some(pid) => match crate::process::DeathWatch::arm(pid) {
+            Ok(watch) => (pid, Some(watch)),
+            Err(err) => {
+                crate::process::kill_process_group(pid);
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+                let reason = format!("cannot guard the delegated worker's process group: {err}");
+                return finish_worker(
+                    &fleet,
+                    &launch.worker_id,
+                    &launch.name,
+                    launch.index,
+                    &launch.session_id,
+                    FleetStatus::Failed,
+                    Some(reason),
+                    None,
+                    String::new(),
+                );
+            }
+        },
+        None => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            let reason = "the delegated worker has no pid".to_string();
+            return finish_worker(
                 &fleet,
-            )
-        } else {
-            let reason = state
-                .last_error
-                .or_else(|| (!stderr_text.is_empty()).then_some(stderr_text))
-                .unwrap_or_else(|| match exit_code {
-                    Some(code) => format!("worker exited with code {code}"),
-                    None => "worker was killed before it finished".to_string(),
-                });
-            self.finish_delegate(
-                call,
-                &name,
-                &session_id,
+                &launch.worker_id,
+                &launch.name,
+                launch.index,
+                &launch.session_id,
                 FleetStatus::Failed,
                 Some(reason),
-                exit_code,
-                &summary,
+                None,
+                String::new(),
+            );
+        }
+    };
+    #[cfg(windows)]
+    let job = match pid.and_then(crate::ops::windows_job::Job::attach) {
+        Some(job) => job,
+        None => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            let reason = "cannot assign the delegated worker to a Job Object".to_string();
+            return finish_worker(
                 &fleet,
-            )
+                &launch.worker_id,
+                &launch.name,
+                launch.index,
+                &launch.session_id,
+                FleetStatus::Failed,
+                Some(reason),
+                None,
+                String::new(),
+            );
+        }
+    };
+
+    if let Some(worker) = lock_fleet(&fleet).worker_mut(&launch.worker_id) {
+        worker.pid = pid;
+    }
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        stop_child(
+            &mut child,
+            #[cfg(unix)]
+            pgid,
+            #[cfg(unix)]
+            &mut watch,
+            #[cfg(windows)]
+            job,
+        )
+        .await;
+        let reason = "the delegated worker's output pipes were not captured".to_string();
+        return finish_worker(
+            &fleet,
+            &launch.worker_id,
+            &launch.name,
+            launch.index,
+            &launch.session_id,
+            FleetStatus::Failed,
+            Some(reason),
+            None,
+            String::new(),
+        );
+    };
+
+    let mut out_lines = BufReader::new(stdout).lines();
+    let mut err_pipe = stderr;
+    let mut stderr_tail: Vec<u8> = Vec::new();
+    let mut state = RunState::default();
+    let mut aborted = cancel.is_cancelled();
+    if !aborted {
+        let mut out_done = false;
+        let mut err_done = false;
+        let mut buf = [0u8; 1024];
+        while !out_done || !err_done {
+            tokio::select! {
+                biased;
+                _ = cancel.wait_cancelled() => {
+                    aborted = true;
+                    break;
+                }
+                line = out_lines.next_line(), if !out_done => {
+                    match line {
+                        Ok(Some(line)) => apply_event(&fleet, &launch.worker_id, &line, &mut state),
+                        Ok(None) | Err(_) => out_done = true,
+                    }
+                }
+                read = err_pipe.read(&mut buf), if !err_done => {
+                    match read {
+                        Ok(0) | Err(_) => err_done = true,
+                        Ok(n) => append_tail(&mut stderr_tail, &buf[..n], STDERR_MAX_BYTES),
+                    }
+                }
+            }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn finish_delegate(
-        &self,
-        call: &ToolCall,
-        name: &str,
-        session_id: &str,
-        status: FleetStatus,
-        error: Option<String>,
-        exit_code: Option<i32>,
-        summary: &str,
-        fleet: &SharedFleet,
-    ) -> ToolResult {
-        let (recorded_session, turns, usage) = {
-            let mut fleet = lock_fleet(fleet);
-            let Some(worker) = fleet.worker_mut(&call.call_id) else {
-                return ToolResult::error(
-                    call.call_id.clone(),
-                    "delegate lost its fleet row; nothing to report".to_string(),
-                );
-            };
-            worker.status = status;
-            worker.error = error.clone();
-            worker.current_tool = None;
-            let recorded_session = worker
-                .session_id
-                .clone()
-                .filter(|id| !id.is_empty())
-                .unwrap_or_else(|| session_id.to_string());
-            (recorded_session, worker.turns, worker.usage.clone())
-        };
-        let usage_line = format!(
-            "↑{} ↓{} · {}",
-            usage.input,
-            usage.output,
-            lca_protocol::format_cost(usage.cost)
-        );
-        let content = match status {
-            FleetStatus::Aborted => format!(
-                "delegated to {name} aborted by the user; the worker's process tree was stopped\n\
-                 session_id: {recorded_session} (resume with: lca --resume {recorded_session})\n\
-                 turns: {turns} · {usage_line}"
-            ),
-            FleetStatus::Completed => format!(
-                "delegated to {name} (completed)\n\
-                 turns: {turns} · {usage_line}\n\
-                 session_id: {recorded_session} (resume with: lca --resume {recorded_session})\n\
-                 summary:\n{}",
-                if summary.is_empty() {
-                    "(the worker produced no final text)"
-                } else {
-                    summary
-                }
-            ),
-            FleetStatus::Failed | FleetStatus::Running => format!(
-                "delegated to {name} failed: {}\n\
-                 turns: {turns} · {usage_line}\n\
-                 session_id: {recorded_session} (resume with: lca --resume {recorded_session}){}",
-                error.as_deref().unwrap_or("the worker did not finish"),
-                if summary.is_empty() {
-                    String::new()
-                } else {
-                    format!("\nsummary:\n{summary}")
-                }
-            ),
-        };
-        let mut result = if status == FleetStatus::Completed {
-            ToolResult::ok(call.call_id.clone(), content)
+    let mut exit_code = None;
+    if aborted {
+        stop_child(
+            &mut child,
+            #[cfg(unix)]
+            pgid,
+            #[cfg(unix)]
+            &mut watch,
+            #[cfg(windows)]
+            job,
+        )
+        .await;
+    } else {
+        aborted = cancel.is_cancelled();
+        if aborted {
+            stop_child(
+                &mut child,
+                #[cfg(unix)]
+                pgid,
+                #[cfg(unix)]
+                &mut watch,
+                #[cfg(windows)]
+                job,
+            )
+            .await;
         } else {
-            ToolResult::error(call.call_id.clone(), content)
+            match child.wait().await {
+                Ok(status) => exit_code = status.code(),
+                Err(err) => {
+                    if state.last_error.is_none() {
+                        state.last_error = Some(format!("cannot wait for the worker: {err}"));
+                    }
+                }
+            }
+        }
+    }
+
+    let stderr_text = String::from_utf8_lossy(&stderr_tail).trim().to_string();
+    let summary = truncate_summary(&state.final_text);
+    if aborted {
+        return finish_worker(
+            &fleet,
+            &launch.worker_id,
+            &launch.name,
+            launch.index,
+            &launch.session_id,
+            FleetStatus::Aborted,
+            Some("aborted by the user".to_string()),
+            exit_code,
+            summary,
+        );
+    }
+    let ok = exit_code == Some(0) && state.turn_ok != Some(false);
+    if ok {
+        finish_worker(
+            &fleet,
+            &launch.worker_id,
+            &launch.name,
+            launch.index,
+            &launch.session_id,
+            FleetStatus::Completed,
+            None,
+            exit_code,
+            summary,
+        )
+    } else {
+        let reason = state
+            .last_error
+            .or_else(|| (!stderr_text.is_empty()).then_some(stderr_text))
+            .unwrap_or_else(|| match exit_code {
+                Some(code) => format!("worker exited with code {code}"),
+                None => "worker was killed before it finished".to_string(),
+            });
+        finish_worker(
+            &fleet,
+            &launch.worker_id,
+            &launch.name,
+            launch.index,
+            &launch.session_id,
+            FleetStatus::Failed,
+            Some(reason),
+            exit_code,
+            summary,
+        )
+    }
+}
+
+/// Settle one fleet row and return the outcome the parent report uses.
+#[allow(clippy::too_many_arguments)]
+fn finish_worker(
+    fleet: &SharedFleet,
+    worker_id: &str,
+    name: &str,
+    index: usize,
+    session_id: &str,
+    status: FleetStatus,
+    error: Option<String>,
+    exit_code: Option<i32>,
+    summary: String,
+) -> WorkerOutcome {
+    let (recorded_session, turns, usage, task) = {
+        let mut fleet = lock_fleet(fleet);
+        let Some(worker) = fleet.worker_mut(worker_id) else {
+            return WorkerOutcome {
+                index,
+                name: name.to_string(),
+                task: String::new(),
+                session_id: session_id.to_string(),
+                status: FleetStatus::Failed,
+                error: Some("delegate lost its fleet row; nothing to report".to_string()),
+                exit_code: None,
+                turns: 0,
+                usage: Usage::default(),
+                summary: String::new(),
+            };
         };
-        result
-            .extras
-            .insert("delegate-session-id".to_string(), recorded_session);
-        result
-            .extras
-            .insert("delegate-status".to_string(), status.word().to_string());
-        if let Some(code) = exit_code {
-            result
-                .extras
-                .insert("delegate-exit".to_string(), code.to_string());
-        }
-        if let Some(error) = error {
-            result.extras.insert("delegate-error".to_string(), error);
-        }
-        result
+        worker.status = status;
+        worker.error = error.clone();
+        worker.current_tool = None;
+        worker.summary = Some(summary.clone());
+        let recorded = worker
+            .session_id
+            .clone()
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| session_id.to_string());
+        (
+            recorded,
+            worker.turns,
+            worker.usage.clone(),
+            worker.task.clone(),
+        )
+    };
+    WorkerOutcome {
+        index,
+        name: name.to_string(),
+        task,
+        session_id: recorded_session,
+        status,
+        error,
+        exit_code,
+        turns,
+        usage,
+        summary,
     }
 }
 
@@ -496,22 +684,35 @@ fn apply_event(fleet: &SharedFleet, worker_id: &str, line: &str, state: &mut Run
             {
                 let name = value.get("name").and_then(Value::as_str).unwrap_or("");
                 let arguments = value.get("arguments").and_then(Value::as_str).unwrap_or("");
-                state.current_call = value
+                let call_id = value
                     .get("call_id")
                     .or_else(|| value.get("id"))
                     .and_then(Value::as_str)
-                    .map(str::to_string);
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("call-{}", worker.tool_history.len() + 1));
+                state.current_call = Some(call_id.clone());
+                let peek = tool_peek(name, arguments);
                 worker.current_tool = Some(tool_call_summary(name, arguments));
+                worker.note_tool_call(call_id, single_line(name), peek);
             }
         }
         "tool-result" => {
             let call_id = value
                 .get("call_id")
                 .or_else(|| value.get("id"))
-                .and_then(Value::as_str);
-            if call_id.is_some() && state.current_call.as_deref() == call_id {
-                state.current_call = None;
-                worker.current_tool = None;
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            if let Some(id) = call_id {
+                let status = value
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("done");
+                worker.note_tool_result(id, status);
+                if state.current_call.as_deref() == Some(id) {
+                    state.current_call = None;
+                    worker.current_tool = None;
+                }
             }
         }
         "usage" => {
@@ -533,6 +734,7 @@ fn apply_event(fleet: &SharedFleet, worker_id: &str, line: &str, state: &mut Run
         "text" => {
             if let Some(content) = value.get("content").and_then(Value::as_str) {
                 state.final_text = content.to_string();
+                worker.summary = Some(truncate_summary(content));
             }
         }
         "error" => {
@@ -547,8 +749,9 @@ fn apply_event(fleet: &SharedFleet, worker_id: &str, line: &str, state: &mut Run
     }
 }
 
-/// The one-line `▸ <current tool>` text: tool name plus a short argument peek.
-fn tool_call_summary(name: &str, arguments: &str) -> String {
+/// One-line argument peek for a tool call (never the tool name), bounded to
+/// 48 cells. The row adds the name; the report keeps the raw name separately.
+fn tool_peek(name: &str, arguments: &str) -> String {
     let args: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
     let field = |keys: &[&str]| -> Option<&str> {
         keys.iter()
@@ -571,8 +774,12 @@ fn tool_call_summary(name: &str, arguments: &str) -> String {
             arguments.trim().replace('\n', " ")
         }
     });
-    let peek = single_line(&peek);
-    let peek: String = peek.chars().take(48).collect();
+    single_line(&peek).chars().take(48).collect()
+}
+
+/// The one-line `▸ <current tool>` text: tool name plus a short argument peek.
+fn tool_call_summary(name: &str, arguments: &str) -> String {
+    let peek = tool_peek(name, arguments);
     if peek.is_empty() {
         single_line(name)
     } else {

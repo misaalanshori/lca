@@ -327,3 +327,207 @@ fn escape_aborts_a_running_delegate_and_leaves_no_child_process() {
     session.send(&["/exit", "Enter"]);
     wait_for_any_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));
 }
+
+// Verifies: gh #409 §4.2 on a real terminal - a two-task parallel delegate
+// shows two live worker rows under the rollup, and Ctrl+O expands per-worker
+// Markdown reports with task, status, usage, summary and tool history; the
+// same chord collapses them again.
+#[cfg(unix)]
+#[test]
+fn a_parallel_delegate_shows_two_rows_and_ctrl_o_reports_on_a_real_terminal() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        // 1. Parent asks for a parallel pair.
+        Reply::Sse(sse_tool_call(
+            "delegate",
+            r#"{"tasks":[{"task":"inspect the auth path","name":"scout"},{"task":"check the tests","name":"reviewer"}]}"#,
+        )),
+        // 2-3. Both children request their slow shell (identical replies, so
+        // FIFO arrival order between the two children does not matter).
+        Reply::Sse(sse_tool_call(
+            "shell",
+            r#"{"command":"sleep 4; echo child-done"}"#,
+        )),
+        Reply::Sse(sse_tool_call(
+            "shell",
+            r#"{"command":"sleep 4; echo child-done"}"#,
+        )),
+        // 4-5. Both children finish.
+        Reply::Sse(sse_text_with_usage("child finished", 12, 0)),
+        Reply::Sse(sse_text_with_usage("child finished", 12, 0)),
+        // 6. Parent closes.
+        Reply::Sse(sse_text_with_usage("parent done", 20, 0)),
+    ]));
+    let sandbox = sandbox("tui-delegate-parallel-409e");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    write_yolo_config(&sandbox);
+    std::fs::write(sandbox.project().join("note.txt"), "hello\n").expect("note");
+
+    let session = Tmux::new("delegate-parallel-409e");
+    session.spawn(&sandbox, Some(&mock), true, &[], &["--tools", "delegate"]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(60),
+    );
+    session.wait_for_input_ready(std::time::Duration::from_secs(30));
+
+    session.send(&["delegate both please", "Enter"]);
+    let pane = session.wait_for("fleet 2 workers", std::time::Duration::from_secs(90));
+    assert!(
+        pane.contains("scout")
+            && pane.contains("reviewer")
+            && pane.contains("inspect the auth path")
+            && pane.contains("check the tests"),
+        "both worker rows ride the rollup:\n{pane}"
+    );
+    let pane = session.wait_for("▸ shell", std::time::Duration::from_secs(60));
+    assert!(
+        pane.contains("sleep 4"),
+        "the live call line names the shell command:\n{pane}"
+    );
+
+    // Ctrl+O expands the fleet to per-worker Markdown reports. The report is
+    // longer than a 40-row pane, so the visible bottom carries the reports'
+    // sections and tool history rather than the heading at its top.
+    session.send(&["C-o"]);
+    let pane = session.wait_for("Tool history (", std::time::Duration::from_secs(30));
+    for needle in [
+        "scout",
+        "reviewer",
+        "inspect the auth path",
+        "check the tests",
+        "shell $ sleep 4; echo child-done",
+    ] {
+        assert!(
+            pane.contains(needle),
+            "{needle:?} missing from the expanded reports:\n{pane}"
+        );
+    }
+    assert!(
+        !pane.contains("Composer unavailable"),
+        "the reports did not break the pane:\n{pane}"
+    );
+
+    // Both children finish; the settled reports carry the summary and the
+    // settled tool status.
+    session.wait_for("✓ reviewer", std::time::Duration::from_secs(60));
+    let pane = session.wait_until_painted(std::time::Duration::from_secs(20));
+    for needle in ["child finished", "ok"] {
+        assert!(
+            pane.contains(needle),
+            "settled report lacks {needle:?}:\n{pane}"
+        );
+    }
+
+    // The same chord collapses the reports; the compact fleet rows and the
+    // parent's reply remain.
+    session.send(&["C-o"]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let pane = session.capture();
+        if !pane.contains("Tool history (") {
+            assert!(
+                pane.contains("scout") && pane.contains("reviewer"),
+                "the compact fleet rows remain after collapse:\n{pane}"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the reports did not collapse:\n{pane}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let pane = session.wait_for("parent done", std::time::Duration::from_secs(60));
+    assert!(
+        pane.contains("✓ scout") && pane.contains("✓ reviewer"),
+        "the compact fleet rows stay with the reply:\n{pane}"
+    );
+    session.send(&["/exit", "Enter"]);
+    wait_for_any_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));
+}
+
+// Verifies: gh #409 §4.2 on a real terminal - Escape aborts a two-worker
+// parallel fleet: every child process tree is killed and reaped, both rows flip
+// to aborted, and the parent gets one "aborted by the user" result naming both
+// resumable workers.
+#[cfg(unix)]
+#[test]
+fn escape_aborts_a_parallel_fleet_on_a_real_terminal() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_tool_call(
+            "delegate",
+            r#"{"tasks":[{"task":"hold one","name":"scout"},{"task":"hold two","name":"reviewer"}]}"#,
+        )),
+        Reply::Sse(sse_tool_call("shell", r#"{"command":"sleep 60"}"#)),
+        Reply::Sse(sse_tool_call("shell", r#"{"command":"sleep 60"}"#)),
+    ]));
+    let sandbox = sandbox("tui-delegate-parallel-abort-409e");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    write_yolo_config(&sandbox);
+
+    let session = Tmux::new("delegate-parallel-abort-409e");
+    session.spawn(&sandbox, Some(&mock), true, &[], &["--tools", "delegate"]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(60),
+    );
+    session.wait_for_input_ready(std::time::Duration::from_secs(30));
+
+    session.send(&["delegate both long jobs", "Enter"]);
+    let pane = session.wait_for("fleet 2 workers", std::time::Duration::from_secs(90));
+    session.wait_for("▸ shell", std::time::Duration::from_secs(60));
+    assert!(
+        pane.contains("scout") && pane.contains("reviewer"),
+        "both worker rows are live before the abort:\n{pane}"
+    );
+    let parent = session.pane_pid();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let children = loop {
+        let children: Vec<_> = descendants(parent)
+            .into_iter()
+            .filter(|(_, args)| args.contains("--mode") && args.contains("json"))
+            .collect();
+        if children.len() >= 2 || std::time::Instant::now() >= deadline {
+            break children;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    assert!(
+        children.len() >= 2,
+        "both parallel child processes are running before the abort: {children:?}"
+    );
+    session.send(&["Escape"]);
+    let result = wait_for_result_containing(
+        &sandbox.state_dir(),
+        "aborted by the user",
+        std::time::Duration::from_secs(30),
+    );
+    let content = result["content"].as_str().unwrap_or_default();
+    assert!(
+        content.contains("delegated 2 workers aborted by the user"),
+        "the parent gets one fleet abort result:\n{content}"
+    );
+    assert!(
+        content.contains("resumable workers:")
+            && content.matches("lca --resume delegate-").count() >= 2,
+        "the abort result names both resumable workers:\n{content}"
+    );
+    wait_no_child(parent, std::time::Duration::from_secs(15));
+    let pane = session.wait_until_painted(std::time::Duration::from_secs(20));
+    assert!(
+        pane.contains('⏹'),
+        "the footer records the aborted rows:\n{pane}"
+    );
+    session.send(&["/exit", "Enter"]);
+    wait_for_any_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(30));
+}

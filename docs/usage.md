@@ -157,37 +157,62 @@ name it in the run's tool selection. Enable it for a run with
 `--exclude-tools delegate` and `--no-builtin-tools` switch it off through the
 same selection rules as every other built-in.
 
-When the model calls it, LCA starts one child `lca --mode json` process in the
-workspace with a fresh session id. The child gets its own isolated context:
-the task text is its only prompt, nothing of your current transcript is
-forwarded, and it uses the same configuration, credentials, and saved trust
-decisions as the parent. It returns a compact, bounded summary to the parent
-(with its turns/tokens/cost and its session id), so the worker's bulk stays out
-of the main context window.
+When the model calls it, LCA starts child `lca --mode json` processes in the
+workspace, each with a fresh session id. Every child gets its own isolated
+context: its task text is its only prompt, nothing of your current transcript
+is forwarded, and it uses the same configuration, credentials, and saved trust
+decisions as the parent. The parent receives a compact, bounded summary per
+worker (with turns/tokens/cost and its session id), so the workers' bulk stays
+out of the main context window.
 
-While it runs, the child's row is live in the footer above the editor:
+The tool accepts exactly one of three modes:
+
+- **Single** — `task` (plus optional `name`): one worker, the original shape.
+- **Parallel** — `tasks: [{ task, name? }, ...]` (or task strings): up to **4**
+  workers start at once, each with its own row and session id. The cap is
+  checked before anything starts; each worker is a full child `lca` process
+  with its own runtimes, so four keeps an 8 GB box responsive with the parent
+  and editor alongside it. Split larger batches into multiple calls.
+- **Chain** — `chain: [{ task, name? }, ...]`: up to **8** steps run in order.
+  Each step after the first receives the previous worker's bounded summary as
+  input — put `{previous}` where it should be inserted, or it is appended under
+  `Previous step summary:`. A failed (or aborted) step stops the chain and the
+  parent result names the failed step and the steps that did not start; there
+  is no automatic retry, and the failed worker's session id is in the result
+  for `lca --resume`. The parent sees each started step's compact summary plus
+  the rollup.
+
+While workers run, their rows are live in the footer above the editor:
 
 ```
-fleet 1 worker · 2 turns · ↑12 ↓5 · $0.0
-⏳ scout · 2 turns · ↑12 ↓5 · $0.0 · inspect the project ▸ shell sleep 2
+fleet 2 workers · 3 turns · ↑320 ↓80 · $0.03
+⏳ scout · 1 turn · ↑120 ↓30 · $0.01 · inspect the project ▸ shell sleep 2
+✓ reviewer · 2 turns · ↑200 ↓50 · $0.02 · check the tests
 ```
 
 The row shows the status icon (`⏳` running, `✓` done, `✗` failed, `⏹` aborted),
 the role/name you gave the task, the child's own turns, `↑` input / `↓` output
 tokens and cost (from its JSONL `usage` events, not an estimate), the task, and
 `▸ <current tool>` while a call is in flight. The `fleet` line is the rollup of
-every worker in the current turn.
+every worker in the current turn (the footer keeps the rollup and the first two
+worker rows under its three-row cap; every worker is in the reports).
 
-Press `Esc` while a worker runs to abort it: the child process group is killed
-and reaped (no zombies), the row flips to `⏹`, and the parent's result says
-`aborted by the user`. The child's session id is recorded in the result and the
-row, so abandoned work is never lost — resume it with
-`lca --resume <child-session-id>`. The child's usage is its own
-(`↑`/`↓` and cost on its row and summary); the parent session's own counters
-stay the parent's.
+Press `Ctrl+O` to expand the fleet into a Markdown report per worker — task,
+status, usage/cost, final summary, and the worker's own top-level tool history
+(name + one-line args + status, from the same JSONL records) — and `Ctrl+O`
+again to collapse them. The chord is additive: it still toggles the transcript
+tool cards and startup details as before.
 
-Named as not this slice: parallel/chained fleets, `Ctrl+O` per-worker reports,
-the recent-tools ring, and role presets.
+Press `Esc` while workers run to abort the whole fleet: every child process
+group is killed and reaped (no zombies), every row flips to `⏹`, and the parent
+gets one `aborted by the user` result naming which workers are resumable. Each
+child's session id is recorded in the result and the row, so abandoned work is
+never lost — resume it with `lca --resume <child-session-id>`. Each child's
+usage is its own (`↑`/`↓` and cost on its row and summary); the parent
+session's own counters stay the parent's.
+
+Named as not this slice: the recent-tools ring with `+N more`, role presets
+(`scout`/`planner`/…), and the turn-caption override.
 
 ## Plan with the model
 

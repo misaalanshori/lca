@@ -225,3 +225,62 @@ fn a_read_path_is_shortened_for_display() {
         "src/main.rs"
     );
 }
+
+// Verifies: gh #409 §4.2 - a delegate card with the new parallel/chain array
+// arguments summarizes them on the collapsed row and expands to one line per
+// worker/task instead of the unknown-tool `[invalid arg]` shape.
+#[test]
+fn a_delegate_card_summarizes_parallel_and_chain_arguments() {
+    let parallel = r#"{"tasks":[{"task":"inspect auth","name":"scout"},{"task":"check tests","name":"reviewer"}]}"#;
+    let collapsed = format_tool_args("delegate", parallel);
+    assert!(
+        collapsed.contains("parallel (2)")
+            && collapsed.contains("scout=inspect auth")
+            && collapsed.contains("reviewer=check tests"),
+        "{collapsed}"
+    );
+    let expanded = format_tool_args_expanded("delegate", parallel);
+    assert!(
+        expanded
+            .iter()
+            .any(|line| line.contains("1. scout: inspect auth"))
+            && expanded
+                .iter()
+                .any(|line| line.contains("2. reviewer: check tests")),
+        "{expanded:?}"
+    );
+    assert!(
+        !expanded.iter().any(|line| line.contains("[invalid arg]")),
+        "valid delegate arrays never render as invalid: {expanded:?}"
+    );
+
+    let chain = r#"{"chain":[{"task":"STEP_ONE find the key","name":"scout"},{"task":"STEP_TWO use {previous}"}]}"#;
+    let collapsed = format_tool_args("delegate", chain);
+    assert!(
+        collapsed.contains("chain (2)") && collapsed.contains("step 2=STEP_TWO"),
+        "{collapsed}"
+    );
+    let expanded = format_tool_args_expanded("delegate", chain);
+    assert!(
+        expanded
+            .iter()
+            .any(|line| line.contains("mode: chain (2 steps)"))
+            && expanded
+                .iter()
+                .any(|line| line.contains("1. scout: STEP_ONE find the key"))
+            && expanded
+                .iter()
+                .any(|line| line.contains("2. step 2: STEP_TWO use {previous}")),
+        "{expanded:?}"
+    );
+
+    let single = r#"{"task":"inspect the tree","name":"scout"}"#;
+    assert_eq!(
+        format_tool_args("delegate", single),
+        "scout: inspect the tree"
+    );
+    assert_eq!(
+        format_tool_args_expanded("delegate", single),
+        vec!["name: scout", "task: inspect the tree"]
+    );
+}

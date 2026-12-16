@@ -3,8 +3,8 @@
 //! updates it from the child's JSONL events, the transcript's footer renders a
 //! snapshot, and nothing in between holds a lock across an await.
 //!
-//! One worker per delegated call for this slice; the shape already holds a list
-//! so parallel/chained modes can add rows without changing the footer contract.
+//! The shape holds a list of workers in start order, so parallel and chained
+//! fleets share one snapshot with the single-worker form (gh #409 §4.2).
 
 use std::sync::{Arc, Mutex};
 
@@ -46,6 +46,21 @@ impl FleetStatus {
     }
 }
 
+/// One child tool call in a worker's history (gh #409 §4.2): the name, a
+/// one-line argument peek, and the JSONL result status once it settles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FleetToolCall {
+    /// The child's JSONL call id (`call_id`/`id`).
+    pub call_id: String,
+    /// The tool name.
+    pub name: String,
+    /// One-line argument peek (no name prefix; empty when the call had none).
+    pub args: String,
+    /// `running` until the matching `tool-result`, then its status word
+    /// (`ok`, `error`, `denied`, `timeout`).
+    pub status: String,
+}
+
 /// One delegated worker's live row data.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FleetWorker {
@@ -69,6 +84,11 @@ pub struct FleetWorker {
     pub pid: Option<u32>,
     /// Why the worker failed or was aborted.
     pub error: Option<String>,
+    /// The worker's bounded final summary, once it has emitted text.
+    pub summary: Option<String>,
+    /// Top-level calls the worker made, in arrival order (`tool-call` /
+    /// `tool-result` records from its `--mode json` stream).
+    pub tool_history: Vec<FleetToolCall>,
 }
 
 impl FleetWorker {
@@ -91,6 +111,50 @@ impl FleetWorker {
             session_id,
             pid,
             error: None,
+            summary: None,
+            tool_history: Vec::new(),
+        }
+    }
+
+    /// Record a top-level tool call (`tool-call`), marking it `running`.
+    /// A repeated id updates that call in place rather than adding a second
+    /// row.
+    pub fn note_tool_call(&mut self, call_id: String, name: String, args: String) {
+        if let Some(existing) = self
+            .tool_history
+            .iter_mut()
+            .find(|call| call.call_id == call_id)
+        {
+            existing.name = name;
+            existing.args = args;
+            existing.status = "running".to_string();
+            return;
+        }
+        self.tool_history.push(FleetToolCall {
+            call_id,
+            name,
+            args,
+            status: "running".to_string(),
+        });
+    }
+
+    /// Settle the matching history entry with the result's status word; a
+    /// result whose call was never seen still lands, so the report cannot
+    /// silently drop work.
+    pub fn note_tool_result(&mut self, call_id: &str, status: &str) {
+        if let Some(existing) = self
+            .tool_history
+            .iter_mut()
+            .find(|call| call.call_id == call_id)
+        {
+            existing.status = status.to_string();
+        } else {
+            self.tool_history.push(FleetToolCall {
+                call_id: call_id.to_string(),
+                name: String::new(),
+                args: String::new(),
+                status: status.to_string(),
+            });
         }
     }
 

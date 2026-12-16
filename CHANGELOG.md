@@ -38,6 +38,22 @@ Dates are UTC.
   representative 80x24 frame measures 94,992 -> 15,808 bytes (-84%).
   Docs: `docs/tui.md`.
 
+- **Parallel and chained delegate fleets, with Ctrl+O reports** (gh #409 §4.2).
+  `delegate` now accepts `tasks` (up to 4 workers running at once, each with its
+  own isolated context, session id, row and tool history; the cap is enforced
+  before any child starts because each child is a full `lca` process on an
+  8 GB box) or `chain` (up to 8 sequential steps; each step receives the
+  previous step's bounded summary via `{previous}` or an appended block, and a
+  failed step stops the chain naming which step and what did not start, with no
+  automatic retry). The rollup sums every worker's turns/tokens/cost, while the
+  three-row footer keeps the rollup and first two rows. `Ctrl+O` additively
+  toggles the transcript's existing expand (tool cards + startup header) **and**
+  per-worker Markdown fleet reports — task, status, usage/cost, summary, and the
+  child's top-level tool history from its `--mode json` records — collapsing on
+  the same chord. `Escape` aborts the whole fleet (every child process group
+  killed and reaped, every row `⏹`, one `aborted by the user` result naming the
+  resumable workers). Docs: `docs/tui.md` and `docs/usage.md`.
+
 - **One delegated worker with a live fleet row and a clean abort** (gh #409
   §4.2). A new opt-in built-in `delegate` (declared only when named in
   `--tools`; `--no-builtin-tools`/`--exclude-tools` switch it off through the

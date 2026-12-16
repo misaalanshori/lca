@@ -124,12 +124,38 @@ impl ToolExecutor {
             ),
             spec(
                 "delegate",
-                "Delegate a self-contained task to a worker agent with its own fresh session and isolated context. The worker runs `lca --mode json` in this workspace and streams its progress to the fleet row; only a compact summary returns here. Include it in --tools to enable.",
+                "Delegate work to worker agents with their own fresh sessions and isolated contexts. Workers run `lca --mode json` in this workspace and stream progress to the fleet rows; only a compact summary per worker returns here. Pass exactly one of `task` (single worker), `tasks` (parallel, up to 4 tasks all running at once), or `chain` (sequential, up to 8 steps; each step after the first receives the previous step's summary, and a failed step stops the chain). Include it in --tools to enable.",
                 serde_json::json!({
-                    "task": {"type": "string", "description": "The complete task for the worker; it sees nothing of this conversation unless the task says so"},
-                    "name": {"type": "string", "description": "Optional short role/name for the fleet row (default: worker)"},
+                    "task": {"type": "string", "description": "Single mode: the complete task for one worker; it sees nothing of this conversation unless the task says so"},
+                    "name": {"type": "string", "description": "Single mode: optional short role/name for the fleet row (default: worker)"},
+                    "tasks": {
+                        "type": "array",
+                        "description": "Parallel mode: up to 4 tasks, each in its own worker and context, all running at once",
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "task": {"type": "string", "description": "The complete task for this worker"},
+                                "name": {"type": "string", "description": "Optional short role/name (default: worker N)"},
+                            },
+                            "required": ["task"],
+                        },
+                    },
+                    "chain": {
+                        "type": "array",
+                        "description": "Chain mode: up to 8 sequential steps; each step receives the previous step's summary. Use `{previous}` in `task` as the insertion point, or the summary is appended under `Previous step summary:`. A failed or aborted step stops the chain.",
+                        "maxItems": 8,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "task": {"type": "string", "description": "The step task; may contain `{previous}` for the previous step's summary"},
+                                "name": {"type": "string", "description": "Optional short role/name (default: step N)"},
+                            },
+                            "required": ["task"],
+                        },
+                    },
                 }),
-                &["task"],
+                &[],
             ),
             spec(
                 "shell",

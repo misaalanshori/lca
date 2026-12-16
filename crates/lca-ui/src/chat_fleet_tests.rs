@@ -160,3 +160,197 @@ fn the_fleet_rollup_sums_the_childrens_usage() {
         "three fleet rows fill the region cap; the extension row is elided:\n{frame}"
     );
 }
+
+#[allow(clippy::too_many_arguments)]
+fn worker(
+    id: &str,
+    name: &str,
+    task: &str,
+    status: FleetStatus,
+    input: u64,
+    output: u64,
+    cost: f64,
+    summary: &str,
+    tools: &[(&str, &str, &str, &str)],
+) -> FleetWorker {
+    let mut w = FleetWorker::new(id, name, task, Some(format!("delegate-{id}")), Some(1));
+    w.status = status;
+    w.turns = 1;
+    w.add_usage(&usage(input, output, cost));
+    w.summary = Some(summary.to_string());
+    for (call_id, tool, args, result) in tools {
+        w.note_tool_call(
+            (*call_id).to_string(),
+            (*tool).to_string(),
+            (*args).to_string(),
+        );
+        w.note_tool_result(call_id, result);
+    }
+    w
+}
+
+// Verifies: gh #409 §4.2 - the rollup sums every parallel worker (three here,
+// more than the footer's two worker rows) and the footer stays at its
+// three-row cap: rollup + first two workers, with the rest in the reports.
+#[test]
+fn the_fleet_rollup_sums_parallel_workers() {
+    let (mut chat, shared) =
+        chat_with_fleet(None::<fn(&str) -> Vec<(String, lca_protocol::WidgetTree)>>);
+    {
+        let mut fleet = lca_protocol::fleet::lock(&shared);
+        fleet.start_worker(worker(
+            "c1",
+            "scout",
+            "map the auth path",
+            FleetStatus::Completed,
+            100,
+            20,
+            0.01,
+            "auth mapped",
+            &[],
+        ));
+        fleet.start_worker(worker(
+            "c2",
+            "reviewer",
+            "check the tests",
+            FleetStatus::Completed,
+            200,
+            40,
+            0.02,
+            "tests checked",
+            &[],
+        ));
+        fleet.start_worker(worker(
+            "c3",
+            "builder",
+            "run the suite",
+            FleetStatus::Running,
+            300,
+            60,
+            0.03,
+            "",
+            &[],
+        ));
+    }
+    let lines = chat.fleet_lines(140);
+    assert_eq!(lines.len(), 3, "rollup + two worker rows fit the 3-row cap");
+    let plain = strip(&lines);
+    assert!(
+        plain[0].contains("fleet 3 workers")
+            && plain[0].contains("3 turns")
+            && plain[0].contains("↑600")
+            && plain[0].contains("↓120")
+            && plain[0].contains("$0.06"),
+        "the rollup sums all three workers: {:?}",
+        plain[0]
+    );
+    assert!(plain[1].contains("scout") && plain[2].contains("reviewer"));
+    assert_eq!(chat.handle_key("\x0f"), crate::state::Action::Continue);
+    let frame = strip(&chat.viewport(160, 80, 0)).join("\n");
+    assert!(
+        frame.contains("builder"),
+        "the third worker is in the reports:\n{frame}"
+    );
+}
+
+// Verifies: gh #409 §4.2 - `Ctrl+O` expands the fleet into per-worker Markdown
+// reports naming task, status, usage/cost, summary and a tool-history row, and
+// the same chord collapses them again. It composes additively with the
+// transcript's own expand (tool cards + startup header), not replacing it.
+#[test]
+fn ctrl_o_expands_the_fleet_to_per_worker_markdown_reports() {
+    let (mut chat, shared) =
+        chat_with_fleet(None::<fn(&str) -> Vec<(String, lca_protocol::WidgetTree)>>);
+    {
+        let mut fleet = lca_protocol::fleet::lock(&shared);
+        fleet.start_worker(worker(
+            "c1",
+            "scout",
+            "inspect the auth path",
+            FleetStatus::Completed,
+            120,
+            30,
+            0.01,
+            "found the auth path",
+            &[
+                ("t1", "read", "src/auth.rs", "ok"),
+                ("t2", "shell", "$ cargo test", "running"),
+            ],
+        ));
+        fleet.start_worker(worker(
+            "c2",
+            "reviewer",
+            "check the tests",
+            FleetStatus::Failed,
+            200,
+            50,
+            0.02,
+            "",
+            &[("t3", "grep", "/token/", "error")],
+        ));
+        if let Some(w) = fleet.worker_mut("c2") {
+            w.error = Some("worker exited with code 1".to_string());
+        }
+    }
+    let collapsed = strip(&chat.viewport(160, 80, 0)).join("\n");
+    assert!(
+        !collapsed.contains("Fleet reports"),
+        "reports are collapsed by default:\n{collapsed}"
+    );
+    assert_eq!(chat.handle_key("\x0f"), crate::state::Action::Continue);
+    let expanded = strip(&chat.viewport(160, 80, 0)).join("\n");
+    for needle in [
+        "Fleet reports (2 workers)",
+        "scout",
+        "inspect the auth path",
+        "done",
+        "↑120 ↓30 · $0.01",
+        "found the auth path",
+        "read src/auth.rs — ok",
+        "shell $ cargo test — running",
+        "reviewer",
+        "failed",
+        "↑200 ↓50 · $0.02",
+        "worker exited with code 1",
+        "grep /token/ — error",
+    ] {
+        assert!(
+            expanded.contains(needle),
+            "{needle:?} missing from the expanded reports:\n{expanded}"
+        );
+    }
+}
+
+#[test]
+fn the_reports_collapse_again() {
+    let (mut chat, shared) =
+        chat_with_fleet(None::<fn(&str) -> Vec<(String, lca_protocol::WidgetTree)>>);
+    {
+        let mut fleet = lca_protocol::fleet::lock(&shared);
+        fleet.start_worker(worker(
+            "c1",
+            "scout",
+            "inspect the auth path",
+            FleetStatus::Completed,
+            120,
+            30,
+            0.01,
+            "found the auth path",
+            &[("t1", "read", "src/auth.rs", "ok")],
+        ));
+    }
+    assert_eq!(chat.handle_key("\x0f"), crate::state::Action::Continue);
+    let expanded = strip(&chat.viewport(160, 80, 0)).join("\n");
+    assert!(expanded.contains("Fleet reports (1 worker)"));
+    assert!(expanded.contains("read src/auth.rs — ok"));
+    assert_eq!(chat.handle_key("\x0f"), crate::state::Action::Continue);
+    let collapsed = strip(&chat.viewport(160, 80, 0)).join("\n");
+    assert!(
+        !collapsed.contains("Fleet reports") && !collapsed.contains("read src/auth.rs — ok"),
+        "the same chord collapsed the reports:\n{collapsed}"
+    );
+    assert!(
+        collapsed.contains("fleet 1 worker"),
+        "the compact rollup row remains:\n{collapsed}"
+    );
+}
