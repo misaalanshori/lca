@@ -62,6 +62,10 @@ pub(super) struct InstanceCache {
         Store<HostState>,
         lca_ext_abi::host::tool_renderer::ToolRenderer,
     )>,
+    editor_component: Option<(
+        Store<HostState>,
+        lca_ext_abi::host::editor_component::EditorComponent,
+    )>,
     hooks_message: Option<(
         Store<HostState>,
         lca_ext_abi::host::hooks_message::HooksMessage,
@@ -209,6 +213,14 @@ impl Inner {
         tool_renderer,
         lca_ext_abi::host::tool_renderer::ToolRenderer,
         CallError::InvalidArguments("no tool-renderer world".into())
+    );
+    cached_world!(
+        editor_component,
+        checkout_editor_component,
+        checkin_editor_component,
+        editor_component,
+        lca_ext_abi::host::editor_component::EditorComponent,
+        CallError::InvalidArguments("no editor-component world".into())
     );
     cached_world!(
         hooks_message,

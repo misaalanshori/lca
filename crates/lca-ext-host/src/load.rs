@@ -270,6 +270,10 @@ impl ExtHost {
             .contains(&lca_ext_abi::World::ToolRenderer)
             .then(|| ToolRendererPre::new(pre.clone()).map_err(LoadError::link))
             .transpose()?;
+        let editor_component = declared
+            .contains(&lca_ext_abi::World::EditorComponent)
+            .then(|| EditorComponentPre::new(pre.clone()).map_err(LoadError::link))
+            .transpose()?;
         let ui = declared
             .contains(&lca_ext_abi::World::Ui)
             .then(|| UiPre::new(pre).map_err(LoadError::link))
@@ -289,11 +293,14 @@ impl ExtHost {
                 context_transform,
                 ui,
                 tool_renderer,
+                editor_component,
                 ui_host: self.ui_host.clone(),
                 serve_http,
                 ui_regions: manifest.ui_regions.clone(),
                 tool_cards: manifest.tool_cards.clone(),
                 tool_card_failures: Mutex::new(std::collections::HashSet::new()),
+                editor_component_granted: manifest.editor_component,
+                editor_component_failed: AtomicBool::new(false),
                 declared_specs: Mutex::new(std::collections::HashMap::new()),
                 manifest_text: manifest_text.to_string(),
                 granted_env,

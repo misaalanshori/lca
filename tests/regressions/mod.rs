@@ -67,6 +67,11 @@ mod login_generation;
 // that keeps a 26th from being added back.
 #[path = "636-overlay-stack.rs"]
 mod overlay_stack_shape;
+// Gh #407 §4.4: a covered shrink must not emit ESC[0A - real terminals treat
+// 0 as 1, moving the cursor one row up and painting the next composer frame
+// one row high (a stale draft row on the pane).
+#[path = "407-composer-shrink-move.rs"]
+mod composer_shrink_move;
 // The README's ABI line and ADR count drifted while the docs gate stayed green
 // (2026-12-03, no issue): the rows that pin the current-state facts a reader
 // meets first, read against the constant and the directory rather than a

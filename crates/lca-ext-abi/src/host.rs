@@ -1,10 +1,10 @@
 //! Host-side bindings for every world in `wit/` (gh #551: split out of `lib.rs`).
 //!
-//! All seventeen are generated here (sixteen `world-*.wit` files, with
-//! `world-tool.wit` carrying both `tool` and `tool-catalog`). A world is added to
-//! this module in the same change that adds its WIT file, so the list has no
-//! "not yet" state to describe. `#[allow(missing_docs)]` is deliberate: the
-//! `bindgen!` expansions' documentation lives in the `wit/` files.
+//! All of them are generated here (`world-*.wit` files, with `world-tool.wit`
+//! carrying both `tool` and `tool-catalog`). A world is added to this module in
+//! the same change that adds its WIT file, so the list has no "not yet" state to
+//! describe. `#[allow(missing_docs)]` is deliberate: the `bindgen!` expansions'
+//! documentation lives in the `wit/` files.
 
 #![allow(missing_docs)] // generated bindings: the WIT files carry the docs
 
@@ -51,6 +51,11 @@ pub mod ui {
 /// The `tool-renderer` world (gh #407 §4.4).
 pub mod tool_renderer {
     wasmtime::component::bindgen!({ path: "../../wit", world: "tool-renderer" });
+}
+
+/// The `editor-component` world (gh #407 §4.4): the composer row override.
+pub mod editor_component {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "editor-component" });
 }
 
 /// The `tool-catalog` world (gh #77): multi-tool registration.

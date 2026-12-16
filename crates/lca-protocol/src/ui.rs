@@ -258,6 +258,26 @@ pub struct ToolCard {
     pub is_partial: bool,
 }
 
+/// The composer snapshot an `editor-component` guest receives on each draw
+/// (gh #407 §4.4): the host editor stays the owner of the draft, keys and the
+/// caret; the guest only paints the body rows from this snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Composer {
+    /// The draft exactly as the host editor holds it (paste chips remain
+    /// their markers; the guest is a renderer, not a submit path).
+    pub text: String,
+    /// The caret's row inside the visible editor window, zero-based.
+    pub cursor_row: u32,
+    /// The caret's cell column from that row's start.
+    pub cursor_col: u32,
+    /// The inner width in cells the guest's rows are laid out at.
+    pub width: u32,
+    /// The visible row budget (the host's frame cap for this draw).
+    pub max_rows: u32,
+    /// Whether the composer owns the keyboard on this frame.
+    pub focused: bool,
+}
+
 /// An override card's rows in both export states (gh #407 §4.4): what the
 /// interface snapshots at `/export` so the HTML page carries what the reader
 /// saw, keyed by call id. Rows are plain text (the page has no terminal).

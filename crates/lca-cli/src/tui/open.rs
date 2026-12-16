@@ -19,7 +19,7 @@ use lca_core::ExtensionRegistry;
 use lca_permissions::GrantStore;
 use lca_provider::Provider;
 use lca_session::{Session, SessionStore};
-use lca_ui::{RegionInteractor, RegionRenderer, ToolCardRenderer};
+use lca_ui::{EditorComponentRenderer, RegionInteractor, RegionRenderer, ToolCardRenderer};
 
 use crate::lock;
 
@@ -265,6 +265,32 @@ pub(super) fn tool_card_renderer(
                 .collect()
         },
     ) as ToolCardRenderer)
+}
+
+/// The extension composer-row override view (gh #407 §4.4): the same live
+/// cell as [`region_renderer`], so `/reload` moves the next frame's composer
+/// ask to the fresh handles and a disabled extension leaves the app editor on
+/// the very next frame.
+pub(super) fn editor_component_renderer(
+    registry: Arc<Mutex<Arc<ExtensionRegistry>>>,
+) -> Option<EditorComponentRenderer> {
+    Some(std::sync::Arc::new(
+        move |composer: &lca_protocol::Composer|
+              -> Vec<(String, Result<lca_protocol::WidgetTree, String>)> {
+            let registry = crate::lock(&registry).clone();
+            registry
+                .enabled()
+                .filter(|handle| handle.has_editor_component())
+                .map(|handle| {
+                    let name = handle.name().to_string();
+                    let answer = handle
+                        .render_editor(composer)
+                        .unwrap_or_else(|err| Err(err.to_string()));
+                    (name, answer)
+                })
+                .collect()
+        },
+    ) as EditorComponentRenderer)
 }
 
 /// The extension ui-event router (FR-UI-6's only source). Same live cell as

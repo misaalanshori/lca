@@ -531,3 +531,54 @@ async fn a_headless_host_answers_the_ambient_imports_as_no_ops() {
         assert_eq!(effect, lca_protocol::UiEffect::None);
     }
 }
+
+// Verifies: gh #407 §4.4 - the `editor-component` world agrees across
+// delivery modes: the same composer record draws the same rows, and a refusal
+// or invalid row is the same inner verdict in both. The native twin and the
+// WASM guest share `editor_component_script`, so a divergence is the host's.
+#[tokio::test]
+async fn editor_component_rows_agree_across_modes() {
+    let fixture = Fixture::new("diff-editor");
+    let (wasm, native, _engine) = fixture.both_modes();
+    assert!(wasm.has_editor_component());
+    assert!(native.has_editor_component());
+    let composer = lca_protocol::Composer {
+        text: "hello editor".to_string(),
+        cursor_row: 0,
+        cursor_col: 5,
+        width: 40,
+        max_rows: 5,
+        focused: true,
+    };
+    let wasm_tree = wasm
+        .render_editor(&composer)
+        .expect("wasm transport ok")
+        .expect("tree");
+    let native_tree = native
+        .render_editor(&composer)
+        .expect("native transport ok")
+        .expect("tree");
+    assert_eq!(wasm_tree, native_tree, "composer rows diverge across modes");
+    let rendered = format!("{:?}", wasm_tree.nodes);
+    assert!(
+        rendered.contains("override composer [focused]"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("draft: hello editor"), "{rendered}");
+
+    for (probe, expected) in [
+        ("editor-refuse", "refused this composer"),
+        ("editor-bad-tree", "invalid row"),
+    ] {
+        let ask = lca_protocol::Composer {
+            text: probe.to_string(),
+            ..composer.clone()
+        };
+        let wasm_answer = wasm.render_editor(&ask).expect("inner refusal");
+        let native_answer = native.render_editor(&ask).expect("inner refusal");
+        let wasm_reason = wasm_answer.expect_err("both refuse the probe");
+        let native_reason = native_answer.expect_err("both refuse the probe");
+        assert_eq!(wasm_reason, native_reason, "probe {probe}");
+        assert!(wasm_reason.contains(expected), "{probe}: {wasm_reason}");
+    }
+}

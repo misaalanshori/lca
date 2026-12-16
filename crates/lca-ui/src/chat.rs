@@ -314,6 +314,12 @@ pub struct Chat {
     pub(super) last_transcript_len: Option<usize>,
     /// The width that count was measured at (gh #35).
     pub(super) last_render_width: u16,
+    /// The composer body rows the last painted frame drew, keyed by width
+    /// (gh #407 §4.4): `editor_rect`, `popup_rect` and `composer_height` read
+    /// the rows the frame actually painted (an override may draw a different
+    /// count than the app editor) instead of re-asking the guest. `None`
+    /// before the first paint, where they fall back to the app editor's rows.
+    pub(crate) composer_painted: std::cell::Cell<Option<(u16, usize)>>,
     /// The size the last frame resolved overlays against (gh #373 gap 6).
     ///
     /// Kept because **input dispatch runs between frames** and must not disagree with
@@ -625,6 +631,7 @@ impl Chat {
             mcp_version_seen: 0,
             last_transcript_len: None,
             last_render_width: 0,
+            composer_painted: std::cell::Cell::new(None),
             last_frame_size: std::cell::Cell::new(None),
             panel_visible,
             last_scroll: 0,

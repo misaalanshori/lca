@@ -37,7 +37,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | `notify` → the toast fuse (5 s, max-3, generation-checked) | done | `a_toast_carries_its_own_dwell`, `chat_toasts.rs` | — |
 | Ambient regions + `request-redraw()` (no push imports) | done | `e2e_extui.rs`, gh #407 §4.4's rows | — |
 | Tool-renderer overrides (`renderCall`/`renderResult`, first-class `{expanded, isPartial}`) | done | `a_guest_renders_its_tools_card_in_the_transcript`, `a_partial_result_asks_with_is_partial_and_grows`, `a_broken_renderer_falls_back_to_the_generic_card`, `the_expanded_flag_follows_the_readers_toggle`, `an_exported_transcript_carries_the_overridden_card`, `the_tool_card_rows_agree_across_modes` (both delivery modes); `wit/world-tool-renderer.wit`, `transcript/tool_card.rs`, `e2e_tool_card_407.rs` | — |
-| Chrome replacement: header/footer regions, custom modal, editor-component override | partial | regions and `ExtensionModal` exist; an editor-component override does not | a `setEditorComponent`-shaped seam in `overlay_stack.rs` |
+| Chrome replacement: header/footer regions, custom modal, editor-component override | done | `a_declared_editor_override_draws_the_composer`, `a_host_keys_still_work_under_an_override`, `an_editor_override_falls_back_to_the_app_editor_when_broken`, `a_headless_run_mounts_no_editor_override`, `an_editor_override_keeps_the_caret_marker_with_its_owner`; `editor_component_rows_agree_across_modes`, `editor_component_407.rs` (both delivery modes); `e2e_editor_component_407.rs`; `wit/world-editor-component.wit`, `chat_composer.rs`, `open.rs` registry adapter | — |
 | Focus batons (`unfocus({target})`) for composed inputs | done | `enter_moves_the_baton_into_the_inline_editor_and_escape_returns_it_to_the_list`, `an_escape_ladder_on_a_composed_surface_is_field_then_list_then_close`, `a_floating_reference_stays_visible_while_the_field_has_the_keyboard`, `only_the_focused_target_owns_the_caret_marker`; `overlays::FocusTarget`/`focus`/`unfocus` in `overlay_stack.rs` | — |
 | Shared shell + idempotent `finish()` (dispose before resolve) | done | `every_dialog_draws_the_same_frame`, `the_shell_list_covers_every_dialog_the_tree_has`, `overlays::finish` | — |
 | Extension UI lifecycle: session-generation guard, branch-scoped widget records, leases | done | `a_late_ui_result_from_the_previous_session_changes_nothing`, `a_session_switch_revokes_every_lease`, `a_reload_revokes_every_lease`, `a_revoked_lease_callback_does_nothing_and_releases_its_timer`, `a_widgets_state_reconstructs_for_the_branch_after_a_tree_jump` (session + core), `a_widget_with_no_record_starts_empty_not_failed` | the generation is `SharedUiHost`'s counter (bumped in `Chat::load_records`, `/reload`, loop exit), `request-redraw`/`close-modal` are stamped with the call's generation at `arm`, and `lca:host/ui` carries `session-generation`/`read-state`/`write-state` over `ui-state` `custom` records; `ui_events` needs no lease because it runs synchronously on the loop thread |
@@ -196,12 +196,11 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   navigation) and the slice-3 commit (nested micro-costs, the hub download race
   and the MCP warning gate).
 - **Partial with a named next step** (the ones a brief can aim at directly):
-  #407's `setEditorComponent`-style chrome replacement (the animation budget,
-  the UI lifecycle leases, focus batons, tool-renderer overrides and the `!`
-  interactive detector are landed); #397's package
-  grouping and settings descriptions (the theme pairs, preview-burst cache and
-  custom-theme hot-reload rows closed in the 2026-12-15 slice); #395's 2-line
-  rows and colour coding.
+  #397's package grouping and settings descriptions (the theme pairs,
+  preview-burst cache and custom-theme hot-reload rows closed in the 2026-12-15
+  slice); #395's 2-line rows and colour coding. **#407 is complete**: the
+  animation budget, UI lifecycle leases, focus batons, tool-renderer overrides,
+  `!` interactive detector and the editor-component override all landed.
 
 ## The next two, in order
 
@@ -209,11 +208,9 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
    the hinge panel is deliberately out of the epic). Everything else in the
    picker - tree, streaming, touch, scope, rename, full-text - is done, so the
    remaining work is cosmetic and can ride any future UI slice.
-2. **#407's `!` interactive detector** (and its handoff row). It is a small,
-   well-bounded classifier in the input path, it is the only remaining item in
-   #407 that changes behaviour rather than adding a seam, and its absence is
-   user-visible (a pipe-tail `!cmd` is streamed when it should hand the TTY
-   over).
+2. **#409's next fleet slice** (parallel/chained modes, `Ctrl+O` per-worker
+   reports, the recent-tools ring) or the script engine, whichever the owner
+   picks next. #407 has no rows left.
 
 Deliberately **not** next: the fleet capsules (#409) and the script engine
 (#54/#192). Both need a design decision and a new subsystem, not a slice of an

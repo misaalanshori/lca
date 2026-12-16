@@ -7,6 +7,23 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **An extension can redraw the composer without replacing it**
+  (gh #407 §4.4). A new opt-in `editor-component` world exports
+  `editor.render(composer) -> result<list<widget>, string>`: the host pulls it
+  per frame with the prompt draft, caret row/column, width, row budget and
+  focus flag, lays the returned widget rows out inside the composer
+  frame, and draws the app editor otherwise. The guest is render-only - every
+  key, autocomplete popup, Escape ladder, paste tier, focus baton and the IME
+  caret marker stay the host's, and the app editor keeps the draft, undo and
+  kill history across override changes. A refusal, invalid arena or trap falls
+  back to the app editor for that frame only (journaled once per extension);
+  headless/print/JSON mount no override. Manifest capability
+  `[capabilities.editor-component]` requires a reason, the consent names that
+  it reads the composer while you type; `conformance` implements the world in
+  both delivery modes and its fixture was rebuilt. Also fixes the `!` detector
+  to split pipelines only on unquoted `|` (`!echo 'a | less'` stays streamed).
+  Docs: `docs/extension-authoring.md`, `docs/capabilities.md`, `docs/tui.md`.
+
 - **The animation-effect budget: gated timers, glint not strobe, and run-length
   SGR dedup for 24-bit half-block canvases** (gh #407 §4.2). A single gated
   `EffectTimer` drives live effects: it advances only while its surface is
@@ -226,6 +243,20 @@ Dates are UTC.
   `Ctrl+R` (the highlighted row) run through one seam.
 
 ### Fixed
+- **A covered shrink no longer moves the main-screen cursor one row up**
+  (gh #407 §4.4, found on a real pane while typing into an `editor-component`
+  override after a submit). When the clear pass had already covered the
+  vacated rows, the shrink arm still wrote `ESC[0A`; real terminals (tmux
+  included) treat an explicit `0` as `1`, so the cursor desynced and the next
+  frame painted one row high - the draft row overwrote the composer header and
+  a stale `draft:` row stayed behind. Guarded by
+  `a_covered_shrink_never_emits_a_zero_line_move` (`lca-tui`) and
+  `tests/regressions/407-composer-shrink-move.rs`.
+- **The composer's geometry follows the override's drawn rows** (gh #407
+  §4.4): `editor_rect`, `popup_rect` and `composer_height` read the body height
+  the last painted frame actually drew, so click-to-focus, popup hits and
+  picker anchoring stay aligned when a guest returns a different row count than
+  the app editor.
 - **A quoted bar is not a pipeline in the `!` interactive detector**
   (gh #407 §4.2 audit): `!echo 'a | less'` stays streamed instead of
   matching the pipe-tail `less` check; only unquoted `|` splits stages.

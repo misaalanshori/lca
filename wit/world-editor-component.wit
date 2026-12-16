@@ -1,0 +1,51 @@
+package lca:ext@0.7.0;
+
+/// The `editor-component` world: replace how the composer's body rows are
+/// drawn without replacing the app editor (gh #407 §4.4, pi's
+/// `setEditorComponent` with the host keeping every shortcut).
+///
+/// The seam is pull-shaped, like the `ui` world's regions and `tool-renderer`:
+/// the host asks this export once per frame while it draws the composer and
+/// lays the returned rows out in the shared widget vocabulary; the app editor
+/// is the fallback. The guest is a **renderer, not an input handler**: every
+/// key, autocomplete, paste tier, focus-baton decision and the IME caret
+/// marker stay the host's, so a broken guest cannot take the keyboard, the
+/// draft or the undo history away. A refusal, an invalid arena or a trap
+/// falls back to the app editor for that frame only.
+world editor-component {
+  import lca:host/log@0.7.0;
+  import lca:host/resources@0.7.0;
+  import lca:host/state@0.7.0;
+  import lca:host/ui@0.7.0;
+  import lca:host/ui-dialogs@0.7.0;
+  export editor;
+}
+
+interface editor {
+  use types.{widget};
+
+  /// The composer snapshot the host passes on each frame. The draft is the
+  /// host editor's own text (paste chips remain their markers); the guest
+  /// displays it and never edits or submits it.
+  record composer {
+    /// The draft exactly as the host editor holds it.
+    text: string,
+    /// The caret's row inside the visible editor window, zero-based, and its
+    /// cell column from that row's start. A guest may use these to draw a
+    /// decorative cue; the host still owns the real IME caret marker.
+    cursor-row: u32,
+    cursor-col: u32,
+    /// The inner width in cells the guest's rows are laid out at.
+    width: u32,
+    /// The visible row budget (the host's frame cap for this draw).
+    max-rows: u32,
+    /// Whether the composer owns the keyboard this frame (an overlay may hold
+    /// it; the host still decides whether a caret marker is emitted).
+    focused: bool,
+  }
+
+  /// The composer body rows in the shared widget arena (node0 the root), or a
+  /// refusal naming why. An empty list, a dangling child index or a cycle is
+  /// an invalid row and falls back to the app editor for that frame.
+  render: func(composer: composer) -> result<list<widget>, string>;
+}

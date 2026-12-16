@@ -116,6 +116,9 @@ pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
                     facts.insert("tool-renderer:declared".to_string());
                     push_strings(&mut facts, "tool-renderer", value.get("tools"));
                 }
+                "editor-component" => {
+                    facts.insert("capability:editor-component".to_string());
+                }
                 "serve-http" => match value.get("port").and_then(|v| v.as_integer()) {
                     Some(port) => {
                         facts.insert(format!("serve-http:{port}"));
@@ -366,6 +369,10 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
             // elsewhere); the session's own notice names the one bound.
             "serve-http" => lines.push(format!(
                 "{} Serve a web interface on this machine, reachable by any program on it.",
+                reason(value, "reason")
+            )),
+            "editor-component" => lines.push(format!(
+                "{} This lets it draw the composer while you type and read the current prompt draft.",
                 reason(value, "reason")
             )),
             other => {

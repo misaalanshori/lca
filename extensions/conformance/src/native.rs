@@ -423,6 +423,7 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
             lca_ext_abi::World::Ui,
             lca_ext_abi::World::ToolRenderer,
             lca_ext_abi::World::ServeHttp,
+            lca_ext_abi::World::EditorComponent,
         ]
     }
 
@@ -456,6 +457,31 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
             return Ok(Err("the conformance trap probe is guest-only".to_string()));
         }
         let answer = crate::tool_card_script(card).and_then(|nodes| {
+            let tree = lca_protocol::WidgetTree { nodes };
+            match tree.validate() {
+                Ok(()) => Ok(tree),
+                Err(problem) => Err(format!("invalid row: {problem}")),
+            }
+        });
+        Ok(answer)
+    }
+
+    fn has_editor_component(&self) -> bool {
+        true
+    }
+
+    fn render_editor(
+        &self,
+        composer: &lca_protocol::Composer,
+    ) -> Result<Result<lca_protocol::WidgetTree, String>, lca_protocol::DispatchError> {
+        if crate::editor_component_should_trap(composer) {
+            // Guest-only by design: a native panic would take the host process
+            // with it (the same split the tool-card trap probe uses).
+            return Ok(Err(
+                "the conformance editor trap probe is guest-only".to_string()
+            ));
+        }
+        let answer = crate::editor_component_script(composer).and_then(|nodes| {
             let tree = lca_protocol::WidgetTree { nodes };
             match tree.validate() {
                 Ok(()) => Ok(tree),

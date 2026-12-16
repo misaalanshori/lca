@@ -211,7 +211,15 @@ fn the_painted_caret_is_still_the_visual_caret() {
 // emission is gated and that the gate is the shared predicate.
 #[test]
 fn the_composer_emits_its_marker_only_when_it_owns_the_keyboard() {
-    let render = read("crates/lca-ui/src/chat_render.rs");
+    // Gh #407 §4.4: the composer-row helper moved to `chat_composer.rs` (the
+    // 1,200-line ceiling), so the scan reads both files in the order the
+    // frame call flows: the bind in `chat_render.rs`, the branch in the
+    // helper.
+    let render = format!(
+        "{}\n{}",
+        read("crates/lca-ui/src/chat_render.rs"),
+        read("crates/lca-ui/src/chat_composer.rs")
+    );
     // The composer's strip must sit inside the composer's own loop and be
     // guarded by the predicate. A guard that only looked for the words
     // `Focus::Composer` passed on a mutated build that computed the answer and

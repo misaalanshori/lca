@@ -81,12 +81,19 @@ fn the_window_is_the_renderers_and_the_widget_stays_total() {
         "and it holds no cap arithmetic of its own: {render}"
     );
 
-    // The window and its cap are one function, in the renderer.
-    let chat = code_only(&read("crates/lca-ui/src/chat_render.rs"));
+    // The window and its cap are one rule: `editor_view` calls the
+    // `editor_row_budget` helper (gh #407 §4.4; split out for the ceiling),
+    // whose formula is pi's 30%, never fewer than five.
+    let render_file = read("crates/lca-ui/src/chat_render.rs");
+    let chat = code_only(&render_file);
     let view = function_body(&chat, "pub(crate) fn editor_view(");
+    let composer = code_only(&read("crates/lca-ui/src/chat_composer.rs"));
+    let budget = function_body(&composer, "pub(crate) fn editor_row_budget(");
     assert!(
-        view.contains("rows * 3 / 10") && view.contains(".max(5)"),
-        "the one cap is pi's 30%, never fewer than five: {view}"
+        view.contains("editor_row_budget()")
+            && budget.contains("rows * 3 / 10")
+            && budget.contains(".max(5)"),
+        "the one cap is pi's 30%, never fewer than five: {view}\n{budget}"
     );
     assert!(
         view.contains("CURSOR_MARKER"),

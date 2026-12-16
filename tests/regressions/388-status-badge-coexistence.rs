@@ -148,7 +148,13 @@ fn the_degradation_tiers_are_tried_in_order() {
 // composer's frame off the screen. The two halves must exist together.
 #[test]
 fn the_editor_window_is_capped_and_the_count_comes_from_it() {
-    let render = read("crates/lca-ui/src/chat_render.rs");
+    // Gh #407 §4.4: the cap helper lives beside the composer-row helper
+    // (`chat_composer.rs`) and `editor_view` calls it; the scan reads both.
+    let render = format!(
+        "{}\n{}",
+        read("crates/lca-ui/src/chat_render.rs"),
+        read("crates/lca-ui/src/chat_composer.rs")
+    );
     assert!(
         render.contains("fn editor_view"),
         "the frame must compute a bounded editor window (editor_view)"

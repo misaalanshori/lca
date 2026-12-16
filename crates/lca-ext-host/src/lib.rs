@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex};
 
 use lca_ext_abi::host::compaction::CompactionPre;
 use lca_ext_abi::host::context_transform::ContextTransformPre;
+use lca_ext_abi::host::editor_component::EditorComponentPre;
 use lca_ext_abi::host::provider::ProviderPre;
 use lca_ext_abi::host::tool::{Tool, ToolPre};
 use lca_ext_abi::host::tool_renderer::ToolRendererPre;
@@ -92,7 +93,7 @@ use tool_hooks::{
     execute_catalog_work, execute_work, invoke_work, schema_work,
 };
 use transform::{compact_work, transform_work};
-use ui::{event_work, render_tool_card_work, render_work};
+use ui::{event_work, render_editor_work, render_tool_card_work, render_work};
 
 /// Lock a mutex, recovering a poisoned guard rather than panicking.
 ///
@@ -445,6 +446,8 @@ struct Inner {
     ui: Option<UiPre<HostState>>,
     /// The `tool-renderer` world (gh #407 §4.4), instantiated when declared.
     tool_renderer: Option<ToolRendererPre<HostState>>,
+    /// The `editor-component` world (gh #407 §4.4), instantiated when declared.
+    editor_component: Option<EditorComponentPre<HostState>>,
     /// The interface's ambient-ui callbacks (gh #407 §4.4), cloned into every
     /// store so `request-redraw` reaches the session's live loop.
     ui_host: lca_protocol::ui::SharedUiHost,
@@ -456,6 +459,12 @@ struct Inner {
     /// Tool names whose card renderer already recorded a failure, so one broken
     /// renderer records one denial per tool instead of one per paint.
     tool_card_failures: Mutex<std::collections::HashSet<String>>,
+    /// The manifest granted the composer-row override (`capabilities.editor-component`,
+    /// gh #407 §4.4); the world alone is not enough to be asked.
+    editor_component_granted: bool,
+    /// Whether the composer override already recorded a failure: one broken
+    /// renderer records one journal entry per extension, not one per frame.
+    editor_component_failed: AtomicBool,
     /// The tool specs this host declared, by name (gh #353, ADR-0053): written
     /// by `tool_specs()` on every re-plan and read by the two result crossings,
     /// so a structured result is validated against **the declaration the model

@@ -59,6 +59,7 @@ fn chat() -> Chat {
             keybinding_error: None,
             render_regions: None,
             tool_cards: None,
+            editor_component: None,
             fleet: None,
             ui_events: None,
             ui_host: lca_protocol::ui::SharedUiHost::default(),

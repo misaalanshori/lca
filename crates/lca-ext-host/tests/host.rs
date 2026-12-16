@@ -344,7 +344,8 @@ fn manifest_parses_identity_fields() {
             // Gh #363: the fixture exercises every world, so the list grows
             // with each one. Asserted as a list rather than a count so a
             // dropped world cannot hide behind an added one.
-            "serve-http".to_string()
+            "serve-http".to_string(),
+            "editor-component".to_string()
         ]
     );
     assert!(

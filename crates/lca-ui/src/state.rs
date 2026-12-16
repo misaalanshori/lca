@@ -27,14 +27,15 @@ pub use crate::state_hooks::{
     BindSession, BranchHere, BranchSummaryPoll, BranchSummaryStart, BugResolve, CacheMissNotice,
     ClipboardFilesReader, ClipboardReader, ClipboardWriter, CloneSession, CommandInvoker,
     CompactPoll, CurrentSessionId, DeleteSession, DisplayTuningHook, DoubleEscapeAction,
-    ExternalEditor, ForkAt, ForkAtRecord, GrantList, GrantRevoke, InteractiveShell, ListLabels,
-    LoadAttachment, LoginCancel, LoginComplete, LoginConfirm, LoginPick, LoginPoll, LoginRequest,
-    McpAction, McpPoll, ModelCycle, ModelList, ModelSave, NewSession, OpenUrl, PlanModePersist,
-    ProjectSettingPersist, PromptTemplates, RegionInteractor, RegionRenderer, Reload,
-    RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels, ScopedModels,
-    ScreenModePersist, SessionIndexStart, SessionList, SessionStreamPoll, SessionStreamStart,
-    SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
-    ThinkingOffered, ThinkingSave, ThinkingSetter, ToolCardRenderer, TrustApply, TrustNeeded,
+    EditorComponentRenderer, ExternalEditor, ForkAt, ForkAtRecord, GrantList, GrantRevoke,
+    InteractiveShell, ListLabels, LoadAttachment, LoginCancel, LoginComplete, LoginConfirm,
+    LoginPick, LoginPoll, LoginRequest, McpAction, McpPoll, ModelCycle, ModelList, ModelSave,
+    NewSession, OpenUrl, PlanModePersist, ProjectSettingPersist, PromptTemplates, RegionInteractor,
+    RegionRenderer, Reload, RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels,
+    ScopedModels, ScreenModePersist, SessionIndexStart, SessionList, SessionStreamPoll,
+    SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug,
+    SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave, ThinkingSetter, ToolCardRenderer,
+    TrustApply, TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -854,6 +855,10 @@ pub struct UiOptions {
     /// The tool-card override view (`None`: no extension grants the
     /// capability, so every card takes the generic path).
     pub tool_cards: Option<ToolCardRenderer>,
+    /// The composer-row override view (`None`: no extension declares the
+    /// `editor-component` capability, so the app editor draws the composer).
+    /// The host keeps every key and the caret; the guest only paints rows.
+    pub editor_component: Option<EditorComponentRenderer>,
     /// The live delegate fleet state (`None`: no fleet surface wired, so the
     /// footer shows no fleet rows).
     pub fleet: Option<lca_protocol::SharedFleet>,

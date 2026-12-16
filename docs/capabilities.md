@@ -523,6 +523,19 @@ The host **pulls** `render` when it draws a card for one of the named tools. The
 
 A guest that refuses (`err(reason)`), traps, or returns an invalid arena (empty, a dangling child index, or a cycle) falls back to the generic card for that card only; the transcript stays usable, the failure is journaled once per tool (`lca:host` denial journal), and the interface shows one notice naming the tool. When the guest is not loaded at paint - absent, disabled, or removed by `/reload` - the generic card is used with no notice. `/export html` snapshots the override's collapsed and expanded rows with the rest of the view state, so the exported page carries what the reader saw.
 
+### editor-component
+
+Grants the right to draw the composer's body rows in place of the app editor (gh #407 §4.4, pi's `setEditorComponent` with the host keeping every shortcut). The guest can read the prompt draft while you type; every key, autocomplete, paste tier, focus decision and the IME caret stay the host's.
+
+```toml
+[capabilities.editor-component]
+reason = "Draws a mode badge and summary alongside the prompt draft."
+```
+
+Import interface: none of its own. An `editor-component` component imports the same `lca:host/ui`, `lca:host/ui-dialogs`, `log`, `resources` and `state` interfaces as the `ui` world, and exports the `editor` interface's `render(composer: composer) -> result<list<widget>, string>`. The record is `{ text: string, cursor-row: u32, cursor-col: u32, width: u32, max-rows: u32, focused: bool }`; the rows reuse the widget vocabulary with node0 as the root.
+
+The host **pulls** `render` once per frame while it draws the composer, lays the returned rows out inside its own frame, and keeps the app `Editor` instance as the owner of the draft, undo/kill history, every key, autocomplete, paste tiers, focus baton and the IME caret marker. A guest that refuses (`err(reason)`), traps or returns an invalid arena (empty, dangling child index or cycle) falls back to the app editor for that frame only; the failure is journaled once per extension (`lca:host` denial journal), the extension stays enabled, and the next good frame overrides again. When no guest is loaded - absent, disabled, removed by `/reload`, or headless/print/JSON - the app editor draws the composer silently. The install consent says that it reads the prompt draft while you type.
+
 ### completion
 
 Grants the right to ask the host for a response from whichever provider is currently active, rather than the extension making its own model call. Added in 1.0 by ADR-0015, having been deliberately deferred pending a real forcing case; the default compaction strategy's need to summarize well is that case.

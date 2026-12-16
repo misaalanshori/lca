@@ -445,6 +445,56 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         }
     }
 
+    fn has_editor_component(&self) -> bool {
+        if !self.worlds().contains(&World::EditorComponent) {
+            return false;
+        }
+        self.inner.editor_component_granted
+    }
+
+    /// Gh #407 §4.4: the pull-shaped composer-row seam. The host asks the
+    /// guest for rows each frame the composer is drawn; a refusal, an invalid
+    /// tree or a trap falls back to the app editor for that frame, and the
+    /// failure is journaled once per extension (`Inner::note_editor_component_failure`).
+    fn render_editor(
+        &self,
+        composer: &lca_protocol::Composer,
+    ) -> Result<Result<lca_protocol::WidgetTree, String>, DispatchError> {
+        if !self.worlds().contains(&World::EditorComponent) {
+            return Err(DispatchError::MissingWorld {
+                extension: self.name().to_string(),
+                world: "editor-component",
+            });
+        }
+        if !self.inner.editor_component_granted {
+            let reason =
+                "the manifest does not declare the `editor-component` capability".to_string();
+            self.inner.note_editor_component_failure(&reason);
+            return Ok(Err(reason));
+        }
+        let asked = composer.clone();
+        match self.blocking(move |inner| render_editor_work(inner, &asked)) {
+            Ok(Ok(tree)) => {
+                if let Err(problem) = tree.validate() {
+                    let reason = format!("invalid row: {problem}");
+                    self.inner.note_editor_component_failure(&reason);
+                    return Ok(Err(reason));
+                }
+                Ok(Ok(tree))
+            }
+            Ok(Err(reason)) => {
+                self.inner.note_editor_component_failure(&reason);
+                Ok(Err(reason))
+            }
+            Err(err) => {
+                let dispatch = to_dispatch(err, self.name());
+                self.inner
+                    .note_editor_component_failure(&dispatch.to_string());
+                Err(dispatch)
+            }
+        }
+    }
+
     fn on_ui_event(
         &self,
         region: &str,

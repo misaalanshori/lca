@@ -78,6 +78,9 @@ pub struct Manifest {
     /// `tool-renderer` export (`capabilities.tool-renderer.tools`, gh #407
     /// §4.4). Empty means no card-override rights at all.
     pub tool_cards: Vec<String>,
+    /// The composer-row override capability was declared (`capabilities.editor-component`,
+    /// gh #407 §4.4). The world is opt-in too; both are required to ask.
+    pub editor_component: bool,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -286,6 +289,7 @@ impl Manifest {
         let mut tools = false;
         let mut parsed_ui_regions: Vec<lca_protocol::UiRegion> = Vec::new();
         let mut parsed_tool_cards: Vec<String> = Vec::new();
+        let mut parsed_editor_component = false;
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -293,7 +297,8 @@ impl Manifest {
             for key in table.keys() {
                 match key.as_str() {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
-                    | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer" => {}
+                    | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer"
+                    | "editor-component" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
                             "unknown capability `{other}`"
@@ -604,6 +609,14 @@ impl Manifest {
                     parsed_tool_cards.push(tool.to_string());
                 }
             }
+            // Gh #407 §4.4: the composer-row override grant. A flag with a
+            // required reason: the world and the capability are both opt-in,
+            // and the consent sentence names what the guest sees (the draft
+            // while you type).
+            if let Some(cap) = table.get("editor-component") {
+                reason_of(cap, "capabilities.editor-component")?;
+                parsed_editor_component = true;
+            }
         }
 
         // gh #287: `[limits]` is a resource hint, not a capability. It used
@@ -646,6 +659,7 @@ impl Manifest {
             tools,
             ui_regions: parsed_ui_regions,
             tool_cards: parsed_tool_cards,
+            editor_component: parsed_editor_component,
             limits: parsed_limits,
             login_env_base_url,
         })

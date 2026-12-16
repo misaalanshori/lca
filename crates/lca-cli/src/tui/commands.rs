@@ -150,6 +150,7 @@ impl Ui {
             invoke_command,
             render_regions: self.render_regions.clone(),
             tool_cards: self.tool_cards.clone(),
+            editor_component: self.editor_component.clone(),
             fleet: Some(self.fleet.clone()),
             ui_events: self.ui_events.clone(),
             ui_host: self.shared_ui.clone(),

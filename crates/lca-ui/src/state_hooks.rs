@@ -110,6 +110,18 @@ pub type ToolCardRenderer = Arc<
         + Sync,
 >;
 
+/// Which extensions draw the composer's body rows (gh #407 §4.4): the CLI's
+/// view over the registry. Each answer is `(extension name, rows-or-refusal)`
+/// in registry order; the interface takes the first valid rows and falls back
+/// to the app editor when none arrives. The guest never handles input: all
+/// keys, autocomplete, paste tiers, focus decisions and the IME caret marker
+/// stay the host's.
+pub type EditorComponentRenderer = Arc<
+    dyn Fn(&lca_protocol::Composer) -> Vec<(String, Result<lca_protocol::WidgetTree, String>)>
+        + Send
+        + Sync,
+>;
+
 /// Deliver one user interaction to the extensions registered for that
 /// region; the first `Some` answers and the host applies its effect.
 /// Effects only ever originate here - from real user input - which is

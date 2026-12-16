@@ -225,14 +225,19 @@ async fn native_and_wasm_modes_produce_identical_results() {
     // dropped world and an added one cannot cancel each other out.
     assert_eq!(
         wasm.worlds().len(),
-        18,
-        "tool, tool-catalog, command, hooks, the eight hooks-*, provider, compaction, context-transform, ui, tool-renderer, serve-http"
+        19,
+        "tool, tool-catalog, command, hooks, the eight hooks-*, provider, compaction, context-transform, ui, tool-renderer, serve-http, editor-component"
     );
-    // Gh #407 §4.4: the tool-renderer world is the newest, and this row notices
-    // if the fixture ever stops declaring it.
+    // Gh #407 §4.4: the tool-renderer world, still declared.
     assert!(
         wasm.worlds().contains(&World::ToolRenderer),
         "the fixture must exercise every world, including tool-renderer: {:?}",
+        wasm.worlds()
+    );
+    // Gh #407 §4.4: the editor-component world, the newest addition.
+    assert!(
+        wasm.worlds().contains(&World::EditorComponent),
+        "the fixture must exercise every world, including editor-component: {:?}",
         wasm.worlds()
     );
     // Gh #363: the `serve-http` world, still declared.

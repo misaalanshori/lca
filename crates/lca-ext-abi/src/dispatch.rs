@@ -477,6 +477,27 @@ pub trait ExtensionDispatch: Send + Sync {
         })
     }
 
+    /// Whether this handle declares the `editor-component` world and the
+    /// manifest's `editor-component` capability (gh #407 §4.4). False by
+    /// default, which is why the interface asks only a handle that opted in.
+    fn has_editor_component(&self) -> bool {
+        false
+    }
+
+    /// Draw the composer's body rows (`editor-component` world, gh #407 §4.4).
+    /// The outer `Result` is the host transport (missing world, trap, disabled
+    /// extension); the inner one is the guest's own refusal or a tree the host
+    /// could not lay out. Both fall back to the app editor in the interface.
+    fn render_editor(
+        &self,
+        _composer: &lca_protocol::Composer,
+    ) -> Result<Result<lca_protocol::WidgetTree, String>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "editor-component",
+        })
+    }
+
     /// One user interaction in, one effect out (`ui` world,
     /// FR-UI-6): the host delivers these only in response to real
     /// user input, which is what makes "no modal without the user"

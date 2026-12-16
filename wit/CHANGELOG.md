@@ -3,7 +3,8 @@
 ## 0.7 line
 
 The interface changes on this line, newest first: gh #407 §4.4 (below) adds the
-`tool-renderer` world, gh #407 §4.4 (below) gives
+`editor-component` world, gh #407 §4.4 (below) adds the `tool-renderer` world,
+gh #407 §4.4 (below) gives
 `net` an abortable consent budget, gh #634 (the questionnaire's answer shape,
 below) is a **breaking** one that touches no guest export, gh #581 and gh #352 add
 cases to exported
@@ -16,6 +17,40 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #407 §4.4: the `editor-component` world draws the composer's rows
+
+A new opt-in world, `editor-component`, lets an extension draw the composer's body rows without replacing the app editor (pi's `setEditorComponent` with the host keeping every shortcut). It is a **new world**, so every component built against `@0.7.0` keeps loading unchanged; only a guest that declares `worlds = ["editor-component"]` rebuilds.
+
+```wit
+world editor-component {
+  import lca:host/log@0.7.0;
+  import lca:host/resources@0.7.0;
+  import lca:host/state@0.7.0;
+  import lca:host/ui@0.7.0;
+  import lca:host/ui-dialogs@0.7.0;
+  export editor;
+}
+
+interface editor {
+  use types.{widget};
+
+  record composer {
+    text: string,
+    cursor-row: u32,
+    cursor-col: u32,
+    width: u32,
+    max-rows: u32,
+    focused: bool,
+  }
+
+  render: func(composer: composer) -> result<list<widget>, string>;
+}
+```
+
+The host pulls `render` once per frame while it draws the composer and lays the rows out in the shared widget arena inside its own frame. The guest is render-only: every key, autocomplete, paste tier, focus-baton decision and the IME caret marker stay the host's, and the app editor keeps the draft/undo/kill history across override changes. A refusal (`err(reason)`), a trap or an invalid arena (empty, out-of-range child index, or cycle) falls back to the app editor for that frame only, journals one denial per extension, and never disables the extension; an absent or disabled guest leaves the app editor silently, and headless/print/JSON mount no override. The manifest schema gains `editor-component` in `worlds` and the opt-in `[capabilities.editor-component]` with a required `reason` (the consent names that the guest reads the prompt draft while you type). `conformance` implements the world in both delivery modes and its committed fixture is rebuilt.
+
+**What an author must do.** Nothing to keep loading. To redraw the composer: declare the world in `worlds`, add `[capabilities.editor-component] reason = "..."`, export `editor.render`, and return rows in the region widget vocabulary (or `err(reason)` to fall back). Keys stay the host's; there is no input export. The line stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
 
 ### gh #407 §4.4: the `tool-renderer` world draws named tools' cards
 

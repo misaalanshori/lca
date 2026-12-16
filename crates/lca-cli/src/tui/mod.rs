@@ -69,7 +69,7 @@ use lca_permissions::{GrantStore, Proposals, SharedPrompt};
 use lca_provider::Provider;
 use lca_session::{Session, SessionStore};
 use lca_tools::ToolExecutor;
-use lca_ui::{RegionInteractor, RegionRenderer, ToolCardRenderer};
+use lca_ui::{EditorComponentRenderer, RegionInteractor, RegionRenderer, ToolCardRenderer};
 
 use crate::lock;
 
@@ -90,7 +90,8 @@ pub use cells::summarization_budget_site_for_tests as apply_summarization_budget
 // Was `pub(super)` in this file, which is `pub(crate)`; see `cells.rs`.
 pub(crate) use cells::apply_models_scope;
 pub(in crate::tui) use open::{
-    region_interactor, region_renderer, resolve_model_id, tool_card_renderer,
+    editor_component_renderer, region_interactor, region_renderer, resolve_model_id,
+    tool_card_renderer,
 };
 
 /// Collect pre-parse markdown transforms from extension handles (gh
@@ -298,6 +299,8 @@ pub(crate) struct Ui {
     render_regions: Option<RegionRenderer>,
     /// Extension tool-card overrides (gh #407 §4.4).
     tool_cards: Option<ToolCardRenderer>,
+    /// Extension composer-row overrides (gh #407 §4.4).
+    editor_component: Option<EditorComponentRenderer>,
     /// The live delegate fleet state (gh #409 §4.2), shared with the tool
     /// executor that writes it.
     fleet: lca_protocol::SharedFleet,
@@ -798,6 +801,7 @@ impl Ui {
         // comes from ui_regions returning empty).
         let render_regions = region_renderer(registry_cell.clone());
         let tool_cards = tool_card_renderer(registry_cell.clone());
+        let editor_component = editor_component_renderer(registry_cell.clone());
         let ui_events = region_interactor(registry_cell.clone());
 
         // E5: name the login preset when one was stored, else the extension.
@@ -893,6 +897,7 @@ impl Ui {
             consent_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             render_regions,
             tool_cards,
+            editor_component,
             fleet,
             ui_events,
             initial_head,

@@ -801,6 +801,13 @@ impl Capabilities {
         self.record("tool-renderer", tool, reason);
     }
 
+    /// Note an `editor-component` composer failure or ungranted ask (gh #407
+    /// §4.4): the journal records why the composer override fell back to the
+    /// app editor, once per extension.
+    pub fn note_editor_component_denial(&self, reason: &str) {
+        self.record("editor-component", "composer", reason);
+    }
+
     /// Every URL this extension asked the host to open, in order: how
     /// a test (or an audit) sees the authorization URL a login built.
     pub fn oauth_opened(&self) -> Vec<String> {

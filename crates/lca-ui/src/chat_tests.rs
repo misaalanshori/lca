@@ -1180,3 +1180,8 @@ mod truncation_tests;
 // Gh #397 slice 2: theme pairs, preview bursts, and hot reload.
 #[path = "chat_theme_tests.rs"]
 mod theme_tests;
+
+// Gh #407 §4.4: the composer-row override (editor-component) rows.
+#[cfg(test)]
+#[path = "chat_composer_tests.rs"]
+mod composer_tests;

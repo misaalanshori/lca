@@ -425,11 +425,17 @@ impl Chat {
         // strip. `keyboard_owner` is the same predicate the overlay fields
         // read, so the frame can carry neither two markers nor none.
         let composer_owns = self.keyboard_owner() == crate::chat_focus::Focus::Composer;
-        let editor_rows = self.editor.render(width.saturating_sub(1));
-        for mut row in editor_rows.into_iter().skip(hidden_above).take(visible) {
-            if !composer_owns {
-                row = row.replace(lca_tui::engine::core::CURSOR_MARKER, "");
-            }
+        let inner_width = width.saturating_sub(1);
+        let editor_rows = self.editor.render(inner_width);
+        let composer = self.composer_rows(
+            inner_width as usize,
+            visible,
+            hidden_above,
+            composer_owns,
+            &editor_rows,
+        );
+        self.composer_painted.set(Some((width, composer.len())));
+        for row in composer {
             dock.push(format!(" {row}"));
         }
         dock.push(
@@ -475,7 +481,8 @@ impl Chat {
             return None;
         }
         let hint = usize::from(self.editor.popup_hint().is_some());
-        let editor = self.editor.render(width.saturating_sub(1)).len();
+        let editor =
+            self.painted_composer_rows(width, self.editor.render(width.saturating_sub(1)).len());
         let footer = self.footer_lines(width).len();
         // Gh #249: the popup floats above the editor frame; both
         // caps sit between it and the footer, so both join the block
@@ -499,8 +506,7 @@ impl Chat {
     /// recorded by `resize`, so it is the same fact either way.
     pub(crate) fn editor_view(&self) -> (usize, usize, usize) {
         // pi's rule: 30% of the terminal's rows, never fewer than five.
-        let rows = self.world.size.1 as usize;
-        let visible = (rows * 3 / 10).max(5);
+        let visible = self.editor_row_budget();
         let rendered = self.editor.render(self.world.size.0.saturating_sub(1));
         let total = rendered.len();
         if total <= visible {
@@ -532,7 +538,7 @@ impl Chat {
         // address rows the frame never drew - the gh #331 lesson in the other
         // direction.
         let (visible, _, _) = self.editor_view();
-        let editor = visible.max(1);
+        let editor = self.painted_composer_rows(width, visible).max(1);
         let footer = self.footer_lines(width).len().max(1);
         // Gh #249: one row down for the frame's top cap.
         let top = (height as usize).saturating_sub(footer + editor + 1);
@@ -641,7 +647,9 @@ impl Chat {
     /// overlaying the notice area when present. Gh #249: the frame's
     /// two caps ride with the editor rows.
     pub(super) fn composer_height(&self, width: u16) -> usize {
-        let editor = self.editor.render(width.saturating_sub(1)).len().max(1);
+        let editor = self
+            .painted_composer_rows(width, self.editor.render(width.saturating_sub(1)).len())
+            .max(1);
         let footer = self.footer_lines(width).len().max(1);
         editor + footer + 2
     }

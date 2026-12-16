@@ -611,10 +611,17 @@ impl MainScreenRenderer {
                 0
             };
             let moves = extra_lines.saturating_sub(covered);
-            for _ in 0..moves {
-                out.push_str("\r\n\x1b[2K");
+            // Gh #407 §4.4: CUD/CUU treat an explicit `0` as 1 in real
+            // terminals (tmux among them), so a fully-covered shrink must
+            // emit nothing rather than `\x1b[0A` - which moved the cursor
+            // up one row and left the next frame's diff painting one row
+            // high (a stale composer row on the pane).
+            if moves > 0 {
+                for _ in 0..moves {
+                    out.push_str("\r\n\x1b[2K");
+                }
+                out.push_str(&format!("\x1b[{}A", moves));
             }
-            out.push_str(&format!("\x1b[{}A", moves));
         }
 
         out.push_str("\x1b[?2026l"); // end synchronized output

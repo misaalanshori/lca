@@ -550,3 +550,27 @@ fn the_termux_detection_uses_termuxs_own_variable() {
         "and absent is not Termux"
     );
 }
+
+// Verifies: gh #407 §4.4 - a shrink whose vacated rows the clear pass
+// already covered emits no `ESC[0A`: real terminals (tmux) treat an explicit
+// 0 as 1, which moved the cursor one row up and desynchronised the next
+// frame so it painted one row high (a stale composer row beside the new one).
+#[test]
+fn a_covered_shrink_never_emits_a_zero_line_move() {
+    let (mut r, mut term) = renderer();
+    r.render(
+        &mut term,
+        vec!["a".into(), "b".into(), "c".into(), "d".into()],
+        20,
+        10,
+    );
+    let _ = term.take_output();
+    r.render(&mut term, vec!["a".into(), "B".into(), "c".into()], 20, 10);
+    let out = term.take_output();
+    for zero in ["\x1b[0A", "\x1b[0B", "\x1b[0C", "\x1b[0D", "\x1b[0G"] {
+        assert!(
+            !out.contains(zero),
+            "a zero cursor move ({zero:?}) desyncs real terminals: {out:?}"
+        );
+    }
+}

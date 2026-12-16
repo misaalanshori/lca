@@ -109,6 +109,95 @@ fn from_tool_card_widget(
     }
 }
 
+/// Convert an `editor-component` interface's widget case into the protocol
+/// widget (gh #407 §4.4), the same arena vocabulary as the regions.
+fn from_editor_widget(
+    widget: lca_ext_abi::host::editor_component::exports::lca::ext::editor::Widget,
+) -> lca_protocol::Widget {
+    use lca_ext_abi::host::editor_component::exports::lca::ext::editor::Widget as Wit;
+    use lca_protocol::Widget as W;
+    match widget {
+        Wit::Text((content, role)) => W::Text { content, role },
+        Wit::StyledText((content, style)) => W::StyledText {
+            content,
+            style: lca_protocol::TextStyle {
+                fg: style.fg,
+                bg: style.bg,
+                bold: style.bold,
+                dim: style.dim,
+                italic: style.italic,
+                underline: style.underline,
+            },
+        },
+        Wit::Markdown(source) => W::Markdown { source },
+        Wit::Button((id, label)) => W::Button { id, label },
+        Wit::Table((headers, rows)) => W::Table { headers, rows },
+        Wit::ScrollContainer((max_height, children)) => W::ScrollContainer {
+            max_height,
+            children,
+        },
+        Wit::Image((media_type, bytes)) => W::Image { media_type, bytes },
+        Wit::Boxed((title, border, background, child)) => W::Boxed {
+            title,
+            border,
+            background,
+            child,
+        },
+        Wit::Row(children) => W::Row(children),
+        Wit::Column(children) => W::Column(children),
+        Wit::Spinner(frames) => W::Spinner { frames },
+        Wit::Progress((label, fill)) => W::Progress { label, fill },
+        Wit::Keyvalue(pairs) => W::KeyValue(pairs),
+        Wit::Vendor(kind) => W::Vendor(kind),
+    }
+}
+
+/// One composer-row ask (`editor-component` world, gh #407 §4.4). Loop-thread
+/// dispatch, like the regions: a dialog here would wait for the loop that is
+/// painting the frame, so `without_dialogs` refuses it.
+pub(super) fn render_editor_work(
+    inner: &Inner,
+    composer: &lca_protocol::Composer,
+) -> Result<Result<lca_protocol::WidgetTree, String>, CallError> {
+    use lca_ext_abi::host::editor_component::exports::lca::ext::editor::Composer as WasmComposer;
+    super::host_imports::without_dialogs(|| {
+        let (mut store, instance) = inner.checkout_editor_component(CallKind::OutOfTurn)?;
+        let wasm_composer = WasmComposer {
+            text: composer.text.clone(),
+            cursor_row: composer.cursor_row,
+            cursor_col: composer.cursor_col,
+            width: composer.width,
+            max_rows: composer.max_rows,
+            focused: composer.focused,
+        };
+        let answer = instance
+            .lca_ext_editor()
+            .call_render(&mut store, &wasm_composer)
+            .map_err(|err| inner.classify(err))?;
+        inner.checkin_editor_component(store, instance);
+        Ok(match answer {
+            Ok(nodes) => Ok(lca_protocol::WidgetTree {
+                nodes: nodes.into_iter().map(from_editor_widget).collect(),
+            }),
+            Err(reason) => Err(reason),
+        })
+    })
+}
+
+/// Record one composer-row override failure at most once per extension (gh
+/// #407 §4.4): the journal carries the first reason while the interface keeps
+/// drawing the app editor for that frame.
+impl Inner {
+    pub(super) fn note_editor_component_failure(&self, reason: &str) {
+        if !self
+            .editor_component_failed
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.cap.note_editor_component_denial(reason);
+        }
+    }
+}
+
 /// One tool card ask (`tool-renderer` world, gh #407 §4.4). Loop-thread
 /// dispatch, like the regions: a dialog here would wait for the loop that is
 /// painting the row, so `without_dialogs` refuses it.

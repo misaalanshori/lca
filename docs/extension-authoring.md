@@ -295,6 +295,7 @@ fix. The vocabulary is:
 | `ui` | render a widget tree into the four regions |
 | `tool-renderer` | draw the transcript cards for named tools (gh #407 §4.4) |
 | `serve-http` | answer HTTP requests on the host's own loopback listener (gh #363) |
+| `editor-component` | draw the composer's body rows, keeping every host key (gh #407 §4.4) |
 
 The `hooks-*` names are a **fixed set**, not a `hooks-` prefix: `hooks-tpyo` is
 refused exactly like any other typo, because a prefix rule would accept it.
@@ -761,6 +762,21 @@ reason = "Draws search hits as a ranked table."
 Export the `tool-card` interface's `render(card) -> result<list<widget>, string>`. The `card` record carries `tool-name`, `arguments` (JSON text, possibly a partial prefix while the call streams), `content: option<string>` (the result so far, `none` before any arrives), and the two booleans `expanded` and `is-partial`. Return rows in the same widget arena the `ui` world uses (node0 is the root; an empty list, out-of-range child index or cycle is an invalid row), or return `err(reason)` to refuse that card. The host lays the rows out inside the card's state-tinted band and still owns the collapse/expand state, the state colour and the click-to-toggle; the guest cannot pin a card open.
 
 The pull is per card draw. While a call runs the host asks with `is-partial: true` and the content that exists, then asks again with `false` on the settle - a preview that grows, not a card that blanks until the tool finishes. A refusal, a trap or an invalid row degrades that one card to the generic card: the transcript stays usable, the failure is journaled once per tool and one notice names the tool. If the guest is not loaded when the card is painted (disabled, removed, or no interface mounted) the generic card is used silently. `/export html` snapshots both the collapsed and expanded override rows with the view state, so the page carries the overridden card too. The `conformance` extension is the reference guest; `docs/capabilities.md` carries the grant's consent rule.
+
+**Composer-row overrides (`editor-component`, gh #407 §4.4).** An extension can replace how the composer's body rows are drawn without replacing the app editor. Declare the world and the capability:
+
+```toml
+worlds = ["editor-component"]
+
+[capabilities.editor-component]
+reason = "Draws a mode badge and summary alongside the prompt draft."
+```
+
+Export the `editor` interface's `render(composer) -> result<list<widget>, string>`. The `composer` record carries the host editor's current `text` (paste chips stay their markers; the guest sees the draft while you type), `cursor-row`/`cursor-col` inside the visible window, the inner `width`, the visible `max-rows` budget, and `focused` (whether the composer owns the keyboard this frame). Return rows in the same widget arena the `ui` world uses (node0 is the root; an empty list, out-of-range child index or cycle is an invalid row), or `err(reason)` to refuse that frame.
+
+**What the host keeps.** The guest is a renderer, not an input handler: *every* key stays the host's - typing and editing, Enter submit, the Escape ladder, `app.clear`, autocomplete and its popup, paste tiers (a large paste still chips and expands on submit), tab and session shortcuts, the focus baton and overlay precedence, and the IME caret marker. The host places the marker at row `cursor-row` (clamped to the rows returned) and cell `cursor-col` of the guest's rows, and emits none when an overlay owns the keyboard; draw the draft's caret line at `cursor-row` so the hardware cursor sits on it. Hit-testing and overlay anchoring follow the height the returned rows actually painted, so a taller or shorter override still keeps the composer, popup and pickers aligned. The app `Editor` instance is never swapped, so the draft, undo stack, kill ring and history survive an override appearing, disappearing or being replaced by `/reload`; a refresh re-asks the next frame.
+
+The pull is per frame. A refusal, a trap or an invalid row falls back to the app editor for that frame only (the next good frame overrides again; one broken answer never disables the extension), and the host journals the first failure per extension as an `editor-component` denial. When the guest is not loaded at paint - absent, disabled, removed by `/reload`, or a headless/print/JSON run where no interface mounts - the app editor draws the composer silently. `conformance` is the reference guest and exercises the seam in both delivery modes.
 
 The `compaction` world replaces an old range of session records with a summary when the host decides usage has crossed a threshold, or when the user runs a manual compact command. It exports a single `compact` function taking the candidate record range and returning a summary; the host writes the result as a durable record, and every later read of the session uses it without recomputing anything. A mechanical strategy, dropping the oldest turns or keeping only errored tool results, needs no capability beyond what it already reads through `fs` or the session state the host passes in. A strategy that summarizes with a model needs `completion`. An extension implementing `compaction` typically also implements `command`, for the manual trigger. See ADR-0015.
 

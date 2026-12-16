@@ -118,6 +118,9 @@ pub enum World {
     /// Draw named tools' transcript cards (`tool-renderer` world, gh #407
     /// §4.4): the host asks when it draws a tool row.
     ToolRenderer,
+    /// Draw the composer's body rows (`editor-component` world, gh #407
+    /// §4.4): the host asks when it draws the composer, and keeps every key.
+    EditorComponent,
 }
 
 /// One nested tool request (gh #77): a tool calling another through
@@ -231,6 +234,7 @@ pub const WORLDS: &[(&str, World)] = &[
     ("ui", World::Ui),
     ("tool-renderer", World::ToolRenderer),
     ("serve-http", World::ServeHttp),
+    ("editor-component", World::EditorComponent),
 ];
 
 /// The manifest spelling of `world`.
