@@ -311,7 +311,7 @@ pub fn needs_tty(command: &str) -> bool {
     // program that owns the screen; `less notes.md | head` ends in `head`, so its
     // output is captured like any other. Checking the head first would get the
     // second case wrong, and that is the false positive the design warns about.
-    if command.contains('|') {
+    if last_unquoted_pipe(command).is_some() {
         return pipe_tail_needs_tty(command);
     }
     let head = program_head(command);
@@ -626,17 +626,47 @@ fn is_tty_flag(arg: &str) -> bool {
 /// Only the tail decides, because earlier stages have a later one to write to.
 /// `less notes.md | head` is captured output; `git log | less` is a pager.
 fn pipe_tail_needs_tty(command: &str) -> bool {
-    if !command.contains('|') {
-        return false;
-    }
-    let Some(tail) = command.rsplit('|').next() else {
+    let Some(at) = last_unquoted_pipe(command) else {
         return false;
     };
-    let words = skip_wrappers(program_head(tail.trim()));
+    let words = skip_wrappers(program_head(command[at + 1..].trim()));
     let Some(program) = words.first() else {
         return false;
     };
     program_needs_tty(program, &words[1..])
+}
+
+/// The byte offset of the last **unquoted** `|` in `command`, or `None`.
+///
+/// Quoted text is data, not a pipeline: `echo 'a | less'` runs `echo`, not a
+/// pager. The same quote/escape walk [`program_head`] does, kept here because
+/// the pipe-tail check must not mistake a quoted bar for a stage boundary.
+fn last_unquoted_pipe(command: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut last = None;
+    for (index, ch) in command.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if ch == '\\' && q == '"' {
+                    escaped = true;
+                } else if ch == q {
+                    quote = None;
+                }
+            }
+            None => match ch {
+                '\'' | '"' => quote = Some(ch),
+                '\\' => escaped = true,
+                '|' => last = Some(index),
+                _ => {}
+            },
+        }
+    }
+    last
 }
 
 #[cfg(test)]

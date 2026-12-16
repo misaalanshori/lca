@@ -226,6 +226,9 @@ Dates are UTC.
   `Ctrl+R` (the highlighted row) run through one seam.
 
 ### Fixed
+- **A quoted bar is not a pipeline in the `!` interactive detector**
+  (gh #407 §4.2 audit): `!echo 'a | less'` stays streamed instead of
+  matching the pipe-tail `less` check; only unquoted `|` splits stages.
 - **A second install request can no longer displace an open consent prompt** (gh #404
   slice 3). The overlay stack holds one payload per kind, so a second
   `set(InstallConsent)` would have replaced the open prompt without a word and let

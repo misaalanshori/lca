@@ -32,7 +32,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Steward rule: the modal editor *is* the app editor (non-mode keys delegate) | done | `a_control_chord_still_reaches_the_editor_from_normal_mode` (the editor is `lca_tui::widgets::Editor`) | — |
 | Animation-effect budget: gated timers, glint-not-strobe, run-length SGR dedup per scanline | done | `a_pulse_changes_at_most_n_times_per_second`, `a_slow_frame_drops_the_tick_instead_of_queueing`, `a_hidden_or_unmounted_effect_never_advances`, `finish_is_idempotent_and_freezes_the_tick_count` (`lca-tui`), `a_working_effect_stops_on_submit_mode_exit_and_close`, `a_headless_run_mounts_no_effect_timer`, `the_working_effect_is_bounded_by_the_named_pulse_constant` (`lca-ui`), `adjacent_cells_with_the_same_style_emit_one_sgr_sequence`, `the_dedup_does_not_change_the_styled_cells`, `the_sgr_dedup_measurement_is_reported` (`lca-tui`); `crates/lca-tui/src/engine/effect.rs`, `crates/lca-tui/src/widgets/canvas.rs`, `crates/lca-ui/src/chat_effect.rs`, `crates/lca-ui/src/separator.rs`, `crates/lca-protocol/src/ui.rs` (`SharedUiHost::is_mounted`) | — |
 | `hasUI` fence: headless/print/JSON deny a dialog instead of mounting it | done | `a_print_mode_run_denies_a_dialog_without_a_record`, `an_interactive_host_emits_no_request_record` (`e2e_rpc_ui.rs`) | — |
-| `!` interactive routing: detector, TTY handoff vs streamed card, warn-then-run | partial | `Action::InteractiveShell` + `UiHooks::run_interactive` exist; the `!i`/pipe-tail detector and a row naming the handoff are not found | `crates/lca-ui/src/run.rs`, `chat/chat_input.rs` |
+| `!` interactive routing: detector, TTY handoff vs streamed card, warn-then-run | done | `a_pipe_tail_command_is_interactive`, `a_pipe_tail_positive_control_stays_streamed`, `the_force_marker_is_recognised_after_the_prefix_is_stripped` (`crates/lca-ui/src/chat_shell.rs`, `chat_shell_tests.rs`), `a_pipe_tail_of_a_pager_or_fullscreen_program_is_detected`, `the_three_named_hangs_are_detected`, `the_explicit_opt_in_forces_the_interactive_path` (`tests/regressions/407-interactive-shell-tty.rs`), `an_interactive_command_takes_the_terminal`, `a_non_interactive_command_still_streams`, `an_interactive_run_deposits_a_collapsed_card` (`crates/lca-cli/tests/e2e_interactive_shell_407.rs`); `needs_tty`/`without_force` in `chat_shell.rs`, `Action::InteractiveShell`/`UiHooks::run_interactive` (`run.rs`, `run_turns.rs`); commits `e9c6f8de`, `202ecd5c` | — |
 | Progressive dialogs: `select`/`confirm`/`input`/`editor`, abortable | done | `e2e_rpc_ui.rs` rows; `overlays::abort` + `DialogExchange` | a per-dialog `timeout` argument is absent (the permission countdown is the only clock) |
 | `notify` → the toast fuse (5 s, max-3, generation-checked) | done | `a_toast_carries_its_own_dwell`, `chat_toasts.rs` | — |
 | Ambient regions + `request-redraw()` (no push imports) | done | `e2e_extui.rs`, gh #407 §4.4's rows | — |
@@ -196,9 +196,9 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   navigation) and the slice-3 commit (nested micro-costs, the hub download race
   and the MCP warning gate).
 - **Partial with a named next step** (the ones a brief can aim at directly):
-  #407's `!` interactive detector and `setEditorComponent`-style chrome
-  replacement (the animation budget, the UI lifecycle leases, focus batons and
-  tool-renderer overrides are landed); #397's package
+  #407's `setEditorComponent`-style chrome replacement (the animation budget,
+  the UI lifecycle leases, focus batons, tool-renderer overrides and the `!`
+  interactive detector are landed); #397's package
   grouping and settings descriptions (the theme pairs, preview-burst cache and
   custom-theme hot-reload rows closed in the 2026-12-15 slice); #395's 2-line
   rows and colour coding.

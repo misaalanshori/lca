@@ -112,3 +112,43 @@ fn a_shell_running_a_command_is_not_a_prompt() {
         assert!(needs_tty(command), "{command} is a prompt");
     }
 }
+
+// Verifies: gh #407 slice 2 - **the pipe-tail rule**: a `!` pipeline whose last
+// stage is a pager/fullscreen program (`| less`, `| more`, `| fzf`, `| vim -`)
+// needs the real terminal, because that stage is what reads keys; and the
+// negative control - a pager *earlier* in the pipeline, or a tail that only
+// mentions one as an argument, stays piped so its output lands in the card.
+#[test]
+fn a_pipe_tail_command_is_interactive() {
+    for command in [
+        "git log | less",
+        "git diff | more",
+        "ls | fzf",
+        "cat notes.md | vim -",
+        "find . -name '*.rs' | less -R",
+    ] {
+        assert!(
+            needs_tty(command),
+            "`{command}` ends in a terminal program, so it needs the handoff"
+        );
+    }
+}
+
+// Verifies: gh #407 slice 2 - the pipe-tail rule's negative control: the
+// pipeline tail is what decides, so a pager before a later stage, a quoted
+// `|`, and a tail that merely names a pager all stay on the streamed card.
+#[test]
+fn a_pipe_tail_positive_control_stays_streamed() {
+    for command in [
+        "less notes.md | head -5",
+        "git log | grep fix | head",
+        "echo 'a | less'",
+        "printf '%s' 'less is more' | cat",
+        "git log --oneline",
+    ] {
+        assert!(
+            !needs_tty(command),
+            "`{command}` does not end in a terminal program, so it stays piped"
+        );
+    }
+}
