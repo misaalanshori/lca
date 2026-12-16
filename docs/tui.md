@@ -718,6 +718,55 @@ value and `--mode rpc` carries it over the wire
 ([headless](headless.md#the-extension-ui-sub-protocol-gh-407-48)); neither paints
 a frame, so neither can show a badge or mount a modal editor.
 
+## The animation budget: gated timers, glint not strobe (gh #407 §4.2)
+
+A pulsing widget cannot eat the frame. Every live effect a surface mounts is a
+`lca_tui::engine::effect::EffectTimer`, one gated timer with one cleanup path:
+
+- **The frame is the budget.** The renderer's background floor is 16 ms (60 Hz,
+  `lca-ui::run_wake::MIN_RENDER_INTERVAL`); a pulse changes state at most
+  `PULSE_INTERVAL` = **125 ms** apart, i.e. at most `MAX_PULSE_CHANGES_PER_SECOND`
+  = **8** state changes a second. That is pi's pulse cadence (its pulse working
+  indicator ticks at 120 ms) rounded to an exact divisor of a second and 7.8x
+  the frame floor, so even the fastest live effect asks for a small fraction of
+  the frames the loop is already allowed to paint - never one per repaint.
+- **Gated timers.** A timer advances only when `EffectGate { mounted, visible }`
+  is open. Headless/print/JSON mounts no interface (`SharedUiHost::is_mounted`
+  is false and `Chat`/the loop never exist), so no timer is created there; a
+  hidden or overlaid surface freezes its tick count instead of animating off
+  screen (`Chat::tick` gates the separator on `top_layer().is_none()`). The
+  separator's working spinner runs on this timer at the 125 ms cadence; idle
+  never repaints.
+- **Dropped frames, not a backlog.** A late tick advances **once** and restarts
+  the interval from the frame that actually painted. A frame stall of three
+  intervals moves the state by one and queues nothing; the next advance needs
+  a fresh interval.
+- **Glint, not strobe.** State changes are bounded by the same constant; a
+  long-loop animation is a slow pulse (the braille spinner cycles one frame per
+  125 ms), never a per-frame flash. A reader can feel a strobe in peripheral
+  vision, which is why the number is a constant in the engine module rather
+  than a magic sleep at each call site.
+- **No timer outlives its surface.** `WorkingEffect::submit`, `mode_exit` and
+  `close` all call the same idempotent `finish()` the dialogs' `finish()`
+  (gh #407 §4.6) and the UI lease (gh #407 §4.7) use: the tick count freezes
+  where it was and time passing moves it no further. The row asserts the count,
+  not a boolean flag.
+
+### Half-block canvas SGR dedup
+
+`lca_tui::widgets::canvas::HalfBlockCanvas` packs two vertical pixels into one
+`▀` cell (foreground = top pixel, background = bottom pixel, 24-bit RGB) and
+encodes each scanline with run-length SGR dedup: `encode_styled_row` emits a
+channel's `38;2;…`/`48;2;…` sequence only when that channel changes from the
+previous cell, and closes only the channels it opened (`39`/`49`). Adjacent
+cells with the same style therefore emit **one** SGR sequence, while the styled
+cells remain byte-for-byte equivalent to a naive per-cell encoder - pinned by
+the `proptest` fidelity corpus (`the_dedup_does_not_change_the_styled_cells`).
+On a representative 80x24 animated half-block frame (8-cell colour bands with a
+3-cell glint sweep) the pass measures **94,992 bytes naive -> 15,808 bytes
+dedup (-84%)** (`the_sgr_dedup_measurement_is_reported`), keeping 24-bit canvas
+frames inside the frame budget on a slow link.
+
 ## Focus batons: one keyboard owner, the rest still visible (gh #407 §4.5)
 
 A composed input has more than one place the keyboard can be. The overlay stack

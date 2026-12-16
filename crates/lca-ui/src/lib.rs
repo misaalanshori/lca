@@ -20,6 +20,8 @@ mod autocomplete_command_tests;
 pub mod autocomplete_issues;
 pub mod autocomplete_provider;
 pub mod chat;
+// Gh #407 §4.2: the live-effect surface (gated timer, lifecycle cleanup).
+pub mod chat_effect;
 // Gh #404 slice 3: the one money formatter (`format_cost`), shared by the card's
 // micro-cost line so no second money format is written anywhere else.
 mod format;

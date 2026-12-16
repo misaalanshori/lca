@@ -11,6 +11,8 @@ pub mod core;
 pub mod crash;
 /// The machine-readable half of the crash record (gh #403 gap 5).
 pub mod crash_records;
+/// Gh #407 §4.2: the animation-effect budget (gated timers, glint-not-strobe).
+pub mod effect;
 mod enter_latch;
 pub mod fake_terminal;
 /// Gh #638 §2: who owns the terminal across a handoff, and what the return owes.

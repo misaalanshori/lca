@@ -161,3 +161,18 @@ the fresh default and the persisted override.
 **crossterm is unused workspace-wide and is gone** from the workspace manifest, `crates/lca-cli/Cargo.toml`, and the lock file. The SRDD dependency table's crossterm row went with it: the table is a closed list, and a crate nothing links is not a dependency of the product. This also retires ADR-0036's "crossterm/ratatui remain in `Cargo.toml` only until Group II retires the legacy renderer" — the renderer retired here, the consent prompt retired there, and nothing holds the dependency.
 
 **What did not change.** The interactive path still parses raw bytes itself, and Windows Virtual Terminal Processing is still enabled by `engine/sys.rs`; the platform-notes warning about bypassing crossterm's setup now names that module alone, which its paragraph had already said.
+
+## Annotation — 2026-12-16 (gh #407 §4.2, slice 11): the animation budget
+
+**What changed the answer.** The 2026-10-01 annotation pinned the separator's
+spinner at pi's 80 ms loader cadence. A live effect also needs a bound that a
+new widget cannot bypass, and the half-block canvas the decision's widget
+vocabulary anticipates needs a byte-conscious SGR encoder. The separator now
+runs on the one gated `EffectTimer` at the pulse interval (`PULSE_INTERVAL` =
+125 ms, at most 8 state changes a second, `lca_tui::engine::effect`); the
+80 ms figure above is superseded only in that cadence, not in its role as pi's
+spinner-in-the-border. `lca_tui::widgets::canvas::HalfBlockCanvas` encodes
+24-bit `▀` scanlines with per-channel run-length SGR dedup (one sequence per
+unchanged run, channel-scoped closes, fidelity pinned by the `proptest`
+corpus). The engine contract is unchanged: one line string per row, and an idle
+interface still never repaints.

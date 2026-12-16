@@ -11,14 +11,20 @@
 
 use std::time::{Duration, Instant};
 
+use lca_tui::engine::effect::EffectGate;
 use lca_tui::engine::text::{truncate_to_width, visible_width};
 
+use crate::chat_effect::WorkingEffect;
 use crate::theme::{Role, StyleFn, Theme};
 
 /// pi's braille spinner frames and cadence (`pi-tui` `loader.ts`).
 /// Shared with the model picker's loading line (gh #232).
 pub(crate) const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-pub(crate) const FRAME_MS: Duration = Duration::from_millis(80);
+/// The spinner's frame interval: the one animation pulse bound
+/// (`lca_tui::engine::effect::PULSE_INTERVAL`, 125 ms, at most 8 changes a
+/// second, gh #407 §4.2). It is far slower than the 16 ms frame floor so a
+/// live indicator cannot strobe or queue frames behind a slow terminal.
+pub(crate) const FRAME_MS: Duration = lca_tui::engine::effect::PULSE_INTERVAL;
 
 /// What the separator is saying right now (pi's `StatusIndicatorKind` plus
 /// `IdleStatus`).
@@ -91,18 +97,16 @@ impl CompactionReason {
 pub struct Separator {
     /// The current state.
     state: SeparatorState,
-    /// The spinner frame index.
-    frame: usize,
-    /// When the frame last advanced.
-    advanced: Instant,
+    /// The gated spinner effect (gh #407 §4.2): its pulse frame is the
+    /// spinner index, and its cleanup is the surface's cleanup.
+    effect: WorkingEffect,
 }
 
 impl Default for Separator {
     fn default() -> Self {
         Separator {
             state: SeparatorState::Idle,
-            frame: 0,
-            advanced: Instant::now(),
+            effect: WorkingEffect::new(),
         }
     }
 }
@@ -118,9 +122,17 @@ impl Separator {
         &self.state
     }
 
+    /// Arm the spinner's gated effect the first time a live state is entered.
+    fn arm_effect(&mut self) {
+        if !self.effect.is_running() {
+            self.effect.start(Instant::now());
+        }
+    }
+
     /// Say the turn started.
     pub fn working(&mut self) {
         self.state = SeparatorState::Working;
+        self.arm_effect();
     }
 
     /// Say a retry was scheduled for `delay_ms` from now.
@@ -130,11 +142,13 @@ impl Separator {
             max,
             deadline: Instant::now() + Duration::from_millis(delay_ms),
         };
+        self.arm_effect();
     }
 
     /// Say a compaction started, and why (gh #388 gap 2).
     pub fn compacting(&mut self, reason: CompactionReason) {
         self.state = SeparatorState::Compacting { reason };
+        self.arm_effect();
     }
 
     /// Say a branch summary started (gh #601). Its own state rather than
@@ -143,6 +157,7 @@ impl Separator {
     /// from an ordinary turn.
     pub fn branch_summarizing(&mut self) {
         self.state = SeparatorState::BranchSummary;
+        self.arm_effect();
     }
 
     /// Say the turn ended (or nothing is running): the rest state. pi
@@ -150,22 +165,32 @@ impl Separator {
     /// and the footer's status carry a stop that was not clean.
     pub fn idle(&mut self) {
         self.state = SeparatorState::Idle;
-        self.frame = 0;
+        self.effect.finish();
+        self.effect.reset();
     }
 
     /// Advance the animation. Returns `true` when the frame moved, so the
-    /// loop knows to repaint (one frame per `FRAME_MS`, only while an
+    /// loop knows to repaint (at most one state per `FRAME_MS`, only while an
     /// indicator is up - idle never wakes the renderer).
     pub fn tick(&mut self) -> bool {
+        self.tick_at(Instant::now(), EffectGate::open())
+    }
+
+    /// [`Self::tick`] with the loop's clock and the surface gate: a hidden or
+    /// overlaid separator does not advance, and a stalled loop drops missed
+    /// frames instead of catching up (gh #407 §4.2).
+    pub fn tick_at(&mut self, now: Instant, gate: EffectGate) -> bool {
         if self.state == SeparatorState::Idle {
             return false;
         }
-        if self.advanced.elapsed() < FRAME_MS {
-            return false;
-        }
-        self.frame = (self.frame + 1) % FRAMES.len();
-        self.advanced = Instant::now();
-        true
+        self.effect.tick(now, gate)
+    }
+
+    /// The number of spinner state changes this surface has made (the
+    /// effect-cleanup assertions read this, not a boolean).
+    #[must_use]
+    pub fn effect_ticks(&self) -> u64 {
+        self.effect.ticks()
     }
 
     /// Render the row: border dashes across the full width with the
@@ -329,7 +354,7 @@ impl Separator {
                 )
             }
         };
-        let frame = FRAMES[self.frame % FRAMES.len()];
+        let frame = FRAMES[self.effect.frame() as usize % FRAMES.len()];
         // Gh #388 gap 1: the status and the overflow badge share one row, so
         // the fit is decided here rather than by whichever side finishes
         // last. pi's three tiers (`custom-editor.ts` `renderTopBorder`) in
@@ -629,16 +654,31 @@ mod tests {
     // so an idle interface never repaints.
     #[test]
     fn the_spinner_advances_only_while_work_runs() {
+        let t0 = Instant::now();
+        let gate = lca_tui::engine::effect::EffectGate::open();
         let mut sep = Separator::new();
-        assert!(!sep.tick(), "idle never ticks");
+        assert!(!sep.tick_at(t0, gate), "idle never ticks");
         sep.working();
-        // Force the cadence: backdate the last advance.
-        sep.advanced = Instant::now() - FRAME_MS;
-        assert!(sep.tick(), "a frame advanced");
-        assert!(!sep.tick(), "not faster than the cadence");
+        sep.effect.start(t0);
+        assert!(
+            !sep.tick_at(t0 + Duration::from_millis(1), gate),
+            "not before the cadence"
+        );
+        assert!(
+            sep.tick_at(t0 + FRAME_MS, gate),
+            "a frame advanced at the cadence"
+        );
+        assert!(
+            !sep.tick_at(t0 + FRAME_MS + Duration::from_millis(1), gate),
+            "not faster than the cadence"
+        );
+        assert_eq!(sep.effect_ticks(), 1);
         sep.idle();
-        sep.advanced = Instant::now() - FRAME_MS;
-        assert!(!sep.tick(), "back to rest");
+        assert!(
+            !sep.tick_at(t0 + FRAME_MS * 4, gate),
+            "back to rest stops the effect"
+        );
+        assert_eq!(sep.effect_ticks(), 0, "idle resets a fresh surface");
     }
 
     // Verifies: R2 - the dashes carry the thinking level, the way pi

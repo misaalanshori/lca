@@ -548,6 +548,15 @@ impl SharedUiHost {
         self.lock().close_modal = Some(callback);
     }
 
+    /// Whether an interface actually installed its redraw callback (the gh
+    /// #407 §4.2/§4.4 `hasUI` fence): `false` in headless/print/JSON and
+    /// before the loop exists, where no effect timer or ambient surface may be
+    /// mounted.
+    #[must_use]
+    pub fn is_mounted(&self) -> bool {
+        self.lock().redraw.is_some()
+    }
+
     /// The current session UI generation (gh #407 §4.7).
     ///
     /// A caller that starts async UI work reads it once and keeps it - or,

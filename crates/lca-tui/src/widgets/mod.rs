@@ -3,6 +3,8 @@
 //! providers, or the extension ABI.
 
 pub mod autocomplete;
+/// Gh #407 §4.2: the half-block 24-bit canvas and its SGR run-length pass.
+pub mod canvas;
 pub mod editor;
 pub mod editor_rows;
 pub mod image;

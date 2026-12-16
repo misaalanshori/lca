@@ -811,7 +811,14 @@ impl Chat {
     /// moved, so the loop repaints; idle never wakes the renderer.
     pub fn tick(&mut self) -> bool {
         self.sync_display_tuning();
-        let separator = self.separator.tick();
+        // Gh #407 §4.2: the working effect is gated on its surface being
+        // visible - a modal/picker layered over the dock freezes the pulse
+        // instead of animating off screen.
+        let visible = self.top_layer().is_none();
+        let separator = self.separator.tick_at(
+            std::time::Instant::now(),
+            lca_tui::engine::effect::EffectGate::new(true, visible),
+        );
         // gh #232: the loading spinner rides the same repaint.
         let loading = match self.world.overlays.get_mut::<ModelPicker>() {
             Some(picker) => picker.tick(),

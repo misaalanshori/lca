@@ -7,6 +7,20 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **The animation-effect budget: gated timers, glint not strobe, and run-length
+  SGR dedup for 24-bit half-block canvases** (gh #407 §4.2). A single gated
+  `EffectTimer` drives live effects: it advances only while its surface is
+  mounted and visible (headless/print/JSON mounts none), at most 8 state
+  changes a second (`PULSE_INTERVAL` 125 ms, well inside the 16 ms frame
+  floor), drops missed ticks after a stall instead of queueing them, and is
+  frozen by the same idempotent cleanup on submit, mode exit and close. The
+  working spinner runs on it at the same bounded 125 ms cadence (was 80 ms).
+  `lca_tui::widgets::canvas::HalfBlockCanvas` renders `▀` 24-bit cells with
+  per-scanline SGR run-length dedup: adjacent same-style cells emit one
+  sequence, styled cells stay identical by a `proptest` corpus, and a
+  representative 80x24 frame measures 94,992 -> 15,808 bytes (-84%).
+  Docs: `docs/tui.md`.
+
 - **One delegated worker with a live fleet row and a clean abort** (gh #409
   §4.2). A new opt-in built-in `delegate` (declared only when named in
   `--tools`; `--no-builtin-tools`/`--exclude-tools` switch it off through the
