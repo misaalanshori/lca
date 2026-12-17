@@ -756,6 +756,10 @@ impl Chat {
             return Some(action);
         }
 
+        if let Some(action) = self.handle_config_manager_key(data, key) {
+            return Some(action);
+        }
+
         if let Some(action) = self.handle_extension_manager_key(data, key) {
             return Some(action);
         }

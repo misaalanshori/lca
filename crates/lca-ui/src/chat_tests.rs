@@ -1089,6 +1089,10 @@ mod tree_tests;
 #[path = "chat_extman_tests.rs"]
 mod extman_tests;
 
+// Gh #397 slice 3: the `/config` resource manager.
+#[path = "chat_config_tests.rs"]
+mod config_tests;
+
 #[path = "chat_tab_tests.rs"]
 mod tab_tests;
 

@@ -63,6 +63,7 @@ use crate::layer_stack::Layer;
 // modules (the `Chat` surface they belong to); a re-export is what makes them
 // nameable without widening those modules or documenting their internals as
 // public API (gh #636 slice 3).
+pub use crate::chat_config::ConfigManager;
 pub use crate::chat_extman::ExtensionManager;
 /// A named inline field target for the overlay focus baton (gh #407 slice 9).
 pub use crate::chat_focus::Field as FocusField;
@@ -132,6 +133,8 @@ pub enum OverlayKind {
     McpManager,
     /// The `/ext` manager.
     ExtensionManager,
+    /// The `/config` resource manager (gh #397 slice 3).
+    ConfigManager,
     /// A host-rendered dialog (gh #124).
     Dialog,
     /// An extension's own modal (capability catalog `ui`).
@@ -251,6 +254,7 @@ pub const OVERLAYS: &[OverlayKind] = &[
     OverlayKind::ExtensionHub,
     OverlayKind::McpManager,
     OverlayKind::ExtensionManager,
+    OverlayKind::ConfigManager,
     OverlayKind::Dialog,
     OverlayKind::ExtensionModal,
     OverlayKind::LoginWaiting,
@@ -288,6 +292,10 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
         OverlayKind::ExtensionHub => chat.world.overlays.has::<ExtensionHub>(),
         OverlayKind::McpManager => chat.world.overlays.has::<McpManager>(),
         OverlayKind::ExtensionManager => chat.world.overlays.has::<ExtensionManager>(),
+        OverlayKind::ConfigManager => chat
+            .world
+            .overlays
+            .has::<crate::chat_config::ConfigManager>(),
         OverlayKind::Dialog => chat.world.overlays.has::<DialogModal>(),
         OverlayKind::ExtensionModal => chat.world.overlays.has::<ExtensionModal>(),
         OverlayKind::LoginWaiting => chat.world.overlays.has::<String>(),
@@ -525,6 +533,11 @@ pub(crate) fn finish(chat: &mut Chat, kind: OverlayKind, why: Finish) -> bool {
         }
         OverlayKind::ExtensionManager => {
             chat.world.overlays.clear::<ExtensionManager>();
+        }
+        OverlayKind::ConfigManager => {
+            chat.world
+                .overlays
+                .clear::<crate::chat_config::ConfigManager>();
         }
     }
     was_up

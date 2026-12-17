@@ -433,6 +433,11 @@ impl Chat {
                 self.dispatch_ext();
                 return Action::Continue;
             }
+            // Gh #397 slice 3: the `/config` resource manager.
+            "config" => {
+                self.dispatch_config();
+                return Action::Continue;
+            }
             "resume" => {
                 self.open_resume_picker();
                 return Action::Continue;

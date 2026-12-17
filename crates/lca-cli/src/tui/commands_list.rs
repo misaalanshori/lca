@@ -79,6 +79,7 @@ pub(crate) const COMPLETION_NAMES: &[&str] = &[
     "model",
     "scoped-models",
     "settings",
+    "config",
     "persona",
     "permissions",
     "grants",

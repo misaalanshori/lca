@@ -33,6 +33,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::chat_config::ConfigManager;
 use crate::chat_extman::ExtensionManager;
 use crate::chat_focus::Field;
 use crate::chat_hub::{ExtensionHub, InstallConsent};
@@ -121,6 +122,8 @@ pub enum Overlay {
     McpManager(McpManager),
     /// The `/ext` manager.
     ExtensionManager(ExtensionManager),
+    /// The `/config` resource manager (gh #397 slice 3).
+    ConfigManager(ConfigManager),
     /// The plan's execute-choice (gh #409 slice 3).
     PlanChoice(PlanChoicePicker),
     /// A host-rendered dialog (gh #124).
@@ -172,6 +175,7 @@ impl Overlay {
             Overlay::ExtensionHub(_) => OverlayKind::ExtensionHub,
             Overlay::McpManager(_) => OverlayKind::McpManager,
             Overlay::ExtensionManager(_) => OverlayKind::ExtensionManager,
+            Overlay::ConfigManager(_) => OverlayKind::ConfigManager,
             Overlay::PlanChoice(_) => OverlayKind::PlanChoice,
             Overlay::Dialog(_) => OverlayKind::Dialog,
             Overlay::ExtensionModal(_) => OverlayKind::ExtensionModal,
@@ -241,6 +245,7 @@ payloads! {
     ExtensionHub => ExtensionHub, OverlayKind::ExtensionHub;
     McpManager => McpManager, OverlayKind::McpManager;
     ExtensionManager => ExtensionManager, OverlayKind::ExtensionManager;
+    ConfigManager => ConfigManager, OverlayKind::ConfigManager;
     DialogModal => Dialog, OverlayKind::Dialog;
     ExtensionModal => ExtensionModal, OverlayKind::ExtensionModal;
     String => LoginWaiting, OverlayKind::LoginWaiting;

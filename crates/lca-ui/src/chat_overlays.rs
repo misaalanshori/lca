@@ -1096,6 +1096,27 @@ impl Chat {
             );
             return true;
         }
+        // Gh #397 slice 3: the `/config` resource manager, grouped by owning
+        // package and scope; disabled-via-pattern rows are painted dim with
+        // their pattern named.
+        if let Some(manager) = self
+            .world
+            .overlays
+            .get::<crate::chat_config::ConfigManager>()
+        {
+            let painted = crate::chat_config::config_overlay_body(manager, &self.theme);
+            self.picker_overlay(
+                viewport,
+                width,
+                height,
+                "config",
+                &painted.body,
+                "↑↓ move · enter toggle · tab scope · esc close",
+                &self.theme,
+                painted.selected,
+            );
+            return true;
+        }
         false
     }
 

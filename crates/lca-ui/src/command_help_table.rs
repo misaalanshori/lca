@@ -40,6 +40,7 @@ pub(crate) fn command_help(command: &str) -> &'static str {
         "/attach" => "attach an image to the next message",
         "/paste" => "paste the clipboard image to the next message",
         "/ext" => "manage extensions (enable/disable, compaction strategy)",
+        "/config" => "list resources by owner and scope; toggle packaged files with filters",
         "/extensions" => "browse and install extensions from the hub",
         "/export" => "write the session out (add html for the transcript page)",
         "/import" => "import JSONL lines as a new session",

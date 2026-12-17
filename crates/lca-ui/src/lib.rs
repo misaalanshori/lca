@@ -142,8 +142,8 @@ pub mod ui_state;
 
 pub use chat::{Chat, PendingMessage};
 pub use chat_config::{
-    ConfigData, ListConfig, PersistResourceRule, ResourceKind, ResourceRow, ResourceRuleWrite,
-    ResourceScope, ScopeResources,
+    ConfigData, ConfigManager, ListConfig, PersistResourceRule, ResourceKind, ResourceRow,
+    ResourceRuleWrite, ResourceScope, ScopeResources,
 };
 pub use chat_extman::{
     ExtensionManager, ListManaged, ManagedData, ManagedEntry, SetManagedStrategy, ToggleManaged,

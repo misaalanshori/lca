@@ -153,3 +153,334 @@ pub type ListConfig = Arc<dyn Fn() -> ConfigData + Send + Sync>;
 /// The host's synchronous resource-rule writer. `Err` is shown as the
 /// optimistic render's failed-write notice.
 pub type PersistResourceRule = Arc<dyn Fn(&ResourceRuleWrite) -> Result<(), String> + Send + Sync>;
+
+impl ConfigData {
+    /// One scope's resources, mutably (the optimistic toggle path).
+    pub fn scope_mut(&mut self, scope: ResourceScope) -> &mut ScopeResources {
+        match scope {
+            ResourceScope::Global => &mut self.global,
+            ResourceScope::Project => &mut self.project,
+        }
+    }
+}
+
+/// The open `/config` manager overlay: both scopes' rows plus the cursor and
+/// the scope currently shown.
+#[derive(Debug, Clone, Default)]
+pub struct ConfigManager {
+    /// The host snapshot, both scopes.
+    pub data: ConfigData,
+    /// Which scope the list shows and a toggle writes to (`Tab` cycles).
+    pub scope: ResourceScope,
+    /// The selected row index inside the current scope's `rows` (never a group
+    /// header: headers are derived, not selectable).
+    pub selected: usize,
+}
+
+impl ConfigManager {
+    /// Open over a host fetch.
+    pub fn ready(data: ConfigData) -> ConfigManager {
+        ConfigManager {
+            data,
+            scope: ResourceScope::Global,
+            selected: 0,
+        }
+    }
+
+    /// The rows the current scope shows.
+    pub fn rows(&self) -> &[ResourceRow] {
+        &self.data.scope(self.scope).rows
+    }
+
+    fn clamp(&mut self) {
+        let len = self.rows().len();
+        self.selected = self.selected.min(len.saturating_sub(1));
+    }
+}
+
+/// One resource-rule write waiting behind the frame: the optimistic row has
+/// already flipped, and a failed write has to restore what the file held.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingConfigWrite {
+    pub(crate) scope: ResourceScope,
+    pub(crate) package: String,
+    pub(crate) path: String,
+    pub(crate) rule: String,
+    pub(crate) was: Option<(bool, Option<String>)>,
+}
+
+/// The painted `/config` body and the body-row indices the mouse can hit.
+pub(crate) struct ConfigOverlayBody {
+    pub(crate) body: Vec<String>,
+    pub(crate) selected: Option<usize>,
+    pub(crate) item_rows: Vec<usize>,
+}
+
+/// Build the painted body for one manager snapshot: a scope marker, the
+/// untrusted banner when present, owner group headers (with package version
+/// and source), and rows with disabled-via-pattern rows dimmed and naming
+/// their pattern.
+pub(crate) fn config_overlay_body(
+    manager: &ConfigManager,
+    theme: &crate::theme::Theme,
+) -> ConfigOverlayBody {
+    use crate::theme::Role;
+    let scope_data = manager.data.scope(manager.scope);
+    let rows = &scope_data.rows;
+    let mut body = vec![format!("  scope: {} · tab switches", manager.scope.word())];
+    if let Some(banner) = &scope_data.banner {
+        body.push(theme.role(Role::Warning)(&format!("  {banner}")));
+    }
+    if rows.is_empty() {
+        body.push(String::new());
+        body.push("  no resources in this scope".to_string());
+        return ConfigOverlayBody {
+            body,
+            selected: None,
+            item_rows: Vec::new(),
+        };
+    }
+    let mut item_rows = Vec::with_capacity(rows.len());
+    let mut selected = None;
+    let mut last_group: Option<(String, Option<String>, Option<String>)> = None;
+    for (index, row) in rows.iter().enumerate() {
+        let group = (row.owner.clone(), row.version.clone(), row.source.clone());
+        if last_group.as_ref() != Some(&group) {
+            body.push(String::new());
+            let mut header = format!("  {}", row.owner);
+            if let Some(version) = &row.version {
+                header.push(' ');
+                header.push_str(version);
+            }
+            if let Some(source) = &row.source {
+                header.push_str(" · ");
+                header.push_str(source);
+            }
+            body.push(header);
+            last_group = Some(group);
+        }
+        let cur = if index == manager.selected { '>' } else { ' ' };
+        let state = if row.enabled {
+            "on".to_string()
+        } else if let Some(pattern) = &row.pattern {
+            format!("off · {pattern}")
+        } else {
+            "off".to_string()
+        };
+        let raw = format!(" {cur} {} {} [{}]", row.kind.word(), row.name, state);
+        let line = if !row.enabled {
+            theme.role(Role::Dim)(&raw)
+        } else if index == manager.selected {
+            theme.role(Role::Accent)(&raw)
+        } else {
+            raw
+        };
+        item_rows.push(body.len());
+        if index == manager.selected {
+            selected = Some(body.len());
+        }
+        body.push(line);
+    }
+    body.push(format!("  ({}/{})", manager.selected + 1, rows.len()));
+    ConfigOverlayBody {
+        body,
+        selected,
+        item_rows,
+    }
+}
+
+use crate::chat::Chat;
+use crate::state::Action;
+
+impl Chat {
+    /// Open `/config` over a synchronous host fetch.
+    pub(crate) fn open_config_manager(&mut self) {
+        let Some(list) = self.world.options.hooks.list_config.clone() else {
+            self.say("resources are not available in this host".to_string());
+            return;
+        };
+        self.world.overlays.set(ConfigManager::ready(list()));
+    }
+
+    /// Whether `/config` is open.
+    pub fn config_manager_open(&self) -> bool {
+        self.world.overlays.has::<ConfigManager>()
+    }
+
+    /// The `/config` entry.
+    pub(crate) fn dispatch_config(&mut self) -> Action {
+        self.open_config_manager();
+        Action::Continue
+    }
+
+    /// Handle a key while `/config` owns the keyboard: navigate rows (group
+    /// headers are skipped, never selected), `Tab` switches scope, `Enter`
+    /// toggles a packaged resource, `Escape` closes.
+    pub(crate) fn handle_config_manager_key(
+        &mut self,
+        _data: &str,
+        key: Option<&str>,
+    ) -> Option<Action> {
+        let mut manager = self.world.overlays.take::<ConfigManager>()?;
+        match key {
+            Some("escape") => return Some(Action::Continue),
+            Some("tab") => {
+                manager.scope = manager.scope.other();
+                manager.clamp();
+            }
+            Some("up") => {
+                manager.selected = manager.selected.saturating_sub(1);
+            }
+            Some("down") => {
+                if !manager.rows().is_empty() {
+                    manager.selected = (manager.selected + 1).min(manager.rows().len() - 1);
+                }
+            }
+            Some("pageup" | "pageUp") => {
+                manager.selected = manager.selected.saturating_sub(Self::PICKER_PAGE_STRIDE);
+            }
+            Some("pagedown" | "pageDown") => {
+                if !manager.rows().is_empty() {
+                    manager.selected =
+                        (manager.selected + Self::PICKER_PAGE_STRIDE).min(manager.rows().len() - 1);
+                }
+            }
+            Some("home") => manager.selected = 0,
+            Some("end") => {
+                manager.selected = manager.rows().len().saturating_sub(1);
+            }
+            Some("enter") => {
+                let scope = manager.scope;
+                let row = manager
+                    .data
+                    .scope(scope)
+                    .rows
+                    .get(manager.selected)
+                    .cloned();
+                match row {
+                    Some(row) if row.packaged => {
+                        let enable = !row.enabled;
+                        let rule = row.rule_for(enable);
+                        let was = Some((row.enabled, row.pattern.clone()));
+                        if let Some(target) =
+                            manager.data.scope_mut(scope).rows.get_mut(manager.selected)
+                        {
+                            target.enabled = enable;
+                            target.pattern = if enable { None } else { Some(rule.clone()) };
+                        }
+                        self.queue_config_write(PendingConfigWrite {
+                            scope,
+                            package: row.owner.clone(),
+                            path: row.path.clone(),
+                            rule,
+                            was,
+                        });
+                    }
+                    Some(row) => {
+                        self.say(format!(
+                            "{} is a top-level resource; only packaged resources use filter rules",
+                            row.name
+                        ));
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+        self.world.overlays.set(manager);
+        Some(Action::Continue)
+    }
+
+    /// Whether a `/config` rule write is queued for the next flush.
+    pub fn has_pending_config(&self) -> bool {
+        !self.pending_config.is_empty()
+    }
+
+    /// Queue (or coalesce) one resource rule write. The row has already
+    /// flipped optimistically; the first `was` is kept so a failed burst puts
+    /// back the file's truth, not an intermediate keystroke's value.
+    fn queue_config_write(&mut self, write: PendingConfigWrite) {
+        if let Some(slot) = self.pending_config.iter_mut().find(|queued| {
+            queued.scope == write.scope
+                && queued.package == write.package
+                && queued.path == write.path
+        }) {
+            slot.rule = write.rule;
+            return;
+        }
+        self.pending_config.push(write);
+    }
+
+    /// Write queued `/config` rule changes behind the frame (gh #397 slice 1's
+    /// optimistic render + failed-write notice, shared with settings). Called by
+    /// [`Self::flush_pending_settings`].
+    pub(crate) fn flush_pending_config(&mut self) -> bool {
+        if self.pending_config.is_empty() {
+            return false;
+        }
+        let pending = std::mem::take(&mut self.pending_config);
+        let mut wrote = false;
+        let mut failures: Vec<(PendingConfigWrite, String)> = Vec::new();
+        for write in pending {
+            let outcome = match self.world.options.hooks.persist_resource_rule.clone() {
+                Some(persist) => persist(&ResourceRuleWrite {
+                    scope: write.scope,
+                    package: write.package.clone(),
+                    path: write.path.clone(),
+                    rule: write.rule.clone(),
+                }),
+                None => Err("this host cannot write resource filters".to_string()),
+            };
+            match outcome {
+                Ok(()) => wrote = true,
+                Err(reason) => failures.push((write, reason)),
+            }
+        }
+        if wrote {
+            self.refresh_config_manager();
+        }
+        let mut lines = Vec::with_capacity(failures.len());
+        for (failed, reason) in &failures {
+            if let Some(manager) = self.world.overlays.get_mut::<ConfigManager>()
+                && manager.scope == failed.scope
+                && let Some(row) = manager
+                    .data
+                    .scope_mut(failed.scope)
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.owner == failed.package && row.path == failed.path)
+                && let Some((enabled, pattern)) = &failed.was
+            {
+                row.enabled = *enabled;
+                row.pattern = pattern.clone();
+            }
+            lines.push(format!(
+                "could not save {} for {} ({reason}) - nothing changed",
+                failed.rule, failed.package
+            ));
+        }
+        let surfaced = !lines.is_empty();
+        for line in lines {
+            self.toast_error(line.clone());
+            self.say(line);
+        }
+        wrote || surfaced
+    }
+
+    /// Re-fetch the manager's rows through the host, keeping the scope and the
+    /// cursor when it still lands.
+    fn refresh_config_manager(&mut self) {
+        let Some(list) = self.world.options.hooks.list_config.clone() else {
+            return;
+        };
+        let Some(manager) = self.world.overlays.take::<ConfigManager>() else {
+            return;
+        };
+        let (scope, selected) = (manager.scope, manager.selected);
+        let mut fresh = ConfigManager::ready(list());
+        fresh.scope = scope;
+        fresh.selected = selected;
+        fresh.clamp();
+        self.world.overlays.set(fresh);
+    }
+}

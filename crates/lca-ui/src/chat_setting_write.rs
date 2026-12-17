@@ -174,7 +174,9 @@ impl Chat {
     /// failure put a row back).
     pub fn flush_pending_settings(&mut self) -> bool {
         if self.pending_settings.is_empty() {
-            return false;
+            // Gh #397 slice 3: `/config`'s rule queue shares this after-frame
+            // flush point even when no settings write is waiting.
+            return self.flush_pending_config();
         }
         let pending = std::mem::take(&mut self.pending_settings);
         let mut wrote = false;
@@ -229,7 +231,10 @@ impl Chat {
             self.toast_error(line.clone());
             self.say(line);
         }
-        wrote || surfaced
+        // Gh #397 slice 3: `/config`'s rule writes share this flush point and
+        // the same failure notice shape, so the frame never waits for them.
+        let config_moved = self.flush_pending_config();
+        wrote || surfaced || config_moved
     }
 }
 

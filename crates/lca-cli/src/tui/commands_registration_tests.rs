@@ -271,6 +271,7 @@ fn the_completion_order_is_exactly_the_documented_one() {
             "model",
             "scoped-models",
             "settings",
+            "config",
             "persona",
             "permissions",
             "grants",

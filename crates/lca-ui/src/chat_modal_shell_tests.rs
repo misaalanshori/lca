@@ -342,6 +342,14 @@ fn extension_manager(chat: &mut Chat) {
         ));
 }
 
+fn config_manager(chat: &mut Chat) {
+    chat.world
+        .overlays
+        .set(crate::chat_config::ConfigManager::ready(
+            crate::chat_config::ConfigData::default(),
+        ));
+}
+
 /// Every dialog, one sample each, in `OVERLAYS` order.
 const SAMPLES: &[Sample] = &[
     Sample {
@@ -462,6 +470,13 @@ const SAMPLES: &[Sample] = &[
         title: "extensions",
         caption: None,
         legend: "toggle/pick",
+    },
+    Sample {
+        kind: OverlayKind::ConfigManager,
+        open: config_manager,
+        title: "config",
+        caption: None,
+        legend: "toggle",
     },
     Sample {
         kind: OverlayKind::Dialog,

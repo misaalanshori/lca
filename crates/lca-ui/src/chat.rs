@@ -279,6 +279,9 @@ pub struct Chat {
     /// the next frame and the file catches up after the paint. Empty in the
     /// steady state, and drained by `flush_pending_settings`.
     pub(crate) pending_settings: Vec<crate::chat_setting_write::PendingSetting>,
+    /// `/config` resource-rule writes waiting for the frame (gh #397 slice 3),
+    /// drained by the same `flush_pending_settings` point.
+    pub(crate) pending_config: Vec<crate::chat_config::PendingConfigWrite>,
 
     /// The floating toast stack (gh #239): transient confirmations and
     /// host diagnostics, newest last, fading on `tick`.
@@ -623,6 +626,7 @@ impl Chat {
             scrollbar_hover: false,
             scroll_drag: None,
             pending_settings: Vec::new(),
+            pending_config: Vec::new(),
             toasts: Vec::new(),
             picker_press: None,
             picker_window: std::cell::Cell::new((0, usize::MAX, 0)),

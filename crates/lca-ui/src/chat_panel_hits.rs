@@ -69,6 +69,22 @@ impl Chat {
         if let Some(manager) = self.world.overlays.get::<McpManager>() {
             return Some(mcp_hit_box(manager, self));
         }
+        if let Some(manager) = self
+            .world
+            .overlays
+            .get::<crate::chat_config::ConfigManager>()
+        {
+            let painted = crate::chat_config::config_overlay_body(manager, &self.theme);
+            return Some(PanelHitBox {
+                items: painted
+                    .item_rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, row)| (row, index))
+                    .collect(),
+                len: painted.body.len(),
+            });
+        }
         if let Some(manager) = self.world.overlays.get::<ExtensionManager>() {
             // `compose_pickers`' `/ext` body: a blank, then for each row a section
             // header (blank + header) when the section changes, then the row itself.

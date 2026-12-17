@@ -765,6 +765,13 @@ impl Chat {
         {
             return manager.selected;
         }
+        if let Some(manager) = self
+            .world
+            .overlays
+            .get::<crate::chat_config::ConfigManager>()
+        {
+            return manager.selected;
+        }
         if let Some(manager) = self.world.overlays.get::<ExtensionManager>() {
             return manager.selected;
         }
@@ -817,6 +824,15 @@ impl Chat {
             && matches!(manager.screen, crate::chat_mcp::McpScreen::List)
         {
             manager.selected = item.min(manager.rows.len().saturating_sub(1));
+            return;
+        }
+        if let Some(manager) = self
+            .world
+            .overlays
+            .get_mut::<crate::chat_config::ConfigManager>()
+        {
+            let len = manager.data.scope(manager.scope).rows.len();
+            manager.selected = item.min(len.saturating_sub(1));
             return;
         }
         if let Some(manager) = self.world.overlays.get_mut::<ExtensionManager>() {
