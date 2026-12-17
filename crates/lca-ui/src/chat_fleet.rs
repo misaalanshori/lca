@@ -69,10 +69,16 @@ impl Chat {
         };
         let icon = self.theme.role(role)(worker.status.glyph());
         let name = sanitize_text(&worker.name);
+        let role_name = sanitize_text(&worker.role);
+        let role_name = if role_name.trim().is_empty() {
+            "worker".to_string()
+        } else {
+            role_name
+        };
         let task = sanitize_text(&worker.task);
         let task: String = task.chars().take(40).collect();
         let base = format!(
-            "{icon} {name} · {} · ↑{} ↓{} · {} · {task}",
+            "{icon} {name} [{role_name}] · {} · ↑{} ↓{} · {} · {task}",
             turns_label(worker.turns),
             crate::footer::compact(worker.usage.input),
             crate::footer::compact(worker.usage.output),

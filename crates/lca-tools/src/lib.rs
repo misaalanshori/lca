@@ -95,6 +95,15 @@ pub use image::{
 /// read, alongside the byte budget, whichever hits first (#39).
 pub const READ_MAX_LINES: usize = 2000;
 
+/// Environment flag a read-only delegate role sets on its child (gh #409
+/// §4.2): while present, the child's `shell` tool accepts only a **single**
+/// read-only git inspection command (`git diff`, `git log`, `git show`,
+/// `git status`, ...), checked by
+/// [`lca_permissions::shell::read_only_git`]. It only narrows the child's
+/// own shell; the other read-only roles omit `shell` from their `--tools`
+/// allowlist altogether.
+pub(crate) const READ_ONLY_SHELL_ENV: &str = "LCA_READ_ONLY_SHELL";
+
 /// The built-in tool executor.
 pub struct ToolExecutor {
     ops: Arc<dyn ToolOps>,
@@ -978,6 +987,18 @@ impl ToolExecutor {
         let Some(command) = args.get("command").and_then(|v| v.as_str()) else {
             return ToolResult::error(call.call_id.clone(), "command is required");
         };
+        // Gh #409 §4.2: the reviewer role gets `shell` only for read-only git
+        // inspection; the child sets this flag, and the guard lives here so a
+        // model that asks for anything else is refused before permission or
+        // execution, not asked nicely in a prompt.
+        if std::env::var_os(READ_ONLY_SHELL_ENV).is_some()
+            && !lca_permissions::shell::read_only_git(command)
+        {
+            return ToolResult::error(
+                call.call_id.clone(),
+                "this worker's role is read-only: its shell accepts only one read-only git inspection command (git diff, git log, git show, git status, git rev-parse, git blame, git ls-files, git describe or git diff-tree); use read, list, glob and grep for files; nothing ran",
+            );
+        }
         // A per-call `timeout` overrides the configured default for this
         // call (gh #40, pi's `bash` parameter of the same name). Zero or
         // negative is rejected like pi rejects it: a timeout that fires

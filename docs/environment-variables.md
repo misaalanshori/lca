@@ -66,7 +66,11 @@ Every shell command a turn runs inherits the session context as
 `LCA_*`: `LCA_SESSION_ID`, `LCA_SESSION_DIR`, `LCA_PROVIDER`,
 `LCA_MODEL`, `LCA_THINKING` (unset when the session sets no
 level), `LCA_DATA_DIR`. Identifiers and paths only — nothing
-secret, safe to echo:
+secret, safe to echo. A read-only delegate child's role may also set
+the internal `LCA_READ_ONLY_SHELL=1` guard (reviewer role): while it is
+present the child's `shell` tool accepts only one read-only git inspection
+command at a time (`git diff`, `git log`, `git show`, `git status`, ...), and
+refuses anything else. Setting it yourself only narrows your own shell.
 
 ```sh
 printf '%s/%s thinking=%s\n' "$LCA_PROVIDER" "$LCA_MODEL" "${LCA_THINKING:-unset}"

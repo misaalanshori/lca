@@ -925,3 +925,65 @@ fn an_editor_command_flag_reviews_and_a_bare_plus_does_not() {
         assert!(!ok(command), "should review: {command}");
     }
 }
+
+// Verifies: gh #409 §4.2 - the reviewer role's read-only shell guard: only a
+// single read-only git inspection invocation is accepted; writes, network /
+// history commands, redirections, compound commands, substitutions, global
+// path redirection and external-diff/output flags are refused.
+#[test]
+fn read_only_git_accepts_only_single_inspection_commands() {
+    for command in [
+        "git diff",
+        "git diff HEAD~1 -- src/lib.rs",
+        "git log -n 5 --oneline",
+        "git show HEAD",
+        "git status --short",
+        "git --no-pager diff",
+        "git rev-parse --abbrev-ref HEAD",
+        "git blame -L 1,10 src/lib.rs",
+        "git ls-files",
+        "git diff-tree --no-commit-id --name-only -r HEAD",
+        "git describe --tags",
+    ] {
+        assert!(read_only_git(command), "should be allowed: {command}");
+    }
+    for command in [
+        "",
+        "git push origin main",
+        "git fetch",
+        "git commit -m x",
+        "git diff --output=out.txt",
+        "git diff --ext-diff",
+        "git diff --textconv",
+        "git diff --no-index /etc/passwd /etc/hosts",
+        "git -C /tmp diff",
+        "git --git-dir=/tmp/x diff",
+        "git --work-tree=/tmp diff",
+        "git -c core.pager=cat diff",
+        "git diff > out.txt",
+        "git diff >> out.txt",
+        "git diff 2> err.txt",
+        "git diff && echo done",
+        "git diff | cat",
+        "git diff; id",
+        "echo hi",
+        "/usr/bin/git diff",
+        "git diff $(rm -rf x)",
+        "git diff `rm -rf x`",
+        "git branch -d topic",
+        "git tag v1",
+        "git config user.name x",
+        "git show --ext-diff HEAD",
+        "git status --show-signature",
+    ] {
+        assert!(!read_only_git(command), "should be refused: {command}");
+    }
+    assert!(
+        !read_only_git_on("git diff %PATH%", true),
+        "cmd expansion is refused on Windows"
+    );
+    assert!(
+        read_only_git_on("git diff", true),
+        "a plain inspection command stays allowed on Windows"
+    );
+}

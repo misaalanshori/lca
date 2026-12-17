@@ -7,6 +7,24 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Built-in role presets for `delegate`** (gh #409 §4.2). `delegate` accepts
+  `role: "scout" | "planner" | "reviewer" | "worker"` (absent = `worker`, so
+  existing calls are unchanged), top-level or per task/step to mix roles in a
+  fleet. `scout` and `planner` are read-only (`read`, `list`, `glob`, `grep`,
+  `skill`); `planner`'s prompt asks for a `Plan:` numbered-step plan.
+  `reviewer` adds `shell` restricted by a child-side read-only shell guard to
+  single git inspection commands (`git diff`, `git log`, `git show`,
+  `git status`, ...), refusing redirections, compound commands, substitutions
+  and write/external-diff flags. `worker` keeps the full default tool set.
+  Read-only roles are enforced in the child through its own `--tools`
+  allowlist (gh #622 predicate), so a mutating call is refused before running,
+  not merely discouraged in the prompt. Role instructions live in
+  `delegate/roles.rs` (not user-editable per call) and are prepended to the
+  child's task; the fleet row prints the role in brackets and the `Ctrl+O`
+  report adds `- role: <role>`. Per-role model override is not included
+  (provider-profile model ids do not port; the child inherits the parent's
+  model). Docs: `docs/usage.md`, `docs/tui.md`, `docs/environment-variables.md`,
+  `docs/backlog-state.md`.
 - **A working caption that restores itself, and a worker's recent-tools ring**
   (gh #409 §4.4/§4.2). The separator row's `Working` label can carry a
   transient caption (`── ⠋ Auditing OAuth flow… (esc to interrupt) ───`) through

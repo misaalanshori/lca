@@ -6,6 +6,8 @@
 
 use serde_json::Value;
 
+use super::roles::DelegateRole;
+
 /// How many children one parallel call may start at once (gh #409 §4.2).
 ///
 /// Each worker is a full `lca` process with its own WASM runtimes and
@@ -20,11 +22,13 @@ const MAX_PARALLEL_WORKERS: usize = 4;
 /// batch size and keeps one call's result readable.
 const MAX_CHAIN_STEPS: usize = 8;
 
-/// One parsed task/step: the display name and the task text.
+/// One parsed task/step: the display name, the task text, and its role
+/// preset (gh #409 §4.2).
 #[derive(Debug, Clone)]
 pub(super) struct DelegateTask {
     pub(super) name: String,
     pub(super) task: String,
+    pub(super) role: DelegateRole,
 }
 
 /// Which navigation mode the model asked for.
@@ -32,6 +36,22 @@ pub(super) enum DelegateMode {
     Single(DelegateTask),
     Parallel(Vec<DelegateTask>),
     Chain(Vec<DelegateTask>),
+}
+
+/// Parse the top-level `role` (gh #409 §4.2): absent/null is the
+/// compatibility default `worker`; an unknown or non-string value refuses
+/// the whole call before any child starts.
+fn parse_role(value: Option<&Value>, label: &str) -> Result<DelegateRole, String> {
+    let value = value.filter(|value| !value.is_null());
+    let Some(value) = value else {
+        return DelegateRole::parse(None);
+    };
+    let Some(name) = value.as_str() else {
+        return Err(format!(
+            "delegate `{label}` must be one of scout, planner, reviewer, worker; nothing ran"
+        ));
+    };
+    DelegateRole::parse(Some(name))
 }
 
 pub(super) fn parse_delegate_mode(args: &Value) -> Result<DelegateMode, String> {
@@ -45,13 +65,14 @@ pub(super) fn parse_delegate_mode(args: &Value) -> Result<DelegateMode, String> 
                 .to_string(),
         );
     }
+    let role = parse_role(args.get("role"), "role")?;
     if has_task {
         let task = task_string(args.get("task"), "task")?;
-        let name = name_string(args.get("name")).unwrap_or_else(|| "worker".to_string());
-        return Ok(DelegateMode::Single(DelegateTask { name, task }));
+        let name = name_string(args.get("name")).unwrap_or_else(|| role.name().to_string());
+        return Ok(DelegateMode::Single(DelegateTask { name, task, role }));
     }
     if has_tasks {
-        let list = task_list(args.get("tasks"), "tasks")?;
+        let list = task_list(args.get("tasks"), "tasks", role)?;
         if list.len() > MAX_PARALLEL_WORKERS {
             return Err(format!(
                 "delegate accepts at most {MAX_PARALLEL_WORKERS} parallel tasks per call (got {}); each task starts a full child lca process, so split the batch; nothing ran",
@@ -62,13 +83,16 @@ pub(super) fn parse_delegate_mode(args: &Value) -> Result<DelegateMode, String> 
             .into_iter()
             .enumerate()
             .map(|(index, item)| DelegateTask {
-                name: item.name.unwrap_or_else(|| format!("worker {}", index + 1)),
+                name: item
+                    .name
+                    .unwrap_or_else(|| format!("{} {}", item.role.name(), index + 1)),
                 task: item.task,
+                role: item.role,
             })
             .collect();
         return Ok(DelegateMode::Parallel(tasks));
     }
-    let list = task_list(args.get("chain"), "chain")?;
+    let list = task_list(args.get("chain"), "chain", role)?;
     if list.len() > MAX_CHAIN_STEPS {
         return Err(format!(
             "delegate accepts at most {MAX_CHAIN_STEPS} chain steps per call (got {}); split the chain; nothing ran",
@@ -81,6 +105,7 @@ pub(super) fn parse_delegate_mode(args: &Value) -> Result<DelegateMode, String> 
         .map(|(index, item)| DelegateTask {
             name: item.name.unwrap_or_else(|| format!("step {}", index + 1)),
             task: item.task,
+            role: item.role,
         })
         .collect();
     Ok(DelegateMode::Chain(steps))
@@ -89,12 +114,17 @@ pub(super) fn parse_delegate_mode(args: &Value) -> Result<DelegateMode, String> 
 struct ParsedItem {
     name: Option<String>,
     task: String,
+    role: DelegateRole,
 }
 
-fn task_list(value: Option<&Value>, field: &str) -> Result<Vec<ParsedItem>, String> {
+fn task_list(
+    value: Option<&Value>,
+    field: &str,
+    default_role: DelegateRole,
+) -> Result<Vec<ParsedItem>, String> {
     let Some(array) = value.and_then(Value::as_array) else {
         return Err(format!(
-            "delegate `{field}` must be an array of task strings or {{ \"task\": string, \"name\": string }} objects; nothing ran"
+            "delegate `{field}` must be an array of task strings or {{ \"task\": string, \"name\": string, \"role\": string }} objects; nothing ran"
         ));
     };
     if array.is_empty() {
@@ -114,6 +144,7 @@ fn task_list(value: Option<&Value>, field: &str) -> Result<Vec<ParsedItem>, Stri
                 return Ok(ParsedItem {
                     name: None,
                     task: task.to_string(),
+                    role: default_role,
                 });
             }
             let Some(object) = item.as_object() else {
@@ -123,7 +154,15 @@ fn task_list(value: Option<&Value>, field: &str) -> Result<Vec<ParsedItem>, Stri
             };
             let task = task_string(object.get("task"), &format!("{field}[{index}].task"))?;
             let name = name_string(object.get("name"));
-            Ok(ParsedItem { name, task })
+            let role = {
+                let item_role = object.get("role").filter(|value| !value.is_null());
+                if item_role.is_some() {
+                    parse_role(item_role, &format!("{field}[{index}].role"))?
+                } else {
+                    default_role
+                }
+            };
+            Ok(ParsedItem { name, task, role })
         })
         .collect()
 }

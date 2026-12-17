@@ -1045,24 +1045,29 @@ and the total is what survives a narrow frame:
 
 ```
 fleet 2 workers · 3 turns · ↑320 ↓80 · $0.03
-⏳ scout · 1 turn · ↑120 ↓30 · $0.01 · inspect the auth path ▸ read src/auth.rs
-✓ reviewer · 2 turns · ↑200 ↓50 · $0.02 · check the tests
+⏳ scout [scout] · 1 turn · ↑120 ↓30 · $0.01 · inspect the auth path ▸ read src/auth.rs
+✓ reviewer [worker] · 2 turns · ↑200 ↓50 · $0.02 · check the tests
 ```
 
 Each worker row carries its status icon (`⏳` running, `✓` done, `✗` failed,
-`⏹` aborted), role/name, turns, input/output tokens, cost, task, a
-**recent-tools ring**, and the live `▸ <current tool>` suffix while a call is
-in flight. The numbers are the child's own `usage`/`turn-start` events read from
-its `--mode json` stream, never an estimate; the rollup sums the same snapshot
-so the header and rows cannot disagree. A new turn or session starts with an
-empty fleet, so the previous turn's rows leave with it.
+`⏹` aborted), display name, the **role preset** in brackets (`scout`,
+`planner`, `reviewer`, `worker` — gh #409 §4.2), turns, input/output tokens,
+cost, task, a **recent-tools ring**, and the live `▸ <current tool>` suffix
+while a call is in flight. The `Ctrl+O` report carries `- role: <role>` beside
+the task. The role is the contract that governed the worker's prompt and tool
+allowlist (see `docs/usage.md`); the row and report state it so a reader can
+see what a worker was allowed to do. The numbers are the child's own
+`usage`/`turn-start` events read from its `--mode json` stream, never an
+estimate; the rollup sums the same snapshot so the header and rows cannot
+disagree. A new turn or session starts with an empty fleet, so the previous
+turn's rows leave with it.
 
 The **recent-tools ring** (gh #409 §4.2) is the one-line summary of the worker's
 tool history, taken from the same child `tool-call`/`tool-result` records the
 `Ctrl+O` report lists:
 
 ```
-⏳ scout · 4 turns · ↑120 ↓30 · $0.01 · inspect the auth path · ✓ grep · ✗ shell · ✓ write · +1 more ▸ read src/auth.rs
+⏳ scout [scout] · 4 turns · ↑120 ↓30 · $0.01 · inspect the auth path · ✓ grep · ✗ shell · ✓ write · +1 more ▸ read src/auth.rs
 ```
 
 - **Recent = the tail.** At most the last **3** calls (`RECENT_TOOLS_CAP`),

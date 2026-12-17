@@ -494,3 +494,55 @@ fn a_running_tool_in_the_ring_is_the_current_one() {
         "the current-call line leaves when the call settles:\n{plain}"
     );
 }
+
+// Verifies: gh #409 §4.2 - the fleet row and the Ctrl+O per-worker report
+// name the role preset, so a reader can see what a worker was allowed to do
+// (not only the display name it was given).
+#[test]
+fn the_fleet_row_and_report_name_the_role() {
+    let (mut chat, shared) =
+        chat_with_fleet(None::<fn(&str) -> Vec<(String, lca_protocol::WidgetTree)>>);
+    {
+        let mut fleet = lca_protocol::fleet::lock(&shared);
+        fleet.start_worker(
+            FleetWorker::new(
+                "c1",
+                "scout",
+                "inspect the auth path",
+                Some("delegate-a".to_string()),
+                Some(1),
+            )
+            .with_role("scout"),
+        );
+        fleet.start_worker(
+            FleetWorker::new(
+                "c2",
+                "second",
+                "check the tests",
+                Some("delegate-b".to_string()),
+                Some(2),
+            )
+            .with_role("reviewer"),
+        );
+    }
+    let plain = strip(&chat.fleet_lines(160));
+    assert!(
+        plain[1].contains("scout [scout]"),
+        "the worker row names its role: {}",
+        plain[1]
+    );
+    assert!(
+        plain[2].contains("second [reviewer]"),
+        "a different display name still shows its role: {}",
+        plain[2]
+    );
+
+    assert_eq!(chat.handle_key("\x0f"), crate::state::Action::Continue);
+    let expanded = strip(&chat.viewport(160, 80, 0)).join("\n");
+    assert!(
+        expanded.contains("Fleet reports (2 workers)")
+            && expanded.contains("- role: scout")
+            && expanded.contains("- role: reviewer"),
+        "the Ctrl+O reports name each worker's role:\n{expanded}"
+    );
+}

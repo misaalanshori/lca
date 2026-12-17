@@ -331,7 +331,10 @@ while [ "$(ls started.delegate-* 2>/dev/null | wc -l)" -lt 2 ] && [ "$n" -lt 100
 sleep 0.4
 printf '%s\n' '{"type":"tool-call","id":"t1","call_id":"t1","name":"read","arguments":"{\"path\":\"note.txt\"}","parent_call_id":null}'
 printf '%s\n' '{"type":"tool-result","id":"t1","call_id":"t1","status":"ok"}'
-printf '{"type":"text","content":"result for %s"}\n' "$prompt"
+case "$prompt" in
+  *alpha*) printf '%s\n' '{"type":"text","content":"result for alpha"}' ;;
+  *) printf '%s\n' '{"type":"text","content":"result for bravo"}' ;;
+esac
 printf '%s\n' '{"type":"usage","input":10,"output":5,"cost":0.01}'
 printf '%s\n' '{"type":"turn-end","status":"ok","stop_reason":"stop","truncated_session":false}'"#,
     );

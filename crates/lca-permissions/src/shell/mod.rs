@@ -203,6 +203,95 @@ pub fn workspace_scoped(command: &str, cwd: &Path, workspace: &Path) -> bool {
     workspace_scoped_on(command, cwd, workspace, cfg!(windows))
 }
 
+/// Git inspection subcommands a read-only role may run through the shell
+/// tool (gh #409 §4.2). Only reads refs, the index and workspace files; none
+/// moves history or reaches the network.
+const READ_ONLY_GIT_SUBCOMMANDS: &[&str] = &[
+    "diff",
+    "log",
+    "show",
+    "status",
+    "rev-parse",
+    "blame",
+    "ls-files",
+    "describe",
+    "diff-tree",
+];
+
+/// Flags that turn a read-only-looking git inspection into a write or an
+/// external program launch, or move the inspection outside the workspace.
+/// Refused in addition to `git_subcommand`'s own `-c`/`--exec-path` refusal.
+const READ_ONLY_GIT_REFUSED: &[&str] = &[
+    "--output",
+    "--ext-diff",
+    "--textconv",
+    "--no-index",
+    "--open-files-in-pager",
+    "--show-signature",
+    "-C",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+    "--exec-path",
+    "--super-prefix",
+];
+
+/// Whether `command` is **one** read-only `git` inspection invocation
+/// (gh #409 §4.2): no shell operators, substitutions, redirections, global
+/// path redirection, or write/external-program flags.
+///
+/// Used by the `reviewer` delegate role's child (`LCA_READ_ONLY_SHELL`).
+/// Deliberately narrower than git itself: a command git would prove harmless
+/// but this table cannot classify is refused rather than assumed.
+pub fn read_only_git(command: &str) -> bool {
+    read_only_git_on(command, cfg!(windows))
+}
+
+/// [`read_only_git`] with the platform rule as a parameter (gh #630's test
+/// shape): the Windows `%` expansion is reachable from both platform jobs.
+fn read_only_git_on(command: &str, windows: bool) -> bool {
+    if command.trim().is_empty() {
+        return false;
+    }
+    if command.contains('`')
+        || command.contains("<(")
+        || command.contains(">(")
+        || command.contains('$')
+        || (windows && carries_cmd_expansion(command))
+    {
+        return false;
+    }
+    let parts = segments(command, windows);
+    if parts.len() != 1 {
+        return false;
+    }
+    let toks = tokens(&parts[0], windows);
+    if toks.first().map(String::as_str) != Some("git") {
+        return false;
+    }
+    // A redirection is a write, even inside the workspace.
+    for (index, token) in toks.iter().enumerate() {
+        if redirection_target(token, toks.get(index + 1)).is_some() {
+            return false;
+        }
+    }
+    let args = &toks[1..];
+    let Some(sub) = git_subcommand(args) else {
+        return false;
+    };
+    if !READ_ONLY_GIT_SUBCOMMANDS.contains(&sub) {
+        return false;
+    }
+    for token in args {
+        let flag = token.split_once('=').map(|(head, _)| head).unwrap_or(token);
+        if READ_ONLY_GIT_REFUSED.contains(&flag) {
+            return false;
+        }
+    }
+    true
+}
+
 /// [`workspace_scoped`] with the platform rule as a parameter (gh #630).
 ///
 /// On Windows a command reaches a `cmd` wrapper - the shell ladder writes a

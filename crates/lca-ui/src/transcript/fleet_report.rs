@@ -16,12 +16,19 @@ use crate::theme::Theme;
 /// The Markdown source for one worker's report.
 pub(crate) fn worker_markdown(worker: &FleetWorker) -> String {
     let mut lines = Vec::new();
+    let role = single_line(&worker.role);
+    let role = if role.trim().is_empty() {
+        "worker".to_string()
+    } else {
+        role
+    };
     lines.push(format!(
         "### {} · {}",
         single_line(&worker.name),
         worker.status.word()
     ));
     lines.push(String::new());
+    lines.push(format!("- role: {role}"));
     lines.push(format!("- task: {}", single_line(&worker.task)));
     lines.push(format!(
         "- status: {} · {} · ↑{} ↓{} · {}",

@@ -68,6 +68,9 @@ pub struct FleetWorker {
     pub id: String,
     /// The short role/name shown in the row (default `worker`).
     pub name: String,
+    /// The built-in role preset that governed this worker's tools and prompt
+    /// (gh #409 §4.2): `scout`, `planner`, `reviewer` or `worker`.
+    pub role: String,
     /// The task text (one line in the row).
     pub task: String,
     /// Running, done, failed or aborted.
@@ -103,6 +106,7 @@ impl FleetWorker {
         FleetWorker {
             id: id.into(),
             name: name.into(),
+            role: "worker".to_string(),
             task: task.into(),
             status: FleetStatus::Running,
             turns: 0,
@@ -114,6 +118,14 @@ impl FleetWorker {
             summary: None,
             tool_history: Vec::new(),
         }
+    }
+
+    /// Attach the role preset's name so the footer row and the `Ctrl+O`
+    /// report say what the worker was allowed to do (gh #409 §4.2).
+    #[must_use]
+    pub fn with_role(mut self, role: impl Into<String>) -> Self {
+        self.role = role.into();
+        self
     }
 
     /// Record a top-level tool call (`tool-call`), marking it `running`.

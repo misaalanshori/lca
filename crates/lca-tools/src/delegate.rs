@@ -25,9 +25,11 @@ use crate::{CancelFlag, SessionEnv, ToolExecutor};
 
 mod plan;
 mod report;
+mod roles;
 
 use plan::{DelegateMode, DelegateTask, chain_prompt, parse_delegate_mode};
 use report::{MultiMode, WorkerOutcome, multi_result, single_result};
+use roles::DelegateRole;
 
 /// How much child text reaches the parent's context: enough to orient the
 /// parent, never the worker's whole transcript.
@@ -85,21 +87,26 @@ impl ToolExecutor {
             DelegateMode::Single(task) => {
                 let worker_id = call.call_id.clone();
                 let session_id = fresh_session_id();
+                let role = task.role;
                 {
                     let mut fleet = lock_fleet(&fleet);
-                    fleet.start_worker(FleetWorker::new(
-                        worker_id.clone(),
-                        task.name.clone(),
-                        task.task.clone(),
-                        Some(session_id.clone()),
-                        None,
-                    ));
+                    fleet.start_worker(
+                        FleetWorker::new(
+                            worker_id.clone(),
+                            task.name.clone(),
+                            task.task.clone(),
+                            Some(session_id.clone()),
+                            None,
+                        )
+                        .with_role(role.name()),
+                    );
                 }
                 let launch = WorkerLaunch {
                     index: 0,
                     worker_id,
                     name: task.name,
-                    prompt: task.task,
+                    prompt: role.prompt(&task.task),
+                    role,
                     session_id,
                 };
                 let outcome =
@@ -122,6 +129,7 @@ struct WorkerLaunch {
     worker_id: String,
     name: String,
     prompt: String,
+    role: DelegateRole,
     session_id: String,
 }
 
@@ -140,18 +148,23 @@ async fn parallel_delegate(
     for (index, task) in tasks.into_iter().enumerate() {
         let worker_id = format!("{}-{}", call.call_id, index + 1);
         let session_id = fresh_session_id();
-        rows.push(FleetWorker::new(
-            worker_id.clone(),
-            task.name.clone(),
-            task.task.clone(),
-            Some(session_id.clone()),
-            None,
-        ));
+        let role = task.role;
+        rows.push(
+            FleetWorker::new(
+                worker_id.clone(),
+                task.name.clone(),
+                task.task.clone(),
+                Some(session_id.clone()),
+                None,
+            )
+            .with_role(role.name()),
+        );
         launches.push(WorkerLaunch {
             index,
             worker_id,
             name: task.name,
-            prompt: task.task,
+            prompt: role.prompt(&task.task),
+            role,
             session_id,
         });
     }
@@ -233,22 +246,27 @@ async fn chain_delegate(
     for (index, task) in steps.into_iter().enumerate() {
         let worker_id = format!("{}-{}", call.call_id, index + 1);
         let session_id = fresh_session_id();
+        let role = task.role;
         {
             let mut fleet = lock_fleet(&fleet);
-            fleet.start_worker(FleetWorker::new(
-                worker_id.clone(),
-                task.name.clone(),
-                task.task.clone(),
-                Some(session_id.clone()),
-                None,
-            ));
+            fleet.start_worker(
+                FleetWorker::new(
+                    worker_id.clone(),
+                    task.name.clone(),
+                    task.task.clone(),
+                    Some(session_id.clone()),
+                    None,
+                )
+                .with_role(role.name()),
+            );
         }
-        let prompt = chain_prompt(&task.task, previous_summary.as_deref());
+        let prompt = role.prompt(&chain_prompt(&task.task, previous_summary.as_deref()));
         let launch = WorkerLaunch {
             index,
             worker_id,
             name: task.name.clone(),
             prompt,
+            role,
             session_id,
         };
         let outcome = run_worker(
@@ -320,6 +338,21 @@ async fn run_worker(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    // Gh #409 §4.2: the role's contract is enforced in the child through its
+    // own tool-selection predicate (`--tools ...`), and a read-only shell role
+    // narrows `shell` with the child-side env guard. Non-shell roles explicitly
+    // remove the guard so an ambient variable cannot restrict a worker.
+    for arg in launch.role.child_args() {
+        command.arg(arg);
+    }
+    match launch.role.child_env() {
+        Some((key, value)) => {
+            command.env(key, value);
+        }
+        None => {
+            command.env_remove(crate::READ_ONLY_SHELL_ENV);
+        }
+    }
     // The child sees the parent's session context (provider/model/thinking
     // identifiers, not secrets), so it runs the model the parent is on.
     if let Some(env) = &session_env {

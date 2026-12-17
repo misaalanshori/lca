@@ -167,33 +167,55 @@ out of the main context window.
 
 The tool accepts exactly one of three modes:
 
-- **Single** — `task` (plus optional `name`): one worker, the original shape.
-- **Parallel** — `tasks: [{ task, name? }, ...]` (or task strings): up to **4**
-  workers start at once, each with its own row and session id. The cap is
+- **Single** — `task` (plus optional `name` and `role`): one worker, the
+  original shape.
+- **Parallel** — `tasks: [{ task, name?, role? }, ...]` (or task strings): up to
+  **4** workers start at once, each with its own row and session id. The cap is
   checked before anything starts; each worker is a full child `lca` process
   with its own runtimes, so four keeps an 8 GB box responsive with the parent
   and editor alongside it. Split larger batches into multiple calls.
-- **Chain** — `chain: [{ task, name? }, ...]`: up to **8** steps run in order.
-  Each step after the first receives the previous worker's bounded summary as
-  input — put `{previous}` where it should be inserted, or it is appended under
-  `Previous step summary:`. A failed (or aborted) step stops the chain and the
-  parent result names the failed step and the steps that did not start; there
-  is no automatic retry, and the failed worker's session id is in the result
-  for `lca --resume`. The parent sees each started step's compact summary plus
-  the rollup.
+- **Chain** — `chain: [{ task, name?, role? }, ...]`: up to **8** steps run in
+  order. Each step after the first receives the previous worker's bounded
+  summary as input — put `{previous}` where it should be inserted, or it is
+  appended under `Previous step summary:`. A failed (or aborted) step stops the
+  chain and the parent result names the failed step and the steps that did not
+  start; there is no automatic retry, and the failed worker's session id is in
+  the result for `lca --resume`. The parent sees each started step's compact
+  summary plus the rollup.
+
+**Roles — a named contract.** `role` (top-level, or per task/step to mix roles
+in one fleet) picks one of four built-in presets; absent means `worker`, so
+existing calls are unchanged. The prompt and tool scope live together in
+`crates/lca-tools/src/delegate/roles.rs`; a caller cannot replace the role's
+instructions per call:
+
+| role | scope | tools | enforced how |
+|---|---|---|---|
+| `scout` | read-only exploration: inspect the workspace and return facts with file/line evidence | `read`, `list`, `glob`, `grep`, `skill` | child `--tools` allowlist (gh #622 predicate), no `shell` |
+| `planner` | read-only exploration plus the plan surface: answers with a `Plan:` line and numbered steps | `read`, `list`, `glob`, `grep`, `skill` | child `--tools` allowlist, no `shell` |
+| `reviewer` | read-only code review plus read-only git inspection (`git diff`, `git log`, `git show`, `git status`, `git rev-parse`, `git blame`, `git ls-files`, `git describe`, `git diff-tree`) | `read`, `list`, `glob`, `grep`, `skill`, `shell` (git inspection only) | child `--tools` allowlist plus the child-side read-only shell guard (`LCA_READ_ONLY_SHELL=1`); a non-git or redirecting shell command is refused |
+| `worker` | full default tool set, complete the task autonomously | the child's default built-ins (`read`, `write`, `edit`, `list`, `glob`, `grep`, `shell`, `skill`) | no role args (the default) |
+
+The role instruction is prepended to the child's task (`Role` contract first,
+then `Task:`), and the fleet row and the `Ctrl+O` report name the role
+(`scout [scout]`, `- role: reviewer`). `delegate` stays opt-in and is not
+inherited by a worker child. Not included in this slice: a per-role `model`
+override (pi's agent frontmatter has one) — model ids are provider-profile
+specific in LCA, so a child keeps the parent session's model.
 
 While workers run, their rows are live in the footer above the editor:
 
 ```
 fleet 2 workers · 3 turns · ↑320 ↓80 · $0.03
-⏳ scout · 1 turn · ↑120 ↓30 · $0.01 · inspect the project ▸ shell sleep 2
-✓ reviewer · 2 turns · ↑200 ↓50 · $0.02 · check the tests
+⏳ scout [scout] · 1 turn · ↑120 ↓30 · $0.01 · inspect the project ▸ shell sleep 2
+✓ reviewer [worker] · 2 turns · ↑200 ↓50 · $0.02 · check the tests
 ```
 
 The row shows the status icon (`⏳` running, `✓` done, `✗` failed, `⏹` aborted),
-the role/name you gave the task, the child's own turns, `↑` input / `↓` output
-tokens and cost (from its JSONL `usage` events, not an estimate), the task, a
-recent-tools ring, and `▸ <current tool>` while a call is in flight. The ring
+the name you gave the task, the role preset in brackets (`[scout]`), the
+child's own turns, `↑` input / `↓` output tokens and cost (from its JSONL
+`usage` events, not an estimate), the task, a recent-tools ring, and
+`▸ <current tool>` while a call is in flight. The ring
 shows the last three tools the worker called (`✓`/`✗`/`…`, coloured by the
 transcript's ok/error/running roles), drops older ones first when the row is
 narrow and counts them in `+N more`; the live `▸` line names the running ring
@@ -216,8 +238,6 @@ child's session id is recorded in the result and the row, so abandoned work is
 never lost — resume it with `lca --resume <child-session-id>`. Each child's
 usage is its own (`↑`/`↓` and cost on its row and summary); the parent
 session's own counters stay the parent's.
-
-Named as not implemented yet: role presets (`scout`/`planner`/…).
 
 ## Plan with the model
 

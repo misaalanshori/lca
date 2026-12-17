@@ -124,10 +124,15 @@ impl ToolExecutor {
             ),
             spec(
                 "delegate",
-                "Delegate work to worker agents with their own fresh sessions and isolated contexts. Workers run `lca --mode json` in this workspace and stream progress to the fleet rows; only a compact summary per worker returns here. Pass exactly one of `task` (single worker), `tasks` (parallel, up to 4 tasks all running at once), or `chain` (sequential, up to 8 steps; each step after the first receives the previous step's summary, and a failed step stops the chain). Include it in --tools to enable.",
+                "Delegate work to worker agents with their own fresh sessions and isolated contexts. Workers run `lca --mode json` in this workspace and stream progress to the fleet rows; only a compact summary per worker returns here. Pass exactly one of `task` (single worker), `tasks` (parallel, up to 4 tasks all running at once), or `chain` (sequential, up to 8 steps; each step after the first receives the previous step's summary, and a failed step stops the chain). Optional `role` picks a built-in contract (default `worker`): `scout`/`planner` are read-only (planner answers with a `Plan:` numbered-step plan), `reviewer` is read-only plus read-only git inspection through shell, `worker` has the full default tools. Include it in --tools to enable.",
                 serde_json::json!({
+                    "role": {
+                        "type": "string",
+                        "enum": ["scout", "planner", "reviewer", "worker"],
+                        "description": "Role preset for every worker in this call unless a task names its own (default: worker): scout/planner read-only, reviewer read-only plus read-only git inspection, worker full default tools",
+                    },
                     "task": {"type": "string", "description": "Single mode: the complete task for one worker; it sees nothing of this conversation unless the task says so"},
-                    "name": {"type": "string", "description": "Single mode: optional short role/name for the fleet row (default: worker)"},
+                    "name": {"type": "string", "description": "Single mode: optional short name for the fleet row (default: the role name)"},
                     "tasks": {
                         "type": "array",
                         "description": "Parallel mode: up to 4 tasks, each in its own worker and context, all running at once",
@@ -136,7 +141,8 @@ impl ToolExecutor {
                             "type": "object",
                             "properties": {
                                 "task": {"type": "string", "description": "The complete task for this worker"},
-                                "name": {"type": "string", "description": "Optional short role/name (default: worker N)"},
+                                "name": {"type": "string", "description": "Optional short name (default: <role> N)"},
+                                "role": {"type": "string", "enum": ["scout", "planner", "reviewer", "worker"], "description": "Optional per-task role override"},
                             },
                             "required": ["task"],
                         },
@@ -149,7 +155,8 @@ impl ToolExecutor {
                             "type": "object",
                             "properties": {
                                 "task": {"type": "string", "description": "The step task; may contain `{previous}` for the previous step's summary"},
-                                "name": {"type": "string", "description": "Optional short role/name (default: step N)"},
+                                "name": {"type": "string", "description": "Optional short name (default: step N)"},
+                                "role": {"type": "string", "enum": ["scout", "planner", "reviewer", "worker"], "description": "Optional per-step role override"},
                             },
                             "required": ["task"],
                         },
