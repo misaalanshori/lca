@@ -2,8 +2,6 @@
 
 #![forbid(unsafe_code)]
 
-use clap::Parser;
-
 fn main() {
     // gh #19: before anything is written, so a pipe whose reader has
     // already gone (`| head`, a pager closing) ends the process by signal

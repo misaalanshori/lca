@@ -241,6 +241,15 @@ pub enum Route {
         /// Session id.
         session: String,
     },
+    /// An unknown CLI verb shaped like an extension command (gh #171): run the
+    /// declared command through the registry's `command` table, the same
+    /// lookup the slash route uses.
+    External {
+        /// The registered command name (`<extension>.<command>`).
+        verb: String,
+        /// Everything after the verb, raw and in order.
+        argv: Vec<String>,
+    },
 }
 
 /// Flag combinations that contradict each other (#109, #111). `Some`
@@ -656,6 +665,11 @@ pub fn route_with(cli: &Cli, inv: &Invocation) -> Route {
         },
         Some(Command::Ext { cmd }) => Route::Ext(cmd.clone()),
         Some(Command::Auth { cmd }) => Route::Auth(cmd.clone()),
+        Some(Command::External(words)) => {
+            let verb = words.first().cloned().unwrap_or_default();
+            let argv = words.iter().skip(1).cloned().collect();
+            Route::External { verb, argv }
+        }
     }
 }
 
@@ -725,10 +739,6 @@ pub fn resolve_session(
 #[cfg(test)]
 mod tests {
     use super::*;
-    // `Cli::parse_from` needs the derive's trait in scope; it used to
-    // arrive through the crate root, which the `cli_args` split took with it.
-    use clap::Parser;
-
     fn route_of(args: &[&str]) -> Route {
         let cli = Cli::parse_from(args);
         route(&cli)
@@ -802,7 +812,6 @@ mod tests {
 #[cfg(test)]
 mod invocation_tests {
     use super::*;
-    use clap::Parser;
 
     fn invocation() -> Invocation {
         Invocation::default()
@@ -985,7 +994,6 @@ mod invocation_tests {
 #[cfg(test)]
 mod session_flag_tests {
     use super::*;
-    use clap::Parser;
 
     fn check(args: &[&str]) -> Option<String> {
         let cli = Cli::parse_from(args);

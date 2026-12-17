@@ -48,7 +48,10 @@ pub fn command_leaf() -> lca_protocol::CommandSpec {
 /// - `insert:<text>` - an editor edit;
 /// - `chain` - **two** effects in order, both applied (the order row's fixture);
 /// - `deploy` - a `confirm` gate and the message behind it (the stop row's), which
-///   is the pair a real `/deploy` command is made of.
+///   is the pair a real `/deploy` command is made of;
+/// - `echo:<text>` - a `show-widget` carrying the text verbatim, so a row can
+///   prove exactly which argument string reached the command (gh #171's CLI
+///   delegation delivers the joined CLI argv as that one string).
 pub fn invoke_command(
     argument: &str,
     turns: &[(String, String)],
@@ -72,9 +75,10 @@ pub fn invoke_command(
             CommandEffect::Confirm("conformance: deploy to production?".to_string()),
             CommandEffect::SendMessage("conformance deployed".to_string()),
         ],
-        text => match text.strip_prefix("insert:") {
-            Some(rest) => vec![CommandEffect::InsertText(rest.to_string())],
-            None => vec![CommandEffect::None],
+        text => match (text.strip_prefix("echo:"), text.strip_prefix("insert:")) {
+            (Some(rest), _) => vec![CommandEffect::ShowWidget(format!("echo:{rest}"))],
+            (None, Some(rest)) => vec![CommandEffect::InsertText(rest.to_string())],
+            (None, None) => vec![CommandEffect::None],
         },
     }
 }

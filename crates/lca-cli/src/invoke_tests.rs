@@ -153,7 +153,6 @@ fn no_tools_empties_and_no_flags_touch_nothing() {
 // switches, `-e` short).
 #[test]
 fn resource_flags_parse() {
-    use clap::Parser;
     let cli = crate::Cli::parse_from([
         "lca",
         "-e",

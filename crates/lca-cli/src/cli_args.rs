@@ -7,6 +7,57 @@ use clap::{Args, Parser, Subcommand};
 use crate::ext;
 use crate::version_static;
 
+impl Cli {
+    /// Parse the process arguments, splitting a namespaced extension command
+    /// verb off before clap (gh #171).
+    ///
+    /// Shadows [`clap::Parser::parse`] so every entry point gets the same
+    /// split: clap's own `external_subcommand` fallback can never fire while
+    /// the positional `messages` exists, because clap prefers positionals.
+    #[must_use]
+    pub fn parse() -> Cli {
+        Self::parse_from(std::env::args_os())
+    }
+
+    /// [`Cli::parse`] over an explicit argument iterator; shadows
+    /// [`clap::Parser::parse_from`].
+    #[must_use]
+    pub fn parse_from<I, T>(itr: I) -> Cli
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        match Self::try_parse_from(itr) {
+            Ok(cli) => cli,
+            Err(err) => err.exit(),
+        }
+    }
+
+    /// [`Cli::parse_from`] returning clap's errors; shadows
+    /// [`clap::Parser::try_parse_from`].
+    pub fn try_parse_from<I, T>(itr: I) -> Result<Cli, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let argv: Vec<std::ffi::OsString> = itr.into_iter().map(Into::into).collect();
+        if let Some(index) = crate::ext_cli::split_external(&argv) {
+            // Gh #171: everything from the verb on travels raw, so a flag
+            // after the verb is the command's argument, never lca's.
+            let words: Option<Vec<String>> = argv[index..]
+                .iter()
+                .map(|token| token.to_str().map(str::to_string))
+                .collect();
+            if let Some(words) = words {
+                let mut cli = <Cli as clap::Parser>::try_parse_from(argv[..index].iter().cloned())?;
+                cli.command = Some(Command::External(words));
+                return Ok(cli);
+            }
+        }
+        <Cli as clap::Parser>::try_parse_from(argv)
+    }
+}
+
 /// The parsed command line.
 #[derive(Parser, Debug)]
 #[command(
@@ -394,6 +445,11 @@ pub enum Command {
         #[arg(long)]
         changelog: bool,
     },
+    /// An unrecognised subcommand (gh #171): shaped like
+    /// `<extension>.<command>`, it delegates to that extension's `command`
+    /// world. Hidden from `--help`; the parser splits it off before clap.
+    #[command(external_subcommand)]
+    External(Vec<String>),
 }
 
 /// `lca auth ...`: pi's credential commands, minus the printers (gh

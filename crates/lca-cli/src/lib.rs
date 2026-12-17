@@ -42,6 +42,9 @@ pub mod debug;
 pub mod diagnostics;
 /// `lca doctor`: the diagnostics dump (gh #81).
 pub mod doctor;
+/// `lca <extension>.<command>`: an unknown CLI verb delegated to an installed
+/// extension's `command` world (gh #171).
+mod ext_cli;
 pub use diagnostics::{init_diagnostics, init_diagnostics_with_dir, rotate_log_if_oversized};
 mod dialog_wait;
 pub mod ext;

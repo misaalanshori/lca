@@ -17,6 +17,24 @@ use lca_ext_native::StatsSource;
 use lca_permissions::{GrantStore, SharedPrompt};
 use lca_provider::Provider;
 
+/// How many times this process has assembled the extension registry (gh #171's
+/// zero-cost row). Debug builds only: the count is a test seam, not telemetry.
+#[cfg(debug_assertions)]
+static ASSEMBLE_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Registry assemblies so far in this process (gh #171's zero-cost row).
+///
+/// A built-in subcommand must leave this at zero: only [`assemble`] increments
+/// it, and only the external-verb path (`lca <extension>.<command>`) calls
+/// that outside the run surfaces themselves. Debug builds only - release
+/// builds compile the seam out, so the shipped binary carries no counter.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+#[must_use]
+pub fn assemble_count() -> usize {
+    ASSEMBLE_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Build the registry: installed extensions, the native first-party set,
 /// the bundled provider, then this project's enablement rules.
 #[allow(clippy::too_many_arguments)] // one more explicit than a regroup: every arg is used once, at one call site.
@@ -36,6 +54,8 @@ pub(crate) fn assemble(
     Arc<lca_mcp::manager::McpManager>,
     Vec<String>,
 ) {
+    #[cfg(debug_assertions)]
+    ASSEMBLE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut registry = ExtensionRegistry::new();
     // gh #70: `--no-extensions` skips installed and built-in
     // extensions (providers still resolve, or the run cannot start).
