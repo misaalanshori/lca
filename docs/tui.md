@@ -342,6 +342,34 @@ dock notice naming the file and the parse error (or removal); the notice is
 not a transcript entry, and the next valid save clears it. `/reload` remains
 the manual path for theme names added or removed from the directory.
 
+## Copy: empty states name the next action, collections count (gh #397 slice 4)
+
+Every picker and manager list's empty branch comes from one catalogue,
+`crates/lca-ui/src/empty_states.rs`'s `EmptySurface`. An empty list never only
+states the absence: it names the next key or command - `No matching settings -
+esc clears the search`, `(no models available - /login signs in, /reload
+re-reads)`, `(no extensions available - /reload retries the catalog)`, `(no
+resources in this scope - tab switches scope, /reload re-reads)` - and the
+`EmptySurface::ALL` table is generated from that same declaration. The
+table-driven row `an_empty_picker_names_its_next_action` renders every surface;
+a source guard also refuses a renderer that invents raw `(no matches)`-style copy
+outside the catalogue.
+
+A collection-valued setting renders as `none` or `N configured`, never a blank,
+a raw join, or a one-off table spelling: `models.enabled`,
+`models.thinking_levels`, `personas`, `permissions.proposals`,
+`thinking.budgets`, and `extensions.catalogs` in `lca config` / the `/settings`
+fallback, and the `/scoped-models` checklist header's `none` / `N configured`
+summary (with the live cycle key, never a hardcoded chord).
+
+Setting descriptions state their **cost** where it matters (`may flicker`,
+`costs a summarization call`, `may spend tokens on idle refreshes`), their
+**scope** (`scope: global only`, or `scope: global; Tab sets this project's
+override` for an on/off row), and their **alternative** where one exists; key
+names inside descriptions come from the live `KeybindingsManager`, so rebinding
+`app.thinking.toggle` changes the text and unbinding it drops the clause rather
+than naming a dead chord.
+
 ## `/config`: resources grouped by owner and scope (gh #397 slice 3)
 
 `/config` is the one list of resources that live under `~/.lca` and the project's
@@ -562,7 +590,9 @@ question was about a row that is no longer on screen.
 An empty list names the **widening key** rather than only the absence: in the
 narrow scope `(no sessions in this folder - tab for all projects)`, and a query
 that matches nothing says `(no matches here - tab to search all projects)`. The wide
-scope, which has nowhere else to look, says so plainly instead.
+scope, which has nowhere else to look, says so and names the way out
+(`(no sessions in any project yet - esc closes)`; a query that matches nothing says
+`(no matches in any project - esc clears the search)`).
 
 A session from another project cannot be **opened** in place, so it is not: this
 run's workspace root, trust decision, permission store and shell were resolved at

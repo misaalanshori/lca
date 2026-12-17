@@ -90,8 +90,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Custom theme hot-reload (last-valid kept, non-destructive notice) | done | `saving_a_theme_file_repaints_without_a_restart`, `an_invalid_theme_save_keeps_the_last_valid_theme_and_names_the_error`, `the_next_valid_save_clears_the_notice`, `a_deleted_theme_file_keeps_the_last_valid_theme_and_says_so`, `a_theme_watch_does_not_outlive_the_session_or_a_theme_switch` | — |
 | Submenu close restores the opener row; `Esc` returns to the list | done | `close_submenu(SubmenuExit::opener(...))` and the wizard's `Esc` rows | — |
 | Optimistic row render before the disk write | done | `a_failed_write_is_not_hidden_by_the_optimistic_value`, `the_wizard_writes_through_the_shared_persist_path`, `a_failed_config_write_is_surfaced_by_the_optimistic_render` | — |
-| Descriptions state cost, scope, alternative, with live key names | partial | settings descriptions and `key_text()` exist; cost/scope/alternative wording is not systematic | `command_help_table.rs`, settings rows |
-| Actionable empty states and collection summaries | partial | "No matching settings" and "No model is active…" exist; `none`/`N configured` summaries not found | `chat_pickers.rs` |
+| Descriptions state cost, scope, alternative, with live key names | done | `a_setting_description_names_its_scope_and_its_live_key`, `a_description_states_cost_and_alternative_where_it_matters`; `setting_meta_with`/`setting_description` in `crates/lca-cli/src/tui/display.rs` | — |
+| Actionable empty states and collection summaries | done | `an_empty_picker_names_its_next_action`, `picker_empty_copy_lives_in_one_catalogue`, `a_collection_value_summarizes_as_none_or_counted`; `crates/lca-ui/src/empty_states.rs` | — |
 | Preview bursts reuse parsed tokens (no re-lex per cursor move) | done | `a_preview_burst_does_not_re_lex_the_transcript`; width-keyed late-paint layout cache (`transcript/paint.rs`) | — |
 | MCP manager rows (status, tool count, exposure, scope badges) | done | `the_tool_inspector_lists_every_tool_with_its_effective_exposure`, `the_exposure_picker_persists_through_the_verb_and_rereads_the_detail` | — |
 
@@ -197,10 +197,10 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   navigation) and the slice-3 commit (nested micro-costs, the hub download race
   and the MCP warning gate).
 - **Partial with a named next step** (the ones a brief can aim at directly):
-  #397's settings descriptions and actionable empty-state/collection summaries
-  (the resource manager, package grouping, pattern synthesis and untrusted
-  banner closed in the 2026-12-17 slice 3); #395's 2-line rows and colour coding.
-  **#407 is complete**: the animation budget, UI lifecycle leases, focus batons,
+  #395's 2-line rows and colour coding. **#397 is complete** (the copy slice
+  closed descriptions cost/scope/alternative with live key names, actionable
+  empty states and `none`/`N configured` collection summaries). **#407 is
+  complete**: the animation budget, UI lifecycle leases, focus batons,
   tool-renderer overrides, `!` interactive detector and the editor-component
   override all landed.
 

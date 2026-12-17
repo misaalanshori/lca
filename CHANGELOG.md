@@ -483,6 +483,19 @@ Dates are UTC.
   model's answer and no chrome.
 
 ### Changed
+- **Settings copy explains cost/scope/alternative with live keys, and empty
+  lists name the next action** (gh #397 slice 4). `/settings` rows append their
+  write scope (`scope: global only`, or `Tab sets this project's override` for
+  on/off rows), terse rows now state cost or alternative (`may flicker`, `may
+  spend tokens on idle refreshes`, yolo vs deny), and key names come from the
+  live keybindings manager (`app.thinking.toggle`, `app.thinking.save`,
+  `app.model.cycleForward`), so a rebind follows and an unbind drops the clause.
+  Every picker/manager empty branch lives in one `EmptySurface` catalogue and
+  names a next action (e.g. `No matching settings - esc clears the search`,
+  `(no models available - /login signs in, /reload re-reads)`); collection
+  values render as `none` or `N configured` instead of raw lists or one-off
+  spellings. Docs: `docs/tui.md`, `docs/configuration.md`,
+  `docs/backlog-state.md`.
 - **`webfetch`'s consent question no longer outlives its fetch** (gh #407 §4.4).
   `lca:host/net` gains `request-with-timeout`, so a caller's budget reaches the
   question: the host withdraws it at that instant instead of leaving a modal whose

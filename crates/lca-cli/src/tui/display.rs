@@ -248,14 +248,31 @@ fn model_label_for(provider: Option<&str>, model: Option<&str>) -> String {
 /// #235): the picker paints these, never the raw dotted key. New
 /// keys fall back to a title-cased last segment with no help, so an
 /// inventoried key is never blank.
+#[cfg(test)]
 pub(super) fn setting_meta(key: &str) -> (String, String) {
+    setting_meta_with(
+        key,
+        &lca_tui::engine::keybindings::KeybindingsManager::new(),
+    )
+}
+
+/// [`setting_meta`] with the **live** keybindings, so a description that names
+/// a chord follows a rebind instead of printing a dead default (gh #410).
+pub(super) fn setting_meta_with(
+    key: &str,
+    keybindings: &lca_tui::engine::keybindings::KeybindingsManager,
+) -> (String, String) {
     let known = |label: &str, description: &str| (label.to_string(), description.to_string());
+    let live = |action: &str| keybindings.display_keys(action);
     match key {
         "ui.theme" => known(
             "Theme",
             "Color palette: auto, dark, light, plain, system, or a file",
         ),
-        "ui.color" => known("Color", "SGR color output: auto or never"),
+        "ui.color" => known(
+            "Color",
+            "SGR color output: auto or never (never forces plain text for screen readers and pipelines)",
+        ),
         "ui.fullscreen" => known(
             "Display mode",
             "Terminal scrollback or app-owned fullscreen",
@@ -276,18 +293,37 @@ pub(super) fn setting_meta(key: &str) -> (String, String) {
             "Code border",
             "Fenced code frame: full, horizontal, or none",
         ),
-        "thinking" => known(
-            "Thinking effort",
-            "Reasoning effort level the model is asked for",
+        "thinking" => {
+            let save = live("app.thinking.save");
+            let clause = if save.is_empty() {
+                String::new()
+            } else {
+                format!("; {save} in the picker saves the default for new sessions")
+            };
+            known(
+                "Thinking effort",
+                &format!("Reasoning effort level the model is asked for{clause}"),
+            )
+        }
+        "ui.thinking" => {
+            let toggle = live("app.thinking.toggle");
+            let clause = if toggle.is_empty() {
+                String::new()
+            } else {
+                format!("; {toggle} toggles the latest run")
+            };
+            known(
+                "Thinking display",
+                &format!("Reasoning block display: snippet, full, or hidden{clause}"),
+            )
+        }
+        "permissions.mode" => known(
+            "Permissions",
+            "Approval mode for tool and network prompts (yolo auto-approves every prompt, but deny rules still deny)",
         ),
-        "ui.thinking" => known(
-            "Thinking display",
-            "Reasoning block display: snippet, full, or hidden",
-        ),
-        "permissions.mode" => known("Permissions", "Approval mode for tool and network prompts"),
         "compaction.enabled" => known(
             "Auto compaction",
-            "Compact context automatically when it fills",
+            "Compact context automatically when it fills (costs one summarization call when triggered)",
         ),
         "compaction.threshold" => known(
             "Compaction threshold",
@@ -305,19 +341,26 @@ pub(super) fn setting_meta(key: &str) -> (String, String) {
             "Exact interpreter path, winning over shell choice",
         ),
         "shell.command_prefix" => known("Shell prefix", "Prefix prepended to every shell command"),
-        "tool.timeout_seconds" => {
-            known("Shell timeout", "Shell command timeout in seconds when set")
-        }
-        "tool.result_limit_bytes" => {
-            known("Result limit", "Tool output cap before truncation marks")
-        }
-        "tool.max_iterations" => known("Max iterations", "Tool calls per turn; 0 is unlimited"),
-        "provider.retry_limit" => {
-            known("Retry limit", "Retry attempts on retryable network errors")
-        }
-        "tool.edit_requires_read" => {
-            known("Edit needs read", "Edits refuse without a prior fresh read")
-        }
+        "tool.timeout_seconds" => known(
+            "Shell timeout",
+            "Shell command timeout in seconds (unset: cancelable interactive, 120s backstop headless)",
+        ),
+        "tool.result_limit_bytes" => known(
+            "Result limit",
+            "Tool output cap before truncation marks (smaller saves context, may cut output)",
+        ),
+        "tool.max_iterations" => known(
+            "Max iterations",
+            "Tool calls per turn; 0 is unlimited (positive re-enables the runaway guard)",
+        ),
+        "provider.retry_limit" => known(
+            "Retry limit",
+            "Retry attempts on retryable network errors (0 disables retries)",
+        ),
+        "tool.edit_requires_read" => known(
+            "Edit needs read",
+            "Edits refuse without a prior fresh read (costs a read after external edits; off is pi parity)",
+        ),
         "ui.double_escape_action" => known(
             "Double escape",
             "What Esc Esc opens: tree, fork, or nothing",
@@ -351,23 +394,29 @@ pub(super) fn setting_meta(key: &str) -> (String, String) {
             "Show hardware cursor",
             "Show the terminal's own cursor too, for screen readers and magnifiers",
         ),
-        "images.auto_resize" => known("Auto resize", "Resize pasted images to fit"),
+        "images.auto_resize" => known(
+            "Auto resize",
+            "Resize pasted images to fit (saves tokens; may soften detail)",
+        ),
         "markdown.code_block_indent" => known("Code indent", "Prefix spaces on fenced code lines"),
         "markdown.mermaid" => known("Mermaid", "Mermaid diagram rendering mode"),
         "cache.noise_floor_tokens" => known(
             "Cache noise floor",
-            "Cache misses below this are not counted",
+            "Cache misses below this are not counted (lower reports smaller misses)",
         ),
         "cache.warming" => known(
             "Cache warming",
-            "Idle prompt-cache refresh: off, or idle past the TTL",
+            "Idle prompt-cache refresh: off, or idle past the TTL (may spend tokens on idle refreshes)",
         ),
         "cache.miss_notices" => known(
             "Cache miss notices",
             "Notice when a counted cache miss lands",
         ),
         "extensions.log_limit_bytes" => known("Extension log cap", "Extension log truncation size"),
-        "update.check" => known("Update check", "Daily background version check"),
+        "update.check" => known(
+            "Update check",
+            "Daily background version check (one network request a day)",
+        ),
         _ => {
             let label = key.rsplit('.').next().unwrap_or(key).replace('_', " ");
             let mut label: Vec<char> = label.chars().collect();
@@ -377,6 +426,28 @@ pub(super) fn setting_meta(key: &str) -> (String, String) {
             (label.into_iter().collect(), String::new())
         }
     }
+}
+
+/// The full description a settings row paints (gh #397 slice 4): the base
+/// description (with a rebind-aware live key name where it names a chord), plus
+/// the **scope** the row's write lands in. A boolean row's `project_override`
+/// adds the `Tab` project-file path; every other row writes the global file only.
+#[must_use]
+pub(super) fn setting_description(
+    key: &str,
+    keybindings: &lca_tui::engine::keybindings::KeybindingsManager,
+    project_override: bool,
+) -> String {
+    let (_, mut description) = setting_meta_with(key, keybindings);
+    if description.is_empty() {
+        return description;
+    }
+    description.push_str(if project_override {
+        " · scope: global; Tab sets this project's override"
+    } else {
+        " · scope: global only"
+    });
+    description
 }
 
 /// Pi's `fullscreenWheelScrollLines` presets
@@ -406,6 +477,13 @@ pub(super) fn settings_rows(
         let config =
             crate::load_config_flags(&ui.cwd, &crate::lock(&ui.grants), false, false, &ui.flags)
                 .unwrap_or_else(|_| crate::lock(&ui.config).clone());
+        // Gh #397 slice 4: descriptions carry live key names. Read the user
+        // keybindings on every row build, the same file the interface reloads
+        // its manager from, so a rebind reaches the help text.
+        let (keybinding_overrides, _) = crate::load_user_keybindings(&data);
+        let keybindings = lca_tui::engine::keybindings::KeybindingsManager::with_user_bindings(
+            keybinding_overrides,
+        );
         let resolved: std::collections::BTreeMap<String, (String, lca_config::MergeSource)> =
             config
                 .resolved()
@@ -461,7 +539,6 @@ pub(super) fn settings_rows(
                     .map(|(value, source)| (value.clone(), source.to_string()))
                     .unwrap_or_else(|| ("<unset>".to_string(), "default".to_string())),
             };
-            let (label, description) = setting_meta(key);
             // Gh #397: only a two-valued on/off row has a tri-state to show;
             // an enum or free-text key has no "off" for a project to mean.
             let project = {
@@ -476,6 +553,8 @@ pub(super) fn settings_rows(
                     _ => None,
                 }
             };
+            let label = setting_meta_with(key, &keybindings).0;
+            let description = setting_description(key, &keybindings, project.is_some());
             SettingRow {
                 section: section.to_string(),
                 key: key.to_string(),
@@ -624,6 +703,11 @@ pub(super) fn settings_rows(
         ]
     }))
 }
+
+// Gh #397 slice 4: description copy rows, split for the file ceiling.
+#[cfg(test)]
+#[path = "display_copy_tests.rs"]
+mod copy_tests;
 
 #[cfg(test)]
 mod tests {
