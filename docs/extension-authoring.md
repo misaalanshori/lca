@@ -671,6 +671,28 @@ the editor. `candidates` filters its own list by the typed prefix and names your
 extension as the row's provenance; `file` walks the workspace through the same walk
 the `@` trigger uses; an empty candidate list is legal and completes nothing.
 
+**The same command is also an `lca` subcommand (gh #171, slice 1).** Installing
+the extension registers the command under `<extension>.<name>` — the name the slash
+route knows it by — and the shell can run it:
+
+```sh
+lca <extension>.<name> [text...]
+```
+
+There is nothing extra to declare: the `command` world's `get-spec` name and
+`run` export are the whole surface. The CLI joins the words after the verb with
+single spaces and passes that one string as `run`'s `argument` (the WIT has no
+argv list, so shell quoting is flattened); flags after the verb are part of the
+argument, and `lca <verb> --help` is not a generated help page. The verb is
+resolved through the same registry command table the slash route uses, so the
+name must be a pure lowercase extension name, a dot, and a command name (letters,
+digits, `_`, `-`, `.`) to be reachable from the CLI, and an unknown verb is
+refused by name with the registered commands listed. A CLI call has no editor or
+session: `show-widget` prints to stdout, `none` is silent, and every other effect
+(`insert-text`, `submit-prompt`, `send-message`, `switch-session`, `set-model`,
+`confirm`) is refused by name with exit 2 — run the slash form in the interface
+for those. Built-in subcommands parse statically and never assemble the registry.
+
 The `hooks` world observes and intercepts the agent loop, one function per hook point: `pre-turn`, `pre-tool-use`, `post-tool-use`, `post-turn-end`, `attention-required`, and `session-close`. Two of them have power. The pre-tool hook returns allow, deny with a reason, or replace the call; a replaced call passes through the permission layer like any other call and is not fed back through the hooks, and a denial's reason is what the model sees, which is how a policy extension teaches a model what not to do. **A replacement may change the tool's name and its argument string and nothing else** (`tool-replacement { name, arguments }`, gh #622): the call id and the parent id belong to the model's request, and the host stamps them onto whatever runs. That is a shape, not a rule - a guest that tries to set a call id does not compile - because a replacement carrying its own id orphaned the call it replaced, and the next turn's read of that session log turned into a permanent provider `400`. Naming a *different* tool is allowed: the host re-checks the replacement's name through the same callability predicate the model's call went through, so a hook cannot reach a disabled or hidden tool, and the replacement is still subject to the permission prompt. The pre-turn hook receives the turn's text and may answer the reasoning effort **that turn** runs at (`on-pre-turn(prompt: string) -> option<string>`, ADR-0057): return a level (`minimal`…`max`, `off`) to override it for that turn, or `none` to keep the session's, which is what an observer does and what the trait's default body already answers. The session's own level never moves, the override reaches no log, and an unrecognised name is dropped and reported rather than forwarded to a provider. Changing effort busts prompt-cache affinity on several providers, so a boost is a deliberate decision, not a default. These six points are frozen: they keep their shapes.
 
 Eight more worlds opt in per point, each declared in the manifest:
@@ -1166,7 +1188,7 @@ The practical constraint in 0.1 is that Rust has the most complete tooling. Go, 
 
 ## Per-extension knobs are config keys, not CLI flags
 
-An extension cannot add a `--flag` or a keybinding (ADR-0044, gh #79): the CLI surface and the keymap are static, so `--help`, completions, and startup order never depend on what is installed. A knob the extension needs is a typed config key through the normal settings process — documented in `docs/configuration.md`, visible in `/settings`, file over env over flag. An action it needs is a slash command (the `command` world), and later an `lca <ext>` subcommand (gh #171). Ask for the key, not the flag.
+An extension cannot add a `--flag` or a keybinding (ADR-0044, gh #79): the CLI surface and the keymap are static, so `--help`, completions, and startup order never depend on what is installed. A knob the extension needs is a typed config key through the normal settings process — documented in `docs/configuration.md`, visible in `/settings`, file over env over flag. An action it needs is a slash command (the `command` world), which is also an `lca <extension>.<command>` subcommand (`docs/extension-authoring.md#other-worlds`, gh #171). Ask for the key, not the flag.
 
 ## Common mistakes
 

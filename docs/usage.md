@@ -798,6 +798,49 @@ typed into yet (`Ctrl+T` mints a session only on its first record), the hint nam
 the newest tab that *was* written, because naming nothing while your work sits on
 disk would be the same lie in the other direction.
 
+## Run an extension command from the shell
+
+An installed extension that exports the `command` world adds a CLI verb under
+its registered name, `<extension>.<command>` — the same namespaced name the
+slash command carries without the `/` (gh #171). One command per extension is
+the world's shape, so the words after the verb are its argument text:
+
+```sh
+lca conformance.probe chain      # runs the registered command `conformance.probe`
+lca conformance.probe echo:hi there   # its argument is "echo:hi there"
+```
+
+- **The reserved shape is `<extension>.<command>`.** The extension half must
+  match the manifest-name grammar (lowercase letters, digits, single hyphens)
+  and the command half starts with a letter or digit, so `Cargo.toml` or a
+  sentence starting with `fix` stays a positional message (`lca fix it` still
+  opens the interface with that message, #109). A lowercase dotted first word
+  is looked up as a verb and refused if no command has that name; to send one
+  as a message, pass it with `-p` or after `--` (`lca -- foo.rs`).
+- **The rest of the line is the command's argument.** The `command` world's
+  `run` takes one string, not an argv list, so the words after the verb are
+  joined with single spaces — including flags: `--help` after the verb is not
+  a generated help page, it is part of the argument string. Flags *before* the
+  verb stay LCA's own (`lca --offline conformance.probe chain`).
+- **One lookup, the slash route's own.** The verb is resolved against the
+  registry's command table — the names `/help` lists after the slash (a
+  provider's `<extension>.login|logout|usage` identity commands resolve too).
+  An unknown verb exits 2 with the verb and every command that does exist:
+  `error: no such command `nobody.here`; installed extension commands: ...; run
+  `lca --help` for built-in commands`. A command whose extension is disabled
+  names the extension and `lca ext enable <name>`. A bare built-in-slot name
+  (`stats` is a native first-party slot) is not a CLI verb: bare words are
+  messages.
+- **Only what a shell can run.** A CLI call has no editor or session, so a
+  `show-widget` effect prints to stdout (control characters neutralised) and
+  `none` does nothing; `insert-text`, `submit-prompt`, `send-message`,
+  `switch-session`, `set-model`, and `confirm` are refused by name with exit 2,
+  telling you to run `/<name>` in the interface instead.
+- **Built-ins pay nothing.** A built-in subcommand (`lca config`, `lca ext
+  list`, …) never assembles the extension registry; only the external-verb
+  path does. How an extension declares the command in the first place is in
+  [extension authoring](extension-authoring.md#other-worlds).
+
 ## Adjust the interface
 
 `/settings` edits the user-facing keys with the winning source

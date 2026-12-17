@@ -7,6 +7,24 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **An unknown CLI verb shaped like `<extension>.<command>` runs that
+  installed extension's `command` world** (gh #171 slice 1). `lca
+  conformance.probe chain` resolves the verb through the same registry command
+  table the slash route uses (`ExtensionRegistry::command_names` /
+  `invoke_command`) and invokes the guest with the remaining words joined into
+  the WIT's single `argument` string; `show-widget` prints to stdout and `none`
+  is silent, while effects that need the editor or session (`insert-text`,
+  `submit-prompt`, `send-message`, `switch-session`, `set-model`, `confirm`)
+  are refused by name with exit 2. An unknown verb is refused by name with
+  every registered extension command listed; a disabled extension's command
+  names `lca ext enable <extension>`. The reserved shape keeps #109 positional
+  messages intact (`lca fix it` is still a message; `--` or `-p` sends a dotted
+  word as one), flags before the verb stay LCA's and everything after it is the
+  command's argument, and `--help` does not advertise the fallback. Built-in
+  subcommands still parse statically and never assemble the extension registry
+  (proven by an in-process count row). The conformance fixture's command grew
+  an `echo:` arm and its committed component was rebuilt. Docs: `docs/usage.md`,
+  `docs/extension-authoring.md`, `docs/backlog-state.md`.
 - **`/config`: the resource manager groups resources by owning package and
   scope, and toggling a packaged file writes a synthesized filter rule** (gh #397
   slice 3). `/config` lists themes, skills, prompts, extensions and MCP servers
