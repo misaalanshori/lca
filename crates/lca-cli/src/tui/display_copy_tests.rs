@@ -24,9 +24,12 @@ fn rebound(action: &str, keys: &[&str]) -> KeybindingsManager {
 #[test]
 fn a_setting_description_names_its_scope_and_its_live_key() {
     let default = KeybindingsManager::new();
+    // macOS spells the modifier `option+t` (gh #410's display rule), so the
+    // expected text is the platform spelling, not a hardcoded `alt+t`.
+    let default_key = lca_tui::engine::keybindings::format_key_text("alt+t", false);
     let base = setting_description("ui.thinking", &default, false);
     assert!(
-        base.contains("alt+t"),
+        base.contains(&default_key),
         "the default binding reaches the description: {base}"
     );
     assert!(
@@ -44,14 +47,14 @@ fn a_setting_description_names_its_scope_and_its_live_key() {
         "a rebind reaches the description: {live}"
     );
     assert!(
-        !live.contains("alt+t"),
+        !live.contains(&default_key),
         "and the dead default does not: {live}"
     );
     assert!(live.contains("scope: global"), "{live}");
 
     let unbound = setting_description("ui.thinking", &rebound("app.thinking.toggle", &[]), false);
     assert!(
-        !unbound.contains("alt+t") && !unbound.contains("toggles"),
+        !unbound.contains(&default_key) && !unbound.contains("toggles"),
         "an unbound action drops the key clause rather than printing a dead chord: {unbound}"
     );
 
