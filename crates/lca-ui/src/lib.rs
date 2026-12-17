@@ -30,6 +30,8 @@ mod chat_commands;
 // Gh #407 §4.4: the composer-row override (editor-component world).
 mod chat_composer;
 mod chat_confirm;
+// Gh #397 slice 3: the `/config` resource manager vocabulary and overlay.
+mod chat_config;
 mod chat_ext_commands;
 mod chat_extman;
 mod placements;
@@ -139,6 +141,10 @@ pub mod transcript;
 pub mod ui_state;
 
 pub use chat::{Chat, PendingMessage};
+pub use chat_config::{
+    ConfigData, ListConfig, PersistResourceRule, ResourceKind, ResourceRow, ResourceRuleWrite,
+    ResourceScope, ScopeResources,
+};
 pub use chat_extman::{
     ExtensionManager, ListManaged, ManagedData, ManagedEntry, SetManagedStrategy, ToggleManaged,
 };

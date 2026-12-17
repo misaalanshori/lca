@@ -653,6 +653,19 @@ impl Ui {
                     current_manager(&mcp).cancel_sign_in(server);
                 }) as lca_ui::McpCancelSignIn)
             },
+            // Gh #397 slice 3: `/config` reads local resource trees and writes
+            // one selection file synchronously; the host side is `resources.rs`.
+            list_config: {
+                let ui = self.clone();
+                Some(Arc::new(move || ui.config_resources()) as lca_ui::ListConfig)
+            },
+            persist_resource_rule: {
+                let data = self.data.clone();
+                let cwd = self.cwd.clone();
+                Some(Arc::new(move |write: &lca_ui::ResourceRuleWrite| {
+                    crate::ext::persist_resource_rule(&data, &cwd, write)
+                }) as lca_ui::PersistResourceRule)
+            },
             // gh #3: the `/ext` manager reads local state (registry +
             // grant store + config), so every hook is synchronous.
             // Built beside the row assembly; assigned here.

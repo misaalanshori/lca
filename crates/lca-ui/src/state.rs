@@ -712,6 +712,12 @@ pub struct UiHooks {
     pub toggle_managed: Option<crate::chat_extman::ToggleManaged>,
     /// Pick the compaction strategy (gh #3).
     pub set_managed_strategy: Option<crate::chat_extman::SetManagedStrategy>,
+    /// `/config`: resources grouped by owner and scope (gh #397 slice 3).
+    pub list_config: Option<crate::chat_config::ListConfig>,
+    /// `/config`: persist one synthesized resource rule in a scope's config
+    /// file (gh #397 slice 3). Absent means the manager refuses toggles rather
+    /// than pretending one landed.
+    pub persist_resource_rule: Option<crate::chat_config::PersistResourceRule>,
     /// Pre-parse markdown transforms in registration order (gh #12),
     /// collected by the host from native extensions. Empty by default -
     /// no consumer, no rewriting.

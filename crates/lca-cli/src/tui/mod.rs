@@ -55,6 +55,8 @@ mod prompt_dialogs;
 pub(in crate::tui) use prompt_dialogs::{SessionDialogs, SessionPrompt};
 // Gh #543: `/reload` and the `ui.json` flag it re-reads.
 mod reload;
+// Gh #397 slice 3: `/config`'s host inventory and rule writer.
+mod resources;
 mod runner;
 mod session_hooks;
 pub mod startup;

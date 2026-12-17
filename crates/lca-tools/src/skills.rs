@@ -74,6 +74,9 @@ pub struct ResourceSelection {
     include: Vec<String>,
     exclude: Vec<String>,
     exclude_globs: Vec<globset::GlobMatcher>,
+    /// The `!` rules in the order they parsed, so a hidden row can name the
+    /// original pattern (a matcher cannot be printed back).
+    exclude_glob_rules: Vec<String>,
 }
 
 /// Parse rule strings; `Err` names the bad rule (the `ext config`
@@ -92,9 +95,12 @@ pub fn parse_resource_selection(rules: &[String]) -> Result<ResourceSelection, S
         match sigil {
             '+' => selection.include.push(path.to_string()),
             '-' => selection.exclude.push(path.to_string()),
-            '!' => selection.exclude_globs.push(
-                crate::glob_matcher(path).map_err(|err| format!("bad glob `{rule}`: {err}"))?,
-            ),
+            '!' => {
+                selection.exclude_globs.push(
+                    crate::glob_matcher(path).map_err(|err| format!("bad glob `{rule}`: {err}"))?,
+                );
+                selection.exclude_glob_rules.push(path.to_string());
+            }
             _ => {
                 return Err(format!(
                     "resource rule `{rule}` needs a `+`, `-`, or `!` prefix"
@@ -113,21 +119,34 @@ pub fn parse_resource_selection(rules: &[String]) -> Result<ResourceSelection, S
 /// Filters narrow the package manifest: they never expose a path
 /// the package does not ship.
 pub fn resource_allowed(selection: &ResourceSelection, path: &str) -> bool {
+    resource_hiding_rule(selection, path).is_none()
+}
+
+/// The rule string (sigil included) that keeps `path` from loading under
+/// `selection`, or `None` when it loads. The same predicate as
+/// [`resource_allowed`], read backwards so a `/config` row can say which
+/// pattern hid a resource instead of showing an unexplained absence.
+#[must_use]
+pub fn resource_hiding_rule(selection: &ResourceSelection, path: &str) -> Option<String> {
     fn under(rule: &str, path: &str) -> bool {
         path == rule || path.starts_with(&format!("{rule}/"))
     }
-    if selection.exclude.iter().any(|rule| under(rule, path))
-        || selection
-            .exclude_globs
-            .iter()
-            .any(|glob| glob.is_match(path))
+    if let Some(rule) = selection.exclude.iter().find(|rule| under(rule, path)) {
+        return Some(format!("-{rule}"));
+    }
+    for (rule, glob) in selection
+        .exclude_glob_rules
+        .iter()
+        .zip(&selection.exclude_globs)
     {
-        return false;
+        if glob.is_match(path) {
+            return Some(format!("!{rule}"));
+        }
     }
-    if selection.include.is_empty() {
-        return true;
+    if !selection.include.is_empty() && !selection.include.iter().any(|rule| under(rule, path)) {
+        return Some(format!("+{}", selection.include.join(" +")));
     }
-    selection.include.iter().any(|rule| under(rule, path))
+    None
 }
 
 /// Where a skill came from, for attribution.
@@ -813,5 +832,27 @@ mod tests {
         assert!(resource_allowed(&holed, "skills/b/SKILL.md"));
         let both = rules(&["+skills/a", "-skills/a/SKILL.md"]);
         assert!(!resource_allowed(&both, "skills/a/SKILL.md"));
+    }
+
+    // Verifies: gh #397 - the hiding rule keeps its sigil and text, so a
+    // `/config` row names the exact `-`/`!` entry that hid the resource (a
+    // matcher cannot be printed back), and an allowed path names none.
+    #[test]
+    fn a_hiding_rule_names_the_minus_and_bang_patterns() {
+        let holed = rules(&["-skills/a/SKILL.md", "!skills/tmp*/**"]);
+        assert_eq!(
+            resource_hiding_rule(&holed, "skills/a/SKILL.md").as_deref(),
+            Some("-skills/a/SKILL.md")
+        );
+        assert_eq!(
+            resource_hiding_rule(&holed, "skills/tmp-1/SKILL.md").as_deref(),
+            Some("!skills/tmp*/**")
+        );
+        assert_eq!(resource_hiding_rule(&holed, "skills/b/SKILL.md"), None);
+        let narrowed = rules(&["+skills/a"]);
+        assert_eq!(
+            resource_hiding_rule(&narrowed, "skills/b/SKILL.md").as_deref(),
+            Some("+skills/a")
+        );
     }
 }

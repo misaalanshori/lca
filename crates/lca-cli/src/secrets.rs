@@ -332,7 +332,7 @@ pub(crate) fn skills_roots(
     // dirs load. Unparseable rules fall back to unfiltered (the
     // `ext config` seam validates on write; hand edits that break
     // parsing must not break discovery).
-    let resource_selection = crate::ext::read_all_selections(cwd)
+    let resource_selection = crate::ext::read_all_selections_scoped(&data_dir(), cwd)
         .into_iter()
         .filter_map(|(name, rules)| {
             lca_tools::skills::parse_resource_selection(&rules)

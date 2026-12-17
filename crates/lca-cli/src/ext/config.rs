@@ -1,5 +1,5 @@
-//! Per-project package resource selection (gh #59, ceiling split
-//! from `ext.rs`): `.lca/extensions.toml` reads/writes and the `ext
+//! Package resource selection (gh #59, gh #397): `.lca/extensions.toml`
+//! and the global `~/.lca/extensions.toml` read/write shape plus the `ext
 //! config` show/set seam. `ext.rs` keeps the subcommand and dispatch.
 
 use super::not_installed;
@@ -13,9 +13,18 @@ fn selection_path(project: &std::path::Path) -> std::path::PathBuf {
     project.join(".lca").join("extensions.toml")
 }
 
-/// The raw rule strings for `name`, or empty when unfiltered.
-pub(crate) fn read_selection(project: &std::path::Path, name: &str) -> Vec<String> {
-    let text = std::fs::read_to_string(selection_path(project)).unwrap_or_default();
+/// The global-scope selection file (gh #397): `~/.lca/extensions.toml`, the
+/// same `[extensions."<name>"] resources` shape as the project file. The
+/// `/config` resource manager writes here in its global scope; the project
+/// file overrides one package's rules wholesale when it names that package.
+pub(crate) fn user_selection_path(data: &std::path::Path) -> std::path::PathBuf {
+    data.join("extensions.toml")
+}
+
+/// The raw rule strings for `name` in one selection file, or empty when
+/// unfiltered.
+fn read_selection_at(path: &std::path::Path, name: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
     if text.trim().is_empty() {
         return Vec::new();
     }
@@ -38,12 +47,17 @@ pub(crate) fn read_selection(project: &std::path::Path, name: &str) -> Vec<Strin
         .unwrap_or_default()
 }
 
-/// Every package's raw rule strings for a project (gh #59): the map
-/// the skill roots builder parses into selections.
-pub(crate) fn read_all_selections(
-    project: &std::path::Path,
+/// The raw rule strings for `name` in the project file, or empty when
+/// unfiltered.
+pub(crate) fn read_selection(project: &std::path::Path, name: &str) -> Vec<String> {
+    read_selection_at(&selection_path(project), name)
+}
+
+/// Every package's raw rule strings in one selection file.
+fn read_all_selections_at(
+    path: &std::path::Path,
 ) -> std::collections::BTreeMap<String, Vec<String>> {
-    let text = std::fs::read_to_string(selection_path(project)).unwrap_or_default();
+    let text = std::fs::read_to_string(path).unwrap_or_default();
     if text.trim().is_empty() {
         return Default::default();
     }
@@ -67,6 +81,115 @@ pub(crate) fn read_all_selections(
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Every package's effective rule strings for a project (gh #397): the
+/// global file first, then the project file overrides any package it names.
+/// This is the map the skill roots builder parses into selections.
+pub(crate) fn read_all_selections_scoped(
+    data: &std::path::Path,
+    project: &std::path::Path,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    scope_selections(lca_ui::ResourceScope::Project, data, project)
+}
+
+/// The effective per-package rule map one `/config` scope sees (gh #397): the
+/// global file alone in global scope, or the project file layered over it per
+/// package in project scope.
+pub(crate) fn scope_selections(
+    scope: lca_ui::ResourceScope,
+    data: &std::path::Path,
+    project: &std::path::Path,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut selections = read_all_selections_at(&user_selection_path(data));
+    if scope == lca_ui::ResourceScope::Project {
+        selections.extend(read_all_selections_at(&selection_path(project)));
+    }
+    selections
+}
+
+/// Write one package's resource rule list into one selection file, atomic
+/// temp-then-rename so a partial file never replaces a working one (gh #397).
+/// Rules are validated by the one shared parser before anything is written.
+pub(crate) fn write_selection_rules(
+    path: &std::path::Path,
+    name: &str,
+    filters: &[String],
+) -> Result<(), String> {
+    lca_tools::skills::parse_resource_selection(filters)?;
+    let mut value: toml::Value = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
+    if !value.is_table() {
+        value = toml::Value::Table(Default::default());
+    }
+    let Some(table) = value.as_table_mut() else {
+        return Err("selection file is not a TOML table".to_string());
+    };
+    let extensions = table
+        .entry("extensions".to_string())
+        .or_insert_with(|| toml::Value::Table(Default::default()));
+    if !extensions.is_table() {
+        *extensions = toml::Value::Table(Default::default());
+    }
+    let Some(extensions) = extensions.as_table_mut() else {
+        return Err("selection file is not a TOML table".to_string());
+    };
+    extensions.insert(
+        name.to_string(),
+        toml::Value::Table(
+            [(
+                "resources".to_string(),
+                toml::Value::Array(
+                    filters
+                        .iter()
+                        .map(|rule| toml::Value::String(rule.clone()))
+                        .collect(),
+                ),
+            )]
+            .into_iter()
+            .collect(),
+        ),
+    );
+    let text = toml::to_string_pretty(&value).map_err(|err| err.to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|err| format!("{}: {err}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// Replace one target rule and return the package's new rule list: any
+/// previous rule for the same target (`+`/`-`/`!` text after the sigil) is
+/// dropped before the new rule is appended.
+fn set_rule_at(path: &std::path::Path, name: &str, target: &str, rule: &str) -> Result<(), String> {
+    let mut rules = read_selection_at(path, name);
+    rules.retain(|existing| {
+        existing
+            .strip_prefix(['+', '-', '!'])
+            .unwrap_or(existing.as_str())
+            != target
+    });
+    rules.push(rule.to_string());
+    write_selection_rules(path, name, &rules)
+}
+
+/// Toggle one packaged resource in the owning scope's selection file (gh
+/// #397): synthesize `-<path>` (or `+<path>` when enabling) using the existing
+/// `+`/`-`/`!` rule vocabulary, replacing a rule for the same target rather
+/// than accumulating duplicates. The UI hands over the scope and target.
+pub(crate) fn persist_resource_rule(
+    data: &std::path::Path,
+    project: &std::path::Path,
+    write: &lca_ui::ResourceRuleWrite,
+) -> Result<(), String> {
+    let path = match write.scope {
+        lca_ui::ResourceScope::Global => user_selection_path(data),
+        lca_ui::ResourceScope::Project => selection_path(project),
+    };
+    set_rule_at(&path, &write.package, &write.path, &write.rule)
 }
 
 /// Show or set one installed package's resource selection (gh #59):
@@ -96,7 +219,7 @@ pub(crate) fn config(tree: &InstallTree, name: &str, filters: &[String]) -> i32 
 
 /// Show (`filters` empty) or replace (`filters` given) one package's
 /// resource selection, validating rules before anything is written.
-/// The testable core of `ExtCmd::Config`: the project is injected.
+/// The testable core of [`ExtCmd::Config`]: the project is injected.
 pub(crate) fn config_in(project: &std::path::Path, name: &str, filters: &[String]) -> i32 {
     if filters.is_empty() {
         match read_selection(project, name) {
@@ -112,54 +235,8 @@ pub(crate) fn config_in(project: &std::path::Path, name: &str, filters: &[String
         }
         return crate::exit::OK;
     }
-    if let Err(err) = lca_tools::skills::parse_resource_selection(filters) {
-        eprintln!("error: {err}");
-        return crate::exit::USAGE;
-    }
     let path = selection_path(project);
-    let mut value: toml::Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(toml::Value::Table(Default::default()));
-    if !value.is_table() {
-        value = toml::Value::Table(Default::default());
-    }
-    let Some(table) = value.as_table_mut() else {
-        return crate::exit::INTERNAL;
-    };
-    let extensions = table
-        .entry("extensions".to_string())
-        .or_insert_with(|| toml::Value::Table(Default::default()));
-    if !extensions.is_table() {
-        *extensions = toml::Value::Table(Default::default());
-    }
-    let Some(extensions) = extensions.as_table_mut() else {
-        return crate::exit::INTERNAL;
-    };
-    extensions.insert(
-        name.to_string(),
-        toml::Value::Table(
-            [(
-                "resources".to_string(),
-                toml::Value::Array(
-                    filters
-                        .iter()
-                        .map(|rule| toml::Value::String(rule.clone()))
-                        .collect(),
-                ),
-            )]
-            .into_iter()
-            .collect(),
-        ),
-    );
-    let text = toml::to_string_pretty(&value).unwrap_or_default();
-    if let Some(parent) = path.parent()
-        && std::fs::create_dir_all(parent).is_err()
-    {
-        eprintln!("error: cannot write {}", path.display());
-        return crate::exit::INTERNAL;
-    }
-    match std::fs::write(&path, text) {
+    match write_selection_rules(&path, name, filters) {
         Ok(()) => {
             println!(
                 "{name}: {} resource rule{} set",
@@ -167,6 +244,12 @@ pub(crate) fn config_in(project: &std::path::Path, name: &str, filters: &[String
                 if filters.len() == 1 { "" } else { "s" }
             );
             crate::exit::OK
+        }
+        Err(err)
+            if err.contains("bad glob") || err.contains("needs a") || err.contains("empty") =>
+        {
+            eprintln!("error: {err}");
+            crate::exit::USAGE
         }
         Err(err) => {
             eprintln!("error: cannot write {}: {err}", path.display());

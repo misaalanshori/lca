@@ -21,7 +21,7 @@ mod manage;
 // The per-project resource-selection seam (gh #59): `read_all_selections` is
 // read crate-wide; `config` is dispatched through `install.rs`'s router rather
 // than from here. The test seam is imported by the rows themselves.
-pub(crate) use config::read_all_selections;
+pub(crate) use config::{persist_resource_rule, read_all_selections_scoped, scope_selections};
 
 /// The `lca ext ...` subcommands (SRDD command-line section).
 #[derive(clap::Subcommand, Debug, Clone, PartialEq, Eq)]
