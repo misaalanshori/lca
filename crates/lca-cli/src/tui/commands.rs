@@ -86,6 +86,7 @@ impl Ui {
             crate::lock(&self.grants).permission_mode() == lca_permissions::PermissionMode::Yolo;
         let (keybinding_overrides, keybinding_error) =
             crate::load_user_keybindings(&crate::data_dir());
+        let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
         let invoke_command: lca_ui::CommandInvoker =
             // Gh #123: the invoker answers with an **ordered plan**. A guest
             // command's plan is passed through untouched (the registry's table is
@@ -105,10 +106,15 @@ impl Ui {
                 &self.flags,
                 &self.cwd,
                 &crate::data_dir(),
+                trusted,
             ),
             themes: {
-                let dirs =
-                    crate::invoke::theme_extra_dirs(&self.flags, &self.cwd, &crate::data_dir());
+                let dirs = crate::invoke::theme_extra_dirs(
+                    &self.flags,
+                    &self.cwd,
+                    &crate::data_dir(),
+                    trusted,
+                );
                 lca_ui::theme::theme_names_all(&dirs)
             },
             initial_lines: self.initial_head.clone(),

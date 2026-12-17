@@ -588,14 +588,17 @@ pub fn check_resource_paths(
     Ok(())
 }
 
-/// The theme search dirs for a run (gh #70): explicit `--theme`
+/// The theme search dirs for a run (gh #70, gh #397): explicit `--theme`
 /// paths first (directories directly, files by their parent - both
-/// validated up front), then the configured themes dir unless
-/// `--no-themes` skipped it.
+/// validated up front), then the trusted project's `.lca/themes` (project
+/// beats user like the other project resources), then the user's configured
+/// themes dir unless `--no-themes` skipped it. An untrusted project's theme
+/// dir is never included (FR-PERM-9).
 pub fn theme_extra_dirs(
     flags: &crate::CliFlags,
     cwd: &std::path::Path,
     data_dir: &std::path::Path,
+    trusted: bool,
 ) -> Vec<std::path::PathBuf> {
     let mut dirs = Vec::new();
     for path in &flags.theme {
@@ -613,6 +616,9 @@ pub fn theme_extra_dirs(
         );
     }
     if !flags.no_themes {
+        if trusted {
+            dirs.push(cwd.join(".lca").join("themes"));
+        }
         dirs.push(lca_ui::theme::themes_dir(data_dir));
     }
     dirs

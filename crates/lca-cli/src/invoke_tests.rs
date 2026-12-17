@@ -474,3 +474,20 @@ fn delegate_is_selected_by_tools_flag_and_no_builtin_tools_switches_it_off() {
         "--exclude-tools subtracts it"
     );
 }
+
+// Verifies: gh #397 slice 3 - `.lca/themes` joins the theme search dirs only
+// for a trusted project, after explicit `--theme` dirs and before the user's
+// themes dir (project beats user, explicit beats both).
+#[test]
+fn project_themes_are_searched_only_when_trusted() {
+    let root = std::path::PathBuf::from("/tmp/lca-theme-dirs-test");
+    let flags = crate::CliFlags::default();
+    let data = root.join("data");
+    let trusted = crate::invoke::theme_extra_dirs(&flags, &root, &data, true);
+    assert_eq!(
+        trusted,
+        vec![root.join(".lca/themes"), lca_ui::theme::themes_dir(&data)]
+    );
+    let untrusted = crate::invoke::theme_extra_dirs(&flags, &root, &data, false);
+    assert_eq!(untrusted, vec![lca_ui::theme::themes_dir(&data)]);
+}

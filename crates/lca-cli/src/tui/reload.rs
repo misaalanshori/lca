@@ -129,6 +129,7 @@ impl Ui {
                 &self.flags,
                 &self.cwd,
                 &self.data,
+                trusted,
             )),
             key_bindings: bindings,
             keybinding_error: bindings_error,
