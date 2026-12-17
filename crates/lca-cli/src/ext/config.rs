@@ -235,6 +235,10 @@ pub(crate) fn config_in(project: &std::path::Path, name: &str, filters: &[String
         }
         return crate::exit::OK;
     }
+    if let Err(err) = lca_tools::skills::parse_resource_selection(filters) {
+        eprintln!("error: {err}");
+        return crate::exit::USAGE;
+    }
     let path = selection_path(project);
     match write_selection_rules(&path, name, filters) {
         Ok(()) => {
@@ -244,12 +248,6 @@ pub(crate) fn config_in(project: &std::path::Path, name: &str, filters: &[String
                 if filters.len() == 1 { "" } else { "s" }
             );
             crate::exit::OK
-        }
-        Err(err)
-            if err.contains("bad glob") || err.contains("needs a") || err.contains("empty") =>
-        {
-            eprintln!("error: {err}");
-            crate::exit::USAGE
         }
         Err(err) => {
             eprintln!("error: cannot write {}: {err}", path.display());
