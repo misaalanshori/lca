@@ -303,7 +303,12 @@ impl Chat {
             let counts = if query.is_empty() {
                 String::new()
             } else if self.search_matches.is_empty() {
-                "  (no matches)".to_string()
+                format!(
+                    "  {}",
+                    crate::empty_states::empty_state(
+                        crate::empty_states::EmptySurface::TranscriptSearchNoMatches
+                    )
+                )
             } else {
                 format!(
                     "  [{}/{}]",

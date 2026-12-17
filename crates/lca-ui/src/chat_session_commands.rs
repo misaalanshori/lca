@@ -252,7 +252,9 @@ impl Chat {
             .map(|list| list(ResumeScope::Current))
             .unwrap_or_default();
         if entries.is_empty() {
-            self.say("no sessions yet".to_string());
+            self.say(crate::empty_states::empty_state(
+                crate::empty_states::EmptySurface::ResumeOpenEmpty,
+            ));
         } else {
             self.world
                 .overlays

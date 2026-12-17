@@ -391,6 +391,18 @@ impl ScopedModelsPicker {
         }
     }
 
+    /// How many models are explicitly configured: `0` when every row is
+    /// checked (an all-checked selection persists as the empty `models.enabled`
+    /// scope, meaning no restriction), otherwise the checked count.
+    #[must_use]
+    pub fn configured_count(&self) -> usize {
+        if self.rows.is_empty() || self.checked.len() == self.rows.len() {
+            0
+        } else {
+            self.checked.len()
+        }
+    }
+
     /// Check every row, or clear the whole list when all are checked.
     pub fn toggle_all(&mut self) {
         if self.checked.len() == self.rows.len() {

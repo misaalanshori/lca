@@ -202,8 +202,8 @@ fn tree_navigator_folds_filters_and_selects_in_a_real_terminal() {
     session.send(&["f"]);
     let pane = session.wait_settled_for("(labeled-only)", pace.budget(10));
     assert!(
-        pane.contains("(no matches)"),
-        "nothing is bookmarked yet:\n{pane}"
+        pane.contains("no matches - f cycles the filter, esc closes"),
+        "nothing is bookmarked yet, and the copy names the next action:\n{pane}"
     );
 
     // Back to default, down to a row, Enter branches there in place.

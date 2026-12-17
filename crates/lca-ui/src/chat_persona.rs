@@ -112,7 +112,9 @@ impl Chat {
         };
         let personas = list();
         if personas.is_empty() {
-            self.say("no personas defined; add [personas.<name>] to your config".to_string());
+            self.say(crate::empty_states::empty_state(
+                crate::empty_states::EmptySurface::PersonasEmpty,
+            ));
             return;
         }
         let mut text = String::from("personas:\n");

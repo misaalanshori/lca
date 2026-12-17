@@ -14,6 +14,7 @@
 //! the room.
 
 use super::chat_mcp::{McpManager, McpScreen, STDERR_VIEW_ROWS, exposure_options, stderr_rows};
+use crate::empty_states::{EmptySurface, empty_state};
 
 /// The overlay's `(title, body, hint)` for the current screen.
 ///
@@ -55,7 +56,7 @@ fn list_screen(manager: &McpManager) -> (String, Vec<String>, String) {
     }
     body.push("  SERVERS".to_string());
     if manager.rows.is_empty() {
-        body.push("   (none configured)".to_string());
+        body.push(format!("   {}", empty_state(EmptySurface::McpNoServers)));
     }
     for (index, row) in manager.rows.iter().enumerate() {
         let cursor = if index == manager.selected { '>' } else { ' ' };
@@ -179,7 +180,7 @@ fn tools_screen(manager: &McpManager, server: &str) -> (String, Vec<String>, Str
         .unwrap_or_default();
     let mut body = vec![String::new()];
     if tools.is_empty() {
-        body.push("  (this server offers no tools)".to_string());
+        body.push(format!("  {}", empty_state(EmptySurface::McpNoTools)));
     }
     for (index, tool) in tools.iter().enumerate() {
         let cursor = if index == manager.tool_selected {

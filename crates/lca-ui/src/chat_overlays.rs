@@ -14,6 +14,7 @@ use crate::chat_pickers::{
     ThinkingPicker, TrustPicker,
 };
 use crate::chat_tree::TreePicker;
+use crate::empty_states::{EmptySurface, collection_summary, empty_state};
 use crate::resume::ResumePicker;
 use crate::state::PickerPrompt;
 
@@ -367,7 +368,7 @@ impl Chat {
                 String::new(),
             ];
             if picker.visible_len() == 0 {
-                body.push("  (no matches)".to_string());
+                body.push(format!("  {}", empty_state(EmptySurface::TreeNoMatches)));
             }
             // Gh #394: rows paint at their column budget (the box's inner
             // width less the cells the cursor prefix takes), so the pan and
@@ -439,20 +440,21 @@ impl Chat {
                 // empties" row). With `Tab` in the picker, "no sessions in this
                 // folder" now has an answer one key away, and saying so is the
                 // difference between an empty list and a dead end.
-                body.push(match (picker.query.trim().is_empty(), picker.scope) {
+                let surface = match (picker.query.trim().is_empty(), picker.scope) {
                     (true, crate::resume::ResumeScope::Current) => {
-                        "  (no sessions in this folder - tab for all projects)".to_string()
+                        EmptySurface::ResumeNoSessionsHere
                     }
                     (true, crate::resume::ResumeScope::All) => {
-                        "  (no sessions in any project yet)".to_string()
+                        EmptySurface::ResumeNoSessionsAnywhere
                     }
                     (false, crate::resume::ResumeScope::Current) => {
-                        "  (no matches here - tab to search all projects)".to_string()
+                        EmptySurface::ResumeNoMatchesHere
                     }
                     (false, crate::resume::ResumeScope::All) => {
-                        "  (no matches in any project)".to_string()
+                        EmptySurface::ResumeNoMatchesAnywhere
                     }
-                });
+                };
+                body.push(format!("  {}", empty_state(surface)));
             }
             // Gh #395 gap 1: the row's title comes from the tree painter, which
             // supplies the `│/├─/└─` prefix when the query is empty and the bare
@@ -558,8 +560,15 @@ impl Chat {
         // Gh #204: the `/scoped-models` checklist - checkbox + label +
         // context, pi's `scoped-models-selector` rows in our chrome.
         if let Some(picker) = self.world.overlays.get::<ScopedModelsPicker>() {
+            let cycle_key = self.keybindings.display_keys("app.model.cycleForward");
+            let cycle = if cycle_key.is_empty() {
+                String::new()
+            } else {
+                format!(" ({cycle_key})")
+            };
+            let summary = collection_summary(picker.configured_count());
             let mut body = vec![
-                "Toggle the quick-cycle rotation (Ctrl+P):".to_string(),
+                format!("Toggle the quick-cycle rotation{cycle}: {summary}"),
                 String::new(),
             ];
             for (row, item) in picker.rows.iter().enumerate() {
@@ -774,9 +783,11 @@ impl Chat {
             selected_body = header_rows + cursor.map_or(0, |at| at.0);
             if visible.is_empty() {
                 // Pi's empty state (`ConfigSelector`): the list says so
-                // rather than showing nothing, which would read as a
-                // rendering failure (gh #272 parity pass).
-                body.push("  No matching settings".to_string());
+                // rather than showing nothing, and names the clear key.
+                body.push(format!(
+                    "  {}",
+                    empty_state(EmptySurface::SettingsNoMatches)
+                ));
             }
             let mut section: &str = "";
             for (position, _raw, row) in visible.iter() {
@@ -867,8 +878,10 @@ impl Chat {
                 let frame = crate::separator::FRAMES
                     .get(picker.loading_frame % crate::separator::FRAMES.len());
                 body.push(format!("  {} Loading models…", frame.unwrap_or(&"…")));
+            } else if picker.models.is_empty() {
+                body.push(format!("  {}", empty_state(EmptySurface::ModelNoModels)));
             } else if picker.matches.is_empty() {
-                body.push("  (no matches)".to_string());
+                body.push(format!("  {}", empty_state(EmptySurface::ModelNoMatches)));
             }
             for (row, index) in picker.matches.iter().enumerate() {
                 let entry = &picker.models[*index];
@@ -952,8 +965,13 @@ impl Chat {
                 let frame = crate::separator::FRAMES
                     .get(hub.loading_frame % crate::separator::FRAMES.len());
                 body.push(format!("  {} Loading extensions…", frame.unwrap_or(&"…")));
+            } else if hub.rows.is_empty() {
+                body.push(format!("  {}", empty_state(EmptySurface::ExtensionsEmpty)));
             } else if hub.matches.is_empty() {
-                body.push("  (no matches)".to_string());
+                body.push(format!(
+                    "  {}",
+                    empty_state(EmptySurface::ExtensionsNoMatches)
+                ));
             }
             let mut last_section = String::new();
             for (row, index) in hub.matches.iter().enumerate() {
@@ -1096,25 +1114,7 @@ impl Chat {
             );
             return true;
         }
-        // Gh #397 slice 3: the `/config` resource manager, grouped by owning
-        // package and scope; disabled-via-pattern rows are painted dim with
-        // their pattern named.
-        if let Some(manager) = self
-            .world
-            .overlays
-            .get::<crate::chat_config::ConfigManager>()
-        {
-            let painted = crate::chat_config::config_overlay_body(manager, &self.theme);
-            self.picker_overlay(
-                viewport,
-                width,
-                height,
-                "config",
-                &painted.body,
-                "↑↓ move · enter toggle · tab scope · esc close",
-                &self.theme,
-                painted.selected,
-            );
+        if self.compose_config_overlay(viewport, width, height) {
             return true;
         }
         false

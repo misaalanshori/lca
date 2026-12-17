@@ -99,7 +99,12 @@ impl Chat {
             body.push(format!(" {marker} {option}"));
         }
         if modal.matches.is_empty() {
-            body.push(" (no matches)".to_string());
+            body.push(format!(
+                " {}",
+                crate::empty_states::empty_state(
+                    crate::empty_states::EmptySurface::DialogSelectNoMatches
+                )
+            ));
         }
         let selected =
             (!modal.matches.is_empty()).then(|| base + modal.selected.saturating_sub(start));

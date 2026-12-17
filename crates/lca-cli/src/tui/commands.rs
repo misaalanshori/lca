@@ -565,7 +565,10 @@ impl Ui {
         if skill_name.is_empty() {
             let skills = lca_tools::skills::collect(&roots);
             if skills.is_empty() {
-                return CommandEffect::ShowWidget("no skills installed".to_string());
+                return CommandEffect::ShowWidget(
+                    "no skills installed - add a SKILL.md under ~/.lca/skills/<name>/ or .lca/skills/<name>/"
+                        .to_string(),
+                );
             }
             let mut lines = vec!["Skills (load one with /skill:name):".to_string()];
             for skill in &skills {
@@ -1027,6 +1030,37 @@ mod tests {
         let config = config_with("lca-settings-theme", "");
         let text = settings_text(&config, None, Some("light"), None, None);
         assert!(text.contains("ui.theme = light [session]"), "{text}");
+    }
+
+    // Verifies: gh #397 slice 4 - a collection-valued setting renders as
+    // `none` or `N configured` (the two forms), never a blank, a raw list, or
+    // a one-off `N model(s)`/`<unset>` spelling.
+    #[test]
+    fn a_collection_value_summarizes_as_none_or_counted() {
+        let empty = config_with("lca-collection-none", "");
+        let text = settings_text(&empty, None, None, None, None);
+        assert!(
+            text.contains("models.enabled = none [default]"),
+            "an empty collection says none:\n{text}"
+        );
+        assert!(
+            text.contains("models.thinking_levels = none [default]"),
+            "every collection key uses the same form:\n{text}"
+        );
+
+        let configured = config_with(
+            "lca-collection-counted",
+            "models.enabled = [\"a\", \"b\"]\n[models.thinking_levels]\n\"m\" = [\"low\", \"high\"]\n",
+        );
+        let text = settings_text(&configured, None, None, None, None);
+        assert!(
+            text.contains("models.enabled = 2 configured [user file]"),
+            "a configured collection counts, not joins raw ids:\n{text}"
+        );
+        assert!(
+            text.contains("models.thinking_levels = 1 configured [user file]"),
+            "and the count form is uniform across collection keys:\n{text}"
+        );
     }
 }
 

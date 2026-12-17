@@ -449,7 +449,9 @@ impl Chat {
                 };
                 let entries = list();
                 if entries.is_empty() {
-                    self.say("no grants recorded for this project".to_string());
+                    self.say(crate::empty_states::empty_state(
+                        crate::empty_states::EmptySurface::GrantsEmpty,
+                    ));
                 } else {
                     self.world.overlays.set(crate::chat_pickers::GrantPicker {
                         entries,
@@ -680,7 +682,9 @@ impl Chat {
                 };
                 let rows = list();
                 if rows.is_empty() {
-                    self.say("no models to scope".to_string());
+                    self.say(crate::empty_states::empty_state(
+                        crate::empty_states::EmptySurface::ScopedModelsEmpty,
+                    ));
                 } else {
                     self.world
                         .overlays

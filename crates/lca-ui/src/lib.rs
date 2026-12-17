@@ -32,8 +32,10 @@ mod chat_composer;
 mod chat_confirm;
 // Gh #397 slice 3: the `/config` resource manager vocabulary and overlay.
 mod chat_config;
+// Gh #397 slice 4: the one empty-state and collection-summary copy catalogue.
 mod chat_ext_commands;
 mod chat_extman;
+pub mod empty_states;
 mod placements;
 // Gh #371 bug 3: who owns the IME anchor this frame.
 mod chat_fleet;
@@ -161,6 +163,7 @@ pub use chat_pickers::{RawIdx, VisibleIdx, VisibleRows};
 pub use chat_render::ClickOutcome;
 pub use collisions::{CollisionEntry, CollisionSummary};
 pub use copy_ladder::route_a_copy;
+pub use empty_states::{EmptySurface, collection_summary, empty_state};
 pub use ext_widgets::widget_lines;
 pub use footer::Footer;
 pub use lca_protocol::{QueuedMessage, SubmitMode, steer_queue};

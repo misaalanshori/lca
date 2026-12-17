@@ -4,6 +4,18 @@
 
 use super::*;
 
+/// A collection-valued setting's one-line summary (gh #397 slice 4): `none`
+/// when nothing is configured, otherwise `N configured` - never a blank, a raw
+/// join, or a table dump.
+#[must_use]
+pub fn collection_summary(count: usize) -> String {
+    if count == 0 {
+        "none".to_string()
+    } else {
+        format!("{count} configured")
+    }
+}
+
 impl Config {
     /// The active provider extension's name.
     pub fn provider(&self) -> &str {
@@ -450,37 +462,17 @@ impl Config {
             ),
             (
                 "models.enabled",
-                if self.models_enabled.is_empty() {
-                    "<all>".to_string()
-                } else {
-                    self.models_enabled.join(", ")
-                },
+                crate::collection_summary(self.models_enabled.len()),
             ),
             (
                 "models.thinking_levels",
-                if self.models_thinking_levels.is_empty() {
-                    "<unset>".to_string()
-                } else {
-                    format!("{} model(s)", self.models_thinking_levels.len())
-                },
+                crate::collection_summary(self.models_thinking_levels.len()),
             ),
             (
-                // Gh #412: a table key, so the inspector summarises it the way the
-                // other tables are summarised - the count, not the contents (a
-                // persona's instructions can be long, and `lca config` is a
-                // reference, not a transcript).
+                // Gh #397 slice 4: a collection-shaped value renders as `none`
+                // or `N configured`, never a raw list or a one-off table dump.
                 "personas",
-                if self.personas.is_empty() {
-                    "<unset>".to_string()
-                } else {
-                    let names: Vec<&str> = self
-                        .personas
-                        .available(true)
-                        .iter()
-                        .map(|(name, _, _)| *name)
-                        .collect();
-                    format!("{} persona(s): {}", names.len(), names.join(", "))
-                },
+                crate::collection_summary(self.personas.available(true).len()),
             ),
             (
                 "compaction.threshold",
@@ -670,29 +662,17 @@ impl Config {
             ),
             (
                 "permissions.proposals",
-                if self.permissions_proposals.is_empty() {
-                    "<empty>".to_string()
-                } else {
-                    format!("{} proposal(s)", self.permissions_proposals.len())
-                },
+                crate::collection_summary(self.permissions_proposals.len()),
             ),
             ("queue.steering_mode", self.queue_steering_mode.clone()),
             ("queue.follow_up_mode", self.queue_follow_up_mode.clone()),
             (
                 "thinking.budgets",
-                if self.thinking_budgets.is_empty() {
-                    "<unset>".to_string()
-                } else {
-                    format!("{} level(s)", self.thinking_budgets.len())
-                },
+                crate::collection_summary(self.thinking_budgets.len()),
             ),
             (
                 "extensions.catalogs",
-                if self.extensions_catalogs.is_empty() {
-                    "<unset>".to_string()
-                } else {
-                    format!("{} catalog(s)", self.extensions_catalogs.len())
-                },
+                crate::collection_summary(self.extensions_catalogs.len()),
             ),
         ]
         .into();

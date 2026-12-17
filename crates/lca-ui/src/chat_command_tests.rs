@@ -109,8 +109,8 @@ fn open_resume_picker_lists_sessions_or_says_none() {
     );
     assert_eq!(
         chat.last_notice().as_deref(),
-        Some("no sessions yet"),
-        "the empty case says so"
+        Some("no sessions yet - start a prompt to record one"),
+        "the empty case says so and names the next action"
     );
 }
 

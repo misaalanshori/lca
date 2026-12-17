@@ -1093,6 +1093,10 @@ mod extman_tests;
 #[path = "chat_config_tests.rs"]
 mod config_tests;
 
+// Gh #397 slice 4: empty-state and collection-summary copy.
+#[path = "chat_copy_tests.rs"]
+mod copy_tests;
+
 #[path = "chat_tab_tests.rs"]
 mod tab_tests;
 

@@ -282,7 +282,9 @@ impl Chat {
     /// Route a bare `/mcp` through the verb hook (the pre-modal path).
     pub(crate) fn mcp_verb_fallback(&mut self, argument: &str) -> Action {
         let Some(act) = self.world.options.hooks.mcp_action.clone() else {
-            self.say("no MCP servers configured (see the authoring guide)".to_string());
+            self.say(crate::empty_states::empty_state(
+                crate::empty_states::EmptySurface::McpNoServers,
+            ));
             return Action::Continue;
         };
         let mut words = argument.splitn(2, ' ');

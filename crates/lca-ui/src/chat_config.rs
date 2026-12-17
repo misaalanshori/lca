@@ -233,7 +233,10 @@ pub(crate) fn config_overlay_body(
     }
     if rows.is_empty() {
         body.push(String::new());
-        body.push("  no resources in this scope".to_string());
+        body.push(format!(
+            "  {}",
+            crate::empty_states::empty_state(crate::empty_states::EmptySurface::ConfigNoResources)
+        ));
         return ConfigOverlayBody {
             body,
             selected: None,
@@ -293,6 +296,33 @@ use crate::chat::Chat;
 use crate::state::Action;
 
 impl Chat {
+    /// Paint the `/config` resource manager over the viewport when it is open
+    /// (gh #397 slice 3): grouped by owning package and scope; disabled-via-
+    /// pattern rows are painted dim with their pattern named. Returns whether
+    /// this surface was painted.
+    pub(crate) fn compose_config_overlay(
+        &self,
+        viewport: &mut [String],
+        width: u16,
+        height: u16,
+    ) -> bool {
+        let Some(manager) = self.world.overlays.get::<ConfigManager>() else {
+            return false;
+        };
+        let painted = config_overlay_body(manager, &self.theme);
+        self.picker_overlay(
+            viewport,
+            width,
+            height,
+            "config",
+            &painted.body,
+            "↑↓ move · enter toggle · tab scope · esc close",
+            &self.theme,
+            painted.selected,
+        );
+        true
+    }
+
     /// Open `/config` over a synchronous host fetch.
     pub(crate) fn open_config_manager(&mut self) {
         let Some(list) = self.world.options.hooks.list_config.clone() else {

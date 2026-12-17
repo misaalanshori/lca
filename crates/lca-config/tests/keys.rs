@@ -195,27 +195,26 @@ url = "https://example.invalid/c.toml"
     // catalog count, so the row says something without printing a table.
     assert_eq!(
         resolved_value(&config, "thinking.budgets").map(|(v, _)| v),
-        Some("1 level(s)".to_string())
+        Some("1 configured".to_string())
     );
     assert_eq!(
         resolved_value(&config, "extensions.catalogs").map(|(v, _)| v),
-        Some("1 catalog(s)".to_string())
+        Some("1 configured".to_string())
     );
 }
 
-// Verifies: gh #272 acceptance 2 - the table-valued keys say `<unset>` when
-// empty rather than rendering an empty string, matching the existing
-// `models.thinking_levels` / `permissions.proposals` rows.
+// Verifies: gh #397 slice 4 - collection values say `none` when empty rather
+// than rendering a blank or a one-off table marker.
 #[test]
 fn an_unset_table_key_says_so() {
     let config = Config::defaults();
     assert_eq!(
         resolved_value(&config, "thinking.budgets").map(|(v, _)| v),
-        Some("<unset>".to_string())
+        Some("none".to_string())
     );
     assert_eq!(
         resolved_value(&config, "extensions.catalogs").map(|(v, _)| v),
-        Some("<unset>".to_string())
+        Some("none".to_string())
     );
     // `compaction.strategy` is an optional string and follows the same
     // `<>` convention the other optional rows use.
