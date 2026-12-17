@@ -86,7 +86,6 @@ fn pi_parity_session_tree_branches_in_file() {
 // RPC server answers, so this runs un-ignored as a green pin.
 #[test]
 fn pi_parity_rpc_mode_exists() {
-    use clap::Parser as _;
     let cli = lca_cli::Cli::try_parse_from(["lca", "--mode", "rpc", "hello"])
         .expect("pi's --mode flag parses");
     let _ = cli;

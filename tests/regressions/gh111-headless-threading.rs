@@ -5,7 +5,6 @@
 //! against the loopback mock.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
-use clap::Parser;
 use lca_cli::{Cli, Route, SessionSelector, route};
 
 fn parse(args: &[&str]) -> Cli {
