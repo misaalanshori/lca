@@ -28,6 +28,34 @@ The user file is **`~/.lca/config.toml`** on every platform (R7). Theme files li
 
 Environment variables use the `LCA_` prefix with the key uppercased and dots replaced by underscores, so `tool.timeout_seconds` is `LCA_TOOL_TIMEOUT_SECONDS`.
 
+## Resource selection files (gh #397)
+
+The `/config` resource manager and `lca ext config` share one per-package filter
+vocabulary. A package's selected resources are the array `resources` under
+`[extensions."<name>"]` in a scope's `extensions.toml`: global
+`~/.lca/extensions.toml` or project `<project>/.lca/extensions.toml`. The project
+file overrides the global file for any package it names; a package it does not
+name inherits the global selection.
+
+Rules name paths relative to the package's `resources/` bag (`skills/demo/SKILL.md`):
+
+- `+path` includes a file exactly or a directory subtree;
+- `-path` excludes the same shapes;
+- `!pattern` excludes glob matches (`*` stays in its segment).
+
+With no `+` rules everything loads unless a `-` or `!` rule hits; with `+` rules a
+path must sit under one, and exclusions still win. The loader checks these rules
+for packaged skill files (`.lca/extensions/<name>/resources/skills/<name>/SKILL.md`);
+the selection never exposes a path the package does not ship. `lca ext config
+<name>` shows or replaces the project file's rule list.
+
+`/config` writes the same vocabulary for the user: toggling a packaged resource
+off adds `-<path>` to the owning scope's file (global or project, chosen by `Tab`)
+and toggling it on replaces that target's rule with `+<path>` instead of
+accumulating duplicates. A row hidden by a rule is painted dimmed and names the
+rule (`off · -skills/demo/SKILL.md` or `!skills/tmp*`), and the write follows the
+same optimistic render and failed-write notice as `/settings` (gh #397 §4.3).
+
 ## Secret references (gh #218)
 
 TOML string values in either config file (and in `provider-presets.toml`) may reference secrets without containing them:

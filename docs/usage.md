@@ -303,8 +303,9 @@ prompt, a masked secret field, a confirm - swallows the pointer: a right click n
 pastes into the field behind it, and a click never toggles a card or moves the caret
 underneath. Its own buttons still answer. A picker is hit-tested instead, so a click on
 a row chooses it and a click outside closes the picker deliberately; the five
-panel-shaped ones (`/mcp` sign-in, the extension hub and manager, the install-consent
-step, a settings wizard) take the click rather than treating it as a cancel.
+panel-shaped ones (`/mcp` sign-in, the extension hub and manager, the `/config`
+resource manager, the install-consent step, a settings wizard) take the click
+rather than treating it as a cancel.
 `/settings` decides under `ui.double_escape_action`).
 
 Queued messages sit above the editor as `Steering:` and `Follow-up:`
@@ -432,7 +433,7 @@ everyday set:
 - `/reload` — re-read settings, extensions, themes, keys (restart for
   a changed `tui.editor.*` or `tui.input.*` binding; see
   [Configuration](configuration.md#key-bindings)).
-- `/settings`, `/theme`, `/fullscreen` — the interface itself.
+- `/settings`, `/config`, `/theme`, `/fullscreen` — the interface itself.
 - `/attach`, `/paste` — stage an image for the next message. `/paste` follows pi's
   ladder: a clipboard holding **copied files** pastes their paths (one per line,
   shell-quoted in `!` mode), then an image is staged, then plain text is inserted.
@@ -484,6 +485,7 @@ their own `/`-commands to the same menu.
 | `/changelog` | show the latest released changes |
 | `/clone [name]` | duplicate this session at its tip and switch |
 | `/compact` | summarize the session to free context |
+| `/config` | list resources by owner and scope; toggle packaged files with filters |
 | `/exit` | leave the interface (`/quit` is the same) |
 | `/export` | write the session out (add html for the transcript page) |
 | `/ext` | manage extensions (enable/disable, compaction strategy) |

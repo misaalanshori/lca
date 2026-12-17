@@ -7,6 +7,23 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`/config`: the resource manager groups resources by owning package and
+  scope, and toggling a packaged file writes a synthesized filter rule** (gh #397
+  slice 3). `/config` lists themes, skills, prompts, extensions and MCP servers
+  from `~/.lca` and the project's `.lca` in one overlay (`ConfigManager` on the
+  shared overlay stack and dialog shell), grouped under Built-in, User, Project
+  and each installed bundle's name + package version + source; `Tab` toggles the
+  global/project scope and group headers are skipped by the cursor. `Enter` on a
+  packaged resource queues `-<path>` (or `+<path>` when enabling) into the owning
+  scope's selection file (`~/.lca/extensions.toml` or `.lca/extensions.toml`),
+  replacing any rule for the same target in the existing `+`/`-`/`!` vocabulary;
+  the row flips optimistically and is re-fetched dimmed with the pattern that hid
+  it, while a failed write restores the row and surfaces the shared toast +
+  transcript notice. A project that is not trusted shows the #634 "not loaded
+  because this folder is not trusted" banner in project scope and its rows stay
+  off. The loader now reads both global and project selection files
+  (project overrides per package). Docs: `docs/tui.md`, `docs/configuration.md`,
+  `docs/usage.md`, `docs/extension-authoring.md`, `docs/backlog-state.md`.
 - **Built-in role presets for `delegate`** (gh #409 §4.2). `delegate` accepts
   `role: "scout" | "planner" | "reviewer" | "worker"` (absent = `worker`, so
   existing calls are unchanged), top-level or per task/step to mix roles in a

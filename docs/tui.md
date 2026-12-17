@@ -49,9 +49,9 @@ A modal **consumes the pointer**: a click, a right-click (a paste) or a wheel
 event lands on the question or is dropped. A picker is hit-tested instead - a
 click on an item row acts on that row (it selects before it confirms), a click on
 the box's chrome is swallowed, and a click outside the box is a deliberate
-dismiss. The five panel-shaped surfaces (`/ext`, the `/extensions` hub, the
-stepped wizard, install consent, the `/mcp` manager) follow the same rule; two of
-them are forms, so their whole box is chrome and the keys are the interface.
+dismiss. The six panel-shaped surfaces (`/ext`, `/config`, the `/extensions` hub,
+the stepped wizard, install consent, the `/mcp` manager) follow the same rule; two
+of them are forms, so their whole box is chrome and the keys are the interface.
 
 ## One frame for every modal, and one `finish()` (gh #407 §4.6)
 
@@ -245,8 +245,9 @@ it lands the reader *in* the target rather than merely on it - and the chain, no
 the memory, decides where they end up. A name that is not one of the rows moves
 nothing: guessing at the nearest row is a navigation nobody asked for. (No in-tree
 submenu chains yet; pi has no product caller for its own `navigateTo` either, so
-this is the contract a future chained submenu - the `/config` resource manager -
-uses. The theme pair submenu uses the plain close path above.)
+this is the contract a future chained submenu uses. The theme pair submenu uses
+the plain close path above; `/config` is its own overlay, not a `/settings`
+submenu.)
 
 **`Escape` climbs one level, and the list has its own two stages.** From inside a
 submenu, one `Escape` completes *the submenu* and returns to the list - it never
@@ -340,6 +341,41 @@ that was deleted - **keeps the last valid palette** and shows a non-destructive
 dock notice naming the file and the parse error (or removal); the notice is
 not a transcript entry, and the next valid save clears it. `/reload` remains
 the manual path for theme names added or removed from the directory.
+
+## `/config`: resources grouped by owner and scope (gh #397 slice 3)
+
+`/config` is the one list of resources that live under `~/.lca` and the project's
+`.lca`: themes, skills, prompts, extensions, and MCP servers. It is an overlay
+over the shared dialog shell (`OverlayKind::ConfigManager`) with the picker's
+`↑↓` / `enter` / `esc` keys; group headers are not selectable, so the cursor
+steps from one resource row to the next.
+
+Rows are grouped by owning package and scope:
+
+- **Built-in** (first-party themes and bundled extensions), **User** (global
+  top-level files), and **Project** (project top-level files);
+- **installed bundles** nest under their package header, which carries the
+  package name, its version, and its source (`demo-pack 1.2.3 · local:demo`),
+  with one row per packaged skill (`skills/<name>/SKILL.md`, named by the folder);
+- the scope marker says `scope: global` or `scope: project`; `Tab` toggles the
+  scope and the cursor clamps to the row it can still land on. Project scope
+  also lists installed bundles' rows filtered by the project's overrides, and a
+  project that is not trusted carries the #634 safety banner ("... not loaded
+  because this folder is not trusted") while its rows stay off.
+
+**Toggling a packaged row synthesizes the filter, never a hand-written glob**
+(gh #397 §2). `Enter` on a packaged resource writes `-<path>` into the owning
+scope's selection file (`~/.lca/extensions.toml` in global scope,
+`<project>/.lca/extensions.toml` in project scope; the existing `+`/`-`/`!`
+vocabulary), or `+<path>` when enabling; an existing rule for the same target is
+replaced rather than duplicated. The row flips on the frame the key landed on
+(the `/settings` optimistic path), and the re-fetch after the write paints it
+**dimmed with the pattern that hid it** (`off · -skills/demo/SKILL.md`), so a
+disappeared resource always names its reason. A failed write puts the row back
+and says why in the same toast plus transcript sentence `/settings` uses
+(`could not save ... (reason) - nothing changed`). Top-level resources are listed
+but not toggled by filters: their own files and pickers are their controls, so
+`Enter` on one says only packaged resources carry filter rules.
 
 ## `/resume`: one destructive question, and two ways to ask it (gh #395)
 

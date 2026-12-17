@@ -813,7 +813,7 @@ resources = ["provider-presets", "skills"]
 
 The installer refuses a kind the manifest does not declare and shows the counts at consent. A kind is the first segment of the resource's path inside the bag: a folder's name (`skills` for `resources/skills/<name>/SKILL.md`), and for a file sitting directly in `resources/` its whole file name — `resources/provider-presets.toml` declares `"provider-presets.toml"`. The host reads `resources/skills/<name>/SKILL.md` (standard Claude format) into the prompt with attribution; other kinds are the extension's own business.
 
-Per project, `lca ext config <name>` narrows which resources load (gh #59, pi's package resource narrowing): `+path` includes a file exactly or a directory subtree, `-path` excludes the same shapes, `!pattern` excludes glob matches (`*` stays in its segment). With no `+` rules everything loads unless a `-`/`!` rule hits; with `+` rules a path must sit under one. The selection persists in the project's `.lca/extensions.toml` and never exposes a path the package does not ship:
+Per project, `lca ext config <name>` or the `/config` resource manager narrows which resources load (gh #59, gh #397, pi's package resource narrowing): `+path` includes a file exactly or a directory subtree, `-path` excludes the same shapes, `!pattern` excludes glob matches (`*` stays in its segment). With no `+` rules everything loads unless a `-`/`!` rule hits; with `+` rules a path must sit under one. The selection persists in the project's `.lca/extensions.toml` (with a global `~/.lca/extensions.toml` that the project file overrides per package) and never exposes a path the package does not ship:
 
 ```
 lca ext config word-count            # show the current selection

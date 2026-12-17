@@ -84,12 +84,12 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Cycle lists union the current (custom) value; default stop removes the key | done | `a_custom_value_is_a_stop_on_its_own_cycle`, `the_default_stop_removes_the_key_rather_than_writing_a_value` | — |
 | Theme picker live preview + `Esc` restore | done | `theme_picker_previews_and_restores` | — |
 | Theme **pair** (single + per-mode) preview and mode switch in place | done | `the_theme_submenu_previews_a_pair_and_switches_modes_in_place`, `leaving_the_theme_submenu_without_choosing_rolls_back` | — |
-| `/config`-style resource manager: header-skipping, `Tab` global↔project, tri-state | done | `tab` handling in `chat_modal_keys.rs`, `the_cycle_writes_absent_then_explicit_values`, `cycling_back_to_inherit_restores_the_file_byte_for_byte` | — |
-| Resources grouped by owning package; `+`/`-` pattern synthesis for packaged files | absent | no package grouping or glob synthesis in `chat_extman.rs` | the resource manager |
-| Dimmed disabled-via-pattern rows, untrusted-project banner | partial | the tri-state row dims (`chat_overlays.rs`); the untrusted banner exists for skills/memory (gh #634) but not in the resource list | `chat_extman.rs` |
+| `/config` resource manager: grouped rows, header-skipping, `Tab` global↔project | done | `the_config_manager_lists_resources_grouped_by_owner_and_scope`, `toggling_a_packaged_resource_synthesizes_its_scope_rule` | — |
+| Resources grouped by owning package; `+`/`-` pattern synthesis for packaged files | done | `toggling_a_packaged_resource_writes_a_pattern_in_its_scope`, `a_global_toggle_writes_the_global_selection_file`; `crates/lca-cli/src/tui/resources.rs`, `crates/lca-ui/src/chat_config.rs` | — |
+| Dimmed disabled-via-pattern rows, untrusted-project banner | done | `a_disabled_via_pattern_row_is_dimmed_and_names_its_pattern`, `an_untrusted_projects_resources_show_the_banner_and_are_not_loaded` | — |
 | Custom theme hot-reload (last-valid kept, non-destructive notice) | done | `saving_a_theme_file_repaints_without_a_restart`, `an_invalid_theme_save_keeps_the_last_valid_theme_and_names_the_error`, `the_next_valid_save_clears_the_notice`, `a_deleted_theme_file_keeps_the_last_valid_theme_and_says_so`, `a_theme_watch_does_not_outlive_the_session_or_a_theme_switch` | — |
 | Submenu close restores the opener row; `Esc` returns to the list | done | `close_submenu(SubmenuExit::opener(...))` and the wizard's `Esc` rows | — |
-| Optimistic row render before the disk write | done | `a_failed_write_is_not_hidden_by_the_optimistic_value`, `the_wizard_writes_through_the_shared_persist_path` | — |
+| Optimistic row render before the disk write | done | `a_failed_write_is_not_hidden_by_the_optimistic_value`, `the_wizard_writes_through_the_shared_persist_path`, `a_failed_config_write_is_surfaced_by_the_optimistic_render` | — |
 | Descriptions state cost, scope, alternative, with live key names | partial | settings descriptions and `key_text()` exist; cost/scope/alternative wording is not systematic | `command_help_table.rs`, settings rows |
 | Actionable empty states and collection summaries | partial | "No matching settings" and "No model is active…" exist; `none`/`N configured` summaries not found | `chat_pickers.rs` |
 | Preview bursts reuse parsed tokens (no re-lex per cursor move) | done | `a_preview_burst_does_not_re_lex_the_transcript`; width-keyed late-paint layout cache (`transcript/paint.rs`) | — |
@@ -197,11 +197,12 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   navigation) and the slice-3 commit (nested micro-costs, the hub download race
   and the MCP warning gate).
 - **Partial with a named next step** (the ones a brief can aim at directly):
-  #397's package grouping and settings descriptions (the theme pairs,
-  preview-burst cache and custom-theme hot-reload rows closed in the 2026-12-15
-  slice); #395's 2-line rows and colour coding. **#407 is complete**: the
-  animation budget, UI lifecycle leases, focus batons, tool-renderer overrides,
-  `!` interactive detector and the editor-component override all landed.
+  #397's settings descriptions and actionable empty-state/collection summaries
+  (the resource manager, package grouping, pattern synthesis and untrusted
+  banner closed in the 2026-12-17 slice 3); #395's 2-line rows and colour coding.
+  **#407 is complete**: the animation budget, UI lifecycle leases, focus batons,
+  tool-renderer overrides, `!` interactive detector and the editor-component
+  override all landed.
 
 ## The next two, in order
 
