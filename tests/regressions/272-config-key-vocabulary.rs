@@ -128,9 +128,10 @@ url = "https://example.invalid/c.toml"
     }
 }
 
-// Verifies: gh #272 - a default-valued row still carries a usable display
-// value rather than an empty string, matching the convention the older rows
-// (`model`, `ui.theme`, `permissions.proposals`) established.
+// Verifies: gh #272 + gh #397 slice 4 - a default-valued row still carries a
+// usable display value rather than an empty string: optional scalar keys keep
+// the `<...>` placeholder convention, while collection-valued keys render the
+// `none` / `N configured` summary (never blank or a raw list).
 #[test]
 fn an_unset_row_shows_a_placeholder_not_an_empty_string() {
     let config = Config::defaults();
@@ -141,15 +142,23 @@ fn an_unset_row_shows_a_placeholder_not_an_empty_string() {
             .map(|(_, value, _)| value)
             .unwrap_or_else(|| panic!("`{key}` missing"))
     };
+    let strategy = value_of("compaction.strategy");
+    assert!(
+        strategy.starts_with('<') && strategy.ends_with('>'),
+        "`compaction.strategy` placeholder must be `<...>`-shaped, got {strategy:?}"
+    );
     for key in [
-        "compaction.strategy",
         "thinking.budgets",
         "extensions.catalogs",
+        "models.enabled",
+        "models.thinking_levels",
+        "personas",
+        "permissions.proposals",
     ] {
-        let value = value_of(key);
-        assert!(
-            value.starts_with('<') && value.ends_with('>'),
-            "`{key}` placeholder must be `<...>`-shaped, got {value:?}"
+        assert_eq!(
+            value_of(key),
+            "none",
+            "an unset collection `{key}` summarises as none"
         );
     }
 }
