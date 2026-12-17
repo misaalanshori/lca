@@ -227,7 +227,14 @@ pub fn refusal(verb: &str, available: &[String]) -> String {
 /// Run one external verb: assemble the registry, resolve the verb against its
 /// command table, invoke it with the joined argv, and print the plan's
 /// output. Returns the process exit code.
-pub(crate) fn run(verb: &str, argv: &[String], cwd: &Path, flags: &CliFlags, yolo: bool) -> i32 {
+pub(crate) fn run(
+    verb: &str,
+    argv: &[String],
+    cwd: &Path,
+    flags: &CliFlags,
+    yolo: bool,
+    allow_host: &[String],
+) -> i32 {
     let data = crate::data_dir();
     let grants = match lca_permissions::GrantStore::open(&data.join("grants.json")) {
         Ok(grants) => Arc::new(Mutex::new(grants)),
@@ -236,6 +243,16 @@ pub(crate) fn run(verb: &str, argv: &[String], cwd: &Path, flags: &CliFlags, yol
             return exit::INTERNAL;
         }
     };
+    // Gh #29 (QA-004): `--allow-host` is a per-run grant on every CLI surface,
+    // so a command whose world calls `completion` gets the host the caller
+    // named. The grant is session-scoped in this freshly opened store, never
+    // written back.
+    for host in allow_host {
+        if let Err(err) = lock(&grants).attach_session_net_pattern(cwd, host) {
+            eprintln!("error: {err}");
+            return exit::USAGE;
+        }
+    }
     let trust_default = crate::trust_default_fallback();
     crate::apply_startup_trust(&mut lock(&grants), cwd, flags, &trust_default);
     let config = match crate::load_config_flags(cwd, &lock(&grants), true, yolo, flags) {

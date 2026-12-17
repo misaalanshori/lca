@@ -135,7 +135,9 @@ pub async fn run(cli: Cli) -> i32 {
         Route::Auth(cmd) => auth::run(&cmd, &cli.allow_host),
         // Gh #171: the only place the extension registry is read for an
         // unrecognised verb; built-ins never reach this arm.
-        Route::External { verb, argv } => crate::ext_cli::run(&verb, &argv, &cwd, &flags, cli.yolo),
+        Route::External { verb, argv } => {
+            crate::ext_cli::run(&verb, &argv, &cwd, &flags, cli.yolo, &cli.allow_host)
+        }
         // gh #418 Phase F (gh #73): trust decides whether the project's
         // `mcp.json` participates (FR-PERM-9); `--approve`/`--no-approve`
         // override it for this run, exactly as they do elsewhere.

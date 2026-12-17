@@ -113,7 +113,7 @@ fn help_does_not_advertise_the_fallback_as_a_command() {
 // string (`command` world's `run(argument: string)`), including a flag-shaped
 // word: there is no per-verb `--help`, `--help` is the command's argument.
 #[test]
-fn argv_beyond_the_verb_is_delivered_as_one_argument_string() {
+fn argv_beyond_the_verb_is_delivered_or_refused_by_name() {
     let sandbox = sandbox_with_conformance("cli-171-argv");
     let output = sandbox.run(
         None,

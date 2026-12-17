@@ -148,7 +148,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| CLI verb delegation to an installed extension's `command` world (slice 1) | done | `an_unknown_subcommand_resolves_to_an_installed_extensions_command`, `an_unknown_subcommand_with_no_match_is_refused_by_name_and_lists_the_commands`, `a_builtin_subcommand_never_reads_the_extension_registry`, `help_does_not_advertise_the_fallback_as_a_command`, `argv_beyond_the_verb_is_delivered_as_one_argument_string`; `crates/lca-cli/src/ext_cli.rs`, `crates/lca-cli/src/cli_args.rs` (`External`), `crates/lca-cli/src/registry.rs` (`assemble_count`) | the issue's WASI CLI entry point (`wasi:cli/run` + argv/stdin/stdout), shell completion generation for extension verbs, argument completion for them, and per-verb help |
+| CLI verb delegation to an installed extension's `command` world (slice 1) | done | `an_unknown_subcommand_resolves_to_an_installed_extensions_command`, `an_unknown_subcommand_with_no_match_is_refused_by_name_and_lists_the_commands`, `a_builtin_subcommand_never_reads_the_extension_registry`, `help_does_not_advertise_the_fallback_as_a_command`, `argv_beyond_the_verb_is_delivered_or_refused_by_name`; `crates/lca-cli/src/ext_cli.rs`, `crates/lca-cli/src/cli_args.rs` (`External`), `crates/lca-cli/src/registry.rs` (`assemble_count`) | the issue's WASI CLI entry point (`wasi:cli/run` + argv/stdin/stdout), shell completion generation for extension verbs, argument completion for them, and per-verb help |
 
 ## #168 — `lca-webcontrol` (browser TUI mirror via wterm)
 

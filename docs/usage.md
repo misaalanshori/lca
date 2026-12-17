@@ -821,7 +821,9 @@ lca conformance.probe echo:hi there   # its argument is "echo:hi there"
   `run` takes one string, not an argv list, so the words after the verb are
   joined with single spaces — including flags: `--help` after the verb is not
   a generated help page, it is part of the argument string. Flags *before* the
-  verb stay LCA's own (`lca --offline conformance.probe chain`).
+  verb stay LCA's own (`lca --offline conformance.probe chain`; an
+  `--allow-host` before it is the per-run endpoint grant for a command whose
+  world calls `completion`).
 - **One lookup, the slash route's own.** The verb is resolved against the
   registry's command table — the names `/help` lists after the slash (a
   provider's `<extension>.login|logout|usage` identity commands resolve too).
