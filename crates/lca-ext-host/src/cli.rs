@@ -27,15 +27,33 @@ pub(crate) fn cli_run_work(inner: &Inner, argv: &[String]) -> Result<i32, CallEr
         .as_ref()
         .ok_or_else(|| CallError::InvalidArguments("no cli world".into()))?;
     let mut store = inner.build_store_for(CallKind::OutOfTurn, Some(argv))?;
+    // Instantiation is a platform-engine cost (the codex probe's first call
+    // measured 2,262 fuel on Linux and 47,319 on macOS), and a CLI store is
+    // built fresh per invocation instead of served warm from `InstanceCache`.
+    // The guest still runs with the full call budget, but the recorded reading
+    // is the component's own work after instantiation, so the canonical pin is
+    // comparable across platforms.
+    let before_instantiate = store.get_fuel().unwrap_or(inner.limits.fuel_per_call);
     let instance = pre
         .instantiate(&mut store)
         .map_err(|err| inner.classify(err))?;
+    let instantiate_used =
+        before_instantiate.saturating_sub(store.get_fuel().unwrap_or(inner.limits.fuel_per_call));
     let outcome = {
         let _inside_guest = inner.in_flight_guard();
         instance.wasi_cli_run().call_run(&mut store)
     };
     inner.finish_scope(&mut store);
-    inner.record_fuel(&store);
+    if let Ok(remaining) = store.get_fuel() {
+        let consumed = inner
+            .limits
+            .fuel_per_call
+            .saturating_sub(remaining)
+            .saturating_sub(instantiate_used);
+        inner
+            .last_fuel
+            .store(consumed, std::sync::atomic::Ordering::Relaxed);
+    }
     match outcome {
         Ok(Ok(())) => Ok(0),
         Ok(Err(())) => Ok(1),
