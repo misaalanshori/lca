@@ -271,7 +271,7 @@ ipnet = "2"
 toml_edit = "0.22"
 toml = "0.8"
 similar = "2"
-wasmtime = { version = "50.0.4", default-features = false, features = [
+wasmtime = { version = "50.0.5", default-features = false, features = [
     "component-model",
     "async",
     "std",
