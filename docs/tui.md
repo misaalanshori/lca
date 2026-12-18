@@ -932,6 +932,72 @@ marker; fieldless surfaces keep the composer marker (the recorded gh #371
 deviation). Key dispatch honours the same baton: while the explicit target is
 `Composer`, the modal/picker handlers skip the key so the composer receives it.
 
+## Fullscreen: exit, selection, copy, pointer precedence, and `/fullscreen` (gh #374)
+
+**Exiting fullscreen hands the whole document back.** `AltScreenRenderer::leave`
+with `preserve_screen = false` writes the whole session document (capped to its
+newest 5,000 rows so a pathological session cannot stall exit) inside one
+synchronized block (`CSI ?2026h` ... `CSI ?2026l`) with autowrap off
+(`CSI ?7l` ... `CSI ?7h`). Each row is `\r\x1b[2K` + the row, separated by
+`\r\n`; the painted caret cell is cleared and only LCA's own in-band markers
+are stripped (`OSC 133;A|B|C` leading zone prefixes and `CURSOR_MARKER`), so
+SGR colours and OSC 8 links survive. The final bytes are the gh #33 park
+(`\r\n?7h?25h`) and nothing moves the cursor after it. The
+`preserve_screen = true` handoff (`$EDITOR`, interactive `!`, `/fullscreen`
+switch) writes only the mouse teardown and `?1049l`, never the dump.
+
+**Focus loss is guarded to an active gesture.** `FOCUS_OUT` (`ESC [ O`) always
+clears `drag_edge`, `scrollbar_drag`, `scrollbar_hover`, the press cell and the
+click run; it clears the selection only while `Selection::press_active` is true
+(a press not yet released). A finished highlight survives `Alt+Tab`.
+
+**Word and line drags are anchored at press time.** `start()` remembers the
+grabbed word/line range together with its row; `update()` compares the target's
+own range lexicographically against that row/start, flipping the anchor to the
+initial far edge for a before-drag and holding the initial start for an
+after-drag, so dragging left or upward past a double-clicked word keeps the
+anchor word selected and reversal reproduces the forward result exactly.
+Character selection keeps point-to-point semantics and snaps endpoints to
+wide-grapheme edges (a 2-cell CJK/emoji cluster is never split). Highlight
+inverse video re-arms after nested SGR, and the gh #35 scrollbar clamp keeps the
+adornment out of copied text and highlight.
+
+**Copy feedback is a renderer flash pill.** The alt renderer owns a transient
+flash queue composited top-right on row 0 above the selection highlight, with
+an injectable clock. A verified native copy flashes `Copied!` for 1000 ms; an
+OSC-52-only send or a failure flashes its honest reason for 5000 ms. Copy-on-release,
+`Ctrl+X`, and `/copy [N]` all report through that outcome. `/copy` copies the
+last assistant turn (or the last N, oldest first, blank-line separated) and
+emits **both** paths at once - the native clipboard write and `OSC 52` - through
+the one base64/OSC-52 owner, so SSH/tmux fills the local clipboard through the
+tunnel; only a verified native write earns `Copied!`. In the scrollback renderer
+there is no pill, so the same outcome is a toast.
+
+**Right-click paste is Windows-only and unmodified.** An unmodified button-2
+press in fullscreen on Windows records a paste intent (consumed once, no
+selection started), except when `TERM_PROGRAM` is `vscode` (case-insensitive).
+Shift/Ctrl/Alt right presses and a press during a drag are not paste. The host
+reads the clipboard through the one bounded reader hook and reports all three
+outcomes.
+
+**Pointer routing is one precedence table over recorded geometry.** Each frame
+records a `PointerFrame` (tab cells, scrollbar geometry, drawer, editor caret
+rows, transcript toggle rows, popup rows, OSC 8 link spans, extension modal/panel
+hit boxes). A click resolves in the order drag capture -> chrome (overlay/picker,
+tab bar, drawer, scrollbar) -> editor caret rows -> extension cells -> transcript
+toggles (including the jump indicator and popup offers) -> OSC 8 links ->
+renderer selection, and every hit-test reads that table instead of re-rendering
+sections or widget trees. A hover motion that changes no visual state returns
+`Quiet` and the loop requests no frame.
+
+**`/fullscreen` mid-session preserves state.** The switch keeps the editor text,
+the history draft-fence snapshot and index, the pending steer/follow-up queue,
+and live toasts; it clears an active selection with a notice and never
+re-dispatches the editor buffer. Scroll maps across: alt -> main records the
+viewport's top document row (and its offset from the bottom) as the main-screen
+anchor; main -> alt pins to the live bottom unless the main anchor was scrolled
+up, then restores the offset from the bottom.
+
 ## Handing the terminal to a child
 
 `$EDITOR` (`Ctrl+X Ctrl+E`), an interactive `!cmd` and `Ctrl+Z` all give the

@@ -229,3 +229,27 @@ fn a_right_press_during_a_drag_does_not_paste() {
     );
     assert!(!r.take_right_click_paste(), "so no paste was requested");
 }
+
+// Verifies: gh #374 gap 4 - the consolidated right-click row: an unmodified
+// button-2 press in fullscreen on Windows requests paste, except under VS Code
+// (`TERM_PROGRAM=vscode`), where it is ignored and starts no selection.
+#[test]
+fn a_right_click_in_fullscreen_requests_paste_on_windows_except_vscode() {
+    assert!(right_click_paste_allowed(true, None));
+    assert!(right_click_paste_allowed(true, Some("Windows_Terminal")));
+    assert!(!right_click_paste_allowed(true, Some("vscode")));
+    assert!(!right_click_paste_allowed(true, Some("VSCode")));
+    assert!(!right_click_paste_allowed(false, None));
+
+    let mut r = renderer();
+    r.set_right_click_paste_allowed(true);
+    assert!(right_press(&mut r, 3, 1));
+    assert!(r.take_right_click_paste());
+    assert!(r.selected_text().is_empty());
+
+    let mut r = renderer();
+    r.set_right_click_paste_allowed(false);
+    assert!(!right_press(&mut r, 3, 1));
+    assert!(!r.take_right_click_paste());
+    assert!(!r.selection.press_active);
+}

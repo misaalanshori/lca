@@ -385,3 +385,46 @@ fn a_row_wider_than_the_pane_is_dumped_whole() {
         "the whole row, not a pane-width slice of it"
     );
 }
+
+// Verifies: gh #374 gap 1 - the consolidated exit-handoff row: the whole
+// document leaves styled (SGR and OSC-8 kept, OSC-133 prefixes and the caret
+// marker stripped) inside one synchronized block with autowrap off, and the
+// preserving branch skips the dump.
+#[test]
+fn exiting_fullscreen_writes_the_whole_styled_document_in_one_sync_block() {
+    let mut r = AltScreenRenderer::new();
+    let mut term = exit_term();
+    let document = rows(&[
+        "\x1b]133;A\x07\x1b[31mFIRST-ROW\x1b[39m \x1b]8;;https://pi.dev\x07link\x1b]8;;\x07",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "sixth",
+        "seventh",
+        "LAST-ROW",
+    ]);
+    r.set_document(document.clone());
+    frame(&mut r, &mut term, document[..6].to_vec(), 6);
+    r.leave(&mut term, false);
+    let out = term.take_output();
+    let payload = dumped(&out);
+    assert!(payload.contains("FIRST-ROW") && payload.contains("LAST-ROW"));
+    assert!(payload.contains("\x1b[31mFIRST-ROW\x1b[39m"));
+    assert!(payload.contains("\x1b]8;;https://pi.dev\x07link\x1b]8;;\x07"));
+    assert!(!payload.contains("\x1b]133;A"));
+    assert!(!payload.contains(CURSOR_MARKER));
+    assert_eq!(out.matches("\x1b[?2026h").count(), 1);
+    assert_eq!(out.matches("\x1b[?2026l").count(), 1);
+    assert!(out.contains("\x1b[?7l") && out.contains("\x1b[?7h"));
+    assert!(out.ends_with("\r\n\x1b[?7h\x1b[?25h"));
+
+    let mut r = AltScreenRenderer::new();
+    let mut term = exit_term();
+    r.set_document(rows(&["SHOULD-NOT-APPEAR"]));
+    frame(&mut r, &mut term, rows(&["SHOULD-NOT-APPEAR"]), 6);
+    r.leave(&mut term, true);
+    let out = term.take_output();
+    assert!(out.contains("\x1b[?1049l"));
+    assert!(!out.contains("SHOULD-NOT-APPEAR"));
+}

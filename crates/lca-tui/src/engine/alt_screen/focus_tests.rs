@@ -297,3 +297,36 @@ fn the_alt_screen_asks_for_focus_reports_and_stops_them_on_exit() {
         "the exit never re-enables it: {left:?}"
     );
 }
+
+// Verifies: gh #374 gap 2 - the consolidated FOCUS_OUT row in both directions:
+// a finished selection survives Alt+Tab; an active drag is cancelled.
+#[test]
+fn focus_out_leaves_a_finished_selection_and_clears_an_active_drag() {
+    let mut r = renderer(&["hello world"]);
+    drag_and_release(&mut r, (1, 1), (6, 1));
+    assert_eq!(r.selected_text(), "hello");
+    assert!(r.handle_input(FOCUS_OUT));
+    assert!(r.selection.is_active());
+    assert_eq!(r.selected_text(), "hello");
+
+    let mut r = renderer(&["hello world"]);
+    r.handle_mouse(SgrMouse {
+        bits: 0,
+        x: 1,
+        y: 1,
+        press: true,
+    });
+    r.handle_mouse(SgrMouse {
+        bits: 32,
+        x: 6,
+        y: 1,
+        press: true,
+    });
+    assert!(r.selection.press_active);
+    assert!(r.handle_input(FOCUS_OUT));
+    assert!(!r.selection.is_active());
+    assert!(!r.selection.press_active);
+    assert!(!r.tick_auto_scroll());
+    assert!(!r.scrollbar_dragging());
+    assert!(!r.scrollbar_hovered());
+}

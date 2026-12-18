@@ -7,6 +7,16 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`/copy [N]` and renderer-owned copy flashes** (gh #374). `/copy` copies the last
+  assistant turn (or the last N turns, oldest first, blank-line separated) and emits
+  the native clipboard write **and** `OSC 52` together through the one clipboard
+  helper, so SSH/tmux sessions fill the local clipboard through the tunnel. Copy
+  outcomes in fullscreen are a top-right reverse-video flash pill on row 0: `Copied!`
+  for 1000 ms only when the native write verified, and the honest unverified/failed
+  reason for 5000 ms; the scrollback renderer toasts the same outcome. The
+  `/fullscreen` switch now preserves editor draft/history snapshot/index, pending
+  queue and live toasts, clears a selection with a notice, and maps scroll position
+  across renderers. Docs: `docs/tui.md`, `docs/terminal-setup.md`, `docs/usage.md`.
 - **Editor-border status, motion and key precedence** (gh #388). The top border
   now carries pi's embedded state row (`Working`, `Compacting (manual|threshold|
   overflow)`, `Summarizing branch`, `Retrying (n/m) in Ns... <HTTP reason> (key to
@@ -402,6 +412,16 @@ Dates are UTC.
   `Ctrl+R` (the highlighted row) run through one seam.
 
 ### Fixed
+- **Fullscreen exit, selection, copy and pointer routing hardening** (gh #374). The
+  full-document exit dump is capped to its newest 5,000 rows and clears the editor's
+  painted caret cell before stripping only `OSC 133` prefixes and `CURSOR_MARKER`
+  (SGR/OSC-8 kept); `FOCUS_OUT` clears only an in-progress drag, never a finished
+  selection; backward/upward word and line drags keep the anchor word, and character
+  selections snap to wide-grapheme edges. Right-click paste requires an unmodified
+  button-2 press on Windows outside VS Code. Pointer clicks resolve from recorded
+  last-frame geometry in the pinned order drag capture -> chrome -> editor ->
+  extension -> toggle -> link -> selection (no re-render to hit-test), and hover
+  motion with no visual change requests no frame. Docs: `docs/tui.md`.
 - **`$EDITOR` no longer adds a phantom blank line, and Ctrl+D/Escape precedence
   follows pi** (gh #388). The editor read-back strips a leading BOM and exactly one
   trailing `\r\n`, `\n` or `\r` (a deliberate trailing blank line survives; an

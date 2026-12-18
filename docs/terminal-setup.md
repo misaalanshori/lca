@@ -36,6 +36,13 @@ back past it again restores exactly what dragging straight there would have
 given. A triple-click behaves the same way by whole lines. Double-clicking and
 then dragging *towards* the far side is unchanged.
 
+**Switching renderers keeps your place** (gh #374). `/fullscreen` preserves the
+editor draft and history snapshot, the pending queue, and live toasts; an active
+selection clears with a notice because the two renderers use different
+coordinates, and the scroll position maps across (fullscreen's top document row
+becomes the scrollback anchor, and returning pins to the live bottom unless you
+were scrolled up).
+
 **A copy says what actually happened** (gh #374 gap 4). There are three
 confirmations, and only one of them claims success:
 

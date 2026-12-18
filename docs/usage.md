@@ -864,7 +864,10 @@ lca conformance.probe echo:hi there   # its argument is "echo:hi there"
 `/settings` edits the user-facing keys with the winning source
 shown per row. `/fullscreen` flips between the scrollback renderer
 (the default: the terminal owns scroll and selection) and the
-alt-screen renderer (the app owns them). `/theme` picks the palette.
+alt-screen renderer (the app owns them). The switch keeps the editor
+draft/history, pending queue, and live toasts, maps the scroll position
+across the two renderers, clears an active selection with a notice, and
+never re-submits what was typed. `/theme` picks the palette.
 `~/.lca/keybindings.toml` remaps keys; `/hotkeys` shows the
 effective map.
 

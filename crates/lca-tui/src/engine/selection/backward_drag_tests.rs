@@ -323,3 +323,29 @@ fn a_character_drag_is_unchanged_in_both_directions() {
     sel.end();
     assert_eq!(copied(&sel), "teractive c", "forwards, likewise");
 }
+
+// Verifies: gh #374 gap 3 - the consolidated word-anchor row: dragging left or
+// up past a double-clicked word keeps the anchor word selected (and line
+// granularity behaves the same by whole lines).
+#[test]
+fn dragging_left_or_up_past_a_double_clicked_word_keeps_the_anchor_word_selected() {
+    let mut left = Selection::new();
+    anchor_word(&mut left);
+    drag_to(&mut left, SelectionPoint { row: 1, col: 1 });
+    left.end();
+    assert!(copied(&left).contains("interactive"));
+    assert!(copied(&left).starts_with("aa bb interactive"));
+
+    let mut up = Selection::new();
+    anchor_word(&mut up);
+    drag_to(&mut up, SelectionPoint { row: 0, col: 2 });
+    up.end();
+    assert!(copied(&up).contains("interactive"));
+    assert!(copied(&up).ends_with("aa bb interactive"));
+
+    let mut line = Selection::new();
+    anchor_line(&mut line);
+    drag_to(&mut line, SelectionPoint { row: 0, col: 3 });
+    line.end();
+    assert_eq!(copied(&line), "second row here\naa bb interactive cc dd");
+}

@@ -42,6 +42,12 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Configurable spinner frames (static/empty = no timer), progress obeys `terminal.show_progress`, motion silences without state loss | done | `spinner_frames_can_be_static_or_empty_with_no_timer_and_progress_obeys_show_progress`, `spinner_frames_config_reaches_the_tuning_and_refuses_multiline`, `the_spinner_advances_only_while_work_runs` | — |
 | `$EDITOR` strips BOM + one terminator; Windows handoff inherits stdio without a keystroke reader | done | `an_external_editor_round_trip_adds_no_trailing_blank_line`, `one_editor_terminator_never_becomes_a_blank_line`, `a_deliberate_trailing_blank_line_survives`, `the_external_editor_handoff_inherits_stdio_and_stops_its_reader_first`; `tests/regressions/388-editor-trailing-newline.rs` | — |
 
+## #374 — fullscreen exit handoff, selection, copy honesty, pointer precedence, `/fullscreen` state
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Styled full-document exit (capped, caret cleared), `FOCUS_OUT` guard, backward/upward word anchoring with wide-grapheme snap, renderer flash pill (1000/5000 ms), Windows unmodified right-click paste, `/copy [N]` native + OSC 52, recorded-geometry pointer precedence, `/fullscreen` state + scroll mapping | done | `exiting_fullscreen_writes_the_whole_styled_document_in_one_sync_block`, `the_exit_dump_clears_the_painted_caret_cell`, `a_very_tall_document_is_capped_to_its_newest_rows`, `focus_out_leaves_a_finished_selection_and_clears_an_active_drag`, `dragging_left_or_up_past_a_double_clicked_word_keeps_the_anchor_word_selected`, `char_selection_snaps_to_wide_grapheme_edges`, `copy_flashes_use_the_verified_one_second_and_unverified_five_second_windows`, `copy_on_release_flashes_copied_for_a_verified_copy_and_the_reason_for_an_unverified_one`, `a_right_click_in_fullscreen_requests_paste_on_windows_except_vscode`, `copy_command_emits_native_and_osc52_together_and_flashes_honestly`, `pointer_routing_prefers_drag_capture_then_chrome_then_editor_then_extension_then_toggle_then_link_then_selection`, `a_fullscreen_switch_keeps_the_draft_queue_toasts_and_maps_the_scroll_position`; `tests/regressions/374-fullscreen-exit-handoff.rs` | — |
+
 ## #407 — the UI seams (questionnaire, modal editor, `!`, dialogs, lifecycle, RPC)
 
 | behaviour | state | evidence | what is left |
