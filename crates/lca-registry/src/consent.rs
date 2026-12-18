@@ -129,7 +129,7 @@ pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
                 },
                 // Flag capabilities: presence is the whole grant, and the
                 // `reason` beside it is prose.
-                "process" | "pty" | "ui" | "tools" | "completion" => {
+                "process" | "pty" | "ui" | "tools" | "completion" | "cli" => {
                     facts.insert(format!("capability:{name}"));
                 }
                 // An unknown capability keeps its canonical value, so any
@@ -373,6 +373,10 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
             )),
             "editor-component" => lines.push(format!(
                 "{} This lets it draw the composer while you type and read the current prompt draft.",
+                reason(value, "reason")
+            )),
+            "cli" => lines.push(format!(
+                "{} This lets it run as a command with your terminal's arguments, input and output.",
                 reason(value, "reason")
             )),
             other => {

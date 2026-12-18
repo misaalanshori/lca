@@ -7,6 +7,28 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **The `cli` world: `lca <extension>.<command>` can run a real WASI command**
+  (gh #171 slice 2). A manifest opts a `command`-world extension into
+  `worlds = [..., "cli"]` and `[capabilities.cli]` (`reason` required); the new
+  additive world `wit/world-cli.wit` exports `wasi:cli/run@0.2.12` and imports
+  the WASI CLI pieces (`environment` for argv plus only the granted `env`
+  names, `stdin`/`stdout`/`stderr`, `exit`, the `wasi:io` stream types) plus the
+  always-granted `log`/`resources`/`state` imports. `lca <verb> <words...>`
+  instantiates it with `argv[0]` = the verb and the words with boundaries kept
+  (empty and space-bearing words round-trip), inherits the process's stdin,
+  stdout and stderr (streaming and pipes work as a CLI expects), and carries the
+  exit status: `wasi:cli/exit`'s code as-is, a clean `run` result as 0/1, and a
+  guest trap as a non-zero error naming the extension (never a host panic). When
+  an extension declares both worlds, `cli` wins for the CLI verb and the slash
+  command still uses `command`; a `command`-world-only extension keeps slice 1's
+  route. A manifest declaring `cli` without `[capabilities.cli]` is refused at
+  link time naming the capability, before instantiation (nothing half-runs);
+  built-in subcommands still never assemble the registry (`zero_cost_171`).
+  `wit/deps/wasi-{cli,io,clocks,filesystem,sockets,random}/` vendors the wasi
+  0.2.12 WIT the host links; the `cli-probe` extension is the reference guest
+  and committed fixture with a canonical pin in `fixture_current`. Docs:
+  `docs/extension-authoring.md`, `docs/capabilities.md`, `docs/usage.md`,
+  `docs/abi-versioning.md`, `wit/CHANGELOG.md`, `docs/backlog-state.md`.
 - **An unknown CLI verb shaped like `<extension>.<command>` runs that
   installed extension's `command` world** (gh #171 slice 1). `lca
   conformance.probe chain` resolves the verb through the same registry command

@@ -614,6 +614,22 @@ impl ExtensionRegistry {
             .collect()
     }
 
+    /// The enabled handle answering `full` in the command table (gh #171
+    /// slice 2): CLI dispatch asks whether it also declares the `cli` world so
+    /// the verb runs as a real command. `None` when no command has that name
+    /// or its extension is disabled - the same conditions
+    /// [`invoke_command`](Self::invoke_command) answers `None` for.
+    pub fn command_handle(&self, full: &str) -> Option<Arc<dyn ExtensionDispatch>> {
+        self.refresh();
+        let route = self.lock_table().commands.get(full).cloned()?;
+        let entry = route.entry();
+        let registered = self.entries.get(entry)?;
+        if !registered.enabled.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        Some(registered.handle.clone())
+    }
+
     /// Invoke a full command name (the host namespaced it, it is a
     /// claimed built-in slot, or it is an auto-namespaced identity
     /// export, FR-PROV-10).

@@ -8,10 +8,10 @@
 
 #![allow(missing_docs)] // generated bindings: the WIT files carry the docs
 
-//! Host-side bindings for every world in `wit/`: all seventeen are generated here
-//! (sixteen `world-*.wit` files, with `world-tool.wit` carrying both `tool` and
-//! `tool-catalog`). A world is added to this module in the same change that adds
-//! its WIT file, so the list has no "not yet" state to describe.
+//! Host-side bindings for every world in `wit/`: every `world-*.wit` is generated
+//! here (with `world-tool.wit` carrying both `tool` and `tool-catalog`). A world
+//! is added to this module in the same change that adds its WIT file, so the list
+//! has no "not yet" state to describe.
 
 /// The `tool` world.
 pub mod tool {
@@ -21,6 +21,11 @@ pub mod tool {
 /// The `command` world.
 pub mod command {
     wasmtime::component::bindgen!({ path: "../../wit", world: "command" });
+}
+
+/// The `cli` world (gh #171): the WASI command entry point.
+pub mod cli {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "cli" });
 }
 
 /// The `hooks` world.

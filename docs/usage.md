@@ -824,6 +824,17 @@ lca conformance.probe echo:hi there   # its argument is "echo:hi there"
   verb stay LCA's own (`lca --offline conformance.probe chain`; an
   `--allow-host` before it is the per-run endpoint grant for a command whose
   world calls `completion`).
+- **An extension with a `cli` world runs a real command.** If the manifest
+  also declares `worlds = [..., "cli"]` and grants `[capabilities.cli]`, the
+  `cli` world wins for `lca <verb>`: it receives `argv[0]` = the verb and every
+  word after it with its boundaries kept, inherits your terminal's
+  stdin/stdout/stderr (so pipes and redirection work as a CLI expects), and its
+  exit status becomes `lca`'s exit code (`wasi:cli/exit`'s code as-is; a clean
+  `run` result maps `ok` to 0 and `err` to 1). A guest trap exits non-zero with
+  an error naming the extension and the remedy, never a host panic. The slash
+  command `/<verb>` in the interface still runs the `command` world. A manifest
+  that declares `cli` without the capability is refused at load, naming the
+  capability, and nothing runs.
 - **One lookup, the slash route's own.** The verb is resolved against the
   registry's command table — the names `/help` lists after the slash (a
   provider's `<extension>.login|logout|usage` identity commands resolve too).

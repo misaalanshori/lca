@@ -1,0 +1,42 @@
+package lca:ext@0.7.0;
+
+/// The `cli` world (gh #171): a real command-line entry point for an
+/// extension's registered CLI verb (`lca <extension>.<command> [words...]`).
+///
+/// A manifest opts a `command`-world extension into this world with
+/// `worlds = [..., "cli"]` and the `[capabilities.cli]` grant. The `command`
+/// world still names the verb (its `get-spec` name is registered as
+/// `<extension>.<command>`) and still serves the slash command in the
+/// interface; this world is what `lca <verb>` runs, with the host process's
+/// real argv tail, stdin/stdout/stderr and exit status:
+///
+/// - `wasi:cli/environment` carries `get-arguments()` (`argv[0]` is the verb,
+///   then the words with their boundaries kept) and the manifest-granted
+///   `env` variables (`[capabilities.env]`, never the ambient environment);
+/// - `wasi:cli/stdin`, `stdout` and `stderr` are the host process's own
+///   streams (inherited, so output streams and pipes work as a CLI expects);
+/// - `wasi:cli/exit` lets the guest end with a chosen code, and the `run`
+///   result's `ok`/`err` maps to exit 0/1 when it simply returns;
+/// - `log`, `resources` and `state` are the always-granted host package
+///   imports every LCA world carries, so a CLI verb can read its own state
+///   bag and resources like its other worlds.
+///
+/// The capability is enforced at load time: a manifest that declares this
+/// world without `[capabilities.cli]` fails to link with a refusal naming the
+/// capability, before the guest is instantiated (the WASI CLI imports answer
+/// the process's real terminal and arguments, so a half-granted load would be
+/// worse than none).
+world cli {
+  import lca:host/log@0.7.0;
+  import lca:host/resources@0.7.0;
+  import lca:host/state@0.7.0;
+  import wasi:cli/environment@0.2.12;
+  import wasi:cli/exit@0.2.12;
+  import wasi:cli/stdin@0.2.12;
+  import wasi:cli/stdout@0.2.12;
+  import wasi:cli/stderr@0.2.12;
+  import wasi:io/error@0.2.12;
+  import wasi:io/poll@0.2.12;
+  import wasi:io/streams@0.2.12;
+  export wasi:cli/run@0.2.12;
+}

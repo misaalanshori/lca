@@ -148,7 +148,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| CLI verb delegation to an installed extension's `command` world (slice 1) | done | `an_unknown_subcommand_resolves_to_an_installed_extensions_command`, `an_unknown_subcommand_with_no_match_is_refused_by_name_and_lists_the_commands`, `a_builtin_subcommand_never_reads_the_extension_registry`, `help_does_not_advertise_the_fallback_as_a_command`, `argv_beyond_the_verb_is_delivered_or_refused_by_name`; `crates/lca-cli/src/ext_cli.rs`, `crates/lca-cli/src/cli_args.rs` (`External`), `crates/lca-cli/src/registry.rs` (`assemble_count`) | the issue's WASI CLI entry point (`wasi:cli/run` + argv/stdin/stdout), shell completion generation for extension verbs, argument completion for them, and per-verb help |
+| CLI verb delegation to an installed extension's `command` world (slice 1) | done | `an_unknown_subcommand_resolves_to_an_installed_extensions_command`, `an_unknown_subcommand_with_no_match_is_refused_by_name_and_lists_the_commands`, `a_builtin_subcommand_never_reads_the_extension_registry`, `help_does_not_advertise_the_fallback_as_a_command`, `argv_beyond_the_verb_is_delivered_or_refused_by_name`; `crates/lca-cli/src/ext_cli.rs`, `crates/lca-cli/src/cli_args.rs` (`External`), `crates/lca-cli/src/registry.rs` (`assemble_count`) | — |
+| A real WASI CLI entry point: the `cli` world exports `wasi:cli/run` with host argv/stdio/exit wiring and link-time `[capabilities.cli]` gating (slice 2) | done | `a_cli_world_extension_receives_its_argv_words_and_echoes_them`, `a_cli_world_extension_exits_and_lca_carries_the_exit_code`, `a_cli_world_extension_reads_stdin_and_writes_stdout`, `a_cli_world_without_the_capability_is_refused_at_link_time_by_name`, `a_command_world_only_extension_still_uses_the_slice_one_route`, `a_cli_world_guest_trap_is_an_error_with_nonzero_exit_not_a_panic`, `a_cli_world_wins_over_the_command_world_for_the_cli_verb`; `wit/world-cli.wit`, `crates/lca-ext-host/src/cli.rs`, `crates/lca-cli/src/ext_cli.rs`, `extensions/cli-probe`; `zero_cost_171` unchanged | shell completion generation for extension verbs, argument completion for them, per-verb `--help` from a guest, and an argv list on the `command` world's `argument: string` if the one-string form is ever revisited |
 
 ## #168 — `lca-webcontrol` (browser TUI mirror via wterm)
 
@@ -187,9 +188,11 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 - **Genuinely untouched**: #54 and #192 (no script engine), #135 (no
   session-control capability), #168/#364 (the two browser extensions),
   #223/#224/#193 (the three backlog extensions), #395's hinge panel. #171 is
-  partial: `lca <extension>.<command>` delegates to an installed extension's
-  `command` world with the zero-cost built-in proof, while the issue's WASI
-  CLI entry point and extension-verb completions remain. #409's fleet
+  partial: both CLI delegation slices landed - `lca <extension>.<command>`
+  resolves through the registry's command table, and a `cli`-world extension
+  runs as a real WASI command with argv, stdio, exit status and link-time
+  `[capabilities.cli]` gating - while extension-verb completions, per-verb
+  help, and an argv-list `command` world remain. #409's fleet
   capsules are now partial: single/parallel/chain fleets,
   live rows, recent-tools ring, rollup, `Ctrl+O` reports, whole-fleet abort,
   the self-restoring working caption, and role presets landed; the row is

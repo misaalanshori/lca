@@ -86,6 +86,11 @@ pub struct CapabilityGrants {
     /// The `tools` capability, when declared (gh #77): call other
     /// tools through the host.
     pub tools: bool,
+    /// The `cli` capability, when declared (gh #171): run the extension's
+    /// `cli` world as a host command with the process's argv, stdio and exit
+    /// status. The `cli` world is opt-in too; the loader refuses the world
+    /// without this grant at link time.
+    pub cli: bool,
     /// The `serve-http` capability's parameters (gh #363, ADR-0049), when
     /// declared. The listener is the host's; this is what the extension
     /// claimed, and its `Some(..)` is also "may be mounted on the port".

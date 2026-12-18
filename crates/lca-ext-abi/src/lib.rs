@@ -72,6 +72,9 @@ pub enum World {
     Tool,
     /// Provide one slash command.
     Command,
+    /// Run a registered CLI verb as a WASI command (gh #171): argv, stdio,
+    /// and exit status for `lca <extension>.<command>`.
+    Cli,
     /// Observe and gate the agent loop.
     Hooks,
     /// Offer models, streamed completions, and account identity
@@ -219,6 +222,7 @@ pub const WORLDS: &[(&str, World)] = &[
     ("tool", World::Tool),
     ("tool-catalog", World::ToolCatalog),
     ("command", World::Command),
+    ("cli", World::Cli),
     ("hooks", World::Hooks),
     ("hooks-message", World::HooksMessage),
     ("hooks-tool-call", World::HooksToolCall),

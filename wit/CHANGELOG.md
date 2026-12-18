@@ -18,6 +18,52 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
+### gh #171: the `cli` world runs a registered verb as a real WASI command
+
+A new opt-in world, `cli` (`wit/world-cli.wit`), gives an extension whose `command`
+world already declares a CLI verb a real command entry point: `lca
+<extension>.<command> [words...]` instantiates it with the process's argv tail,
+stdio and exit status. It is a **new world** on the 0.7 line, so every component
+built against `@0.7.0` keeps loading unchanged; only a guest that declares
+`worlds = ["command", "cli"]` builds it. `world` snippet:
+
+```wit
+world cli {
+  import lca:host/log@0.7.0;
+  import lca:host/resources@0.7.0;
+  import lca:host/state@0.7.0;
+  import wasi:cli/environment@0.2.12;
+  import wasi:cli/exit@0.2.12;
+  import wasi:cli/stdin@0.2.12;
+  import wasi:cli/stdout@0.2.12;
+  import wasi:cli/stderr@0.2.12;
+  import wasi:io/error@0.2.12;
+  import wasi:io/poll@0.2.12;
+  import wasi:io/streams@0.2.12;
+  export wasi:cli/run@0.2.12;
+}
+```
+
+The manifest schema gains `cli` in the `worlds` enum and the opt-in
+`[capabilities.cli]` with a required `reason`. The capability is checked at link
+time: a manifest that declares the `cli` world without the grant fails to load,
+naming the capability, before instantiation. The host supplies `argv[0]` = the
+registered verb and the words with their boundaries kept (`wasi:cli/environment`
+`get-arguments`), inherits the process's stdin/stdout/stderr for the `cli` store
+only (the manifest-granted `env` names are still the only environment variables
+visible), and propagates the exit status (`wasi:cli/exit` code as-is; a clean
+`run` result maps `ok`/`err` to 0/1; a guest trap is a non-zero error, never a
+panic). When both worlds are declared, `lca <verb>` uses `cli` and the slash
+command still uses `command`. `wit/deps/wasi-{cli,io,clocks,filesystem,sockets,random}/`
+vendors the wasi 0.2.12 WIT packages (the version wasmtime-wasi 50.0.4 links,
+`@unstable` annotations stripped for the wit-bindgen 0.41 parser) so `wit/`
+resolves offline. `cli-probe` is the reference guest and its committed component
+is the fixture; the line stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
+
+**What an author must do.** Nothing to keep loading. To run a CLI verb as a
+command: declare `cli` beside `command` in `worlds`, add `[capabilities.cli]
+reason = "..."`, and export `wasi:cli/run` in the wasm32-wasip2 half.
+
 ### gh #407 §4.4: the `editor-component` world draws the composer's rows
 
 A new opt-in world, `editor-component`, lets an extension draw the composer's body rows without replacing the app editor (pi's `setEditorComponent` with the host keeping every shortcut). It is a **new world**, so every component built against `@0.7.0` keeps loading unchanged; only a guest that declares `worlds = ["editor-component"]` rebuilds.

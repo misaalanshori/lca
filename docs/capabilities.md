@@ -536,6 +536,21 @@ Import interface: none of its own. An `editor-component` component imports the s
 
 The host **pulls** `render` once per frame while it draws the composer, lays the returned rows out inside its own frame, and keeps the app `Editor` instance as the owner of the draft, undo/kill history, every key, autocomplete, paste tiers, focus baton and the IME caret marker. A guest that refuses (`err(reason)`), traps or returns an invalid arena (empty, dangling child index or cycle) falls back to the app editor for that frame only; the failure is journaled once per extension (`lca:host` denial journal), the extension stays enabled, and the next good frame overrides again. When no guest is loaded - absent, disabled, removed by `/reload`, or headless/print/JSON - the app editor draws the composer silently. The install consent says that it reads the prompt draft while you type.
 
+### cli
+
+Grants the right to run the extension's `cli` world as a host command (gh #171): `lca <extension>.<command> [words...]` instantiates the WASI command entry point with the process's argv tail, inherits stdin/stdout/stderr, and propagates the guest's exit status.
+
+```toml
+[capabilities.cli]
+reason = "Runs the CLI probe's argv, stdin/stdout and exit-status checks."
+```
+
+Import interface contract: the `cli` world exports `wasi:cli/run@0.2.12` and imports `wasi:cli/environment` (argv plus only the manifest-declared `[capabilities.env]` names, never the ambient environment), `wasi:cli/stdin`, `wasi:cli/stdout`, `wasi:cli/stderr`, `wasi:cli/exit`, the `wasi:io/error`, `wasi:io/streams` and `wasi:io/poll` types those streams use, and the always-granted `lca:host/log`, `lca:host/resources` and `lca:host/state` imports. `argv[0]` is the registered verb and the remaining words keep their boundaries; a clean `run` result maps `ok` to exit 0 and `err` to 1, `wasi:cli/exit`'s code is carried as-is, and a guest trap is an error with a non-zero exit rather than a panic. `lca <verb>` uses the `cli` world when both `cli` and `command` are declared; the slash command still uses `command`.
+
+The `reason` field is required. Consent text uses it directly: the reason string, followed by "This lets it run as a command with your terminal's arguments, input and output."
+
+On denial: the refusal is **at link time**, not a runtime "denied". A manifest that declares the `cli` world without `[capabilities.cli]` fails to load with `cannot link extension: the `cli` world's WASI command imports are refused: the manifest does not grant the `cli` capability`, before the component is instantiated, so a half-allowed command never runs. (wasmtime-wasi links the WASI CLI interfaces for every component because Rust's `wasm32-wasip2` standard library imports them; the host's load gate is what refuses the `cli` world by capability.) Nothing the `cli` capability grants covers filesystem, process, network or environment access - those remain their own capabilities.
+
 ### completion
 
 Grants the right to ask the host for a response from whichever provider is currently active, rather than the extension making its own model call. Added in 1.0 by ADR-0015, having been deliberately deferred pending a real forcing case; the default compaction strategy's need to summarize well is that case.

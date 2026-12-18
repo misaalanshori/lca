@@ -80,6 +80,23 @@ pub trait ExtensionDispatch: Send + Sync {
         argument: &str,
     ) -> Result<Vec<CommandEffect>, DispatchError>;
 
+    /// Run the `cli` world as a command entry point (gh #171): `argv[0]` is
+    /// the registered verb (`<extension>.<command>`) and the remaining words
+    /// follow with their boundaries kept. The return is the process exit
+    /// code: a clean `wasi:cli/run` `ok`/`err` maps to 0/1, and
+    /// `wasi:cli/exit`'s chosen code is carried as-is.
+    ///
+    /// Synchronous like [`invoke_command`](Self::invoke_command): a CLI
+    /// invocation runs one command once, outside any turn's async path. The
+    /// default answers `MissingWorld` so a handle without the world is never
+    /// treated as a command entry point.
+    fn run_cli(&self, _argv: &[String]) -> Result<i32, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "cli",
+        })
+    }
+
     /// Reserved built-in slash slots this handle fills (SRDD's
     /// built-in command list). Only first-party *native* handles may
     /// return names here — the WASM implementation of this trait
@@ -524,33 +541,18 @@ pub trait ExtensionDispatch: Send + Sync {
         })))
     }
 
-    /// Reshape the outgoing messages (`context-transform` world,
-    /// FR-CTX-2). `Err(reason)` is a rejection: the host ends the
-    /// turn with that reason and never calls the provider
-    /// (FR-CTX-3). The default passes the list through unchanged;
-    /// only handles whose `worlds` include `ContextTransform` are
-    /// ever asked.
+    /// Reshape the outgoing messages (`context-transform` world, FR-CTX-2).
+    /// `Err(reason)` rejects the turn (FR-CTX-3); the default passes the list
+    /// through unchanged.
     ///
-    /// # Why the two `Result` layers stay (gh #551, answered by measurement)
+    /// # Why the two `Result` layers stay (gh #551)
     ///
-    /// The nesting is the shape the ABI has, not an accident of this trait:
-    /// `wit/world-context-transform.wit` exports
-    /// `transform: func(messages) -> result<list<message>, string>`, and every
-    /// host import is reached through a `Result` of its own (a trap, a disabled
-    /// extension, a missing world). So the *outer* `DispatchError` is a **host
-    /// transport** fact and the *inner* is the **extension's verdict**; they are
-    /// different worlds' worth of failure and a caller acts on them differently
-    /// (the inner reason is shown to the user under FR-CTX-3, the outer stops the
-    /// turn as an internal error).
-    ///
-    /// Flattening it into one enum (`TransformVerdict { Transformed, Rejected }`
-    /// inside a single `Result`) is a **change to a published crate's public
-    /// trait**, which every one of the eleven `context-transform` extension crates
-    /// implements - i.e. an ABI-line decision (0.7), not a hygiene edit. Measured
-    /// for this cycle: the enum alone compiles, and then eleven crates in
-    /// `extensions/**` fail with `E0053 incompatible type for trait`. Declined
-    /// here; `docs/extension-authoring.md` records the layering so a later cycle
-    /// that owns the ABI line can make the change with its own receipt.
+    /// The outer `DispatchError` is a **host transport** fact (a trap, a
+    /// disabled extension, a missing world); the inner result is the
+    /// **extension's verdict** (the transformed list or the rejection reason
+    /// shown to the user under FR-CTX-3). Flattening them is a change to this
+    /// published trait - an ABI-line decision, not a hygiene edit - so the
+    /// nesting stays; `docs/extension-authoring.md` records the layering.
     fn transform_messages(
         &self,
         messages: Vec<ChatMessage>,

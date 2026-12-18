@@ -81,6 +81,11 @@ pub struct Manifest {
     /// The composer-row override capability was declared (`capabilities.editor-component`,
     /// gh #407 §4.4). The world is opt-in too; both are required to ask.
     pub editor_component: bool,
+    /// The `cli` capability was declared (`capabilities.cli`, gh #171): the
+    /// extension's `cli` world may run as a host command with the process's
+    /// argv, stdio and exit status. The world is opt-in too; a manifest that
+    /// declares the world without this grant is refused at link time.
+    pub cli: bool,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -223,6 +228,7 @@ impl Manifest {
             credentials: self.credentials,
             completion: self.completion,
             tools: self.tools,
+            cli: self.cli,
             serve_http: self.serve_http.clone(),
         }
     }
@@ -290,6 +296,7 @@ impl Manifest {
         let mut parsed_ui_regions: Vec<lca_protocol::UiRegion> = Vec::new();
         let mut parsed_tool_cards: Vec<String> = Vec::new();
         let mut parsed_editor_component = false;
+        let mut cli = false;
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -298,7 +305,7 @@ impl Manifest {
                 match key.as_str() {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
                     | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer"
-                    | "editor-component" => {}
+                    | "editor-component" | "cli" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
                             "unknown capability `{other}`"
@@ -617,6 +624,13 @@ impl Manifest {
                 reason_of(cap, "capabilities.editor-component")?;
                 parsed_editor_component = true;
             }
+            // Gh #171: the CLI command-entry capability. A flag with a
+            // required reason: the consent line leads with it, as `process`
+            // and `serve-http` do - the guest gets the terminal and argv.
+            if let Some(cap) = table.get("cli") {
+                reason_of(cap, "capabilities.cli")?;
+                cli = true;
+            }
         }
 
         // gh #287: `[limits]` is a resource hint, not a capability. It used
@@ -660,6 +674,7 @@ impl Manifest {
             ui_regions: parsed_ui_regions,
             tool_cards: parsed_tool_cards,
             editor_component: parsed_editor_component,
+            cli,
             limits: parsed_limits,
             login_env_base_url,
         })

@@ -82,6 +82,20 @@ impl ExtHost {
             .iter()
             .filter_map(|world| lca_ext_abi::parse_world(world))
             .collect();
+        // Gh #171: the `cli` world's WASI imports carry the process's real
+        // argv, stdio and exit status. A manifest that declares the world
+        // without granting `[capabilities.cli]` is refused at link time,
+        // naming the capability, before any store is created - not loaded and
+        // half-allowed at run time.
+        if declared.contains(&lca_ext_abi::World::Cli) && !manifest.cli {
+            return Err(LoadError::Link(
+                "the `cli` world's WASI command imports are refused: the manifest does \
+                 not grant the `cli` capability. Add `[capabilities.cli]` with a `reason` \
+                 to let `lca <extension>.<command>` run it with your terminal's arguments, \
+                 input and output."
+                    .to_string(),
+            ));
+        }
         // Resource limits come from the manifest, clamped to the
         // host's maxima (flows.md); a manifest without `limits` gets
         // the host's own values (the hints are optional).
@@ -244,6 +258,10 @@ impl ExtHost {
                 lca_ext_abi::host::command::CommandPre::new(pre.clone()).map_err(LoadError::link)
             })
             .transpose()?;
+        let cli = declared
+            .contains(&lca_ext_abi::World::Cli)
+            .then(|| lca_ext_abi::host::cli::CliPre::new(pre.clone()).map_err(LoadError::link))
+            .transpose()?;
         let provider = declares_provider
             .then(|| ProviderPre::new(pre.clone()).map_err(LoadError::link))
             .transpose()?;
@@ -287,6 +305,7 @@ impl ExtHost {
                 tool,
                 tool_catalog,
                 command,
+                cli,
                 hooks,
                 provider,
                 compaction,

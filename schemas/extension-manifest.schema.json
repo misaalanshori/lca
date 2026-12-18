@@ -37,6 +37,7 @@
           "provider",
           "tool",
           "command",
+          "cli",
           "hooks",
           "ui",
           "compaction",
@@ -123,6 +124,9 @@
         },
         "editor-component": {
           "$ref": "#/$defs/editorComponentCapability"
+        },
+        "cli": {
+          "$ref": "#/$defs/cliCapability"
         }
       }
     },
@@ -403,6 +407,22 @@
           },
           "minItems": 1,
           "uniqueItems": true
+        }
+      }
+    },
+    "cliCapability": {
+      "type": "object",
+      "description": "The right to run the extension's `cli` world as a host command (gh #171): `lca <extension>.<command> [words...]` instantiates the WASI command entry point with the process's argv tail (argv[0] is the verb, then the words with their boundaries kept), inherits stdin/stdout/stderr so pipes and terminals behave as a CLI expects, and propagates the guest's exit status (`wasi:cli/exit`, or 0/1 from the `run` result). The manifest-granted `env` names are still the only environment variables visible. A manifest that declares the `cli` world without this grant is refused at link time, naming the capability.",
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
+          "minLength": 10,
+          "maxLength": 200
         }
       }
     },

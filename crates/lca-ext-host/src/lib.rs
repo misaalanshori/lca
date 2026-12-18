@@ -58,6 +58,7 @@ use wasmtime::component::{HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
+mod cli;
 mod dispatch_hooks;
 mod driver;
 mod failure;
@@ -439,6 +440,9 @@ struct Inner {
     /// manifest declares it, so the host's listener has something to call.
     serve_http: Option<lca_ext_abi::host::serve_http::ServeHttpPre<HostState>>,
     command: Option<lca_ext_abi::host::command::CommandPre<HostState>>,
+    /// The `cli` world (gh #171): instantiated when the manifest declares it
+    /// and grants `[capabilities.cli]`, so a CLI verb runs it as a WASI command.
+    cli: Option<lca_ext_abi::host::cli::CliPre<HostState>>,
     hooks: Option<lca_ext_abi::host::hooks::HooksPre<HostState>>,
     provider: Option<ProviderPre<HostState>>,
     compaction: Option<CompactionPre<HostState>>,
@@ -649,6 +653,20 @@ impl Inner {
     }
 
     fn build_store(&self, kind: CallKind) -> Result<Store<HostState>, CallError> {
+        self.build_store_for(kind, None)
+    }
+
+    /// The store builder, optionally configured as a `cli` world command
+    /// (gh #171): `argv` becomes `wasi:cli/environment`'s `get-arguments`
+    /// (argv[0] is the verb, then the words with their boundaries kept) and
+    /// stdio is inherited from the host process so output streams and pipes
+    /// behave as a CLI expects. Every other world keeps the pre-existing
+    /// context: no arguments, closed/discarding stdio, granted env only.
+    fn build_store_for(
+        &self,
+        kind: CallKind,
+        cli_argv: Option<&[String]>,
+    ) -> Result<Store<HostState>, CallError> {
         if !self.enabled.load(Ordering::SeqCst) {
             return Err(CallError::Disabled);
         }
@@ -659,6 +677,10 @@ impl Inner {
         let mut wasi_builder = wasmtime_wasi::WasiCtx::builder();
         for (name, value) in &self.granted_env {
             wasi_builder.env(name, value);
+        }
+        if let Some(argv) = cli_argv {
+            wasi_builder.args(argv);
+            wasi_builder.inherit_stdio();
         }
         let wasi = wasi_builder.build();
         let mut store = Store::new(

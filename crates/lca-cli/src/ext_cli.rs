@@ -295,6 +295,42 @@ pub(crate) fn run(
         Resolution::Command {
             extension, full, ..
         } => {
+            let Some(handle) = registry.command_handle(&full) else {
+                let message = if extension.is_empty() {
+                    format!("command `{full}` is not enabled")
+                } else {
+                    format!(
+                        "command `{full}` is disabled because `{extension}` is disabled; enable it with `lca ext enable {extension}`"
+                    )
+                };
+                eprintln!("error: {message}");
+                return exit::USAGE;
+            };
+            // Gh #171 slice 2: the `cli` world is the command entry point when
+            // the extension declares it (cli wins over the `command` world for
+            // `lca <verb>`, while the slash command still uses `command`). It
+            // receives the real argv tail - the verb at argv[0], then the
+            // words with their boundaries kept - and its exit status is ours.
+            if handle.worlds().contains(&lca_ext_abi::World::Cli) {
+                let mut cli_argv = Vec::with_capacity(argv.len() + 1);
+                cli_argv.push(full);
+                cli_argv.extend(argv.iter().cloned());
+                return match handle.run_cli(&cli_argv) {
+                    Ok(code) => code,
+                    Err(err) => {
+                        match err {
+                            lca_protocol::DispatchError::Failed(message) => {
+                                eprintln!("error: {message}");
+                            }
+                            other => eprintln!("error: {other}"),
+                        }
+                        // An extension failure (a guest trap, a disabled
+                        // handle) is not a panic and not a guest-chosen code:
+                        // the same non-zero code headless uses for an abort.
+                        exit::ABORTED
+                    }
+                };
+            }
             // The WIT argument is one string; argv is joined with single
             // spaces, so a shell-quoted word keeps its spaces but loses its
             // boundary (documented in docs/usage.md).
@@ -302,14 +338,7 @@ pub(crate) fn run(
             match registry.invoke_command(&full, &argument) {
                 Some(effects) => run_effects(&full, effects),
                 None => {
-                    let message = if extension.is_empty() {
-                        format!("command `{full}` is not enabled")
-                    } else {
-                        format!(
-                            "command `{full}` is disabled because `{extension}` is disabled; enable it with `lca ext enable {extension}`"
-                        )
-                    };
-                    eprintln!("error: {message}");
+                    eprintln!("error: command `{full}` is not enabled");
                     exit::USAGE
                 }
             }

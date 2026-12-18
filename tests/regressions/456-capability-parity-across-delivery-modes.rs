@@ -74,6 +74,9 @@ reason = "Declares every capability, so the parity row cannot pass by both sides
 
 [capabilities.serve-http]
 reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
+
+[capabilities.cli]
+reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
 "#;
 
 /// A manifest declaring nothing beyond `net`, for the "no accidental broad
@@ -179,6 +182,7 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
         completion,
         tools,
         serve_http,
+        cli,
         process_programs: _,
     } = native;
     assert_eq!(fs, manifest.fs, "fs scopes");
@@ -189,6 +193,7 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
     );
     assert_eq!(process, manifest.process, "process");
     assert_eq!(pty, manifest.pty, "pty");
+    assert_eq!(cli, manifest.cli, "cli - the gh #171 command-entry grant");
     assert_eq!(
         net_declared, manifest.net_declared,
         "net_declared - the sweep's second instance"

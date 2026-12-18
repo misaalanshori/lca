@@ -1,0 +1,9 @@
+name = "cli-probe"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["command", "cli"]
+description = "CLI delegation probe: echoes argv and stdin, and chooses its exit status."
+license = "Apache-2.0"
+
+[capabilities.cli]
+reason = "Runs the CLI probe's argv, stdin/stdout and exit-status checks."

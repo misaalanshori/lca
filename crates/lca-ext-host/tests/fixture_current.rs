@@ -276,6 +276,19 @@ const PROBES: &[Probe] = &[
         fuel: 7930,
     },
     Probe {
+        // Gh #171 slice 2: the `cli` world's command entry point. `quiet`
+        // exits 0 without writing to the inherited stdio, so the canonical
+        // call is deterministic and prints nothing into the test output.
+        extension: "cli-probe",
+        fixture: "component.wasm",
+        world: "cli",
+        call: "run_cli(argv=[cli-probe.probe, quiet]) - a clean exit 0 with no output",
+        settings: &[],
+        // Measured 2026-12-18 on this 4-core x86_64 box, first pin.
+        digest: "804cb8b0d0ccd96791ae5eed231de68f307bffbdf3522e93d8bc0ec856db38de",
+        fuel: 2065,
+    },
+    Probe {
         // Gh #354: the command world's first committed component. With no feed
         // installed the call answers the empty-session notice - the one path that
         // needs neither a model nor a clock, which is what makes a command probe
@@ -712,6 +725,13 @@ fn call_once(
                     .collect::<Vec<_>>()
                     .join(",")
             )
+        }
+        "cli" => {
+            let argv = vec!["cli-probe.probe".to_string(), "quiet".to_string()];
+            let code = handle
+                .run_cli(&argv)
+                .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));
+            format!("exit={code}")
         }
         "command" => {
             // A command probe's argument is its canonical call: `handoff` answers

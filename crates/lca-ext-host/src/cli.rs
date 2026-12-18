@@ -1,0 +1,61 @@
+//! The `cli` world's host half (gh #171): instantiate one `wasi:cli/run`
+//! command with the real process argv tail and inherited stdio, and hand back
+//! its exit status.
+//!
+//! **Why inherited stdio, not a pipe.** A CLI verb is a real command: output
+//! should stream as it is produced, stdin may be a terminal or a pipe, and
+//! programs that inspect their own tty should see the host's. `inherit_stdio`
+//! gives the guest the process's own handles, which is also why the CLI
+//! invocation builds a fresh store per call instead of using `InstanceCache`
+//! (the cached store's `WasiCtx` would hold the previous call's argv).
+//!
+//! **Exit status** (the brief's contract): a clean `wasi:cli/run` result maps
+//! `ok` to 0 and `err` to 1, WASI's command convention; a guest that calls
+//! `wasi:cli/exit` ends through wasmtime-wasi's `I32Exit` error carrying the
+//! chosen code, which is read before the normal trap classifier so it is an
+//! exit code and not a reported trap. Any other wasmtime failure goes through
+//! [`Inner::classify`] like every other world (a trap disables the extension
+//! and names it; the CLI prints that message and exits non-zero, never panics).
+
+use super::*;
+
+/// Run one `cli` world command. `argv[0]` is the registered verb, the rest are
+/// the words the user typed after it (boundaries intact).
+pub(crate) fn cli_run_work(inner: &Inner, argv: &[String]) -> Result<i32, CallError> {
+    let pre = inner
+        .cli
+        .as_ref()
+        .ok_or_else(|| CallError::InvalidArguments("no cli world".into()))?;
+    let mut store = inner.build_store_for(CallKind::OutOfTurn, Some(argv))?;
+    let instance = pre
+        .instantiate(&mut store)
+        .map_err(|err| inner.classify(err))?;
+    let outcome = {
+        let _inside_guest = inner.in_flight_guard();
+        instance.wasi_cli_run().call_run(&mut store)
+    };
+    inner.finish_scope(&mut store);
+    inner.record_fuel(&store);
+    match outcome {
+        Ok(Ok(())) => Ok(0),
+        Ok(Err(())) => Ok(1),
+        Err(err) => match exit_code(&err) {
+            Some(code) => Ok(code),
+            None => Err(inner.classify(err)),
+        },
+    }
+}
+
+/// The code a guest asked `wasi:cli/exit` for, when that is why the call
+/// ended. wasmtime-wasi reports it as an `I32Exit` error (possibly wrapped in
+/// context), so the chain is walked rather than downcasting only the top.
+fn exit_code(err: &wasmtime::Error) -> Option<i32> {
+    if let Some(exit) = err.downcast_ref::<wasmtime_wasi::I32Exit>() {
+        return Some(exit.0);
+    }
+    err.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<wasmtime_wasi::I32Exit>()
+            .map(|exit| exit.0)
+    })
+}

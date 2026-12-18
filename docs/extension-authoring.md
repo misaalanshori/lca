@@ -46,6 +46,9 @@ line. The 0.7 line opened exactly that way (the `ui-dialogs` questionnaire), and
 `v0.6.0`'s snapshot is 0.6 and stays 0.6 — vendoring that tag gives you a 0.6
 contract, which a 0.7 host accepts by manifest but cannot link without a rebuild.
 
+`wit/` also vendors the wasi 0.2.12 WIT packages under `deps/wasi-*` so the
+`cli` world's `wasi:cli/run` resolves offline; copying `wit/` copies them.
+
 **A release tag is a snapshot, so its `wit/` can lag the line.** Publishing a
 release does not rewrite `wit/`, and the extras imported since the last tag are
 not in it. `v0.6.0`'s `wit/world-tool.wit` has no `lca:host/net` import, which the
@@ -280,6 +283,7 @@ fix. The vocabulary is:
 | `tool` | one callable tool (`get-schema`, `run-tool`) |
 | `tool-catalog` | a suite of tools with exposure and namespaces (gh #77) |
 | `command` | one slash command |
+| `cli` | run the registered CLI verb as a WASI command with argv, stdio and exit status (gh #171) |
 | `hooks` | the six frozen hook points |
 | `hooks-message` | observe and replace finalized messages |
 | `hooks-tool-call` | mutate or block tool calls compositionally |
@@ -692,6 +696,57 @@ session: `show-widget` prints to stdout, `none` is silent, and every other effec
 (`insert-text`, `submit-prompt`, `send-message`, `switch-session`, `set-model`,
 `confirm`) is refused by name with exit 2 — run the slash form in the interface
 for those. Built-in subcommands parse statically and never assemble the registry.
+
+**The `cli` world: a real command entry point (gh #171, slice 2).** By default the
+`command` world's `run(argument: string)` is the whole CLI surface. A manifest that
+also wants the real argv, the process's streams and its own exit status declares the
+`cli` world alongside `command` and grants `[capabilities.cli]`:
+
+```toml
+worlds = ["command", "cli"]
+
+[capabilities.cli]
+reason = "Runs the CLI probe's argv, stdin/stdout and exit-status checks."
+```
+
+The `cli` world (`wit/world-cli.wit`) exports `wasi:cli/run@0.2.12` and imports
+`wasi:cli/environment` (argv + the manifest-granted `env` names only),
+`stdin`/`stdout`/`stderr`, `wasi:cli/exit`, the `wasi:io` stream types it needs,
+and the always-granted `log`/`resources`/`state` host imports. No new export or
+declaration is needed beyond building the world:
+
+```rust
+// in the wasm32-wasip2 half of the crate (a second wit_bindgen::generate! for "cli")
+use exports::wasi::cli::run::Guest as RunGuest;
+
+struct Cli;
+impl RunGuest for Cli {
+    fn run() -> Result<(), ()> {
+        let argv = wasi::cli::environment::get_arguments();
+        // argv[0] is the registered verb (`<extension>.<command>`), then the words.
+        // read `wasi::cli::stdin::get_stdin()`, write `wasi::cli::stdout::get_stdout()`,
+        // or call `wasi::cli::exit::exit_with_code(7)`, then return ok / err.
+        let _ = argv;
+        Ok(())
+    }
+}
+```
+
+The `command` world still names the verb (its `get-spec` name is the registered
+`<extension>.<command>` that `lca` resolves) and still serves the slash command in
+the interface. When an extension declares both worlds, **`cli` wins for the CLI
+verb** (`lca <verb> ...`): the host supplies `argv[0]` = the verb followed by every
+word after it with its boundaries intact (an empty word and a space inside a word
+both survive), inherits the host process's stdin/stdout/stderr so output streams and
+pipes behave as a CLI expects, and propagates the exit status: `wasi:cli/exit`'s
+code is carried as-is, a clean `run` result maps `ok` to 0 and `err` to 1, and a
+guest trap is an error with a non-zero exit (name + remedy on stderr), never a host
+panic. The `[capabilities.cli]` grant is checked **at link time**: a manifest that
+declares the `cli` world without it is refused at load, naming the capability,
+before the component is instantiated. The `env` capability is still the only source
+of environment variables inside the guest. Per-verb `--help` from a guest is not
+generated and completion of extension verbs is not in this slice; `lca <verb>
+--help` is just an argument word.
 
 The `hooks` world observes and intercepts the agent loop, one function per hook point: `pre-turn`, `pre-tool-use`, `post-tool-use`, `post-turn-end`, `attention-required`, and `session-close`. Two of them have power. The pre-tool hook returns allow, deny with a reason, or replace the call; a replaced call passes through the permission layer like any other call and is not fed back through the hooks, and a denial's reason is what the model sees, which is how a policy extension teaches a model what not to do. **A replacement may change the tool's name and its argument string and nothing else** (`tool-replacement { name, arguments }`, gh #622): the call id and the parent id belong to the model's request, and the host stamps them onto whatever runs. That is a shape, not a rule - a guest that tries to set a call id does not compile - because a replacement carrying its own id orphaned the call it replaced, and the next turn's read of that session log turned into a permanent provider `400`. Naming a *different* tool is allowed: the host re-checks the replacement's name through the same callability predicate the model's call went through, so a hook cannot reach a disabled or hidden tool, and the replacement is still subject to the permission prompt. The pre-turn hook receives the turn's text and may answer the reasoning effort **that turn** runs at (`on-pre-turn(prompt: string) -> option<string>`, ADR-0057): return a level (`minimal`…`max`, `off`) to override it for that turn, or `none` to keep the session's, which is what an observer does and what the trait's default body already answers. The session's own level never moves, the override reaches no log, and an unrecognised name is dropped and reported rather than forwarded to a provider. Changing effort busts prompt-cache affinity on several providers, so a boost is a deliberate decision, not a default. These six points are frozen: they keep their shapes.
 
@@ -1188,7 +1243,7 @@ The practical constraint in 0.1 is that Rust has the most complete tooling. Go, 
 
 ## Per-extension knobs are config keys, not CLI flags
 
-An extension cannot add a `--flag` or a keybinding (ADR-0044, gh #79): the CLI surface and the keymap are static, so `--help`, completions, and startup order never depend on what is installed. A knob the extension needs is a typed config key through the normal settings process — documented in `docs/configuration.md`, visible in `/settings`, file over env over flag. An action it needs is a slash command (the `command` world), which is also an `lca <extension>.<command>` subcommand (`docs/extension-authoring.md#other-worlds`, gh #171). Ask for the key, not the flag.
+An extension cannot add a `--flag` or a keybinding (ADR-0044, gh #79): the CLI surface and the keymap are static, so `--help`, completions, and startup order never depend on what is installed. A knob the extension needs is a typed config key through the normal settings process — documented in `docs/configuration.md`, visible in `/settings`, file over env over flag. An action it needs is a slash command (the `command` world), which is also an `lca <extension>.<command>` subcommand (`docs/extension-authoring.md#other-worlds`, gh #171), optionally with a `cli` world for real argv, stdio and exit status. Ask for the key, not the flag.
 
 ## Common mistakes
 
