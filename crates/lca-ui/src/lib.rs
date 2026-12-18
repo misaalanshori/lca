@@ -124,6 +124,7 @@ mod session_control;
 mod run_handoff;
 mod run_turns;
 // Gh #593: the cooked-input notice (a refused raw mode had no reader).
+mod run_copy;
 pub mod run_early_input;
 mod run_keybindings;
 mod run_mouse;

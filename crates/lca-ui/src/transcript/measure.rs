@@ -140,3 +140,33 @@ impl Transcript {
         self.image_display.clear();
     }
 }
+
+impl Transcript {
+    /// The last assistant message's source text, when it has any: what
+    /// `app.message.copy` copies with nothing selected (gh #9). The
+    /// stored source, never the rendered rows - plain text by
+    /// construction, then stripped of any escape the model wrote.
+    pub fn last_assistant_text(&self) -> Option<&str> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Assistant { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+    }
+
+    /// The last `count` non-empty assistant messages, oldest first: what
+    /// `/copy [N]` sends to the clipboard (gh #374).
+    pub fn last_assistant_texts(&self, count: usize) -> Vec<&str> {
+        let mut out: Vec<&str> = self
+            .entries
+            .iter()
+            .rev()
+            .filter_map(|entry| match entry {
+                Entry::Assistant { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+                _ => None,
+            })
+            .take(count)
+            .collect();
+        out.reverse();
+        out
+    }
+}

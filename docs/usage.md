@@ -437,6 +437,10 @@ everyday set:
 - `/attach`, `/paste` — stage an image for the next message. `/paste` follows pi's
   ladder: a clipboard holding **copied files** pastes their paths (one per line,
   shell-quoted in `!` mode), then an image is staged, then plain text is inserted.
+- `/copy [N]` — copy the last assistant turn, or the last N turns, through both
+  the native clipboard and `OSC 52` (so SSH/tmux sessions fill the local clipboard
+  through the tunnel). The flash is `Copied!` only when the native write verified;
+  an OSC-52-only result states that the terminal may have ignored it.
 - `/mcp`, `/ext`, `/skill` — servers, extensions, and skills.
 
 Skills and extensions add their own `/`-commands to the same menu. A skill is a
@@ -486,6 +490,7 @@ their own `/`-commands to the same menu.
 | `/clone [name]` | duplicate this session at its tip and switch |
 | `/compact` | summarize the session to free context |
 | `/config` | list resources by owner and scope; toggle packaged files with filters |
+| `/copy [N]` | copy the last assistant turn, or the last N turns, to the clipboard (native + OSC 52) |
 | `/exit` | leave the interface (`/quit` is the same) |
 | `/export` | write the session out (add html for the transcript page) |
 | `/ext` | manage extensions (enable/disable, compaction strategy) |

@@ -34,7 +34,8 @@ pub(crate) enum Screen {
     Main(MainScreenRenderer),
 }
 
-use crate::copy_ladder::{CopyReport, copy_through_ladder};
+use crate::copy_ladder::{CopyReport, copy_through_both_paths, copy_through_ladder};
+use crate::run_copy::show_copy_report;
 
 impl Screen {
     pub(crate) fn is_fullscreen(&self) -> bool {
@@ -129,12 +130,6 @@ impl Screen {
         match self {
             Screen::Alt(r) => r.selected_text(),
             Screen::Main(_) => String::new(),
-        }
-    }
-
-    fn copy_osc52(&self, term: &mut dyn Terminal, text: &str) {
-        if let Screen::Alt(r) = self {
-            r.copy_osc52(term, text);
         }
     }
 
@@ -492,10 +487,14 @@ fn handle_input(
                 }
                 ref report => report.notice(),
             };
-            if report.is_error() {
-                chat.toast_error(notice);
+            if from_wait || from_mcp {
+                if report.is_error() {
+                    chat.toast_error(notice);
+                } else {
+                    chat.toast_success(notice);
+                }
             } else {
-                chat.toast_success(notice);
+                show_copy_report(chat, screen, &report, notice);
             }
         }
     }
@@ -602,6 +601,18 @@ fn handle_input(
                 supported,
             );
             chat.mark_terminal_handoff();
+        }
+        Action::CopyText(text) => {
+            let report = {
+                let mut send = |chunk: &str| screen.copy_osc52(terminal, chunk);
+                copy_through_both_paths(
+                    &text,
+                    chat.world.options.hooks.copy_to_clipboard.as_ref(),
+                    Some(&mut send),
+                )
+            };
+            let notice = report.notice();
+            show_copy_report(chat, screen, &report, notice);
         }
         Action::Exit => return InputResult::Exit,
     }
@@ -948,6 +959,10 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         // The separator's spinner animates while a turn runs (R2): one
         // frame per cadence, never while idle.
         if chat.tick() {
+            frames.request_stream();
+        }
+        // Fullscreen copy flashes fade on the same tick (gh #374 gap 4).
+        if screen.tick_flashes(std::time::Instant::now()) {
             frames.request_stream();
         }
 

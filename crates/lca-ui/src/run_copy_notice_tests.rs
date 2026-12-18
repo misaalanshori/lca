@@ -19,18 +19,18 @@
 //!
 //! | report | message | dwell | why |
 //! |---|---|---|---|
-//! | `Native` | `✓ copied to clipboard` | short | a verified write; a tick is earned |
-//! | `Osc52` | `? copy sent as OSC 52 - the terminal may have ignored it` | long | **not** a success: the tick is withheld and the caveat needs reading |
+//! | `Native` | `Copied!` | 1000 ms | a verified write; the success flash is earned |
+//! | `Osc52` | `? copy sent as OSC 52 - the terminal may have ignored it` | 5000 ms | **not** a success: the tick is withheld and the caveat needs reading |
 //! | `Failed` | `✗ could not copy: no clipboard here (try /fullscreen)` | long | nothing happened, and the row says what to do |
 //!
 //! `?` rather than `✓` on the unverified arm is the whole point. pi flashes
 //! `Copied!` on its bare-OSC-52 path (`tui-alt-screen.ts:1484`), which is exactly
 //! the lie this gap fixes; LCA does not copy that.
 //!
-//! The dwell asymmetry is pi's (`COPY_ERROR_FLASH_DURATION_MS = 5000` versus the
-//! 1000 ms default): an error is a claim the reader has to *do* something with, so
-//! it stays. LCA's success window is 2 s rather than pi's 1 s only because LCA's
-//! sentence is longer; the six-fold ratio to the error window is what matters.
+//! The dwell asymmetry is pi's: 1000 ms for a verified success, 5000 ms for a
+//! caveat or failure, because an error is a claim the reader has to *do*
+//! something with, so it stays. In fullscreen the notice is the renderer's
+//! top-right reverse-video flash pill, not a toast (gh #374 gap 4).
 //!
 //! Split out of `run_tests.rs` for the workspace's 1,200-line ceiling (gate 11).
 
@@ -83,18 +83,17 @@ fn an_unverified_copy_never_claims_success() {
     );
 }
 
-// Verifies: gh #374 gap 4 - a **verified** copy says so plainly and carries the
-// tick. A tick is earned here and withheld above, which is what makes the two
-// distinguishable at a glance rather than only on close reading.
+// Verifies: gh #374 gap 4 - a **verified** copy says `Copied!` plainly, with
+// no hedge; the unverified form above never claims it.
 #[test]
-fn a_verified_copy_says_so_and_carries_the_tick() {
+fn a_verified_copy_says_so_plainly() {
     let notice = verified();
-    assert!(notice.contains('\u{2713}'), "the success tick: {notice:?}");
-    assert!(
-        notice.contains("copied to clipboard"),
-        "and the plain claim it earned: {notice:?}"
-    );
+    assert_eq!(notice, "Copied!", "the verified flash text");
     assert!(!notice.contains('?'), "with no hedging: {notice:?}");
+    assert!(
+        !notice.contains('\u{2713}'),
+        "and no extra tick: {notice:?}"
+    );
 }
 
 // Verifies: gh #374 gap 4 - a **failure** is its own third form: not a success,
@@ -293,8 +292,8 @@ fn the_copy_ladder_writes_the_text_and_says_which_step_ran() {
     };
     let report = copy_through_ladder("hello world", Some(&hook), None);
     assert_eq!(report, super::CopyReport::Native);
-    // Gh #374 gap 4 (sanctioned): the verified form carries a tick now.
-    assert_eq!(report.notice(), "\u{2713} copied to clipboard");
+    // Gh #374 gap 4 (sanctioned): the verified flash is `Copied!`.
+    assert_eq!(report.notice(), "Copied!");
     assert!(!report.is_error(), "a verified write is a success");
 
     assert_eq!(
@@ -606,4 +605,371 @@ fn a_bash_mode_file_paste_is_shell_quoted_and_space_joined() {
         "/tmp/my notes.txt\n/tmp/plain.txt",
         "prompt mode keeps one path per line"
     );
+}
+
+// ===========================================================================
+// gh #374 /copy [N]: both clipboard paths at once, and the honest flash.
+// ===========================================================================
+
+/// Push one completed assistant message with `text`.
+fn assistant(chat: &mut Chat, text: &str) {
+    chat.transcript.begin_assistant();
+    chat.transcript.append_text(text);
+    chat.transcript.finish_assistant();
+}
+
+/// Type `line` into a fullscreen screen through the real input path and run
+/// the loop's Action arm, returning the terminal bytes and the screen.
+fn drive_line(
+    chat: &mut Chat,
+    screen: &mut Screen,
+    term: &mut lca_tui::engine::terminal::FakeTerminal,
+    line: &str,
+) {
+    let (input_tx, _input_rx) = std::sync::mpsc::channel();
+    let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
+    for ch in line.chars() {
+        let _ = handle_input(
+            &ch.to_string(),
+            chat,
+            screen,
+            term,
+            &input_tx,
+            &resize_tx,
+            None,
+            &None,
+            &mut false,
+        );
+    }
+    let _ = handle_input(
+        "\r", chat, screen, term, &input_tx, &resize_tx, None, &None, &mut false,
+    );
+}
+
+// Verifies: gh #374 `/copy [N]` - the command joins the last N assistant turns,
+// emits the native write and OSC 52 together (so an SSH/tmux session fills the
+// local clipboard through the tunnel), and flashes `Copied!` only because the
+// native write verified; an OSC-52-only copy takes the honest reason instead.
+#[test]
+fn copy_command_emits_native_and_osc52_together_and_flashes_honestly() {
+    let expected = "two answer\n\nthree answer";
+    let encoded = "dHdvIGFuc3dlcgoKdGhyZWUgYW5zd2Vy";
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let hook = {
+        let seen = seen.clone();
+        Arc::new(move |text: &str| {
+            seen.lock().unwrap().push(text.to_string());
+            true
+        }) as crate::state::ClipboardWriter
+    };
+
+    let mut term = lca_tui::engine::terminal::FakeTerminal::new(80, 24);
+    let mut screen = Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
+    let mut opts = options();
+    opts.hooks.copy_to_clipboard = Some(hook);
+    let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    switch_screen(&mut screen, true, &mut term, &mut chat);
+    chat.screen_mode = true;
+    assistant(&mut chat, "one answer");
+    assistant(&mut chat, "two answer");
+    assistant(&mut chat, "three answer");
+    let _ = term.take_output();
+
+    drive_line(&mut chat, &mut screen, &mut term, "/copy 2");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![expected.to_string()],
+        "the native writer receives the joined turns"
+    );
+    let out = term.output();
+    assert!(
+        out.contains(&format!("\x1b]52;c;{encoded}\x07")),
+        "OSC 52 went out alongside the native write with the same joined turns: {out:?}"
+    );
+    let Screen::Alt(alt) = &screen else {
+        panic!("fullscreen fixture");
+    };
+    assert_eq!(
+        alt.flashes().last().map(|flash| flash.text.as_str()),
+        Some("Copied!"),
+        "a verified native write earns Copied!"
+    );
+    assert!(chat.toasts.is_empty(), "the flash pill is the one notice");
+
+    // Native fails (no display) but OSC 52 still goes out: the flash is the
+    // honest unverified reason, never `Copied!`.
+    let mut term = lca_tui::engine::terminal::FakeTerminal::new(80, 24);
+    let mut screen = Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
+    let failure = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let hook = {
+        let failure = failure.clone();
+        Arc::new(move |text: &str| {
+            failure.lock().unwrap().push(text.to_string());
+            false
+        }) as crate::state::ClipboardWriter
+    };
+    let mut opts = options();
+    opts.hooks.copy_to_clipboard = Some(hook);
+    let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    switch_screen(&mut screen, true, &mut term, &mut chat);
+    chat.screen_mode = true;
+    assistant(&mut chat, "two answer");
+    assistant(&mut chat, "three answer");
+    let _ = term.take_output();
+    drive_line(&mut chat, &mut screen, &mut term, "/copy 2");
+    assert_eq!(
+        *failure.lock().unwrap(),
+        vec![expected.to_string()],
+        "the native path was attempted before falling back"
+    );
+    let out = term.output();
+    assert!(
+        out.contains(&format!("\x1b]52;c;{encoded}\x07")),
+        "OSC 52 still carried the turns when native failed: {out:?}"
+    );
+    let Screen::Alt(alt) = &screen else {
+        panic!("fullscreen fixture");
+    };
+    assert_eq!(
+        alt.flashes().last().map(|flash| flash.text.as_str()),
+        Some(unverified().as_str()),
+        "an unverified copy flashes the reason, never Copied!"
+    );
+}
+
+// Verifies: gh #374 `/copy` - no assistant text is a plain notice, not a copy;
+// `/copy N` returns the joined last N assistant messages oldest first; a bad N
+// is refused with the usage sentence.
+#[test]
+fn copy_command_handles_missing_turns_and_bad_counts() {
+    let mut chat = super::chat();
+    assert_eq!(chat.dispatch_command("/copy"), Action::Continue);
+    assert_eq!(
+        chat.last_notice().as_deref(),
+        Some("No agent messages to copy yet.")
+    );
+    assistant(&mut chat, "first");
+    chat.transcript.push_user("question");
+    assistant(&mut chat, "second");
+    assert_eq!(
+        chat.dispatch_command("/copy"),
+        Action::CopyText("second".to_string())
+    );
+    assert_eq!(
+        chat.dispatch_command("/copy 2"),
+        Action::CopyText("first\n\nsecond".to_string())
+    );
+    assert_eq!(
+        chat.dispatch_command("/copy 9"),
+        Action::CopyText("first\n\nsecond".to_string())
+    );
+    assert_eq!(chat.dispatch_command("/copy 0"), Action::Continue);
+    assert!(
+        chat.last_notice()
+            .is_some_and(|notice| notice.contains("usage: /copy [N]")),
+        "a bad count names the usage: {:?}",
+        chat.last_notice()
+    );
+}
+
+// Verifies: gh #374 - the dual path helper calls both writers even when native
+// verifies, and its report is Native only when native succeeded.
+#[test]
+fn copy_through_both_paths_always_emits_osc52_and_verifies_only_native() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let hook = {
+        let seen = seen.clone();
+        Arc::new(move |text: &str| {
+            seen.lock().unwrap().push(text.to_string());
+            true
+        }) as crate::state::ClipboardWriter
+    };
+    let mut sent = Vec::new();
+    let report = copy_through_both_paths(
+        "both",
+        Some(&hook),
+        Some(&mut |text: &str| sent.push(text.to_string())),
+    );
+    assert_eq!(report, CopyReport::Native);
+    assert_eq!(*seen.lock().unwrap(), vec!["both".to_string()]);
+    assert_eq!(sent, vec!["both".to_string()], "OSC 52 always sent");
+
+    let failing: crate::state::ClipboardWriter = Arc::new(|_: &str| false);
+    let mut sent = Vec::new();
+    let report = copy_through_both_paths(
+        "both",
+        Some(&failing),
+        Some(&mut |text: &str| sent.push(text.to_string())),
+    );
+    assert_eq!(report, CopyReport::Osc52);
+    assert_eq!(sent, vec!["both".to_string()]);
+}
+
+// ===========================================================================
+// gh #374 gap 4: copy-on-release flashes through the renderer pill.
+// ===========================================================================
+
+// Verifies: gh #374 gap 4 - copy-on-release flashes `Copied!` for a verified
+// native write and the unverified reason for an OSC-52-only write. No toast is
+// pushed in fullscreen: the renderer owns the pill.
+#[test]
+fn copy_on_release_flashes_copied_for_a_verified_copy_and_the_reason_for_an_unverified_one() {
+    for verified_write in [true, false] {
+        let mut term = lca_tui::engine::terminal::FakeTerminal::new(80, 24);
+        let mut screen = Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
+        let mut opts = options();
+        if verified_write {
+            opts.hooks.copy_to_clipboard = Some(Arc::new(|_: &str| true));
+        } else {
+            opts.hooks.copy_to_clipboard = Some(Arc::new(|_: &str| false));
+        }
+        let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+        switch_screen(&mut screen, true, &mut term, &mut chat);
+        chat.screen_mode = true;
+        screen.render(
+            &mut term,
+            vec!["hello world".to_string()],
+            Vec::new(),
+            80,
+            24,
+        );
+        let (input_tx, _input_rx) = std::sync::mpsc::channel();
+        let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
+        let mut drive = |data: &str| {
+            let _ = handle_input(
+                data,
+                &mut chat,
+                &mut screen,
+                &mut term,
+                &input_tx,
+                &resize_tx,
+                None,
+                &None,
+                &mut false,
+            );
+        };
+        drive("\x1b[<0;1;1M");
+        drive("\x1b[<32;6;1M");
+        drive("\x1b[<0;6;1m");
+        let Screen::Alt(alt) = &screen else {
+            panic!("fullscreen fixture");
+        };
+        let flash = alt.flashes().last().expect("a flash queued");
+        if verified_write {
+            assert_eq!(flash.text, "Copied!", "verified copy flashes Copied!");
+        } else {
+            assert_eq!(
+                flash.text,
+                unverified(),
+                "an unverified copy flashes the reason, not Copied!"
+            );
+        }
+        assert!(chat.toasts.is_empty(), "fullscreen uses the renderer pill");
+    }
+}
+
+// Verifies: gh #9 (pi 1.0.0's `app.message.copy`) - with nothing
+// selected, Ctrl+X copies the last assistant message through that
+// ladder: this host has no native clipboard tool, so OSC 52 reaches
+// the terminal with the message's base64, the notice says the copy
+// is unverified, and the same press still arms the Ctrl+X Ctrl+E
+// chord (FR-UI-15's row is unchanged).
+#[test]
+fn ctrl_x_copies_the_last_assistant_message_through_the_ladder() {
+    let mut term = FakeTerminal::new(80, 24);
+    let mut screen = Screen::Main(MainScreenRenderer::new());
+    let mut chat = chat();
+    switch_screen(&mut screen, true, &mut term, &mut chat);
+    chat.on_turn_event(lca_protocol::TurnEvent::TextDelta("copy me".into()));
+    let (input_tx, _input_rx) = std::sync::mpsc::channel();
+    let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
+    let outcome = handle_input(
+        "\x18",
+        &mut chat,
+        &mut screen,
+        &mut term,
+        &input_tx,
+        &resize_tx,
+        None,
+        &None,
+        &mut false,
+    );
+    assert!(matches!(outcome, InputResult::Continue));
+    let out = term.output();
+    assert!(
+        out.contains("\x1b]52;c;"),
+        "OSC 52 reached the terminal: {out:?}"
+    );
+    assert!(
+        out.contains("Y29weSBtZQ=="),
+        "the message, base64 (`copy me`): {out:?}"
+    );
+    let Screen::Alt(alt) = &screen else {
+        panic!("fullscreen fixture");
+    };
+    assert_eq!(
+        alt.flashes().last().map(|flash| flash.text.as_str()),
+        Some("? copy sent as OSC 52 - the terminal may have ignored it"),
+        "the honest unverified notice is the renderer flash (gh #374 gap 4)"
+    );
+    // The same press armed the external-editor chord.
+    assert_eq!(chat.handle_key("\x05"), Action::ExternalEditor);
+}
+
+// Verifies: gh #9 (the selection half of `app.message.copy`) - a
+// mouse selection still copies on release through the same ladder
+// and the same honest notice the refactor kept: this row exists
+// because the key path now shares that ladder with it.
+#[test]
+fn a_mouse_selection_still_copies_on_release_through_the_ladder() {
+    let mut term = FakeTerminal::new(80, 24);
+    let mut screen = Screen::Main(MainScreenRenderer::new());
+    let mut chat = chat();
+    switch_screen(&mut screen, true, &mut term, &mut chat);
+    let (input_tx, _input_rx) = std::sync::mpsc::channel();
+    let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
+    // A frame with text first, so the selection has rows to read.
+    screen.render(
+        &mut term,
+        vec!["hello world".to_string()],
+        Vec::new(),
+        80,
+        24,
+    );
+    let mut drive = |data: &str| {
+        handle_input(
+            data,
+            &mut chat,
+            &mut screen,
+            &mut term,
+            &input_tx,
+            &resize_tx,
+            None,
+            &None,
+            &mut false,
+        )
+    };
+    drive("\x1b[<0;1;1M");
+    drive("\x1b[<32;6;1M");
+    let outcome = drive("\x1b[<0;6;1m");
+    assert!(matches!(outcome, InputResult::Continue));
+    let out = term.output();
+    assert!(
+        out.contains("\x1b]52;c;") && out.contains("aGVsbG8="),
+        "the selection (`hello`, base64) went out over OSC 52: {out:?}"
+    );
+    let Screen::Alt(alt) = &screen else {
+        panic!("fullscreen fixture");
+    };
+    assert_eq!(
+        alt.flashes().last().map(|flash| flash.text.as_str()),
+        Some("? copy sent as OSC 52 - the terminal may have ignored it"),
+        "the same honest flash the key path gives (gh #374 gap 4)"
+    );
+    assert!(
+        chat.toasts.is_empty(),
+        "the copy notice is the renderer's pill, not a second toast"
+    );
+    // The key path did not also fire: one press, one copy.
+    assert!(!out.contains("Y29weSBtZQ=="), "nothing else was copied");
 }

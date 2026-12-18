@@ -346,6 +346,34 @@ impl Chat {
                 self.push_output(crate::chat_notices::hotkeys_notice(&self.keybindings));
                 return Action::Continue;
             }
+            // Gh #374: copy the last (or last N) assistant turn(s), emitting
+            // both the native clipboard write and OSC 52. The loop owns the
+            // terminal and the host hooks, so this returns the text for it.
+            "copy" => {
+                let arg = argument.trim();
+                let count = if arg.is_empty() {
+                    1usize
+                } else {
+                    match arg.parse::<usize>() {
+                        Ok(n) if n >= 1 => n,
+                        _ => {
+                            self.say("usage: /copy [N] - N is a positive turn count".to_string());
+                            return Action::Continue;
+                        }
+                    }
+                };
+                let turns = self.transcript.last_assistant_texts(count);
+                if turns.is_empty() {
+                    self.say("No agent messages to copy yet.".to_string());
+                    return Action::Continue;
+                }
+                let text = turns
+                    .into_iter()
+                    .map(lca_tui::engine::text::strip_terminal_sequences)
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                return Action::CopyText(text);
+            }
             "fullscreen" => {
                 self.screen_mode = !self.screen_mode;
                 if let Some(persist) = &self.world.options.hooks.persist_screen_mode

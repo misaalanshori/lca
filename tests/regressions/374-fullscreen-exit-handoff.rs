@@ -515,14 +515,20 @@ fn the_unverified_copy_does_not_open_by_claiming_success() {
         !notice.contains("copied (if your terminal blocked"),
         "the old wording opened with \"copied\" - that was the lie: {notice}"
     );
-    // The three arms, each with its own mark, so they differ by text as well as by
-    // colour (NFR-28).
-    for mark in ["u{2713}", "?", "u{2717}"] {
+    // The three arms, each with its own words/mark, so they differ by text as
+    // well as by colour (NFR-28). The verified arm is the pi-confirmed `Copied!`
+    // flash (gh #374), earned only when the native write verified.
+    for mark in ["Copied!", "?", "u{2717}"] {
         assert!(
             notice.contains(mark),
             "the arm carrying {mark:?} is present: {notice}"
         );
     }
+    let duration = function_body(&source, "pub(super) fn duration_ms(&self)");
+    assert!(
+        duration.contains("FLASH_SUCCESS_MS") && duration.contains("FLASH_ERROR_MS"),
+        "the flash lifetimes come from the renderer's one pair of constants: {duration}"
+    );
     assert!(
         notice.contains("OSC 52") && notice.contains("may have ignored"),
         "the unverified arm names the mechanism and the doubt: {notice}"

@@ -32,12 +32,21 @@ impl CopyReport {
         !matches!(self, CopyReport::Native)
     }
 
+    /// How long this report's flash stays on screen (gh #374 gap 4).
+    pub(super) fn duration_ms(&self) -> u64 {
+        if self.is_error() {
+            lca_tui::engine::alt_screen::FLASH_ERROR_MS
+        } else {
+            lca_tui::engine::alt_screen::FLASH_SUCCESS_MS
+        }
+    }
+
     /// What the interface shows (gh #374 gap 4).
     ///
     /// Three distinguishable forms, and the wording is load-bearing:
     ///
-    /// - [`CopyReport::Native`] - `✓ copied to clipboard`. A verified write, so
-    ///   the tick is earned and the sentence is short.
+    /// - [`CopyReport::Native`] - `Copied!`. A verified write, so the success
+    ///   flash is earned and short.
     /// - [`CopyReport::Osc52`] - `? copy sent as OSC 52 - the terminal may have
     ///   ignored it`. **Not** a success claim: the tick is withheld and the
     ///   caveat is stated. This used to read "copied (if your terminal blocked the
@@ -53,7 +62,7 @@ impl CopyReport {
     /// reader with no glyphs still gets three different sentences (NFR-28).
     pub(super) fn notice(&self) -> String {
         match self {
-            CopyReport::Native => "\u{2713} copied to clipboard".to_string(),
+            CopyReport::Native => "Copied!".to_string(),
             CopyReport::Osc52 => {
                 "? copy sent as OSC 52 - the terminal may have ignored it".to_string()
             }
@@ -86,6 +95,31 @@ pub(super) fn copy_through_ladder(
             CopyReport::Osc52
         }
         None => CopyReport::Failed,
+    }
+}
+
+/// Emit **both** copy paths at once (gh #374 `/copy [N]`): try the native
+/// clipboard writer when the host has one, and always send OSC 52 through
+/// `osc52` so an SSH/tmux session populates the local clipboard through the
+/// tunnel. Only a verified native write counts as a success (`Copied!`); an
+/// OSC 52-only send keeps the honest unverified reason.
+pub(super) fn copy_through_both_paths(
+    text: &str,
+    native: Option<&crate::state::ClipboardWriter>,
+    osc52: Option<&mut dyn FnMut(&str)>,
+) -> CopyReport {
+    let native_ok = native.is_some_and(|write| write(text));
+    let mut sent_osc52 = false;
+    if let Some(send) = osc52 {
+        send(text);
+        sent_osc52 = true;
+    }
+    if native_ok {
+        CopyReport::Native
+    } else if sent_osc52 {
+        CopyReport::Osc52
+    } else {
+        CopyReport::Failed
     }
 }
 

@@ -134,16 +134,13 @@ pub(crate) fn finish_mouse_event(
                     Some(&mut send),
                 )
             };
-            // Gh #374 gap 4: three forms with two dwells. A verified copy is a
-            // success and fades quickly; an unverified one and a failure both take
-            // the longer window, because both carry something the reader has to
-            // act on. The unverified text no longer opens with "copied" - that was
-            // the lie this gap fixes.
-            if report.is_error() {
-                chat.toast_error(report.notice());
-            } else {
-                chat.toast_success(report.notice());
-            }
+            // Gh #374 gap 4: three forms with two dwells, shown through the
+            // renderer's top-right flash pill in fullscreen (or a toast in the
+            // scrollback renderer). A verified copy is a success and fades
+            // quickly; an unverified one and a failure both take the longer
+            // window, because both carry something the reader has to act on.
+            let notice = report.notice();
+            crate::run_copy::show_copy_report(chat, screen, &report, notice);
         }
     }
 }

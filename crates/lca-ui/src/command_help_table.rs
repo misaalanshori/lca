@@ -37,6 +37,7 @@ pub(crate) fn command_help(command: &str) -> &'static str {
         "/model" => "list or switch the session's model",
         "/persona" => "apply a named bundle of model, thinking, tools, and instructions",
         "/compact" => "summarize the session to free context",
+        "/copy" => "copy the last assistant turn, or /copy N turns, to the clipboard",
         "/attach" => "attach an image to the next message",
         "/paste" => "paste the clipboard image to the next message",
         "/ext" => "manage extensions (enable/disable, compaction strategy)",

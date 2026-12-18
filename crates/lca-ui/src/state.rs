@@ -937,6 +937,9 @@ pub enum Action {
     /// handing the tty back is `leave` + `stop`, and naming that here keeps the
     /// interface from reaching for a screen it does not hold.
     Suspend,
+    /// Copy `text` through both clipboard paths at once (gh #374 `/copy [N]`):
+    /// the loop owns the terminal for OSC 52 and the host hook for native.
+    CopyText(String),
     /// Exit the interface.
     Exit,
 }

@@ -73,6 +73,7 @@ pub(crate) const COMPLETION_NAMES: &[&str] = &[
     "rename",
     // 3. Its content.
     "compact",
+    "copy",
     "export",
     "import",
     // 4. Model and configuration.

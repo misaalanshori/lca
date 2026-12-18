@@ -39,38 +39,55 @@ then dragging *towards* the far side is unchanged.
 **A copy says what actually happened** (gh #374 gap 4). There are three
 confirmations, and only one of them claims success:
 
-| what happened | what it says |
-|---|---|
-| a clipboard tool confirmed the write | `✓ copied to clipboard` |
-| only `OSC 52` could run, and the terminal may ignore it | `? copy sent as OSC 52 - the terminal may have ignored it` |
-| no clipboard was reachable at all | `✗ could not copy: no clipboard here (try /fullscreen)` |
+| what happened | what it says | how long |
+|---|---|---|
+| a clipboard write verifiably succeeded | `Copied!` | ~1000 ms |
+| only `OSC 52` could run, and the terminal may ignore it | `? copy sent as OSC 52 - the terminal may have ignored it` | ~5000 ms |
+| no clipboard was reachable at all | `✗ could not copy: no clipboard here (try /fullscreen)` | ~5000 ms |
 
-The middle row is the one that matters: `OSC 52` is a request to the terminal, and
-some terminals (`macOS` `Terminal.app`, `tmux` with `set-clipboard off`) accept it
-silently and do nothing. A finished copy and a silently dropped one used to look
-the same; they no longer do. The two caveat-and-failure notices also stay on
-screen longer than the success, because they are what you have to read. Nothing
-here depends on colour alone - each row carries its own mark and its own words.
+In fullscreen the confirmation is a reverse-video pill composited at the top-right
+of row 0, above the selection highlight. The middle row is the one that matters:
+`OSC 52` is a request to the terminal, and some terminals (`macOS`
+`Terminal.app`, `tmux` with `set-clipboard off`) accept it silently and do
+nothing. A finished copy and a silently dropped one used to look the same; they
+no longer do. The two caveat-and-failure notices stay on screen longer than the
+success, because they are what you have to read. Nothing here depends on colour
+alone - each row carries its own mark and its own words.
+
+**`/copy [N]` sends both paths at once** (gh #374). `/copy` copies the last
+assistant turn; `/copy N` copies the last N turns, oldest first, separated by a
+blank line. Unlike the copy ladder's fallback order, `/copy` **always** writes
+`OSC 52` to stdout as well as trying the verified native clipboard, so an
+SSH/tmux session populates the local laptop clipboard through the tunnel. The
+flash is still honest: `Copied!` only when the native write succeeded; an
+OSC-52-only send shows the unverified reason. If a terminal shadows the
+clipboard (`tmux` with `set-clipboard off`, or a terminal that refuses OSC 52),
+the native path is the only verified one; the reason line tells you the outcome
+is unknown rather than claiming success.
 
 **Right-click pastes in fullscreen on Windows** (gh #374 gap 4). Windows Terminal
 and `conhost` users expect a right-click to paste, and in fullscreen LCA used to
 ignore it (worse, it started a selection). It now pastes the clipboard into the
-composer, and says `✓ pasted from the clipboard` - or `✗ nothing to paste: the
-clipboard is empty or unreadable` when there is nothing there. Two exclusions: it
-is Windows only (macOS and Linux terminals give the right button other meanings),
-and it is off inside VS Code's integrated terminal, which has its own right-click
-behaviour that LCA must not shadow.
+composer on an **unmodified** right-button press (Shift/Ctrl/Alt are not paste),
+and says `✓ pasted from the clipboard` - or `✗ nothing to paste: the clipboard is
+empty or unreadable` when there is nothing there. Two exclusions: it is Windows
+only (macOS and Linux terminals give the right button other meanings), and it is
+off inside VS Code's integrated terminal (`TERM_PROGRAM=vscode`), which has its
+own right-click behaviour that LCA must not shadow.
 
 **Exiting fullscreen hands the whole session back to the terminal**
 (gh #374 gap 1). Quitting while in fullscreen (`/exit`, `Ctrl+D`)
-writes every row the session has — not just the ones on screen — into
+writes every row the session has — not just the ones on screen, capped to
+the newest 5,000 rows so a pathological session cannot stall exit — into
 the real scrollback, with its colours, so the transcript you can scroll
 through afterwards is the whole conversation and not a colourless
-24-row tail. Two things are therefore absent from what you get back,
-deliberately: the fullscreen chrome (the session tab bar, the app-drawn
-scrollbar, any dialog or toast that happened to be open) and LCA's own
-in-band markers. The terminal's own scrollback and scrollbar take over
-from there.
+24-row tail. The editor's painted caret cell is cleared first, not left as
+a stray reverse-video block. Two things are therefore absent from what you
+get back, deliberately: the fullscreen chrome (the session tab bar, the
+app-drawn scrollbar, any dialog or toast that happened to be open) and LCA's
+own in-band markers (only `OSC 133` zone prefixes and the caret marker are
+stripped; SGR colours and OSC-8 links remain). The terminal's own scrollback
+and scrollbar take over from there.
 
 ## Links, images, colors, progress
 

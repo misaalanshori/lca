@@ -265,6 +265,7 @@ fn the_completion_order_is_exactly_the_documented_one() {
             "rename",
             // 3. Its content.
             "compact",
+            "copy",
             "export",
             "import",
             // 4. Model and configuration.
