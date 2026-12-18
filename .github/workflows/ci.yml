@@ -47,7 +47,12 @@ jobs:
       matrix:
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # 90 rather than 60: the whole suite plus the serial release nfr build. A
+    # dependency bump (e.g. a wasmtime patch) misses the rust-cache, and the
+    # cold fat-LTO release compile on the Windows runner pushed the job past
+    # 60 minutes once (2026-12-18, wasmtime 50.0.5); a real hang still hits
+    # this ceiling well inside the workflow's patience.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
