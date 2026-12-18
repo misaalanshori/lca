@@ -280,6 +280,20 @@ impl Chat {
         Action::Continue
     }
 
+    /// Session-control `submit-prompt` (gh #135): the same submission ladder a
+    /// typed prompt takes, with the follow-up mode so a prompt arriving while a
+    /// turn runs queues for turn end instead of steering mid-call.
+    pub(crate) fn control_submit_prompt(&mut self, text: String) -> Action {
+        let text = crate::state::sanitize_block(&text);
+        self.submit_text(text, lca_protocol::SubmitMode::FollowUp)
+    }
+
+    /// Session-control `switch-session` (gh #135): the same in-place switch the
+    /// picker and `/resume` use, including the refusal while a turn runs.
+    pub(crate) fn control_switch_session(&mut self, id: &str) {
+        self.switch_or_announce(id);
+    }
+
     /// Handle a submitted editor buffer.
     pub(in crate::chat) fn on_submit(&mut self, text: String) -> Action {
         self.submit_text(text, lca_protocol::SubmitMode::Steer)

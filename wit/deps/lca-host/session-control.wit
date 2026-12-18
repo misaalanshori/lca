@@ -1,0 +1,62 @@
+package lca:host@0.7.0;
+
+/// The `session-control` capability (gh #135): a guest that holds the
+/// `session-control` grant may inspect and drive the active session - queue a
+/// prompt, abort the running turn, read the host's live session record, and
+/// switch sessions. Every call is gated by the grant, and the host's source
+/// is installed by the interface that owns the session; a host with no
+/// session answers `not-granted`/`io` by name, never a panic.
+interface session-control {
+  variant error {
+    /// The manifest does not grant `session-control` (NFR-13).
+    not-granted(string),
+    /// The request is malformed or cannot be satisfied in the current state
+    /// (an empty prompt, an unknown session id, no turn running, or a turn
+    /// running when a switch was asked).
+    invalid(string),
+    /// No active session is attached to this host, or the host failed to
+    /// queue the action.
+    io(string),
+  }
+
+  /// What the host actually has for the active session. Every field is
+  /// `none` where the host has no session or no honest value, and
+  /// `turn-running` is `false` when no turn is running.
+  record session-info {
+    /// The active session id.
+    session-id: option<string>,
+    /// The active provider label (the extension or login preset serving the
+    /// session).
+    provider: option<string>,
+    /// The active model id.
+    model: option<string>,
+    /// Prompt tokens used by the last model call (input plus cache read and
+    /// cache write), the same figure the footer's context cell shows.
+    context-used: option<u64>,
+    /// The active model's context window in tokens, or `none` when the
+    /// provider publishes none.
+    context-limit: option<u64>,
+    /// Whether a turn is currently running.
+    turn-running: bool,
+  }
+
+  /// Queue a user prompt into the active session. When idle the next
+  /// interface iteration starts a turn; while a turn is already running the
+  /// prompt is queued as a follow-up and runs at turn end. Returns once the
+  /// prompt is queued, never blocking on the interface loop.
+  submit-prompt: func(text: string) -> result<_, error>;
+
+  /// Cancel the in-flight turn and its streaming completion. Refused with
+  /// `invalid` when no turn is running.
+  abort-turn: func() -> result<_, error>;
+
+  /// The live session record the host can answer honestly. Always available
+  /// to a granted guest; a host with no session answers `none` fields and
+  /// `turn-running = false`.
+  get-session-info: func() -> session-info;
+
+  /// Switch the active session to an existing session id - the same operation
+  /// the picker and `/resume` perform. Refused with `invalid` for an unknown
+  /// id or while a turn is running.
+  switch-session: func(session-id: string) -> result<_, error>;
+}

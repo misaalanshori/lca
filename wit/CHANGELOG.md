@@ -2,7 +2,8 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #407 §4.4 (below) adds the
+The interface changes on this line, newest first: gh #135 (below) adds the
+`session-control` capability and world, gh #407 §4.4 (below) adds the
 `editor-component` world, gh #407 §4.4 (below) adds the `tool-renderer` world,
 gh #407 §4.4 (below) gives
 `net` an abortable consent budget, gh #634 (the questionnaire's answer shape,
@@ -17,6 +18,47 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #135: the `session-control` capability and world
+
+A new host import interface, `lca:host/session-control` (`wit/deps/lca-host/session-control.wit`),
+gives a granted guest control of the active session: `submit-prompt`, `abort-turn`,
+`get-session-info`, and `switch-session`. The `command` world imports it (additive:
+the host satisfies an import whether or not a guest calls it, so old command
+components keep loading) and a new opt-in world, `session-control`
+(`wit/world-session-control.wit`), declares the surface; the manifest schema gains
+`session-control` in the `worlds` enum and the opt-in `[capabilities.session-control]`
+with a required `reason`. A manifest that declares the `session-control` world
+without the grant is refused at link time, naming the capability and
+`[capabilities.session-control]`, before any store or instantiation. A guest that
+calls the import without the grant at runtime gets a recorded `not-granted`
+refusal, not a trap.
+
+```wit
+interface session-control {
+  variant error { not-granted(string), invalid(string), io(string) }
+  record session-info {
+    session-id: option<string>,
+    provider: option<string>,
+    model: option<string>,
+    context-used: option<u64>,
+    context-limit: option<u64>,
+    turn-running: bool,
+  }
+  submit-prompt: func(text: string) -> result<_, error>;
+  abort-turn: func() -> result<_, error>;
+  get-session-info: func() -> session-info;
+  switch-session: func(session-id: string) -> result<_, error>;
+}
+```
+
+**What an author must do.** Nothing to keep loading. To drive the session:
+declare `session-control` beside the world you are invoked through (for example
+`worlds = ["command", "session-control"]`), add `[capabilities.session-control]`
+with a `reason`, map `"lca:host/session-control@0.7.0": generate` in the
+`wit_bindgen::generate!` block, and call the four functions. Scoped sub-grants
+(`submit`/`abort`/`inspect`/`navigate`) are not part of this slice. The line stays
+0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
 
 ### gh #171: the `cli` world runs a registered verb as a real WASI command
 

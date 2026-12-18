@@ -7,6 +7,27 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Capability-gated session control** (gh #135). A new host import
+  `lca:host/session-control` (`wit/deps/lca-host/session-control.wit`) lets a
+  granted extension drive the active session: `submit-prompt` (queues a prompt;
+  a follow-up while a turn runs), `abort-turn` (cancels the in-flight turn),
+  `get-session-info` (`session-id`, `provider`, `model`, `context-used`,
+  `context-limit`, `turn-running`; optional fields `none` where the host has no
+  honest value), and `switch-session` (the same in-place switch `/resume`
+  performs, refusing unknown ids and a running turn by name). The `command`
+  world imports the interface additively and a new opt-in `session-control`
+  world declares it; the manifest schema gains the world and the flag
+  capability `[capabilities.session-control]` with a required `reason` and a
+  consent line. A manifest declaring the world without the grant is refused at
+  link time naming the capability; an ungranted runtime call is a recorded
+  `not-granted` refusal. The CLI host queues actions into a shared mailbox the
+  interface loop drains each iteration (no deadlock on a command-world call)
+  and publishes the live session snapshot the source reads. The new
+  `session-control-probe` fixture carries a committed component and canonical
+  pin. Scoped sub-grants, a separate steer/fork call, guest-side session-event
+  subscriptions, and SDK bindings are not in this slice. Docs:
+  `docs/capabilities.md`, `docs/extension-authoring.md`,
+  `docs/abi-versioning.md`, `wit/CHANGELOG.md`, `docs/backlog-state.md`.
 - **The `cli` world: `lca <extension>.<command>` can run a real WASI command**
   (gh #171 slice 2). A manifest opts a `command`-world extension into
   `worlds = [..., "cli"]` and `[capabilities.cli]` (`reason` required); the new

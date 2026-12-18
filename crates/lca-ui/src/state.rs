@@ -32,10 +32,10 @@ pub use crate::state_hooks::{
     LoginPick, LoginPoll, LoginRequest, McpAction, McpPoll, ModelCycle, ModelList, ModelSave,
     NewSession, OpenUrl, PlanModePersist, ProjectSettingPersist, PromptTemplates, RegionInteractor,
     RegionRenderer, Reload, RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels,
-    ScopedModels, ScreenModePersist, SessionIndexStart, SessionList, SessionStreamPoll,
-    SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug,
-    SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave, ThinkingSetter, ToolCardRenderer,
-    TrustApply, TrustNeeded,
+    ScopedModels, ScreenModePersist, SessionControlAction, SessionControlPoll, SessionControlView,
+    SessionIndexStart, SessionList, SessionStreamPoll, SessionStreamStart, SetLabel,
+    SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
+    ThinkingOffered, ThinkingSave, ThinkingSetter, ToolCardRenderer, TrustApply, TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -641,6 +641,11 @@ pub struct UiHooks {
     /// A `CancelFlag` rather than a bool because the seams already poll one, and
     /// because "cancelled" is exactly the fact they need: nobody will answer.
     pub shutdown: lca_tools::CancelFlag,
+
+    /// Drain queued session-control actions and publish the live session facts
+    /// (gh #135). The host's source queues actions and reads the snapshot; the
+    /// loop calls this once per iteration and applies what comes back.
+    pub session_control: Option<SessionControlPoll>,
 
     /// Resolve an attachment hash to media type and bytes, so a replayed
     /// message shows its image (FR-UI-13).

@@ -1,0 +1,9 @@
+name = "session-control-probe"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["command", "session-control"]
+description = "Session-control probe: reports get-session-info and exercises submit, abort and switch."
+license = "Apache-2.0"
+
+[capabilities.session-control]
+reason = "Exercises the session-control calls for the host conformance probe."

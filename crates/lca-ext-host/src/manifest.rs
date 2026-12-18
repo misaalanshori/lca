@@ -86,6 +86,11 @@ pub struct Manifest {
     /// argv, stdio and exit status. The world is opt-in too; a manifest that
     /// declares the world without this grant is refused at link time.
     pub cli: bool,
+    /// The `session-control` capability was declared (`capabilities.session-control`,
+    /// gh #135): the extension may drive the active session through
+    /// `lca:host/session-control`. The world is opt-in too; a manifest that
+    /// declares the world without this grant is refused at link time.
+    pub session_control: bool,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -229,6 +234,7 @@ impl Manifest {
             completion: self.completion,
             tools: self.tools,
             cli: self.cli,
+            session_control: self.session_control,
             serve_http: self.serve_http.clone(),
         }
     }
@@ -297,6 +303,7 @@ impl Manifest {
         let mut parsed_tool_cards: Vec<String> = Vec::new();
         let mut parsed_editor_component = false;
         let mut cli = false;
+        let mut session_control = false;
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -305,7 +312,7 @@ impl Manifest {
                 match key.as_str() {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
                     | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer"
-                    | "editor-component" | "cli" => {}
+                    | "editor-component" | "cli" | "session-control" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
                             "unknown capability `{other}`"
@@ -631,6 +638,13 @@ impl Manifest {
                 reason_of(cap, "capabilities.cli")?;
                 cli = true;
             }
+            // Gh #135: the session-control capability. A flag with a required
+            // reason like `cli`: the guest can drive the active session, so the
+            // consent line leads with the author's reason.
+            if let Some(cap) = table.get("session-control") {
+                reason_of(cap, "capabilities.session-control")?;
+                session_control = true;
+            }
         }
 
         // gh #287: `[limits]` is a resource hint, not a capability. It used
@@ -675,6 +689,7 @@ impl Manifest {
             tool_cards: parsed_tool_cards,
             editor_component: parsed_editor_component,
             cli,
+            session_control,
             limits: parsed_limits,
             login_env_base_url,
         })

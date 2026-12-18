@@ -1,0 +1,18 @@
+package lca:ext@0.7.0;
+
+/// The `session-control` world (gh #135): a guest that wants to drive the
+/// active session opts into this world alongside the world it is invoked
+/// through (for example `worlds = ["command", "session-control"]`) and grants
+/// `[capabilities.session-control]` with a required `reason`.
+///
+/// A manifest that declares this world without the grant is refused at link
+/// time, naming the capability, before any store or instantiation - the same
+/// load-time gate the `cli` world uses. A granted guest calls the interface
+/// through the host import; the host answers from the live interface session,
+/// never from a second copy of the state.
+world session-control {
+  import lca:host/log@0.7.0;
+  import lca:host/resources@0.7.0;
+  import lca:host/state@0.7.0;
+  import lca:host/session-control@0.7.0;
+}

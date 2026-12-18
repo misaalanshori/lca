@@ -58,6 +58,7 @@ mod reload;
 // Gh #397 slice 3: `/config`'s host inventory and rule writer.
 mod resources;
 mod runner;
+mod session_control;
 mod session_hooks;
 pub mod startup;
 pub mod tmux_doctor;
@@ -171,6 +172,8 @@ pub(crate) struct Ui {
     config: Mutex<Config>,
     /// The shared grant store (one owner: ADR-0006).
     grants: Arc<Mutex<GrantStore>>,
+    /// The session-control mailbox shared with every loaded handle (gh #135).
+    session_control: Arc<session_control::SessionControlBridge>,
     /// The session the interface is showing; swappable (`/tree`, `/resume`).
     current_session: Arc<Mutex<Session>>,
     /// Every session id this run opened (gh #209): tabs, switches,
@@ -606,6 +609,10 @@ impl Ui {
         // "on" blocks every tab's writes, the safe direction - and the turn
         // runner snapshots it into that turn's config.
         let plan_mode = Arc::new(lca_protocol::plan::PlanMode::default());
+        // Gh #135: the session-control mailbox every loaded handle shares with
+        // the interface loop; the loop publishes the live snapshot and drains
+        // queued actions each iteration.
+        let session_control = Arc::new(session_control::SessionControlBridge::default());
 
         // Gh #160: this session's temp dir resolves here, from this
         // session - creation failures fail startup, never silently.
@@ -625,6 +632,7 @@ impl Ui {
             &temp_dir,
             flags,
             Some(tools_freshness),
+            &session_control,
         );
         // gh #53: MCP load warnings ride the startup head with the
         // rest (invalid entries never block the valid ones).
@@ -843,6 +851,7 @@ impl Ui {
             store,
             config: Mutex::new(config),
             grants,
+            session_control,
             current_session: Arc::clone(&current_session),
             opened_sessions: Arc::new(Mutex::new(vec![
                 current_session

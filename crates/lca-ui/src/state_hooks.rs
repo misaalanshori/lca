@@ -413,3 +413,35 @@ pub type SessionStreamStart = Arc<dyn Fn(crate::resume::ResumeScope) + Send + Sy
 /// a burst costs one repaint rather than one per batch. An empty vec means
 /// nothing new.
 pub type SessionStreamPoll = Arc<dyn Fn() -> Vec<crate::resume::SessionBatch> + Send + Sync>;
+
+/// One queued session-control action the interface loop applies to the live
+/// session (gh #135). The host's `SessionControlSource` queues these; the loop
+/// drains them once per iteration through [`SessionControlPoll`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionControlAction {
+    /// Queue a user prompt: a follow-up while a turn runs, a new turn when idle.
+    SubmitPrompt(String),
+    /// Cancel the in-flight turn.
+    AbortTurn,
+    /// Switch the active session to an existing id.
+    SwitchSession(String),
+}
+
+/// The interface-side facts the host's session-control source needs on each
+/// poll (gh #135). The host pairs these with its own model/provider cells and
+/// publishes the combined [`lca_tools::SessionInfo`] to the source.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionControlView {
+    /// The visible session id, when there is one.
+    pub session_id: Option<String>,
+    /// Prompt tokens used by the last model call on the live tab.
+    pub context_used: u64,
+    /// Whether a turn is running.
+    pub turn_running: bool,
+}
+
+/// Drain queued session-control actions and publish the live session facts
+/// (gh #135). Called once per loop iteration; returns the actions to apply in
+/// order.
+pub type SessionControlPoll =
+    Arc<dyn Fn(SessionControlView) -> Vec<SessionControlAction> + Send + Sync>;

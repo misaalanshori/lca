@@ -25,6 +25,12 @@ world command {
   // worlds are separate instances with separate memories, so this bag is the
   // only authority two worlds can share. Additive for guests built before it.
   import lca:host/state@0.7.0;
+  // Gh #135: the session-control capability interface, so a command guest can
+  // drive the active session when the manifest declares the `session-control`
+  // world and grants `[capabilities.session-control]`. The host satisfies the
+  // import whether or not the guest calls it (the grant gates each call), so a
+  // command component built before this line keeps linking and running.
+  import lca:host/session-control@0.7.0;
   export command-spec;
   export invoke;
 }

@@ -350,6 +350,19 @@ const PROBES: &[Probe] = &[
         fuel: 16521,
     },
     Probe {
+        // Gh #135: the session-control probe's canonical call is `info` with no
+        // session source installed - every optional field is `none`, which needs
+        // neither a model nor a clock and is deterministic offline.
+        extension: "session-control-probe",
+        fixture: "component.wasm",
+        world: "command",
+        call: "run(\"info\") with no session-control source installed",
+        settings: &[],
+        // Measured 2026-12-18 on this 4-core x86_64 box, first pin.
+        digest: "4768acbe6071218486d4da39a4dfd4b18367a592b0e10861d8a65758be2dc999",
+        fuel: 5132,
+    },
+    Probe {
         extension: "skills",
         fixture: "component.wasm",
         world: "context-transform",
@@ -738,6 +751,7 @@ fn call_once(
             // with no feed installed, `formatter` flips its switch.
             let (command, argument) = match probe.extension {
                 "formatter" => ("formatter", "off"),
+                "session-control-probe" => ("probe", "info"),
                 _ => ("handoff", "probe"),
             };
             let plan = handle

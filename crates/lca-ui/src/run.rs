@@ -820,6 +820,12 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         if turns.reap(&mut chat) {
             frames.request_stream();
         }
+        // Gh #135: apply queued session-control actions before starting a turn,
+        // so a submitted prompt starts on this iteration and an abort reaches
+        // the running turn before the next drain.
+        if crate::session_control::drain(&mut chat, &mut turns) {
+            frames.request_stream();
+        }
         if turns.start(&mut chat, &runner) {
             frames.request_stream();
         }

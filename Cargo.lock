@@ -2881,6 +2881,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "session-control-probe"
+version = "0.7.0"
+dependencies = [
+ "lca-protocol",
+ "wit-bindgen 0.41.0",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

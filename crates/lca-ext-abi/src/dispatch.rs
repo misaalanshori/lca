@@ -36,24 +36,13 @@ pub trait ExtensionDispatch: Send + Sync {
     fn tool_specs(&self) -> Result<Vec<ToolSpec>, DispatchError>;
 
     /// A version that moves whenever this handle's **tool specs may have
-    /// changed**, or `None` for "my specs never change" (gh #584).
-    ///
-    /// `None` is the default on purpose: it keeps every handle whose specs
-    /// are fixed at registration - every WASM guest, every in-tree
-    /// extension - on the path they already had, with no re-plan and no
-    /// allocation. Only a handle that discovers tools *after* registration
-    /// (the MCP bridge, whose servers land on background workers and whose
-    /// rows change on every `/mcp` edit, reconnect and shutdown) answers
-    /// `Some`.
-    ///
-    /// It is a **version**, never an identity: the registry re-plans only
-    /// when the value differs from the one it planned from last, so a
-    /// handle that bumps on every call would bust the prompt cache every
-    /// turn. Bump it on change, not on read.
-    ///
-    /// Host-side only. This is not a `wit/` export: it is the host asking
-    /// its own handles a question, so a guest neither sees it nor is
-    /// required to answer it.
+    /// changed**, or `None` for "my specs never change" (gh #584). `None`
+    /// keeps every fixed-spec handle (every WASM guest, every in-tree
+    /// extension) on the path it already had; only a handle that discovers
+    /// tools after registration (the MCP bridge) answers `Some`. It is a
+    /// **version**, never an identity: bump it on change, not on read, or a
+    /// handle would bust the prompt cache every turn. Host-side only - not a
+    /// `wit/` export, so a guest neither sees it nor answers it.
     fn specs_version(&self) -> Option<u64> {
         None
     }
@@ -590,6 +579,15 @@ pub trait ExtensionDispatch: Send + Sync {
     /// like [`set_turn_source`](Self::set_turn_source): the host wraps it in
     /// `lca_tools::SharedUiState` and a capable handle downcasts it back.
     fn set_ui_state_source(&self, _state: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
+
+    /// Install the session-control source (gh #135), type-free like
+    /// [`set_turn_source`](Self::set_turn_source): the host wraps it in
+    /// `lca_tools::SharedSessionControl` and a capable handle downcasts it back.
+    fn set_session_control_source(
+        &self,
+        _source: &std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    ) {
+    }
 
     /// Start-of-turn bookkeeping on the host side: clear the
     /// cancellation `interrupt` left behind, so the next turn's first

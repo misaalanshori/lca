@@ -75,6 +75,9 @@ pub enum World {
     /// Run a registered CLI verb as a WASI command (gh #171): argv, stdio,
     /// and exit status for `lca <extension>.<command>`.
     Cli,
+    /// Drive the active session (gh #135): submit a prompt, abort a turn,
+    /// read session info, switch sessions.
+    SessionControl,
     /// Observe and gate the agent loop.
     Hooks,
     /// Offer models, streamed completions, and account identity
@@ -223,6 +226,7 @@ pub const WORLDS: &[(&str, World)] = &[
     ("tool-catalog", World::ToolCatalog),
     ("command", World::Command),
     ("cli", World::Cli),
+    ("session-control", World::SessionControl),
     ("hooks", World::Hooks),
     ("hooks-message", World::HooksMessage),
     ("hooks-tool-call", World::HooksToolCall),

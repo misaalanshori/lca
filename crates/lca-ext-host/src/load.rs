@@ -96,6 +96,19 @@ impl ExtHost {
                     .to_string(),
             ));
         }
+        // Gh #135: the session-control world's import can drive the active
+        // session, so a manifest that declares the world without granting
+        // `[capabilities.session-control]` is refused at link time, naming the
+        // capability and the fix, before any store or instantiation.
+        if declared.contains(&lca_ext_abi::World::SessionControl) && !manifest.session_control {
+            return Err(LoadError::Link(
+                "the `session-control` world is refused: the manifest does not grant the \
+                 `session-control` capability. Add `[capabilities.session-control]` with a \
+                 `reason` to let this extension submit prompts, abort turns, switch sessions, \
+                 and read the session's model and context usage."
+                    .to_string(),
+            ));
+        }
         // Resource limits come from the manifest, clamped to the
         // host's maxima (flows.md); a manifest without `limits` gets
         // the host's own values (the hints are optional).
@@ -169,6 +182,16 @@ impl ExtHost {
             |state| state,
         )
         .map_err(|err| LoadError::Link(format!("session-turns imports: {err}")))?;
+        // Gh #135: the session-control import. Linked unconditionally in a
+        // denied state until the manifest grants it (FR-PERM-3), so a guest
+        // that imports it links and a call without the grant returns a recorded
+        // `not-granted` error; the world-level link gate above is the narrow
+        // refusal for a manifest that declares the opt-in world without it.
+        lca_ext_abi::host::command::lca::host::session_control::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|err| LoadError::Link(format!("session-control imports: {err}")))?;
         // The provider world's remaining imports link unconditionally, in a
         // denied state until the manifest declares them - the same rule the
         // compaction world's `completion` follows (FR-PERM-3). A component

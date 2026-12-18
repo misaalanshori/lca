@@ -196,3 +196,38 @@ fn the_net_consent_line_for_an_empty_host_list_names_the_ask_not_the_grant() {
         "the named pattern line is byte-identical to before: {lines:?}"
     );
 }
+
+/// Gh #135: the session-control capability is in the normative schema and has
+/// a consent line that leads with the author's reason and names the authority
+/// it grants. The generic guard above checks the line exists; this row pins
+/// the capability's actual copy and schema entry.
+#[test]
+fn the_session_control_capability_is_in_the_schema_and_has_a_consent_line() {
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../schemas/extension-manifest.schema.json"),
+        )
+        .expect("read schema"),
+    )
+    .expect("schema parses");
+    assert!(
+        schema["properties"]["capabilities"]["properties"]
+            .get("session-control")
+            .is_some(),
+        "session-control is a capability property in the manifest schema"
+    );
+    assert!(
+        schema["$defs"].get("sessionControlCapability").is_some(),
+        "and has its own $defs shape"
+    );
+    let manifest = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"command\", \"session-control\"]\ndescription = \"x\"\n\n[capabilities.session-control]\nreason = \"Drives the session from a browser mirror.\"\n";
+    let lines = lca_registry::consent_lines(manifest).expect("session-control has a consent line");
+    assert_eq!(
+        lines,
+        vec![
+            "Drives the session from a browser mirror. This lets it submit prompts into your session, abort the running turn, switch sessions, and read the session's model and context usage."
+                .to_string()
+        ]
+    );
+}

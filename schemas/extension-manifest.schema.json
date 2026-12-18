@@ -38,6 +38,7 @@
           "tool",
           "command",
           "cli",
+          "session-control",
           "hooks",
           "ui",
           "compaction",
@@ -127,6 +128,9 @@
         },
         "cli": {
           "$ref": "#/$defs/cliCapability"
+        },
+        "session-control": {
+          "$ref": "#/$defs/sessionControlCapability"
         }
       }
     },
@@ -429,6 +433,22 @@
     "editorComponentCapability": {
       "type": "object",
       "description": "The right to draw the composer's body rows (gh #407 §4.4), pi's `setEditorComponent` with the host keeping the app editor. The host asks the extension's `editor-component` export once per frame with the composer snapshot (draft text, caret row/column, width, visible-row budget, focused), lays the returned widget rows out in place of the app editor's rows, and falls back to the app editor when the guest refuses or returns an invalid arena. The guest sees the draft text; every key, autocomplete popup, paste tier, focus-baton decision and the IME caret marker stay the host's.",
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
+          "minLength": 10,
+          "maxLength": 200
+        }
+      }
+    },
+    "sessionControlCapability": {
+      "type": "object",
+      "description": "The right to drive the active session (gh #135): queue a user prompt, abort the running turn, read the live session record (active session id, provider, model, context usage and limit, whether a turn is running), and switch sessions. Every call is gated by the grant; the host answers from the interface that owns the session. A manifest that declares the `session-control` world without this grant is refused at link time, naming the capability. Scoped sub-grants are not part of this slice.",
       "required": [
         "reason"
       ],

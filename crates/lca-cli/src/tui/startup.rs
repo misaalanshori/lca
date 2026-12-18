@@ -438,6 +438,7 @@ pub(super) fn load_registry(
     temp: &Path,
     flags: &crate::CliFlags,
     freshness: Option<Arc<lca_tools::FileFreshnessTracker>>,
+    session_control: &Arc<super::session_control::SessionControlBridge>,
 ) -> (
     ExtensionRegistry,
     Arc<lca_mcp::manager::McpManager>,
@@ -477,8 +478,19 @@ pub(super) fn load_registry(
         Arc::new(lca_tools::SharedUiState(Arc::new(
             lca_core::StoreUiState::new(store.clone(), session_cell.clone()),
         )));
+    // Gh #135: the session-control source, installed at registry build AND at
+    // `/reload` over the live session cell and the shared bridge.
+    let session_control_source: Arc<dyn std::any::Any + Send + Sync> = Arc::new(
+        lca_tools::SharedSessionControl(Arc::new(super::session_control::CliSessionControl::new(
+            session_control.clone(),
+            store.clone(),
+            cwd.to_path_buf(),
+            session_cell.clone(),
+        ))),
+    );
     for handle in registry.handles() {
         handle.set_ui_state_source(&ui_state);
+        handle.set_session_control_source(&session_control_source);
     }
     (registry, manager, warnings)
 }

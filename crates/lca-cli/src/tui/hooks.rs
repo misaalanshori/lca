@@ -580,6 +580,9 @@ impl Ui {
             // Gh #635: the teardown flag, shared with this host's blocking
             // seams (the prompt and dialog installers above).
             shutdown: self.shutdown.clone(),
+            // Gh #135: publish the live session snapshot and drain queued
+            // session-control actions each loop iteration.
+            session_control: Some(self.session_control_poll()),
             // Gh #635: the turn's write target, distinct from the display
             // switch above - see `BindSession`'s doc comment.
             bind_session: Some(self.bind_session()),

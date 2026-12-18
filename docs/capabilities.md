@@ -551,6 +551,30 @@ The `reason` field is required. Consent text uses it directly: the reason string
 
 On denial: the refusal is **at link time**, not a runtime "denied". A manifest that declares the `cli` world without `[capabilities.cli]` fails to load with `cannot link extension: the `cli` world's WASI command imports are refused: the manifest does not grant the `cli` capability`, before the component is instantiated, so a half-allowed command never runs. (wasmtime-wasi links the WASI CLI interfaces for every component because Rust's `wasm32-wasip2` standard library imports them; the host's load gate is what refuses the `cli` world by capability.) Nothing the `cli` capability grants covers filesystem, process, network or environment access - those remain their own capabilities.
 
+### session-control
+
+Grants the right to drive the active session (gh #135): queue a user prompt, abort the running turn, read the host's live session record, and switch sessions. The world is opt-in alongside the world the guest is invoked through (`worlds = ["command", "session-control"]`); a manifest that declares the `session-control` world without this grant is refused at link time, naming the capability and `[capabilities.session-control]`, before any store or instantiation.
+
+```toml
+[capabilities.session-control]
+reason = "Drives the session from a browser mirror."
+```
+
+Import interface: `lca:host/session-control`, imported by the `command` world (additive: the host satisfies the import whether or not a guest calls it) and by the opt-in `session-control` world. Four calls:
+
+- `submit-prompt(text)` - queue a user prompt into the active session. When no turn is running the next interface iteration starts a turn; while a turn runs the prompt queues as a follow-up for turn end. Returns once queued, never blocking on the interface loop.
+- `abort-turn()` - cancel the in-flight turn and streaming completion; refused with `invalid` when no turn is running.
+- `get-session-info()` - the record the host can answer honestly: `session-id`, `provider`, `model`, `context-used` (the footer's prompt-size figure: input plus cache read and cache write), `context-limit` (the model's published window), and `turn-running`. Every optional field is `none` where the host has no session or no honest value; a host with no session answers `none` fields and `turn-running = false`, never a panic.
+- `switch-session(session-id)` - the same in-place switch the picker and `/resume` perform, refusing an unknown or missing id by name, and refusing while a turn is running.
+
+The host answers from the live interface session, not a second copy: the `command` world runs on the extension driver while the interface waits for its plan, so the source validates against the snapshot the interface publishes each loop iteration, queues the action into a shared mailbox, and returns at once; the loop drains the mailbox on its next iteration and applies `submit-prompt` through the same submit ladder a typed prompt takes, `abort-turn` through the same cancel path as `Ctrl+C`, and `switch-session` through `switch_or_announce`. Every refusal is recorded in the extension's denial journal like any other capability denial.
+
+The `reason` field is required. Consent text uses it directly: the reason string, followed by "This lets it submit prompts into your session, abort the running turn, switch sessions, and read the session's model and context usage."
+
+On denial: the link gate refuses a declared world without the grant; a guest that calls the import without the grant at runtime (for example a command-world guest whose manifest never declared the world) gets a recorded `not-granted` refusal rather than a trap, and a host with no session source answers a named `io` error on the actions.
+
+Scope: this slice is a flag capability. Scoped sub-grants (`["submit","abort","inspect","navigate"]`) are deliberately not part of it, nor is a separate `steer`/`fork` call, a guest-side session-event subscription, or SDK (non-WIT) bindings.
+
 ### completion
 
 Grants the right to ask the host for a response from whichever provider is currently active, rather than the extension making its own model call. Added in 1.0 by ADR-0015, having been deliberately deferred pending a real forcing case; the default compaction strategy's need to summarize well is that case.

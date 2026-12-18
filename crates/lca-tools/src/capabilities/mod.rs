@@ -86,7 +86,8 @@ pub use model::{
     BrowserOpener, CapabilityGrants, Denial, FlowId, MAX_FEED_TEXT, MAX_OAUTH_FLOW_HOSTS,
     MAX_TURN_TEXT, MAX_TURNS, RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES,
     RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES,
-    SharedTurns, SharedUiState, TurnMessage, TurnSource, UiStateSource, default_user_agent,
+    SessionControlSource, SessionInfo, SharedSessionControl, SharedTurns, SharedUiState,
+    TurnMessage, TurnSource, UiStateSource, default_user_agent,
 };
 pub(crate) use model::{
     clamp_turn_text, collect_resources, lock, resolve_addrs, resource_relative, resource_under,
@@ -392,6 +393,9 @@ pub struct Capabilities {
     /// The session's branch-scoped UI state, when the host has installed a
     /// source (gh #407 §4.7): the `ui` world's `read-state`/`write-state`.
     ui_state: Arc<Mutex<Option<Arc<dyn UiStateSource>>>>,
+    /// The session-control seam (gh #135): installed by the interface host
+    /// over its live session, read by the session-control import.
+    session_control: Arc<Mutex<Option<Arc<dyn SessionControlSource>>>>,
     /// The session's file-freshness record (gh #628). A bare engine starts with
     /// its **own** tracker and the gate off (what an extension write did before
     /// the gate existed, gh #436); the host injects the session's instance with
@@ -464,6 +468,7 @@ impl Capabilities {
             resources: ResourceSource::None,
             turns: Arc::new(Mutex::new(None)),
             ui_state: Arc::new(Mutex::new(None)),
+            session_control: Arc::new(Mutex::new(None)),
             freshness: Arc::new(crate::freshness::FileFreshnessTracker::new(false)),
         }
     }
@@ -632,6 +637,68 @@ impl Capabilities {
     /// render and interaction reads through.
     pub fn set_ui_state_source(&self, source: Arc<dyn UiStateSource>) {
         *lock(&self.ui_state) = Some(source);
+    }
+
+    /// Install the session-control source (gh #135): the host's live session
+    /// seam the `session-control` import reads and queues into.
+    pub fn set_session_control_source(&self, source: Arc<dyn SessionControlSource>) {
+        *lock(&self.session_control) = Some(source);
+    }
+
+    /// The installed session-control source, when the host has one.
+    fn session_control_source(&self) -> Option<Arc<dyn SessionControlSource>> {
+        lock(&self.session_control).clone()
+    }
+
+    /// The grant gate and source lookup every session-control action shares.
+    fn session_control_call<T>(
+        &self,
+        parameter: &str,
+        action: impl FnOnce(&dyn SessionControlSource) -> Result<T, CapabilityError>,
+    ) -> Result<T, CapabilityError> {
+        if !self.grants.session_control {
+            return Err(self.undeclared("session-control"));
+        }
+        let Some(source) = self.session_control_source() else {
+            return Err(self.refused(
+                "session-control",
+                parameter,
+                CapabilityError::Io("no active session is attached to this host".to_string()),
+            ));
+        };
+        action(source.as_ref()).map_err(|err| self.refused("session-control", parameter, err))
+    }
+
+    /// `lca:host/session-control.submit-prompt` (gh #135).
+    pub fn session_control_submit(&self, text: &str) -> Result<(), CapabilityError> {
+        self.session_control_call("submit-prompt", |source| source.submit_prompt(text))
+    }
+
+    /// `lca:host/session-control.abort-turn` (gh #135).
+    pub fn session_control_abort(&self) -> Result<(), CapabilityError> {
+        self.session_control_call("abort-turn", |source| source.abort_turn())
+    }
+
+    /// `lca:host/session-control.switch-session` (gh #135).
+    pub fn session_control_switch(&self, id: &str) -> Result<(), CapabilityError> {
+        self.session_control_call("switch-session", |source| source.switch_session(id))
+    }
+
+    /// `lca:host/session-control.get-session-info` (gh #135): the record has
+    /// no error channel, so an ungranted ask records the denial and answers
+    /// the empty record rather than trapping.
+    pub fn session_control_info(&self) -> SessionInfo {
+        if !self.grants.session_control {
+            self.record(
+                "session-control",
+                "get-session-info",
+                "the manifest does not declare the session-control capability",
+            );
+            return SessionInfo::default();
+        }
+        self.session_control_source()
+            .map(|source| source.session_info())
+            .unwrap_or_default()
     }
 
     /// The active branch's UI state for `(self.name(), key)` (gh #407 §4.7).

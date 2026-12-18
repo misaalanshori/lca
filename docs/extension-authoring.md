@@ -284,6 +284,7 @@ fix. The vocabulary is:
 | `tool-catalog` | a suite of tools with exposure and namespaces (gh #77) |
 | `command` | one slash command |
 | `cli` | run the registered CLI verb as a WASI command with argv, stdio and exit status (gh #171) |
+| `session-control` | opt into the capability-gated session-control interface (gh #135) |
 | `hooks` | the six frozen hook points |
 | `hooks-message` | observe and replace finalized messages |
 | `hooks-tool-call` | mutate or block tool calls compositionally |
@@ -747,6 +748,50 @@ before the component is instantiated. The `env` capability is still the only sou
 of environment variables inside the guest. Per-verb `--help` from a guest is not
 generated and completion of extension verbs is not in this slice; `lca <verb>
 --help` is just an argument word.
+
+**The `session-control` world: drive the active session (gh #135).** A manifest
+that wants to submit prompts, abort the running turn, read the live session
+record or switch sessions declares the `session-control` world alongside the
+world it is invoked through (usually `command`) and grants the capability with a
+required reason:
+
+```toml
+worlds = ["command", "session-control"]
+
+[capabilities.session-control]
+reason = "Drives the session from a browser mirror."
+```
+
+The host import is `lca:host/session-control` (imported by `command` and the
+opt-in world; additive for old command guests because the host satisfies an
+import whether or not the guest calls it). It has four calls:
+`submit-prompt(text) -> result<_, error>` (queues a prompt; a follow-up while a
+turn runs, a turn when idle), `abort-turn() -> result<_, error>`, `get-session-info()
+-> session-info` (`session-id`, `provider`, `model`, `context-used`,
+`context-limit`, `turn-running`; optional fields are `none` where the host has
+no honest value), and `switch-session(session-id) -> result<_, error>` (the
+same switch the picker and `/resume` perform; unknown ids and a running turn
+are refused by name). The error variant is `not-granted`, `invalid`, `io`.
+
+```rust
+// in the command world's wit_bindgen::generate! block, map the import:
+// "lca:host/session-control@0.7.0": generate,
+
+let info = lca::host::session_control::get_session_info();
+let _ = info.turn_running;
+lca::host::session_control::submit_prompt("continue from the browser")?;
+```
+
+The manifest gate is at link time, like `cli`: declaring the `session-control`
+world without `[capabilities.session-control]` fails to load naming the
+capability and the grant, before any instantiation. A guest that calls the
+import without the grant at runtime gets a recorded `not-granted` refusal, not
+a trap. Actions are queued and applied on the next interface iteration, so a
+command-world guest (which runs while the interface waits for its plan) never
+deadlocks on the loop; `get-session-info` reads the snapshot the loop publishes
+each iteration. Scoped sub-grants (`submit`/`abort`/`inspect`/`navigate`),
+a separate steer/fork call, and a guest-side session-event subscription are not
+part of this slice.
 
 The `hooks` world observes and intercepts the agent loop, one function per hook point: `pre-turn`, `pre-tool-use`, `post-tool-use`, `post-turn-end`, `attention-required`, and `session-close`. Two of them have power. The pre-tool hook returns allow, deny with a reason, or replace the call; a replaced call passes through the permission layer like any other call and is not fed back through the hooks, and a denial's reason is what the model sees, which is how a policy extension teaches a model what not to do. **A replacement may change the tool's name and its argument string and nothing else** (`tool-replacement { name, arguments }`, gh #622): the call id and the parent id belong to the model's request, and the host stamps them onto whatever runs. That is a shape, not a rule - a guest that tries to set a call id does not compile - because a replacement carrying its own id orphaned the call it replaced, and the next turn's read of that session log turned into a permanent provider `400`. Naming a *different* tool is allowed: the host re-checks the replacement's name through the same callability predicate the model's call went through, so a hook cannot reach a disabled or hidden tool, and the replacement is still subject to the permission prompt. The pre-turn hook receives the turn's text and may answer the reasoning effort **that turn** runs at (`on-pre-turn(prompt: string) -> option<string>`, ADR-0057): return a level (`minimal`…`max`, `off`) to override it for that turn, or `none` to keep the session's, which is what an observer does and what the trait's default body already answers. The session's own level never moves, the override reaches no log, and an unrecognised name is dropped and reported rather than forwarded to a provider. Changing effort busts prompt-cache affinity on several providers, so a boost is a deliberate decision, not a default. These six points are frozen: they keep their shapes.
 

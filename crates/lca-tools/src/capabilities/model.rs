@@ -91,6 +91,10 @@ pub struct CapabilityGrants {
     /// status. The `cli` world is opt-in too; the loader refuses the world
     /// without this grant at link time.
     pub cli: bool,
+    /// The `session-control` capability, when declared (gh #135): drive the
+    /// active session through `lca:host/session-control`. The world is opt-in
+    /// too; the loader refuses the world without this grant at link time.
+    pub session_control: bool,
     /// The `serve-http` capability's parameters (gh #363, ADR-0049), when
     /// declared. The listener is the host's; this is what the extension
     /// claimed, and its `Some(..)` is also "may be mounted on the port".
@@ -214,6 +218,65 @@ pub trait UiStateSource: Send + Sync {
 /// `Arc` in this sized carrier and the capability engine downcasts it back.
 #[derive(Clone)]
 pub struct SharedUiState(pub Arc<dyn UiStateSource>);
+
+/// The active session's live record, answered by the host that owns the
+/// interface (gh #135). Every optional field is `None` where the host has no
+/// session or no honest value; `turn_running` is `false` when no turn runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionInfo {
+    /// The active session id.
+    pub session_id: Option<String>,
+    /// The active provider label (the extension or login preset serving it).
+    pub provider: Option<String>,
+    /// The active model id.
+    pub model: Option<String>,
+    /// Prompt tokens used by the last model call (input plus cache read and
+    /// cache write), the footer's context figure.
+    pub context_used: Option<u64>,
+    /// The active model's context window, when known.
+    pub context_limit: Option<u64>,
+    /// Whether a turn is currently running.
+    pub turn_running: bool,
+}
+
+/// The session-control seam (gh #135): the host implements it over the live
+/// interface session; the capability engine gates and records every call.
+///
+/// The actions are queued, not performed inline: the host import runs on a
+/// blocking thread (or the extension driver thread while the interface waits
+/// for a command's plan), so a source that waited on the interface loop would
+/// deadlock. `submit_prompt`/`switch_session` return once queued;
+/// `session_info` reads the snapshot the loop publishes each iteration.
+pub trait SessionControlSource: Send + Sync {
+    /// Queue a user prompt into the active session (a follow-up while a turn
+    /// runs; a turn on the next iteration when idle).
+    ///
+    /// # Errors
+    ///
+    /// A [`CapabilityError::Invalid`] or [`CapabilityError::Io`] naming why the
+    /// host refused to queue it.
+    fn submit_prompt(&self, text: &str) -> Result<(), CapabilityError>;
+    /// Cancel the in-flight turn.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::Invalid`] when no turn is running.
+    fn abort_turn(&self) -> Result<(), CapabilityError>;
+    /// The host's live session record.
+    fn session_info(&self) -> SessionInfo;
+    /// Switch the active session to an existing id.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::Invalid`] for an unknown id or while a turn runs.
+    fn switch_session(&self, id: &str) -> Result<(), CapabilityError>;
+}
+
+/// A [`SessionControlSource`] behind the type-free dispatch boundary, the way
+/// [`SharedTurns`] is: the dispatch trait cannot name this crate, so the host
+/// wraps the `Arc` in this carrier and the capability engine downcasts it back.
+#[derive(Clone)]
+pub struct SharedSessionControl(pub Arc<dyn SessionControlSource>);
 
 /// One message of the turn feed: the session's own, flattened the way the ABI's
 /// `lca:host/types.message` record carries it (one text string, the tool calls,

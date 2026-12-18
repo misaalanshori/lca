@@ -28,6 +28,11 @@ pub mod cli {
     wasmtime::component::bindgen!({ path: "../../wit", world: "cli" });
 }
 
+/// The `session-control` world (gh #135): the opt-in session-control marker.
+pub mod session_control {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "session-control" });
+}
+
 /// The `hooks` world.
 pub mod hooks {
     wasmtime::component::bindgen!({ path: "../../wit", world: "hooks" });

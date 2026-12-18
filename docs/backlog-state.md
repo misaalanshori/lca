@@ -155,13 +155,13 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| Loopback HTTP/WebSocket server, ANSI stream mirror, touch key bar | absent | no `extensions/webcontrol`; depends on #135 | #135 first, then a new extension |
+| Loopback HTTP/WebSocket server, ANSI stream mirror, touch key bar | absent | no `extensions/webcontrol`; depends on #135 (the session-control seam landed) | a new extension |
 
 ## #135 — capability-gated session control
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| `capabilities.session-control` + `lca:host/session-control` (submit/steer/abort/inspect/navigate) | absent | no `session-control` in `wit/` or `docs/capabilities.md`; the SDK's `Session` is host-Rust only | a WIT interface + capability gate + consent copy |
+| `capabilities.session-control` + `lca:host/session-control` (submit/steer/abort/inspect/navigate) | done | `a_session_control_world_without_the_capability_is_refused_at_link_time_by_name`, `a_granted_extension_gets_session_info_and_submits_a_prompt`, `a_granted_extension_switches_session_and_aborts_a_turn`, `a_session_control_call_with_no_session_is_an_error_by_name`, `the_session_control_capability_is_in_the_schema_and_has_a_consent_line`, `a_command_world_extension_without_the_grant_still_links`, `the_session_control_probe_drives_the_live_session_in_a_real_pane`, `a_queued_session_control_submit_and_switch_reach_the_interface`, `a_queued_abort_turn_cancels_the_running_turn`, `the_cli_source_validates_and_queues_session_control_actions`; `wit/deps/lca-host/session-control.wit`, `wit/world-session-control.wit`, `crates/lca-ext-host/src/host_imports/session_control.rs`, `crates/lca-cli/src/tui/session_control.rs`, `extensions/session-control-probe`; fixture pin in `fixture_current` | scoped sub-grants (`submit`/`abort`/`inspect`/`navigate`), a separate `steer`/`fork` call, a guest-side session-event subscription, and SDK (non-WIT) bindings — all named not-this-slice |
 
 ## #127 — project trust scope (Pi's `defaultProjectTrust`)
 
@@ -185,8 +185,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   anchor, budget, trash), #397's wizard/settings half (wizards, cycles, tri-state,
   navigation memory, optimistic render), #407's dialog half (questionnaire,
   modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
-- **Genuinely untouched**: #54 and #192 (no script engine), #135 (no
-  session-control capability), #168/#364 (the two browser extensions),
+- **Genuinely untouched**: #54 and #192 (no script engine), #168/#364 (the two
+  browser extensions),
   #223/#224/#193 (the three backlog extensions), #395's hinge panel. #171 is
   partial: both CLI delegation slices landed - `lca <extension>.<command>`
   resolves through the registry's command table, and a `cli`-world extension
