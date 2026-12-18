@@ -50,7 +50,9 @@ mod width;
 mod wrap;
 
 pub use ansi::{AnsiCodeTracker, get_active_background_ansi};
-pub use osc8::{ActiveHyperlink, Osc8Terminator, linkify_urls, parse_osc8_hyperlink};
+pub use osc8::{
+    ActiveHyperlink, Osc8Terminator, linkify_urls, osc8_link_spans, parse_osc8_hyperlink,
+};
 pub(crate) use scan::char_at;
 pub use scan::{ascii_visible_width, extract_ansi_code};
 pub use slice::{

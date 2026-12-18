@@ -561,12 +561,12 @@ impl Chat {
         Some((top as u16, editor as u16))
     }
 
-    /// Handle a click at viewport cell `(col, row)` (gh #11): the
-    /// viewport row maps to a transcript content row through the same
-    /// window math [`Self::viewport`] slices by. A reasoning-run row
-    /// toggles that run (FR-UI-22's per-run rule, by entry index rather
-    /// than newest); the jump indicator's row asks for the live bottom.
-    /// The scrollbar adornment is not content and never toggles.
+    /// Handle a click at viewport cell `(col, row)` (gh #11): resolved against
+    /// the geometry recorded when the frame painted, never by re-rendering.
+    /// A reasoning-run row toggles that run (FR-UI-22's per-run rule, by entry
+    /// index rather than newest); the jump indicator's row asks for the live
+    /// bottom; a popup row accepts its offer. The scrollbar adornment is not
+    /// content and never toggles.
     pub fn click_at(
         &mut self,
         col: u16,
@@ -575,76 +575,66 @@ impl Chat {
         width: u16,
         height: u16,
     ) -> ClickOutcome {
+        let _ = (scroll, width, height);
         if !self.screen_mode {
             return ClickOutcome::Ignored;
         }
-        let (transcript, _dock) = self.sections(width);
-        let window = self.transcript_window(width, height);
-        // Gh #331: the tab bar owns the top `tab_top` rows, so a frame row is a
-        // *transcript* row only after that many are taken off. Everything below -
-        // the popup check, the steppers, the jump indicator, the entry hit - then
-        // works in transcript rows, which is the coordinate system `window` is
-        // measured in. Stated once, here, rather than as a `+1` at each reader: an
-        // offset added in one place and subtracted in another is this same bug
-        // wearing a different name.
-        let tab_rows = self.tab_top(width);
-        if row < tab_rows {
-            // The bar's own gesture runs before this (gh #209's `handle_tab_mouse`);
-            // a click here is chrome, not a transcript row.
+        let (geometry, tab_rows, toggles, jump_row, popup, size) = {
+            let frame = self.pointer_frame.borrow();
+            (
+                frame.scrollbar,
+                frame.tab_rows,
+                frame.toggles.clone(),
+                frame.jump_row,
+                frame.popup,
+                frame.size,
+            )
+        };
+        if size == (0, 0) {
             return ClickOutcome::Ignored;
         }
-        let row = row - tab_rows;
-        // gh #175: a click on a popup row applies that offer (pi's
-        // select-list click-to-confirm); the scroll hint is not an offer.
-        if window == 0 || row as usize >= window {
-            if let Some((top, _)) = self.popup_rect(width, height) {
-                let rows = self.editor.render_popup(width).len();
-                let offset = row.saturating_sub(top) as usize;
-                if row >= top && offset < rows {
-                    let (start, _) = self.editor.popup_window().unwrap_or((0, 0));
-                    self.editor.select_suggestion(start + offset);
-                    self.editor.accept_suggestion();
-                    return ClickOutcome::SuggestionAccepted;
-                }
-            }
-            return ClickOutcome::Ignored;
-        }
-        let content = transcript.len();
-        let from_bottom = (scroll as usize).min(content.saturating_sub(window));
-        // Gh #173: the scrollbar's stepper cells own their hits - ▲/▼
-        // step between prompts, and the bottom stepper wins its cell
-        // over the jump indicator (which stops before the scrollbar).
-        if let Some(geometry) = self.scrollbar_for_frame(width, height, scroll)
+        // The scrollbar's stepper cells own their column.
+        if let Some(geometry) = geometry
             && col == geometry.column
+            && let Some(local) = row.checked_sub(tab_rows)
+            && local < geometry.rows
         {
-            if row == 0 {
+            if local == 0 {
                 return ClickOutcome::PreviousPrompt;
             }
-            if row as usize + 1 == window {
+            if local + 1 >= geometry.rows {
                 return ClickOutcome::NextPrompt;
             }
             return ClickOutcome::Ignored;
         }
-        // The bonus half of gh #11 on the same map: the jump indicator
-        // sits on the window's last row while scrolled away from live.
-        if from_bottom > 0 && row as usize + 1 == window {
+        if let Some(popup) = popup
+            && row >= popup.top
+            && row < popup.top.saturating_add(popup.rows)
+        {
+            let item = popup.start + (row - popup.top) as usize;
+            self.editor.select_suggestion(item);
+            self.editor.accept_suggestion();
+            return ClickOutcome::SuggestionAccepted;
+        }
+        if jump_row == Some(row) {
             return ClickOutcome::JumpBottom;
         }
-        let end = content.saturating_sub(from_bottom);
-        let start = end.saturating_sub(window);
-        match self
-            .transcript
-            .entry_at_row(width, &self.theme, start + row as usize)
-        {
-            Some(EntryHit::Thinking(index)) if self.transcript.toggle_entry_thinking(index) => {
+        let Some(hit) = toggles
+            .iter()
+            .find_map(|(cell_row, hit)| (*cell_row == row).then_some(*hit))
+        else {
+            return ClickOutcome::Ignored;
+        };
+        match hit {
+            EntryHit::Thinking(index) if self.transcript.toggle_entry_thinking(index) => {
                 ClickOutcome::ThinkingToggled
             }
-            Some(EntryHit::ToolHeader(index) | EntryHit::ToolBody(index))
+            EntryHit::ToolHeader(index) | EntryHit::ToolBody(index)
                 if self.transcript.toggle_entry_tool(index) =>
             {
                 ClickOutcome::ToolToggled
             }
-            Some(EntryHit::MetaCard(index)) if self.transcript.toggle_entry_meta(index) => {
+            EntryHit::MetaCard(index) if self.transcript.toggle_entry_meta(index) => {
                 ClickOutcome::ToolToggled
             }
             _ => ClickOutcome::Ignored,
@@ -769,6 +759,7 @@ impl Chat {
         // through; the SIGWINCH branch in `run.rs` is only one of the three ways the
         // geometry can change.
         self.refresh_search_for_frame(width);
+        *self.pointer_frame.borrow_mut() = crate::pointer_frame::PointerFrame::new(width, height);
         if !self.screen_mode {
             let mut lines = self.render(width);
             self.compose_overlays_bottom_anchored(&mut lines, width, height);
@@ -812,6 +803,7 @@ impl Chat {
         // Gh #331: the shrinkage is `transcript_window`'s job now, so the frame and
         // the hit-test cannot compute two different heights.
         let tab_rows = self.tab_bar_alt(width);
+        let tab_rows_count = tab_rows.len() as u16;
         let window = self.transcript_window(width, height);
         let content = transcript.len();
         let from_bottom = (scroll as usize).min(content.saturating_sub(window));
@@ -947,6 +939,18 @@ impl Chat {
         framed.extend(lines);
         framed.extend(dock);
         let mut lines = framed;
+        // Gh #374: record the pointer geometry from this frame before overlays
+        // paint over it. Click paths read these tables, never a re-render.
+        self.record_pointer_geometry(
+            width,
+            height,
+            &lines,
+            geometry,
+            tab_rows_count,
+            window,
+            from_bottom,
+            start,
+        );
         // Gh #373 gap 5: pad for a keyboard-owning layer, asked the same way the key
         // and mouse paths ask. The old pair of predicates could be false while a third
         // layer (a wizard) was drawing, which left the overlay composited over an

@@ -160,6 +160,9 @@ pub struct Chat {
     /// [`Chat::take_document`]: one `sections` walk serves both the frame and the
     /// fullscreen exit dump.
     pub(crate) document: std::cell::RefCell<Vec<String>>,
+    /// The last painted frame's pointer hit geometry (gh #374): hit-tests read
+    /// this table and never re-render to resolve a coordinate.
+    pub(crate) pointer_frame: std::cell::RefCell<crate::pointer_frame::PointerFrame>,
     /// The keybinding registry: app actions are looked up here.
     ///
     /// **Not `pub`, and that is the fix for gh #332.** It used to be `pub`, so an
@@ -682,6 +685,7 @@ impl Chat {
             hyperlinks: lca_tui::engine::terminal::supports_hyperlinks(),
             startup_header,
             document: std::cell::RefCell::new(Vec::new()),
+            pointer_frame: std::cell::RefCell::new(crate::pointer_frame::PointerFrame::default()),
         };
         // Gh #636 §2: the startup question opens on the **non-trusting** row.
         // This picker appears unbidden, so `Enter` - the key a reader presses to

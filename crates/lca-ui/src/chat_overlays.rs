@@ -2,8 +2,7 @@
 //! ceiling). The modals and pickers composite over the visible viewport.
 
 use super::chat::Chat;
-use super::ext_widgets::widget_lines;
-use super::render::{overlay_box_picker, side_panel};
+use super::render::overlay_box_picker;
 use crate::chat_extman::ExtensionManager;
 use crate::chat_hub::{ExtensionHub, InstallConsent};
 use crate::chat_mcp::McpManager;
@@ -261,26 +260,7 @@ impl Chat {
             return;
         }
 
-        if self.panel_shown(width, height) {
-            let mut panel: Vec<String> = Vec::new();
-            if let Some(render) = &self.world.options.render_regions {
-                for (_name, tree) in render("panel") {
-                    panel.extend(widget_lines(
-                        &tree.nodes,
-                        &crate::ext_widgets::widget_ctx(
-                            &self.theme,
-                            "panel",
-                            width as usize,
-                            &self.world.ext_scroll,
-                        ),
-                    ));
-                }
-            }
-            if panel.is_empty() {
-                panel.push("(nothing registered for the panel)".to_string());
-            }
-            side_panel(viewport, width, &panel, &self.theme);
-        }
+        self.paint_extension_panel(viewport, width, height);
         self.paint_drawer_tab(viewport, width, height);
 
         self.paint_search_rows(viewport);

@@ -922,6 +922,7 @@ fn modal_clicks_map_to_widgets_and_relative_cells() {
     chat.screen_mode = true;
     chat.world.overlays.set(ExtensionModal);
     let (width, height) = (80u16, 24u16);
+    let _ = chat.viewport(width, height, 0);
     let mut widget_cells = 0;
     let mut relative_cells = 0;
     for row in 0..height {

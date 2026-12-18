@@ -21,7 +21,6 @@ use crate::chat::Chat;
 use crate::chat_hub::ExtensionHub;
 use crate::chat_mouse::PickerHit;
 use crate::chat_poll::{poll_login, poll_pending_models, tick_permission};
-use crate::chat_render::ClickOutcome;
 use crate::run_mouse::handle_mouse_event;
 use crate::run_terminal::restart_reader;
 use crate::state::{Action, TurnRunner, UiOptions};
@@ -120,6 +119,16 @@ impl Screen {
     #[cfg(test)]
     pub(crate) fn scrollbar_hovered(&self) -> bool {
         matches!(self, Screen::Alt(r) if r.scrollbar_hovered())
+    }
+
+    /// Whether a selection gesture still holds the pointer (gh #374).
+    pub(crate) fn selection_dragging(&self) -> bool {
+        matches!(self, Screen::Alt(r) if r.selection_dragging())
+    }
+
+    /// Whether a scrollbar drag holds the pointer (gh #374).
+    pub(crate) fn scrollbar_dragging(&self) -> bool {
+        matches!(self, Screen::Alt(r) if r.scrollbar_dragging())
     }
 
     pub(crate) fn copy_on_select(&self) -> bool {
@@ -248,6 +257,9 @@ pub(crate) fn switch_screen(
 enum InputResult {
     /// Keep running.
     Continue,
+    /// Keep running without requesting a frame: a pointer motion that changed
+    /// no visual state (gh #374).
+    Quiet,
     /// Leave the interface.
     Exit,
 }
@@ -319,7 +331,20 @@ fn handle_input(
         // Gh #164: the keystone normalizes first. Press/motion/release
         // route through the dispatch below; the wheel keeps its existing
         // path (shift-jump, extension regions, the popup, transcript).
-        if let Some(sgr) = lca_tui::engine::alt_screen::parse_sgr_mouse(data) {
+        let parsed = lca_tui::engine::alt_screen::parse_sgr_mouse(data);
+        // Gh #374: a hover motion that changes no visual state must not cost
+        // a frame. Snapshot the hover-only visual fields before dispatch.
+        let hover_motion = parsed.is_some_and(|mouse| {
+            mouse.bits & 32 != 0 && mouse.bits & 3 == 3 && mouse.bits & 64 == 0
+        });
+        let before_hover = hover_motion.then(|| {
+            (
+                chat.scrollbar_hover,
+                chat.drawer_hover,
+                chat.tooltip.clone(),
+            )
+        });
+        if let Some(sgr) = parsed {
             let event =
                 lca_tui::engine::core::MouseEvent::from_sgr(sgr.bits, sgr.x, sgr.y, sgr.press);
             if handle_mouse_event(event, chat, screen) {
@@ -382,63 +407,20 @@ fn handle_input(
         // reaches the transcript, and a swallowed one eats the link
         // behind the chrome with it.
         if let Some((col, row)) = screen.take_clicked_cell() {
-            let (width, height) = chat.world.size;
-            // Gh #636 §2: **a modal owns the click.** Its own controls answer
-            // through `click_extension` (an extension modal's buttons, a host
-            // dialog's chrome); anything the modal does not claim stops here,
-            // rather than falling through to the drawer, the composer caret or a
-            // tool card *behind* the question. Before this a left click behind a
-            // permission prompt toggled the card under it.
-            if chat
-                .top_overlay()
-                .is_some_and(crate::overlays::OverlayKind::blocks_the_pointer)
-            {
-                let _ = chat.click_extension(col, row, width, height);
-                let _ = screen.take_clicked_link();
-                input_helpers::finish_mouse_event(chat, screen, terminal, data);
-                return InputResult::Continue;
-            }
-            // Gh #207: the drawer tab is chrome - it toggles before
-            // any region or row behind it answers.
-            if chat.click_drawer(col, row, width, height) {
-                let _ = screen.take_clicked_link();
-            // Gh #165: the composer owns its rows - a click there
-            // focuses the editor (dismissing any picker) instead of
-            // hit-testing the transcript behind it.
-            } else if chat.place_editor_caret(col, row, width, height) {
-                let _ = screen.take_clicked_link();
-            } else {
-                match chat.click_extension(col, row, width, height) {
-                    Some(_) => {
-                        let _ = screen.take_clicked_link();
-                    }
-                    None => {
-                        let scrolled = screen.scroll();
-                        let before = chat.scroll_extent(width, height).0;
-                        match chat.click_at(col, row, scrolled, width, height) {
-                            ClickOutcome::ThinkingToggled | ClickOutcome::ToolToggled => {
-                                let _ = screen.take_clicked_link();
-                                // Gh #247: the height delta rides the scroll
-                                // offset, so a collapse keeps the clicked card
-                                // stationary instead of clamping at the top.
-                                let after = chat.scroll_extent(width, height).0;
-                                screen.set_scroll(crate::chat_render::anchor_scroll(
-                                    scrolled, before, after,
-                                ));
-                            }
-                            ClickOutcome::JumpBottom => screen.set_scroll(0),
-                            // Gh #173: stepper clicks only set the target; the
-                            // loop pins it on the next frame like a key jump.
-                            ClickOutcome::PreviousPrompt => chat.jump_prompt(-1),
-                            ClickOutcome::NextPrompt => chat.jump_prompt(1),
-                            ClickOutcome::SuggestionAccepted => {}
-                            ClickOutcome::Ignored => {}
-                        }
-                    }
-                }
-            }
+            input_helpers::dispatch_click_target(chat, screen, terminal, data, col, row);
+            return InputResult::Continue;
         }
         input_helpers::finish_mouse_event(chat, screen, terminal, data);
+        if let Some((scrollbar, drawer, tooltip)) = before_hover
+            && (scrollbar, drawer, tooltip)
+                == (
+                    chat.scrollbar_hover,
+                    chat.drawer_hover,
+                    chat.tooltip.clone(),
+                )
+        {
+            return InputResult::Quiet;
+        }
         return InputResult::Continue;
     }
     // gh #9 / pi 1.0.0's `app.message.copy` (Ctrl+X): a selection
@@ -1070,8 +1052,9 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
             // stops at the event that asked for it: the events behind it were typed after
             // the quit, and replaying them into a loop that is ending would be wrong.
             let mut exit = false;
+            let mut needs_frame = false;
             for data in input.drain(..) {
-                if let InputResult::Exit = handle_input(
+                match handle_input(
                     &data,
                     &mut chat,
                     &mut screen,
@@ -1082,16 +1065,23 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
                     &turns.cancel,
                     &mut turns.aborted,
                 ) {
-                    exit = true;
-                    break;
+                    InputResult::Exit => {
+                        exit = true;
+                        break;
+                    }
+                    InputResult::Continue => needs_frame = true,
+                    InputResult::Quiet => {}
                 }
             }
             if exit {
                 break 'main 0;
             }
             // Tier 2: input preempts the pace. It is never paced, because the throttle
-            // exists to bound a stream nobody typed into.
-            frames.request_immediate();
+            // exists to bound a stream nobody typed into. A quiet hover motion asks
+            // for no frame at all (gh #374).
+            if needs_frame {
+                frames.request_immediate();
+            }
         }
         // Gh #369: a handoff (`$EDITOR`, `!` shell child, suspend) stopped and
         // restarted the terminal, which wrote `state=clear`; forget the cached

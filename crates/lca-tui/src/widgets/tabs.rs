@@ -541,6 +541,38 @@ impl TabsWidget {
         self.layout(width).add
     }
 
+    /// The painted cell rectangles for the bar/rail at `width`: the recorded
+    /// geometry the host stores once per frame and hit-tests without re-laying
+    /// the bar (gh #374 pointer precedence).
+    pub fn hit_cells(&self, width: u16) -> Vec<(u16, u16, u16, TabHit)> {
+        let layout = self.layout(width);
+        let mut out = Vec::new();
+        for cell in &layout.tabs {
+            let row = u16::try_from(cell.row).unwrap_or(u16::MAX);
+            let start = u16::try_from(cell.start.0).unwrap_or(u16::MAX);
+            let end = u16::try_from(cell.end.0).unwrap_or(u16::MAX);
+            if let Some((close_start, close_end)) = cell.close {
+                let close_start = u16::try_from(close_start.0).unwrap_or(u16::MAX);
+                let close_end = u16::try_from(close_end.0).unwrap_or(u16::MAX);
+                if start < close_start {
+                    out.push((row, start, close_start, TabHit::Tab(cell.item)));
+                }
+                out.push((row, close_start, close_end, TabHit::Close(cell.item)));
+            } else {
+                out.push((row, start, end, TabHit::Tab(cell.item)));
+            }
+        }
+        if let Some((row, start, end)) = layout.add {
+            out.push((
+                u16::try_from(row).unwrap_or(u16::MAX),
+                u16::try_from(start).unwrap_or(u16::MAX),
+                u16::try_from(end).unwrap_or(u16::MAX),
+                TabHit::Add,
+            ));
+        }
+        out
+    }
+
     /// Which cell a widget-local pointer cell hits (gh #208).
     pub fn tab_at(&self, col: u16, row: u16, width: u16) -> Option<TabHit> {
         let layout = self.layout(width);

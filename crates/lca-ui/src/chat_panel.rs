@@ -8,7 +8,8 @@
 
 use super::chat::Chat;
 use super::chat_overlays::{modal_title_line, sensitive_read_name};
-use super::ext_widgets::widget_lines;
+use super::ext_widgets::widget_render;
+use super::render::side_panel;
 use crate::overlays::ExtensionModal;
 use crate::render::{DialogShell, overlay_box, overlay_box_shell};
 use crate::state::GrantPrompt;
@@ -59,6 +60,46 @@ impl Chat {
             .get()
             .unwrap_or((self.world.size.0, self.world.size.1));
         self.panel_shown(width, height)
+    }
+
+    /// Paint the extension side panel and record its hit geometry (gh #374).
+    pub(super) fn paint_extension_panel(&self, viewport: &mut [String], width: u16, height: u16) {
+        let _ = height;
+        if !self.panel_shown(width, height) {
+            return;
+        }
+        let mut panel: Vec<String> = Vec::new();
+        let mut hits = Vec::new();
+        if let Some(render) = &self.world.options.render_regions {
+            for (_name, tree) in render("panel") {
+                let (mut tree_lines, mut tree_hits) = widget_render(
+                    &tree.nodes,
+                    &crate::ext_widgets::widget_ctx(
+                        &self.theme,
+                        "panel",
+                        width as usize,
+                        &self.world.ext_scroll,
+                    ),
+                );
+                let base = panel.len();
+                for hit in tree_hits.iter_mut() {
+                    hit.line += base;
+                }
+                panel.append(&mut tree_lines);
+                hits.extend(tree_hits);
+            }
+        }
+        if panel.is_empty() {
+            panel.push("(nothing registered for the panel)".to_string());
+        }
+        let panel_w = crate::render::panel_width(width) as u16;
+        self.pointer_frame.borrow_mut().ext_panel = Some(crate::pointer_frame::PanelHitBox {
+            origin_col: width.saturating_sub(panel_w),
+            width: panel_w,
+            rows: panel.len() as u16,
+            hits,
+        });
+        side_panel(viewport, width, &panel, &self.theme);
     }
 
     /// Paint the drawer tab over the margin (gh #207): `◀` opens, `▶`
@@ -352,9 +393,10 @@ impl Chat {
                 .map(|render| render("modal"))
                 .unwrap_or_default();
             let mut body: Vec<String> = Vec::new();
+            let mut hits = Vec::new();
             let mut title = String::from("extension");
             for (name, tree) in &trees {
-                for line in widget_lines(
+                let (mut tree_lines, mut tree_hits) = widget_render(
                     &tree.nodes,
                     &crate::ext_widgets::widget_ctx(
                         &self.theme,
@@ -362,7 +404,12 @@ impl Chat {
                         width as usize,
                         &self.world.ext_scroll,
                     ),
-                ) {
+                );
+                let base = body.len();
+                for hit in tree_hits.iter_mut() {
+                    hit.line += base;
+                }
+                for line in tree_lines.drain(..) {
                     // A bordered box paints its title (gh #172): the
                     // chrome reads through the escapes.
                     if title == "extension"
@@ -375,7 +422,11 @@ impl Chat {
                 if body.is_empty() {
                     body.push(name.clone());
                 }
+                hits.extend(tree_hits);
             }
+            self.pointer_frame.borrow_mut().ext_modal = Some(
+                crate::pointer_frame::ModalHitBox::from_body(&body, hits, width, height),
+            );
             overlay_box(viewport, width, height, &title, &body, &self.theme);
         }
     }

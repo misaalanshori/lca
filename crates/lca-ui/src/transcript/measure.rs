@@ -56,8 +56,45 @@ impl Transcript {
         None
     }
 
-    /// The document line index where each user message starts, at `width`
-    /// (FR-UI-11's prompt jump).
+    /// The cached document hit map at `width`: one entry per rendered row,
+    /// never a re-render. Used by the fullscreen viewport to record pointer
+    /// toggle geometry once per frame (gh #374).
+    pub fn document_hit_map(&self, width: u16) -> Vec<Option<EntryHit>> {
+        let cache = self.cache.borrow();
+        let mut out = Vec::new();
+        if cache.len() != self.entries.len() {
+            return out;
+        }
+        for (i, slot) in cache.iter().enumerate() {
+            if i > 0 {
+                out.push(None);
+            }
+            let Some((cached_width, _, lines, thinking_rows)) = slot else {
+                continue;
+            };
+            if *cached_width != width {
+                continue;
+            }
+            for row in 0..lines.len() {
+                let hit = if row < *thinking_rows {
+                    Some(EntryHit::Thinking(i))
+                } else if matches!(self.entries.get(i), Some(Entry::Tool { .. })) {
+                    if row == 1 {
+                        Some(EntryHit::ToolHeader(i))
+                    } else {
+                        Some(EntryHit::ToolBody(i))
+                    }
+                } else if matches!(self.entries.get(i), Some(Entry::Meta { .. })) {
+                    Some(EntryHit::MetaCard(i))
+                } else {
+                    None
+                };
+                out.push(hit);
+            }
+        }
+        out
+    }
+
     /// The document line index where each user message starts, at `width`
     /// (FR-UI-11's prompt jump).
     pub fn user_offsets(&self, width: u16, theme: &Theme) -> Vec<usize> {

@@ -518,19 +518,28 @@ impl Chat {
     /// Returns `true` when the gesture landed on the bar.
     pub(crate) fn handle_tab_mouse(&mut self, event: &MouseEvent) -> bool {
         let width = self.world.size.0;
+        // Gh #374: production reads the recorded frame's tab cells; direct
+        // callers without a painted frame fall back to the pure layout.
+        let hit_at = |chat: &Chat, col: u16, row: u16| {
+            let frame = chat.pointer_frame.borrow();
+            if frame.size == (chat.world.size.0, chat.world.size.1) && !frame.tab_hits.is_empty() {
+                return frame.tab_hit(col, row);
+            }
+            chat.tab_hit(col, row, width)
+        };
         match event {
             MouseEvent::Down {
                 col,
                 row,
                 button: MouseButton::Left,
                 ..
-            } => self.tab_hit(*col, *row, width).is_some(),
+            } => hit_at(self, *col, *row).is_some(),
             MouseEvent::Up {
                 col,
                 row,
                 button: MouseButton::Left,
                 ..
-            } => match self.tab_hit(*col, *row, width) {
+            } => match hit_at(self, *col, *row) {
                 Some(hit) => self.tab_gesture(hit),
                 None => false,
             },

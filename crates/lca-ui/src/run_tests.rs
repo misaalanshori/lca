@@ -355,6 +355,7 @@ fn a_click_on_an_extension_button_names_its_widget_through_the_loop() {
     switch_screen(&mut screen, true, &mut term, &mut chat);
     chat.screen_mode = true;
     chat.world.overlays.set(ExtensionModal);
+    let _ = chat.viewport(80, 24, 0);
     // Find the button's cell through the mapping itself, then prove
     // the loop's bytes land on it.
     let mut target = None;

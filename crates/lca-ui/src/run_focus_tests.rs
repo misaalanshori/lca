@@ -224,3 +224,69 @@ fn a_copy_after_focus_loss_still_puts_the_bytes_on_the_wire() {
         "and carried the selection (`hello`, base64): {out:?}"
     );
 }
+
+// Verifies: gh #374 - **motion without a visual change requests no frame.**
+// A hover over plain content returns Quiet (the loop's `needs_frame` stays
+// false), while a hover that flips the scrollbar flag returns Continue.
+#[test]
+fn a_hover_motion_that_changes_no_visual_state_requests_no_frame() {
+    use lca_tui::engine::terminal::FakeTerminal;
+    let mut term = FakeTerminal::new(80, 24);
+    let mut screen = Screen::Main(lca_tui::engine::main_screen::MainScreenRenderer::new());
+    let mut chat = crate::run::tests::chat();
+    switch_screen(&mut screen, true, &mut term, &mut chat);
+    chat.screen_mode = true;
+    for i in 0..40 {
+        chat.transcript.push_user(format!("row {i}"));
+    }
+    let _ = chat.viewport(80, 24, 0);
+    let _ = chat.take_document();
+    let _ = term.take_output();
+    let (input_tx, _input_rx) = std::sync::mpsc::channel();
+    let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
+    {
+        let mut send = |data: &str| {
+            handle_input(
+                data,
+                &mut chat,
+                &mut screen,
+                &mut term,
+                &input_tx,
+                &resize_tx,
+                None,
+                &None,
+                &mut false,
+            )
+        };
+        // Motion with no button (bits 32 + 3) over a plain transcript cell.
+        let outcome = send("\x1b[<35;5;5M");
+        assert!(
+            matches!(outcome, InputResult::Quiet),
+            "a no-op hover requests no frame"
+        );
+    }
+    assert!(
+        term.take_output().is_empty(),
+        "and writes nothing to the terminal"
+    );
+
+    // The same motion onto the painted scrollbar flips hover -> visual change.
+    let mut send = |data: &str| {
+        handle_input(
+            data,
+            &mut chat,
+            &mut screen,
+            &mut term,
+            &input_tx,
+            &resize_tx,
+            None,
+            &None,
+            &mut false,
+        )
+    };
+    let outcome = send("\x1b[<35;80;4M");
+    assert!(
+        matches!(outcome, InputResult::Continue),
+        "a hover that changes the scrollbar asks for a frame"
+    );
+}

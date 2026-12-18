@@ -181,6 +181,11 @@ impl AltScreenRenderer {
         }
     }
 
+    /// Whether a selection press is unreleased (the drag owns the pointer).
+    pub fn selection_dragging(&self) -> bool {
+        self.selection.press_active
+    }
+
     /// Whether the pointer hovers the scrollbar (gh #164).
     pub fn scrollbar_hovered(&self) -> bool {
         self.scrollbar_hover

@@ -39,6 +39,7 @@ mod chat_ext_commands;
 mod chat_extman;
 pub mod empty_states;
 mod placements;
+mod pointer_frame;
 // Gh #371 bug 3: who owns the IME anchor this frame.
 mod chat_fleet;
 mod chat_focus;

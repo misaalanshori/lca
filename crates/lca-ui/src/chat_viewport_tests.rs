@@ -499,11 +499,13 @@ fn stepper_clicks_jump_between_prompts() {
     }
     let (w, h) = (80u16, 24u16);
     let window = chat.window_height(w, h) as u16;
+    let _ = chat.viewport(w, h, 0);
     assert_eq!(
         chat.click_at(w - 1, 0, 0, w, h),
         ClickOutcome::PreviousPrompt,
         "▲ steps back"
     );
+    let _ = chat.viewport(w, h, 5);
     assert_eq!(
         chat.click_at(w - 1, window - 1, 5, w, h),
         ClickOutcome::NextPrompt,
@@ -511,11 +513,13 @@ fn stepper_clicks_jump_between_prompts() {
     );
     // Off the steppers, the map is unchanged: mid-track ignores, the
     // last row off-track still returns to live.
+    let _ = chat.viewport(w, h, 0);
     assert_eq!(
         chat.click_at(w - 1, 3, 0, w, h),
         ClickOutcome::Ignored,
         "mid-track is not a stepper"
     );
+    let _ = chat.viewport(w, h, 5);
     assert_eq!(
         chat.click_at(0, window - 1, 5, w, h),
         ClickOutcome::JumpBottom,

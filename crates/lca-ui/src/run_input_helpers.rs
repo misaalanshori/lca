@@ -222,3 +222,107 @@ const MISSING_CLIPBOARD_HINT: &str =
 
 /// What a successful right-button paste says (gh #374 gap 4).
 const PASTED_FROM_CLIPBOARD: &str = "\u{2713} pasted from the clipboard";
+
+/// Dispatch a completed click against the recorded last-frame geometry in the
+/// pinned precedence order (gh #374). Called by the loop's mouse path after the
+/// renderer has completed the press/release; finishes with the shared copy/link
+/// tail so every target reports once.
+pub(crate) fn dispatch_click_target(
+    chat: &mut Chat,
+    screen: &mut Screen,
+    terminal: &mut dyn Terminal,
+    data: &str,
+    col: u16,
+    row: u16,
+) {
+    use crate::pointer_frame::PointerTarget;
+    let (width, height) = chat.world.size;
+    let overlay = chat
+        .top_overlay()
+        .is_some_and(crate::overlays::OverlayKind::blocks_the_pointer);
+    let target = {
+        let frame = chat.pointer_frame.borrow();
+        frame.target_at(col, row, false, overlay)
+    };
+    match target {
+        PointerTarget::Overlay => {
+            let _ = chat.click_extension(col, row, width, height);
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::Tab(hit) => {
+            chat.tab_gesture(hit);
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::Drawer => {
+            let _ = chat.click_drawer(col, row, width, height);
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::ScrollbarUp => {
+            chat.jump_prompt(-1);
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::ScrollbarDown => {
+            chat.jump_prompt(1);
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::ScrollbarTrack | PointerTarget::DragCapture => {
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::Editor => {
+            let _ = chat.place_editor_caret(col, row, width, height);
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::Extension => {
+            // A panel border or an unclaimed extension cell is chrome: it stops
+            // here instead of falling through to the link or transcript behind
+            // it (gh #374 precedence).
+            let _ = chat.click_extension(col, row, width, height);
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::Suggestion(index) => {
+            chat.editor.select_suggestion(index);
+            chat.editor.accept_suggestion();
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::Toggle(hit) => {
+            let scrolled = screen.scroll();
+            let before = chat.scroll_extent(width, height).0;
+            let toggled = match hit {
+                crate::transcript::EntryHit::Thinking(index) => {
+                    chat.transcript.toggle_entry_thinking(index)
+                }
+                crate::transcript::EntryHit::ToolHeader(index)
+                | crate::transcript::EntryHit::ToolBody(index) => {
+                    chat.transcript.toggle_entry_tool(index)
+                }
+                crate::transcript::EntryHit::MetaCard(index) => {
+                    chat.transcript.toggle_entry_meta(index)
+                }
+            };
+            if toggled {
+                let _ = screen.take_clicked_link();
+                let after = chat.scroll_extent(width, height).0;
+                screen.set_scroll(crate::chat_render::anchor_scroll(scrolled, before, after));
+            }
+        }
+        PointerTarget::JumpBottom => {
+            screen.set_scroll(0);
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::Link(url) => {
+            let outcome = chat
+                .world
+                .options
+                .hooks
+                .open_url
+                .as_ref()
+                .map(|open| open(&url));
+            chat.toast(link_notice(&url, outcome));
+            let _ = screen.take_clicked_link();
+        }
+        PointerTarget::Selection => {
+            // Fall through to the renderer's link/copy handling.
+        }
+    }
+    finish_mouse_event(chat, screen, terminal, data);
+}

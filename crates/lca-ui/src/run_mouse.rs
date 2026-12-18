@@ -113,6 +113,38 @@ pub(crate) fn handle_mouse_event(event: MouseEvent, chat: &mut Chat, screen: &mu
     if !chat.screen_mode {
         return false;
     }
+    // Gh #374 precedence rung 1: an in-flight drag owns the pointer. A
+    // scrollbar drag consumes motion/release even over an overlay; a selection
+    // press is handed straight to the renderer so chrome cannot steal it.
+    let scrollbar_capture = chat.scroll_drag.is_some() || screen.scrollbar_dragging();
+    if scrollbar_capture {
+        match event {
+            MouseEvent::Move {
+                row,
+                button: Some(_),
+                ..
+            } => {
+                if let Some(grab) = chat.scroll_drag {
+                    let (width, height) = chat.world.size;
+                    if let Some(scroll) =
+                        chat.scrollbar_drag_scroll(width, height, screen.scroll(), row, grab)
+                    {
+                        screen.set_scroll(scroll);
+                    }
+                }
+                return true;
+            }
+            MouseEvent::Up { .. } => {
+                chat.scroll_drag = None;
+                screen.end_scrollbar_drag();
+                return true;
+            }
+            _ => return true,
+        }
+    }
+    if screen.selection_dragging() {
+        return false;
+    }
     // Pi stops scrollbar hover while an overlay owns the viewport.
     //
     // Gh #373 gap 5: route by **the top layer**, the question the key path already

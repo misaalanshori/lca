@@ -1,5 +1,7 @@
 //! OSC 8 hyperlink parsing and formatting (split from `text.rs`, P5).
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use super::extract_ansi_code;
 
 // =============================================================================
@@ -116,6 +118,66 @@ pub fn linkify_urls(text: &str) -> String {
         rest = &tail[url.len()..];
     }
     out.push_str(rest);
+    out
+}
+
+/// Every OSC 8 link span on a rendered row: `(start_col, end_col, url)` in
+/// visible columns. Used to record last-frame link geometry for pointer
+/// routing without rescanning the row at click time (gh #374).
+pub fn osc8_link_spans(line: &str) -> Vec<(u16, u16, String)> {
+    let mut out = Vec::new();
+    let mut active: Option<String> = None;
+    let mut span_start: Option<u16> = None;
+    let mut col = 0usize;
+    let mut i = 0usize;
+    while i < line.len() {
+        if let Some((code, len)) = extract_ansi_code(line, i) {
+            if let Some(link) = parse_osc8_hyperlink(&code) {
+                if let Some(url) = link {
+                    if active.is_none() {
+                        span_start = Some(u16::try_from(col).unwrap_or(u16::MAX));
+                    }
+                    active = Some(url.url);
+                } else {
+                    if let (Some(start), Some(url)) = (span_start.take(), active.take()) {
+                        let end = u16::try_from(col).unwrap_or(u16::MAX);
+                        if end > start {
+                            out.push((start, end, url));
+                        }
+                    }
+                    active = None;
+                }
+            }
+            i += len;
+            continue;
+        }
+        let Some(ch) = super::char_at(line, i) else {
+            break;
+        };
+        let mut end = i;
+        while end < line.len() && extract_ansi_code(line, end).is_none() {
+            let Some(ch) = super::char_at(line, end) else {
+                break;
+            };
+            end += ch.len_utf8();
+        }
+        for g in line[i..end].graphemes(true) {
+            let w = if g == "\t" {
+                3
+            } else {
+                super::grapheme_width(g)
+            };
+            col += w;
+        }
+        let _ = ch;
+        i = end;
+    }
+    if let (Some(start), Some(url)) = (span_start, active) {
+        let end = u16::try_from(col).unwrap_or(u16::MAX);
+        if end > start {
+            out.push((start, end, url));
+        }
+    }
     out
 }
 

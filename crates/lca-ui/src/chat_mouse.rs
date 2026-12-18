@@ -9,7 +9,6 @@
 
 use super::chat::Chat;
 use super::chat_pickers::TRUST_OPTIONS;
-use super::ext_widgets::{ButtonHit, widget_render};
 use super::render::{TOOLTIP_MAX_WIDTH, paint_tooltip, tooltip_lines, tooltip_place};
 use crate::chat_extman::ExtensionManager;
 use crate::chat_hub::ExtensionHub;
@@ -24,7 +23,7 @@ use crate::overlays::ExtensionModal;
 use crate::resume::ResumePicker;
 use crate::state::DialogModal;
 use crate::transcript::EntryHit;
-use lca_tui::engine::core::{OverlayOptions, Rect, SizeValue, resolve_overlay_layout};
+use lca_tui::engine::core::{Rect, resolve_overlay_layout};
 use lca_tui::engine::text::visible_width;
 use std::time::Instant;
 
@@ -62,6 +61,9 @@ impl Chat {
     /// first, then the panel. `None` is not an extension cell (the
     /// transcript owns it); `Swallowed` is chrome with no owner. The
     /// main screen never captures the mouse, so it never maps.
+    ///
+    /// Gh #374: the hit-test reads the geometry recorded when the frame
+    /// painted; it never calls the region renderer again to resolve a cell.
     pub fn click_extension(
         &mut self,
         col: u16,
@@ -90,166 +92,77 @@ impl Chat {
         None
     }
 
-    /// The extension modal's concatenated body plus its viewport rect:
-    /// the same layout rule the composer paints with, so clicks land
-    /// where the rows drew.
-    fn modal_layout(&self, width: u16) -> Option<(Vec<String>, Vec<ButtonHit>)> {
-        let trees = self
-            .world
-            .options
-            .render_regions
-            .as_ref()
-            .map(|render| render("modal"))
-            .unwrap_or_default();
-        if trees.is_empty() {
-            return None;
-        }
-        let mut lines = Vec::new();
-        let mut hits = Vec::new();
-        for (_name, tree) in &trees {
-            let ctx = crate::ext_widgets::widget_ctx(
-                &self.theme,
-                "modal",
-                width as usize,
-                &self.world.ext_scroll,
-            );
-            let (mut tree_lines, mut tree_hits) = widget_render(&tree.nodes, &ctx);
-            let base = lines.len();
-            for hit in tree_hits.iter_mut() {
-                hit.line += base;
-            }
-            lines.append(&mut tree_lines);
-            hits.append(&mut tree_hits);
-        }
-        Some((lines, hits))
-    }
-
-    /// The modal's viewport rectangle, recomputed with the composer's
-    /// own options and content height.
-    fn modal_rect(body_len: usize, width: u16, height: u16) -> lca_tui::engine::core::Rect {
-        let options = OverlayOptions {
-            width: Some(SizeValue::Percent(80)),
-            min_width: Some(24),
-            max_height: Some(SizeValue::Abs(height)),
-            margin: 2,
-            ..Default::default()
-        };
-        lca_tui::engine::core::resolve_overlay_layout(
-            &options,
-            width,
-            height,
-            body_len.saturating_add(2) as u16,
-        )
-    }
-
-    /// Hit-test the modal box: the title and bottom frames swallow, a
-    /// button span names its widget, any other content cell reports
-    /// relative coordinates (unwrapped line, content origin).
+    /// Hit-test the recorded extension modal box: the title and bottom frames
+    /// swallow, a button span names its widget, any other content cell reports
+    /// relative coordinates (original body line, content origin).
     fn click_modal(&mut self, col: u16, row: u16, width: u16, height: u16) -> Option<ExtClick> {
-        let (body, hits) = self.modal_layout(width)?;
-        // Gh #373 gap 3: **two passes, the same shape the painter uses.** The rect first
-        // needs `inner` to wrap against, so it is resolved once from a minimal height to
-        // read the width; the wrapped rows are then counted and the rect resolved again.
-        // Sizing from `body.len()` (the unwrapped count) made the hit box smaller than
-        // the painted box - a click on a wrapped row was rejected as "outside" - which is
-        // the disagreement this row exists to remove, not just to move.
-        let inner = (Self::modal_rect(1, width, height).width as usize).saturating_sub(4);
-        let wrapped_rows: usize = body.iter().map(|line| wrap_count(line, inner).max(1)).sum();
-        // The painter trims a body that cannot fit, so the rect's content count must be
-        // the *clamped* one or the two disagree again in the tall case.
-        let budget =
-            (Self::modal_rect(usize::MAX, width, height).height as usize).saturating_sub(2);
-        let rect = Self::modal_rect(wrapped_rows.min(budget), width, height);
-        let (col, row) = (col as usize, row as usize);
-        let (rcol, rrow) = (rect.col as usize, rect.row as usize);
-        if col < rcol || col >= rcol + rect.width as usize {
+        let _ = (width, height);
+        let modal = self.pointer_frame.borrow().ext_modal.clone()?;
+        let rect = modal.rect;
+        if col < rect.col
+            || col >= rect.col.saturating_add(rect.width)
+            || row < rect.row
+            || row >= rect.row.saturating_add(rect.height)
+        {
             return None;
         }
-        if row < rrow || row >= rrow + rect.height as usize {
-            return None;
-        }
-        // Row 0 is the title frame, the last row the bottom frame.
-        let content = row - rrow;
-        if content == 0 || content >= rect.height as usize - 1 {
+        let content = row - rect.row;
+        if content == 0 || content + 1 >= rect.height {
             return Some(ExtClick::Swallowed);
         }
-        // Content rows: `│ {wrapped} │` - two frame columns, then the
-        // wrapped segments of each body line in order.
-        let mut wrapped: Vec<usize> = Vec::with_capacity(body.len() + 1);
-        let mut rows = 0;
-        for line in &body {
-            wrapped.push(rows);
-            rows += wrap_count(line, inner).max(1);
-        }
-        wrapped.push(rows);
-        let line_index = wrapped
-            .iter()
-            .rposition(|start| *start < content)
-            .unwrap_or(0);
-        let rel_col = col.saturating_sub(rcol + 2);
-        let rel_row = line_index;
-        let input = match hits
-            .iter()
-            .find(|hit| hit.line == line_index && rel_col >= hit.col_start && rel_col < hit.col_end)
-        {
+        let Some(&line_index) = modal.row_lines.get((content - 1) as usize) else {
+            return Some(ExtClick::Swallowed);
+        };
+        let rel_col = col.saturating_sub(rect.col.saturating_add(2));
+        let input = match modal.hits.iter().find(|hit| {
+            hit.line == line_index
+                && (rel_col as usize) >= hit.col_start
+                && (rel_col as usize) < hit.col_end
+        }) {
             Some(hit) => lca_protocol::UiInput::ClickWidget { id: hit.id.clone() },
             None => lca_protocol::UiInput::Click {
                 col: rel_col as u32,
-                row: rel_row as u32,
+                row: line_index as u32,
             },
         };
         self.send_ext_input("modal", &input);
         Some(ExtClick::Event("modal".to_string(), input))
     }
 
-    /// Hit-test the panel: the right columns, one row per line. A
-    /// button span names its widget, any other panel cell reports
-    /// relative coordinates.
+    /// Hit-test the recorded panel: the right columns, one row per painted
+    /// line. A button span names its widget, any other panel cell reports
+    /// relative coordinates; the border is chrome.
     pub(crate) fn click_panel(&mut self, col: u16, row: u16, width: u16) -> Option<ExtClick> {
-        let panel_w = 40usize.min(width as usize / 2);
-        let origin = (width as usize).saturating_sub(panel_w);
-        let (col, row) = (col as usize, row as usize);
-        // gh #237: the `│ ` border owns the panel's first two cells;
-        // widget columns start past it, where the painter put them.
-        if col < origin + 2 {
+        let _ = width;
+        let panel = self.pointer_frame.borrow().ext_panel.clone()?;
+        let col = col as usize;
+        let row = row as usize;
+        let origin = panel.origin_col as usize;
+        let end = origin + panel.width as usize;
+        if col < origin || col >= end {
             return None;
         }
-        let col = col - origin - 2;
-        let trees = self
-            .world
-            .options
-            .render_regions
-            .as_ref()
-            .map(|render| render("panel"))
-            .unwrap_or_default();
-        let mut line = 0;
-        for (_name, tree) in &trees {
-            let ctx = crate::ext_widgets::widget_ctx(
-                &self.theme,
-                "panel",
-                width as usize,
-                &self.world.ext_scroll,
-            );
-            let (lines, hits) = widget_render(&tree.nodes, &ctx);
-            if row >= line && row < line + lines.len() {
-                let rel_row = row - line;
-                let rel_col = col;
-                let input = match hits.iter().find(|hit| {
-                    hit.line == rel_row && rel_col >= hit.col_start && rel_col < hit.col_end
-                }) {
-                    Some(hit) => lca_protocol::UiInput::ClickWidget { id: hit.id.clone() },
-                    None => lca_protocol::UiInput::Click {
-                        col: rel_col as u32,
-                        row: rel_row as u32,
-                    },
-                };
-                self.send_ext_input("panel", &input);
-                return Some(ExtClick::Event("panel".to_string(), input));
-            }
-            line += lines.len();
+        // gh #237: the `│ ` border owns the panel's first two cells.
+        if col < origin + 2 {
+            return Some(ExtClick::Swallowed);
         }
-        // Inside the panel columns but past the last line: chrome.
-        Some(ExtClick::Swallowed)
+        let rel_col = col - origin - 2;
+        if row >= panel.rows as usize {
+            return Some(ExtClick::Swallowed);
+        }
+        let input = match panel
+            .hits
+            .iter()
+            .find(|hit| hit.line == row && rel_col >= hit.col_start && rel_col < hit.col_end)
+        {
+            Some(hit) => lca_protocol::UiInput::ClickWidget { id: hit.id.clone() },
+            None => lca_protocol::UiInput::Click {
+                col: rel_col as u32,
+                row: row as u32,
+            },
+        };
+        self.send_ext_input("panel", &input);
+        Some(ExtClick::Event("panel".to_string(), input))
     }
 
     /// Roll the wheel over an extension region (gh #172): the region's
@@ -314,12 +227,6 @@ impl Chat {
     }
 }
 
-/// How many terminal rows one box-content line wraps to (gh #178's
-/// wrap, without the link pass: links never change the row count).
-fn wrap_count(line: &str, inner: usize) -> usize {
-    lca_tui::engine::text::wrap_text_with_ansi(line, inner.max(1)).len()
-}
-
 // Gh #164: the scrollbar half of pointer routing. The renderer owns
 // text selection, so a drag must never reach it; the geometry lives
 // here with the frame, so the hit-test, the drag math, and the paint
@@ -355,6 +262,25 @@ impl Chat {
         if !self.screen_mode {
             return ScrollbarHit::Miss;
         }
+        // Prefer the recorded last-frame geometry; the pure fallback keeps the
+        // geometry helpers usable before any frame exists (gh #374).
+        let frame = self.pointer_frame.borrow();
+        if frame.size == (width, height)
+            && let Some(geometry) = frame.scrollbar
+        {
+            let Some(local) = row.checked_sub(frame.tab_rows) else {
+                return ScrollbarHit::Miss;
+            };
+            if col != geometry.column || local >= geometry.rows {
+                return ScrollbarHit::Miss;
+            }
+            return if local == 0 || local + 1 >= geometry.rows {
+                ScrollbarHit::Stepper
+            } else {
+                ScrollbarHit::Track
+            };
+        }
+        drop(frame);
         let Some(geometry) = self.scrollbar_for_frame(width, height, scroll) else {
             return ScrollbarHit::Miss;
         };
@@ -369,9 +295,10 @@ impl Chat {
             return ScrollbarHit::Miss;
         }
         if row == 0 || row + 1 >= geometry.rows {
-            return ScrollbarHit::Stepper;
+            ScrollbarHit::Stepper
+        } else {
+            ScrollbarHit::Track
         }
-        ScrollbarHit::Track
     }
 
     /// Refresh the scrollbar hover flag from a pointer cell (gh #164):
@@ -462,15 +389,28 @@ impl Chat {
     /// Refresh the drawer hover flag (gh #207): the frame paints the
     /// tab in accent while set.
     pub fn refresh_drawer_hover(&mut self, col: u16, row: u16, width: u16, height: u16) {
-        self.drawer_hover = self.drawer_rect(width, height) == Some((col, row));
+        let frame = self.pointer_frame.borrow();
+        let cell = if frame.size == (width, height) {
+            frame.drawer
+        } else {
+            self.drawer_rect(width, height)
+        };
+        self.drawer_hover = cell == Some((col, row));
     }
 
     /// Click the drawer tab (gh #207): the same flip as Alt+X.
     /// Returns false off the tab.
     pub fn click_drawer(&mut self, col: u16, row: u16, width: u16, height: u16) -> bool {
-        if self.drawer_rect(width, height) != Some((col, row)) {
+        let frame = self.pointer_frame.borrow();
+        let cell = if frame.size == (width, height) {
+            frame.drawer
+        } else {
+            self.drawer_rect(width, height)
+        };
+        if cell != Some((col, row)) {
             return false;
         }
+        drop(frame);
         self.world.panel_open = !self.world.panel_open;
         true
     }
@@ -480,7 +420,14 @@ impl Chat {
     /// picker and places the caret under the pointer for immediate
     /// typing. Returns false outside the editor rows.
     pub fn place_editor_caret(&mut self, col: u16, row: u16, width: u16, height: u16) -> bool {
-        let Some((top, len)) = self.editor_rect(width, height) else {
+        let frame = self.pointer_frame.borrow();
+        let rect = if frame.size == (width, height) {
+            frame.editor
+        } else {
+            self.editor_rect(width, height)
+        };
+        drop(frame);
+        let Some((top, len)) = rect else {
             return false;
         };
         // The frame caps focus the editor too (gh #249): the top cap
@@ -1004,7 +951,14 @@ impl Chat {
         if !self.screen_mode {
             return None;
         }
-        if self.drawer_rect(width, height) == Some((col, row)) {
+        let frame = self.pointer_frame.borrow();
+        let frame_matches = frame.size == (width, height);
+        let drawer = if frame_matches {
+            frame.drawer
+        } else {
+            self.drawer_rect(width, height)
+        };
+        if drawer == Some((col, row)) {
             return Some("Toggle extension panel\nAlt+X".to_string());
         }
         // Gh #244: the footer's `[YOLO]` badge explains itself on hover. This is a
@@ -1024,12 +978,18 @@ impl Chat {
         // named the entry one row lower - the pointer sat on one card and the tooltip
         // described the next. One subtraction, in one place, before any transcript
         // reader; no `+1` at any of them.
-        let tab_rows = self.tab_top(width);
+        let (tab_rows, geometry) = if frame_matches {
+            (frame.tab_rows, frame.scrollbar)
+        } else {
+            (
+                self.tab_top(width),
+                self.scrollbar_for_frame(width, height, scroll),
+            )
+        };
         if row < tab_rows {
             return None;
         }
         let row = row - tab_rows;
-        let geometry = self.scrollbar_for_frame(width, height, scroll);
         if let Some(geometry) = &geometry
             && col == geometry.column
             && row < geometry.rows
@@ -1066,30 +1026,61 @@ impl Chat {
                 self.keybindings.display_keys("tui.altScreen.bottom")
             ));
         }
-        // The same window math `click_at` hit-tests by (gh #35).
-        let end = content.saturating_sub(from_bottom);
-        let start = end.saturating_sub(window);
-        match self
-            .transcript
-            .entry_at_row(width, &self.theme, start + row as usize)
-        {
-            Some(EntryHit::Thinking(_)) => Some(format!(
-                "Cycle thinking · {}",
-                self.keybindings.display_keys("app.thinking.toggle")
-            )),
-            Some(EntryHit::ToolHeader(index) | EntryHit::ToolBody(index)) => {
-                match self.transcript.tool_card_expanded(index) {
-                    Some(true) => Some("Collapse output".to_string()),
-                    Some(false) => Some("Expand output".to_string()),
-                    None => None,
+        if frame_matches {
+            let screen_row = tab_rows.saturating_add(row);
+            match frame
+                .toggles
+                .iter()
+                .find_map(|(cell_row, hit)| (*cell_row == screen_row).then_some(*hit))
+            {
+                Some(EntryHit::Thinking(_)) => Some(format!(
+                    "Cycle thinking · {}",
+                    self.keybindings.display_keys("app.thinking.toggle")
+                )),
+                Some(EntryHit::ToolHeader(index) | EntryHit::ToolBody(index)) => {
+                    match self.transcript.tool_card_expanded(index) {
+                        Some(true) => Some("Collapse output".to_string()),
+                        Some(false) => Some("Expand output".to_string()),
+                        None => None,
+                    }
                 }
-            }
-            Some(EntryHit::MetaCard(index)) => match self.transcript.meta_card_expanded(index) {
-                Some(true) => Some("Collapse summary".to_string()),
-                Some(false) => Some("Expand summary".to_string()),
+                Some(EntryHit::MetaCard(index)) => {
+                    match self.transcript.meta_card_expanded(index) {
+                        Some(true) => Some("Collapse summary".to_string()),
+                        Some(false) => Some("Expand summary".to_string()),
+                        None => None,
+                    }
+                }
                 None => None,
-            },
-            None => None,
+            }
+        } else {
+            // The same window math `click_at` hit-tests by (gh #35).
+            let end = content.saturating_sub(from_bottom);
+            let start = end.saturating_sub(window);
+            match self
+                .transcript
+                .entry_at_row(width, &self.theme, start + row as usize)
+            {
+                Some(EntryHit::Thinking(_)) => Some(format!(
+                    "Cycle thinking · {}",
+                    self.keybindings.display_keys("app.thinking.toggle")
+                )),
+                Some(EntryHit::ToolHeader(index) | EntryHit::ToolBody(index)) => {
+                    match self.transcript.tool_card_expanded(index) {
+                        Some(true) => Some("Collapse output".to_string()),
+                        Some(false) => Some("Expand output".to_string()),
+                        None => None,
+                    }
+                }
+                Some(EntryHit::MetaCard(index)) => {
+                    match self.transcript.meta_card_expanded(index) {
+                        Some(true) => Some("Collapse summary".to_string()),
+                        Some(false) => Some("Expand summary".to_string()),
+                        None => None,
+                    }
+                }
+                None => None,
+            }
         }
     }
 

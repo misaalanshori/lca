@@ -52,6 +52,7 @@ fn drawer_tab_toggles_the_panel() {
     assert!(chat.world.panel_open, "open");
     let (col, _) = chat.drawer_rect(w, h).expect("the tab shows");
     assert_eq!(col, w - 40, "on the panel edge when open");
+    let _ = chat.viewport(w, h, 0);
     assert!(chat.click_drawer(col, row, w, h), "the click lands");
     assert!(!chat.world.panel_open, "closed again");
 }
@@ -192,6 +193,7 @@ fn panel_clicks_land_past_the_border() {
     chat.world.panel_open = true;
     let w = 80u16;
     let origin = w as usize - crate::render::panel_width(w);
+    let _ = chat.viewport(w, 24, 0);
     // The border cells are chrome, never widget input.
     assert!(
         chat.click_panel(origin as u16, 0, w).is_none()
