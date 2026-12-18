@@ -158,19 +158,31 @@ fn applying_the_tunables_sets_clear_on_shrink_on_the_main_screen() {
 // function.
 #[test]
 fn every_main_screen_construction_is_followed_by_the_apply() {
-    let source = production_source("crates/lca-ui/src/run.rs");
-    let constructions = source
-        .match_indices("Screen::Main(MainScreenRenderer::new())")
-        .count();
+    // Gh #374 moved `switch_screen` into its own module; the construction and
+    // its call-site apply are now in two files, so the guard reads both.
+    let run = production_source("crates/lca-ui/src/run.rs");
+    let screen = production_source("crates/lca-ui/src/run_screen.rs");
+    let constructions = run.matches("MainScreenRenderer::new()").count()
+        + screen.matches("MainScreenRenderer::new()").count();
     assert_eq!(
         constructions, 2,
         "the initial screen and the fullscreen switch back - a new site needs this \
          row updated, which is the point"
     );
-    let applies = source.matches("apply_screen_tuning(").count();
+    let applies = run.matches("apply_screen_tuning(").count();
     assert_eq!(
         applies, 2,
         "one apply per construction: {applies} applies for {constructions} sites"
+    );
+    assert!(
+        run.contains("Screen::Main(MainScreenRenderer::new())")
+            && screen.contains("MainScreenRenderer::new()")
+            && run.contains(
+                "switch_screen(&mut screen, chat.screen_mode, &mut terminal, &mut chat);"
+            )
+            && run.contains("apply_screen_tuning(&mut screen, &chat.display_tuning());"),
+        "the switch constructs the main screen and the loop applies the tunables \
+         right after it"
     );
 }
 

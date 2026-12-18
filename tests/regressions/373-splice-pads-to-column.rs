@@ -228,25 +228,33 @@ fn a_tall_body_is_truncated_and_the_frame_says_how_much() {
 // each line and counts the segments, which is the same call the painter makes.
 #[test]
 fn the_hit_test_counts_wrapped_rows_like_the_painter() {
-    let mouse = read("crates/lca-ui/src/chat_mouse.rs");
-    let body = function_body(&mouse, "fn click_modal(");
+    // Gh #374 moved the recorded modal hit box into `pointer_frame.rs`; the
+    // click path reads that geometry instead of re-rendering the modal.
+    let frame = read("crates/lca-ui/src/pointer_frame.rs");
+    let body = function_body(&frame, "pub(crate) fn from_body(");
     assert!(
-        body.contains("wrap_count("),
-        "the hit-test counts wrapped rows, not lines: {body}"
+        body.contains("wrap_text_with_ansi("),
+        "the hit box counts wrapped rows, not lines: {body}"
     );
-    // And it sizes its rect from that count, not from `body.len()`. This is the line
-    // that made the hit box smaller than the painted box.
+    // And it sizes its rect from that count, not from `body.len()`. This is the
+    // line that made the hit box smaller than the painted box.
     assert!(
-        body.contains("wrapped_rows"),
+        body.contains("row_lines"),
         "the wrapped count is computed once: {body}"
     );
     assert!(
-        body.contains("modal_rect(wrapped_rows"),
+        body.contains("rect_for(row_lines.len())"),
         "and the rect is resolved from it, so the hit box matches the paint: {body}"
     );
     assert!(
-        !body.contains("modal_rect(body.len()"),
+        !body.contains("rect_for(body.len()"),
         "not from the unwrapped line count: {body}"
+    );
+    let mouse = read("crates/lca-ui/src/chat_mouse.rs");
+    let click = function_body(&mouse, "fn click_modal(");
+    assert!(
+        click.contains("ext_modal") && !click.contains("widget_render"),
+        "the click path reads recorded geometry instead of re-rendering: {click}"
     );
     // The painter's wrapper is the same one.
     let render = read("crates/lca-ui/src/render.rs");
