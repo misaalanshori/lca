@@ -118,8 +118,13 @@ fn the_exit_uses_a_narrow_strip_not_the_broad_one() {
     // ...and the narrow helper is what keeps SGR.
     let helper = function_body(&source, "fn strip_own_markers(line: &str)");
     assert!(
-        helper.contains("CURSOR_MARKER") && helper.contains("strip_osc133_prefix"),
-        "the two markers pi strips, and only those: {helper}"
+        helper.contains("clear_painted_caret") && helper.contains("strip_osc133_prefix"),
+        "the exit clears the painted caret and strips OSC-133, and only those: {helper}"
+    );
+    let caret = function_body(&source, "fn clear_painted_caret(line: &str)");
+    assert!(
+        caret.contains("CURSOR_MARKER"),
+        "the caret helper is the one place CURSOR_MARKER is removed: {caret}"
     );
 }
 

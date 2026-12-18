@@ -10,12 +10,43 @@ use super::super::core::{CURSOR_MARKER, SEGMENT_RESET};
 use super::super::terminal::Terminal;
 use super::{AltScreenRenderer, MOUSE_DISABLE};
 
+/// The maximum rows one exit dump paints: a pathological session cannot stall
+/// the terminal's exit write. The newest rows are kept; older history stays in
+/// the session log.
+pub const MAX_EXIT_DUMP_LINES: usize = 5_000;
+
 fn strip_own_markers(line: &str) -> String {
     if !line.contains('\x1b') {
         return line.to_string();
     }
-    let without_marker = line.replace(CURSOR_MARKER, "");
+    let without_marker = clear_painted_caret(line);
     strip_osc133_prefix(&without_marker)
+}
+
+/// Remove `CURSOR_MARKER` and the reverse-video cell the editor painted for
+/// the focused fake caret, leaving the character underneath in its own style.
+fn clear_painted_caret(line: &str) -> String {
+    if !line.contains(CURSOR_MARKER) {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(CURSOR_MARKER) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + CURSOR_MARKER.len()..];
+        if let Some(cell) = after.strip_prefix("\x1b[7m") {
+            if let Some(end) = cell.find("\x1b[27m") {
+                out.push_str(&cell[..end]);
+                rest = &cell[end + "\x1b[27m".len()..];
+            } else {
+                rest = cell;
+            }
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn strip_osc133_prefix(line: &str) -> String {
@@ -94,11 +125,13 @@ impl AltScreenRenderer {
         if preserve_screen {
             out.push_str("\x1b[?1049l");
         } else {
-            let rows = if self.document.is_empty() {
+            let all_rows = if self.document.is_empty() {
                 &self.previous[..]
             } else {
                 &self.document[..]
             };
+            let skip = all_rows.len().saturating_sub(MAX_EXIT_DUMP_LINES);
+            let rows = &all_rows[skip..];
             out.push_str("\x1b[?2026h\x1b[?1049l\x1b[?7l");
             for (i, line) in rows.iter().enumerate() {
                 if i > 0 {

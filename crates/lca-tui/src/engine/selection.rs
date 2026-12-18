@@ -308,6 +308,10 @@ impl Selection {
         } else {
             (0, width)
         };
+        // Never split a 2-cell grapheme: an endpoint inside a wide grapheme
+        // snaps to the edge on its own side of the range.
+        let from = snap_start_to_grapheme(line, from);
+        let to = snap_end_to_grapheme(line, to);
         // gh #35: on the rows that carry the scrollbar, the range stops
         // where the content stops - the copied text and the highlight
         // read this same range, so the adornment can never leak into
@@ -360,6 +364,24 @@ impl Selection {
             }
             lines[row as usize] = highlight_range(&line, from, to);
         }
+    }
+}
+
+fn snap_start_to_grapheme(line: &str, col: u16) -> u16 {
+    match super::text::get_grapheme_cell_range(line, col as usize) {
+        Some((start, end)) if end - start > 1 && col as usize > start => {
+            u16::try_from(start).unwrap_or(col)
+        }
+        _ => col,
+    }
+}
+
+fn snap_end_to_grapheme(line: &str, col: u16) -> u16 {
+    match super::text::get_grapheme_cell_range(line, col as usize) {
+        Some((start, end)) if end - start > 1 && col as usize > start && (col as usize) < end => {
+            u16::try_from(end).unwrap_or(col)
+        }
+        _ => col,
     }
 }
 
@@ -521,6 +543,31 @@ mod tests {
         assert!(out.contains("\x1b[31m\x1b[7m"));
         assert!(out.ends_with("\x1b[27m"));
         assert_eq!(visible_width(&out), 6);
+    }
+
+    #[test]
+    fn char_selection_snaps_to_wide_grapheme_edges() {
+        // `界` occupies cols 2..4 (two cells). Starting/ending inside it must
+        // include the whole grapheme, never a split half.
+        let rows = vec!["ab界cd".to_string()];
+        let mut sel = Selection::new();
+        sel.start(
+            SelectionPoint { row: 0, col: 3 },
+            Granularity::Char,
+            1,
+            &rows[0],
+        );
+        sel.update(SelectionPoint { row: 0, col: 5 }, &rows[0]);
+        sel.end();
+        assert_eq!(sel.active_text(&rows), "界c");
+
+        let mut painted = rows.clone();
+        sel.highlight(&mut painted);
+        assert!(
+            painted[0].contains("\x1b[7m界c\x1b[27m"),
+            "the highlight covers whole graphemes: {:?}",
+            painted[0]
+        );
     }
 
     #[test]

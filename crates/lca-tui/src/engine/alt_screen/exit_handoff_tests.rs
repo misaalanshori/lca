@@ -7,6 +7,7 @@
 //!
 //! Split out of `alt_screen.rs` for the workspace's 1,200-line ceiling (gate 11).
 
+use super::exit::MAX_EXIT_DUMP_LINES;
 use super::*;
 use crate::engine::core::CURSOR_MARKER;
 use crate::engine::terminal::FakeTerminal;
@@ -277,36 +278,62 @@ fn a_preserved_screen_writes_no_dump() {
     );
 }
 
-// Verifies: gh #374 gap 1 - a very tall document is written whole, rather than
-// being silently cut.
-//
-// # The bound, stated rather than discovered
-//
-// There is none, and none is imposed here. 200 rows is ~40 KiB; 5,000 is about
-// 1 MiB, written as one `String` in one `write` on a path that runs once per
-// session. The real ceiling is the transcript in memory, which the host builds
-// every frame anyway - so this dump cannot be the thing that runs a machine out
-// of memory, and capping it would reintroduce loss (a) at an arbitrary
-// threshold the user never sees. pi has no cap either. A row pins the shape at
-// a size large enough that a hidden `take(n)` would show.
+// Verifies: gh #374 gap 1 - a very tall document is capped to its newest rows.
+// The cap keeps a pathological session from stalling exit; the oldest rows stay
+// in the session log. The dump writes exactly the cap and nothing twice.
 #[test]
-fn a_very_tall_document_is_dumped_whole_without_a_hidden_cap() {
+fn a_very_tall_document_is_capped_to_its_newest_rows() {
     let mut r = AltScreenRenderer::new();
     let mut term = FakeTerminal::new(40, 6);
-    let document: Vec<String> = (0..5_000).map(|i| format!("line {i:04}")).collect();
+    let total = MAX_EXIT_DUMP_LINES + 137;
+    let document: Vec<String> = (0..total).map(|i| format!("line {i:05}")).collect();
     r.set_document(document.clone());
     frame(&mut r, &mut term, document[..6].to_vec(), 6);
 
     r.leave(&mut term, false);
     let out = term.take_output();
     assert!(
-        out.contains("line 0000") && out.contains("line 4999"),
-        "both ends of a 5,000-row document are in the dump"
+        !out.contains("line 00000"),
+        "the dropped oldest row is not painted"
+    );
+    assert!(
+        out.contains(&format!("line {:05}", total - MAX_EXIT_DUMP_LINES))
+            && out.contains(&format!("line {:05}", total - 1)),
+        "the kept tail starts at the cap boundary and ends at the newest row"
     );
     assert_eq!(
         out.matches("\x1b[2K").count(),
-        5_000,
-        "every row is cleared-and-painted exactly once (no hidden cap, no double write)"
+        MAX_EXIT_DUMP_LINES,
+        "exactly the cap is cleared-and-painted once (no double write)"
+    );
+}
+
+// Verifies: gh #374 gap 1 - the editor's painted fake caret is cleared before
+// the dump, while the character under it and the row's colours stay.
+#[test]
+fn the_exit_dump_clears_the_painted_caret_cell() {
+    let mut r = AltScreenRenderer::new();
+    let mut term = exit_term();
+    let document = rows(&[
+        "prompt \x1b[38;2;1;2;3mhello\x1b[39m",
+        &format!("go{CURSOR_MARKER}\x1b[7m \x1b[27m now"),
+    ]);
+    r.set_document(document.clone());
+    frame(&mut r, &mut term, document, 6);
+
+    r.leave(&mut term, false);
+    let payload = dumped(&term.take_output());
+    assert!(
+        payload.contains("go now") || payload.contains("go  now"),
+        "the caret marker and reverse cell do not reach the scrollback: {payload:?}"
+    );
+    assert!(
+        !payload.contains("\x1b[7m \x1b[27m"),
+        "the painted caret cell's reverse wrapper is cleared: {payload:?}"
+    );
+    assert!(
+        payload.contains("\x1b[38;2;1;2;3mhello\x1b[39m"),
+        "ordinary row colours stay intact: {payload:?}"
     );
 }
 

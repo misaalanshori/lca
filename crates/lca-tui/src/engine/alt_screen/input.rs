@@ -25,10 +25,25 @@ impl AltScreenRenderer {
         width: u16,
         height: u16,
     ) -> Option<(u16, u16)> {
+        self.render_lines_at(term, lines, width, height, std::time::Instant::now())
+    }
+
+    /// [`Self::render_lines`] with an injected clock for the flash queue.
+    pub fn render_lines_at(
+        &mut self,
+        term: &mut dyn Terminal,
+        lines: Vec<String>,
+        width: u16,
+        height: u16,
+        now: std::time::Instant,
+    ) -> Option<(u16, u16)> {
+        self.expire_flashes_at(now);
         let mut lines = lines;
         lines.resize(height as usize, String::new());
-        // Apply the selection highlight.
+        // Apply the selection highlight, then the top-right flash pills above
+        // it (gh #374 gap 4).
         self.selection.highlight(&mut lines);
+        self.composite_flashes(&mut lines, width, now);
         let (lines, cursor) = extract_cursor_position(&lines);
 
         let resize = self.first_render || width != self.width || height != self.height;
@@ -292,7 +307,7 @@ impl AltScreenRenderer {
             // Gh #374 gap 4: a right-button press is a paste request, never a
             // selection - routing it here (before the selection arm) is the fix for
             // a right-click starting a char-granularity drag.
-            if let Some(consumed) = self.right_click_press(button) {
+            if let Some(consumed) = self.right_click_press(button, mouse.bits) {
                 return consumed;
             }
             // Track double/triple click within 500 ms on the same cell.

@@ -47,9 +47,14 @@ impl AltScreenRenderer {
     ///
     /// Not a paste when a selection drag is in flight: a gesture owns the pointer
     /// until it ends, which is the same rule the scrollbar drag follows.
-    pub(super) fn right_click_press(&mut self, button: u16) -> Option<bool> {
+    pub(super) fn right_click_press(&mut self, button: u16, modifiers: u16) -> Option<bool> {
         if button != 2 {
             return None;
+        }
+        // Unmodified only: Shift/Ctrl/Alt turn the gesture into something
+        // else (selection extension, a context menu) and must not paste.
+        if modifiers & (4 | 8 | 16) != 0 {
+            return Some(false);
         }
         if self.selection.press_active {
             return Some(false);

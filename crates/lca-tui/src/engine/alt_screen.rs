@@ -33,6 +33,7 @@ use super::terminal::Terminal;
 
 mod drag;
 mod exit;
+mod flash;
 mod input;
 mod mouse;
 
@@ -44,7 +45,8 @@ pub use mouse::{
 pub use right_click::right_click_paste_allowed;
 mod copy_out;
 mod right_click;
-pub use copy_out::CopyOutcome;
+pub use copy_out::{CopyOutcome, write_osc52};
+pub use flash::{FLASH_ERROR_MS, FLASH_SUCCESS_MS, Flash};
 
 /// The fullscreen renderer.
 pub struct AltScreenRenderer {
@@ -121,6 +123,8 @@ pub struct AltScreenRenderer {
     /// transcript above the viewport), so it hands it over every frame and the
     /// renderer keeps the latest one for the exit.
     document: Vec<String>,
+    /// The transient copy-notice flashes (gh #374 gap 4).
+    flashes: Vec<Flash>,
 }
 
 impl Default for AltScreenRenderer {
@@ -157,6 +161,7 @@ impl AltScreenRenderer {
             scrollbar_drag: false,
             handoff: super::handoff::TerminalOwnership::default(),
             document: Vec::new(),
+            flashes: Vec::new(),
         }
     }
 
@@ -578,6 +583,10 @@ mod focus_tests;
 #[cfg(test)]
 #[path = "alt_screen/right_click_tests.rs"]
 mod right_click_tests;
+
+#[cfg(test)]
+#[path = "alt_screen/flash_tests.rs"]
+mod flash_tests;
 
 #[cfg(test)]
 #[path = "alt_screen/image_block_tests.rs"]

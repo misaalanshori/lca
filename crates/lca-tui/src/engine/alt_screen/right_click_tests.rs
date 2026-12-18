@@ -151,6 +151,33 @@ fn a_right_press_is_ignored_where_paste_is_not_allowed() {
     assert!(!r.take_right_click_paste(), "and records no paste intent");
 }
 
+// Verifies: gh #374 gap 4 - a modified right press (Shift/Ctrl/Alt) is not a
+// paste; the unmodified gesture is the one Windows terminals reserve for it.
+#[test]
+fn a_modified_right_press_does_not_paste() {
+    for modifier in [4u16, 8, 16, 4 | 8] {
+        let mut r = renderer();
+        r.set_right_click_paste_allowed(true);
+        assert!(
+            !r.handle_mouse(SgrMouse {
+                bits: 2 | modifier,
+                x: 3,
+                y: 1,
+                press: true,
+            }),
+            "modifier {modifier} is not claimed as a paste"
+        );
+        assert!(
+            !r.take_right_click_paste(),
+            "and records no paste intent for modifier {modifier}"
+        );
+        assert!(
+            !r.selection.press_active,
+            "nor starts a selection for modifier {modifier}"
+        );
+    }
+}
+
 // Verifies: gh #374 gap 4 - a left press is untouched by the new arm.
 //
 // The right-button arm has to sit before the press arm, so the cheap way to get

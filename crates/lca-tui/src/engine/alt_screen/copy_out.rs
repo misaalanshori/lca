@@ -21,13 +21,23 @@ pub enum CopyOutcome {
     Unverified,
 }
 
+/// Write `text` as an OSC 52 clipboard escape to `term`.
+///
+/// The one owner of the base64 encoding and the escape framing: the alt
+/// renderer, the main renderer's `/copy`, and anything else that needs an
+/// OSC 52 write call this rather than growing a second encoder.
+///
+pub fn write_osc52(term: &mut dyn Terminal, text: &str) -> CopyOutcome {
+    let encoded = base64_encode(text.as_bytes());
+    term.write(&format!("\x1b]52;c;{encoded}\x07"));
+    CopyOutcome::Unverified
+}
+
 impl AltScreenRenderer {
     /// Render an OSC 52 copy. Returns whether the write was verifiable
     /// (never, without an injected native clipboard — the honest answer).
     pub fn copy_osc52(&self, term: &mut dyn Terminal, text: &str) -> CopyOutcome {
-        let encoded = base64_encode(text.as_bytes());
-        term.write(&format!("\x1b]52;c;{encoded}\x07"));
-        CopyOutcome::Unverified
+        write_osc52(term, text)
     }
 }
 
