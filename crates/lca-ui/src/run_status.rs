@@ -14,7 +14,7 @@ use lca_tui::engine::terminal::Terminal;
 
 use crate::chat::Chat;
 use crate::run::TurnState;
-use crate::separator::FRAMES;
+use crate::separator::parse_spinner_frames;
 
 impl TurnState {
     /// Mirror the lifecycle to the tab badge, taskbar indicator, opt-in title
@@ -106,17 +106,31 @@ impl TurnState {
         now: Instant,
     ) {
         let workspace = chat.world.options.workspace.to_string_lossy();
-        let spinner_on = chat.display_tuning().title_spinner && work.is_working();
+        let tuning = chat.display_tuning();
+        let frames = parse_spinner_frames(&tuning.spinner_frames);
+        let spinner_on = tuning.title_spinner && work.is_working();
         if spinner_on {
-            if !self.title_spinning {
+            let animated = frames.len() > 1;
+            if animated && !self.title_spinning {
                 self.title_spinning = true;
                 self.title_effect.start(now);
             }
-            // Gh #407 §4.2: a hidden/overlaid interface freezes the pulse
-            // instead of animating off screen.
-            let gate = EffectGate::new(true, chat.top_layer().is_none());
-            self.title_effect.tick(now, gate);
-            let frame = FRAMES[self.title_effect.frame() as usize % FRAMES.len()];
+            if !animated && self.title_spinning {
+                self.title_spinning = false;
+                self.title_effect.finish();
+                self.title_effect.reset();
+            }
+            let frame = if frames.is_empty() {
+                ""
+            } else if animated {
+                // Gh #407 §4.2: a hidden/overlaid interface freezes the pulse
+                // instead of animating off screen.
+                let gate = EffectGate::new(true, chat.top_layer().is_none());
+                self.title_effect.tick(now, gate);
+                &frames[self.title_effect.frame() as usize % frames.len()]
+            } else {
+                &frames[0]
+            };
             let title = crate::ambient::working_title(frame, &workspace);
             if self.title_last.as_deref() != Some(title.as_str()) {
                 terminal.set_title(&title);

@@ -250,6 +250,12 @@ impl Config {
         self.ui_output_pad
     }
 
+    /// Spinner frames (gh #388): comma-separated glyphs; an empty string
+    /// hides the spinner entirely (no animation timer).
+    pub fn ui_spinner_frames(&self) -> &str {
+        &self.ui_spinner_frames
+    }
+
     /// Fullscreen scrollbar behavior (gh #82, pi's
     /// `fullscreenScrollbar`): `auto`, `always`, or `hidden`.
     pub fn ui_fullscreen_scrollbar(&self) -> &str {
@@ -569,6 +575,7 @@ impl Config {
             ),
             ("ui.editor_padding_x", self.ui_editor_padding_x.to_string()),
             ("ui.output_pad", self.ui_output_pad.to_string()),
+            ("ui.spinner_frames", self.ui_spinner_frames.clone()),
             (
                 "ui.fullscreen_scrollbar",
                 self.ui_fullscreen_scrollbar.clone(),

@@ -128,6 +128,14 @@ everything else: a new cursor or newline binding takes effect on the
 next keystroke, with no restart. `/hotkeys` prints the map the editor
 is actually accepting keys with, so it is a check rather than a guess.
 
+`app.clear` defaults to `Ctrl+C` and `app.exit` to `Ctrl+D` (gh #388).
+`Ctrl+C` clears non-empty input and arms a five-second two-press exit on an empty
+idle prompt; `Ctrl+D` exits only when the editor is empty and otherwise falls
+through to `tui.editor.deleteCharForward`. With the autocomplete popup open, the
+first `Escape` closes the popup and only a second press interrupts. A user history
+binding (`tui.editor.historyPrevious`/`historyNext`) wins over the app-level action
+for the same key while the editor has focus.
+
 Plain `Home` and `End` belong to the editor (`tui.editor.cursorLineStart`
 and `tui.editor.cursorLineEnd`) unconditionally, and the fullscreen
 viewport's top and bottom are `Ctrl+Home` and `Ctrl+End`
@@ -191,6 +199,7 @@ convention: `LCA_LOG`, then `RUST_LOG`, then `warn` by default
 | `markdown.codeblock_border` | `full`, `horizontal`, or `none` | `full` | How fenced code blocks are framed (gh #32). `full` is the shipped four-sided frame; `horizontal` draws a `── python ──` bar above and a bar below with no side pipes, so a terminal mouse selection copies the code with nothing to clean up; `none` draws the code lines alone. Every shape keeps the fence's syntax highlighting. The environment variable is `LCA_MARKDOWN_CODEBLOCK_BORDER`. |
 | `ui.autocomplete_max_visible` | integer 3-20 | `5` | Autocomplete popup rows (gh #82, pi's `autocompleteMaxVisible`). Applies live. |
 | `ui.editor_padding_x` | integer 0-3 | `0` | Editor horizontal padding cells (gh #82, pi's `editorPaddingX`). Applies live. |
+| `ui.spinner_frames` | comma-separated string | `⠋,⠙,⠹,⠸,⠼,⠴,⠦,⠧,⠇,⠏` | Glyphs for the editor-border spinner and the opt-in title spinner (gh #388). Comma-separated frames animate on the existing 125 ms pulse; a single entry is a static glyph and an empty string (`""`) draws no spinner and runs no animation timer, while the border's state words remain. Applies live. Out of scope for 0.7 is a per-frame interval setting (`ui.spinner_frames` covers only the glyph list). |
 | `ui.output_pad` | `0` or `1` | `1` | Assistant transcript left margin (gh #82, pi's `outputPad`). The user bubble keeps its own inset. Applies live. |
 | `ui.fullscreen_scrollbar` | `auto`, `always`, or `hidden` | `auto` | Fullscreen scrollbar behavior (gh #82, pi's `fullscreenScrollbar`): `auto` paints pi's geometry when the transcript overflows, `always` paints a full-track bar even when it fits, `hidden` paints nothing. Applies live. |
 | `ui.fullscreen_copy_on_select` | boolean | `true` | Copy on text selection in fullscreen (gh #82, pi's `fullscreenCopyOnSelect`). Applies on the next screen switch. |

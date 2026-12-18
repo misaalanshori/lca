@@ -115,6 +115,7 @@ pub(super) fn display_tuning(config: &lca_config::Config) -> lca_ui::state::Disp
     lca_ui::state::DisplayTuning {
         autocomplete_max_visible: config.ui_autocomplete_max_visible().clamp(3, 20) as u8,
         editor_padding_x: config.ui_editor_padding_x().min(3) as u8,
+        spinner_frames: config.ui_spinner_frames().to_string(),
         output_pad: config.ui_output_pad().min(1) as u8,
         fullscreen_scrollbar: config.ui_fullscreen_scrollbar().to_string(),
         fullscreen_copy_on_select: config.ui_fullscreen_copy_on_select(),

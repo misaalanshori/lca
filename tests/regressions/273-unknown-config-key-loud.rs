@@ -199,6 +199,7 @@ fn every_documented_key_round_trips_through_a_file() {
         ("ui.tree_filter_mode", "\"all\""),
         ("ui.autocomplete_max_visible", "4"),
         ("ui.editor_padding_x", "1"),
+        ("ui.spinner_frames", "\"●\""),
         ("ui.output_pad", "0"),
         ("ui.fullscreen_scrollbar", "\"always\""),
         ("ui.fullscreen_copy_on_select", "false"),

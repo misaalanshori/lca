@@ -36,11 +36,20 @@ fn external_editor_with(editor: &str, text: &str, dir: &std::path::Path) -> Opti
     let status = match shell_words::split(editor) {
         Ok(words) => {
             let (program, args) = words.split_first()?;
-            std::process::Command::new(program)
+            // Inherit the terminal's stdio explicitly. Rust's `Command::status`
+            // spawns and waits on the child handle; unlike Node/libuv's
+            // synchronous child_process on Windows it does not leave a console
+            // input read active to race the editor for keystrokes, and the
+            // interface's own reader is already stopped before this runs
+            // (`run.rs`'s handoff). Pinned by the #388 spawn guard.
+            let mut command = std::process::Command::new(program);
+            command
                 .args(args)
                 .arg(&path)
-                .status()
-                .ok()?
+                .stdin(std::process::Stdio::inherit())
+                .stdout(std::process::Stdio::inherit())
+                .stderr(std::process::Stdio::inherit());
+            command.status().ok()?
         }
         Err(_) => run_through_shell(&format!("{editor} {}", path.display())).ok()?,
     };
@@ -97,6 +106,9 @@ fn run_through_shell(command: &str) -> std::io::Result<std::process::ExitStatus>
         std::process::Command::new("cmd")
             .arg("/C")
             .arg(command)
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
             .status()
     }
     #[cfg(not(windows))]
@@ -104,6 +116,9 @@ fn run_through_shell(command: &str) -> std::io::Result<std::process::ExitStatus>
         std::process::Command::new("sh")
             .arg("-c")
             .arg(command)
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
             .status()
     }
 }
@@ -251,6 +266,17 @@ mod tests {
         let dir = lca_testkit::scratch_path(tag);
         std::fs::create_dir_all(&dir).expect("mkdir");
         dir
+    }
+
+    // Verifies: gh #388 - the full turn-around row: one editor round trip
+    // returns the edited text with no trailing blank line.
+    #[test]
+    fn an_external_editor_round_trip_adds_no_trailing_blank_line() {
+        let dir = editor_scratch("lca-editor-388-round-trip");
+        let editor = editor_writing(&dir, "fixed line\n");
+        let edited = external_editor_with(&editor, "typo", &dir).expect("editor runs");
+        assert_eq!(edited, "fixed line");
+        assert!(!edited.ends_with('\n'), "no phantom blank line: {edited:?}");
     }
 
     // Verifies: gh #388 gap 4 - the defect itself. Every POSIX editor

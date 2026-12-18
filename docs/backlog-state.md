@@ -31,6 +31,17 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | External editor handoff re-emits the live badge | done | `returning_from_external_editor_reemits_the_badge_state` (`lca-ui`) | — |
 | Opt-in title spinner and completion notifications (OSC 777/99/9, tmux DCS wrap), privacy-safe, default off | done | `ambient_title_and_notifications_default_off_and_carry_no_conversation_text` (`lca-ui`), `a_notification_under_tmux_is_dcs_wrapped_with_doubled_escapes`, `a_completion_notification_picks_osc_by_terminal` (`lca-tui`), `ambient_signals_default_off_and_are_reachable_from_settings` (`lca-cli`), `osc_7501_payload_still_carries_only_state_and_app` (`lca-tui`) | — |
 
+## #388 — editor-border status × overflow, states, key precedence, `$EDITOR`
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Border status and `↑ N more` share one width-exact row, staged degradation, cells measured | done | `a_long_prompt_and_a_turn_share_one_border_row_across_widths`, `the_degradation_order_is_status_then_spinner_then_bare`, `a_long_status_and_a_badge_never_overlap_at_any_width`, `every_width_decision_measures_cells_not_bytes`; `tests/regressions/388-status-badge-coexistence.rs` | — |
+| Retry names HTTP reason + attempt + live countdown + interrupt key; Compacting names manual/threshold/overflow; dock height stable | done | `a_retry_countdown_ticks_each_second_and_names_the_reason`, `compaction_names_its_reason_and_the_dock_height_is_stable_across_states`, `every_compaction_reason_is_displayed`, `the_dock_keeps_its_height_across_a_turn`; `tests/regressions/388-dock-height-and-compacting.rs` | — |
+| Escape closes autocomplete first; Ctrl+D deletes forward unless empty; user history beats app binding | done | `escape_closes_the_popup_before_interrupting_and_ctrl_d_deletes_forward_unless_empty`, `a_users_history_binding_wins_while_the_editor_is_focused`, `escape_closes_the_popup_as_a_dismissal` | — |
+| Idle border carries thinking heat; `!`/`!!` recolour both rules live; status colour rules | done | `the_idle_border_carries_the_thinking_heat_and_the_bang_prefix_recolours_both_rules`, `the_dashes_carry_the_thinking_level`, `the_plain_theme_still_names_the_level_in_the_footer` | Embedded `Working` keeps pi's rendered single border colour (owner ruling F3); retry keeps its warning override |
+| Configurable spinner frames (static/empty = no timer), progress obeys `terminal.show_progress`, motion silences without state loss | done | `spinner_frames_can_be_static_or_empty_with_no_timer_and_progress_obeys_show_progress`, `spinner_frames_config_reaches_the_tuning_and_refuses_multiline`, `the_spinner_advances_only_while_work_runs` | — |
+| `$EDITOR` strips BOM + one terminator; Windows handoff inherits stdio without a keystroke reader | done | `an_external_editor_round_trip_adds_no_trailing_blank_line`, `one_editor_terminator_never_becomes_a_blank_line`, `a_deliberate_trailing_blank_line_survives`, `the_external_editor_handoff_inherits_stdio_and_stops_its_reader_first`; `tests/regressions/388-editor-trailing-newline.rs` | — |
+
 ## #407 — the UI seams (questionnaire, modal editor, `!`, dialogs, lifecycle, RPC)
 
 | behaviour | state | evidence | what is left |

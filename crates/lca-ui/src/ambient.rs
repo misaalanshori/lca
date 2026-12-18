@@ -102,7 +102,11 @@ pub(crate) fn idle_title(workspace: &str, session_id: Option<&str>) -> String {
 /// The working title: `<frame> lca — <workspace> — working…`.
 #[must_use]
 pub(crate) fn working_title(frame: &str, workspace: &str) -> String {
-    osc_safe(&format!("{frame} lca — {workspace} — working…"))
+    if frame.trim().is_empty() {
+        osc_safe(&format!("lca — {workspace} — working…"))
+    } else {
+        osc_safe(&format!("{frame} lca — {workspace} — working…"))
+    }
 }
 
 #[cfg(test)]

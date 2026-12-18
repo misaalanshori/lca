@@ -11,6 +11,7 @@ use crate::{ColorMode, ConfigError, TypedValue};
 /// them here, and `tests/keys_agree.rs` pins that the two lists name one set.
 pub(super) const KEYS: &[&str] = &[
     "markdown.code_block_indent",
+    "ui.spinner_frames",
     "ui.color",
     "ui.theme",
     "shell.path",
@@ -46,6 +47,17 @@ pub(super) fn parse(
                 .ok_or_else(|| invalid(format!("expected a string, got {}", type_name(value))))?;
             let color: ColorMode = text.parse().map_err(invalid)?;
             Ok(TypedValue::Color(color))
+        }
+        "ui.spinner_frames" => {
+            let text = value
+                .as_str()
+                .ok_or_else(|| invalid(format!("expected a string, got {}", type_name(value))))?;
+            if text.contains(['\n', '\r']) {
+                return Err(invalid(
+                    "expected a single-line comma-separated frame list".to_string(),
+                ));
+            }
+            Ok(TypedValue::Text(text.to_string()))
         }
         "ui.theme" | "shell.path" | "shell.command_prefix" => {
             let text = value

@@ -784,6 +784,53 @@ value and `--mode rpc` carries it over the wire
 ([headless](headless.md#the-extension-ui-sub-protocol-gh-407-48)); neither paints
 a frame, so neither can show a badge or mount a modal editor.
 
+## The editor border: status, overflow, colour, and key precedence (gh #388)
+
+The composer's top rule is the separator row, and the bottom rule closes the frame.
+Both are one row wide at every terminal width; neither ever wraps to a second row.
+
+**Status and overflow share the rule.** While work runs the top cap embeds the state
+inline: `Working` (or an owned caption), `Compacting (manual|threshold|overflow)`
+with the compaction's own reason word, `Summarizing branch`, or `Retrying (n/m) in
+Ns... <reason> (key to cancel)` with the HTTP/transport reason and the live bound
+interrupt key. Hidden editor rows add a centered `↑ N more` on the top cap and
+`↓ N more` on the bottom cap. The fit degrades in pi's order: full status plus the
+count with a one-dash gap, then the spinner plus the count, then the spinner alone
+with its spaced head, and finally the bare glyph - because the count is the only
+place that information appears, it is the last thing to give up. Every measurement
+is `visible_width` (cells), never byte length. Idle with nothing hidden is plain
+dashes byte for byte; idle with hidden rows shows only the count.
+
+**Colour is a live mode signal.** With a normal prompt the border takes the
+thinking-level heat colour from the existing thinking ramp (`thinkingOff` when no
+level is set). The instant the editor's text starts with `!` both rules switch to
+`bashMode` green; `!!` uses the dim role (the same context boundary the transcript
+card names), and deleting the marker restores the thinking heat on the next frame.
+An embedded status owns the row while work runs - `Working` keeps pi's rendered
+single border colour (owner ruling F3; pi passes the editor's border colour to the
+embedded indicator), retry overrides with the warning spinner and muted text - and
+the idle heat returns when the turn settles. Colour is never the only signal: every
+state names itself in words, and the plain theme paints no escapes at all.
+
+**Precedence.** One input ladder, top to bottom: extension modal/panel and the
+host's modals/pickers (extension UI requests are dialogs/panels, not global key
+shortcuts; LCA has no `app.clipboard.pasteImage` key - paste is `/paste` and the
+right button), then `Escape` (the autocomplete popup closes first and only a second
+press interrupts; a running `!`/`!!` shell cancels on Escape), the transcript
+search, `Ctrl+D` (`app.exit` exits only when the editor is empty; with text it falls
+through to the editor's delete-forward binding), an explicit user history binding
+(`tui.editor.historyPrevious`/`historyNext`, so rebinding `Ctrl+P` to history beats
+model cycling), the remaining app handlers, and finally the editor itself.
+
+**Motion is configurable and never carries state.** `ui.spinner_frames` is a
+comma-separated glyph list (default: pi's ten braille frames). Two or more frames
+animate on the single gated 125 ms pulse; one entry is a static glyph and an empty
+string (`""`) draws no spinner and mounts no animation timer at all. A retry
+countdown still repaints on each second boundary with a static or empty spinner,
+and the border text remains readable with all motion silenced. `terminal.show_progress`
+still owns OSC 9;4 independently (`false` silences the taskbar spinner while the
+border text keeps saying what is happening).
+
 ## The animation budget: gated timers, glint not strobe (gh #407 §4.2)
 
 A pulsing widget cannot eat the frame. Every live effect a surface mounts is a
@@ -911,6 +958,15 @@ back to a working terminal, because unwinding runs `Drop` too.
   an interactive `!cmd` "handed the terminal to an interactive command; restored".
   A user whose screen came back mangled needs the name of the program that did it,
   and this is the only place that knows it.
+- **`$EDITOR` reads back through the editor contract**: a leading UTF-8 BOM and
+  **one** trailing terminator (`\r\n`, `\n`, or `\r`) are stripped, never
+  `trim_end`, so vim/nano's EOF newline adds no phantom blank line while a
+  deliberate trailing blank line survives; an empty file is an edit (`Some("")`)
+  and a failed editor is `None` (prompt unchanged). The child inherits stdio
+  explicitly after the interface's reader is stopped; Rust's `Command::status`
+  waits on the child handle and does not leave a console-input reader racing the
+  editor for keystrokes on Windows. Every handoff restores the terminal even on a
+  non-zero exit, spawn failure, or panic.
 
 **The second caller is `!cmd` (gh #407).** `HandoffKind::InteractiveCommand` runs a
 program the detector names (`!vim`, `!git add -p`, `!… | less`) or the user forces

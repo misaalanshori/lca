@@ -141,6 +141,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "ui.autocomplete_max_visible",
     "ui.editor_padding_x",
     "ui.output_pad",
+    "ui.spinner_frames",
     "ui.fullscreen_scrollbar",
     "ui.fullscreen_copy_on_select",
     "ui.fullscreen_wheel_lines",
@@ -278,6 +279,15 @@ pub fn parse_typed(key: &str, raw: &str, label: &str) -> Result<TypedValue, Conf
             Ok(n) if n <= 3 => Ok(TypedValue::Count(n)),
             _ => Err(invalid(format!("expected an integer 0-3, got `{raw}`"))),
         },
+        "ui.spinner_frames" => {
+            if raw.contains(['\n', '\r']) {
+                Err(invalid(
+                    "expected a single-line comma-separated frame list".to_string(),
+                ))
+            } else {
+                Ok(TypedValue::Text(raw.to_string()))
+            }
+        }
         "ui.output_pad" => match raw {
             "0" => Ok(TypedValue::Count(0)),
             "1" => Ok(TypedValue::Count(1)),

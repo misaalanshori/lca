@@ -57,7 +57,10 @@ impl Chat {
                     self.plan_reasoning.clear();
                 }
             }
-            TurnEvent::RetryFinished { .. } => {}
+            // Gh #388: a recovered retry returns to the ordinary working row
+            // rather than leaving the retry countdown frozen until turn end.
+            TurnEvent::RetryFinished { success: true } => self.separator.working(),
+            TurnEvent::RetryFinished { success: false } => {}
             // Gh #409 §4.1b: fold the finished assistant message into the plan
             // - its `Plan:` block (text **and** reasoning both count) and its
             // `[DONE:n]` markers. The transcript entry already holds the full
@@ -226,7 +229,7 @@ impl Chat {
             } => {
                 // The separator counts the backoff down (chrome.md's
                 // `RetryStatusIndicator`); the error text stays a notice.
-                self.separator.retrying(attempt, max, delay_ms);
+                self.separator.retrying(attempt, max, delay_ms, &error);
                 self.say(format!("retry {attempt}/{max} after: {error}"));
             }
             TurnEvent::Error { message, .. } => {

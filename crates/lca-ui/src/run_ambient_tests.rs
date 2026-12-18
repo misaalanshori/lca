@@ -340,3 +340,115 @@ fn ambient_title_and_notifications_default_off_and_carry_no_conversation_text() 
         "the provider error text never reaches the notification: {out:?}"
     );
 }
+
+// Verifies: gh #388 - spinner frames configured to one static glyph show that
+// glyph without mounting a timer; an empty list hides the glyph and runs zero
+// animation timers while the border still says `Working`; OSC 9;4 progress
+// honours `terminal.show_progress = false`.
+#[test]
+fn spinner_frames_can_be_static_or_empty_with_no_timer_and_progress_obeys_show_progress() {
+    // Static one-glyph frame: readable, no timer.
+    let mut opts = options();
+    opts.hooks.display_tuning = Some(Arc::new(|| DisplayTuning {
+        spinner_frames: "●".to_string(),
+        show_progress: false,
+        ..DisplayTuning::default()
+    }));
+    let mut static_chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    static_chat.tick();
+    static_chat.begin_turn(Default::default());
+    let static_frame = static_chat
+        .sections(80)
+        .1
+        .iter()
+        .map(|row| lca_tui::engine::text::strip_terminal_sequences(row))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        static_frame.contains("● Working"),
+        "static glyph shows: {static_frame}"
+    );
+    assert_eq!(
+        static_chat.separator.effect_ticks(),
+        0,
+        "no timer for one frame"
+    );
+    for _ in 0..12 {
+        static_chat.tick();
+    }
+    assert_eq!(static_chat.separator.effect_ticks(), 0, "still no timer");
+
+    // Empty frame list: no glyph, no timer, the state words survive.
+    let mut opts = options();
+    opts.hooks.display_tuning = Some(Arc::new(|| DisplayTuning {
+        spinner_frames: String::new(),
+        show_progress: false,
+        ..DisplayTuning::default()
+    }));
+    let mut silent = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    silent.tick();
+    silent.begin_turn(Default::default());
+    let silent_frame = silent
+        .sections(80)
+        .1
+        .iter()
+        .map(|row| lca_tui::engine::text::strip_terminal_sequences(row))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        silent_frame.contains("Working"),
+        "the state still reads: {silent_frame}"
+    );
+    assert!(
+        !silent_frame.contains('⠋') && !silent_frame.contains('⠙'),
+        "no spinner glyph: {silent_frame}"
+    );
+    assert_eq!(silent.separator.effect_ticks(), 0, "empty runs zero timers");
+    for _ in 0..12 {
+        silent.tick();
+    }
+    assert_eq!(silent.separator.effect_ticks(), 0, "still zero timers");
+
+    // terminal.show_progress = false silences OSC 9;4 while working.
+    let mut turns = quiet_turns();
+    let mut term = FakeTerminal::new(80, 24);
+    turns.sync_program_status(&silent, &mut term);
+    let out = term.take_output();
+    assert!(
+        !term.progress(),
+        "show_progress=false disarms the taskbar spinner"
+    );
+    assert!(
+        !out.contains("\x1b]9;4;3"),
+        "and emits no progress sequence: {out:?}"
+    );
+
+    // A retry countdown still repaints each second without a spinner timer.
+    let barrier = std::sync::Arc::new(std::sync::Mutex::new(DisplayTuning {
+        spinner_frames: String::new(),
+        ..DisplayTuning::default()
+    }));
+    let hook = barrier.clone();
+    let mut opts = options();
+    opts.hooks.display_tuning = Some(Arc::new(move || {
+        hook.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }));
+    let mut retry = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    retry.tick();
+    retry.on_turn_event(lca_protocol::TurnEvent::RetryScheduled {
+        attempt: 1,
+        max: 3,
+        delay_ms: 2_000,
+        error: "provider returned HTTP 429: slow down".to_string(),
+    });
+    assert_eq!(retry.separator.effect_ticks(), 0);
+    let before = std::time::Instant::now();
+    assert!(
+        retry.separator.tick_at(
+            before + Duration::from_millis(1_100),
+            lca_tui::engine::effect::EffectGate::open(),
+        ),
+        "the countdown ticks without a spinner timer"
+    );
+    assert_eq!(retry.separator.effect_ticks(), 0);
+}

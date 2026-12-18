@@ -288,8 +288,19 @@ impl Chat {
         // cap the editor frame (gh #249), so spinner and dashes hug
         // the text they belong to instead of floating over notices.
         dock.push(String::new());
-        let border =
-            crate::separator::separator_border(&self.theme, self.thinking_level().as_deref());
+        // Gh #388: the border is a live mode signal. A leading `!` is
+        // bashMode green, `!!` is dim (the same context boundary the
+        // transcript card names), and anything else carries the thinking
+        // heat ramp. Live because this reads the editor's text every frame.
+        let trimmed = self.editor.text();
+        let trimmed = trimmed.trim_start();
+        let border = if trimmed.starts_with("!!") {
+            self.theme.role(Role::Dim)
+        } else if trimmed.starts_with('!') {
+            self.theme.role(Role::BashMode)
+        } else {
+            crate::separator::separator_border(&self.theme, self.thinking_level().as_deref())
+        };
         // (Separator air above; the top cap moved down to hug the
         // editor, gh #249.)
 

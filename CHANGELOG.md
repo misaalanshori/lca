@@ -7,6 +7,21 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Editor-border status, motion and key precedence** (gh #388). The top border
+  now carries pi's embedded state row (`Working`, `Compacting (manual|threshold|
+  overflow)`, `Summarizing branch`, `Retrying (n/m) in Ns... <HTTP reason> (key to
+  cancel)`) alongside the centered `↑ N more` overflow badge with the staged
+  full-status → spinner+badge → spinner-only degradation (widths in cells); the
+  bottom cap carries `↓ N more`. The border is a live mode signal: thinking heat at
+  rest, `bashMode` green while the prompt starts with `!`, dim for `!!`, reverting
+  on delete. `ui.spinner_frames` configures the frame list as comma-separated glyphs
+  (default ten braille frames; one is static; `""` hides the glyph and mounts no
+  timer while retry countdowns still tick each second and every state stays in
+  words). `app.exit` (`Ctrl+D`) exits only on an empty editor and otherwise deletes
+  forward; Escape closes the autocomplete popup before interrupting. `$EDITOR`
+  round-trips through the BOM + one-terminator contract and inherits stdio after
+  the interface's reader stops (no Windows console-input race). Docs: `docs/tui.md`,
+  `docs/configuration.md`, `docs/terminal-setup.md`, `docs/backlog-state.md`.
 - **Opt-in ambient status: a tab-title spinner and completion notifications**
   (gh #369). `terminal.title_spinner` (default `false`) animates
   `⠋ lca — <workspace> — working…` in the terminal title while the unified
@@ -387,6 +402,13 @@ Dates are UTC.
   `Ctrl+R` (the highlighted row) run through one seam.
 
 ### Fixed
+- **`$EDITOR` no longer adds a phantom blank line, and Ctrl+D/Escape precedence
+  follows pi** (gh #388). The editor read-back strips a leading BOM and exactly one
+  trailing `\r\n`, `\n` or `\r` (a deliberate trailing blank line survives; an
+  empty save stays distinct from a failed editor); `Ctrl+D` on an empty prompt now
+  exits, non-empty input falls through to delete-forward, the first Escape closes an
+  open autocomplete popup before a second one interrupts, and an explicit user
+  history binding wins over the app-level action while the editor is focused.
 - **Ambient progress and tab status cover compaction, shell runs, and
   install consent, and survive `$EDITOR`** (gh #369). `OSC 9;4;3` now keeps
   the taskbar progress alive with a 1000 ms keepalive driven from the UI

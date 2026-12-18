@@ -870,7 +870,9 @@ the window itself. So a `Ctrl+C` you pressed a minute ago cannot be completed by
 a single press you make now - which used to be possible, and turned a glance
 away from the prompt into an exit. `Ctrl+C` with text in the editor still clears
 it (and stands the chord down), and `Ctrl+C` during a turn still cancels that
-turn; only an empty idle prompt can start the exit chord. `Ctrl+Z` suspends LCA to the background where the platform has job
+turn; only an empty idle prompt can start the exit chord. `Ctrl+D` (`app.exit`)
+exits immediately only when the editor is empty; with text in it, it deletes the
+character forward. `Ctrl+Z` suspends LCA to the background where the platform has job
 control, and says so instead of doing nothing where it does not (Windows) - see
 [Platform notes](platform-notes.md#suspend-ctrlz-exists-on-unix-and-says-so-on-windows-gh-403-gap-4).
 When the terminal misbehaves, see [Terminal setup](terminal-setup.md).

@@ -226,3 +226,41 @@ fn the_separator_state_agrees_with_work_kind() {
         compacting_chat.separator.state()
     );
 }
+
+// Verifies: gh #388 gap 2 - every compaction reason is named in the border and
+// the dock's row count stays stable across idle -> working -> compacting ->
+// working -> idle.
+#[test]
+fn compaction_names_its_reason_and_the_dock_height_is_stable_across_states() {
+    let mut chat = chat();
+    let idle = dock(&chat, 100).len();
+    chat.begin_turn(Default::default());
+    assert_eq!(dock(&chat, 100).len(), idle, "idle -> working holds height");
+    for reason in [
+        crate::CompactionReason::Manual,
+        crate::CompactionReason::Threshold,
+        crate::CompactionReason::Overflow,
+    ] {
+        chat.compacting = true;
+        chat.mark_compacting_for_test(reason);
+        let rows = dock(&chat, 100);
+        assert_eq!(rows.len(), idle, "{reason:?} holds height");
+        let separator = rows
+            .iter()
+            .find(|row| row.contains("Compacting"))
+            .unwrap_or_else(|| panic!("{reason:?} renders: {rows:?}"));
+        assert!(
+            separator.contains(reason.word()),
+            "the reason is on the border: {separator:?}"
+        );
+    }
+    chat.compacting = false;
+    chat.separator.working();
+    assert_eq!(
+        dock(&chat, 100).len(),
+        idle,
+        "compacting -> working holds height"
+    );
+    end_turn(&mut chat);
+    assert_eq!(dock(&chat, 100).len(), idle, "working -> idle holds height");
+}

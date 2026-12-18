@@ -285,6 +285,9 @@ pub struct DisplayTuning {
     pub autocomplete_max_visible: u8,
     /// Editor horizontal padding cells, 0-3.
     pub editor_padding_x: u8,
+    /// Spinner frames (`ui.spinner_frames`, gh #388): comma-separated glyphs;
+    /// empty hides the spinner and mounts no animation timer.
+    pub spinner_frames: String,
     /// Transcript left margin, 0|1.
     pub output_pad: u8,
     /// Fullscreen scrollbar: `auto`, `always`, or `hidden`.
@@ -341,6 +344,7 @@ impl Default for DisplayTuning {
         DisplayTuning {
             autocomplete_max_visible: 5,
             editor_padding_x: 0,
+            spinner_frames: crate::separator::DEFAULT_SPINNER_FRAMES.to_string(),
             output_pad: 1,
             fullscreen_scrollbar: "auto".to_string(),
             fullscreen_copy_on_select: true,

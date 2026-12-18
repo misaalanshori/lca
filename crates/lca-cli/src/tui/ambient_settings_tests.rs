@@ -77,3 +77,67 @@ fn ambient_signals_default_off_and_are_reachable_from_settings() {
         );
     }
 }
+
+// Verifies: gh #388 - `ui.spinner_frames` defaults to the braille list, loads
+// from a file and the environment, reaches DisplayTuning, and refuses a
+// multi-line value loudly naming the key.
+#[test]
+fn spinner_frames_config_reaches_the_tuning_and_refuses_multiline() {
+    let defaults = display_tuning(&lca_config::Config::defaults());
+    assert_eq!(
+        defaults.spinner_frames, "⠋,⠙,⠹,⠸,⠼,⠴,⠦,⠧,⠇,⠏",
+        "the default frame list mirrors the shipped braille frames"
+    );
+
+    for (toml_value, expected) in [("\"●\"", "●"), ("\"⠋,⠙\"", "⠋,⠙"), ("\"\"", "")] {
+        let dir = lca_testkit::scratch_path("lca-388-spinner-frames");
+        let file = dir.join("user.toml");
+        std::fs::write(
+            file.as_path(),
+            format!("ui.spinner_frames = {toml_value}\n"),
+        )
+        .expect("write");
+        let config = lca_config::Config::load(&lca_config::LoadInput {
+            user_file: Some(file),
+            ..Default::default()
+        })
+        .expect("load");
+        assert_eq!(config.ui_spinner_frames(), expected);
+        assert_eq!(display_tuning(&config).spinner_frames, expected);
+    }
+
+    let dir = lca_testkit::scratch_path("lca-388-spinner-env");
+    let file = dir.join("user.toml");
+    std::fs::write(file.as_path(), "ui.spinner_frames = \"●\"\n").expect("write");
+    let env = std::collections::BTreeMap::from([(
+        "LCA_UI_SPINNER_FRAMES".to_string(),
+        "░,▒".to_string(),
+    )]);
+    let config = lca_config::Config::load(&lca_config::LoadInput {
+        user_file: Some(file),
+        env,
+        ..Default::default()
+    })
+    .expect("load");
+    assert_eq!(config.ui_spinner_frames(), "░,▒", "env outranks the file");
+
+    let bad_dir = lca_testkit::scratch_path("lca-388-spinner-bad");
+    let bad = bad_dir.join("user.toml");
+    std::fs::write(bad.as_path(), "ui.spinner_frames = \"a\\nb\"\n").expect("write");
+    let err = lca_config::Config::load(&lca_config::LoadInput {
+        user_file: Some(bad),
+        ..Default::default()
+    })
+    .expect_err("a multi-line frame list is refused");
+    assert!(
+        err.to_string().contains("ui.spinner_frames"),
+        "the message names the key: {err}"
+    );
+
+    let (label, description) = setting_meta_with("ui.spinner_frames", &KeybindingsManager::new());
+    assert!(!label.is_empty() && label != "ui.spinner_frames");
+    assert!(
+        description.contains("static") && description.contains("silences"),
+        "the row says what one frame and empty do: {description}"
+    );
+}

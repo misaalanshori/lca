@@ -994,6 +994,10 @@ mod resume_delete_tests;
 #[cfg(test)]
 #[path = "chat_precedence_tests.rs"]
 mod precedence_tests;
+// Gh #388: border colour mode signal rows.
+#[cfg(test)]
+#[path = "chat_border_tests.rs"]
+mod border_tests;
 #[cfg(test)]
 #[path = "chat_tests.rs"]
 pub(crate) mod tests;

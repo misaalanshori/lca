@@ -200,6 +200,8 @@ pub struct Config {
     ui_autocomplete_max_visible: u64,
     ui_editor_padding_x: u64,
     ui_output_pad: u64,
+    /// Spinner frames (gh #388): comma-separated glyphs; empty hides motion.
+    ui_spinner_frames: String,
     ui_fullscreen_scrollbar: String,
     ui_fullscreen_copy_on_select: bool,
     ui_fullscreen_wheel_lines: String,
@@ -327,6 +329,8 @@ impl Default for Config {
             ui_autocomplete_max_visible: 5,
             ui_editor_padding_x: 0,
             ui_output_pad: 1,
+            // gh #388: pi's ten braille frames; empty or one is static/silent.
+            ui_spinner_frames: "⠋,⠙,⠹,⠸,⠼,⠴,⠦,⠧,⠇,⠏".to_string(),
             ui_fullscreen_scrollbar: "auto".to_string(),
             ui_fullscreen_copy_on_select: true,
             ui_fullscreen_wheel_lines: "auto".to_string(),
@@ -499,6 +503,7 @@ impl Config {
             "ui.tree_filter_mode",
             "ui.autocomplete_max_visible",
             "ui.editor_padding_x",
+            "ui.spinner_frames",
             "ui.output_pad",
             "ui.fullscreen_scrollbar",
             "ui.fullscreen_copy_on_select",
@@ -677,6 +682,7 @@ impl Config {
             }
             ("ui.editor_padding_x", TypedValue::Count(v)) => self.ui_editor_padding_x = v,
             ("ui.output_pad", TypedValue::Count(v)) => self.ui_output_pad = v,
+            ("ui.spinner_frames", TypedValue::Text(v)) => self.ui_spinner_frames = v,
             ("ui.fullscreen_scrollbar", TypedValue::Text(v)) => self.ui_fullscreen_scrollbar = v,
             ("ui.fullscreen_copy_on_select", TypedValue::Bool(v)) => {
                 self.ui_fullscreen_copy_on_select = v

@@ -288,6 +288,10 @@ pub(super) fn setting_meta_with(
             "Editor padding",
             "Horizontal padding inside the prompt editor",
         ),
+        "ui.spinner_frames" => known(
+            "Spinner frames",
+            "Comma-separated spinner glyphs: one static, empty silences motion (live)",
+        ),
         "ui.output_pad" => known("Output margin", "Assistant transcript left margin, 0 or 1"),
         "markdown.codeblock_border" => known(
             "Code border",
@@ -605,6 +609,7 @@ pub(super) fn settings_rows(
             ),
             row("Display & Appearance", "ui.autocomplete_max_visible", &[]),
             row("Display & Appearance", "ui.editor_padding_x", &[]),
+            row("Display & Appearance", "ui.spinner_frames", &[]),
             row("Display & Appearance", "ui.output_pad", &["1", "0"]),
             row(
                 "Display & Appearance",
@@ -1071,6 +1076,7 @@ mod setting_meta_tests {
             "ui.quiet_startup",
             "ui.autocomplete_max_visible",
             "ui.editor_padding_x",
+            "ui.spinner_frames",
             "ui.output_pad",
             "markdown.codeblock_border",
             "thinking",

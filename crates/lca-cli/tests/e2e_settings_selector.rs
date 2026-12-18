@@ -119,6 +119,7 @@ fn settings_changes_a_setting_and_config_toml_carries_it() {
         "> Quiet startup",
         "> Completion rows",
         "> Editor padding",
+        "> Spinner frames",
         "> Output margin",
         "> Code border",
         "> Thinking effort",

@@ -1106,6 +1106,12 @@ impl Chat {
         let tuning = self.display_tuning();
         self.editor.max_visible = tuning.autocomplete_max_visible.clamp(3, 20) as usize;
         self.editor.padding_x = tuning.editor_padding_x.min(3) as usize;
+        self.separator
+            .set_frames(crate::separator::parse_spinner_frames(
+                &tuning.spinner_frames,
+            ));
+        let interrupt_key = self.keybindings.display_keys("app.interrupt");
+        self.separator.set_interrupt_key(&interrupt_key);
         // Gh #371 bug 4: the caret's *form* is a tuning now, so a `/settings`
         // cycle applies without a restart. This is also the one place the
         // painted-caret decision is made, which fixes a pre-existing gap: a

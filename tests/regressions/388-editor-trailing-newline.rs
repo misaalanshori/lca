@@ -34,6 +34,12 @@ fn editor_source() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"))
 }
 
+/// Read a repository-relative file for a structural guard.
+fn read(rel: &str) -> String {
+    let path = root().join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"))
+}
+
 /// The body of `normalize_edited_prompt`, from its signature to the closing
 /// brace of the function.
 fn normalize_body(source: &str) -> &str {
@@ -174,5 +180,37 @@ fn undecodable_bytes_fail_closed() {
     assert!(
         body.contains("read_to_string"),
         "`read_to_string` errors on invalid UTF-8, which is the refusal"
+    );
+}
+
+// Verifies: gh #388 - the `$EDITOR` launch inherits stdio and waits on the
+// child handle without a console-input reader racing the editor for keystrokes,
+// and the interface stops its own reader before the hook runs.
+#[test]
+fn the_external_editor_handoff_inherits_stdio_and_stops_its_reader_first() {
+    let source = editor_source();
+    let body = &source[source
+        .find("fn external_editor_with(")
+        .expect("external_editor_with")..];
+    let body = &body[..body.find("\n}\n").expect("body")];
+    assert!(
+        body.contains("stdin(std::process::Stdio::inherit())")
+            && body.contains("stdout(std::process::Stdio::inherit())")
+            && body.contains("stderr(std::process::Stdio::inherit())"),
+        "the editor inherits the terminal's three stdio handles: {body}"
+    );
+    assert!(
+        body.contains("command.status()") && !body.contains(".output()"),
+        "spawn+wait calls `status()` (no piped stdio reader): {body}"
+    );
+
+    let run = read("crates/lca-ui/src/run.rs");
+    let arm = &run[run.find("Action::ExternalEditor =>").expect("external arm")..];
+    let arm = &arm[..arm.find("Action::InteractiveShell").expect("next arm")];
+    let stop = arm.find("handoff.terminal().stop()").expect("reader stops");
+    let hook = arm.find("let edited = editor(&text)").expect("editor hook");
+    assert!(
+        stop < hook,
+        "the interface's reader is stopped before the child owns the console: {arm}"
     );
 }
