@@ -989,6 +989,11 @@ mod submenu_tests;
 #[cfg(test)]
 #[path = "chat_resume_delete_tests.rs"]
 mod resume_delete_tests;
+// Gh #388: Escape/Ctrl+D/history precedence rows (split from chat_tests.rs at
+// gate 11's ceiling).
+#[cfg(test)]
+#[path = "chat_precedence_tests.rs"]
+mod precedence_tests;
 #[cfg(test)]
 #[path = "chat_tests.rs"]
 pub(crate) mod tests;

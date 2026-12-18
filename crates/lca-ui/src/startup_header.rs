@@ -93,11 +93,9 @@ pub struct Hint {
 
 /// The hint line, every key resolved from `keybindings` (gh #410).
 ///
-/// The set is the owner's five. Three of them are actions and come from the
-/// registry; `app.exit` is *two presses of `app.clear`*, which is what the binding's
-/// own description says and what the interface does - so it is derived from the same
-/// key rather than naming `ctrl+d`, which nothing binds. `/` and `!` are the
-/// editor's literal prefixes.
+/// The set is the owner's five. All of them are actions resolved from the
+/// registry; `app.clear`/`app.exit` are one clear/exit pair, with either half
+/// omitted when unbound. `/` and `!` are the editor's literal prefixes.
 ///
 /// An action that resolves to no keys is skipped, so an unbind shortens the line
 /// rather than printing ` interrupt`.
@@ -113,18 +111,21 @@ pub fn hints(keybindings: &KeybindingsManager) -> Vec<Hint> {
     };
     push(keybindings.display_keys("app.interrupt"), "interrupt");
     let clear = keybindings.display_keys("app.clear");
-    if !clear.trim().is_empty() {
-        // `app.clear`'s description is "Clear the input, twice to exit", so the
-        // second press is what exits. Derived, so a rebind moves both halves.
-        push(format!("{clear} {clear}"), "clear/exit");
-    }
+    let exit = keybindings.display_keys("app.exit");
+    let clear_exit = match (clear.trim().is_empty(), exit.trim().is_empty()) {
+        (false, false) => format!("{clear}/{exit}"),
+        (false, true) => clear,
+        (true, false) => exit,
+        (true, true) => String::new(),
+    };
+    push(clear_exit, "clear/exit");
     push("/".to_string(), "commands");
     push("!".to_string(), "bash");
     push(keybindings.display_keys("app.tools.expand"), "more");
     out
 }
 
-/// The hint line as one string: `esc interrupt · ctrl+c ctrl+c clear/exit · …`.
+/// The hint line as one string: `esc interrupt · ctrl+c/ctrl+d clear/exit · …`.
 pub fn hint_line(keybindings: &KeybindingsManager) -> String {
     hints(keybindings)
         .iter()

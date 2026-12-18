@@ -286,6 +286,13 @@ pub fn tui_keybindings() -> &'static [(&'static str, KeybindingDefinition)] {
             "app.clear",
             def!(&["ctrl+c"], "Clear the input, twice to exit"),
         ),
+        // Gh #388: pi's `app.exit` (ctrl+d) exits only when the editor is
+        // empty; with text present the key falls through to the editor's
+        // delete-forward binding.
+        (
+            "app.exit",
+            def!(&["ctrl+d"], "Exit when the editor is empty"),
+        ),
         (
             "app.message.followUp",
             def!(&["alt+enter"], "Queue a follow-up message"),

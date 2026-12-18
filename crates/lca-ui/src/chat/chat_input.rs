@@ -53,6 +53,14 @@ impl Chat {
             return action;
         }
 
+        // Gh #388: Escape belongs to the autocomplete popup before any
+        // interrupt or cancel arm. The editor closes its own chrome and
+        // answers Dismissed, so the same keystroke never runs twice.
+        if key.as_deref() == Some("escape") && self.editor.suggestions().is_some() {
+            let _ = self.editor.handle_key(data);
+            return Action::Continue;
+        }
+
         // Escape cancels a running `!`/`!!` command (R4), after the pickers
         // (a picker's Escape closes it instead).
         if key.as_deref() == Some("escape")
@@ -72,6 +80,12 @@ impl Chat {
         // keyboard" and "the search is visible" the same fact.
         if self.top_layer() == Some(crate::layer_stack::Layer::Search) {
             return self.handle_search_key(data, key.as_deref());
+        }
+        // Gh #388: Ctrl+D exits only when the editor is empty; on non-empty
+        // input it falls through to the editor's delete-forward binding.
+        // Checked before the user-history and app arms, matching pi's order.
+        if self.keybindings.matches(data, "app.exit") && self.editor.text().is_empty() {
+            return Action::Exit;
         }
         // Gh #388 gap 3: **a user's history binding beats the app's binding while
         // the editor is focused.** pi's `custom-editor` states the rule and the

@@ -77,6 +77,7 @@ fn every_key_on_the_line_comes_from_the_live_registry() {
     let mut user = std::collections::BTreeMap::new();
     user.insert("app.interrupt".to_string(), vec!["ctrl+q".to_string()]);
     user.insert("app.clear".to_string(), vec!["ctrl+x".to_string()]);
+    user.insert("app.exit".to_string(), vec!["ctrl+d".to_string()]);
     user.insert("app.tools.expand".to_string(), vec!["ctrl+e".to_string()]);
     let rebound = KeybindingsManager::with_user_bindings(user.clone());
 
@@ -90,7 +91,7 @@ fn every_key_on_the_line_comes_from_the_live_registry() {
         "the old key is gone: {line}"
     );
     assert!(
-        line.contains("ctrl+x ctrl+x clear/exit"),
+        line.contains("ctrl+x/ctrl+d clear/exit"),
         "clear/exit follows too: {line}"
     );
     assert!(line.contains("ctrl+e more"), "and the expand key: {line}");

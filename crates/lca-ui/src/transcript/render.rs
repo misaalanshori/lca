@@ -71,9 +71,10 @@ pub(crate) fn startup_hint(
     keybindings: &lca_tui::engine::keybindings::KeybindingsManager,
 ) -> String {
     format!(
-        "{} interrupt · {} clear/exit · / commands",
+        "{} interrupt · {}/{} clear/exit · / commands",
         keybindings.display_keys("app.interrupt"),
         keybindings.display_keys("app.clear"),
+        keybindings.display_keys("app.exit"),
     )
 }
 
