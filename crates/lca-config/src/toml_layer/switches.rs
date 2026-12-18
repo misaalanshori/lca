@@ -14,6 +14,8 @@ pub(super) const KEYS: &[&str] = &[
     "terminal.show_images",
     "terminal.clear_on_shrink",
     "terminal.show_progress",
+    "terminal.title_spinner",
+    "terminal.notify_on_complete",
     "images.auto_resize",
     "images.block_images",
     "update.check",
@@ -43,6 +45,8 @@ pub(super) fn parse(
         | "terminal.show_images"
         | "terminal.clear_on_shrink"
         | "terminal.show_progress"
+        | "terminal.title_spinner"
+        | "terminal.notify_on_complete"
         | "images.auto_resize"
         | "images.block_images" => {
             let flag = value

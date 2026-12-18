@@ -231,6 +231,11 @@ fn display_inventory_loads_with_documented_defaults() {
     assert_eq!(defaults.terminal_image_width_cells(), 60);
     assert!(!defaults.terminal_clear_on_shrink());
     assert!(defaults.terminal_show_progress(), "on: current behavior");
+    assert!(!defaults.terminal_title_spinner(), "opt-in: off by default");
+    assert!(
+        !defaults.terminal_notify_on_complete(),
+        "opt-in: off by default"
+    );
     assert_eq!(defaults.terminal_hyperlinks(), "auto");
     assert_eq!(defaults.terminal_images(), "auto");
     assert_eq!(defaults.terminal_true_color(), "auto");
@@ -242,7 +247,7 @@ fn display_inventory_loads_with_documented_defaults() {
     let dir = scratch("display-inventory");
     write(
         &dir.join("user.toml"),
-        "ui.autocomplete_max_visible = 8\nui.editor_padding_x = 2\nui.output_pad = 0\nui.fullscreen_scrollbar = \"hidden\"\nui.fullscreen_copy_on_select = false\nui.fullscreen_wheel_lines = \"6\"\nui.fullscreen_exit_output = \"resume-hint\"\nui.show_hardware_cursor = true\nterminal.show_images = false\nterminal.image_width_cells = 80\nterminal.clear_on_shrink = true\nterminal.show_progress = false\nterminal.hyperlinks = false\nterminal.images = \"kitty\"\nterminal.true_color = false\nimages.auto_resize = false\nimages.block_images = true\nmarkdown.code_block_indent = \">>\"\nmarkdown.mermaid = \"off\"\n",
+        "ui.autocomplete_max_visible = 8\nui.editor_padding_x = 2\nui.output_pad = 0\nui.fullscreen_scrollbar = \"hidden\"\nui.fullscreen_copy_on_select = false\nui.fullscreen_wheel_lines = \"6\"\nui.fullscreen_exit_output = \"resume-hint\"\nui.show_hardware_cursor = true\nterminal.show_images = false\nterminal.image_width_cells = 80\nterminal.clear_on_shrink = true\nterminal.show_progress = false\nterminal.title_spinner = true\nterminal.notify_on_complete = true\nterminal.hyperlinks = false\nterminal.images = \"kitty\"\nterminal.true_color = false\nimages.auto_resize = false\nimages.block_images = true\nmarkdown.code_block_indent = \">>\"\nmarkdown.mermaid = \"off\"\n",
     );
     let config = Config::load(&lca_config::LoadInput {
         user_file: Some(dir.join("user.toml")),
@@ -261,6 +266,8 @@ fn display_inventory_loads_with_documented_defaults() {
     assert_eq!(config.terminal_image_width_cells(), 80);
     assert!(config.terminal_clear_on_shrink());
     assert!(!config.terminal_show_progress());
+    assert!(config.terminal_title_spinner());
+    assert!(config.terminal_notify_on_complete());
     assert_eq!(config.terminal_hyperlinks(), "false");
     assert_eq!(config.terminal_images(), "kitty");
     assert_eq!(config.terminal_true_color(), "false");

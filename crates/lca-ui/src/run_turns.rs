@@ -40,6 +40,16 @@ pub(crate) struct TurnState {
     /// Whether `OSC 9;4` progress is currently on (gh #369): tracked so the
     /// spinner is armed once per working period, not once per frame.
     pub(crate) progress_active: bool,
+    /// Gh #369: the settled turn's completion outcome awaiting its opt-in
+    /// notification on the next sync tick.
+    pub(crate) completion: Option<crate::ambient::Completion>,
+    /// Gh #369: the opt-in title spinner's gated animation timer.
+    pub(crate) title_effect: crate::chat_effect::WorkingEffect,
+    /// Gh #369: whether the working title is currently showing.
+    pub(crate) title_spinning: bool,
+    /// The last title written to the terminal, so an unchanged title is not
+    /// re-emitted every tick.
+    pub(crate) title_last: Option<String>,
     /// Wakes the loop when a turn producer enqueues (gh #370 flaw 1).
     waker: crate::run_wake::Waker,
 }
@@ -63,6 +73,10 @@ impl TurnState {
             program_status: None,
             last_ok: None,
             progress_active: false,
+            completion: None,
+            title_effect: crate::chat_effect::WorkingEffect::new(),
+            title_spinning: false,
+            title_last: None,
             waker,
         }
     }
@@ -167,20 +181,28 @@ impl TurnState {
         // rests idle, like startup).
         if self.aborted {
             self.last_ok = None;
+            self.completion = None;
             chat.restore_pending_for(owner);
             self.aborted = false;
-        } else if let Some(next) = chat.with_tab_state(owner, |chat| chat.take_next_pending()) {
-            // The owner's own queue starts its own next turn, even when another
-            // tab is visible: `start` binds the host to that tab's session.
-            chat.submit_for(owner, next);
-        } else if owner != chat.active_tab {
-            // Nothing left for the owner. The visible tab may have queued text
-            // of its own while the worker was busy (a submit in Tab 1 while Tab
-            // 0 ran); with the worker now free it starts *its* turn, which is
-            // what "queued until the turn ends" promised it.
-            let visible = chat.active_tab;
-            if let Some(next) = chat.with_tab_state(visible, |chat| chat.take_next_pending()) {
-                chat.submit_for(visible, next);
+        } else {
+            // Gh #369: an aborted turn is the user looking at the screen; a
+            // completed/failed one may be in a background tab, so queue the
+            // opt-in completion notification for this settle.
+            self.completion = Some(crate::ambient::classify_completion(&outcome));
+            if let Some(next) = chat.with_tab_state(owner, |chat| chat.take_next_pending()) {
+                // The owner's own queue starts its own next turn, even when
+                // another tab is visible: `start` binds the host to that tab's
+                // session.
+                chat.submit_for(owner, next);
+            } else if owner != chat.active_tab {
+                // Nothing left for the owner. The visible tab may have queued
+                // text of its own while the worker was busy (a submit in Tab 1
+                // while Tab 0 ran); with the worker now free it starts *its*
+                // turn, which is what "queued until the turn ends" promised it.
+                let visible = chat.active_tab;
+                if let Some(next) = chat.with_tab_state(visible, |chat| chat.take_next_pending()) {
+                    chat.submit_for(visible, next);
+                }
             }
         }
         true
@@ -226,6 +248,7 @@ impl TurnState {
         chat.with_tab_state(owner, |chat| chat.begin_turn(steer));
         // Gh #369: arming happens in `sync_program_status`, from the same
         // `WorkKind` the badge uses; nothing to do here.
+        self.completion = None;
         self.turn_rx = Some(event_rx);
         self.active = Some(runner(text, channels, cancel));
         true

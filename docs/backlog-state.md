@@ -21,6 +21,16 @@ tree instead of the issue. For each row:
 Issue file:line references were not trusted; every one checked this week had
 moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
+## #369 — OSC 9;4 progress keepalive, unified working/blocked status, ExternalEditor restore, opt-in ambient signals
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `OSC 9;4;3` keepalive: 1000 ms cadence, stops on clear/stop, no new thread | done | `progress_keepalive_reemits_active_every_second_and_stops_when_cleared`, `the_keepalive_re_emits_while_progress_is_active`, `the_keepalive_is_silent_once_progress_stops` (`lca-tui`); `ProgressKeepalive` in `crates/lca-tui/src/engine/terminal.rs` | — |
+| Unified working: turn, background `/compact`, `!`/`!!` shell drive badge and progress; compaction settle is `done`/`error` | done | `compaction_and_shell_runs_report_working_and_drive_progress`, `a_finished_compaction_settles_the_badge_to_done_or_error` (`lca-ui`) | — |
+| `world_blocked` includes install consent | done | `an_install_consent_modal_reports_blocked` (`lca-ui`), `every_blocked_modal_has_a_reader` | — |
+| External editor handoff re-emits the live badge | done | `returning_from_external_editor_reemits_the_badge_state` (`lca-ui`) | — |
+| Opt-in title spinner and completion notifications (OSC 777/99/9, tmux DCS wrap), privacy-safe, default off | done | `ambient_title_and_notifications_default_off_and_carry_no_conversation_text` (`lca-ui`), `a_notification_under_tmux_is_dcs_wrapped_with_doubled_escapes`, `a_completion_notification_picks_osc_by_terminal` (`lca-tui`), `ambient_signals_default_off_and_are_reachable_from_settings` (`lca-cli`), `osc_7501_payload_still_carries_only_state_and_app` (`lca-tui`) | — |
+
 ## #407 — the UI seams (questionnaire, modal editor, `!`, dialogs, lifecycle, RPC)
 
 | behaviour | state | evidence | what is left |

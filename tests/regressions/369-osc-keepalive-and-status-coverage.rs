@@ -129,32 +129,42 @@ fn the_blocked_vocabulary_is_one_table_including_install_consent() {
 }
 
 /// A suspended terminal restores its badge: `$EDITOR` `stop`s the terminal
-/// (which writes `state=clear`) and then `start`s it, so without the stored
-/// state the tab bar would stay blank for the rest of the session.
+/// (which writes `state=clear`) and then `start`s it; the interface forgets its
+/// cached badge state across the handoff so the next tick re-emits the live one.
 #[test]
 fn a_suspend_restores_the_badge() {
-    let source = terminal_source();
+    let terminal = terminal_source();
     assert!(
-        source.contains("program_status: Option<ProgramState>"),
-        "the last real badge is remembered on the terminal"
+        terminal.contains("self.set_program_status(ProgramState::Clear);"),
+        "`stop()` clears the badge before the child runs"
     );
+    let status = run_status_source();
     assert!(
-        source.contains("if let Some(state) = self.program_status {"),
-        "`start()` re-emits the remembered badge"
+        status.contains("if chat.take_terminal_handoff()")
+            && status.contains("self.program_status = None;"),
+        "a handoff resets the cached badge state so the next tick re-emits it"
+    );
+    let handoff = include_str!("../../crates/lca-ui/src/run_handoff.rs");
+    assert!(
+        handoff.contains("self.terminal_handoff = true;"),
+        "the handoff paths mark the terminal handoff"
     );
 }
 
 /// Privacy: the OSC 7501 payload still carries only `state=…:app=lca`.
-/// Nothing from this batch may add prompt, file, or model text.
+/// Nothing from this batch may add prompt, file, or model text. The check
+/// reads the production half of `program_status.rs`, before its test module
+/// (whose assertions name the forbidden `msg=` field).
 #[test]
 fn the_status_payload_stays_privacy_safe() {
     let source = include_str!("../../crates/lca-tui/src/engine/program_status.rs");
+    let production = source.split("#[cfg(test)]").next().unwrap_or(source);
     assert!(
-        source.contains(r#""\x1b]7501;state={}:app=lca\x1b\\""#),
+        production.contains(r#""\x1b]7501;state={}:app=lca\x1b\\""#),
         "the wire format is unchanged: state and app only"
     );
     assert!(
-        !source.contains("msg="),
+        !production.contains("msg="),
         "no message payload was added (pi's `msg=` stays out)"
     );
 }

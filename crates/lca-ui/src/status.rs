@@ -324,6 +324,31 @@ mod tests {
         );
     }
 
+    // Verifies: gh #369 - opening the extension install-consent modal reports
+    // OSC 7501 `blocked` (raw bytes), outranking a running turn's `working`.
+    #[test]
+    fn an_install_consent_modal_reports_blocked() {
+        let mut chat = crate::run::tests::chat();
+        chat.turn_running = true;
+        chat.world.overlays.set(InstallConsent {
+            name: "demo".to_string(),
+            version: "1.0.0".to_string(),
+            publisher: "Official (misaalanshori/lca)".to_string(),
+            source_url: String::new(),
+            artifact_ref: String::new(),
+            capabilities: Vec::new(),
+        });
+        let mut term = lca_tui::engine::terminal::FakeTerminal::new(80, 24);
+        let mut last = None;
+        sync_badge(&chat, true, None, &mut last, &mut term);
+        assert_eq!(
+            term.take_output(),
+            "\x1b]7501;state=blocked:app=lca\x1b\\",
+            "the consent prompt is a wait on the user and outranks working"
+        );
+        assert_eq!(last, Some(ProgramState::Blocked));
+    }
+
     // Verifies: gh #369 - the table is the single source. Every name in it
     // has a reader in `worlds`, so adding a modal to the vocabulary without
     // wiring it fails here instead of silently never counting as blocked.

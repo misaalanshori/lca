@@ -135,23 +135,56 @@ fn re_arming_keeps_the_cadence() {
     );
 }
 
-// Verifies: gh #369 - the remembered badge survives a suspend. The
-// `$EDITOR` action `stop`s the terminal (which writes `state=clear`) and
-// then `start`s it; without the stored state the tab bar stays blank for
-// the rest of the session, which is the issue's gap 4.
+// Verifies: gh #369 - the 1000 ms keepalive re-emits the active `OSC 9;4;3`
+// every second and goes silent after clear/stop, asserted on the raw bytes
+// with an injected clock (no sleep, no new thread).
 #[test]
-fn a_suspended_terminal_restores_the_last_badge() {
-    let mut term = ProcessTerminal::new();
-    // No tty in a test process: `start` skips raw mode but still writes.
-    term.set_program_status(ProgramState::Working);
-    assert_eq!(term.program_status, Some(ProgramState::Working));
-    // `stop` clears, and the remembered state must survive that clear.
-    term.set_program_status(ProgramState::Clear);
+fn progress_keepalive_reemits_active_every_second_and_stops_when_cleared() {
+    let gate = Recorder::new();
+    let mut keepalive = ProgressKeepalive::new();
+    let mut now = Instant::now();
+
+    keepalive.set_progress(&gate, true, now);
     assert_eq!(
-        term.program_status,
-        Some(ProgramState::Working),
-        "the last real badge is remembered across the clear"
+        gate.take(),
+        vec![PROGRESS_ACTIVE.to_string()],
+        "arming emits the raw active bytes immediately"
     );
+
+    now += PROGRESS_KEEPALIVE_MS;
+    keepalive.tick(&gate, now);
+    assert_eq!(
+        gate.take(),
+        vec![PROGRESS_ACTIVE.to_string()],
+        "one full window re-emits once"
+    );
+
+    now += PROGRESS_KEEPALIVE_MS;
+    keepalive.tick(&gate, now);
+    assert_eq!(
+        gate.take(),
+        vec![PROGRESS_ACTIVE.to_string()],
+        "and every second after that, no burst"
+    );
+
+    // Clearing writes the clear bytes once and stops the keepalive: far past
+    // the window, an idle interface writes nothing.
+    keepalive.set_progress(&gate, false, now);
+    assert_eq!(
+        gate.take(),
+        vec![PROGRESS_CLEAR.to_string()],
+        "clearing emits the raw clear bytes immediately"
+    );
+    for _ in 0..5 {
+        now += PROGRESS_KEEPALIVE_MS;
+        keepalive.tick(&gate, now);
+    }
+    assert!(
+        gate.writes().is_empty(),
+        "after clear the keepalive is silent"
+    );
+    assert_eq!(PROGRESS_ACTIVE, "\x1b]9;4;3\x07");
+    assert_eq!(PROGRESS_CLEAR, "\x1b]9;4;0\x07");
 }
 
 // Verifies: gh #369 - the keepalive's two byte sequences are the ones

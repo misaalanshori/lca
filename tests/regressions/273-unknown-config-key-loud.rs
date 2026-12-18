@@ -209,6 +209,8 @@ fn every_documented_key_round_trips_through_a_file() {
         ("terminal.image_width_cells", "2"),
         ("terminal.clear_on_shrink", "true"),
         ("terminal.show_progress", "false"),
+        ("terminal.title_spinner", "true"),
+        ("terminal.notify_on_complete", "true"),
         ("terminal.hyperlinks", "\"auto\""),
         ("terminal.images", "\"kitty\""),
         ("terminal.true_color", "\"true\""),

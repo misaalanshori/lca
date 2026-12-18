@@ -14,6 +14,8 @@
 //! struct keeps one definition and every method keeps the path a caller
 //! already used; what a split may move is code, never ownership (gh #574).
 
+/// Gh #369: opt-in ambient title and completion-notification text.
+mod ambient;
 #[cfg(test)]
 #[path = "autocomplete_command_tests.rs"]
 mod autocomplete_command_tests;

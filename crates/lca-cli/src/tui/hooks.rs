@@ -123,6 +123,8 @@ pub(super) fn display_tuning(config: &lca_config::Config) -> lca_ui::state::Disp
         show_images: config.terminal_show_images(),
         image_width_cells: config.terminal_image_width_cells().max(1) as u16,
         show_progress: config.terminal_show_progress(),
+        title_spinner: config.terminal_title_spinner(),
+        notify_on_complete: config.terminal_notify_on_complete(),
         clear_on_shrink: config.terminal_clear_on_shrink(),
         show_hardware_cursor: config.ui_show_hardware_cursor(),
         auto_resize_images: config.images_auto_resize(),
@@ -943,6 +945,10 @@ impl Ui {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "ambient_settings_tests.rs"]
+mod ambient_settings_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

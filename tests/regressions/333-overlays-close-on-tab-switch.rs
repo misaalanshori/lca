@@ -158,6 +158,10 @@ const NON_OVERLAY_EXEMPTIONS: &[&str] = &[
     // switch dropping a surface), and the notice belongs to the active theme.
     "theme_watch",
     "theme_watch_notice",
+    // Gh #369: a finished background compaction's success flag, consumed by the
+    // next tick to rest the badge done/error. Not an overlay and not tab-owned
+    // state; a tab switch must not drop it or the settle would be lost.
+    "compaction_settled",
 ];
 
 /// The overlay-shaped field names on one struct, minus the exemptions.

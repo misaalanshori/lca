@@ -169,10 +169,23 @@ impl Chat {
     /// The transcript is the only place that knows, and a user whose screen came
     /// back mangled needs the name of the program that did it.
     pub fn note_handoff(&mut self, kind: HandoffKind) {
+        self.mark_terminal_handoff();
         self.say(format!(
             "handed the terminal to {}; restored",
             kind.describe()
         ));
+    }
+
+    /// Record that the terminal was stopped and restarted by a handoff, so
+    /// the next loop tick forgets the cached `OSC 7501` badge state and
+    /// re-emits the live one (gh #369).
+    pub(crate) fn mark_terminal_handoff(&mut self) {
+        self.terminal_handoff = true;
+    }
+
+    /// Whether a handoff happened since the last tick (and clear the flag).
+    pub(crate) fn take_terminal_handoff(&mut self) -> bool {
+        std::mem::replace(&mut self.terminal_handoff, false)
     }
 }
 

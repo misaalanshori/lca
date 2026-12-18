@@ -164,6 +164,47 @@ mod tests {
         assert!(!is_program_status_traffic("\x1b]7501;?"));
     }
 
+    // Verifies: gh #369 - privacy guard: every 7501 payload carries only the
+    // state and `app=lca`, never prompt, file, model, or message text.
+    #[test]
+    fn osc_7501_payload_still_carries_only_state_and_app() {
+        for (state, expected) in [
+            (ProgramState::Idle, "\x1b]7501;state=idle:app=lca\x1b\\"),
+            (
+                ProgramState::Working,
+                "\x1b]7501;state=working:app=lca\x1b\\",
+            ),
+            (
+                ProgramState::Blocked,
+                "\x1b]7501;state=blocked:app=lca\x1b\\",
+            ),
+            (ProgramState::Done, "\x1b]7501;state=done:app=lca\x1b\\"),
+            (ProgramState::Error, "\x1b]7501;state=error:app=lca\x1b\\"),
+            (ProgramState::Clear, "\x1b]7501;state=clear\x1b\\"),
+        ] {
+            let bytes = format_program_status(state);
+            assert_eq!(bytes, expected, "exact wire format for {state:?}");
+            assert!(
+                !bytes.contains("msg=") && !bytes.contains("kind="),
+                "the payload adds no message or kind field: {bytes:?}"
+            );
+            let body = bytes
+                .strip_prefix("\x1b]7501;")
+                .and_then(|rest| rest.strip_suffix("\x1b\\"))
+                .expect("one OSC 7501 record");
+            if state == ProgramState::Clear {
+                assert_eq!(body, "state=clear", "clear carries no app pair");
+            } else {
+                let pairs: Vec<&str> = body.split(':').collect();
+                assert_eq!(
+                    pairs,
+                    vec![format!("state={}", state.name()).as_str(), "app=lca"],
+                    "only state=<state> and app=lca"
+                );
+            }
+        }
+    }
+
     // Verifies: gh #213 - `LCA_PROGRAM_STATUS=1` forces on, `=0`
     // forces off, anything else auto-detects.
     #[test]

@@ -201,6 +201,14 @@ pub trait Terminal: Send {
     /// silent no-op.
     fn set_program_status(&mut self, state: ProgramState);
 
+    /// Emit a desktop completion notification (gh #369) using the protocol
+    /// this terminal's environment supports: OSC 777 by default, OSC 99 under
+    /// Kitty, OSC 9 under iTerm2, DCS-wrapped when `TMUX` is set.
+    ///
+    /// Defaulted to a no-op so test doubles and embedders without a terminal
+    /// are unaffected.
+    fn notify(&mut self, _title: &str, _body: &str) {}
+
     /// Whether the terminal has gone away (gh #403 gap 4).
     ///
     /// **Defaulted to `false`** so every implementation and every caller compiles
@@ -374,10 +382,6 @@ pub struct ProcessTerminal {
     /// same `write_log`-backed writer as every other sequence, so a
     /// `LCA_TUI_WRITE_LOG` capture records the keepalive too.
     progress: ProgressKeepalive,
-    /// The last non-`clear` badge state, re-emitted after a `start()`
-    /// (gh #369: `$EDITOR` stops the terminal, which clears the badge; the
-    /// resumed interface must restore it rather than leave the tab blank).
-    program_status: Option<ProgramState>,
     /// Whether the alternate screen is active, folded from the `?1049h` and
     /// `?1049l` sequences that cross [`Terminal::write`]. The renderers
     /// drive those through the trait, so this tracks what the terminal is
@@ -462,7 +466,6 @@ impl ProcessTerminal {
             keyboard_protocol_pushed: false,
             write_log: resolve_write_log(),
             progress: ProgressKeepalive::new(),
-            program_status: None,
             in_alt_screen: false,
         }
     }
@@ -563,13 +566,6 @@ impl Terminal for ProcessTerminal {
         // an unaware terminal ignores the unknown OSC. Skipped when
         // reporting is forced off, forced on (no detection needed), or
         // stripped by the multiplexer.
-        // Gh #369: a suspend/resume (`$EDITOR`) `stop`s the terminal, which
-        // writes `state=clear`; putting the remembered badge back means the
-        // tab bar is not left blank for the rest of the session. pi does the
-        // same in `start()` (`writeProgramStatus`).
-        if let Some(state) = self.program_status {
-            self.raw_write(&format_program_status(state));
-        }
         if program_status_mode(env_var).needs_query() && !multiplexer_strips_osc(env_var) {
             self.raw_write(PROGRAM_STATUS_QUERY);
         }
@@ -764,15 +760,14 @@ impl Terminal for ProcessTerminal {
     }
 
     fn set_program_status(&mut self, state: ProgramState) {
-        // Gh #369: remember the last non-`clear` state so `start()` can put
-        // it back after a suspend (the external editor), which `stop()`s and
-        // therefore clears the badge.
-        if state != ProgramState::Clear {
-            self.program_status = Some(state);
-        }
         if program_status_active(&self.shared) {
             self.raw_write(&format_program_status(state));
         }
+    }
+
+    fn notify(&mut self, title: &str, body: &str) {
+        let sequence = super::notify::format_notification(env_var, title, body);
+        self.raw_write(&sequence);
     }
 }
 

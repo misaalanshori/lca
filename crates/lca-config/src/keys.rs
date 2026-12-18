@@ -150,6 +150,8 @@ pub const KNOWN_KEYS: &[&str] = &[
     "terminal.image_width_cells",
     "terminal.clear_on_shrink",
     "terminal.show_progress",
+    "terminal.title_spinner",
+    "terminal.notify_on_complete",
     "terminal.hyperlinks",
     "terminal.images",
     "terminal.true_color",
@@ -336,6 +338,8 @@ pub fn parse_typed(key: &str, raw: &str, label: &str) -> Result<TypedValue, Conf
         | "terminal.show_images"
         | "terminal.clear_on_shrink"
         | "terminal.show_progress"
+        | "terminal.title_spinner"
+        | "terminal.notify_on_complete"
         | "images.auto_resize"
         | "images.block_images" => raw
             .parse::<bool>()

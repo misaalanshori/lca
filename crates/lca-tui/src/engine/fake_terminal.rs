@@ -189,4 +189,10 @@ impl Terminal for FakeTerminal {
         // harnesses assert exact bytes unconditionally.
         self.write(&format_program_status(state));
     }
+
+    fn notify(&mut self, title: &str, body: &str) {
+        // The double emits the default OSC 777 bytes; protocol selection is
+        // covered by `notify`'s pure rows with injected environments.
+        self.write(&super::notify::format_notification(|_| None, title, body));
+    }
 }

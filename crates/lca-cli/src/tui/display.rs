@@ -380,6 +380,14 @@ pub(super) fn setting_meta_with(
         "terminal.show_images" => known("Show images", "Display inline images in the transcript"),
         "terminal.image_width_cells" => known("Image width", "Inline image width cap in cells"),
         "terminal.show_progress" => known("Progress bar", "Taskbar progress around turns"),
+        "terminal.title_spinner" => known(
+            "Title spinner",
+            "Braille spinner in the terminal title while working (off by default)",
+        ),
+        "terminal.notify_on_complete" => known(
+            "Notify when done",
+            "Desktop notification when a turn finishes (outcome and session id only)",
+        ),
         // Gh #538: the key is reachable now, so the selector offers it (pi's own
         // row: "Clear empty rows when content shrinks (may cause flicker)").
         "terminal.clear_on_shrink" => known(
@@ -680,6 +688,16 @@ pub(super) fn settings_rows(
                 "Terminal & Execution",
                 "terminal.show_progress",
                 &["true", "false"],
+            ),
+            row(
+                "Terminal & Execution",
+                "terminal.title_spinner",
+                &["false", "true"],
+            ),
+            row(
+                "Terminal & Execution",
+                "terminal.notify_on_complete",
+                &["false", "true"],
             ),
             // Gh #538: pi places its clear-on-shrink row right after terminal
             // progress; same order here.
@@ -1080,6 +1098,8 @@ mod setting_meta_tests {
             "terminal.show_images",
             "terminal.image_width_cells",
             "terminal.show_progress",
+            "terminal.title_spinner",
+            "terminal.notify_on_complete",
             "terminal.clear_on_shrink",
             "images.auto_resize",
             "markdown.code_block_indent",

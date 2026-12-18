@@ -195,6 +195,13 @@ pub struct Chat {
     /// Whether a background `/compact` is summarizing (the interface stays
     /// responsive while it does; the separator says `Working`).
     pub compacting: bool,
+    /// Gh #369: the settled compaction's success (`None` while nothing has
+    /// settled), consumed by `TurnState::poll_compact` for the resting badge.
+    pub(crate) compaction_settled: Option<bool>,
+    /// Gh #369: a terminal handoff stopped and restarted the terminal, which
+    /// cleared the `OSC 7501` badge; the loop forgets the cached badge state so
+    /// the next tick re-emits the live state.
+    pub(crate) terminal_handoff: bool,
     /// The tab that started the compaction (gh #635). Its summary card and its
     /// queue flush land on that tab: Session 0's summary used to be painted into
     /// whichever transcript the reader was looking at.
@@ -608,6 +615,8 @@ impl Chat {
             turn_tab: None,
             deferred_host_session: None,
             compacting: false,
+            compaction_settled: None,
+            terminal_handoff: false,
             compacting_tab: None,
             summarizing_branch: false,
             branch_summary_target: None,

@@ -340,6 +340,7 @@ mod tests {
         assert!(tuning.show_images);
         assert_eq!(tuning.image_width_cells, 60);
         assert!(tuning.show_progress);
+        assert!(!tuning.title_spinner && !tuning.notify_on_complete);
         assert!(tuning.auto_resize_images);
         assert_eq!(tuning.code_block_indent, "  ");
         assert_eq!(tuning.mermaid, "streaming");

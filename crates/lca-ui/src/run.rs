@@ -601,6 +601,7 @@ fn handle_input(
                 early_receiver,
                 supported,
             );
+            chat.mark_terminal_handoff();
         }
         Action::Exit => return InputResult::Exit,
     }
@@ -721,10 +722,11 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         Screen::Main(MainScreenRenderer::new())
     };
     crate::run_selection::apply_screen_tuning(&mut screen, &chat.display_tuning());
-    terminal.set_title(&format!(
-        "lca — {}",
-        chat.world.options.workspace.to_string_lossy()
-    ));
+    let startup_title = crate::ambient::idle_title(
+        &chat.world.options.workspace.to_string_lossy(),
+        chat.visible_session_id().as_deref(),
+    );
+    terminal.set_title(&startup_title);
     chat.world.resize(terminal.columns(), terminal.rows());
     // R10 + gh #379 gap 1 + gh #324 gap 2: ask for the cell size, then the
     // background and the colour-scheme preference, then close with a `DA1`
@@ -748,6 +750,7 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
     }
 
     let mut turns = TurnState::new(prompt_tx, prompt_rx, dialog_rx, waker.clone());
+    turns.title_last = Some(startup_title);
     // Gh #400: keystrokes that arrived during the load are the first thing the
     // editor sees, in the order they were typed.
     for data in &startup_keys {
@@ -857,8 +860,9 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
             frames.request_stream();
         }
         // ...and so does a background `/compact`: the summarization call
-        // runs on its own thread and the interface keeps painting.
-        if chat.poll_compact() {
+        // runs on its own thread and the interface keeps painting. Its settle
+        // feeds `turns.last_ok` so the badge rests `done`/`error` (gh #369).
+        if turns.poll_compact(&mut chat) {
             frames.request_stream();
         }
         // ...and a branch summary started from `/tree` (gh #601): one provider
@@ -1074,6 +1078,10 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
             // exists to bound a stream nobody typed into.
             frames.request_immediate();
         }
+        // Gh #369: a handoff (`$EDITOR`, `!` shell child, suspend) stopped and
+        // restarted the terminal, which wrote `state=clear`; forget the cached
+        // badge state so the next sync re-emits the live one.
+        turns.apply_terminal_handoff(&mut chat);
 
         // Resize.
         if resize_rx.try_recv().is_ok() {
@@ -1085,6 +1093,9 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
     };
 
     turns.shutdown(&mut chat);
+    // Gh #369: an exit mid-turn restores the idle title instead of leaving a
+    // spinner in the terminal tab.
+    turns.restore_idle_title(&chat, &mut terminal);
     // Gh #407 §4.7: the interface is going away, so every lease dies with it: a
     // guest's async work that resolves after this finds no generation to match,
     // which is the exit arm of "revoked on session switch, /reload or exit".
@@ -1143,3 +1154,9 @@ mod run_635_tests;
 #[cfg(test)]
 #[path = "run_575_tests.rs"]
 mod run_575_tests;
+
+// Gh #369: the unified working/blocked status, keepalive, and opt-in ambient
+// signals (title spinner and completion notification).
+#[cfg(test)]
+#[path = "run_ambient_tests.rs"]
+mod run_ambient_tests;

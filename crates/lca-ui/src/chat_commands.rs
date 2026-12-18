@@ -794,6 +794,7 @@ impl Chat {
                 let owner = self.compacting_owner();
                 self.compacting = false;
                 self.compacting_tab = None;
+                self.compaction_settled = Some(true);
                 // Gh #401: a compaction that ended without a `Done` handoff (a
                 // host that only raises/lowers the state) still owes the queue
                 // its flush - on the tab that owns it (gh #635).
@@ -823,6 +824,9 @@ impl Chat {
                 let owner = self.compacting_owner();
                 self.compacting = false;
                 self.compacting_tab = None;
+                // Gh #369: the resting badge follows the compaction outcome.
+                self.compaction_settled =
+                    Some(matches!(outcome, crate::state::CompactOutcome::Summary(_)));
                 // Gh #635: the summary card, the refusal, and the queue flush
                 // all land on the tab that started the compaction. Session 0's
                 // summary used to be painted into Tab 1's transcript.
@@ -833,6 +837,11 @@ impl Chat {
                 true
             }
         }
+    }
+
+    /// Take the last settled compaction's success (gh #369).
+    pub(crate) fn take_compaction_settled(&mut self) -> Option<bool> {
+        self.compaction_settled.take()
     }
 
     /// The tab that owns the running compaction (gh #635).

@@ -16,6 +16,9 @@ pub mod login;
 /// The MCP wire kit (gh #645 phase 2): envelope, selector, framing.
 pub mod mcp;
 pub mod message;
+/// Context-overflow error recognition shared by compaction and notification
+/// remediation (gh #36, gh #369).
+pub mod overflow;
 pub mod plan;
 pub mod provider;
 pub mod record;
@@ -44,6 +47,7 @@ pub use fleet::{Fleet, FleetStatus, FleetToolCall, FleetTotals, FleetWorker, Sha
 pub use format::format_cost;
 pub use login::{LoginAnswer, LoginOption};
 pub use message::{ChatMessage, ContentBlock, MessageRole, base64_encode, sniff_image_media_type};
+pub use overflow::is_overflow_error;
 pub use provider::{
     CompletionRequest, EventSink, GENERATION_US_EXTRA, IMAGE_RESIZE_EXTRA, IMAGE_VISION_EXTRA,
     IdentityOutcome, ImageResize, ModelInfo, OauthCap, PROMPT_CACHE_EXTRA, ProviderCap,

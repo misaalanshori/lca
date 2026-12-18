@@ -22,6 +22,8 @@ pub mod keybindings;
 pub mod keys;
 pub mod lru;
 pub mod main_screen;
+/// Gh #369: zero-dependency completion notifications over OSC.
+pub mod notify;
 pub mod program_status;
 pub mod selection;
 /// Gh #403 gap 4: what the process does when a signal says the terminal is gone.

@@ -209,6 +209,10 @@ pub struct Config {
     terminal_image_width_cells: u64,
     terminal_clear_on_shrink: bool,
     terminal_show_progress: bool,
+    /// Gh #369: opt-in braille spinner in the terminal title while working.
+    terminal_title_spinner: bool,
+    /// Gh #369: opt-in desktop notification when a turn finishes.
+    terminal_notify_on_complete: bool,
     terminal_hyperlinks: String,
     terminal_images: String,
     terminal_true_color: String,
@@ -332,6 +336,8 @@ impl Default for Config {
             terminal_image_width_cells: 60,
             terminal_clear_on_shrink: false,
             terminal_show_progress: true,
+            terminal_title_spinner: false,
+            terminal_notify_on_complete: false,
             terminal_hyperlinks: "auto".to_string(),
             terminal_images: "auto".to_string(),
             terminal_true_color: "auto".to_string(),
@@ -503,6 +509,8 @@ impl Config {
             "terminal.image_width_cells",
             "terminal.clear_on_shrink",
             "terminal.show_progress",
+            "terminal.title_spinner",
+            "terminal.notify_on_complete",
             "terminal.hyperlinks",
             "terminal.images",
             "terminal.true_color",
@@ -686,6 +694,10 @@ impl Config {
             }
             ("terminal.clear_on_shrink", TypedValue::Bool(v)) => self.terminal_clear_on_shrink = v,
             ("terminal.show_progress", TypedValue::Bool(v)) => self.terminal_show_progress = v,
+            ("terminal.title_spinner", TypedValue::Bool(v)) => self.terminal_title_spinner = v,
+            ("terminal.notify_on_complete", TypedValue::Bool(v)) => {
+                self.terminal_notify_on_complete = v
+            }
             ("terminal.hyperlinks", TypedValue::Text(v)) => self.terminal_hyperlinks = v,
             ("terminal.images", TypedValue::Text(v)) => self.terminal_images = v,
             ("terminal.true_color", TypedValue::Text(v)) => self.terminal_true_color = v,

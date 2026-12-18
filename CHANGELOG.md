@@ -7,6 +7,21 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Opt-in ambient status: a tab-title spinner and completion notifications**
+  (gh #369). `terminal.title_spinner` (default `false`) animates
+  `⠋ lca — <workspace> — working…` in the terminal title while the unified
+  working condition holds (turns, background `/compact`, `!`/`!!` runs),
+  advancing on the existing gated 125 ms animation pulse (no new clock; frozen
+  behind overlays, never mounted headless) and restores the idle title
+  `lca — <workspace> — <short-session-id>` on settle.
+  `terminal.notify_on_complete` (default `false`) emits a completion
+  notification on turn end: OSC 777 by default, OSC 99 under Kitty, OSC 9 under
+  iTerm2, DCS-wrapped with doubled ESCs when `TMUX` is set; the body carries
+  only the fixed outcome plus the short session id (auth errors suggest
+  `/login`, context overflow `/compact`), never prompt/output/file/error text.
+  Both keys are documented in `docs/configuration.md`, offered in `/settings`,
+  and follow the fail-closed ambient-motion/privacy rules. Docs:
+  `docs/terminal-setup.md`, `docs/configuration.md`, `docs/backlog-state.md`.
 - **Capability-gated session control** (gh #135). A new host import
   `lca:host/session-control` (`wit/deps/lca-host/session-control.wit`) lets a
   granted extension drive the active session: `submit-prompt` (queues a prompt;
@@ -372,6 +387,19 @@ Dates are UTC.
   `Ctrl+R` (the highlighted row) run through one seam.
 
 ### Fixed
+- **Ambient progress and tab status cover compaction, shell runs, and
+  install consent, and survive `$EDITOR`** (gh #369). `OSC 9;4;3` now keeps
+  the taskbar progress alive with a 1000 ms keepalive driven from the UI
+  loop's existing tick, so long turns do not lose the indicator to the
+  terminal's watchdog; `set_progress(false)` and `stop()` clear it and stop
+  the keepalive. A background `/compact` and a `!`/`!!` shell run report
+  `working` on `OSC 7501` and drive the progress spinner through the same
+  `WorkKind`, and a finished compaction settles the badge to `done`/`error`
+  instead of staying `working`. The `/extensions` install-consent prompt is in
+  `BLOCKED_MODALS` and reports `blocked`. After an external-editor handoff
+  clears the badge, the interface forgets its cached state and re-emits the
+  live `OSC 7501` state on the next tick. Docs:
+  `docs/terminal-setup.md`, `docs/configuration.md`.
 - **A covered shrink no longer moves the main-screen cursor one row up**
   (gh #407 §4.4, found on a real pane while typing into an `editor-component`
   override after a submit). When the clear pass had already covered the

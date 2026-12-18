@@ -301,6 +301,11 @@ pub struct DisplayTuning {
     pub image_width_cells: u16,
     /// OSC 9;4 taskbar progress around turns.
     pub show_progress: bool,
+    /// Gh #369: animate a braille spinner in the terminal title while the
+    /// unified working condition holds. Default off (ambient motion is opt-in).
+    pub title_spinner: bool,
+    /// Gh #369: emit a desktop notification when a turn finishes. Default off.
+    pub notify_on_complete: bool,
     /// Clear the rows content left behind when it shrinks (gh #538, pi's
     /// `terminal.clearOnShrink`). Scrollback mode only: the alt screen repaints
     /// its whole viewport anyway.
@@ -344,6 +349,8 @@ impl Default for DisplayTuning {
             show_images: true,
             image_width_cells: 60,
             show_progress: true,
+            title_spinner: false,
+            notify_on_complete: false,
             clear_on_shrink: false,
             show_hardware_cursor: false,
             auto_resize_images: true,

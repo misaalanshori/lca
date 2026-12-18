@@ -306,6 +306,18 @@ impl Config {
         self.terminal_show_progress
     }
 
+    /// Opt-in tab-title spinner while the unified working condition holds
+    /// (gh #369). Default `false`: an ambient title change needs consent.
+    pub fn terminal_title_spinner(&self) -> bool {
+        self.terminal_title_spinner
+    }
+
+    /// Opt-in desktop notification on turn completion (gh #369). Default
+    /// `false`: the body carries only the outcome and short session id.
+    pub fn terminal_notify_on_complete(&self) -> bool {
+        self.terminal_notify_on_complete
+    }
+
     /// Hyperlink override (gh #82, pi's `terminal.hyperlinks`):
     /// accepted but inert - `LCA_HYPERLINKS=1|0` already forces the
     /// ladder, and detection lives below config's reach.
@@ -592,6 +604,14 @@ impl Config {
             (
                 "terminal.show_progress",
                 self.terminal_show_progress.to_string(),
+            ),
+            (
+                "terminal.title_spinner",
+                self.terminal_title_spinner.to_string(),
+            ),
+            (
+                "terminal.notify_on_complete",
+                self.terminal_notify_on_complete.to_string(),
             ),
             ("terminal.hyperlinks", self.terminal_hyperlinks.clone()),
             ("terminal.images", self.terminal_images.clone()),
