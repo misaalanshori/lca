@@ -437,16 +437,22 @@ fn a_parallel_delegate_shows_two_rows_and_ctrl_o_reports_on_a_real_terminal() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let pane = session.capture();
-        if !pane.contains("Tool history (") {
-            assert!(
-                pane.contains("scout") && pane.contains("reviewer"),
-                "the compact fleet rows remain after collapse:\n{pane}"
-            );
+        // A full repaint can land a frame with the reports gone and the
+        // compact rows not painted yet; only a pane that has BOTH loss of the
+        // reports and the compact rows is the settled state (the macOS runner
+        // caught the intermediate frame).
+        if !pane.contains("Tool history (") && pane.contains("scout") && pane.contains("reviewer") {
             break;
         }
+        let collapsed = !pane.contains("Tool history (");
         assert!(
             std::time::Instant::now() < deadline,
-            "the reports did not collapse:\n{pane}"
+            "{}",
+            if collapsed {
+                format!("the compact fleet rows remain after collapse:\n{pane}")
+            } else {
+                format!("the reports did not collapse:\n{pane}")
+            }
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
