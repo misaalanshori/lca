@@ -55,7 +55,13 @@ fn a_guest_tool_card_renders_then_its_broken_renderer_falls_back_on_a_real_termi
 
     // Turn 1: the guest's rows reach the pane through the real renderer.
     session.send(&["run the probe", "Enter"]);
-    let pane = session.wait_for("conformance card", std::time::Duration::from_secs(60));
+    // Wait for the settled card, not the first `[partial, collapsed]` frame:
+    // the streaming card paints before the result arrives, and on a slow runner
+    // the partial frame is the one `wait_for("conformance card")` catches.
+    let pane = session.wait_for(
+        "conformance card [settled, collapsed]",
+        std::time::Duration::from_secs(60),
+    );
     assert!(
         pane.contains("conformance card [settled, collapsed]"),
         "the guest's card is drawn in the transcript:\n{pane}"
