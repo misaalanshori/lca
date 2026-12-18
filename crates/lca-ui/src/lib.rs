@@ -129,6 +129,7 @@ mod run_copy;
 pub mod run_early_input;
 mod run_keybindings;
 mod run_mouse;
+mod run_screen;
 mod run_selection;
 mod run_status;
 /// Gh #403 gap 4: the three things the loop does *to* the terminal.

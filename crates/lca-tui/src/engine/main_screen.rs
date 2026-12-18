@@ -67,6 +67,17 @@ pub struct MainScreenRenderer {
     /// Who owns the terminal (gh #638 §2): `HandedOff` while a child has it, so the
     /// first frame after the return starts from a repaint.
     handoff: super::handoff::TerminalOwnership,
+    /// The top document row the main-screen viewport was handed from fullscreen
+    /// (gh #374): the anchor that maps the scroll position back when `/fullscreen`
+    /// switches to the alt screen. `None` means the main screen owns the live
+    /// bottom.
+    anchor_top: Option<usize>,
+    /// Whether the anchor follows the live bottom (the alt screen was at scroll 0
+    /// when it handed off). When true, switching back pins to the live bottom.
+    anchor_follows_bottom: bool,
+    /// The alt viewport's offset from the bottom at handoff (gh #374), preserved
+    /// so a main->alt return restores the same offset.
+    anchor_offset_from_bottom: u16,
 }
 
 impl MainScreenRenderer {
@@ -95,6 +106,37 @@ impl MainScreenRenderer {
     /// The lines from the last render.
     pub fn previous(&self) -> &[String] {
         &self.previous_lines
+    }
+
+    /// Record the fullscreen viewport's top document row as the main-screen
+    /// anchor (gh #374), with whether it follows the live bottom.
+    pub fn set_viewport_anchor(
+        &mut self,
+        top: usize,
+        follows_bottom: bool,
+        offset_from_bottom: u16,
+    ) {
+        self.anchor_top = Some(top);
+        self.anchor_follows_bottom = follows_bottom;
+        self.anchor_offset_from_bottom = offset_from_bottom;
+    }
+
+    /// The alt viewport's offset from the bottom recorded at handoff (gh #374).
+    #[must_use]
+    pub fn anchor_offset_from_bottom(&self) -> u16 {
+        self.anchor_offset_from_bottom
+    }
+
+    /// The recorded main-screen anchor row (gh #374).
+    #[must_use]
+    pub fn anchor_top(&self) -> Option<usize> {
+        self.anchor_top
+    }
+
+    /// Whether the recorded anchor follows the live bottom (gh #374).
+    #[must_use]
+    pub fn anchor_follows_bottom(&self) -> bool {
+        self.anchor_follows_bottom
     }
 
     /// Who owns the terminal right now (gh #638 §2).

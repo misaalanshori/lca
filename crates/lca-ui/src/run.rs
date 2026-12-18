@@ -221,37 +221,7 @@ fn exit_hint(tuning: &crate::state::DisplayTuning, session_id: &str) -> Option<S
     }
 }
 
-pub(crate) fn switch_screen(
-    screen: &mut Screen,
-    fullscreen: bool,
-    term: &mut dyn Terminal,
-    chat: &mut Chat,
-) {
-    // Gh #638 §2: a gesture cannot survive the screen it was measured on. The grab
-    // offset is a row against the renderer that was on screen, and the other
-    // renderer has a different scrollbar, scroll offset and (main screen) no
-    // app-owned selection at all, so the honest state is "the drag ended". The
-    // renderers are replaced wholesale below, which is the repaint half: a fresh
-    // renderer has no bookkeeping to move the cursor against.
-    chat.abandon_pointer_gesture();
-    // And the scroll mirror is the *other* renderer's position: the new one starts
-    // at the top, so keeping it would restore the reader to a row this screen does
-    // not have (the next frame overwrites it, which is exactly why the stale value
-    // must not be read in between).
-    chat.last_scroll = 0;
-    match (screen.is_fullscreen(), fullscreen) {
-        (true, false) => {
-            screen.leave(term, true);
-            *screen = Screen::Main(MainScreenRenderer::new());
-        }
-        (false, true) => {
-            let mut alt = AltScreenRenderer::new();
-            alt.enter(term);
-            *screen = Screen::Alt(alt);
-        }
-        _ => {}
-    }
-}
+pub(crate) use crate::run_screen::switch_screen;
 
 /// What one input event decided about the loop.
 enum InputResult {
