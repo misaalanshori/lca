@@ -36,6 +36,7 @@ fn manifest_declaring(capability: &str) -> String {
             format!("[capabilities.{capability}]\n")
         }
         "tool-renderer" => "[capabilities.tool-renderer]\ntools = [\"conformance\"]\nreason = \"Draws the probe's card.\"\n".to_string(),
+        "autocomplete.trigger" => "[capabilities.\"autocomplete.trigger\"]\nreason = \"a reason long enough to parse\"\n".to_string(),
         other => format!("[capabilities.{other}]\nreason = \"a reason\"\n"),
     }
 }
@@ -227,6 +228,43 @@ fn the_session_control_capability_is_in_the_schema_and_has_a_consent_line() {
         lines,
         vec![
             "Drives the session from a browser mirror. This lets it submit prompts into your session, abort the running turn, switch sessions, and read the session's model and context usage."
+                .to_string()
+        ]
+    );
+}
+
+/// Gh #408: the autocomplete.trigger capability is in the normative schema, is
+/// a flag with a required reason, and has a consent line that leads with the
+/// author's reason and names what the guest can see and complete.
+#[test]
+fn the_autocomplete_trigger_capability_is_in_the_schema_and_has_a_consent_line() {
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../schemas/extension-manifest.schema.json"),
+        )
+        .expect("read schema"),
+    )
+    .expect("schema parses");
+    assert!(
+        schema["properties"]["capabilities"]["properties"]
+            .get("autocomplete.trigger")
+            .is_some(),
+        "autocomplete.trigger is a capability property in the manifest schema"
+    );
+    assert!(
+        schema["$defs"]
+            .get("autocompleteTriggerCapability")
+            .is_some(),
+        "and has its own $defs shape"
+    );
+    let manifest = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"autocomplete-trigger\"]\ndescription = \"x\"\n\n[capabilities.\"autocomplete.trigger\"]\nreason = \"Completes issue tokens as you type.\"\n";
+    let lines =
+        lca_registry::consent_lines(manifest).expect("autocomplete.trigger has a consent line");
+    assert_eq!(
+        lines,
+        vec![
+            "Completes issue tokens as you type. This lets it complete suggestions in the prompt editor when you type one of its trigger prefixes, and read the text after that prefix."
                 .to_string()
         ]
     );

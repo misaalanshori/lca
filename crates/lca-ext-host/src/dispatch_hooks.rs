@@ -507,6 +507,33 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         }
     }
 
+    fn autocomplete_triggers(&self) -> Result<Vec<String>, DispatchError> {
+        if !self.worlds().contains(&World::AutocompleteTrigger) {
+            return Ok(Vec::new());
+        }
+        self.blocking(crate::tool_hooks::autocomplete_triggers_work)
+            .map_err(|err| to_dispatch(err, self.name()))
+    }
+
+    fn autocomplete_query(
+        &self,
+        prefix: &str,
+        token: &str,
+    ) -> Result<Result<Vec<lca_protocol::AutocompleteRow>, String>, DispatchError> {
+        if !self.worlds().contains(&World::AutocompleteTrigger) {
+            return Err(DispatchError::MissingWorld {
+                extension: self.name().to_string(),
+                world: "autocomplete-trigger",
+            });
+        }
+        let prefix = prefix.to_string();
+        let token = token.to_string();
+        self.blocking(move |inner| {
+            crate::tool_hooks::autocomplete_query_work(inner, &prefix, &token)
+        })
+        .map_err(|err| to_dispatch(err, self.name()))
+    }
+
     fn on_ui_event(
         &self,
         region: &str,

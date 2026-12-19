@@ -1,0 +1,40 @@
+package lca:ext@0.7.0;
+
+/// The `autocomplete-trigger` world (gh #408): a guest owns one or more
+/// trigger prefixes in the prompt editor and answers completion queries.
+///
+/// The seam is pull-shaped like `tool-renderer` and `editor-component`: the
+/// host asks `get-triggers` when it builds the editor's completion chain,
+/// then asks `query` when a token starting with an owned prefix is typed.
+/// The guest never sees raw keystrokes and never draws the popup; the host
+/// filters, caps and renders the rows in its one popup.
+world autocomplete-trigger {
+  import lca:host/log@0.7.0;
+  import lca:host/resources@0.7.0;
+  import lca:host/state@0.7.0;
+  export autocomplete;
+}
+
+interface autocomplete {
+  /// One completion row, crossing as structured fields (gh #408).
+  record row {
+    value: string,
+    label: string,
+    description: option<string>,
+  }
+
+  /// The trigger prefixes this guest owns (e.g. `#`, `issue:`).
+  ///
+  /// Each is a non-empty string with no whitespace. `/` and `@`, and any
+  /// prefix starting with either, are reserved for the host's command and
+  /// attachment providers, so the host refuses them by name.
+  get-triggers: func() -> list<string>;
+
+  /// Rows for `token` (the text after the matched prefix), or a refusal
+  /// naming why. `prefix` is the declared prefix that matched.
+  ///
+  /// The host asks with a hard time budget and caps the rows it accepts, so
+  /// a slow or oversized answer becomes one dim `(unavailable)` row naming
+  /// the reason rather than a stalled editor or a long menu.
+  query: func(prefix: string, token: string) -> result<list<row>, string>;
+}

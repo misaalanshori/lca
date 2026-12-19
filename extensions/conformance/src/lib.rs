@@ -900,6 +900,7 @@ pub fn outcome_to_result(call_id: &str, outcome: ModeOutcome) -> ToolResult {
     }
 }
 
+mod autocomplete_trigger_shared;
 mod dialogs;
 mod questionnaire;
 use questionnaire::ask_questionnaire;
@@ -907,6 +908,7 @@ mod editor_component_shared;
 mod scripts;
 mod tool_card_shared;
 
+pub use autocomplete_trigger_shared::prefixes as autocomplete_trigger_prefixes;
 pub use editor_component_shared::{editor_component_script, editor_component_should_trap};
 pub use scripts::{
     compact_excerpts, compact_script, provider_models, provider_models_default, reasoning_report,
@@ -1060,6 +1062,14 @@ mod tool_card_world;
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)] // generated wit-bindgen export shims
 mod editor_component_world;
+
+// ---------------------------------------------------------------------------
+// WASM delivery mode: the autocomplete-trigger world (gh #408)
+// ---------------------------------------------------------------------------
+
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)] // generated wit-bindgen export shims
+mod autocomplete_trigger_world;
 
 // ---------------------------------------------------------------------------
 // The `serve-http` script both delivery modes share (NFR-25)

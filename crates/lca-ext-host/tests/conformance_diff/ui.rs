@@ -582,3 +582,40 @@ async fn editor_component_rows_agree_across_modes() {
         assert!(wasm_reason.contains(expected), "{probe}: {wasm_reason}");
     }
 }
+
+// Verifies: gh #408 - the autocomplete-trigger world agrees in both delivery
+// modes: the same declared prefixes, the same structured rows, and the same
+// guest-refusal / over-cap verdicts for the special tokens.
+#[test]
+fn the_autocomplete_trigger_rows_agree_across_modes() {
+    let fixture = Fixture::new("diff-autocomplete-trigger");
+    let (wasm, native, _engine) = fixture.both_modes();
+    assert_eq!(
+        wasm.autocomplete_triggers().expect("wasm prefixes"),
+        native.autocomplete_triggers().expect("native prefixes")
+    );
+    assert_eq!(
+        wasm.autocomplete_triggers().expect("prefixes"),
+        vec!["#".to_string(), "issue:".to_string()]
+    );
+    for (prefix, token) in [("#", ""), ("#", "1"), ("issue:", "open")] {
+        assert_eq!(
+            wasm.autocomplete_query(prefix, token)
+                .expect("wasm transport"),
+            native
+                .autocomplete_query(prefix, token)
+                .expect("native transport"),
+            "rows diverge for ({prefix}, {token})"
+        );
+    }
+    let wasm_fail = wasm.autocomplete_query("#", "fail").expect("transport");
+    let native_fail = native.autocomplete_query("#", "fail").expect("transport");
+    assert_eq!(wasm_fail, native_fail, "the guest refusal agrees");
+    assert!(wasm_fail.is_err(), "fail is a refusal in both modes");
+    let wasm_cap = wasm.autocomplete_query("#", "oversize").expect("transport");
+    let native_cap = native
+        .autocomplete_query("#", "oversize")
+        .expect("transport");
+    assert_eq!(wasm_cap, native_cap, "the over-cap verdict agrees");
+    assert!(wasm_cap.is_err(), "oversize is refused in both modes");
+}

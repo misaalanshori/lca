@@ -225,8 +225,8 @@ async fn native_and_wasm_modes_produce_identical_results() {
     // dropped world and an added one cannot cancel each other out.
     assert_eq!(
         wasm.worlds().len(),
-        19,
-        "tool, tool-catalog, command, hooks, the eight hooks-*, provider, compaction, context-transform, ui, tool-renderer, serve-http, editor-component"
+        20,
+        "tool, tool-catalog, command, hooks, the eight hooks-*, provider, compaction, context-transform, ui, tool-renderer, serve-http, editor-component, autocomplete-trigger"
     );
     // Gh #407 §4.4: the tool-renderer world, still declared.
     assert!(
@@ -238,6 +238,12 @@ async fn native_and_wasm_modes_produce_identical_results() {
     assert!(
         wasm.worlds().contains(&World::EditorComponent),
         "the fixture must exercise every world, including editor-component: {:?}",
+        wasm.worlds()
+    );
+    // Gh #408: the autocomplete-trigger world.
+    assert!(
+        wasm.worlds().contains(&World::AutocompleteTrigger),
+        "the fixture must exercise every world, including autocomplete-trigger: {:?}",
         wasm.worlds()
     );
     // Gh #363: the `serve-http` world, still declared.

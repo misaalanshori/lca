@@ -109,6 +109,21 @@ impl ExtHost {
                     .to_string(),
             ));
         }
+        // Gh #408: the autocomplete-trigger world can read the token typed after
+        // its prefix and complete it, so a manifest that declares the world
+        // without granting `[capabilities."autocomplete.trigger"]` is refused at
+        // link time, naming the capability and how to grant it.
+        if declared.contains(&lca_ext_abi::World::AutocompleteTrigger)
+            && !manifest.autocomplete_trigger
+        {
+            return Err(LoadError::Link(
+                "the `autocomplete-trigger` world is refused: the manifest does not grant \
+                 the `autocomplete.trigger` capability. Add \
+                 `[capabilities.\"autocomplete.trigger\"]` with a `reason` to let this \
+                 extension complete prompt tokens when you type one of its trigger prefixes."
+                    .to_string(),
+            ));
+        }
         // Resource limits come from the manifest, clamped to the
         // host's maxima (flows.md); a manifest without `limits` gets
         // the host's own values (the hints are optional).
@@ -315,6 +330,13 @@ impl ExtHost {
             .contains(&lca_ext_abi::World::EditorComponent)
             .then(|| EditorComponentPre::new(pre.clone()).map_err(LoadError::link))
             .transpose()?;
+        let autocomplete_trigger = declared
+            .contains(&lca_ext_abi::World::AutocompleteTrigger)
+            .then(|| {
+                lca_ext_abi::host::autocomplete_trigger::AutocompleteTriggerPre::new(pre.clone())
+                    .map_err(LoadError::link)
+            })
+            .transpose()?;
         let ui = declared
             .contains(&lca_ext_abi::World::Ui)
             .then(|| UiPre::new(pre).map_err(LoadError::link))
@@ -336,6 +358,7 @@ impl ExtHost {
                 ui,
                 tool_renderer,
                 editor_component,
+                autocomplete_trigger,
                 ui_host: self.ui_host.clone(),
                 serve_http,
                 ui_regions: manifest.ui_regions.clone(),

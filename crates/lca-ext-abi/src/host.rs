@@ -68,6 +68,11 @@ pub mod editor_component {
     wasmtime::component::bindgen!({ path: "../../wit", world: "editor-component" });
 }
 
+/// The `autocomplete-trigger` world (gh #408): extension-owned trigger prefixes.
+pub mod autocomplete_trigger {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "autocomplete-trigger" });
+}
+
 /// The `tool-catalog` world (gh #77): multi-tool registration.
 /// The `tool` module above stays the single-tool world.
 pub mod tool_catalog {

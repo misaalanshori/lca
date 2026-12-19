@@ -91,6 +91,12 @@ pub struct Manifest {
     /// `lca:host/session-control`. The world is opt-in too; a manifest that
     /// declares the world without this grant is refused at link time.
     pub session_control: bool,
+    /// The `autocomplete.trigger` capability was declared
+    /// (`capabilities."autocomplete.trigger"`, gh #408): the extension's
+    /// `autocomplete-trigger` world may answer completion queries when the user
+    /// types one of its trigger prefixes. The world is opt-in too; a manifest
+    /// that declares the world without this grant is refused at link time.
+    pub autocomplete_trigger: bool,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -235,6 +241,7 @@ impl Manifest {
             tools: self.tools,
             cli: self.cli,
             session_control: self.session_control,
+            autocomplete_trigger: self.autocomplete_trigger,
             serve_http: self.serve_http.clone(),
         }
     }
@@ -304,6 +311,7 @@ impl Manifest {
         let mut parsed_editor_component = false;
         let mut cli = false;
         let mut session_control = false;
+        let mut autocomplete_trigger = false;
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -313,6 +321,7 @@ impl Manifest {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
                     | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer"
                     | "editor-component" | "cli" | "session-control" => {}
+                    "autocomplete.trigger" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
                             "unknown capability `{other}`"
@@ -645,6 +654,14 @@ impl Manifest {
                 reason_of(cap, "capabilities.session-control")?;
                 session_control = true;
             }
+            // Gh #408: the autocomplete.trigger capability. A flag with a
+            // required reason like `cli`: the guest sees the token typed after
+            // its trigger prefix and can complete it, so the consent line leads
+            // with the author's reason.
+            if let Some(cap) = table.get("autocomplete.trigger") {
+                reason_of(cap, "capabilities.\"autocomplete.trigger\"")?;
+                autocomplete_trigger = true;
+            }
         }
 
         // gh #287: `[limits]` is a resource hint, not a capability. It used
@@ -690,6 +707,7 @@ impl Manifest {
             editor_component: parsed_editor_component,
             cli,
             session_control,
+            autocomplete_trigger,
             limits: parsed_limits,
             login_env_base_url,
         })

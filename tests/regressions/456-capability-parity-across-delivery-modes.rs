@@ -80,6 +80,9 @@ reason = "Declares every capability, so the parity row cannot pass by both sides
 
 [capabilities.session-control]
 reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
+
+[capabilities."autocomplete.trigger"]
+reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
 "#;
 
 /// A manifest declaring nothing beyond `net`, for the "no accidental broad
@@ -187,6 +190,7 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
         serve_http,
         cli,
         session_control,
+        autocomplete_trigger,
         process_programs: _,
     } = native;
     assert_eq!(fs, manifest.fs, "fs scopes");
@@ -201,6 +205,10 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
     assert_eq!(
         session_control, manifest.session_control,
         "session-control - the gh #135 session-control grant"
+    );
+    assert_eq!(
+        autocomplete_trigger, manifest.autocomplete_trigger,
+        "autocomplete.trigger - the gh #408 autocomplete-trigger grant"
     );
     assert_eq!(
         net_declared, manifest.net_declared,
@@ -322,6 +330,7 @@ fn a_bare_manifest_grants_nothing() {
     assert!(!native.tools, "no tools");
     assert!(native.serve_http.is_none(), "no serve-http");
     assert!(!native.session_control, "no session-control");
+    assert!(!native.autocomplete_trigger, "no autocomplete.trigger");
 }
 
 // ---------------------------------------------------------------------------
@@ -383,6 +392,7 @@ fn the_constructor_is_the_single_mapping() {
         "serve_http:",
         "cli:",
         "session_control:",
+        "autocomplete_trigger:",
     ] {
         assert!(
             body.contains(field),

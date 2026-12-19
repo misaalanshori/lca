@@ -54,7 +54,8 @@
           "hooks-trust",
           "tool-renderer",
           "serve-http",
-          "editor-component"
+          "editor-component",
+          "autocomplete-trigger"
         ]
       },
       "minItems": 0,
@@ -131,6 +132,9 @@
         },
         "session-control": {
           "$ref": "#/$defs/sessionControlCapability"
+        },
+        "autocomplete.trigger": {
+          "$ref": "#/$defs/autocompleteTriggerCapability"
         }
       }
     },
@@ -433,6 +437,22 @@
     "editorComponentCapability": {
       "type": "object",
       "description": "The right to draw the composer's body rows (gh #407 §4.4), pi's `setEditorComponent` with the host keeping the app editor. The host asks the extension's `editor-component` export once per frame with the composer snapshot (draft text, caret row/column, width, visible-row budget, focused), lays the returned widget rows out in place of the app editor's rows, and falls back to the app editor when the guest refuses or returns an invalid arena. The guest sees the draft text; every key, autocomplete popup, paste tier, focus-baton decision and the IME caret marker stay the host's.",
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
+          "minLength": 10,
+          "maxLength": 200
+        }
+      }
+    },
+    "autocompleteTriggerCapability": {
+      "type": "object",
+      "description": "The right for an extension to own trigger prefixes in the prompt editor and answer completion queries (gh #408). The host reads the prefixes from the extension's `autocomplete-trigger` world when it builds the editor's completion chain, then asks `query(prefix, token)` when the user types a token starting with one of them. Each prefix is one or more non-whitespace characters, never `/` or `@` or a prefix starting with either; longest-prefix-first wins. Rows cross as structured {value, label, description} records, are capped and time-boxed by the host, and render in the one existing popup tagged with the extension's name. The guest sees the token typed after its prefix; every key and the popup lifecycle stay the host's.",
       "required": [
         "reason"
       ],

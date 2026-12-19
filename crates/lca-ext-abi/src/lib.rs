@@ -127,6 +127,9 @@ pub enum World {
     /// Draw the composer's body rows (`editor-component` world, gh #407
     /// §4.4): the host asks when it draws the composer, and keeps every key.
     EditorComponent,
+    /// Own trigger prefixes in the prompt editor and answer completion queries
+    /// (`autocomplete-trigger` world, gh #408).
+    AutocompleteTrigger,
 }
 
 /// One nested tool request (gh #77): a tool calling another through
@@ -243,6 +246,7 @@ pub const WORLDS: &[(&str, World)] = &[
     ("tool-renderer", World::ToolRenderer),
     ("serve-http", World::ServeHttp),
     ("editor-component", World::EditorComponent),
+    ("autocomplete-trigger", World::AutocompleteTrigger),
 ];
 
 /// The manifest spelling of `world`.

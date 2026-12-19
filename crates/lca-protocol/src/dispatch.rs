@@ -37,6 +37,24 @@ pub enum Completion {
     List(Vec<String>),
 }
 
+/// One completion row an extension returns for an autocomplete trigger query
+/// (the `autocomplete-trigger` world, gh #408).
+///
+/// Structured fields rather than a formatted string: the editor's popup maps
+/// `value`/`label`/`description` into its own [`AutocompleteItem`] and supplies
+/// the origin tag from the extension's identity.
+///
+/// [`AutocompleteItem`]: https://docs.rs/lca-tui
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutocompleteRow {
+    /// The literal text inserted on accept.
+    pub value: String,
+    /// The display label.
+    pub label: String,
+    /// An optional one-line description.
+    pub description: Option<String>,
+}
+
 /// What a command asks the input editor to do (the `command` world's
 /// `effect` variant).
 ///

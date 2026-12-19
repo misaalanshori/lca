@@ -536,6 +536,23 @@ Import interface: none of its own. An `editor-component` component imports the s
 
 The host **pulls** `render` once per frame while it draws the composer, lays the returned rows out inside its own frame, and keeps the app `Editor` instance as the owner of the draft, undo/kill history, every key, autocomplete, paste tiers, focus baton and the IME caret marker. A guest that refuses (`err(reason)`), traps or returns an invalid arena (empty, dangling child index or cycle) falls back to the app editor for that frame only; the failure is journaled once per extension (`lca:host` denial journal), the extension stays enabled, and the next good frame overrides again. When no guest is loaded - absent, disabled, removed by `/reload`, or headless/print/JSON - the app editor draws the composer silently. The install consent says that it reads the prompt draft while you type.
 
+### autocomplete.trigger
+
+Grants the right for an extension to own trigger prefixes in the prompt editor and answer completion queries (gh #408). The world is opt-in (`worlds = ["autocomplete-trigger"]`); a manifest that declares the world without this grant is refused at link time, naming the capability and `[capabilities."autocomplete.trigger"]`, before any store or instantiation.
+
+```toml
+[capabilities."autocomplete.trigger"]
+reason = "Completes issue numbers and titles as you type after #."
+```
+
+Import interface: none of its own. The world imports the always-granted `lca:host/log`, `lca:host/resources` and `lca:host/state`, and exports the `autocomplete` interface's `get-triggers() -> list<string>` and `query(prefix: string, token: string) -> result<list<row>, string>`, where `row` is the structured record `{ value: string, label: string, description: option<string> }`. The host reads the declared prefixes once when it builds the editor's completion chain, then asks `query` when the user types a token starting with one of them. Each prefix is one or more non-whitespace characters; `/`, `@` and any prefix starting with either are reserved for command and path completion, and the host refuses them by name. Arbitration between legal prefixes is longest-prefix-first.
+
+The query runs off the UI thread, is superseded by the next keystroke (a stale generation is dropped, never painted), and is bounded by the host's time budget; the popup renders the rows through its one existing layout, origin tag (`[extension: <name>]`) and commit/dismiss choreography. A failed or timed-out query renders one dim `(unavailable)` row naming the reason, never a modal; an answer over the host's 20-row cap is refused by name. The guest sees the text typed after its prefix; it never sees raw keystrokes and never draws the popup.
+
+The `reason` field is required. Consent text uses it directly: the reason string, followed by "This lets it complete suggestions in the prompt editor when you type one of its trigger prefixes, and read the text after that prefix."
+
+On denial: the link gate refuses a declared world without the grant; the interface never calls an extension that was not granted the capability.
+
 ### cli
 
 Grants the right to run the extension's `cli` world as a host command (gh #171): `lca <extension>.<command> [words...]` instantiates the WASI command entry point with the process's argv tail, inherits stdin/stdout/stderr, and propagates the guest's exit status.

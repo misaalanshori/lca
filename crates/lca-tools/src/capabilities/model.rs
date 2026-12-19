@@ -95,6 +95,11 @@ pub struct CapabilityGrants {
     /// active session through `lca:host/session-control`. The world is opt-in
     /// too; the loader refuses the world without this grant at link time.
     pub session_control: bool,
+    /// The `autocomplete.trigger` capability, when declared (gh #408): own
+    /// trigger prefixes in the prompt editor and answer completion queries
+    /// through the `autocomplete-trigger` world. The world is opt-in too; the
+    /// loader refuses the world without this grant at link time.
+    pub autocomplete_trigger: bool,
     /// The `serve-http` capability's parameters (gh #363, ADR-0049), when
     /// declared. The listener is the host's; this is what the extension
     /// claimed, and its `Some(..)` is also "may be mounted on the port".

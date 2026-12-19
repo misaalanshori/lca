@@ -301,6 +301,7 @@ fix. The vocabulary is:
 | `tool-renderer` | draw the transcript cards for named tools (gh #407 §4.4) |
 | `serve-http` | answer HTTP requests on the host's own loopback listener (gh #363) |
 | `editor-component` | draw the composer's body rows, keeping every host key (gh #407 §4.4) |
+| `autocomplete-trigger` | own trigger prefixes and answer completion queries in the prompt editor (gh #408) |
 
 The `hooks-*` names are a **fixed set**, not a `hooks-` prefix: `hooks-tpyo` is
 refused exactly like any other typo, because a prefix rule would accept it.

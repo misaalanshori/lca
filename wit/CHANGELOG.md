@@ -20,6 +20,41 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
+### gh #408: the `autocomplete-trigger` world
+
+A new opt-in world, `autocomplete-trigger` (`wit/world-autocomplete-trigger.wit`),
+lets a guest own trigger prefixes in the prompt editor and answer completion
+queries. It imports the always-granted `log`, `resources` and `state`, and
+exports the `autocomplete` interface:
+
+```wit
+interface autocomplete {
+  record row { value: string, label: string, description: option<string> }
+  get-triggers: func() -> list<string>;
+  query: func(prefix: string, token: string) -> result<list<row>, string>;
+}
+```
+
+The manifest schema gains `autocomplete-trigger` in `worlds` and the opt-in
+`[capabilities."autocomplete.trigger"]` with a required `reason`. A manifest that
+declares the world without the grant is refused at link time, naming the
+capability and how to grant it. A trigger prefix is one or more non-whitespace
+characters; `/`, `@` and prefixes starting with either are refused by name, and
+arbitration is longest-prefix-first. The host runs queries off the UI thread
+with a time budget and a 20-row cap, supersedes an in-flight query on the next
+keystroke, and renders rows through the existing popup with the extension's
+origin tag; a failure, timeout or oversized answer is one dim `(unavailable)`
+row naming the reason. The in-process `lca-tui` trigger seam and its `#` issues
+provider are unchanged.
+
+**What an author must do.** Nothing to keep loading. To complete tokens inline:
+declare `autocomplete-trigger` in `worlds`, add
+`[capabilities."autocomplete.trigger"]` with a `reason`, map
+`"lca:host/log@0.7.0": generate`, `"lca:host/resources@0.7.0": generate` and
+`"lca:host/state@0.7.0": generate` in the `wit_bindgen::generate!` block, and
+export `autocomplete`'s `get-triggers` and `query`. The line stays 0.7, so
+`lca 0.7.x` keeps shipping `abi 0.7`.
+
 ### gh #223: the `fs` import gains `delete`
 
 `lca:host/fs` gained one member, `delete(scope: string, path: string) -> result<_, error>`,

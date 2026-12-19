@@ -504,6 +504,32 @@ pub trait ExtensionDispatch: Send + Sync {
         })
     }
 
+    /// The autocomplete trigger prefixes this handle owns
+    /// (`autocomplete-trigger` world, gh #408). Registration-time: the interface
+    /// reads the declared prefixes once when it builds the editor's completion
+    /// chain, then asks [`autocomplete_query`](Self::autocomplete_query) per
+    /// token. The default is empty, so a handle without the world is never asked.
+    fn autocomplete_triggers(&self) -> Result<Vec<String>, DispatchError> {
+        Ok(Vec::new())
+    }
+
+    /// Answer one autocomplete trigger query (`autocomplete-trigger` world,
+    /// gh #408). `prefix` is the declared prefix that matched, `token` the text
+    /// after it. The outer `Result` is the host transport (missing world, trap,
+    /// disabled extension); the inner one is the guest's own refusal reason
+    /// (`query` returns `result<list<row>, string>`). The interface runs this off
+    /// the UI thread and maps either failure to one dim `(unavailable)` row.
+    fn autocomplete_query(
+        &self,
+        _prefix: &str,
+        _token: &str,
+    ) -> Result<Result<Vec<lca_protocol::AutocompleteRow>, String>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "autocomplete-trigger",
+        })
+    }
+
     /// One user interaction in, one effect out (`ui` world,
     /// FR-UI-6): the host delivers these only in response to real
     /// user input, which is what makes "no modal without the user"

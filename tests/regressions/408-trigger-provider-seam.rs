@@ -48,22 +48,30 @@ fn the_chain_delegates_to_an_inner_provider_rather_than_owning_the_tokens() {
 fn a_hijacking_trigger_is_refused_with_a_named_reason() {
     let source = code_only(&read("crates/lca-tui/src/widgets/autocomplete/trigger.rs"));
     assert!(
-        source.contains("Err(TriggerRefusal::Slash)"),
+        source.contains("validate_trigger(prefix)"),
+        "registration asks the one validator rather than a second rule"
+    );
+    let validation = code_only(&read("crates/lca-protocol/src/autocomplete.rs"));
+    assert!(
+        validation.contains("Err(TriggerRefusal::Slash)"),
         "`/` is refused explicitly, not by falling off the end"
     );
     assert!(
-        source.contains("starts_with('/')"),
+        validation.contains("starts_with('/')"),
         "the `/` prefix is refused explicitly"
     );
     assert!(
-        source.contains("starts_with('@')"),
+        validation.contains("starts_with('@')"),
         "the `@` prefix is refused explicitly"
     );
     assert!(
-        source.contains("any(char::is_whitespace)"),
+        validation.contains("any(char::is_whitespace)"),
         "whitespace is refused anywhere in the prefix"
     );
-    assert!(source.contains("is_empty()"), "an empty prefix is refused");
+    assert!(
+        validation.contains("is_empty()"),
+        "an empty prefix is refused"
+    );
     assert!(
         source.contains("MAX_TRIGGER_ROWS"),
         "the host enforces a row cap and names it"

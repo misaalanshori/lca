@@ -35,6 +35,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use lca_ext_abi::host::autocomplete_trigger::AutocompleteTriggerPre;
 use lca_ext_abi::host::compaction::CompactionPre;
 use lca_ext_abi::host::context_transform::ContextTransformPre;
 use lca_ext_abi::host::editor_component::EditorComponentPre;
@@ -452,6 +453,8 @@ struct Inner {
     tool_renderer: Option<ToolRendererPre<HostState>>,
     /// The `editor-component` world (gh #407 §4.4), instantiated when declared.
     editor_component: Option<EditorComponentPre<HostState>>,
+    /// The `autocomplete-trigger` world (gh #408), instantiated when declared.
+    autocomplete_trigger: Option<AutocompleteTriggerPre<HostState>>,
     /// The interface's ambient-ui callbacks (gh #407 §4.4), cloned into every
     /// store so `request-redraw` reaches the session's live loop.
     ui_host: lca_protocol::ui::SharedUiHost,

@@ -424,6 +424,7 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
             lca_ext_abi::World::ToolRenderer,
             lca_ext_abi::World::ServeHttp,
             lca_ext_abi::World::EditorComponent,
+            lca_ext_abi::World::AutocompleteTrigger,
         ]
     }
 
@@ -464,6 +465,30 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
             }
         });
         Ok(answer)
+    }
+
+    fn autocomplete_triggers(&self) -> Result<Vec<String>, lca_protocol::DispatchError> {
+        Ok(crate::autocomplete_trigger_prefixes())
+    }
+
+    fn autocomplete_query(
+        &self,
+        prefix: &str,
+        token: &str,
+    ) -> Result<Result<Vec<lca_protocol::AutocompleteRow>, String>, lca_protocol::DispatchError>
+    {
+        // Mirror the host crossing's cap verdict byte for byte, so both
+        // delivery modes refuse an oversized answer with the same row text.
+        Ok(
+            match crate::autocomplete_trigger_shared::query(prefix, token) {
+                Ok(rows) if rows.len() > lca_protocol::MAX_TRIGGER_ROWS => Err(format!(
+                    "the query returned {} rows; the host cap is {}",
+                    rows.len(),
+                    lca_protocol::MAX_TRIGGER_ROWS
+                )),
+                other => other,
+            },
+        )
     }
 
     fn has_editor_component(&self) -> bool {

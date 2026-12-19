@@ -66,6 +66,10 @@ pub(super) struct InstanceCache {
         Store<HostState>,
         lca_ext_abi::host::editor_component::EditorComponent,
     )>,
+    autocomplete_trigger: Option<(
+        Store<HostState>,
+        lca_ext_abi::host::autocomplete_trigger::AutocompleteTrigger,
+    )>,
     hooks_message: Option<(
         Store<HostState>,
         lca_ext_abi::host::hooks_message::HooksMessage,
@@ -221,6 +225,14 @@ impl Inner {
         editor_component,
         lca_ext_abi::host::editor_component::EditorComponent,
         CallError::InvalidArguments("no editor-component world".into())
+    );
+    cached_world!(
+        autocomplete_trigger,
+        checkout_autocomplete_trigger,
+        checkin_autocomplete_trigger,
+        autocomplete_trigger,
+        lca_ext_abi::host::autocomplete_trigger::AutocompleteTrigger,
+        CallError::InvalidArguments("no autocomplete-trigger world".into())
     );
     cached_world!(
         hooks_message,

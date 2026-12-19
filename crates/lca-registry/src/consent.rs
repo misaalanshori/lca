@@ -129,7 +129,14 @@ pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
                 },
                 // Flag capabilities: presence is the whole grant, and the
                 // `reason` beside it is prose.
-                "process" | "pty" | "ui" | "tools" | "completion" | "cli" | "session-control" => {
+                "process"
+                | "pty"
+                | "ui"
+                | "tools"
+                | "completion"
+                | "cli"
+                | "session-control"
+                | "autocomplete.trigger" => {
                     facts.insert(format!("capability:{name}"));
                 }
                 // An unknown capability keeps its canonical value, so any
@@ -381,6 +388,10 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
             )),
             "session-control" => lines.push(format!(
                 "{} This lets it submit prompts into your session, abort the running turn, switch sessions, and read the session's model and context usage.",
+                reason(value, "reason")
+            )),
+            "autocomplete.trigger" => lines.push(format!(
+                "{} This lets it complete suggestions in the prompt editor when you type one of its trigger prefixes, and read the text after that prefix.",
                 reason(value, "reason")
             )),
             other => {

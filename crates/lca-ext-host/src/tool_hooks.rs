@@ -328,6 +328,66 @@ pub(super) fn command_specs_work(inner: &Inner) -> Result<Vec<DispatchCommandSpe
     }])
 }
 
+/// The guest's declared autocomplete trigger prefixes (gh #408).
+///
+/// Every prefix is validated against the one shared rule (`lca-protocol`'s
+/// `validate_trigger`) here, at discovery: an invalid prefix is refused by name
+/// with the reason, not silently skipped or handed to the editor.
+pub(super) fn autocomplete_triggers_work(inner: &Inner) -> Result<Vec<String>, CallError> {
+    let (mut store, instance) = inner.checkout_autocomplete_trigger(CallKind::OutOfTurn)?;
+    let prefixes = instance
+        .lca_ext_autocomplete()
+        .call_get_triggers(&mut store)
+        .map_err(|err| inner.classify(err))?;
+    inner.checkin_autocomplete_trigger(store, instance);
+    for prefix in &prefixes {
+        if let Err(refusal) = lca_protocol::validate_trigger(prefix) {
+            return Err(CallError::InvalidArguments(format!(
+                "the extension's autocomplete trigger `{prefix}` is refused: {refusal}"
+            )));
+        }
+    }
+    Ok(prefixes)
+}
+
+/// One autocomplete trigger query (gh #408). The outer result is the call's
+/// transport outcome; the inner result is the guest's `result<list<row>, string>`
+/// mapped into the protocol row. A row count over the host cap is a guest-style
+/// refusal naming the count, matching the chain's own cap.
+pub(super) fn autocomplete_query_work(
+    inner: &Inner,
+    prefix: &str,
+    token: &str,
+) -> Result<Result<Vec<lca_protocol::AutocompleteRow>, String>, CallError> {
+    let (mut store, instance) = inner.checkout_autocomplete_trigger(CallKind::OutOfTurn)?;
+    let answer = instance
+        .lca_ext_autocomplete()
+        .call_query(&mut store, prefix, token)
+        .map_err(|err| inner.classify(err))?;
+    inner.checkin_autocomplete_trigger(store, instance);
+    Ok(match answer {
+        Ok(rows) => {
+            if rows.len() > lca_protocol::MAX_TRIGGER_ROWS {
+                Err(format!(
+                    "the query returned {} rows; the host cap is {}",
+                    rows.len(),
+                    lca_protocol::MAX_TRIGGER_ROWS
+                ))
+            } else {
+                Ok(rows
+                    .into_iter()
+                    .map(|row| lca_protocol::AutocompleteRow {
+                        value: row.value,
+                        label: row.label,
+                        description: row.description,
+                    })
+                    .collect())
+            }
+        }
+        Err(reason) => Err(reason),
+    })
+}
+
 pub(super) fn invoke_work(
     inner: &Inner,
     leaf: &str,

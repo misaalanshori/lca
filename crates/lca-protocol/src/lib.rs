@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod autocomplete;
 pub mod capability;
 pub mod dispatch;
 pub mod fleet;
@@ -37,11 +38,12 @@ pub mod usage;
 /// Streaming UTF-8 decoding (gh #405 gap 4): hold a split codepoint, keep text valid.
 pub mod utf8;
 
+pub use autocomplete::{MAX_TRIGGER_ROWS, TriggerRefusal, validate_trigger};
 pub use capability::CapabilityError;
 pub use dispatch::{
-    CommandEffect, CommandSpec, CompactVerdict, Completion, DispatchError, HookAction,
-    PostToolObservation, SettleDecision, ToolCallPatch, ToolReplacement, ToolResultPatch,
-    TrustVote,
+    AutocompleteRow, CommandEffect, CommandSpec, CompactVerdict, Completion, DispatchError,
+    HookAction, PostToolObservation, SettleDecision, ToolCallPatch, ToolReplacement,
+    ToolResultPatch, TrustVote,
 };
 pub use fleet::{Fleet, FleetStatus, FleetToolCall, FleetTotals, FleetWorker, SharedFleet};
 pub use format::format_cost;
