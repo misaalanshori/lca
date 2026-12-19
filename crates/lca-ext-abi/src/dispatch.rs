@@ -35,14 +35,9 @@ pub trait ExtensionDispatch: Send + Sync {
     /// joins it.
     fn tool_specs(&self) -> Result<Vec<ToolSpec>, DispatchError>;
 
-    /// A version that moves whenever this handle's **tool specs may have
-    /// changed**, or `None` for "my specs never change" (gh #584). `None`
-    /// keeps every fixed-spec handle (every WASM guest, every in-tree
-    /// extension) on the path it already had; only a handle that discovers
-    /// tools after registration (the MCP bridge) answers `Some`. It is a
-    /// **version**, never an identity: bump it on change, not on read, or a
-    /// handle would bust the prompt cache every turn. Host-side only - not a
-    /// `wit/` export, so a guest neither sees it nor answers it.
+    /// A version that moves whenever this handle's specs may have changed (gh
+    /// #584); `None` means fixed specs (every WASM guest). Bump on change, not
+    /// on read, or the prompt cache busts; host-side only, not a `wit/` export.
     fn specs_version(&self) -> Option<u64> {
         None
     }
@@ -56,13 +51,9 @@ pub trait ExtensionDispatch: Send + Sync {
     /// Registered commands (`command` world), registration-time.
     fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError>;
 
-    /// Invoke one command (`command` world). Runs on the input editor's
-    /// thread, outside any async context.
-    ///
-    /// A **list** of effects, executed in order (gh #123): a command that
-    /// confirms and then sends is one command, and the executor stops at the
-    /// first effect that cannot proceed (a declined confirm is a normal stop,
-    /// not an error).
+    /// Invoke one command (`command` world): an ordered **list** of effects
+    /// (gh #123), stopping at the first that cannot proceed; runs on the input
+    /// editor's thread, outside any async context.
     fn invoke_command(
         &self,
         name: &str,
@@ -504,21 +495,14 @@ pub trait ExtensionDispatch: Send + Sync {
         })
     }
 
-    /// The autocomplete trigger prefixes this handle owns
-    /// (`autocomplete-trigger` world, gh #408). Registration-time: the interface
-    /// reads the declared prefixes once when it builds the editor's completion
-    /// chain, then asks [`autocomplete_query`](Self::autocomplete_query) per
-    /// token. The default is empty, so a handle without the world is never asked.
+    /// The trigger prefixes this handle owns (`autocomplete-trigger`, gh #408);
+    /// read once when the editor's completion chain is built.
     fn autocomplete_triggers(&self) -> Result<Vec<String>, DispatchError> {
         Ok(Vec::new())
     }
 
-    /// Answer one autocomplete trigger query (`autocomplete-trigger` world,
-    /// gh #408). `prefix` is the declared prefix that matched, `token` the text
-    /// after it. The outer `Result` is the host transport (missing world, trap,
-    /// disabled extension); the inner one is the guest's own refusal reason
-    /// (`query` returns `result<list<row>, string>`). The interface runs this off
-    /// the UI thread and maps either failure to one dim `(unavailable)` row.
+    /// Answer one trigger query (`autocomplete-trigger`, gh #408): outer is
+    /// transport, inner the guest's refusal (`result<list<row>, string>`).
     fn autocomplete_query(
         &self,
         _prefix: &str,
@@ -530,10 +514,8 @@ pub trait ExtensionDispatch: Send + Sync {
         })
     }
 
-    /// One user interaction in, one effect out (`ui` world,
-    /// FR-UI-6): the host delivers these only in response to real
-    /// user input, which is what makes "no modal without the user"
-    /// enforceable host-side.
+    /// One user interaction in, one effect out (`ui` world, FR-UI-6); only
+    /// real user input is delivered, so "no modal without the user" holds.
     fn on_ui_event(
         &self,
         _region: &str,
@@ -542,10 +524,8 @@ pub trait ExtensionDispatch: Send + Sync {
         Ok(lca_protocol::UiEffect::None)
     }
 
-    /// Compact a candidate range of the session into a replacement
-    /// summary (`compaction` world, FR-SESS-5/FR-CTX-1). The host
-    /// writes what comes back as a durable record and reuses it on
-    /// later reads; an error means no record and no compaction.
+    /// Compact a record range into a replacement summary (`compaction` world,
+    /// FR-SESS-5/FR-CTX-1); an error means no record and no compaction.
     fn compact(
         &self,
         _records: &[Record],
@@ -592,18 +572,13 @@ pub trait ExtensionDispatch: Send + Sync {
     fn set_completion_backend(&self, _backend: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
 
     /// Install the session-turn feed a command guest may read (gh #354,
-    /// ADR-0052). Type-free for the same reason as
-    /// [`set_completion_backend`](Self::set_completion_backend): this contract
-    /// cannot name the capability engine, so the host wraps its source in
-    /// `lca_tools::SharedTurns` and a handle that has such an engine downcasts
-    /// it back. The default ignores it, and a handle without one keeps the
-    /// import answering empty - exactly today's shape for a host with no
-    /// session.
+    /// ADR-0052), type-free like [`set_completion_backend`](Self::set_completion_backend):
+    /// the host wraps it in `lca_tools::SharedTurns` and a capable handle
+    /// downcasts it back; the default ignores it (import answers empty).
     fn set_turn_source(&self, _turns: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
 
-    /// Install the branch-scoped UI-state source (gh #407 §4.7), type-free
-    /// like [`set_turn_source`](Self::set_turn_source): the host wraps it in
-    /// `lca_tools::SharedUiState` and a capable handle downcasts it back.
+    /// Install the branch-scoped UI-state source (gh #407 §4.7), type-free like
+    /// [`set_turn_source`](Self::set_turn_source); default ignores it.
     fn set_ui_state_source(&self, _state: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
 
     /// Install the session-control source (gh #135), type-free like
