@@ -11,6 +11,15 @@ use super::{chat, strip};
 fn a_tall_prompt_caps_the_editor_viewport_and_embeds_the_overflow_counts_in_its_rules() {
     let mut chat = chat();
     chat.screen_mode = true;
+    // The cap formula at its boundaries: floor(rows * 30%) floored at five.
+    for (rows, want) in [(1u16, 5usize), (10, 5), (24, 7), (30, 9)] {
+        chat.world.resize(80, rows);
+        assert_eq!(
+            chat.editor_row_budget(),
+            want,
+            "rows={rows}: max(5, floor(rows * 3 / 10)) = {want}"
+        );
+    }
     chat.world.resize(80, 24);
     chat.transcript.push_user("earlier question");
     chat.transcript.append_text("earlier answer");
