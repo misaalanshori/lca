@@ -495,6 +495,22 @@ impl Editor {
         }
     }
 
+    /// The char index where the grapheme cluster containing `col` begins
+    /// (gh #382: a clamp to a row's last cell must still land on the start of
+    /// the last grapheme, not inside a multi-codepoint cluster).
+    pub(super) fn cluster_start_at(line: &str, col: usize) -> usize {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let mut pos = 0usize;
+        for cluster in line.graphemes(true) {
+            let next = pos + cluster.chars().count();
+            if col < next {
+                return pos;
+            }
+            pos = next;
+        }
+        col
+    }
+
     /// Snap a column that would land inside a chip out to its start (gh #381 gap 1).
     ///
     /// Used by vertical motion, where landing in the middle would put the caret on

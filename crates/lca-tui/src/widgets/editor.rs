@@ -669,7 +669,7 @@ impl Editor {
     pub fn handle_click(&mut self, col: usize, row: usize) -> Option<(usize, usize)> {
         let rows = self.visual_rows();
         let visual = rows.get(row)?;
-        let line = self.lines.get(visual.line)?;
+        let line = self.lines.get(visual.line)?.clone();
         let chars: Vec<char> = line.chars().collect();
         let target = col.saturating_sub(self.padding_x.min(3));
         let mut width = 0usize;
@@ -705,7 +705,13 @@ impl Editor {
         } else {
             visual.end.saturating_sub(1)
         };
-        self.cursor_col = consumed.min(chars.len()).min(limit);
+        let clamped = consumed.min(chars.len()).min(limit);
+        // Gh #382: clamping a non-last row to `end - 1` can still land inside a
+        // multi-codepoint last grapheme, and a chip is one unit. Snap to the
+        // grapheme start (then out of a chip) so the caret is on the row's last
+        // grapheme, never inside it or on the next row.
+        let snapped = Self::cluster_start_at(&line, clamped);
+        self.cursor_col = Self::snap_out_of_chip(&line, snapped);
         Some((self.cursor_line, self.cursor_col))
     }
 
@@ -1007,19 +1013,25 @@ impl Editor {
         preferred: usize,
     ) {
         let row = rows[target];
-        let line_chars = self.lines[row.line].chars().count();
+        let line = self.lines[row.line].clone();
+        let line_chars = line.chars().count();
         let limit = if editor_rows::is_last_row_of_line(rows, target) {
             line_chars
         } else {
-            row.end
+            // Gh #382: a non-last row's `end` is the next row's start, so the
+            // vertical target clamps to this row's last grapheme, not column 0
+            // of the following row.
+            row.end.saturating_sub(1)
         };
         self.cursor_line = row.line;
         let landed = (row.start + preferred).min(limit);
         // A chip is one unit vertically too (gh #381 gap 1): landing inside it
-        // would put the caret on text the user never typed. Snap to the chip's
-        // start; `preferred_col` still holds the column the user was aiming at, so
-        // moving back restores it (pi's `snappedFromCursorCol`).
-        self.cursor_col = Self::snap_out_of_chip(&self.lines[row.line].clone(), landed);
+        // would put the caret on text the user never typed. Snap to the grapheme
+        // start first, then to the chip's start; `preferred_col` still holds the
+        // column the user was aiming at, so moving back restores it (pi's
+        // `snappedFromCursorCol`).
+        let snapped = Self::cluster_start_at(&line, landed);
+        self.cursor_col = Self::snap_out_of_chip(&line, snapped);
     }
 
     /// The visible popup window into the suggestions (gh #175): pi's

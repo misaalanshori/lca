@@ -350,3 +350,71 @@ fn the_editor_renders_every_row_and_the_window_is_the_renderers() {
     let markers = rows.iter().filter(|r| r.contains(CURSOR_MARKER)).count();
     assert_eq!(markers, 1, "exactly one caret marker in the rendered set");
 }
+
+// Verifies: gh #382 gap 3 - **a click past the end of a wrapped non-last row
+// lands on that row's last grapheme**, not inside a multi-codepoint grapheme or
+// at column 0 of the next row.
+#[test]
+fn a_click_past_the_end_of_a_wrapped_non_last_row_lands_on_its_last_grapheme() {
+    let mut e = Editor::new();
+    let line = "aaaaaae\u{301}bbbb";
+    e.set_text(line);
+    let _ = e.render(7);
+    let rows = e.visual_rows();
+    let first = rows[0];
+    let last_grapheme_start = first.end - 2;
+    assert_eq!(
+        first.text(line),
+        "aaaaaae\u{301}",
+        "the first wrapped row ends with the two-char grapheme"
+    );
+    assert_eq!(
+        e.handle_click(50, 0),
+        Some((0, last_grapheme_start)),
+        "a click past this non-last row clamps to its last grapheme start"
+    );
+    let marked = e
+        .render(7)
+        .iter()
+        .position(|row| row.contains(CURSOR_MARKER))
+        .expect("the caret is painted");
+    assert_eq!(marked, 0, "the caret paints on the row that was clicked");
+}
+
+// Verifies: gh #382 gap 3 - **moving vertically onto a wrapped non-last row
+// lands on its last grapheme**, never on the next row's column 0.
+#[test]
+fn vertical_movement_onto_a_wrapped_row_lands_on_its_last_grapheme() {
+    let mut e = Editor::new();
+    let line = "aaaaaae\u{301}b\u{301}b\u{301}b\u{301}b\u{301}b\u{301}b\u{301}b\u{301}";
+    e.set_text(line);
+    let _ = e.render(7);
+    let rows = e.visual_rows();
+    let first = rows[0];
+    let last_grapheme_start = first.end - 2;
+    assert!(
+        rows.len() >= 2,
+        "the line wraps into at least two rows: {rows:?}"
+    );
+    assert_eq!(
+        first.text(line),
+        "aaaaaae\u{301}",
+        "the non-last row ends with a two-char grapheme"
+    );
+    // Put the caret on the following row at a column well past this row's end.
+    e.cursor_line = 0;
+    e.cursor_col = rows[1].start + 10;
+    e.preferred_col = None;
+    e.cursor_up();
+    assert_eq!(e.cursor_line, 0, "the move stayed on the logical line");
+    assert_eq!(
+        e.cursor_col, last_grapheme_start,
+        "vertical move clamps to the last grapheme start of the non-last row"
+    );
+    let marked = e
+        .render(7)
+        .iter()
+        .position(|row| row.contains(CURSOR_MARKER))
+        .expect("the caret is painted");
+    assert_eq!(marked, 0, "the caret paints on the target wrapped row");
+}
