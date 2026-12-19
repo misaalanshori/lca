@@ -19,23 +19,24 @@ use lca_protocol::{TurnEvent, TurnOutcome};
 // below still resolves through this re-export, exactly as `setting_row.rs`'"'"'s
 // types do (gh #30).
 pub use crate::state_modals::{
-    BugReview, CommandConfirm, DialogExchange, DialogModal, GrantPrompt, LoginHistoryEntry,
-    PermissionModal, PickerPrompt, SecretPrompt, SwitchPrompt,
+    BugDescription, BugInspection, BugReview, BugStep, CommandConfirm, DialogExchange, DialogModal,
+    GrantPrompt, LoginHistoryEntry, PermissionModal, PickerPrompt, SecretPrompt, SwitchPrompt,
 };
 
 pub use crate::state_hooks::{
     BindSession, BranchHere, BranchSummaryPoll, BranchSummaryStart, BugResolve, CacheMissNotice,
-    ClipboardFilesReader, ClipboardReader, ClipboardWriter, CloneSession, CommandInvoker,
-    CompactPoll, CurrentSessionId, DeleteSession, DisplayTuningHook, DoubleEscapeAction,
-    EditorComponentRenderer, ExternalEditor, ForkAt, ForkAtRecord, GrantList, GrantRevoke,
-    InteractiveShell, ListLabels, LoadAttachment, LoginCancel, LoginComplete, LoginConfirm,
-    LoginPick, LoginPoll, LoginRequest, McpAction, McpPoll, ModelCycle, ModelList, ModelSave,
-    NewSession, OpenUrl, PlanModePersist, ProjectSettingPersist, PromptTemplates, RegionInteractor,
-    RegionRenderer, Reload, RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels,
-    ScopedModels, ScreenModePersist, SessionControlAction, SessionControlPoll, SessionControlView,
-    SessionIndexStart, SessionList, SessionStreamPoll, SessionStreamStart, SetLabel,
-    SettingPersist, ShellHandle, ShellRunner, StageBug, SwitchConfirm, SwitchSession,
-    ThinkingOffered, ThinkingSave, ThinkingSetter, ToolCardRenderer, TrustApply, TrustNeeded,
+    CancelBugSummary, ClipboardFilesReader, ClipboardReader, ClipboardWriter, CloneSession,
+    CommandInvoker, CompactPoll, CurrentSessionId, DeleteSession, DisplayTuningHook,
+    DoubleEscapeAction, EditorComponentRenderer, ExternalEditor, ForkAt, ForkAtRecord, GrantList,
+    GrantRevoke, InteractiveShell, ListLabels, LoadAttachment, LoginCancel, LoginComplete,
+    LoginConfirm, LoginPick, LoginPoll, LoginRequest, McpAction, McpPoll, ModelCycle, ModelList,
+    ModelSave, NewSession, OpenUrl, PlanModePersist, PollBugSummaryState, ProjectSettingPersist,
+    PromptTemplates, RegionInteractor, RegionRenderer, Reload, RenameSession, ResumeElsewhere,
+    ResumePlanMode, SaveScopedModels, ScopedModels, ScreenModePersist, SessionControlAction,
+    SessionControlPoll, SessionControlView, SessionIndexStart, SessionList, SessionStreamPoll,
+    SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug,
+    StartBugSummary, SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave, ThinkingSetter,
+    ToolCardRenderer, TrustApply, TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -142,6 +143,21 @@ pub enum BranchSummaryState {
     /// transcript through the record's replay as a branch card (gh #393), so there is
     /// no prose here to fold.
     Done(String),
+}
+
+/// What a background `/bug` summary is doing (gh #411).
+///
+/// The `BranchSummaryState` shape one verb over: the model call runs on a host
+/// thread, the interface paints the wait, and the finished inspection (or named
+/// refusal) is handed over once by the poll.
+#[derive(Clone)]
+pub enum BugSummaryState {
+    /// Nothing in flight.
+    Idle,
+    /// A summary model call is running; the `/bug` flow stays on its wait screen.
+    Running,
+    /// Finished - or failed. `Ok` is the staged summary bundle's inspection.
+    Done(Result<BugInspection, String>),
 }
 
 /// How a compaction ended, in the shape the interface paints (gh #393).
@@ -498,10 +514,18 @@ pub struct UiHooks {
     /// panel's options on every resize. Absent means always show it while open, so
     /// every host that does not set it keeps the behaviour it had.
     pub panel_visible: Option<Arc<dyn Fn(u16, u16) -> bool + Send + Sync>>,
-    /// `/bug`: stage a scrubbed bundle and hand back the inspection screen plus
-    /// the confirm/cancel decision (gh #411 gaps 2 and 3). Absent keeps the
-    /// one-shot bundle `lca bug` uses, with no gate.
+    /// `/bug`: stage a scrubbed transcript bundle from the reporter's answers
+    /// and hand back the inspection screen plus the confirm/cancel decision (gh
+    /// #411). Absent keeps the one-shot bundle `lca bug` uses, with no gate.
     pub stage_bug: Option<StageBug>,
+    /// `/bug` → `summarize instead`: start the model summary on a worker (gh
+    /// #411). Absent means the choice is refused on the mode screen.
+    pub start_bug_summary: Option<StartBugSummary>,
+    /// Poll the background `/bug` summary once per loop tick; `Done` is handed
+    /// over once (the `CompactPoll` rule).
+    pub poll_bug_summary: Option<PollBugSummaryState>,
+    /// Cancel a background `/bug` summary on Escape or teardown (gh #411).
+    pub cancel_bug_summary: Option<CancelBugSummary>,
     /// Run a shell command for `!`/`!!` mode; the `bool` is `true` for
     /// `!!` (excluded from the model's context). Returns the combined
     /// output to show in the transcript.

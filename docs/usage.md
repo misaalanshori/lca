@@ -491,7 +491,7 @@ their own `/`-commands to the same menu.
 | Command | What it does |
 | --- | --- |
 | `/attach <path>` | attach an image file to the next message |
-| `/bug` | write a local diagnostic bundle (scrubbed copy, reviewed before writing) |
+| `/bug` | answer what happened/expected, then review a scrubbed bundle or write a summary instead |
 | `/changelog` | show the latest released changes |
 | `/clone [name]` | duplicate this session at its tip and switch |
 | `/compact` | summarize the session to free context |
@@ -626,10 +626,13 @@ Deny beats allow at any scope, and a deny never prompts.
 
 `/bug`, `/export`, and `/import` do the same work as their CLI
 spellings (`lca bug`, `lca export`, `lca import`), so either surface
-works:
+works. `/bug` is the interactive spelling — it asks what happened and what
+you expected, offers the transcript or a summary instead, and shows the
+inspection screen before writing; `lca bug` writes the same scrubbed transcript
+bundle in one step for scripts, with no questions or review gate:
 
 ```
-/bug                     # write a diagnostic bundle for this project
+/bug                     # ask, review, then write a diagnostic bundle for this project
 /export                  # write this session out (/export html for the page)
 /import <file.jsonl>     # import JSONL lines as a new session
 ```
@@ -642,8 +645,9 @@ bundle is checked against the running session first — if any field does not fi
 not registered) **nothing is applied**, because a half-applied persona is a persona
 you are not in. See [Personas](configuration.md#personas) for the fields.
 
-`/bug`'s bundle contains the transcript. It is written next to your
-project, not uploaded, and sharing it is a deliberate act.
+`/bug`'s bundle contains the transcript — or, with `summarize instead`, a
+model-generated summary in its place. It is written next to your project, not
+uploaded, and sharing it is a deliberate act.
 
 ### After a crash: the suspect, and the build that tells you to stop
 
@@ -693,19 +697,43 @@ days are enough to announce one, and the "resume that session" command comes fro
 same formatter the exit hint uses, so it names a session that is still on disk or it
 says nothing.
 
-### What `/bug` scrubs, and what it cannot
+### What `/bug` asks, what it scrubs, and what it cannot
 
-`/bug` stages a **scrubbed copy** of the session, shows you what is in it, and
-writes the zip only when you confirm — `[y]` writes, `[n]` or `Escape` discards
-it and removes the staged copy. Nothing is uploaded.
+`/bug` asks two plain questions — **What happened?** and **What did you
+expect?** — and puts the answers in `report.txt`'s header. It then offers two
+ways to bundle the session:
 
-The scrub replaces **secret-shaped strings** in the copy: API keys (`sk-…`,
-`sk-ant-…`), GitHub tokens (`ghp_…`, `github_pat_…`), Slack tokens (`xox…`), AWS
-key ids (`AKIA…`), Google keys (`AIza…`), bearer tokens, JWTs, OAuth
-`code=`/`access_token=` values, and any long opaque value that sits next to a
-word like `api_key`, `secret`, `token`, `password`, or `authorization`. Each match
-becomes `<redacted>`; the surrounding sentence, the roles, the timestamps and the
-tool names are untouched, so the bundle still debugs.
+- **Include the transcript** — a scrubbed copy of the session, staged in a
+  private directory;
+- **Summarize instead** — when the transcript is proprietary, one model call
+  through the session's own completion backend writes a summary in its place.
+  The transcript is sent to the active model provider for that call; only the
+  generated summary enters the bundle. With no model configured or available
+  the choice is refused by name with the remedy (`/login`, `/model`, or include
+  the transcript instead) — it never silently sends the transcript.
+
+The **inspection screen** shows the staged path, the destination zip, each
+file's size, the session record count, and how many secret-shaped strings were
+scrubbed. Nothing is written before the confirm: `[y]` (or Enter) writes the
+zip, `[n]` or `Escape` discards it and removes the staged copy. **`Escape` at
+any step** aborts the whole flow cleanly and leaves nothing on disk. Nothing is
+ever uploaded.
+
+A transcript bundle is `report.txt` + `session.jsonl` + `meta.json`, named
+`lca-bug-<session-id>.zip`. A summary bundle replaces `session.jsonl` with
+`summary.md`, is named `lca-bug-<session-id>-summary.zip`, and labels itself a
+summary — **not a transcript** — in the report header, `meta.json`, and the
+summary file; it contains no transcript record rows.
+
+The scrub replaces **secret-shaped strings** in the staged copy: API keys
+(`sk-…`, `sk-ant-…`), GitHub tokens (`ghp_…`, `github_pat_…`), Slack tokens
+(`xox…`), AWS key ids (`AKIA…`), Google keys (`AIza…`), bearer tokens, JWTs,
+OAuth `code=` / `access_token=` / `refresh_token=` / `id_token=` values, JSON
+token fields, and any long opaque value that sits next to a word like
+`api_key`, `secret`, `token`, `password`, `authorization`, or `x-api-key`.
+Description answers and a model-generated summary are scrubbed by the same
+pass. Each match becomes `<redacted>`; the surrounding sentence, the roles, the
+timestamps and the tool names are untouched, so the bundle still debugs.
 
 The inspection screen tells you **how many** and **of what kind** were scrubbed —
 never the values, not even shortened. That is deliberate: you cannot judge whether

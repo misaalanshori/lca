@@ -387,3 +387,442 @@ fn a_clean_session_reports_that_nothing_was_scrubbed() {
         plan.scrubbed.summary()
     );
 }
+
+// ---------------------------------------------------------- interactive flow
+
+// Verifies: gh #411 acceptance criterion 1 - the reporter's answers land in
+// `report.txt`, the inspection lists every staged file's size, the session
+// record count and the scrub count, and the zip exists only after `write`.
+#[test]
+fn bug_asks_for_a_description_inspects_the_staged_bundle_and_writes_only_on_confirm() {
+    let root = scratch("flow");
+    let id = session_with(&root, &format!("key {PLANTED} broke the turn"));
+    let data = root.join("data");
+    let project = root.join("project");
+    let description = bug::Description {
+        what_happened: "pressing enter lost my draft".to_string(),
+        expected: "the draft should stay in the composer".to_string(),
+    };
+    let plan = bug::stage_with(&data, &project, Some(&id), &root, &description)
+        .expect("stage the transcript bundle");
+    let destination = plan.destination().to_path_buf();
+    assert!(
+        !destination.exists(),
+        "staging inspects before anything is written: {}",
+        destination.display()
+    );
+
+    let screen = plan.inspection();
+    for fact in [
+        "report.txt",
+        "session.jsonl",
+        "meta.json",
+        "bytes",
+        "session records: 2",
+        "scrubbed",
+        "staged at:",
+        "zip will be:",
+    ] {
+        assert!(
+            screen.contains(fact),
+            "the inspection shows {fact:?}:\n{screen}"
+        );
+    }
+    assert!(
+        screen.contains(&plan.staging.display().to_string()),
+        "the staged path is named:\n{screen}"
+    );
+    assert!(
+        screen.contains(destination.to_string_lossy().as_ref()),
+        "the destination is named:\n{screen}"
+    );
+    assert!(
+        !screen.contains(PLANTED) && !screen.contains("DONOTUSE"),
+        "the inspection never carries the secret:\n{screen}"
+    );
+
+    let written = bug::write(&plan).expect("confirm writes the bundle");
+    assert_eq!(
+        written.path, destination,
+        "the written path is the one named"
+    );
+    let report = entry(&written.path, "report.txt");
+    assert!(
+        report.contains("what happened: pressing enter lost my draft"),
+        "the first answer lands in report.txt:\n{report}"
+    );
+    assert!(
+        report.contains("what did you expect: the draft should stay in the composer"),
+        "the second answer lands in report.txt:\n{report}"
+    );
+    assert!(
+        report.contains("mode: transcript"),
+        "the report labels the mode:\n{report}"
+    );
+}
+
+// Verifies: gh #411 acceptance criterion 2 - pasted secrets in chat text are
+// scrubbed and counted, while roles, timestamps, record count and non-secret
+// neighbour text stay byte-intact.
+#[test]
+fn pasted_secrets_in_chat_text_are_scrubbed_and_counted_with_structure_intact() {
+    use lca_protocol::{ContentBlock, Record};
+
+    let root = scratch("structure");
+    let data = root.join("data");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir project");
+    let store = lca_session::SessionStore::new(data.clone());
+    let session = store.create_session(&project, "bug411").expect("session");
+    let id = session.id().to_string();
+    let github = "ghp_DONOTUSE0000000000000000000000000000";
+    store
+        .append(
+            &session,
+            Record::User {
+                v: 1,
+                ts: 20,
+                id: "u-keep".to_string(),
+                parent: None,
+                content: format!("my key is {PLANTED} and keep this neighbour sentence intact"),
+                attachments: Vec::new(),
+                queue: None,
+            },
+        )
+        .expect("append user");
+    store
+        .append(
+            &session,
+            Record::Assistant {
+                v: 1,
+                ts: 30,
+                id: "a-keep".to_string(),
+                parent: Some("u-keep".to_string()),
+                content: vec![ContentBlock::Text {
+                    text: format!("I will rotate {github} later; the error text stays readable"),
+                }],
+                reasoning: None,
+                reasoning_signature: None,
+                provider_thinking_level: None,
+                model: Some("test-model".to_string()),
+                provider: Some("test-provider".to_string()),
+                usage: None,
+            },
+        )
+        .expect("append assistant");
+
+    let plan = bug::stage(&data, &project, Some(&id), &root).expect("stage");
+    assert!(
+        plan.scrubbed.total() >= 2,
+        "both planted secrets are counted: {:?}",
+        plan.scrubbed
+    );
+    assert!(
+        plan.inspection()
+            .contains(&format!("scrubbed {}", plan.scrubbed.total())),
+        "the inspection reports the count:\n{}",
+        plan.inspection()
+    );
+    let written = bug::write(&plan).expect("write");
+    let jsonl = entry(&written.path, "session.jsonl");
+    assert!(!jsonl.contains(PLANTED), "the API key is gone:\n{jsonl}");
+    assert!(
+        !jsonl.contains(github),
+        "the GitHub token is gone:\n{jsonl}"
+    );
+    assert!(
+        jsonl.contains("my key is <redacted> and keep this neighbour sentence intact"),
+        "the surrounding sentence is byte-intact:\n{jsonl}"
+    );
+    assert!(
+        jsonl.contains("I will rotate <redacted> later; the error text stays readable"),
+        "the assistant text survives around the scrub:\n{jsonl}"
+    );
+
+    let lines: Vec<serde_json::Value> = jsonl
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("each line is one JSON record"))
+        .collect();
+    assert_eq!(
+        lines.len(),
+        plan.records(),
+        "record count stays intact, one JSON record per staged line"
+    );
+    let user = lines
+        .iter()
+        .find(|line| line.get("id").and_then(serde_json::Value::as_str) == Some("u-keep"))
+        .expect("the user record is present");
+    assert_eq!(
+        user.get("t").and_then(serde_json::Value::as_str),
+        Some("user")
+    );
+    assert_eq!(user.get("ts").and_then(serde_json::Value::as_u64), Some(20));
+    let assistant = lines
+        .iter()
+        .find(|line| line.get("id").and_then(serde_json::Value::as_str) == Some("a-keep"))
+        .expect("the assistant record is present");
+    assert_eq!(
+        assistant.get("t").and_then(serde_json::Value::as_str),
+        Some("assistant")
+    );
+    assert_eq!(
+        assistant.get("ts").and_then(serde_json::Value::as_u64),
+        Some(30)
+    );
+    assert_eq!(
+        assistant.get("parent").and_then(serde_json::Value::as_str),
+        Some("u-keep"),
+        "the parent link stays structure, not text"
+    );
+
+    let meta: serde_json::Value =
+        serde_json::from_str(&entry(&written.path, "meta.json")).expect("meta json");
+    assert_eq!(
+        meta.get("scrubbed").and_then(serde_json::Value::as_u64),
+        Some(plan.scrubbed.total() as u64),
+        "meta carries the count, never the values"
+    );
+    let report = entry(&written.path, "report.txt");
+    assert!(
+        !report.contains(PLANTED) && !report.contains(github),
+        "the report never carries a secret:\n{report}"
+    );
+}
+
+// Verifies: gh #411 / gh #57 - the credential store file is never read into
+// any bundle path (transcript, description, or summary).
+#[test]
+fn the_credential_store_file_is_never_read_into_the_bundle() {
+    let root = scratch("decoy-new-paths");
+    let id = session_with(&root, "it broke");
+    let data = root.join("data");
+    let project = root.join("project");
+    let decoy = "sk-decoy-DONOTUSE-000000000000000000000000";
+    std::fs::write(
+        data.join("credentials.toml"),
+        format!("token = \"{decoy}\"\n"),
+    )
+    .expect("decoy toml");
+    std::fs::create_dir_all(data.join("credentials")).expect("credentials dir");
+    std::fs::write(
+        data.join("credentials").join("openai-compatible.json"),
+        format!("{{\"api_key\":\"{decoy}\"}}\n"),
+    )
+    .expect("decoy json");
+
+    let description = bug::Description {
+        what_happened: "the credential file must stay out".to_string(),
+        expected: "no decoy bytes in the bundle".to_string(),
+    };
+    let transcript =
+        bug::stage_with(&data, &project, Some(&id), &root, &description).expect("stage transcript");
+    let transcript = bug::write(&transcript).expect("write transcript");
+    let summary = bug::stage_summary_with(
+        &data,
+        &project,
+        Some(&id),
+        &root,
+        &description,
+        "a model summary of the session",
+    )
+    .expect("stage summary");
+    let summary = bug::write(&summary).expect("write summary");
+
+    for path in [&transcript.path, &summary.path] {
+        let raw = std::fs::read(path).expect("read bundle");
+        let text = String::from_utf8_lossy(&raw);
+        assert!(
+            !text.contains(decoy) && !text.contains("sk-decoy"),
+            "the credential store never enters the raw bytes of {}",
+            path.display()
+        );
+        // The archive is compressed, so raw bytes alone could hide a leak:
+        // read every entry's content too.
+        let file = std::fs::File::open(path).expect("open bundle");
+        let mut archive = zip::ZipArchive::new(file).expect("zip");
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).expect("entry");
+            let name = entry.name().expect("name").to_string();
+            let mut body = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut body).expect("read entry");
+            assert!(
+                !body.contains(decoy) && !body.contains("sk-decoy"),
+                "the credential store never enters {name} of {}:\n{body}",
+                path.display()
+            );
+        }
+    }
+    assert!(
+        std::fs::read_to_string(data.join("credentials.toml"))
+            .expect("decoy still there")
+            .contains(decoy),
+        "and the credential file itself is untouched"
+    );
+}
+
+// Verifies: gh #411 acceptance criterion 3 - the summary alternative writes a
+// labeled summary bundle with no transcript rows, uses the session's own
+// completion backend, and refuses by name with a remedy when no model exists.
+#[test]
+fn the_summary_alternative_writes_a_labeled_summary_bundle_with_no_transcript_rows() {
+    use std::sync::{Arc, Mutex};
+
+    struct FakeBackend {
+        reply: String,
+        prompts: Arc<Mutex<Vec<String>>>,
+    }
+    impl lca_tools::CompletionBackend for FakeBackend {
+        fn complete(
+            &self,
+            messages: &[lca_protocol::ChatMessage],
+        ) -> Result<(String, lca_protocol::Usage), lca_tools::CompletionError> {
+            let prompt = messages
+                .iter()
+                .map(lca_protocol::ChatMessage::plain_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.prompts
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .push(prompt);
+            Ok((self.reply.clone(), lca_protocol::Usage::default()))
+        }
+    }
+
+    let root = scratch("summary");
+    let id = session_with(
+        &root,
+        &format!("TRANSCRIPT-ROW-SENTINEL private code with {PLANTED}"),
+    );
+    let data = root.join("data");
+    let project = root.join("project");
+    let description = bug::Description {
+        what_happened: "the summary path lost my work".to_string(),
+        expected: "a short summary I can share".to_string(),
+    };
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let backend = FakeBackend {
+        reply: format!("The session broke while rotating {PLANTED}; fix it next."),
+        prompts: prompts.clone(),
+    };
+
+    let summary = bug::summarize(&data, &project, Some(&id), &description, Some(&backend))
+        .expect("summarize through the session backend");
+    let prompts = prompts.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    assert_eq!(prompts.len(), 1, "one model call, not a second client loop");
+    assert!(
+        prompts[0].contains("TRANSCRIPT-ROW-SENTINEL")
+            && prompts[0].contains("the summary path lost my work"),
+        "the prompt carries the transcript and the reporter's description:\n{}",
+        prompts[0]
+    );
+    assert!(
+        summary.contains("The session broke"),
+        "the model reply becomes the summary: {summary}"
+    );
+
+    let plan = bug::stage_summary_with(&data, &project, Some(&id), &root, &description, &summary)
+        .expect("stage summary bundle");
+    assert!(plan.is_summary(), "the plan reports summary mode");
+    let screen = plan.inspection();
+    assert!(
+        screen.contains("summary.md")
+            && !screen.contains("session.jsonl")
+            && screen.contains("no transcript rows"),
+        "the inspection shows the labeled summary file and no transcript:\n{screen}"
+    );
+    assert!(
+        screen.contains(&format!("session records: {}", plan.records())),
+        "and the record count:\n{screen}"
+    );
+    let written = bug::write(&plan).expect("write summary bundle");
+    let name = written
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        name.ends_with("-summary.zip"),
+        "the filename says summary: {name}"
+    );
+
+    let file = std::fs::File::open(&written.path).expect("open");
+    let mut archive = zip::ZipArchive::new(file).expect("zip");
+    let mut names: Vec<String> = (0..archive.len())
+        .map(|index| {
+            archive
+                .by_index(index)
+                .expect("entry")
+                .name()
+                .expect("name")
+                .to_string()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        vec!["meta.json", "report.txt", "summary.md"],
+        "session.jsonl is replaced, not shipped"
+    );
+    let report = entry(&written.path, "report.txt");
+    let meta = entry(&written.path, "meta.json");
+    let summary_file = entry(&written.path, "summary.md");
+    assert!(
+        report.contains("NOT a transcript")
+            && report.contains("model-generated summary")
+            && report.contains("the summary path lost my work"),
+        "the report labels the summary and carries the description:\n{report}"
+    );
+    let meta_value: serde_json::Value = serde_json::from_str(&meta).expect("meta json");
+    assert_eq!(
+        meta_value.get("mode").and_then(serde_json::Value::as_str),
+        Some("summary")
+    );
+    assert_eq!(
+        meta_value
+            .get("transcript")
+            .and_then(serde_json::Value::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        meta_value
+            .get("summary")
+            .and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    assert!(
+        summary_file.contains("Model-generated summary (not a transcript)")
+            && summary_file.contains("The session broke"),
+        "the inner file labels itself as summary:\n{summary_file}"
+    );
+    for body in [&report, &meta, &summary_file] {
+        assert!(
+            !body.contains("TRANSCRIPT-ROW-SENTINEL"),
+            "no transcript row content enters the summary bundle:\n{body}"
+        );
+        assert!(
+            !body.contains(PLANTED) && !body.contains("sk-test"),
+            "the echoed secret is scrubbed from every file:\n{body}"
+        );
+    }
+    assert!(
+        report.contains("<redacted>") || summary_file.contains("<redacted>"),
+        "the model's echoed secret is counted as scrubbed"
+    );
+
+    let refusal = bug::summarize(&data, &project, Some(&id), &description, None)
+        .expect_err("no model must refuse");
+    for fact in [
+        "cannot summarize instead",
+        "no model is configured",
+        "/login",
+        "/model",
+        "include the transcript instead",
+    ] {
+        assert!(
+            refusal.contains(fact),
+            "the refusal names {fact:?}: {refusal}"
+        );
+    }
+}

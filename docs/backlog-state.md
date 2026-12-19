@@ -237,6 +237,15 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Wrapped-row click and vertical movement clamp a non-last row to its last grapheme (never next row column 0); last row still reaches line end | done | `a_click_past_the_end_of_a_wrapped_non_last_row_lands_on_its_last_grapheme`, `vertical_movement_onto_a_wrapped_row_lands_on_its_last_grapheme` (`lca-tui`); `cluster_start_at`, `is_last_row_of_line` | — |
 | History recall places the cursor at entry start on `Up`/`historyPrevious` and entry end on `Down`/`historyNext`; capped at 100 entries; consecutive duplicates skipped; marker + paste registry preserved | done | `history_recall_puts_the_cursor_at_entry_start_on_up_and_entry_end_on_down`, `history_is_capped_at_100_and_consecutive_duplicates_are_skipped` (`lca-tui`); `HISTORY_MAX`, `submit`, `cursor_up`, `cursor_down`, `history_browse` | — |
 
+## #411 — interactive `/bug`: description prompt, inspection, content redaction, summary alternative
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `/bug` asks `What happened?` / `What did you expect?`, answers land in `report.txt`, inspection lists file sizes, record count and redaction count, and only confirm writes | done | `bug_asks_for_a_description_inspects_the_staged_bundle_and_writes_only_on_confirm`, `bug_asks_for_a_description_before_inspecting_the_staged_bundle`, `confirming_the_bug_inspection_writes_it`; `crates/lca-cli/src/bug.rs`, `crates/lca-ui/src/chat_bug.rs` | — |
+| `Escape` at any step aborts the flow and leaves nothing on disk (no staged copy, no zip) | done | `escape_at_any_step_of_bug_leaves_nothing_on_disk`, `escape_before_staging_closes_the_flow_without_staging`, `escape_during_the_summary_wait_cancels_the_worker`, `cancelling_the_bug_inspection_writes_nothing`; `crates/lca-ui/src/chat_bug.rs`, `crates/lca-cli/src/tui/bug.rs` | — |
+| Pasted secrets in chat text are scrubbed and counted without touching roles/timestamps/count/non-secret text; credential store never read into any bundle path | done | `pasted_secrets_in_chat_text_are_scrubbed_and_counted_with_structure_intact`, `the_credential_store_file_is_never_read_into_the_bundle`, `every_credential_family_is_scrubbed`, `the_session_log_is_byte_identical_afterwards`; `crates/lca-cli/src/bug_redact.rs` | — |
+| `summarize instead` writes a labeled summary bundle (`summary.md`, `-summary.zip`, no transcript rows) through the session's completion backend, and refuses by name with the remedy when no model is available | done | `the_summary_alternative_writes_a_labeled_summary_bundle_with_no_transcript_rows`, `summarizing_starts_the_worker_and_polls_into_the_inspection`, `a_summary_refusal_keeps_the_mode_screen_and_offers_the_remedy`, `a_failed_summary_worker_returns_to_the_mode_screen_with_the_error`; `crates/lca-cli/src/tui/bug.rs` | — |
+
 ## The headline
 
 - **Mostly done**: #127 (trust scope — the whole finding is closed, including the

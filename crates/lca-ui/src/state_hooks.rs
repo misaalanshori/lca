@@ -18,8 +18,9 @@ use std::sync::Arc;
 use lca_protocol::CommandEffect;
 
 use crate::state::{
-    BranchSummaryState, BugReview, CompactState, DisplayTuning, ForkReport, GrantEntry, LoginNext,
-    ModelRow, ReloadReport, ScopedModelRow, ShellEvent, TrustChoice,
+    BranchSummaryState, BugDescription, BugInspection, BugSummaryState, CompactState,
+    DisplayTuning, ForkReport, GrantEntry, LoginNext, ModelRow, ReloadReport, ScopedModelRow,
+    ShellEvent, TrustChoice,
 };
 
 /// How the input editor invokes a registered slash command.
@@ -94,6 +95,25 @@ pub type BranchSummaryStart = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// The host's answer to an inspection: `(confirmed, )` and back comes the notice
 /// to show. `false` must leave nothing on disk (gh #411 design point 4).
 pub type BugResolve = Arc<dyn Fn(bool) -> String + Send + Sync>;
+
+/// `/bug`: stage a **transcript-mode** bundle from the reporter's answers and
+/// return the inspection (gh #411). The host owns the staging and the zip; the
+/// interface owns the questions, the choice and the key.
+pub type StageBug = Arc<dyn Fn(&BugDescription) -> Result<BugInspection, String> + Send + Sync>;
+
+/// `/bug` → `summarize instead`: start the model summary on a host worker (gh
+/// #411). `Err(reason)` means it could not even start (no model/backend); the
+/// interface shows the reason and remedy on the mode screen. The answer arrives
+/// through [`PollBugSummaryState`].
+pub type StartBugSummary = Arc<dyn Fn(&BugDescription) -> Result<(), String> + Send + Sync>;
+
+/// Poll a background `/bug` summary. `Done` is consumed on read, the
+/// `CompactPoll` handoff rule, so a finished summary is reported once.
+pub type PollBugSummaryState = Arc<dyn Fn() -> BugSummaryState + Send + Sync>;
+
+/// Cancel a background `/bug` summary (Escape during the wait, or a teardown):
+/// the worker must not stage or leave a bundle behind after this (gh #411).
+pub type CancelBugSummary = Arc<dyn Fn() + Send + Sync>;
 
 /// Which extensions draw in a region: the CLI's view over the registry
 /// (ADR-0003's pull model - the host asks, the extension answers).
@@ -278,10 +298,6 @@ pub type TrustApply = Arc<dyn Fn(TrustChoice) -> String + Send + Sync>;
 /// Whether the project still needs a trust decision (opens the modal at
 /// startup, Pi's `hasTrustRequiringProjectResources`).
 pub type TrustNeeded = Arc<dyn Fn() -> bool + Send + Sync>;
-
-/// `/bug`: stage a bundle and return the inspection the user reviews. The host
-/// owns the staging and the zip; the interface owns the screen and the key.
-pub type StageBug = Arc<dyn Fn() -> Result<BugReview, String> + Send + Sync>;
 
 /// Branches at a record id in place and returns the replayed chain
 /// for the transcript (gh #37, FR-UI-16); `None` when the branch

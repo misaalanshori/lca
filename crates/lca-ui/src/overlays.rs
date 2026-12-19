@@ -409,9 +409,11 @@ pub(crate) fn finish(chat: &mut Chat, kind: OverlayKind, why: Finish) -> bool {
     match kind {
         OverlayKind::BugReview => {
             if let Some(review) = chat.world.overlays.take::<BugReview>() {
-                // `false` is "the user did not approve": the host removes the
-                // staging directory. A silent `None` is the leak.
-                let _ = (review.resolve)(false);
+                // The flow's own abort ladder: an inspecting gate answers
+                // `resolve(false)` so the host removes the staging directory; a
+                // summary wait cancels its worker; the input steps have nothing on
+                // disk. A silent drop was the leak gh #636 §3 fixed.
+                chat.abort_bug_review(review);
             }
         }
         OverlayKind::McpManager => {

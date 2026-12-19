@@ -1018,9 +1018,6 @@ mod login_trail_tests;
 #[path = "chat_login_surface_tests.rs"]
 mod login_surface_tests;
 
-#[path = "chat_bug_tests.rs"]
-mod bug_tests;
-
 #[path = "chat_persona_tests.rs"]
 mod persona_tests;
 

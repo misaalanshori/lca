@@ -219,6 +219,32 @@ and file contents. `/export` strips audit-only records by default
 default export still contains the conversation — review it before
 sharing, and treat a debug log the same way.
 
+## Diagnostic bundles (`/bug`)
+
+A `/bug` bundle is written locally and never uploaded; sharing the file is the
+user's own explicit act. The credential store file is never read into any bundle
+path (only the doctor dump's presence row). A transcript-mode bundle carries the
+reporter's description, the doctor report, the session transcript (audit view),
+and `meta.json`; a summary-mode bundle replaces `session.jsonl` with a
+model-generated `summary.md`, labels itself a summary rather than a transcript,
+and contains no transcript record rows.
+
+Secret-shaped strings in the staged copy — API keys, GitHub/Slack/AWS/Google
+tokens, bearer tokens, JWTs, OAuth code/access/refresh/id tokens, JSON token
+fields, and long opaque values beside credential labels — are replaced with
+`<redacted>`. The description answers and summary are scrubbed by the same pass.
+The bundle, inspection screen and metadata report **counts and kinds** of
+redactions, never values. The session log itself is never modified: redaction
+applies only to the staged copy, and the staging directory is owner-only and
+removed on discard, write, or drop. `Escape` at any step of the interactive flow
+leaves nothing on disk.
+
+`summarize instead` sends the session transcript to the active model provider
+through the session's own completion backend and bundles only the resulting
+summary. When no model is configured or available, the flow refuses by name with
+the remedy (`/login`, `/model`, or include the transcript) instead of silently
+falling back to the transcript or writing a bundle.
+
 ## Isolation
 
 Strongest practical option first: run the agent itself inside a

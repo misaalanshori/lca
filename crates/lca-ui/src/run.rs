@@ -839,6 +839,11 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         if chat.poll_branch_summary() {
             frames.request_stream();
         }
+        // ...and a `/bug` summary started from the mode screen (gh #411): the
+        // model call runs on a host thread so the wait screen keeps painting.
+        if chat.poll_bug_summary() {
+            frames.request_stream();
+        }
         // Gh #397 slice 2: a saved custom theme file repaints without a restart.
         if chat.poll_theme_watch() {
             frames.request_stream();

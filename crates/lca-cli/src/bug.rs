@@ -7,18 +7,30 @@
 //!
 //! The flow is three steps, not one:
 //!
-//! 1. [`crate::bug::stage`] reads the session **once** and writes a scrubbed **copy** into a
-//!    private staging directory. Secret-shaped strings are replaced (see
-//!    [`crate::bug_redact`]), and the counts are kept.
+//! 1. [`crate::bug::stage_with`] reads the session **once** and writes a scrubbed
+//!    **copy** into a private staging directory. Secret-shaped strings are
+//!    replaced (see [`crate::bug_redact`]), and the counts are kept. The reporter's
+//!    description lands in `report.txt`'s header.
 //! 2. [`crate::bug::Plan::inspection`] renders what the user is about to share: the staged
-//!    path, each file with its size, and what was scrubbed - by count and kind,
-//!    never the value. It reads nothing, so showing it costs no I/O.
+//!    path, each file with its size, the session record count, and what was
+//!    scrubbed - by count and kind, never the value. It reads nothing, so showing
+//!    it costs no I/O.
 //! 3. [`crate::bug::write`] produces the zip, or [`crate::bug::discard`] removes the staging directory
 //!    entirely.
 //!
 //! **The user's session log is never touched.** Redaction applies to the staged
 //! copy, so the log is byte-identical afterwards - the tempting implementation
 //! scrubs in place and destroys the user's own history.
+//!
+//! # Summary instead of transcript (gh #411)
+//!
+//! When the transcript is proprietary, [`crate::bug::summarize`] asks the
+//! session's own completion backend for a model-generated summary and
+//! [`crate::bug::stage_summary_with`] stages that instead of `session.jsonl`. The
+//! report, `meta.json`, the inner file name and the zip name all say it is a
+//! summary, not a transcript, and no transcript record rows are written. With no
+//! model configured or available it refuses instead of silently falling back to
+//! the transcript.
 //!
 //! # The trust foundation this keeps
 //!
@@ -31,8 +43,21 @@ use std::path::{Path, PathBuf};
 
 use crate::bug_redact::{self, Scrubbed};
 
-/// The file names inside the bundle, in the order they are listed.
-const FILES: [&str; 3] = ["report.txt", "session.jsonl", "meta.json"];
+/// What the reporter said happened and what they expected (gh #411).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Description {
+    /// The answer to "What happened?".
+    pub what_happened: String,
+    /// The answer to "What did you expect?".
+    pub expected: String,
+}
+
+/// Whether the bundle carries the scrubbed transcript or a model summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Transcript,
+    Summary,
+}
 
 /// A staged bundle, waiting for the user's decision.
 ///
@@ -52,6 +77,10 @@ pub struct Plan {
     /// How many times this plan read the session. One, always - the row that
     /// pins the inspection costs no extra I/O asserts on it.
     reads: usize,
+    /// How many session records the bundle covers (included or summarized).
+    records: usize,
+    /// Transcript or summary mode: decides file names and inspection wording.
+    kind: Kind,
 }
 
 impl Plan {
@@ -70,6 +99,18 @@ impl Plan {
         &self.out
     }
 
+    /// How many session records this bundle covers (included in the transcript
+    /// or summarized in the summary mode).
+    pub fn records(&self) -> usize {
+        self.records
+    }
+
+    /// Whether this bundle carries a model-generated summary instead of the
+    /// transcript.
+    pub fn is_summary(&self) -> bool {
+        self.kind == Kind::Summary
+    }
+
     /// What the user is about to share, as text for the inspection screen.
     ///
     /// Reads nothing: every figure comes from the plan. The scrub summary names
@@ -78,15 +119,22 @@ impl Plan {
     pub fn inspection(&self) -> String {
         let mut out = String::from("This bundle will contain:\n");
         for (name, size) in &self.files {
-            out.push_str(&format!("  {name:<16} {size} bytes\n"));
+            out.push_str(&format!("  {name:<18} {size} bytes\n"));
         }
+        out.push_str(&format!("session records: {}\n", self.records));
         out.push_str(&format!("\nstaged at: {}\n", self.staging.display()));
         out.push_str(&format!("zip will be: {}\n", self.out.display()));
         out.push_str(&format!("{}\n", self.scrubbed.summary()));
-        out.push_str(
-            "\nThe transcript is a scrubbed copy; your own session log is unchanged. \
-             Nothing is uploaded - sharing the file is your own next step.",
-        );
+        match self.kind {
+            Kind::Transcript => out.push_str(
+                "\nThe transcript is a scrubbed copy; your own session log is unchanged. \
+                 Nothing is uploaded - sharing the file is your own next step.",
+            ),
+            Kind::Summary => out.push_str(
+                "\nThis is a model-generated summary, not the transcript; the bundle contains \
+                 no transcript rows. Nothing is uploaded - sharing the file is your own next step.",
+            ),
+        }
         out
     }
 }
@@ -121,23 +169,50 @@ pub struct Written {
 /// Read the session once, write a scrubbed copy into a private staging directory,
 /// and return the plan. Nothing user-visible is produced and nothing has left the
 /// machine.
+///
+/// The one-shot `lca bug` spelling has no interactive prompt, so the description
+/// is empty; `/bug` uses [`stage_with`] so the reporter's answers land in the
+/// report header.
 pub fn stage(
     data_dir: &Path,
     cwd: &Path,
     session_id: Option<&str>,
     out_dir: &Path,
 ) -> Result<Plan, String> {
+    stage_with(data_dir, cwd, session_id, out_dir, &Description::default())
+}
+
+/// Stage a transcript-mode bundle with the reporter's description in the report
+/// header (gh #411).
+pub fn stage_with(
+    data_dir: &Path,
+    cwd: &Path,
+    session_id: Option<&str>,
+    out_dir: &Path,
+    description: &Description,
+) -> Result<Plan, String> {
     let store = lca_session::SessionStore::new(data_dir.to_path_buf());
-    let session = match session_id {
-        Some(id) => store
-            .session(cwd, id)
-            .map_err(|err| format!("cannot open the session: {err}"))?,
-        None => latest_session(&store, cwd)?,
-    };
+    let session = resolve_session(&store, cwd, session_id)?;
+    stage_session_with(&store, &session, data_dir, cwd, out_dir, description)
+}
+
+/// Stage a transcript-mode bundle for a session **handle** the caller already
+/// holds (gh #411): the interactive interface's current session may still be a
+/// lazy pending handle with no directory yet, which `SessionStore::session`
+/// cannot look up by id but `read_with` treats as an empty root.
+pub fn stage_session_with(
+    store: &lca_session::SessionStore,
+    session: &lca_session::Session,
+    data_dir: &Path,
+    cwd: &Path,
+    out_dir: &Path,
+    description: &Description,
+) -> Result<Plan, String> {
     let records = store
-        .read_with(&session, lca_session::ViewMode::Audit)
+        .read_with(session, lca_session::ViewMode::Audit)
         .map_err(|err| format!("cannot read the session: {err}"))?
         .records;
+    let record_count = records.len();
 
     // The transcript, record by record: each record is serialized and then
     // scrubbed, so a secret split across two records' JSON cannot slip through a
@@ -153,34 +228,277 @@ pub fn stage(
         scrubbed.merge(found);
     }
 
+    let what = redact_field(&description.what_happened, &mut scrubbed);
+    let expected = redact_field(&description.expected, &mut scrubbed);
     // The body bytes, scrubbed too: the doctor dump can carry a configured base
     // URL with an embedded credential, and `meta.json` is generated here.
-    let report = crate::doctor::report(data_dir, cwd);
-    let (report, report_found) = bug_redact::redact(&report);
-    scrubbed.merge(report_found);
+    let doctor = crate::doctor::report(data_dir, cwd);
+    let (doctor, doctor_found) = bug_redact::redact(&doctor);
+    scrubbed.merge(doctor_found);
 
-    let meta = serde_json::json!({
-        "lca": crate::version_text(),
-        "platform": std::env::consts::OS,
-        "created_ms": lca_session::now_ms(),
-        "session": session.id(),
-        "scrubbed": scrubbed.total(),
-    });
-    let meta = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&meta).unwrap_or_default()
+    let report = report_text(
+        &what,
+        &expected,
+        Kind::Transcript,
+        session.id(),
+        record_count,
+        &scrubbed,
+        &doctor,
     );
-
-    let bodies: [(&'static str, String); 3] = [
+    let meta = meta_json(session.id(), Kind::Transcript, record_count, &scrubbed);
+    let bodies: Vec<(&'static str, String)> = vec![
         ("report.txt", report),
         ("session.jsonl", jsonl),
         ("meta.json", meta),
     ];
-    let stamp = session.id();
-    let out = out_dir.join(format!("lca-bug-{stamp}.zip"));
+    let out = out_dir.join(format!("lca-bug-{}.zip", session.id()));
+    stage_bodies(out, bodies, scrubbed, record_count, Kind::Transcript)
+}
 
+/// Stage a summary-mode bundle: `summary.md` replaces `session.jsonl`, and the
+/// report, `meta.json` and zip filename all say summary, not transcript (gh #411).
+///
+/// `summary` is the model's answer from [`summarize`]; it is scrubbed too, because
+/// a model can echo a credential it saw in the transcript.
+pub fn stage_summary_with(
+    data_dir: &Path,
+    cwd: &Path,
+    session_id: Option<&str>,
+    out_dir: &Path,
+    description: &Description,
+    summary: &str,
+) -> Result<Plan, String> {
+    let store = lca_session::SessionStore::new(data_dir.to_path_buf());
+    let session = resolve_session(&store, cwd, session_id)?;
+    stage_summary_session_with(
+        &store,
+        &session,
+        data_dir,
+        cwd,
+        out_dir,
+        description,
+        summary,
+    )
+}
+
+/// Stage a summary-mode bundle for a session handle the caller already holds.
+pub fn stage_summary_session_with(
+    store: &lca_session::SessionStore,
+    session: &lca_session::Session,
+    data_dir: &Path,
+    cwd: &Path,
+    out_dir: &Path,
+    description: &Description,
+    summary: &str,
+) -> Result<Plan, String> {
+    let records = store
+        .read_with(session, lca_session::ViewMode::Audit)
+        .map_err(|err| format!("cannot read the session: {err}"))?
+        .records;
+    let record_count = records.len();
+
+    let mut scrubbed = Scrubbed::default();
+    let what = redact_field(&description.what_happened, &mut scrubbed);
+    let expected = redact_field(&description.expected, &mut scrubbed);
+    let (summary, summary_found) = bug_redact::redact(summary);
+    scrubbed.merge(summary_found);
+    let doctor = crate::doctor::report(data_dir, cwd);
+    let (doctor, doctor_found) = bug_redact::redact(&doctor);
+    scrubbed.merge(doctor_found);
+
+    let report = report_text(
+        &what,
+        &expected,
+        Kind::Summary,
+        session.id(),
+        record_count,
+        &scrubbed,
+        &doctor,
+    );
+    let summary_file = format!(
+        "# Model-generated summary (not a transcript)\n\n\
+         This file is a model-generated summary of the session; it is not the session\n\
+         transcript. No transcript record rows are included in this bundle.\n\n{}\n",
+        summary.trim()
+    );
+    let meta = meta_json(session.id(), Kind::Summary, record_count, &scrubbed);
+    let bodies: Vec<(&'static str, String)> = vec![
+        ("report.txt", report),
+        ("summary.md", summary_file),
+        ("meta.json", meta),
+    ];
+    let out = out_dir.join(format!("lca-bug-{}-summary.zip", session.id()));
+    stage_bodies(out, bodies, scrubbed, record_count, Kind::Summary)
+}
+
+/// Ask the session's own completion backend for a model-generated summary of the
+/// conversation, for the summary-mode bundle (gh #411).
+///
+/// This reuses the session's `CompletionBackend` - the same provider handle
+/// `/compact` and `/handoff` call - so there is no second model client and no
+/// extra credential read. With no model or no backend it refuses by name with the
+/// remedy; it never falls back to sending the transcript.
+pub fn summarize(
+    data_dir: &Path,
+    cwd: &Path,
+    session_id: Option<&str>,
+    description: &Description,
+    backend: Option<&dyn lca_tools::CompletionBackend>,
+) -> Result<String, String> {
+    let Some(backend) = backend else {
+        return Err(no_model_remedy("no model is configured"));
+    };
+    let store = lca_session::SessionStore::new(data_dir.to_path_buf());
+    let session = resolve_session(&store, cwd, session_id)?;
+    summarize_session(&store, &session, description, Some(backend))
+}
+
+/// Ask the session's completion backend for a summary of a session handle the
+/// caller already holds (gh #411): the same seam as [`summarize`], without the
+/// id lookup that a lazy pending session cannot satisfy.
+pub fn summarize_session(
+    store: &lca_session::SessionStore,
+    session: &lca_session::Session,
+    description: &Description,
+    backend: Option<&dyn lca_tools::CompletionBackend>,
+) -> Result<String, String> {
+    let Some(backend) = backend else {
+        return Err(no_model_remedy("no model is configured"));
+    };
+    let records = store
+        .read_with(session, lca_session::ViewMode::Display)
+        .map_err(|err| format!("cannot read the session: {err}"))?
+        .records;
+    if records.is_empty() {
+        return Err(
+            "this session has no records to summarize; include the transcript instead".to_string(),
+        );
+    }
+    let mut transcript = String::new();
+    for record in &records {
+        let line = serde_json::to_string(record)
+            .map_err(|err| format!("cannot serialize the session: {err}"))?;
+        let capped: String = line.chars().take(4000).collect();
+        transcript.push_str(&capped);
+        transcript.push('\n');
+    }
+    let prompt = format!(
+        "Write a concise, factual summary of this LCA coding-agent session for a bug \n\
+         report. Preserve the goal, what went wrong, key decisions, file paths, errors \n\
+         and the next step. Do not include secrets or credentials. Reply with the \n\
+         summary only.\n\nWhat happened: {}\nWhat was expected: {}\n\n\
+         Session transcript (oldest first, JSONL records):\n{}",
+        description.what_happened.trim(),
+        description.expected.trim(),
+        transcript
+    );
+    let messages = vec![lca_protocol::ChatMessage::text(
+        lca_protocol::MessageRole::User,
+        prompt,
+    )];
+    let result = backend.complete(&messages);
+    // Drain the session backend's usage: this call is not a turn or a compaction
+    // record, and leaving usage behind would fold it into the next `/compact`.
+    let _ = backend.take_usage();
+    let (text, _usage) = result.map_err(|err| match err {
+        lca_tools::CompletionError::NoProvider => no_model_remedy("no model is available"),
+        other => format!(
+            "the model call failed: {other}; check /login or /model, or include the transcript instead"
+        ),
+    })?;
+    let summary = text.trim();
+    if summary.is_empty() {
+        return Err(
+            "the model returned an empty summary; try again or include the transcript instead"
+                .to_string(),
+        );
+    }
+    Ok(summary.to_string())
+}
+
+/// The one refusal wording when the summary alternative has no model.
+fn no_model_remedy(why: &str) -> String {
+    format!(
+        "cannot summarize instead: {why} - run /login to sign in or /model to pick a model, \
+         or include the transcript instead"
+    )
+}
+
+fn resolve_session(
+    store: &lca_session::SessionStore,
+    cwd: &Path,
+    session_id: Option<&str>,
+) -> Result<lca_session::Session, String> {
+    match session_id {
+        Some(id) => store
+            .session(cwd, id)
+            .map_err(|err| format!("cannot open the session: {err}")),
+        None => latest_session(store, cwd),
+    }
+}
+
+fn redact_field(text: &str, scrubbed: &mut Scrubbed) -> String {
+    let (clean, found) = bug_redact::redact(text.trim());
+    scrubbed.merge(found);
+    clean
+}
+
+fn report_text(
+    what: &str,
+    expected: &str,
+    kind: Kind,
+    session_id: &str,
+    records: usize,
+    scrubbed: &Scrubbed,
+    doctor: &str,
+) -> String {
+    let mode = match kind {
+        Kind::Transcript => "transcript (scrubbed copy; not uploaded)",
+        Kind::Summary => "summary (model-generated summary, NOT a transcript; no transcript rows)",
+    };
+    format!(
+        "Bug report\n\
+         what happened: {what}\n\
+         what did you expect: {expected}\n\n\
+         mode: {mode}\n\
+         session: {session_id}\n\
+         session records: {records}\n\
+         {}\n\n------------------------------------------------------------\n\
+         {doctor}",
+        scrubbed.summary()
+    )
+}
+
+fn meta_json(session_id: &str, kind: Kind, records: usize, scrubbed: &Scrubbed) -> String {
+    let meta = serde_json::json!({
+        "lca": crate::version_text(),
+        "platform": std::env::consts::OS,
+        "created_ms": lca_session::now_ms(),
+        "session": session_id,
+        "mode": match kind {
+            Kind::Transcript => "transcript",
+            Kind::Summary => "summary",
+        },
+        "transcript": kind == Kind::Transcript,
+        "summary": kind == Kind::Summary,
+        "records": records,
+        "scrubbed": scrubbed.total(),
+    });
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&meta).unwrap_or_default()
+    )
+}
+
+fn stage_bodies(
+    out: PathBuf,
+    bodies: Vec<(&'static str, String)>,
+    scrubbed: Scrubbed,
+    records: usize,
+    kind: Kind,
+) -> Result<Plan, String> {
     // A private staging directory: the owner-only tempdir, not a predictable path
-    // in a shared `/tmp`, because this holds a transcript.
+    // in a shared `/tmp`, because this holds a transcript (or its summary).
     let staging = staging_dir()?;
     let mut files = Vec::with_capacity(bodies.len());
     for (name, body) in &bodies {
@@ -212,6 +530,8 @@ pub fn stage(
         scrubbed,
         out,
         reads: 1,
+        records,
+        kind,
     })
 }
 
@@ -259,12 +579,12 @@ fn write_zip(plan: &Plan, out: &Path) -> Result<PathBuf, String> {
         std::fs::File::create(out).map_err(|err| format!("cannot write the bundle: {err}"))?;
     let mut writer = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default();
-    for name in FILES {
+    for (name, _) in &plan.files {
         let path = plan.staging.join(name);
         let bytes =
             std::fs::read(&path).map_err(|err| format!("cannot read the staged {name}: {err}"))?;
         writer
-            .start_file(name, options)
+            .start_file(*name, options)
             .map_err(|err| format!("cannot zip {name}: {err}"))?;
         writer
             .write_all(&bytes)
@@ -492,6 +812,45 @@ mod tests {
             staging.display()
         );
     }
+}
+
+// Verifies: gh #411 - `/bug` works on a fresh session that has not written a
+// single record yet. The interface holds a lazy pending handle with no directory;
+// looking it up by id fails, while staging from the handle treats it as an empty
+// session and writes a valid bundle.
+#[test]
+fn stage_session_with_builds_a_bundle_for_a_lazy_pending_session() {
+    let root = lca_testkit::scratch_path("lca-bug-pending");
+    let _ = std::fs::remove_dir_all(&root);
+    let data = root.join("data");
+    let project = root.join("project");
+    std::fs::create_dir_all(&data).expect("mkdir data");
+    std::fs::create_dir_all(&project).expect("mkdir project");
+    let store = lca_session::SessionStore::new(data.clone());
+    let session = store.new_pending(&project, "fresh");
+    assert!(
+        store.session(&project, session.id()).is_err(),
+        "a pending session has no meta.json to look up by id yet"
+    );
+    let plan = stage_session_with(
+        &store,
+        &session,
+        &data,
+        &project,
+        &root,
+        &Description::default(),
+    )
+    .expect("staging from the live session handle works before the first turn");
+    assert_eq!(
+        plan.records(),
+        0,
+        "an unmaterialized session has no records"
+    );
+    let written = write(&plan).expect("write");
+    assert!(
+        written.path.is_file(),
+        "the empty-session bundle is written"
+    );
 }
 
 // Verifies: two bundles built in the same process never share a staging

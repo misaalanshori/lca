@@ -56,10 +56,11 @@ of them are forms, so their whole box is chrome and the keys are the interface.
 ## One frame for every modal, and one `finish()` (gh #407 §4.6)
 
 Every dialog - the permission question, a secret prompt, a host `confirm`, each
-list picker, the wizard, the `/bug` review, the MCP manager, install consent, the
+list picker, the wizard, the `/bug` flow (description fields, transcript-or-summary
+choice, summary wait, inspection gate), the MCP manager, install consent, and the
 modal editor - is drawn by **one painter**, and the parts are the frame's, not the
-caller's. A dialog that wants a body writes a body; it cannot choose different
-chrome. In the order a reader scans them:
+caller's. `Escape` cancels the `/bug` flow at any step and leaves nothing on disk.
+A dialog that wants a body writes a body; it cannot choose different chrome. In the order a reader scans them:
 
 1. **the top rule** - the box opens here;
 2. **the title**, in the top rule's left tail;

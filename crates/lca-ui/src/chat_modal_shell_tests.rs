@@ -175,11 +175,13 @@ fn login_waiting(chat: &mut Chat) {
 }
 
 fn bug_review(chat: &mut Chat) {
-    chat.world.overlays.set(BugReview {
-        inspection: "session.jsonl  1.2 KiB".into(),
-        destination: "/tmp/bundle".into(),
-        resolve: std::sync::Arc::new(|_| "staged".to_string()),
-    });
+    chat.world
+        .overlays
+        .set(BugReview::inspecting(crate::state::BugInspection {
+            inspection: "session.jsonl  1.2 KiB".into(),
+            destination: "/tmp/bundle".into(),
+            resolve: std::sync::Arc::new(|_| "staged".to_string()),
+        }));
 }
 
 fn command_confirm(chat: &mut Chat) {

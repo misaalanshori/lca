@@ -4,7 +4,7 @@
 
 use super::chat::Chat;
 use crate::state::Action;
-use crate::state::{BugReview, CommandConfirm, GrantPrompt, SwitchPrompt};
+use crate::state::{CommandConfirm, GrantPrompt, SwitchPrompt};
 
 impl Chat {
     /// The ad hoc `net` grant confirm, while open.
@@ -23,33 +23,6 @@ impl Chat {
             }
             _ => {
                 self.world.overlays.set(prompt);
-            }
-        }
-        Some(Action::Continue)
-    }
-
-    /// The `/bug` inspection screen, while open (gh #411 gap 2).
-    ///
-    /// The inspection **is** the gate: nothing is zipped until the user says so.
-    /// `y`/Enter confirms, `n`/Escape cancels, and any other key keeps the screen
-    /// up rather than guessing - the whole point is that the user reads it.
-    /// Cancelling routes to the host's resolve with `false`, which removes the
-    /// staging directory; a half-written bundle left in `/tmp` is exactly the
-    /// accident this prevents.
-    pub(super) fn handle_bug_review(&mut self, key: Option<&str>) -> Option<Action> {
-        let review = self.world.overlays.take::<BugReview>()?;
-        match key {
-            Some("y" | "Y" | "enter") => {
-                let notice = (review.resolve)(true);
-                self.say(crate::state::sanitize_block(&notice));
-            }
-            Some("n" | "N" | "escape") => {
-                let notice = (review.resolve)(false);
-                self.say(crate::state::sanitize_block(&notice));
-            }
-            // Every other key keeps the screen up: the user is reading it.
-            _ => {
-                self.world.overlays.set(review);
             }
         }
         Some(Action::Continue)

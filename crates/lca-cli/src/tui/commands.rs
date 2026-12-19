@@ -868,7 +868,17 @@ impl Ui {
     /// non-interactive host uses: the same scrub, no gate.
     fn command_bug(self: &Arc<Self>) -> CommandEffect {
         let session = self.session();
-        match crate::bug::bundle(&crate::data_dir(), &self.cwd, Some(session.id()), &self.cwd) {
+        let data = crate::data_dir();
+        let result = crate::bug::stage_session_with(
+            &self.store,
+            &session,
+            &data,
+            &self.cwd,
+            &self.cwd,
+            &crate::bug::Description::default(),
+        )
+        .and_then(|plan| crate::bug::write(&plan).map(|written| written.path));
+        match result {
             Ok(path) => CommandEffect::ShowWidget(format!(
                 "wrote {} (scrubbed; contains the transcript - share it explicitly)",
                 path.display()

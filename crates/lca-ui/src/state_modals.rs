@@ -72,6 +72,15 @@ pub struct GrantPrompt {
     pub prompt: String,
 }
 
+/// The reporter's answers to the two `/bug` questions (gh #411).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BugDescription {
+    /// The answer to "What happened?".
+    pub what_happened: String,
+    /// The answer to "What did you expect?".
+    pub expected: String,
+}
+
 /// A staged `/bug` bundle waiting for the user to inspect and confirm (gh #411
 /// gap 2).
 ///
@@ -80,10 +89,12 @@ pub struct GrantPrompt {
 /// screen, the confirm, and the cancel all read one already-built artifact, so
 /// showing the user what they are about to share costs no extra I/O - and it
 /// cannot drift from what actually gets written.
-pub struct BugReview {
+#[derive(Clone)]
+pub struct BugInspection {
     /// What the user is about to share: file list with sizes, the staged path,
-    /// and the scrub summary. Rendered by the host from the staged plan, so the
-    /// screen costs no I/O and cannot drift from what will be written.
+    /// the record count and the scrub summary. Rendered by the host from the
+    /// staged plan, so the screen costs no I/O and cannot drift from what will
+    /// be written.
     pub inspection: String,
     /// Where the zip will land, to name it after the write.
     pub destination: String,
@@ -91,6 +102,68 @@ pub struct BugReview {
     /// notice, `false` discards it. The UI owns no zip logic and never sees a
     /// secret - it holds a string and a decision.
     pub resolve: BugResolve,
+}
+
+/// One step of the interactive `/bug` flow (gh #411).
+pub enum BugStep {
+    /// Ask "What happened?" in a plain single-line field.
+    WhatHappened,
+    /// Ask "What did you expect?" in a plain single-line field.
+    Expected,
+    /// Offer the transcript or the model-summary alternative.
+    ChooseMode,
+    /// A model-generated summary is being written on the host's worker.
+    Summarizing,
+    /// Show the staged bundle and wait for the confirm/cancel key.
+    Inspecting(BugInspection),
+}
+
+/// The `/bug` flow overlay: description inputs, the transcript/summary choice,
+/// the background-summary wait, and the inspection gate (gh #411).
+///
+/// One surface rather than separate overlays, so every step keeps the answers the
+/// reporter already typed and a single `Escape` ladder cancels the whole flow
+/// without leaving a staged copy behind.
+pub struct BugReview {
+    /// Where the flow is now.
+    pub step: BugStep,
+    /// The answer to "What happened?" so far.
+    pub what_happened: String,
+    /// The answer to "What did you expect?" so far.
+    pub expected: String,
+    /// The last summary refusal/failure, shown on the mode screen next to the
+    /// remedy (never a silent fallback to sending the transcript).
+    pub error: Option<String>,
+}
+
+impl BugReview {
+    /// A fresh flow at the first question, with both answers empty.
+    pub fn describe() -> BugReview {
+        BugReview {
+            step: BugStep::WhatHappened,
+            what_happened: String::new(),
+            expected: String::new(),
+            error: None,
+        }
+    }
+
+    /// The flow stopped at a staged bundle's inspection gate.
+    pub fn inspecting(inspection: BugInspection) -> BugReview {
+        BugReview {
+            step: BugStep::Inspecting(inspection),
+            what_happened: String::new(),
+            expected: String::new(),
+            error: None,
+        }
+    }
+
+    /// The answers collected so far, for the host seam.
+    pub fn description(&self) -> BugDescription {
+        BugDescription {
+            what_happened: self.what_happened.clone(),
+            expected: self.expected.clone(),
+        }
+    }
 }
 
 /// A yes/no confirm for switching to a freshly signed-in provider.

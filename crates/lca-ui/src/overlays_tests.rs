@@ -481,14 +481,16 @@ fn closing_a_tab_runs_every_overlay_handler() {
     let cancelled_login = Arc::new(AtomicBool::new(false));
 
     let resolved_for_hook = resolved.clone();
-    chat.world.overlays.set(crate::state::BugReview {
-        inspection: String::new(),
-        destination: String::new(),
-        resolve: Arc::new(move |approved: bool| {
-            resolved_for_hook.store(usize::from(approved), Ordering::SeqCst);
-            "bundle discarded".to_string()
-        }),
-    });
+    chat.world.overlays.set(crate::state::BugReview::inspecting(
+        crate::state::BugInspection {
+            inspection: String::new(),
+            destination: String::new(),
+            resolve: Arc::new(move |approved: bool| {
+                resolved_for_hook.store(usize::from(approved), Ordering::SeqCst);
+                "bundle discarded".to_string()
+            }),
+        },
+    ));
     let sign_in = cancelled_sign_in.clone();
     chat.world.options.hooks.mcp_cancel_sign_in = Some(Arc::new(move |_server: &str| {
         sign_in.store(true, Ordering::SeqCst);

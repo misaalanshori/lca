@@ -157,6 +157,11 @@ fn is_opaque(ch: char) -> bool {
 /// matches inside a longer identifier too (`api_key`, `apiKey`, `x-api-key`), so a
 /// key written in any of those forms is caught.
 const LABELS: &[&str] = &[
+    "refresh_token",
+    "access_token",
+    "id_token",
+    "client_secret",
+    "x-api-key",
     "api_key",
     "apikey",
     "api-key",
@@ -353,5 +358,25 @@ mod tests {
             "{}",
             scrubbed.summary()
         );
+    }
+
+    // Verifies: gh #411 - JSON-shaped token fields and Authorization headers are
+    // covered too, not only query strings and bare prose.
+    #[test]
+    fn json_token_fields_and_authorization_headers_are_scrubbed() {
+        for text in [
+            r#"{"refresh_token":"DONOTUSE0123456789abcdef","id_token":"DONOTUSE0123456789abcdef"}"#,
+            r#"{"access_token": "DONOTUSE0123456789abcdef"}"#,
+            r#"{"client_secret": "DONOTUSE0123456789abcdef"}"#,
+            r#"{"x-api-key": "DONOTUSE0123456789abcdef"}"#,
+            "Authorization: Bearer DONOTUSE.abcdefghijklmnopqrstuvwxyz012345",
+        ] {
+            let (out, scrubbed) = redact(text);
+            assert!(
+                !out.contains("DONOTUSE"),
+                "the credential is gone from {text:?}: {out:?}"
+            );
+            assert!(scrubbed.total() >= 1, "and counted in {text:?}");
+        }
     }
 }

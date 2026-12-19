@@ -31,7 +31,7 @@ use crate::chat_mcp::McpManager;
 use crate::chat_pickers::{ModelPicker, SettingsPicker};
 use crate::chat_tree::TreePicker;
 use crate::resume::ResumePicker;
-use crate::state::{DialogModal, SecretPrompt};
+use crate::state::{BugReview, BugStep, DialogModal, SecretPrompt};
 
 /// Whether the caret is painted, from the two facts that decide it (gh #371
 /// bug 4).
@@ -80,6 +80,8 @@ pub enum Field {
     McpRedirect,
     /// The `Ctrl+R` transcript search readout.
     TranscriptSearch,
+    /// A `/bug` description input (`What happened?` / `What did you expect?`, gh #411).
+    BugInput,
 }
 
 impl Field {
@@ -96,6 +98,7 @@ impl Field {
             Field::Secret => OverlayKind::Secret,
             Field::DialogInput | Field::DialogSelect | Field::DialogWrite => OverlayKind::Dialog,
             Field::McpRedirect => OverlayKind::McpManager,
+            Field::BugInput => OverlayKind::BugReview,
             // The transcript search is a dock readout, not a stacked surface;
             // its focus never travels through the overlay baton.
             Field::TranscriptSearch => OverlayKind::Search,
@@ -320,6 +323,11 @@ impl Chat {
         }
         if self.world.overlays.has::<SecretPrompt>() {
             return Some(Field::Secret);
+        }
+        if let Some(review) = self.world.overlays.get::<BugReview>()
+            && matches!(review.step, BugStep::WhatHappened | BugStep::Expected)
+        {
+            return Some(Field::BugInput);
         }
         None
     }

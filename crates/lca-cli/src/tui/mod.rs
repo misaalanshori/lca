@@ -24,6 +24,8 @@ mod attach;
 mod cells;
 // Gh #601: the `/tree` `s` key's host side (start + poll).
 mod branch_summary;
+// Gh #411: the `/bug` summary alternative's host worker.
+mod bug;
 mod clipboard;
 mod close;
 mod commands;
@@ -343,6 +345,12 @@ pub(crate) struct Ui {
     /// The background `/tree` branch summary's state (gh #601): the same shape
     /// one verb over, because that call is a model round-trip too.
     branch_summary_state: Arc<Mutex<lca_ui::BranchSummaryState>>,
+    /// The background `/bug` summary alternative's state (gh #411), polled by
+    /// the interface so the wait screen stays responsive.
+    bug_summary_state: Arc<Mutex<lca_ui::BugSummaryState>>,
+    /// Generation counter for `/bug` summary cancellation (Escape/teardown):
+    /// a worker whose ticket moved drops its result and staged plan.
+    bug_summary_generation: Arc<std::sync::atomic::AtomicU64>,
     /// #227: a finished background install's notice, taken once by
     /// the interface's `poll_install` hook.
     hub_install: Arc<Mutex<hub::InstallSlot>>,
@@ -922,6 +930,8 @@ impl Ui {
             compact_state: Arc::new(Mutex::new(lca_ui::CompactState::Idle)),
             session_stream: Arc::new(Mutex::new(None)),
             branch_summary_state: Arc::new(Mutex::new(lca_ui::BranchSummaryState::Idle)),
+            bug_summary_state: Arc::new(Mutex::new(lca_ui::BugSummaryState::Idle)),
+            bug_summary_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             hub_install: Arc::new(Mutex::new(hub::InstallSlot::default())),
             login_handle: Arc::new(Mutex::new(None)),
             login_manual_offered: Arc::new(Mutex::new(false)),

@@ -13,7 +13,7 @@ use super::render::side_panel;
 use crate::overlays::ExtensionModal;
 use crate::render::{DialogShell, overlay_box, overlay_box_shell};
 use crate::state::GrantPrompt;
-use crate::state::{BugReview, CommandConfirm, SwitchPrompt};
+use crate::state::{BugReview, BugStep, CommandConfirm, SwitchPrompt};
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
 /// The permission question's action compass: the four answers, always in this
@@ -308,22 +308,127 @@ impl Chat {
                 &body,
             );
         } else if let Some(review) = self.world.overlays.get::<BugReview>() {
-            // Gh #411 gap 2: the inspection is the gate. The body is the host's
-            // rendered summary (file list, sizes, scrub counts), so the screen
-            // never re-reads the session and cannot drift from what will be
-            // written.
-            let body: Vec<String> = review.inspection.lines().map(str::to_string).collect();
-            self.shell_box(
-                viewport,
-                width,
-                height,
-                DialogShell {
-                    title: "bug bundle - review before sharing",
-                    legend: Some("y write the bundle · n cancel · esc cancel"),
-                    ..DialogShell::default()
-                },
-                &body,
-            );
+            // Gh #411: one flow, five screens. The input steps use the same
+            // single-line field + caret as the login fields; the mode screen
+            // offers the summary alternative; the inspection is the gate and
+            // its body is the host's rendered summary (file list, sizes, record
+            // count, scrub counts), so the screen never re-reads the session and
+            // cannot drift from what will be written.
+            match &review.step {
+                BugStep::WhatHappened => {
+                    let body = vec![
+                        "What went wrong? Describe what you saw.".to_string(),
+                        String::new(),
+                        self.caret_row(
+                            "  > ",
+                            &review.what_happened,
+                            "(describe what happened)",
+                            crate::chat_focus::Field::BugInput,
+                        ),
+                    ];
+                    self.shell_box(
+                        viewport,
+                        width,
+                        height,
+                        DialogShell {
+                            title: "bug report - what happened?",
+                            legend: Some("enter next · esc cancels the report"),
+                            ..DialogShell::default()
+                        },
+                        &body,
+                    );
+                }
+                BugStep::Expected => {
+                    let happened = if review.what_happened.is_empty() {
+                        "(not provided)"
+                    } else {
+                        review.what_happened.as_str()
+                    };
+                    let body = vec![
+                        format!("What happened: {happened}"),
+                        String::new(),
+                        "What did you expect?".to_string(),
+                        self.caret_row(
+                            "  > ",
+                            &review.expected,
+                            "(describe what you expected)",
+                            crate::chat_focus::Field::BugInput,
+                        ),
+                    ];
+                    self.shell_box(
+                        viewport,
+                        width,
+                        height,
+                        DialogShell {
+                            title: "bug report - what did you expect?",
+                            legend: Some("enter next · esc cancels the report"),
+                            ..DialogShell::default()
+                        },
+                        &body,
+                    );
+                }
+                BugStep::ChooseMode => {
+                    let mut body = vec![
+                        "Include the session transcript, or write a summary instead?".to_string(),
+                        String::new(),
+                        "Transcript: full detail, scrubbed before staging.".to_string(),
+                        "Summarize instead: sends the transcript to the active model provider."
+                            .to_string(),
+                        "Only the generated summary is bundled - no transcript rows.".to_string(),
+                    ];
+                    if let Some(error) = &review.error {
+                        body.push(String::new());
+                        body.push(format!("Refused: {error}"));
+                    }
+                    self.shell_box(
+                        viewport,
+                        width,
+                        height,
+                        DialogShell {
+                            title: "bug bundle - include transcript or summarize?",
+                            legend: Some(
+                                "enter include transcript · s summarize instead · esc cancels",
+                            ),
+                            ..DialogShell::default()
+                        },
+                        &body,
+                    );
+                }
+                BugStep::Summarizing => {
+                    let body = vec![
+                        "Writing a summary with the current model...".to_string(),
+                        String::new(),
+                        "The transcript goes to the active model provider; only the summary is bundled."
+                            .to_string(),
+                    ];
+                    self.shell_box(
+                        viewport,
+                        width,
+                        height,
+                        DialogShell {
+                            title: "bug bundle - writing summary",
+                            legend: Some("esc cancels the report"),
+                            ..DialogShell::default()
+                        },
+                        &body,
+                    );
+                }
+                BugStep::Inspecting(inspection) => {
+                    let body: Vec<String> =
+                        inspection.inspection.lines().map(str::to_string).collect();
+                    self.shell_box(
+                        viewport,
+                        width,
+                        height,
+                        DialogShell {
+                            title: "bug bundle - review before sharing",
+                            legend: Some("y write the bundle · n cancel · esc cancel"),
+                            ..DialogShell::default()
+                        },
+                        &body,
+                    );
+                }
+            }
         } else if let Some(gate) = self.world.overlays.get::<CommandConfirm>() {
             // Gh #123: a command's question, answered like every other yes/no.
             let body = vec![gate.prompt.clone()];

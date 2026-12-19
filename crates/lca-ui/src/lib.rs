@@ -89,6 +89,8 @@ mod chat_search;
 mod chat_session_commands;
 // Gh #601: the branch-summary verb's interface half (start + poll).
 mod chat_branch_summary;
+// Gh #411: the interactive `/bug` flow (description, summary choice, inspection).
+mod chat_bug;
 mod chat_setting_cycle;
 mod chat_setting_write;
 mod chat_settings_footer;
@@ -197,8 +199,9 @@ pub use state::{
     UiOptions, UiState, display_path, sanitize_block, sanitize_text,
 };
 pub use state::{
-    BranchSummaryPoll, BranchSummaryStart, BranchSummaryState, CompactOutcome, CompactPoll,
-    CompactState,
+    BranchSummaryPoll, BranchSummaryStart, BranchSummaryState, BugDescription, BugInspection,
+    BugReview, BugStep, BugSummaryState, CancelBugSummary, CompactOutcome, CompactPoll,
+    CompactState, PollBugSummaryState, StartBugSummary,
 };
 pub use state_persona::{PersonaApply, PersonaBundle, PersonaCheck, PersonaList};
 pub use status::{CaptionOwner, WorkingCaption};

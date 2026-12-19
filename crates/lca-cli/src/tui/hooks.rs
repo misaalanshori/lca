@@ -496,42 +496,47 @@ impl Ui {
                 }))
             },
             stage_bug: {
-                // Gh #411 gaps 2 and 3: stage a **scrubbed copy**, show the user
-                // what it contains, and write only if they confirm. The closure
-                // owns the whole plan, so the interface holds a string and a
-                // decision and never sees a secret or a zip.
+                // Gh #411: stage a **scrubbed copy** of the transcript from the
+                // reporter's answers, show the user what it contains, and write
+                // only if they confirm. The closure owns the whole plan, so the
+                // interface holds a string and a decision and never sees a secret
+                // or a zip.
                 let cwd = self.cwd.clone();
-                let session = self.session().id().to_string();
-                Some(Arc::new(move || {
+                let store = self.store.clone();
+                let current_session = self.current_session.clone();
+                Some(Arc::new(move |description: &lca_ui::BugDescription| {
                     let data = crate::data_dir();
-                    let plan = crate::bug::stage(&data, &cwd, Some(&session), &cwd)
-                        .map_err(|err| format!("bug failed: {err}"))?;
-                    let inspection = plan.inspection();
-                    let destination = plan.destination().display().to_string();
-                    let plan = std::sync::Arc::new(plan);
-                    let resolve: lca_ui::state::BugResolve = {
-                        let plan = plan.clone();
-                        Arc::new(move |confirmed: bool| {
-                            if !confirmed {
-                                crate::bug::discard(&plan);
-                                return "bug bundle discarded; nothing was written".to_string();
-                            }
-                            match crate::bug::write(&plan) {
-                                Ok(written) => format!(
-                                    "wrote {} ({}); share it explicitly - nothing was uploaded",
-                                    written.path.display(),
-                                    written.scrubbed.summary()
-                                ),
-                                Err(err) => format!("bug failed: {err}"),
-                            }
-                        })
+                    let description = crate::bug::Description {
+                        what_happened: description.what_happened.clone(),
+                        expected: description.expected.clone(),
                     };
-                    Ok(lca_ui::state::BugReview {
-                        inspection,
-                        destination,
-                        resolve,
-                    })
+                    // Read the live session handle at choice time: a fresh
+                    // session is still a lazy pending handle with no directory,
+                    // which `session()` by id cannot resolve.
+                    let session = crate::lock(&current_session).clone();
+                    let plan = crate::bug::stage_session_with(
+                        &store,
+                        &session,
+                        &data,
+                        &cwd,
+                        &cwd,
+                        &description,
+                    )
+                    .map_err(|err| format!("bug failed: {err}"))?;
+                    Ok(super::bug::inspection_from_plan(plan))
                 }))
+            },
+            start_bug_summary: {
+                let (start, _, _) = self.bug_summary_hooks();
+                Some(start)
+            },
+            poll_bug_summary: {
+                let (_, poll, _) = self.bug_summary_hooks();
+                Some(poll)
+            },
+            cancel_bug_summary: {
+                let (_, _, cancel) = self.bug_summary_hooks();
+                Some(cancel)
             },
             trust_apply: {
                 let grants = self.grants.clone();
