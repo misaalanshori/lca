@@ -245,7 +245,7 @@ fn accepting_a_mid_sentence_completion_keeps_the_prose_and_inserts_once() {
     editor.accept_suggestion();
     assert_eq!(
         editor.text().replace('\\', "/"),
-        "Check @src/main.rs",
+        "Check @src/main.rs ",
         "the prose is kept and the path is inserted once"
     );
 
@@ -257,7 +257,7 @@ fn accepting_a_mid_sentence_completion_keeps_the_prose_and_inserts_once() {
     editor.accept_suggestion();
     assert_eq!(
         editor.text().replace('\\', "/"),
-        "请查看，@src/main.rs",
+        "请查看，@src/main.rs ",
         "CJK prose is kept and the path is inserted once"
     );
 
@@ -269,7 +269,7 @@ fn accepting_a_mid_sentence_completion_keeps_the_prose_and_inserts_once() {
     editor.accept_suggestion();
     assert_eq!(
         editor.text().replace('\\', "/"),
-        "(@src/main.rs",
+        "(@src/main.rs ",
         "the unclosed wrapper stays in the line and is not re-inserted"
     );
 }
@@ -343,4 +343,428 @@ fn the_fixture_base_path_is_a_path() {
     let fixture = Fixture::new("path");
     let base: &Path = &fixture.root;
     assert!(base.is_dir());
+}
+
+/// A scratch workspace containing `files` (paths relative to the root).
+fn tree(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("lca-ac-380-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (path, body) in files {
+        let full = root.join(path);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).expect("mkdir");
+        }
+        std::fs::write(full, body).expect("write");
+    }
+    root
+}
+
+fn clean(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .map(|path| path.replace('\\', "/"))
+        .collect()
+}
+
+fn item_paths(suggestions: Option<super::Suggestions>) -> Vec<String> {
+    clean(
+        suggestions
+            .map(|s| s.items.into_iter().filter_map(|i| i.description).collect())
+            .unwrap_or_default(),
+    )
+}
+
+#[test]
+fn at_file_triggers_after_whitespace_and_cjk_punctuation_but_not_inside_an_email() {
+    let fixture = Fixture::new("trigger-matrix");
+    let provider = fixture.provider();
+    for line in [
+        "Check @src/ma",
+        "(@src/ma",
+        "`@src/ma",
+        "请查看，@src/ma",
+        "请查看。@src/ma",
+        "  @src/ma",
+    ] {
+        let got = descriptions(provider.get_suggestions(line, false));
+        assert!(
+            got.iter().any(|d| d == "src/main.rs"),
+            "`{line}` completes the attachment: {got:?}"
+        );
+    }
+    for line in ["me@x.com", "user@host", "a@b.com", "查看@src/ma"] {
+        assert!(
+            provider.get_suggestions(line, false).is_none(),
+            "`{line}` is inside a word and must not open the file popup"
+        );
+    }
+}
+
+#[test]
+fn text_after_an_unclosed_wrapper_completes_and_closed_brackets_stay_in_the_path() {
+    let root = tree(
+        "wrappers",
+        &[
+            ("src/main.rs", "x"),
+            ("app/(marketing)/page.tsx", "x"),
+            ("app/[slug]/page.tsx", "x"),
+            ("(marketing)/page.tsx", "x"),
+            ("[slug]/page.tsx", "x"),
+            ("pkg/tui/editor.rs", "x"),
+        ],
+    );
+    let provider = CombinedAutocompleteProvider::new(Vec::new(), &root);
+    let unwrapped = descriptions(provider.get_suggestions("(@src/ma", false));
+    assert!(
+        unwrapped.iter().any(|d| d == "src/main.rs"),
+        "an unclosed `(` before `@` is prose: {unwrapped:?}"
+    );
+    let backticked = values(provider.get_suggestions("`pkg/tu", false));
+    assert!(
+        backticked.iter().any(|v| v == "pkg/tui/"),
+        "an unclosed backtick before a path is prose: {backticked:?}"
+    );
+    for (line, expected) in [
+        ("(marketing)/pa", "(marketing)/page.tsx"),
+        ("[slug]/pa", "[slug]/page.tsx"),
+        ("app/(marketing)/pa", "app/(marketing)/page.tsx"),
+        ("app/[slug]/pa", "app/[slug]/page.tsx"),
+        ("@(marketing)/pa", "@(marketing)/page.tsx"),
+        ("@[slug]/pa", "@[slug]/page.tsx"),
+        ("@app/(marketing)/pa", "@app/(marketing)/page.tsx"),
+        ("@app/[slug]/pa", "@app/[slug]/page.tsx"),
+    ] {
+        let got = values(provider.get_suggestions(line, false));
+        assert!(
+            got.iter().any(|v| v == expected),
+            "a closed bracket is part of the route path ({line}): {got:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn quoted_space_paths_autoquote_and_a_directory_accept_parks_inside_the_quote_without_doubling() {
+    let root = tree(
+        "quoted",
+        &[
+            ("My Docs/sub file.txt", "x"),
+            ("src/my component/part.rs", "x"),
+        ],
+    );
+    let provider = CombinedAutocompleteProvider::new(Vec::new(), &root);
+
+    let at = provider
+        .get_suggestions("Check @\"My Doc", false)
+        .expect("quoted @ completes across spaces");
+    assert_eq!(at.prefix, "@\"My Doc", "the prefix includes the quote");
+    let at_dir = at
+        .items
+        .iter()
+        .find(|item| item.label == "My Docs/")
+        .expect("the directory is offered");
+    assert_eq!(
+        at_dir.value, "@\"My Docs/\"",
+        "a space-bearing value is quoted"
+    );
+
+    let plain = provider
+        .get_suggestions("\"src/my comp", false)
+        .expect("a plain quoted path completes across spaces");
+    let plain_dir = plain
+        .items
+        .iter()
+        .find(|item| item.label == "my component/")
+        .expect("the directory is offered");
+    assert_eq!(
+        plain_dir.value, "\"src/my component/\"",
+        "the quoted prefix is preserved and the value is quoted"
+    );
+
+    let auto = provider
+        .get_suggestions("@src/my", false)
+        .expect("an unquoted query finds the space-bearing directory");
+    let auto_dir = auto
+        .items
+        .iter()
+        .find(|item| item.label == "my component/")
+        .expect("the directory is offered");
+    assert_eq!(
+        auto_dir.value, "@\"src/my component/\"",
+        "an unquoted query auto-quotes a value that needs it"
+    );
+
+    let mut editor = crate::widgets::editor::Editor::new();
+    editor.set_autocomplete(Arc::new(CombinedAutocompleteProvider::new(
+        Vec::new(),
+        &root,
+    )));
+    editor.set_text("Check @\"My Doc");
+    editor.refresh_suggestions(false);
+    editor.accept_suggestion();
+    assert_eq!(
+        editor.text(),
+        "Check @\"My Docs/\"",
+        "a directory accept carries no trailing space and parks inside the closing quote"
+    );
+    assert!(
+        editor.suggestions().is_some(),
+        "the drill inside `My Docs/` keeps the popup open"
+    );
+    editor.accept_suggestion();
+    assert_eq!(
+        editor.text(),
+        "Check @\"My Docs/sub file.txt\" ",
+        "a file inside the quoted directory dedups the existing quote, appends one space"
+    );
+    assert!(
+        editor.suggestions().is_none(),
+        "a file accept closes the popup"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn at_dir_query_scopes_to_the_directory_with_depth_length_alpha_tiebreaks() {
+    let root = tree(
+        "scoped",
+        &[
+            ("pkg/tui/ed", "x"),
+            ("pkg/tui/editor.rs", "x"),
+            ("pkg/tui/myed.rs", "x"),
+            ("pkg/tui/sub/ed", "x"),
+            ("other/ed", "x"),
+            ("other/pkg/tui/ed", "x"),
+            ("pkg/tui/aa.rs", "x"),
+            ("pkg/tui/ab.rs", "x"),
+            ("pkg/tui/abc.rs", "x"),
+            ("pkg/tui/sub/aa.rs", "x"),
+            ("pkg/tui/foo.rs", "x"),
+            ("pkg/tui/tui.rs", "x"),
+        ],
+    );
+    let provider = CombinedAutocompleteProvider::new(Vec::new(), &root);
+    let paths = item_paths(provider.get_suggestions("@pkg/tui/ed", false));
+    assert!(
+        !paths.iter().any(|p| p.starts_with("other/")),
+        "the query is scoped to pkg/tui: {paths:?}"
+    );
+    let pos = |needle: &str| {
+        paths
+            .iter()
+            .position(|p| p == needle)
+            .unwrap_or_else(|| panic!("{needle} missing from {paths:?}"))
+    };
+    assert!(
+        pos("pkg/tui/ed") < pos("pkg/tui/editor.rs")
+            && pos("pkg/tui/editor.rs") < pos("pkg/tui/myed.rs"),
+        "exact filename beats prefix beats filename substring: {paths:?}"
+    );
+    assert!(
+        pos("pkg/tui/ed") < pos("pkg/tui/sub/ed"),
+        "equal score: shallow beats deep: {paths:?}"
+    );
+
+    let shallow = item_paths(provider.get_suggestions("@pkg/tui/a", false));
+    let order: Vec<&str> = [
+        "pkg/tui/aa.rs",
+        "pkg/tui/ab.rs",
+        "pkg/tui/abc.rs",
+        "pkg/tui/sub/aa.rs",
+    ]
+    .into_iter()
+    .filter(|needle| shallow.iter().any(|p| p == needle))
+    .collect();
+    assert_eq!(
+        order,
+        vec![
+            "pkg/tui/aa.rs",
+            "pkg/tui/ab.rs",
+            "pkg/tui/abc.rs",
+            "pkg/tui/sub/aa.rs"
+        ],
+        "length breaks equal-depth ties, then alphabetical, then depth: {shallow:?}"
+    );
+
+    let ladder = item_paths(provider.get_suggestions("@tui", false));
+    assert!(
+        ladder.iter().position(|p| p == "pkg/tui/tui.rs").unwrap()
+            < ladder.iter().position(|p| p == "pkg/tui/foo.rs").unwrap(),
+        "filename substring outranks path substring: {ladder:?}"
+    );
+    assert!(
+        provider
+            .get_suggestions("@missing/ed", false)
+            .is_none_or(|s| s.items.is_empty()),
+        "a non-directory scope prefix matches nothing rather than scoping"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn multi_token_and_alphanumeric_swap_queries_match() {
+    use super::fuzzy_match_scored;
+
+    assert!(
+        fuzzy_match_scored("anth sonnet", "anthropic/claude-sonnet").matches,
+        "whitespace tokens are ANDed"
+    );
+    assert!(
+        !fuzzy_match_scored("anth banana", "anthropic/claude-sonnet").matches,
+        "every token must match"
+    );
+    assert!(
+        fuzzy_match_scored("codex52", "gpt-5.2-codex").matches,
+        "a digest/letter swap matches"
+    );
+    let swapped = fuzzy_match_scored("codex52", "gpt-5.2-codex");
+    let direct = fuzzy_match_scored("52codex", "gpt-5.2-codex");
+    assert!(
+        swapped.score > direct.score,
+        "the swapped retry carries the penalty: {swapped:?} vs {direct:?}"
+    );
+
+    let root = tree(
+        "multi",
+        &[
+            ("anthropic/claude-sonnet.rs", "x"),
+            ("openai/gpt-4o.txt", "x"),
+        ],
+    );
+    let provider = CombinedAutocompleteProvider::new(Vec::new(), &root);
+    let multi = descriptions(provider.get_suggestions("@\"anth sonnet", false));
+    assert!(
+        multi.iter().any(|d| d == "anthropic/claude-sonnet.rs"),
+        "a quoted multi-token file query matches: {multi:?}"
+    );
+    let swapped_paths = descriptions(provider.get_suggestions("@4ogpt", false));
+    assert!(
+        swapped_paths.iter().any(|d| d == "openai/gpt-4o.txt"),
+        "an alphanumeric-swapped file query matches: {swapped_paths:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn gitignored_directories_are_excluded_with_the_hardcoded_triple_as_fallback() {
+    let root = tree(
+        "gitignore",
+        &[
+            (".gitignore", "dist/\n.venv/\n"),
+            ("src/keep.rs", "x"),
+            ("dist/hidden.rs", "x"),
+            (".venv/hidden.rs", "x"),
+            ("target/hidden.rs", "x"),
+            ("node_modules/hidden.rs", "x"),
+            (".git/hidden.rs", "x"),
+        ],
+    );
+    let provider = CombinedAutocompleteProvider::new(Vec::new(), &root);
+    let paths = item_paths(provider.get_suggestions("@", false));
+    assert!(paths.iter().any(|p| p == "src/keep.rs"), "{paths:?}");
+    for hidden in [
+        "dist/hidden.rs",
+        ".venv/hidden.rs",
+        "target/hidden.rs",
+        "node_modules/hidden.rs",
+        ".git/hidden.rs",
+    ] {
+        assert!(
+            !paths.iter().any(|p| p == hidden),
+            "`{hidden}` is excluded: {paths:?}"
+        );
+    }
+
+    let fallback = tree(
+        "gitignore-fallback",
+        &[
+            ("src/keep.rs", "x"),
+            ("target/hidden.rs", "x"),
+            ("node_modules/hidden.rs", "x"),
+            (".git/hidden.rs", "x"),
+        ],
+    );
+    let provider = CombinedAutocompleteProvider::new(Vec::new(), &fallback);
+    let paths = item_paths(provider.get_suggestions("@", false));
+    assert!(paths.iter().any(|p| p == "src/keep.rs"), "{paths:?}");
+    assert!(
+        paths.iter().all(|p| !p.starts_with("target/")
+            && !p.starts_with("node_modules/")
+            && !p.starts_with(".git/")),
+        "the hardcoded triple is the fallback: {paths:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&fallback);
+}
+
+#[test]
+fn tab_on_a_directory_drills_with_the_popup_open_and_file_accept_closes_with_a_space() {
+    let root = tree("drill", &[("src/sub/file.rs", "x")]);
+    let mut editor = crate::widgets::editor::Editor::new();
+    editor.set_autocomplete(Arc::new(CombinedAutocompleteProvider::new(
+        Vec::new(),
+        &root,
+    )));
+    editor.set_text("@src/");
+    editor.refresh_suggestions(false);
+    assert!(editor.suggestions().is_some(), "the directory list opened");
+    editor.handle_key("\t");
+    assert_eq!(
+        editor.text(),
+        "@src/sub/",
+        "Tab accepts the directory with no space"
+    );
+    assert!(
+        editor.suggestions().is_some(),
+        "the popup stays open inside the accepted directory"
+    );
+    editor.handle_key("\t");
+    assert_eq!(
+        editor.text(),
+        "@src/sub/file.rs ",
+        "a file accept closes with a trailing space"
+    );
+    assert!(
+        editor.suggestions().is_none(),
+        "the popup closed on the file"
+    );
+
+    // Enter on the file does the same rather than submitting.
+    let mut with_enter = crate::widgets::editor::Editor::new();
+    with_enter.set_autocomplete(Arc::new(CombinedAutocompleteProvider::new(
+        Vec::new(),
+        &root,
+    )));
+    with_enter.set_text("@src/sub/fi");
+    with_enter.refresh_suggestions(false);
+    let event = with_enter.handle_key("\r");
+    assert!(
+        matches!(event, crate::widgets::editor::EditorEvent::Changed),
+        "Enter on a file completes and does not submit: {event:?}"
+    );
+    assert_eq!(with_enter.text(), "@src/sub/file.rs ");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn enter_on_a_slash_command_submits() {
+    let commands = vec![super::SlashCommand {
+        origin: Origin::Builtin,
+        name: "model".to_string(),
+        description: None,
+        argument_hint: None,
+        argument_completions: None,
+    }];
+    let mut editor = crate::widgets::editor::Editor::new();
+    editor.set_autocomplete(Arc::new(CombinedAutocompleteProvider::new(
+        commands,
+        std::env::temp_dir(),
+    )));
+    editor.set_text("/mo");
+    editor.refresh_suggestions(false);
+    let event = editor.handle_key("\r");
+    assert!(
+        matches!(event, crate::widgets::editor::EditorEvent::Submitted(ref text) if text.trim() == "/model"),
+        "Enter completes the slash command and submits: {event:?}"
+    );
 }

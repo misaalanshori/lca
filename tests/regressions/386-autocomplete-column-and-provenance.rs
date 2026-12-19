@@ -47,6 +47,7 @@ fn popup(items: Vec<AutocompleteItem>, width: u16) -> Vec<String> {
     editor.set_suggestions(Suggestions {
         items,
         prefix: "/".to_string(),
+        file_completion: false,
     });
     editor.render_popup(width)
 }

@@ -574,6 +574,7 @@ impl AutocompleteProvider for SingleCandidate {
                 dim: false,
             }],
             prefix: "REA".into(),
+            file_completion: false,
         })
     }
 }
@@ -612,6 +613,7 @@ fn escape_closes_the_popup_as_a_dismissal() {
             dim: false,
         }],
         prefix: "REA".into(),
+        file_completion: false,
     });
     let before = e.text();
     let event = e.handle_key("\x1b");
@@ -955,6 +957,7 @@ impl AutocompleteProvider for TenCandidates {
                 })
                 .collect(),
             prefix: String::new(),
+            file_completion: false,
         })
     }
 }

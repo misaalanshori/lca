@@ -286,6 +286,7 @@ impl TriggerChain {
                 dim: true,
             }],
             prefix: token.to_string(),
+            file_completion: false,
         }
     }
 
@@ -333,6 +334,7 @@ impl TriggerChain {
         Some(Suggestions {
             items: rows,
             prefix: token.to_string(),
+            file_completion: false,
         })
     }
 }
@@ -360,6 +362,7 @@ impl AutocompleteProvider for TriggerChain {
             return Some(Suggestions {
                 items: rows,
                 prefix: token.to_string(),
+                file_completion: false,
             });
         }
         self.run(trigger, token, body)

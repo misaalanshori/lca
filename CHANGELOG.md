@@ -23,6 +23,22 @@ Dates are UTC.
   with a committed component fixture and its canonical probe pin. Named not
   this slice: a `/patch` command, hooks, `*** Move to:` renames, binary hunks,
   and fuzzy matching.
+- **Completion polish: quoted space paths, skill bare-name ranking, scoped file
+  scoring, `.gitignore`, and `Tab` drill/commit** (gh #380). `@"My Doc` and
+  `"src/my component/` complete across spaces with auto-quoting; accepting a
+  quoted directory parks the caret inside the closing quote and dedups a quote
+  already after the cursor, files append a trailing space and directories none.
+  `/s` ranks `/settings` above full-name `skill:*` hits via the two-tier
+  bare-name rule while `/skill:…` still reaches skills. `@pkg/tui/ed` scopes to
+  an existing directory, uses the exact/prefix/substring/path score ladder with
+  dir bonus and depth → length → alphabetical tie-breaks, AND-matches
+  whitespace/slash tokens and retries alpha/digit swaps with a +5 penalty; the
+  walk honors `.gitignore` (root and nested files) with `.git`/`target`/
+  `node_modules` as the fallback floor. `Tab` on a directory keeps the popup open
+  for drilling; `Tab`/`Enter` on a file closes with a space; `Enter` on a slash
+  command name submits; an unchanged accept still submits; `Escape` during a
+  streaming turn only dismisses the popup. Docs: `docs/tui.md`, `docs/usage.md`,
+  `docs/backlog-state.md`.
 - **Global debug chord and redraw forensics** (gh #372). `tui.onDebug`
   (`Shift+Ctrl+D` by default, rebindable/unbindable in
   `~/.lca/keybindings.toml`, listed by `/hotkeys`) fires before any focused

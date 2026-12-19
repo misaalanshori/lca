@@ -15,6 +15,14 @@
 pub mod token;
 pub mod trigger;
 
+mod files;
+mod fuzzy;
+mod ignore;
+
+#[cfg(test)]
+use files::{WALK_ENTRY_BUDGET, WALK_PER_DIR_CAP};
+pub use fuzzy::{FuzzyMatch, fuzzy_match_scored};
+
 #[cfg(test)]
 #[path = "autocomplete/attachment_tests.rs"]
 mod attachment_tests;
@@ -138,6 +146,10 @@ pub struct Suggestions {
     pub items: Vec<AutocompleteItem>,
     /// The text prefix the chosen item replaces.
     pub prefix: String,
+    /// Whether these rows are file-path completions (gh #380): accepting a
+    /// non-directory file appends a trailing space, while slash commands and
+    /// command arguments keep their own contract.
+    pub file_completion: bool,
 }
 
 /// The completion provider seam (pi's `AutocompleteProvider`).
@@ -177,10 +189,16 @@ impl AutocompleteProvider for CombinedAutocompleteProvider {
         // or `src/index.ts` must never open a command menu. Nothing here
         // touches the slash branch below.
         if let Some(query) = token::attachment_query(text) {
-            return Some(fuzzy_files(query, &self.base_path));
+            let suggestions = files::fuzzy_files(query, &self.base_path);
+            if suggestions.items.is_empty() {
+                return None;
+            }
+            return Some(suggestions);
         }
-        // Slash context.
-        if let Some(rest) = text.strip_prefix('/') {
+        // Slash context: leading whitespace is allowed (`"  /de"` still opens
+        // completion) but a mid-sentence `/` never does.
+        let command_text = text.trim_start();
+        if let Some(rest) = command_text.strip_prefix('/') {
             if !rest.contains(' ') {
                 let items = self.command_items(rest);
                 if items.is_empty() {
@@ -189,6 +207,7 @@ impl AutocompleteProvider for CombinedAutocompleteProvider {
                 return Some(Suggestions {
                     items,
                     prefix: format!("/{rest}"),
+                    file_completion: false,
                 });
             }
             // pi's provider returns null when the command has no argument
@@ -202,20 +221,26 @@ impl AutocompleteProvider for CombinedAutocompleteProvider {
             return Some(Suggestions {
                 items,
                 prefix: argument.to_string(),
+                file_completion: false,
             });
         }
-        // Plain path completion for the last whitespace-delimited token
-        // (pi completes the token at the cursor, not the whole line).
-        let token = text.rsplit(char::is_whitespace).next().unwrap_or(text);
-        if force || looks_like_path(token) {
-            let (dir_part, base) = split_path(token);
-            let items = self.file_items(&dir_part, base);
+        // Plain path completion for the last token (pi completes the token at
+        // the cursor, not the whole line). A quoted token may contain spaces.
+        let quoted = token::quoted_prefix(text);
+        let raw_token = if let Some(q) = quoted {
+            q
+        } else {
+            token::trailing_token(text)
+        };
+        if force || quoted.is_some() || files::looks_like_path(raw_token) {
+            let items = files::file_items(&self.base_path, raw_token);
             if items.is_empty() {
                 return None;
             }
             return Some(Suggestions {
                 items,
-                prefix: token.to_string(),
+                prefix: raw_token.to_string(),
+                file_completion: true,
             });
         }
         None
@@ -223,136 +248,66 @@ impl AutocompleteProvider for CombinedAutocompleteProvider {
 }
 
 impl CombinedAutocompleteProvider {
-    /// Score every command, keep the matches, best first (pi's
-    /// `fuzzyFilter`); ties hold registration order (stable sort).
+    /// Rank commands best first, with pi's two-tier skill rule (gh #380):
+    /// every command (including a skill) is matched on its **bare** name first;
+    /// a `skill:`-qualified query that only matches the full name appends those
+    /// skills afterwards. Ties hold registration order (stable sort).
     fn command_items(&self, query: &str) -> Vec<AutocompleteItem> {
-        let mut scored: Vec<(f64, usize, AutocompleteItem)> = Vec::new();
-        for (index, c) in self.commands.iter().enumerate() {
-            let matched = fuzzy_match_scored(query, &c.name);
-            if matched.matches {
-                scored.push((
-                    matched.score,
-                    index,
-                    AutocompleteItem {
-                        value: format!("/{} ", c.name),
-                        label: format!("/{}", c.name),
-                        description: match (&c.argument_hint, &c.description) {
-                            (Some(h), Some(d)) => Some(format!("{h} — {d}")),
-                            (Some(h), None) => Some(h.clone()),
-                            (None, Some(d)) => Some(d.clone()),
-                            (None, None) => None,
-                        },
-                        // The command's own provenance, carried through from
-                        // whoever registered it (gh #386 gap 1b).
-                        origin: c.origin.clone(),
-                        dim: false,
+        let all: Vec<(usize, &SlashCommand, AutocompleteItem)> = self
+            .commands
+            .iter()
+            .enumerate()
+            .map(|(index, c)| {
+                let item = AutocompleteItem {
+                    value: format!("/{} ", c.name),
+                    label: format!("/{}", c.name),
+                    description: match (&c.argument_hint, &c.description) {
+                        (Some(h), Some(d)) => Some(format!("{h} — {d}")),
+                        (Some(h), None) => Some(h.clone()),
+                        (None, Some(d)) => Some(d.clone()),
+                        (None, None) => None,
                     },
-                ));
+                    origin: c.origin.clone(),
+                    dim: false,
+                };
+                (index, c, item)
+            })
+            .collect();
+        let mut matched_bare = vec![false; all.len()];
+        let mut bare: Vec<(f64, usize, AutocompleteItem)> = Vec::new();
+        for (position, (index, c, item)) in all.iter().enumerate() {
+            let bare_name = c.name.strip_prefix("skill:").unwrap_or(&c.name);
+            let matched = fuzzy_match_scored(query, bare_name);
+            if matched.matches {
+                matched_bare[position] = true;
+                bare.push((matched.score, *index, item.clone()));
             }
         }
-        scored.sort_by(|a, b| {
+        bare.sort_by(|a, b| {
             a.0.partial_cmp(&b.0)
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then(a.1.cmp(&b.1))
         });
-        scored.into_iter().map(|(_, _, item)| item).collect()
-    }
-
-    fn file_items(&self, dir_part: &str, base: &str) -> Vec<AutocompleteItem> {
-        let (expanded, display_prefix) = expand_dir(dir_part);
-        let dir = if Path::new(&expanded).is_absolute() {
-            PathBuf::from(&expanded)
-        } else {
-            self.base_path.join(&expanded)
-        };
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            return Vec::new();
-        };
-        let mut items: Vec<(i32, usize, String, AutocompleteItem)> = Vec::new();
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if is_ignored_dir(&name) {
-                continue;
+        let mut full_only: Vec<(f64, usize, AutocompleteItem)> = Vec::new();
+        for (position, (index, c, item)) in all.iter().enumerate() {
+            if c.name.starts_with("skill:") && !matched_bare[position] {
+                let matched = fuzzy_match_scored(query, &c.name);
+                if matched.matches {
+                    full_only.push((matched.score, *index, item.clone()));
+                }
             }
-            if !name.to_lowercase().starts_with(&base.to_lowercase()) {
-                continue;
-            }
-            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-            let mut value = format!("{display_prefix}{name}");
-            if is_dir {
-                value.push('/');
-            }
-            let score = score_entry(&name, base, is_dir);
-            let depth = 0usize;
-            items.push((
-                score,
-                depth,
-                name.clone(),
-                AutocompleteItem {
-                    value: if value.contains(' ') {
-                        format!("\"{value}\"")
-                    } else {
-                        value
-                    },
-                    label: if is_dir { format!("{name}/") } else { name },
-                    description: None,
-                    // A path the agent offers for completion.
-                    origin: Origin::Builtin,
-                    dim: false,
-                },
-            ));
         }
-        items.sort_by(|a, b| {
-            b.0.cmp(&a.0)
+        full_only.sort_by(|a, b| {
+            a.0.partial_cmp(&b.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
                 .then(a.1.cmp(&b.1))
-                .then(a.2.len().cmp(&b.2.len()))
-                .then(a.2.cmp(&b.2))
         });
-        items.into_iter().take(20).map(|(_, _, _, i)| i).collect()
+        let mut out: Vec<AutocompleteItem> = bare.into_iter().map(|(_, _, i)| i).collect();
+        out.extend(full_only.into_iter().map(|(_, _, i)| i));
+        out
     }
 }
 
-/// How many directory entries the `@` walk will look at, in total.
-///
-/// Gh #502: this bounds **work**, not discovery. The old code stopped when it had
-/// collected 200 *matches*, which meant a wide shallow directory could spend the
-/// whole budget on scattered-letter hits and the walk never reached a nested file
-/// the query actually named - `@mai` listed `home/.lca/private/mcp` and friends
-/// and never `src/main.rs`.
-///
-/// 2,000 entries is roughly ten times what a keystroke budget needs while still
-/// keeping the walk to a few milliseconds on a warm cache: `read_dir` on a flat
-/// directory is a syscall plus a string copy per entry, and the fuzzy scorer runs
-/// once per entry. The visible list is 20, so the entries beyond that are cheap
-/// ranking material, not something the user waits for.
-const WALK_ENTRY_BUDGET: usize = 2_000;
-
-/// How many directories the `@` walk will descend into.
-///
-/// Separate from the entry budget because the two failure shapes differ: a
-/// directory with a million files is bounded by entries, and a deep tree of empty
-/// directories is bounded by this. Both are needed, and neither is a *match*
-/// count.
-const WALK_DIR_BUDGET: usize = 256;
-
-/// The most a single directory may contribute before the walk moves on.
-///
-/// This is the fix's third leg, and the one that keeps a wide sibling from
-/// dominating: the walk is breadth-first, so `src/` is visited at the same level
-/// as the wide directory rather than after it. The per-directory cap stops one
-/// enormous directory from consuming the *whole* entry budget, which would starve
-/// breadth just as the match cap starved depth.
-const WALK_PER_DIR_CAP: usize = 200;
-
-/// What one walk has spent so far, threaded through the breadth-first queue.
-struct WalkBudget {
-    /// Entries looked at across every directory.
-    entries: usize,
-    /// Directories descended.
-    dirs: usize,
-}
-
-/// The `@file` matcher: rank by score, then path length, then name.
 /// The workspace's files that match `prefix`, as argument completions (gh #123).
 ///
 /// The public face of the path walk the `@` trigger and the plain-token branch
@@ -362,284 +317,7 @@ struct WalkBudget {
 /// path completion is relative to it.
 #[must_use]
 pub fn file_completions(prefix: &str, base: &Path) -> Vec<AutocompleteItem> {
-    fuzzy_files(prefix, base).items
-}
-
-fn fuzzy_files(query: &str, base: &Path) -> Suggestions {
-    // The query in display form, once: candidates are normalised per entry
-    // inside the walk, so both sides of the comparison use `/` on every
-    // platform (pi's `toDisplayPath`; gh #380's Windows half).
-    let display_query = token::to_display_path(query);
-    let mut items: Vec<(f64, usize, String, AutocompleteItem)> = Vec::new();
-    collect_files(base, &display_query, &mut items);
-    items.sort_by(|a, b| {
-        a.0.partial_cmp(&b.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.1.cmp(&b.1))
-            .then(a.2.len().cmp(&b.2.len()))
-            .then(a.2.cmp(&b.2))
-    });
-    let items: Vec<AutocompleteItem> = items.into_iter().take(20).map(|(_, _, _, i)| i).collect();
-    Suggestions {
-        items,
-        prefix: format!("@{query}"),
-    }
-}
-
-/// Walk `base` breadth-first, collecting matches, under three budgets (gh #502).
-///
-/// **Breadth-first is the fix.** The old walk was depth-first in `read_dir`
-/// order, so the survivors were whichever directories the filesystem happened to
-/// list first; a wide data home at the root could take the entire budget before
-/// `src/` was ever opened. Visiting a level completely before descending means a
-/// nested file competes with its siblings rather than with everything the walk
-/// happened to see earlier - which is what makes the result **deterministic**
-/// across filesystems, because no level decides another level's fate.
-///
-/// Within a level, entries are sorted by name so the order does not depend on
-/// `read_dir`. That costs one sort per directory over the entries actually read,
-/// and it is what turns an intermittent bug into a reproducible one.
-fn collect_files(root: &Path, query: &str, out: &mut Vec<(f64, usize, String, AutocompleteItem)>) {
-    let mut budget = WalkBudget {
-        entries: 0,
-        dirs: 0,
-    };
-    // `(directory, depth)`, processed in order: everything at depth N before
-    // anything at depth N+1.
-    let mut queue: std::collections::VecDeque<(std::path::PathBuf, usize)> =
-        std::collections::VecDeque::new();
-    queue.push_back((root.to_path_buf(), 0));
-    while let Some((dir, depth)) = queue.pop_front() {
-        if depth > 6 || budget.dirs >= WALK_DIR_BUDGET || budget.entries >= WALK_ENTRY_BUDGET {
-            break;
-        }
-        budget.dirs += 1;
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut names: Vec<std::ffi::OsString> =
-            entries.flatten().map(|entry| entry.file_name()).collect();
-        // Deterministic order: no level's contents depend on how the filesystem
-        // happened to lay out its directory blocks.
-        names.sort();
-        for (taken, name) in names.into_iter().enumerate() {
-            if budget.entries >= WALK_ENTRY_BUDGET || taken >= WALK_PER_DIR_CAP {
-                break;
-            }
-            budget.entries += 1;
-            let name = name.to_string_lossy().to_string();
-            // D10: skip the heavy build/vendor directories in the fuzzy walk.
-            if is_ignored_dir(&name) {
-                continue;
-            }
-            let path = dir.join(&name);
-            // Display form (`/` separators), which is what pi matches and
-            // inserts against (`toDisplayPath`). Gh #380 gap 1's Windows
-            // half: the walk's `rel` carries the OS separator, so a query
-            // containing `/` never matched and `@src/m` found nothing on
-            // Windows. Normalising here fixes the match *and* makes the
-            // inserted value portable, rather than the inserted value being
-            // a Windows path that the user's prose then carries around.
-            let rel =
-                token::to_display_path(&path.strip_prefix(root).unwrap_or(&path).to_string_lossy());
-            let is_dir = path.is_dir();
-            let matched = fuzzy_match_scored(query, &rel);
-            if matched.matches {
-                out.push((
-                    matched.score,
-                    depth,
-                    rel.clone(),
-                    AutocompleteItem {
-                        value: format!("@{rel}"),
-                        label: name.clone(),
-                        description: Some(rel.clone()),
-                        // A workspace file the agent found.
-                        origin: Origin::Builtin,
-                        dim: false,
-                    },
-                ));
-            }
-            if is_dir {
-                queue.push_back((path, depth + 1));
-            }
-        }
-    }
-}
-
-/// Directories the fuzzy file walk never descends into (D10).
-fn is_ignored_dir(name: &str) -> bool {
-    matches!(name, ".git" | "target" | "node_modules")
-}
-
-fn looks_like_path(text: &str) -> bool {
-    text.starts_with('/')
-        || text.starts_with("./")
-        || text.starts_with("../")
-        || text.starts_with("~/")
-        || text.contains('/')
-        || text.starts_with('.')
-}
-
-fn split_path(text: &str) -> (String, &str) {
-    match text.rfind('/') {
-        Some(idx) => (text[..=idx].to_string(), &text[idx + 1..]),
-        None => (String::new(), text),
-    }
-}
-
-/// Expand `~`/`~/` and return the display prefix to preserve.
-fn expand_dir(dir: &str) -> (String, String) {
-    if let Some(rest) = dir.strip_prefix("~/") {
-        let home = std::env::var("HOME").unwrap_or_default();
-        (format!("{home}/{rest}"), "~/".to_string())
-    } else if dir == "~" {
-        let home = std::env::var("HOME").unwrap_or_default();
-        (home, "~/".to_string())
-    } else {
-        (dir.to_string(), dir.to_string())
-    }
-}
-
-/// pi's scoring: exact 100, prefix 80, substring 50, path substring 30,
-/// +10 for directories.
-fn score_entry(name: &str, query: &str, is_dir: bool) -> i32 {
-    let n = name.to_lowercase();
-    let q = query.to_lowercase();
-    let mut score = if q.is_empty() || n == q {
-        100
-    } else if n.starts_with(&q) {
-        80
-    } else if n.contains(&q) {
-        50
-    } else {
-        0
-    };
-    if is_dir {
-        score += 10;
-    }
-    score
-}
-
-/// A scored fuzzy match (pi's `packages/tui/src/fuzzy.ts`): lower
-/// scores rank first. Word starts and consecutive runs earn bonuses;
-/// gaps and late positions cost.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FuzzyMatch {
-    /// Whether every query character appears in order.
-    pub matches: bool,
-    /// Lower ranks first (pi's `totalScore`).
-    pub score: f64,
-}
-
-/// Score `text` against `query` (pi's `fuzzyMatch`).
-pub fn fuzzy_match_scored(query: &str, text: &str) -> FuzzyMatch {
-    let query_lower = query.to_lowercase();
-    let text_lower = text.to_lowercase();
-    let primary = match_query(&query_lower, &text_lower);
-    if primary.matches {
-        return primary;
-    }
-    // pi's letter/digit swap fallback (`gpt4o` for a `4ogpt` typo): the
-    // swapped shape costs 5 extra points.
-    let swapped = swap_alpha_digits(&query_lower);
-    let Some(swapped) = swapped else {
-        return primary;
-    };
-    let retry = match_query(&swapped, &text_lower);
-    if retry.matches {
-        FuzzyMatch {
-            matches: true,
-            score: retry.score + 5.0,
-        }
-    } else {
-        primary
-    }
-}
-
-fn match_query(query: &str, text: &str) -> FuzzyMatch {
-    let none = FuzzyMatch {
-        matches: false,
-        score: 0.0,
-    };
-    if query.is_empty() {
-        return FuzzyMatch {
-            matches: true,
-            score: 0.0,
-        };
-    }
-    let query_chars: Vec<char> = query.chars().collect();
-    let text_chars: Vec<char> = text.chars().collect();
-    if query_chars.len() > text_chars.len() {
-        return none;
-    }
-    let mut score = 0.0;
-    let mut last: i32 = -1;
-    let mut consecutive = 0i32;
-    let mut matched = 0usize;
-    while matched < query_chars.len() {
-        // pi's greedy `indexOf` from the previous match on.
-        let from = (last + 1) as usize;
-        let found = text_chars
-            .iter()
-            .skip(from)
-            .position(|&c| c == query_chars[matched])
-            .map(|offset| from + offset);
-        let Some(index) = found else { break };
-        let boundary = index == 0 || is_word_boundary(text_chars[index - 1]);
-        if last == index as i32 - 1 {
-            consecutive += 1;
-            score -= f64::from(consecutive) * 5.0;
-        } else {
-            consecutive = 0;
-            if last >= 0 {
-                score += f64::from(index as i32 - last - 1) * 2.0;
-            }
-        }
-        if boundary {
-            score -= 10.0;
-        }
-        score += index as f64 * 0.1;
-        last = index as i32;
-        matched += 1;
-    }
-    if matched < query_chars.len() {
-        return none;
-    }
-    if query == text {
-        score -= 100.0;
-    }
-    FuzzyMatch {
-        matches: true,
-        score,
-    }
-}
-
-/// pi's word-boundary set: whitespace plus `-_.`/`:`.
-fn is_word_boundary(before: char) -> bool {
-    before.is_whitespace() || matches!(before, '-' | '_' | '.' | '/' | ':')
-}
-
-/// pi's swapped letter/digit shape (`abc123` <-> `123abc`): one run
-/// of letters and one run of digits, in either order.
-fn swap_alpha_digits(query: &str) -> Option<String> {
-    if query.is_empty()
-        || !query
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-    {
-        return None;
-    }
-    // ASCII-only from here, so byte indexing is safe.
-    let bytes = query.as_bytes();
-    let first_letter = bytes[0].is_ascii_lowercase();
-    let split = bytes
-        .iter()
-        .position(|&b| b.is_ascii_lowercase() != first_letter)?;
-    let (head, tail) = (&query[..split], &query[split..]);
-    if tail.bytes().any(|b| b.is_ascii_lowercase() == first_letter) {
-        return None;
-    }
-    Some(format!("{tail}{head}"))
+    files::fuzzy_files(prefix, base).items
 }
 
 /// Subsequence fuzzy match.
@@ -993,6 +671,84 @@ mod tests {
             "bare `@` still reaches the nested file: {descs:?}"
         );
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn slash_s_ranks_settings_above_skills_while_skill_colon_still_reaches_them() {
+        // Skills lead the registration list on purpose: the two-tier rule
+        // must still put the bare-name `/settings` row first.
+        let names = ["skill:caveman", "skill:deploy", "settings", "status"];
+        let commands: Vec<SlashCommand> = names
+            .iter()
+            .map(|name| SlashCommand {
+                origin: if name.starts_with("skill:") {
+                    Origin::Skill
+                } else {
+                    Origin::Builtin
+                },
+                name: (*name).to_string(),
+                description: None,
+                argument_hint: None,
+                argument_completions: None,
+            })
+            .collect();
+        let p = CombinedAutocompleteProvider::new(commands, Path::new("."));
+        let labels: Vec<String> = p
+            .get_suggestions("/s", false)
+            .expect("offers")
+            .items
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        let settings = labels
+            .iter()
+            .position(|label| label == "/settings")
+            .expect("settings is offered");
+        let first_skill = labels
+            .iter()
+            .position(|label| label.starts_with("/skill:"))
+            .expect("skills still complete on bare s");
+        assert!(
+            settings < first_skill,
+            "bare-name settings outranks the full-name skill hits: {labels:?}"
+        );
+        let qualified: Vec<String> = p
+            .get_suggestions("/skill:de", false)
+            .expect("a full skill path reaches skills")
+            .items
+            .into_iter()
+            .map(|item| item.label)
+            .collect();
+        assert!(
+            qualified.iter().any(|label| label == "/skill:deploy"),
+            "the qualified query still reaches the skill: {qualified:?}"
+        );
+    }
+
+    #[test]
+    fn a_leading_space_still_opens_slash_completion_but_a_url_does_not() {
+        let commands = vec![SlashCommand {
+            origin: Origin::Builtin,
+            name: "deploy".to_string(),
+            description: None,
+            argument_hint: None,
+            argument_completions: None,
+        }];
+        let p = CombinedAutocompleteProvider::new(commands, Path::new("."));
+        let s = p
+            .get_suggestions("  /de", false)
+            .expect("leading whitespace still opens completion");
+        assert_eq!(s.prefix, "/de");
+        assert_eq!(s.items[0].label, "/deploy");
+        for line in ["See https://example.com/de", "src/de", "请查看，/de"] {
+            let opened_commands = p
+                .get_suggestions(line, false)
+                .is_some_and(|s| s.items.iter().any(|item| item.label.starts_with("/deploy")));
+            assert!(
+                !opened_commands,
+                "a mid-sentence slash opens no command menu: `{line}`"
+            );
+        }
     }
 
     #[test]

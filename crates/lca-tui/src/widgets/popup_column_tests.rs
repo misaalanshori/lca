@@ -22,6 +22,7 @@ fn suggestions(items: Vec<AutocompleteItem>) -> Suggestions {
     Suggestions {
         items,
         prefix: "/".to_string(),
+        file_completion: false,
     }
 }
 

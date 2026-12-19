@@ -43,6 +43,7 @@ impl AutocompleteProvider for AtFiles {
                 dim: false,
             }],
             prefix: prefix.to_string(),
+            file_completion: false,
         })
     }
 }
@@ -139,6 +140,7 @@ fn a_stale_prefix_is_refused_rather_than_deleting_text() {
             dim: false,
         }],
         prefix: "@ma".into(),
+        file_completion: false,
     });
     let before = editor.text();
     editor.accept_suggestion();

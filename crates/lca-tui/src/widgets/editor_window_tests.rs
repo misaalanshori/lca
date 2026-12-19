@@ -42,6 +42,7 @@ impl AutocompleteProvider for TriggerProvider {
                     dim: false,
                 }],
                 prefix: token.to_string(),
+                file_completion: false,
             })
         } else {
             None

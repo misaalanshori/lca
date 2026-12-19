@@ -39,10 +39,16 @@ a newline (or `Ctrl+J` where the terminal eats modified keys).
 `Tab` completes file paths. An `@` anywhere a word starts completes
 file paths too — `Check @src/m`, `(@src/m` and `请查看，@src/m` all work —
 while a `/` only opens the command menu at the start of a message, so a
-url or a path you type mid-sentence never raises one. When the menu has
+url or a path you type mid-sentence never raises one. Quote a path with
+spaces (`@"My Docs/` or `"src/my component/`): values auto-quote, accepting a
+quoted directory keeps the caret inside the quote, `Tab` on a directory drills
+deeper with the popup open, and accepting a file adds a trailing space and
+closes. `@pkg/tui/ed` scopes the search to that directory, shallow matches rank
+first, and `.gitignore`d directories stay out of the list. When the menu has
 descriptions, they share one column measured from the widest label, and
 rows that come from somewhere other than the agent itself say so —
-`[skill]`, `[extension: name]`, `[prompt: project]`. A long prompt does not push the
+`[skill]`, `[extension: name]`, `[prompt: project]`; `/s` ranks `/settings`
+above the `skill:*` rows while `/skill:…` still reaches skills. A long prompt does not push the
 transcript off the screen: the editor shows at most 30% of the terminal's rows (never
 fewer than five) and keeps the caret's row in view, and the rows out of view are
 counted in the composer's own border — `─── ↑ 4 more ───` above, `─── ↓ 12 more ───`

@@ -217,6 +217,17 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | `LCA_DEBUG_REDRAW=1` logs every full-redraw branch reason, width-violation forensics, 1 MiB char-boundary chunks | done | `debug_redraw_logs_each_full_redraw_reason_and_a_width_violation`, `a_huge_redraw_chunks_at_the_megabyte_boundary_on_char_boundaries`; `crates/lca-tui/src/engine/main_screen.rs` | — |
 | Global debug chord snapshots focus, overlays/donors and viewport/cursor metrics before focused components | done | `the_debug_chord_snapshots_live_tui_state_before_focused_components_see_the_key`; `crates/lca-ui/src/debug_snapshot.rs`, `crates/lca-tui/src/engine/keybindings.rs` | — |
 
+## #380 — completion: quoted paths, skill bare-name ranking, scoped depth scoring, `.gitignore`, `Tab` drill-vs-commit
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Mid-line `@` tokenisation with unclosed wrappers, CJK punctuation, email refusal, leading-space slash and `/` asymmetry | done | `at_file_triggers_after_whitespace_and_cjk_punctuation_but_not_inside_an_email`, `text_after_an_unclosed_wrapper_completes_and_closed_brackets_stay_in_the_path`, `a_leading_space_still_opens_slash_completion_but_a_url_does_not`, `a_mid_sentence_slash_does_not_pop_a_command_menu`; `crates/lca-tui/src/widgets/autocomplete/token.rs` | — |
+| Quoted space paths auto-quote; directory accept parks inside the quote with no doubled quote; files add space, dirs do not | done | `quoted_space_paths_autoquote_and_a_directory_accept_parks_inside_the_quote_without_doubling`, `tab_on_a_directory_drills_with_the_popup_open_and_file_accept_closes_with_a_space` | — |
+| Two-tier skill ranking: bare-name matches before full `skill:`-only hits | done | `slash_s_ranks_settings_above_skills_while_skill_colon_still_reaches_them` | — |
+| Scoped `@dir/query`, score ladder, depth → length → alphabetical tie-breaks, multi-token AND and alphanumeric swap | done | `at_dir_query_scopes_to_the_directory_with_depth_length_alpha_tiebreaks`, `multi_token_and_alphanumeric_swap_queries_match`; `crates/lca-tui/src/widgets/autocomplete/files.rs`, `fuzzy.rs` | — |
+| `.gitignore` respected with hardcoded `.git`/`target`/`node_modules` fallback | done | `gitignored_directories_are_excluded_with_the_hardcoded_triple_as_fallback`; `crates/lca-tui/src/widgets/autocomplete/ignore.rs` | — |
+| `Tab`/`Enter`/`Escape` choreography (drill, commit, slash submit, no-op submit, dismiss-only) | done | `tab_on_a_directory_drills_with_the_popup_open_and_file_accept_closes_with_a_space`, `enter_on_a_slash_command_submits`, `enter_that_changed_nothing_still_submits_and_escape_dismisses_the_popup_without_interrupting` | — |
+
 ## The headline
 
 - **Mostly done**: #127 (trust scope — the whole finding is closed, including the

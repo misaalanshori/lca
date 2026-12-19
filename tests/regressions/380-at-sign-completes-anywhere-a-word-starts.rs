@@ -11,8 +11,10 @@
 //! fix itself: a mid-sentence `/` in `https://…` or `src/index.ts` must
 //! never open a command menu, so `/` stays line-start-only.
 //!
-//! Gaps 2 (`@`-quoted paths), 3 (`/s` ranking) and 4 (depth scoring) are
-//! out of scope for this cycle.
+//! Gaps 2 (`@`-quoted paths), 3 (`/s` skill ranking), 4 (scoped depth
+//! scoring) and 5 (`Tab`/`Enter` choreography) landed in the follow-up cycle;
+//! their rows live beside the provider and editor and in the #380 attachment
+//! tests, while this file keeps the gap-1 tokenisation guard.
 //!
 //! Verifies: FR-UI-9 (defect gh #380 gap 1). The unit rows live in
 //! `crates/lca-tui/src/widgets/autocomplete/attachment_tests.rs` and
@@ -187,10 +189,10 @@ fn a_route_shaped_path_keeps_its_brackets() {
 #[test]
 fn accepting_inserts_the_path_once_and_keeps_the_prose() {
     for (tag, typed, expected) in [
-        ("prose", "Check @src/m", "Check @src/main.rs"),
-        ("cjk", "请查看，@src/m", "请查看，@src/main.rs"),
-        ("wrapper", "(@src/m", "(@src/main.rs"),
-        ("column0", "@src/m", "@src/main.rs"),
+        ("prose", "Check @src/m", "Check @src/main.rs "),
+        ("cjk", "请查看，@src/m", "请查看，@src/main.rs "),
+        ("wrapper", "(@src/m", "(@src/main.rs "),
+        ("column0", "@src/m", "@src/main.rs "),
     ] {
         let tree = Tree::new(tag);
         let mut editor = Editor::new();

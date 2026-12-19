@@ -85,3 +85,48 @@ fn a_users_history_binding_wins_while_the_editor_is_focused() {
         chat.last_notice()
     );
 }
+
+// Verifies: gh #380 - Enter on a no-op completion still submits (never a
+// dead key), and Escape during a streaming turn dismisses only the popup.
+#[test]
+fn enter_that_changed_nothing_still_submits_and_escape_dismisses_the_popup_without_interrupting() {
+    use lca_tui::widgets::autocomplete::{AutocompleteItem, Origin, Suggestions};
+    let mut chat = fresh_chat();
+    chat.editor.set_text("plain");
+    chat.editor.set_suggestions(Suggestions {
+        items: vec![AutocompleteItem {
+            value: "plain".into(),
+            label: "plain".into(),
+            description: None,
+            origin: Origin::Builtin,
+            dim: false,
+        }],
+        prefix: "plain".into(),
+        file_completion: false,
+    });
+    let event = chat.editor.handle_key("\r");
+    assert!(
+        matches!(event, lca_tui::widgets::editor::EditorEvent::Submitted(ref text) if text == "plain"),
+        "Enter still submits when the acceptance changed nothing: {event:?}"
+    );
+
+    let mut streaming = fresh_chat();
+    streaming.turn_running = true;
+    for c in "/mo".chars() {
+        streaming.handle_key(&c.to_string());
+    }
+    assert!(
+        streaming.editor.suggestions().is_some(),
+        "the popup is open"
+    );
+    assert_eq!(
+        streaming.handle_key("\x1b"),
+        Action::Continue,
+        "Escape dismisses the popup"
+    );
+    assert!(streaming.editor.suggestions().is_none(), "the popup closed");
+    assert!(
+        streaming.turn_running,
+        "the streaming turn was not interrupted by popup dismissal"
+    );
+}

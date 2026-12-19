@@ -203,6 +203,7 @@ impl AutocompleteProvider for RecordingInner {
                 dim: false,
             }],
             prefix: text.to_string(),
+            file_completion: false,
         })
     }
 }

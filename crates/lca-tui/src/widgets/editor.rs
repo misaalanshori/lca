@@ -737,22 +737,24 @@ impl Editor {
                 return EditorEvent::Changed;
             }
             if kb.matches(data, "tui.input.tab") {
+                // The accept verdict decides whether the popup survives: a
+                // directory re-queries and stays open for drilling (gh #380).
                 self.accept_suggestion();
-                self.clear_suggestions();
                 return EditorEvent::Changed;
             }
             if kb.matches(data, "tui.select.confirm") {
-                let slash = self
-                    .suggestions
-                    .as_ref()
-                    .is_some_and(|s| s.prefix.starts_with('/'));
+                let before_text = self.text_before_cursor();
+                let trimmed = before_text.trim_start();
+                // Only a slash-command *name* submits on Enter. A path or
+                // argument menu whose prefix happens to start with `/` closes
+                // instead (pi's `isInSlashCommandNameContext`).
+                let slash_command = trimmed.starts_with('/') && !trimmed.contains(' ');
                 let before = self.text();
                 self.accept_suggestion();
-                self.clear_suggestions();
                 // A slash command falls through to submit (pi's behavior),
                 // and so does an accept that changed nothing (the token was
                 // already complete): otherwise Enter would appear dead.
-                if !slash && self.text() != before {
+                if !slash_command && self.text() != before {
                     return EditorEvent::Changed;
                 }
             }
@@ -806,7 +808,6 @@ impl Editor {
                 .is_some_and(|s| s.items.len() == 1)
             {
                 self.accept_suggestion();
-                self.clear_suggestions();
             }
             return EditorEvent::Changed;
         }

@@ -80,6 +80,12 @@ impl Editor {
     /// and a stale span would delete characters before the token (measured:
     /// `"check @ma"` → undo → `Tab` → `"chec@src/main.rs"`). Refusing costs the
     /// popup, not the buffer.
+    ///
+    /// Acceptance honours the completion's verdict (gh #380): a directory
+    /// re-queries with the popup still open so `@pkg/tui/` drills deeper; a
+    /// file appends a trailing space and closes; a quoted directory parks the
+    /// caret inside its closing quote and dedups a quote that was already
+    /// after the cursor.
     pub fn accept_suggestion(&mut self) {
         let Some(s) = self.suggestions.clone() else {
             return;
@@ -91,19 +97,36 @@ impl Editor {
             self.clear_suggestions();
             return;
         }
-        // Replace the prefix with the value.
+        let is_dir = item.label.ends_with('/');
+        let quoted_prefix = s.prefix.starts_with('"') || s.prefix.starts_with("@\"");
+        let trailing_quote_after_cursor = self.current().chars().nth(self.cursor_col) == Some('"');
         let prefix_chars = s.prefix.chars().count();
         let start_col = self.cursor_col.saturating_sub(prefix_chars);
         let start = self.char_to_byte(start_col);
         let end = self.char_to_byte(self.cursor_col);
         self.current_mut().replace_range(start..end, "");
         self.cursor_col = start_col;
-        self.insert_str(&item.value);
-        // Continue completion for directories / trailing-space command names.
-        if item.value.ends_with(' ') {
-            self.clear_suggestions();
+        if quoted_prefix && item.value.ends_with('"') && trailing_quote_after_cursor {
+            let byte = self.char_to_byte(self.cursor_col);
+            self.current_mut().replace_range(byte..byte + 1, "");
+        }
+        let append_space = s.file_completion && !is_dir && !item.value.ends_with(' ');
+        let value = if append_space {
+            format!("{} ", item.value)
         } else {
+            item.value.clone()
+        };
+        self.insert_str(&value);
+        if is_dir && item.value.ends_with('"') {
+            self.cursor_col = self.cursor_col.saturating_sub(1);
+        }
+        if is_dir {
             self.refresh_suggestions(false);
+            if self.suggestions.as_ref().is_none_or(|s| s.items.is_empty()) {
+                self.clear_suggestions();
+            }
+        } else {
+            self.clear_suggestions();
         }
     }
 

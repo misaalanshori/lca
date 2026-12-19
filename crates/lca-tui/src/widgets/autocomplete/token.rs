@@ -151,22 +151,91 @@ pub fn to_display_path(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-/// The attachment token at the end of `text`, if the cursor is in one.
+/// Whether a token beginning at byte `index` starts at a word boundary.
 ///
-/// Returns the query *after* the `@`, which is what the file walk wants.
-/// `None` when the `@` is not at a word start (`a@b.com`, `查看@src`), which
-/// is what keeps an email address from opening a file menu.
+/// Walks back over unclosed prose wrappers immediately before the token (the
+/// same family `strip_wrappers` handles) and asks whether what remains begins
+/// the line or follows a delimiter. `"`, `'` and `=` also delimit a quoted
+/// prefix, matching pi's `PATH_DELIMITERS` for the quote-extraction path.
+fn is_token_boundary_before(text: &str, index: usize) -> bool {
+    let mut start = index;
+    while start > 0 {
+        let Some((prev_index, prev)) = text[..start].char_indices().next_back() else {
+            break;
+        };
+        if WRAPPERS.iter().any(|(open, _)| *open == prev) {
+            start = prev_index;
+        } else {
+            break;
+        }
+    }
+    if start == 0 {
+        return true;
+    }
+    let Some(before) = text[..start].chars().next_back() else {
+        return true;
+    };
+    is_delimiter(before) || matches!(before, '"' | '\'' | '=')
+}
+
+/// The quoted token at the end of `text`, when a `"` is still open.
+///
+/// Returns the whole token, including a leading `@` and the opening `"`:
+/// `@"My Doc` yields `@"My Doc`, and `"src/my comp` yields `"src/my comp`.
+/// A closed quote is not a token, and a quote inside a word (no boundary
+/// before it, and no `@` at a boundary) is prose, not a path.
 #[must_use]
-pub fn attachment_query(text: &str) -> Option<&str> {
-    // The token starts after the last delimiter, then loses any prose wrapper
-    // in front of it.
+pub fn quoted_prefix(text: &str) -> Option<&str> {
+    let mut in_quotes = false;
+    let mut quote_start = None;
+    for (index, ch) in text.char_indices() {
+        if ch == '"' {
+            in_quotes = !in_quotes;
+            if in_quotes {
+                quote_start = Some(index);
+            }
+        }
+    }
+    if !in_quotes {
+        return None;
+    }
+    let quote_start = quote_start?;
+    if let Some((at_index, '@')) = text[..quote_start].char_indices().next_back()
+        && is_token_boundary_before(text, at_index)
+    {
+        return Some(&text[at_index..]);
+    }
+    if is_token_boundary_before(text, quote_start) {
+        return Some(&text[quote_start..]);
+    }
+    None
+}
+
+/// The trailing token of `text`: everything after the last delimiter, with
+/// unclosed prose wrappers stripped.
+#[must_use]
+pub fn trailing_token(text: &str) -> &str {
     let start = text
         .char_indices()
         .rev()
         .find(|(_, c)| is_delimiter(*c))
         .map_or(0, |(index, c)| index + c.len_utf8());
-    let token = strip_wrappers(&text[start..]);
-    token.strip_prefix('@')
+    strip_wrappers(&text[start..])
+}
+
+/// The attachment token at the end of `text`, if the cursor is in one.
+///
+/// Returns the query *after* the `@`, which is what the file walk wants.
+/// A quoted attachment keeps its opening quote (`@"My Doc` yields `"My Doc`)
+/// so the walk can preserve the quoted form. `None` when the `@` is not at a
+/// word start (`a@b.com`, `查看@src`), which is what keeps an email address
+/// from opening a file menu.
+#[must_use]
+pub fn attachment_query(text: &str) -> Option<&str> {
+    if let Some(quoted) = quoted_prefix(text) {
+        return quoted.strip_prefix('@');
+    }
+    trailing_token(text).strip_prefix('@')
 }
 
 #[cfg(test)]
@@ -231,6 +300,17 @@ mod tests {
             !crate::widgets::autocomplete::fuzzy_match_scored("src/m", "src\\main.rs").matches,
             "the raw forms do not match, so the normalisation is load-bearing"
         );
+    }
+
+    #[test]
+    fn a_quoted_prefix_is_only_a_token_when_the_quote_is_unclosed_and_at_a_boundary() {
+        assert_eq!(quoted_prefix("@\"My Doc"), Some("@\"My Doc"));
+        assert_eq!(quoted_prefix("Check @\"My Doc"), Some("@\"My Doc"));
+        assert_eq!(quoted_prefix("(\"src/my comp"), Some("\"src/my comp"));
+        assert_eq!(quoted_prefix("\"src/my comp"), Some("\"src/my comp"));
+        assert_eq!(quoted_prefix("me@\"My Doc"), None);
+        assert_eq!(quoted_prefix("\"closed\" @src"), None);
+        assert_eq!(attachment_query("@\"My Doc"), Some("\"My Doc"));
     }
 
     #[test]

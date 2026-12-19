@@ -784,6 +784,55 @@ value and `--mode rpc` carries it over the wire
 ([headless](headless.md#the-extension-ui-sub-protocol-gh-407-48)); neither paints
 a frame, so neither can show a badge or mount a modal editor.
 
+## Completion: `@file`, slash commands and skills (gh #380)
+
+**Triggers are asymmetric on purpose.** `@` is a reference marker and fires at a
+token boundary: line start, ASCII whitespace, CJK punctuation, or after an
+unclosed prose wrapper (`(`, `[`, `{`, `<`, `` ` ``). The wrapper is stripped only
+while its closer is absent, so `(@src/m` completes `src/m` while
+`(marketing)/pa` and `[slug]/pa` keep their route brackets. A CJK letter or
+email character before `@` is part of the same word, so `a@b.com` and
+`查看@src/m` open nothing. `/` is a command marker only at line start (leading
+whitespace allowed: `"  /de"` opens the menu), so a URL or `src/index.ts` never
+does.
+
+**Quoted paths.** A still-open `"` (optionally `@"`) starts a quoted prefix that
+crosses spaces and CJK punctuation; `find_unclosed_quote_start` tracks quote
+parity so a closed quote is prose. Values that contain a separator are
+auto-quoted (`@"My Docs/"`, `"src/my component/"`). Accepting a quoted directory
+parks the caret **inside** its closing quote and dedups a quote that was already
+after the cursor; accepting a file appends one trailing space, a directory none.
+Directory accepts re-query in place so `Tab` drills deeper with the popup still
+open; file accepts close it.
+
+**Ranking.** Commands and skills are matched in two tiers: every command is
+matched on its bare name first (`skill:` stripped), and a skill whose bare name
+does not match is appended afterwards only when the full `skill:…` name matches.
+So `/s` ranks `/settings` above `skill:*`, while `/skill:de` still reaches the
+skill. Fuzzy scoring is the hand-rolled matcher (no new dependency): whitespace
+tokens are ANDed with summed scores, and an alpha/digit transposition is retried
+in the swapped shape with a +5 penalty.
+
+**File search.** `@base/query` splits at the last `/` and scopes to that
+directory only when it really exists; otherwise the whole workspace is searched.
+The score ladder is exact filename 100, filename prefix 80, filename substring
+50, path substring 30, +10 directory bonus, with a fuzzy fallback below every
+ladder rung. Ties break by shallowest depth, then shortest path, then
+alphabetical. The walk stays breadth-first and bounded (2,000 entries, 256
+directories, 200 per directory, depth 6, 20 visible rows, sorted per level), and
+honors `.gitignore` files from the workspace root and visited directories
+(simple glob rules with `!` negation); `.git`, `target` and `node_modules` remain
+the hardcoded floor when no ignore file exists.
+
+**Key contract.** On a directory, `Tab` accepts with no trailing space and
+re-queries with the popup open; on a file, `Tab`/`Enter` accepts with a trailing
+space and closes. `Enter` on a slash-command **name** submits (falling through
+after acceptance); an argument or path menu whose prefix starts with `/` does
+not submit. An `Enter` whose acceptance changed nothing still falls through to
+submit, never a dead key. `Escape` with the popup open dismisses only the popup
+(`EditorEvent::Dismissed`), including during a streaming turn, so the turn is
+not interrupted.
+
 ## The editor border: status, overflow, colour, and key precedence (gh #388)
 
 The composer's top rule is the separator row, and the bottom rule closes the frame.

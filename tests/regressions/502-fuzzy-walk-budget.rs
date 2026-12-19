@@ -33,13 +33,18 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
-/// The autocomplete source, so the walk's shape can be read.
+/// The autocomplete sources (the barrel plus the file walk's sibling after
+/// gh #380's ceiling split), so the walk's shape can still be read.
 fn autocomplete_source() -> String {
-    std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/crates/lca-tui/src/widgets/autocomplete.rs"
-    ))
-    .expect("autocomplete.rs is readable")
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/lca-tui/src/widgets/");
+    ["autocomplete.rs", "autocomplete/files.rs"]
+        .iter()
+        .map(|file| {
+            std::fs::read_to_string(format!("{root}{file}"))
+                .unwrap_or_else(|_| panic!("{file} is readable"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// One function's body, from its signature to the next top-level `fn` or the
@@ -92,7 +97,7 @@ fn the_walk_is_still_bounded() {
     for constant in ["WALK_ENTRY_BUDGET", "WALK_DIR_BUDGET", "WALK_PER_DIR_CAP"] {
         let declaration = source
             .lines()
-            .find(|line| line.trim_start().starts_with(&format!("const {constant}")))
+            .find(|line| line.contains(&format!("const {constant}")))
             .unwrap_or_else(|| panic!("`{constant}` is declared"));
         assert!(
             declaration.contains("usize"),

@@ -210,6 +210,7 @@ fn a_move_over_the_popup_does_not_select_an_offer() {
     chat.editor.set_suggestions(Suggestions {
         items,
         prefix: "v".to_string(),
+        file_completion: false,
     });
     let (w, h) = (80u16, 24u16);
     let _ = chat.viewport(w, h, 0);
