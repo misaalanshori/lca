@@ -471,3 +471,44 @@ fn an_mcp_sign_in_screen_without_a_url_offers_no_hint() {
     let frame = plain_frame(&mut chat, 80);
     assert!(!frame.contains("to copy"), "no hint:\n{frame}");
 }
+
+// ---------------------------------------------------------------------------
+// Gh #398 acceptance row: one key, exact URL, in-place confirmation.
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #398 acceptance 1 - the single copy key copies the **exact
+// unwrapped URL** (never the wrapped rows), and the confirmation appears in
+// place while the URL stays on screen. This row names the whole contract; the
+// rows above pin each half at its smallest.
+#[test]
+fn one_key_copies_the_exact_unwrapped_oauth_url_and_confirms_in_place() {
+    let url = long_url();
+    let mut chat = waiting_with(&url);
+    let wrapped = plain_frame(&mut chat, 80);
+    assert!(
+        wrapped
+            .lines()
+            .filter(|line| line.contains("accounts.example.test") || line.contains("scope="))
+            .count()
+            > 1,
+        "the long URL wraps across rows on screen: {wrapped}"
+    );
+    assert!(
+        chat.message_copy_key("\x18"),
+        "one copy key reaches the waiting screen"
+    );
+    assert_eq!(
+        chat.message_copy_text().as_deref(),
+        Some(url.as_str()),
+        "the copy key's payload is the original URL bytes, not the wrapped rows"
+    );
+    chat.note_url_copied(true);
+    let confirmed = plain_frame(&mut chat, 80);
+    assert!(confirmed.contains("Copied URL to clipboard"), "{confirmed}");
+    assert!(confirmed.contains("accounts.example.test"), "{confirmed}");
+    assert_eq!(
+        strip(&chat.viewport(80, 24, 0)).join("\n"),
+        confirmed,
+        "the confirmation is the same in-place row, not a separate notice"
+    );
+}

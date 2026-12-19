@@ -177,6 +177,8 @@ fn world_overlays_are_gone_after_a_tab_switch() {
             id: "pro".to_string(),
             label: "Claude Pro".to_string(),
             hint: String::new(),
+            auth_type: "subscription".to_string(),
+            credential: crate::state::CredentialStatus::NotConfigured,
         }],
         selected: 0,
     });

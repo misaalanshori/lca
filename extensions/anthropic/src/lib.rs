@@ -107,31 +107,76 @@ pub const MANIFEST: &str = include_str!("../extension.toml");
 /// The login options: an API key, or the Claude subscription through
 /// the browser or the copy-code paste (pi offers the same choice).
 pub fn login_options() -> Vec<LoginOption> {
+    login_options_built(None)
+}
+
+/// [`login_options`] with provenance from the live credential store (gh #398
+/// gap 4): used by the provider world's dispatch, where the capability handle
+/// is available.
+pub fn login_options_for(cap: &dyn ProviderCap) -> Vec<LoginOption> {
+    login_options_built(Some(cap))
+}
+
+fn login_options_built(cap: Option<&dyn ProviderCap>) -> Vec<LoginOption> {
+    // Gh #398 gap 4: the effective credential kind follows `access_token`'s
+    // own order: a stored API-key record, then the native environment key,
+    // then an OAuth record, then the legacy bare key.
+    let record = cap.and_then(Credentials::load);
+    let (kind, env_var) = if record.as_ref().is_some_and(Credentials::is_api_key) {
+        (Some("api-key"), None)
+    } else {
+        #[cfg(not(target_arch = "wasm32"))]
+        let native_env = std::env::var("ANTHROPIC_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty());
+        #[cfg(target_arch = "wasm32")]
+        let native_env: Option<String> = None;
+        if let Some(_key) = native_env {
+            (Some("api-key"), Some("ANTHROPIC_API_KEY"))
+        } else if record.is_some() {
+            (Some("oauth"), None)
+        } else if cap.is_some_and(|cap| !stored(cap, "api_key").trim().is_empty()) {
+            (Some("api-key"), None)
+        } else {
+            (None, None)
+        }
+    };
+    let with_state = |mut option: LoginOption| {
+        if kind == Some(option.kind.as_str()) {
+            option = match env_var {
+                Some(var) => option.with_credential_env(var),
+                None => option.with_credential_configured(),
+            };
+        } else {
+            option = option.with_credential_not_configured();
+        }
+        option
+    };
     vec![
-        LoginOption {
+        with_state(LoginOption {
             id: CHOICE_API_KEY.to_string(),
             name: "API key".to_string(),
             kind: "api-key".to_string(),
             host: "api.anthropic.com".to_string(),
             fields: vec!["api-key".to_string()],
             extras: Default::default(),
-        },
-        LoginOption {
+        }),
+        with_state(LoginOption {
             id: CHOICE_SUBSCRIPTION.to_string(),
             name: "Claude subscription (browser)".to_string(),
             kind: "oauth".to_string(),
             host: "claude.ai".to_string(),
             fields: Vec::new(),
             extras: Default::default(),
-        },
-        LoginOption {
+        }),
+        with_state(LoginOption {
             id: CHOICE_COPY_CODE.to_string(),
             name: "Claude subscription (copy code)".to_string(),
             kind: "oauth".to_string(),
             host: "platform.claude.com".to_string(),
             fields: Vec::new(),
             extras: Default::default(),
-        },
+        }),
     ]
 }
 

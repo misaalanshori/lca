@@ -32,6 +32,8 @@ fn a_row() -> PickerOption {
         id: "openai".to_string(),
         label: "OpenAI".to_string(),
         hint: "api.openai.com".to_string(),
+        auth_type: "API key".to_string(),
+        credential: crate::state::CredentialStatus::NotConfigured,
     }
 }
 
@@ -177,4 +179,126 @@ fn an_ending_step_clears_the_sign_in_url() {
         chat.world.auth_url.is_none(),
         "the flow is over, so the URL is no longer a copy target"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Gh #398 acceptance 4: credential provenance rows.
+// ---------------------------------------------------------------------------
+
+fn picker_with(options: Vec<PickerOption>, chat: &mut Chat) {
+    chat.world.overlays.set(PickerPrompt {
+        options,
+        selected: 0,
+    });
+}
+
+// Verifies: gh #398 acceptance 4 - `/login` rows name their credential source
+// (`✓ env: VAR`, `✓ configured`, unresolved) and warn on cross-type coverage
+// (`• API key configured`), with the success/warning/error roles painted. A
+// uniform list omits the redundant auth-type badges; a mixed list shows them.
+#[test]
+fn login_rows_name_their_credential_source_and_cross_type_coverage() {
+    use crate::state::CredentialStatus;
+    let mut chat = chat();
+    chat.set_theme("dark");
+    picker_with(
+        vec![
+            PickerOption {
+                provider: "anthropic".into(),
+                id: "api-key".into(),
+                label: "API key".into(),
+                hint: "api.anthropic.com".into(),
+                auth_type: "API key".into(),
+                credential: CredentialStatus::Configured,
+            },
+            PickerOption {
+                provider: "anthropic".into(),
+                id: "subscription".into(),
+                label: "Claude subscription".into(),
+                hint: "claude.ai".into(),
+                auth_type: "subscription".into(),
+                credential: CredentialStatus::CoveredBy("API key".into()),
+            },
+            PickerOption {
+                provider: "env-provider".into(),
+                id: "key".into(),
+                label: "Env provider".into(),
+                hint: "api.example.test".into(),
+                auth_type: "API key".into(),
+                credential: CredentialStatus::Env("OPENAI_API_KEY".into()),
+            },
+            PickerOption {
+                provider: "broken".into(),
+                id: "key".into(),
+                label: "Broken provider".into(),
+                hint: String::new(),
+                auth_type: "API key".into(),
+                credential: CredentialStatus::Unresolved,
+            },
+            PickerOption {
+                provider: "local".into(),
+                id: "local".into(),
+                label: "Local".into(),
+                hint: String::new(),
+                auth_type: "custom".into(),
+                credential: CredentialStatus::NotRequired,
+            },
+        ],
+        &mut chat,
+    );
+    let raw = chat.viewport(100, 40, 0).join("\n");
+    let plain = strip(&chat.viewport(100, 40, 0)).join("\n");
+    assert!(plain.contains("✓ configured"), "{plain}");
+    assert!(plain.contains("✓ env: OPENAI_API_KEY"), "{plain}");
+    assert!(plain.contains("• API key configured"), "{plain}");
+    assert!(plain.contains("• stored key did not resolve"), "{plain}");
+    assert!(!plain.contains("Local") || !plain.contains("Local • not configured"));
+    // Mixed list shows the auth-type badges.
+    assert!(
+        plain.contains("[API key]"),
+        "mixed list shows badges: {plain}"
+    );
+    assert!(plain.contains("[subscription]"), "{plain}");
+    // Status categories use the theme's semantic roles.
+    assert!(
+        raw.contains("38;2;56;190;129"),
+        "success role painted: {raw:?}"
+    );
+    assert!(
+        raw.contains("38;2;203;155;49"),
+        "warning role painted: {raw:?}"
+    );
+    assert!(
+        raw.contains("38;2;245;119;122"),
+        "error role painted: {raw:?}"
+    );
+
+    // A uniform list: every row asks for an API key, so no redundant badge.
+    picker_with(
+        vec![
+            PickerOption {
+                provider: "a".into(),
+                id: "1".into(),
+                label: "Provider A".into(),
+                hint: "a.test".into(),
+                auth_type: "API key".into(),
+                credential: CredentialStatus::NotConfigured,
+            },
+            PickerOption {
+                provider: "b".into(),
+                id: "2".into(),
+                label: "Provider B".into(),
+                hint: "b.test".into(),
+                auth_type: "API key".into(),
+                credential: CredentialStatus::NotConfigured,
+            },
+        ],
+        &mut chat,
+    );
+    let uniform = strip(&chat.viewport(100, 30, 0)).join("\n");
+    assert!(
+        !uniform.contains("[API key]"),
+        "a uniform list omits the redundant badge: {uniform}"
+    );
+    assert!(uniform.contains("• not configured"), "{uniform}");
 }

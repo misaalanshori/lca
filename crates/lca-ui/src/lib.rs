@@ -107,6 +107,7 @@ pub mod dialogs;
 pub mod ext_widgets;
 pub mod footer;
 pub mod layer_stack;
+mod login_picker;
 mod login_step;
 mod login_trail;
 pub mod logo;
@@ -188,11 +189,11 @@ pub use run::run;
 pub use separator::{CompactionReason, Separator, SeparatorState};
 pub use startup::{Deferred, StartupGate};
 pub use state::{
-    Action, CacheMissNotice, ClipboardWriter, CommandInvoker, DialogExchange, DialogModal,
-    EditorComponentRenderer, LabelRecord, LoginCancel, LoginComplete, LoginConfirm, LoginNext,
-    LoginPick, LoginPoll, LoginRequest, McpAction, McpBeginSignIn, McpCancelSignIn, McpDetail,
-    McpList, McpPoll, McpServerDetail, McpServerRow, McpSnapshot, McpSubmitRedirect, McpToolRow,
-    ModelRow, PickerOption, ProjectOverride, ProjectSettingPersist, PromptRequest,
+    Action, CacheMissNotice, ClipboardWriter, CommandInvoker, CredentialStatus, DialogExchange,
+    DialogModal, EditorComponentRenderer, LabelRecord, LoginCancel, LoginComplete, LoginConfirm,
+    LoginNext, LoginPick, LoginPoll, LoginRequest, McpAction, McpBeginSignIn, McpCancelSignIn,
+    McpDetail, McpList, McpPoll, McpServerDetail, McpServerRow, McpSnapshot, McpSubmitRedirect,
+    McpToolRow, ModelRow, PickerOption, ProjectOverride, ProjectSettingPersist, PromptRequest,
     RegionInteractor, RegionRenderer, SessionControlAction, SessionControlPoll, SessionControlView,
     SettingRow, SettingsRows, ShellEvent, ShellHandle, ShellRunner, SwitchConfirm,
     ToolCardRenderer, TreeFilterMode, TreeRow, TreeRowKind, TurnChannels, TurnRunner, UiHooks,

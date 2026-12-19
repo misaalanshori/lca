@@ -27,7 +27,7 @@ lca_subscription::wasm_provider_guest! {
     usage: |cap: &dyn lca_protocol::ProviderCap| {
         crate::run_usage(cap).map_err(|err| lca_protocol::IdentityOutcome::Failed(err.0))
     },
-    options: |_cap: &dyn lca_protocol::ProviderCap| crate::login_options(),
+    options: |cap: &dyn lca_protocol::ProviderCap| crate::login_options_for(cap),
     submit: |cap: &dyn lca_protocol::ProviderCap,
              oauth: &dyn lca_protocol::OauthCap,
              answer: &lca_protocol::LoginAnswer| crate::login_submit(cap, oauth, answer),

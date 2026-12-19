@@ -1194,3 +1194,6 @@ mod theme_tests;
 #[cfg(test)]
 #[path = "chat_composer_tests.rs"]
 mod composer_tests;
+#[cfg(test)]
+#[path = "chat_dialog_gap_398_tests.rs"]
+mod dialog_gap_398_tests;

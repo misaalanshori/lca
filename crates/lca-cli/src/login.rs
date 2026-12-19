@@ -30,13 +30,9 @@ pub fn field_prompt(field: &str) -> (String, bool) {
 
 /// The host's picker row for one option. The label and hint are display
 /// strings the extension produced; the host never derives meaning from them.
+/// Provenance comes from the option's declared extras (gh #398 gap 4).
 pub fn picker_row(provider: &str, option: &LoginOption) -> PickerOption {
-    PickerOption {
-        provider: provider.to_string(),
-        id: option.id.clone(),
-        label: option.name.clone(),
-        hint: option.host.clone(),
-    }
+    crate::login_status::picker_row(provider, option)
 }
 
 /// Split a device-code URL (gh #184): an `oauth_open` URL carrying a
@@ -218,26 +214,10 @@ impl LoginFlow {
                     .to_string(),
             );
         }
-        let rows: Vec<PickerOption> = self
-            .options
-            .iter()
-            .map(|(provider, option)| {
-                let mut row = picker_row(provider, option);
-                if row.hint.is_empty() {
-                    // Gh #297: the generic fallback is the *preset* shape
-                    // (base URL + key + model). A row with no host and an
-                    // OAuth kind is a provider's own sign-in, and describing
-                    // it as a key entry is exactly the confusing copy that
-                    // made these providers feel absent.
-                    row.hint = if option.kind == "oauth" && option.host.is_empty() {
-                        "browser or device sign-in".to_string()
-                    } else {
-                        "base URL + key + model".to_string()
-                    };
-                }
-                row
-            })
-            .collect();
+        // Gh #398 gap 4: rows carry their credential provenance and auth type;
+        // the fallback hint shape for a host-less option (gh #297) lives in
+        // `login_status::rows`, the one row builder.
+        let rows = crate::login_status::rows(&self.options);
         LoginNext::Picker { options: rows }
     }
 

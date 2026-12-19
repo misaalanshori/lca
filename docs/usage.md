@@ -10,9 +10,13 @@ here? Install first ([installation](installation.md)), then come back.
 1. `lca` opens on an empty session with `no model` in the status line.
 2. `/login` opens the endpoint picker — 19 presets ship (OpenAI,
    OpenRouter, DeepSeek, OpenCode Go, …) plus `Custom endpoint…` for
-   any OpenAI-compatible base URL. Pick one, paste the API key into
-   the masked field. The key lands in that extension's own credential
-   namespace, never in the session log.
+   any OpenAI-compatible base URL. Each row names its credential
+   provenance when it has one (`✓ env: VAR` or `✓ configured`), warns
+   when another login kind covers the provider (for example
+   `• API key configured` on a subscription row), and shows a type
+   badge only when the list mixes credential types. Pick one, paste
+   the API key into the masked field. The key lands in that
+   extension's own credential namespace, never in the session log.
 3. If the endpoint is not covered by the extension's manifest, a
    consent prompt names the exact host and asks once; allowing it
    persists an ad hoc grant for the project.
@@ -31,6 +35,10 @@ here? Install first ([installation](installation.md)), then come back.
    session starts on.
 5. Type a prompt and press `Enter`. Answers stream as they arrive;
    `Ctrl+C` cancels the turn and keeps everything already written.
+   While a permission/question/extension confirm modal asks for an
+   answer, `Ctrl+O` still expands or collapses the tool cards behind it
+   so you can read the full command or diff before deciding; `Esc`
+   still dismisses the modal.
 
 ## Send a prompt
 

@@ -47,6 +47,29 @@ pub struct TurnStatusLine {
     pub text: String,
 }
 
+/// One row's credential provenance in the `/login` picker (gh #398 gap 4).
+///
+/// Structured rather than pre-painted so the picker decides the theme role at
+/// paint time (a `✓` success, a cross-type warning, an unresolved error) and a
+/// theme switch re-colours the row.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum CredentialStatus {
+    /// Nothing is configured for this row.
+    #[default]
+    NotConfigured,
+    /// A stored credential is configured for this row's kind.
+    Configured,
+    /// The credential resolves from this environment variable.
+    Env(String),
+    /// A stored credential record exists but cannot be used.
+    Unresolved,
+    /// A different credential kind already covers this provider; the string is
+    /// that kind's display label (e.g. "API key").
+    CoveredBy(String),
+    /// This choice needs no credential (`auth = "none"`, a local endpoint).
+    NotRequired,
+}
+
 /// One entry in the `/login` list picker. Display-ready: the host renders
 /// it and never learns what the id means (ADR-0033 - provider-shaped data
 /// stays in the extension).
@@ -61,6 +84,11 @@ pub struct PickerOption {
     pub label: String,
     /// Right-hand hint, e.g. "openrouter.ai".
     pub hint: String,
+    /// The credential type this row asks for (display label, e.g. "API key",
+    /// "subscription"); shown as a badge only when the picker mixes types.
+    pub auth_type: String,
+    /// Where this row's credential comes from, if anywhere (gh #398 gap 4).
+    pub credential: CredentialStatus,
 }
 
 /// What `/login <provider>` should do next, decided by the CLI.

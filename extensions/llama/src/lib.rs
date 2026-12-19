@@ -93,14 +93,48 @@ fn api_key(cap: &dyn ProviderCap) -> Option<String> {
 
 /// The login options: one local endpoint, URL plus optional key.
 pub fn login_options() -> Vec<LoginOption> {
-    vec![LoginOption {
+    login_options_built(None)
+}
+
+/// [`login_options`] with provenance from the live credential store (gh #398
+/// gap 4).
+pub fn login_options_for(cap: &dyn ProviderCap) -> Vec<LoginOption> {
+    login_options_built(Some(cap))
+}
+
+fn login_options_built(cap: Option<&dyn ProviderCap>) -> Vec<LoginOption> {
+    let mut option = LoginOption {
         id: CHOICE_LOCAL.to_string(),
         name: "Local llama-server".to_string(),
         kind: "custom".to_string(),
         host: "127.0.0.1".to_string(),
         fields: vec!["base-url".to_string(), "api-key".to_string()],
         extras: Default::default(),
-    }]
+    };
+    // Gh #398 gap 4: name which input configured this local endpoint.
+    #[cfg(not(target_arch = "wasm32"))]
+    let env_var = std::env::var("LLAMA_API_KEY")
+        .ok()
+        .filter(|key| !key.trim().is_empty())
+        .map(|_| "LLAMA_API_KEY")
+        .or_else(|| {
+            std::env::var("LLAMA_BASE_URL")
+                .ok()
+                .filter(|url| !url.trim().is_empty())
+                .map(|_| "LLAMA_BASE_URL")
+        });
+    #[cfg(target_arch = "wasm32")]
+    let env_var: Option<&str> = None;
+    if let Some(var) = env_var {
+        option = option.with_credential_env(var);
+    } else if cap.is_some_and(|cap| {
+        !stored(cap, "api_key").trim().is_empty() || !stored(cap, "base_url").trim().is_empty()
+    }) {
+        option = option.with_credential_configured();
+    } else if cap.is_some() {
+        option = option.with_credential_not_configured();
+    }
+    vec![option]
 }
 
 /// Consume one login answer: remember the endpoint (and the key when

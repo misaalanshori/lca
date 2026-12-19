@@ -291,6 +291,8 @@ fn login_picker(chat: &mut Chat) {
             id: "api-key".into(),
             label: "API key".into(),
             hint: String::new(),
+            auth_type: "API key".into(),
+            credential: crate::state::CredentialStatus::NotConfigured,
         }],
         selected: 0,
     });

@@ -795,3 +795,75 @@ fn the_active_preset_decides_reasoning_support() {
         "and its off answer is honoured too"
     );
 }
+
+// Verifies: gh #398 gap 4 - a preset row's credential provenance follows the
+// provider's own resolution: an environment key names its variable, a stored
+// profile key reads configured, an untouched preset declares nothing, and a
+// credential-free local preset says it needs none.
+#[test]
+fn login_options_name_each_preset_credential_source() {
+    with_env(&[("DEEPSEEK_API_KEY", "FAKESECRET-398-ENV")], || {
+        let cap = cap();
+        let options = login_options(&cap);
+        for option in &options {
+            let expected = match option.id.as_str() {
+                "ollama" | "lmstudio" => Some(lca_protocol::CREDENTIAL_NOT_REQUIRED),
+                "deepseek" => Some(lca_protocol::CREDENTIAL_ENV),
+                _ => Some(lca_protocol::CREDENTIAL_NOT_CONFIGURED),
+            };
+            assert_eq!(
+                option.credential_state(),
+                expected,
+                "`{}` provenance",
+                option.id
+            );
+        }
+        let deepseek = options
+            .iter()
+            .find(|option| option.id == "deepseek")
+            .expect("deepseek row");
+        assert_eq!(
+            deepseek.credential_state(),
+            Some(lca_protocol::CREDENTIAL_ENV)
+        );
+        assert_eq!(deepseek.credential_env(), Some("DEEPSEEK_API_KEY"));
+        let openai = options
+            .iter()
+            .find(|option| option.id == "openai")
+            .expect("openai row");
+        assert_eq!(
+            openai.credential_state(),
+            Some(lca_protocol::CREDENTIAL_NOT_CONFIGURED),
+            "a variable for another service does not configure this preset"
+        );
+        let ollama = options
+            .iter()
+            .find(|option| option.id == "ollama")
+            .expect("ollama row");
+        assert_eq!(
+            ollama.credential_state(),
+            Some(lca_protocol::CREDENTIAL_NOT_REQUIRED)
+        );
+    });
+
+    let cap = cap();
+    cap.credentials_set("profile.openrouter.api_key", "sk-fake-398")
+        .expect("seed");
+    let options = login_options(&cap);
+    let openrouter = options
+        .iter()
+        .find(|option| option.id == "openrouter")
+        .expect("openrouter row");
+    assert_eq!(
+        openrouter.credential_state(),
+        Some(lca_protocol::CREDENTIAL_CONFIGURED)
+    );
+    let deepseek = options
+        .iter()
+        .find(|option| option.id == "deepseek")
+        .expect("deepseek row");
+    assert_eq!(
+        deepseek.credential_state(),
+        Some(lca_protocol::CREDENTIAL_NOT_CONFIGURED)
+    );
+}

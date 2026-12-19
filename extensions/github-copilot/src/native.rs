@@ -154,7 +154,12 @@ impl ExtensionDispatch for GitHubCopilot {
     fn login_options(
         &self,
     ) -> DispatchFuture<'static, Result<Vec<lca_protocol::LoginOption>, DispatchError>> {
-        Box::pin(std::future::ready(Ok(login_options())))
+        let cap = self.cap.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || login_options_for(cap.as_ref()))
+                .await
+                .map_err(|_| DispatchError::Failed("github-copilot: login options panicked".into()))
+        })
     }
 
     fn login_submit(

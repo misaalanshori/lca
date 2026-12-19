@@ -157,18 +157,28 @@ impl Chat {
             body.push(String::new());
         }
         // The legend is mode-specific because `Escape` is: one key, two meanings,
-        // and the user cannot guess which applies without being told.
-        let legend = match editor.mode() {
-            Mode::Insert => "Enter starts a line · Ctrl+S submits · Esc leaves the mode",
-            Mode::Normal => "i/a insert · hjkl move · w/b words · Esc closes · Ctrl+S submits",
+        // and the user cannot guess which applies without being told. Gh #398
+        // gap 5: it also names the live external-editor binding, like pi's
+        // `ExtensionEditorComponent` hint row.
+        let mut legend = match editor.mode() {
+            Mode::Insert => {
+                "Enter starts a line · Ctrl+S submits · Esc leaves the mode".to_string()
+            }
+            Mode::Normal => {
+                "i/a insert · hjkl move · w/b words · Esc closes · Ctrl+S submits".to_string()
+            }
         };
+        let external = self.external_editor_hint();
+        if !external.is_empty() {
+            legend.push_str(&format!(" · {external} external editor"));
+        }
         overlay_box_shell(
             viewport,
             width,
             height,
             DialogShell {
                 title,
-                legend: Some(legend),
+                legend: Some(&legend),
                 badge: Some((editor.mode().badge(), crate::theme::Role::Accent)),
                 ..DialogShell::default()
             },

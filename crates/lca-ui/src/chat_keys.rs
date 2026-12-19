@@ -187,6 +187,22 @@ impl Chat {
             .map(lca_tui::engine::text::strip_terminal_sequences)
     }
 
+    /// The live key hint for the external editor (gh #398 gap 5): the shipped
+    /// binding is the `Ctrl+X Ctrl+E` chord (FR-UI-15), so the hint names both
+    /// parts; a rebind to a single key (pi's `ctrl+g`) names that key. Empty
+    /// when the action is unbound.
+    pub(crate) fn external_editor_hint(&self) -> String {
+        let keys = self.keybindings.display_keys("app.editor.external");
+        if keys.is_empty() {
+            return keys;
+        }
+        if keys == "ctrl+x" {
+            "ctrl+x then ctrl+e".to_string()
+        } else {
+            keys
+        }
+    }
+
     /// The first `http(s)://` URL in a block of text: the waiting login
     /// screen carries the sign-in URL inside a sentence, and that URL is
     /// what the copy key copies there (gh #9). The stored label passed

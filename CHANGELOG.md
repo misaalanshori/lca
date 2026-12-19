@@ -7,6 +7,28 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **One-key exact OAuth URL copy, cumulative login history, inspect-during-confirm,
+  credential provenance rows and live-themed dialogs** (gh #398 gaps 1–5). The
+  sign-in URL on the `/login` wait and `/mcp` sign-in screens is copied byte for
+  byte with `app.message.copy` (`Ctrl+X`, live binding) and confirmed in place
+  (`Copied URL to clipboard`); multi-step logins keep every finished step above
+  the live prompt (`> value`, secrets masked and never stored); `Ctrl+O` and
+  `Alt+T` reach the transcript while a permission/question/extension modal owns
+  the keyboard without cancelling it or moving focus (the permission countdown
+  stands down like any other key); `/login` rows carry `✓ env: VAR`,
+  `✓ configured`, `• API key configured` cross-type warnings and uniform-list
+  badge omission; dialog text resolves its theme roles at paint time (recolours
+  on `/theme` and palette settle), and the modal multi-line editor opens the
+  external editor from its own draft through the live `app.editor.external`
+  binding. Pinned by `one_key_copies_the_exact_unwrapped_oauth_url_and_confirms_in_place`,
+  `a_multi_step_login_keeps_the_url_and_prior_answers_on_screen_through_completion`,
+  `expand_keys_reach_transcript_cards_while_a_confirm_modal_holds_focus`,
+  `login_rows_name_their_credential_source_and_cross_type_coverage` (both
+  `lca-ui` and `lca-cli`),
+  `dialog_text_recolours_on_theme_change_and_palette_settle`,
+  `a_dialog_modal_editor_offers_the_external_editor_for_its_draft`, and the
+  related rows in `crates/lca-ui/src/chat_dialog_gap_398_tests.rs`. Docs:
+  `docs/tui.md`, `docs/usage.md`, `docs/backlog-state.md`.
 - **The composer viewport, completion moves, wrapped-row clicks and prompt
   history** (gh #382). The composer window stays at `max(5, floor(rows * 3 / 10))`
   editor rows (7 rows in a 24-row terminal), follows the caret, and embeds the

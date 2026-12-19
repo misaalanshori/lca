@@ -312,19 +312,10 @@ impl Chat {
             // reaches this picker it is the first step, so the trail is empty.
             // shortcut: a provider that re-offers the picker mid-flow loses the
             // trail above it; merge through a header row if that ever happens.
-            let mut body = vec!["Sign in with:".to_string(), String::new()];
-            for (index, option) in picker.options.iter().enumerate().take(end).skip(start) {
-                let cur = if index == picker.selected { '>' } else { ' ' };
-                let hint = if option.hint.is_empty() {
-                    String::new()
-                } else {
-                    format!("   {}", option.hint)
-                };
-                body.push(format!(" {cur} {}{hint}", option.label));
-            }
-            if start > 0 || end < total {
-                body.push(format!("   [{}/{}]", picker.selected + 1, total));
-            }
+            // Gh #398 gap 4: rows carry their credential provenance and the
+            // auth-type badge when the list mixes types; the body builder lives
+            // in `login_picker.rs` so this module stays under the ceiling.
+            let body = crate::login_picker::body(picker, &self.theme, start, end);
             self.picker_overlay(
                 viewport,
                 width,

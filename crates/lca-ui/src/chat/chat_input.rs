@@ -170,8 +170,14 @@ impl Chat {
             }
         }
         if self.keybindings.matches(data, "app.editor.external") {
-            self.pending_ctrl_x = true;
-            return Action::Continue;
+            // Gh #398 gap 5: the shipped binding is the `Ctrl+X Ctrl+E` chord
+            // (FR-UI-15), but a user rebind to a single key (pi's `ctrl+g`)
+            // opens the editor on that press instead of arming a second key.
+            if key.as_deref() == Some("ctrl+x") {
+                self.pending_ctrl_x = true;
+                return Action::Continue;
+            }
+            return Action::ExternalEditor;
         }
 
         // Gh #401 item 3: with a queue waiting, the dequeue key takes the

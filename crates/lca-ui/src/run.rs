@@ -489,7 +489,19 @@ fn handle_input(
         }
         Action::ExternalEditor => {
             if let Some(editor) = chat.world.options.hooks.external_editor.clone() {
-                let text = chat.editor.expanded_text();
+                // Gh #398 gap 5: an open host dialog's multi-line editor is the
+                // target when one owns the screen; otherwise the composer keeps
+                // its expanded-text handoff path (gh #381).
+                let dialog_editor_open = chat
+                    .world
+                    .overlays
+                    .get::<crate::state::DialogModal>()
+                    .is_some_and(|modal| modal.modal_editor.is_some());
+                let text = if dialog_editor_open {
+                    chat.external_editor_text()
+                } else {
+                    chat.editor.expanded_text()
+                };
                 // Gh #636 §3: a handoff pauses the permission countdown - the
                 // loop is about to stop, and the clock must not bill the child's
                 // time when it comes back.
@@ -510,7 +522,11 @@ fn handle_input(
                 drop(handoff);
                 chat.note_handoff(HandoffKind::ExternalEditor);
                 if let Some(edited) = edited {
-                    chat.editor.set_text(&edited);
+                    if dialog_editor_open {
+                        chat.apply_external_editor_text(&edited);
+                    } else {
+                        chat.editor.set_text(&edited);
+                    }
                 }
             }
         }

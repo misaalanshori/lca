@@ -517,3 +517,57 @@ fn answering_the_grant_spills_the_trail_to_the_transcript() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Gh #398 acceptance row: cumulative steps through completion.
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #398 acceptance 2 - the URL and every prior answer stay on
+// screen through completion: each answered step freezes to `> value`, the live
+// step keeps the URL above it, and the finished flow spills that trail to the
+// transcript. This names the whole contract; the rows above pin the pieces.
+#[test]
+fn a_multi_step_login_keeps_the_url_and_prior_answers_on_screen_through_completion() {
+    let mut chat = chat();
+    let url = sign_in_url();
+    waiting(&mut chat, &url);
+    ask_for_code(&mut chat, false);
+    let callback = "http://localhost:8080/callback?code=abc";
+    for character in callback.chars() {
+        chat.handle_key(&character.to_string());
+    }
+    chat.handle_key("\r");
+    ask_for_code(&mut chat, true);
+    assert!(
+        frame(&mut chat, 80, 24).contains("accounts.example.test"),
+        "the URL is still visible while the next step is live"
+    );
+    let secret = "sk-trail-398";
+    for character in secret.chars() {
+        chat.handle_key(&character.to_string());
+    }
+    chat.handle_key("\r");
+    chat.apply_login_next(LoginNext::Message("signed in ok".into()));
+
+    let transcript = strip(&chat.viewport(80, 50, 0)).join("\n");
+    assert!(
+        transcript.contains("accounts.example.test"),
+        "URL kept: {transcript}"
+    );
+    assert!(
+        transcript.contains(&format!("> {callback}")),
+        "answer kept as input: {transcript}"
+    );
+    assert!(
+        transcript.contains(&"*".repeat(secret.chars().count())),
+        "masked answer kept masked: {transcript}"
+    );
+    assert!(
+        !transcript.contains(secret),
+        "secret never reaches the transcript"
+    );
+    assert!(
+        transcript.contains("signed in ok"),
+        "completion message shown: {transcript}"
+    );
+}

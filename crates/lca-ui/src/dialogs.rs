@@ -216,17 +216,30 @@ pub fn handle_dialog(chat: &mut Chat, data: &str, key: Option<&str>) -> Option<A
         // the app editor's - including the ones this arm used to re-implement
         // (arrows, kill ring, undo, paste).
         UiDialog::Editor { .. } => {
-            match modal.modal_editor.as_mut() {
-                Some(editor) => match editor.handle(data) {
-                    crate::chat_modal_editor::EditKey::Continue => None,
-                    crate::chat_modal_editor::EditKey::Submit(text) => {
-                        Some(DialogAnswer::Editor(Some(text)))
-                    }
-                    crate::chat_modal_editor::EditKey::Close => Some(DialogAnswer::Editor(None)),
-                },
-                // Unreachable: the drain builds one for this kind. A dismissal
-                // is the honest answer if it ever were reached.
-                None => Some(DialogAnswer::Editor(None)),
+            let key = modal
+                .modal_editor
+                .as_mut()
+                .map(|editor| editor.handle(data));
+            match key {
+                // Gh #398 gap 5: the external editor is a terminal handoff, not
+                // a dialog answer: the modal goes back on the stack as it was
+                // and the loop's handoff edits its draft.
+                Some(crate::chat_modal_editor::EditKey::ExternalEditor) => {
+                    chat.world.overlays.set(modal);
+                    chat.sync_composed_focus();
+                    return Some(Action::ExternalEditor);
+                }
+                Some(crate::chat_modal_editor::EditKey::Continue) => {
+                    chat.world.overlays.set(modal);
+                    chat.sync_composed_focus();
+                    return Some(Action::Continue);
+                }
+                Some(crate::chat_modal_editor::EditKey::Submit(text)) => {
+                    Some(DialogAnswer::Editor(Some(text)))
+                }
+                Some(crate::chat_modal_editor::EditKey::Close) | None => {
+                    Some(DialogAnswer::Editor(None))
+                }
             }
         }
         UiDialog::Notify { .. } => Some(DialogAnswer::Notify),

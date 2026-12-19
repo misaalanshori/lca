@@ -21,6 +21,18 @@ impl Chat {
         }
         let key = keys::parse_key(data);
         let key = key.as_deref();
+        // Gh #398 gap 3: the inspect keys reach the transcript while a modal
+        // question holds the keyboard. A reader who wants to expand a collapsed
+        // card before answering must not have to answer (or cancel) blind: the
+        // modal stays, its focus does not move, and only the two transcript
+        // toggles run. On a permission prompt this counts as "any key" for the
+        // auto-approve countdown (FR-UI-18): the user is reading, not answering,
+        // so the clock stands down while the question and its worker stay.
+        if self.top_layer() == Some(crate::layer_stack::Layer::Modal)
+            && self.handle_modal_inspect_key(data)
+        {
+            return Some(Action::Continue);
+        }
         // Gh #636 §3: a permission question is answered **first**, because it is
         // the only surface that can run something (`Decision::Once`). It used to
         // be last in this chain and last in the paint chain, so a prompt that
@@ -65,6 +77,35 @@ impl Chat {
             .or_else(|| self.handle_bug_review(data, key))
             .or_else(|| self.handle_extension_modal(data, key))
             .or_else(|| self.handle_panel(data, key))
+    }
+
+    /// Route the transcript inspect keys while a modal owns the keyboard
+    /// (gh #398 gap 3): `app.tools.expand` toggles the startup table and tool
+    /// cards, `app.thinking.toggle` toggles the thinking runs. Returns true when
+    /// the key was one of them, so the caller consumes it without reaching the
+    /// modal's own answer handler.
+    fn handle_modal_inspect_key(&mut self, data: &str) -> bool {
+        let expand = self.keybindings.matches(data, "app.tools.expand");
+        let thinking = self.keybindings.matches(data, "app.thinking.toggle");
+        if !expand && !thinking {
+            return false;
+        }
+        if let Some(modal) = self
+            .world
+            .overlays
+            .get_mut::<crate::state::PermissionModal>()
+        {
+            modal.remaining_auto_approve = None;
+            modal.countdown_seen = None;
+        }
+        if expand {
+            let _ = self.transcript.toggle_startup_resources();
+            self.transcript.toggle_tools_expanded();
+        }
+        if thinking {
+            self.transcript.toggle_thinking_expanded();
+        }
+        true
     }
 
     /// End the login flow: spill its trail to the transcript, then say why

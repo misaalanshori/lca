@@ -201,6 +201,11 @@ impl Ui {
             "openai-compatible",
             needs.as_ref(),
         ));
+        // Gh #398 gap 4: fill provenance for the rows that did not carry their
+        // own (synthesized identity rows and user preset overrides) from the
+        // credential store. Extension-declared state already rides the option's
+        // extras and is left alone.
+        crate::login_status::annotate_missing(&mut out, &self.data);
         // Gh #297: the backstop. A provider with an identity login and no
         // declared presets gets one synthesized row, so it is discoverable
         // without knowing the `/login <name>` spelling.

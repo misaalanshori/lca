@@ -254,6 +254,8 @@ mod tests {
                         id: option.id,
                         label: option.name,
                         hint: option.host,
+                        auth_type: crate::login_status::auth_type_label(&option.kind).to_string(),
+                        credential: lca_ui::CredentialStatus::NotConfigured,
                     })
                     .collect(),
             })

@@ -102,14 +102,33 @@ fn domain(cap: &dyn ProviderCap) -> String {
 /// The login options: one device flow, with pi's enterprise-domain
 /// prompt as an optional field (empty means github.com).
 pub fn login_options() -> Vec<LoginOption> {
-    vec![LoginOption {
+    login_options_built(None)
+}
+
+/// [`login_options`] with provenance from the live credential store (gh #398
+/// gap 4).
+pub fn login_options_for(cap: &dyn ProviderCap) -> Vec<LoginOption> {
+    login_options_built(Some(cap))
+}
+
+fn login_options_built(cap: Option<&dyn ProviderCap>) -> Vec<LoginOption> {
+    let configured = cap.is_some_and(|cap| {
+        !stored(cap, "github_token").trim().is_empty() || !stored(cap, "access").trim().is_empty()
+    });
+    let mut option = LoginOption {
         id: CHOICE_DEVICE.to_string(),
         name: "GitHub Copilot (device code)".to_string(),
         kind: "oauth".to_string(),
         host: "github.com".to_string(),
         fields: vec!["enterprise-domain".to_string()],
         extras: Default::default(),
-    }]
+    };
+    if configured {
+        option = option.with_credential_configured();
+    } else {
+        option = option.with_credential_not_configured();
+    }
+    vec![option]
 }
 
 /// Consume one login answer: remember the enterprise domain, then run

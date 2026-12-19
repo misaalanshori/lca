@@ -84,6 +84,10 @@ pub(crate) enum EditKey {
     /// submit of an empty buffer - an empty answer is a dismissal here, the
     /// rule [`lca_protocol::UiDialog::Editor`] documents).
     Close,
+    /// Open the draft in the external editor (`app.editor.external`, gh #398
+    /// gap 5): the dialog stays open and the loop hands the terminal to
+    /// `$EDITOR`/`$VISUAL`, then replaces the draft with what it saved.
+    ExternalEditor,
 }
 
 /// The app editor, in a mode.
@@ -91,6 +95,13 @@ pub(crate) struct ModalEditor {
     mode: Mode,
     /// The app's editor, not a buffer: the whole point of the seam.
     editor: Editor,
+    /// The app's key map, kept beside the editor so the modal can match
+    /// application actions (`app.editor.external`) that the editor itself
+    /// never claims.
+    keybindings: Arc<KeybindingsManager>,
+    /// `Ctrl+X` seen, waiting for the chord's `Ctrl+E` (FR-UI-15): mirrors the
+    /// composer's two-key spelling for the default binding.
+    pending_ctrl_x: bool,
 }
 
 impl std::fmt::Debug for ModalEditor {
@@ -112,7 +123,7 @@ impl ModalEditor {
     /// composer: one keymap, not a modal copy of it.
     pub(crate) fn new(keybindings: Arc<KeybindingsManager>, prefill: Option<&str>) -> ModalEditor {
         let mut editor = Editor::new();
-        editor.set_keybindings(keybindings);
+        editor.set_keybindings(keybindings.clone());
         // `Enter` starts a line here: the dialog's answer is multi-line, so the
         // submit chord is `Ctrl+S` (documented in the modal's hint row).
         editor.set_enter_inserts_newline(true);
@@ -123,6 +134,8 @@ impl ModalEditor {
         ModalEditor {
             mode: Mode::Insert,
             editor,
+            keybindings,
+            pending_ctrl_x: false,
         }
     }
 
@@ -156,13 +169,38 @@ impl ModalEditor {
         self.editor.text()
     }
 
+    /// Replace the buffer with the external editor's saved text (gh #398 gap 5):
+    /// the same `Editor::set_text` the composer uses, so undo/history and the
+    /// caret treat it as a normal edit.
+    pub(crate) fn set_text(&mut self, text: &str) {
+        self.editor.set_text(text);
+    }
+
     /// One key, in the current mode.
     pub(crate) fn handle(&mut self, data: &str) -> EditKey {
+        let key = keys::parse_key(data);
+        let key = key.as_deref();
+        // Gh #398 gap 5: the external editor chord works in either mode, the
+        // same as the composer's `app.editor.external` (default `Ctrl+X` then
+        // `Ctrl+E`, FR-UI-15). A rebind to a single key opens it directly.
+        if self.pending_ctrl_x {
+            self.pending_ctrl_x = false;
+            if key == Some("ctrl+e") {
+                return EditKey::ExternalEditor;
+            }
+        }
+        if self.keybindings.matches(data, "app.editor.external") {
+            if key == Some("ctrl+x") {
+                self.pending_ctrl_x = true;
+                return EditKey::Continue;
+            }
+            return EditKey::ExternalEditor;
+        }
         // The submit chord comes before the modes: `Escape` is the *mode* key
         // here, so submit has to be one that cannot change meaning with the
         // mode. It is `Ctrl+S` in both, which is also the chord the modal's hint
         // row names.
-        if keys::parse_key(data).as_deref() == Some("ctrl+s") {
+        if key == Some("ctrl+s") {
             let text = self.text();
             return if text.is_empty() {
                 EditKey::Close
@@ -170,7 +208,7 @@ impl ModalEditor {
                 EditKey::Submit(text)
             };
         }
-        if keys::parse_key(data).as_deref() == Some("escape") {
+        if key == Some("escape") {
             return match self.mode {
                 // Stage one: leave the mode, keep everything typed.
                 Mode::Insert => {
@@ -240,6 +278,34 @@ impl ModalEditor {
                 // sharpest: the mode adds keys, it never removes them.
                 None => self.delegate(data),
             },
+        }
+    }
+}
+
+impl crate::chat::Chat {
+    /// The text an external-editor handoff edits (FR-UI-15, gh #398 gap 5): the
+    /// open host dialog's modal editor when one owns the screen, else the
+    /// composer prompt.
+    pub(crate) fn external_editor_text(&self) -> String {
+        self.world
+            .overlays
+            .get::<crate::state::DialogModal>()
+            .and_then(|modal| modal.modal_editor.as_ref())
+            .map_or_else(|| self.editor.expanded_text(), |editor| editor.text())
+    }
+
+    /// Put the external editor's saved text back where
+    /// [`Self::external_editor_text`] read it.
+    pub(crate) fn apply_external_editor_text(&mut self, text: &str) {
+        if let Some(editor) = self
+            .world
+            .overlays
+            .get_mut::<crate::state::DialogModal>()
+            .and_then(|modal| modal.modal_editor.as_mut())
+        {
+            editor.set_text(text);
+        } else {
+            self.editor.set_text(text);
         }
     }
 }

@@ -45,7 +45,10 @@ pub use dispatch::{
 };
 pub use fleet::{Fleet, FleetStatus, FleetToolCall, FleetTotals, FleetWorker, SharedFleet};
 pub use format::format_cost;
-pub use login::{LoginAnswer, LoginOption};
+pub use login::{
+    CREDENTIAL_CONFIGURED, CREDENTIAL_ENV, CREDENTIAL_NOT_CONFIGURED, CREDENTIAL_NOT_REQUIRED,
+    CREDENTIAL_UNRESOLVED, EXTRA_CREDENTIAL_ENV, EXTRA_CREDENTIAL_STATE, LoginAnswer, LoginOption,
+};
 pub use message::{ChatMessage, ContentBlock, MessageRole, base64_encode, sniff_image_media_type};
 pub use overflow::is_overflow_error;
 pub use provider::{

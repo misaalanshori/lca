@@ -1216,6 +1216,51 @@ One consequence of the generation rule: two login-family commands cannot both
 answer. `/usage` issued before `/login` is dropped when the picker opens, and
 `/login`'s wait is never answered by an earlier attempt's command.
 
+## Login rows, inspect-during-confirm, and live dialog text (gh #398)
+
+- **One-key exact sign-in URL copy.** On the `/login` waiting screen and the
+  `/mcp` sign-in screen, `app.message.copy` (`Ctrl+X`, read from the live
+  registry so a rebind renames the hint) copies the authorization URL **byte
+  for byte** - never the wrapped display rows - through the existing clipboard
+  ladder (native write, else `OSC 52`). The hint row turns into
+  `Copied URL to clipboard` in place for the toast window while the URL stays
+  on screen. A `Ctrl+click to open`/`Cmd+click to open` label exists only when
+  the terminal forwards `OSC 8`, and the label itself carries the link.
+- **Cumulative login steps.** A finished step becomes history above the live
+  prompt instead of being cleared; an answered field freezes to `> value`, a
+  secret step renders as asterisks and never stores its plaintext in the
+  history entry, and the trail is windowed from its newest end so the live step
+  is never trimmed. An ending step (`Message`, `Esc`, cancel) spills the whole
+  trail into the transcript.
+- **Inspect during a confirm.** While a modal question holds the keyboard (the
+  permission prompt, a host dialog / questionnaire, an extension modal, a
+  login confirm), `app.tools.expand` (`Ctrl+O`) still toggles the startup table
+  and tool cards and `app.thinking.toggle` toggles reasoning runs. The modal,
+  its worker and the keyboard focus stay where they were; on a permission
+  prompt the key also stands the auto-approve countdown down, like any other
+  key (FR-UI-18).
+- **Credential provenance in `/login` rows.** Rows name their source:
+  `✓ env: VAR` (success), `✓ configured` (success), `• not configured` (muted),
+  `• stored key did not resolve` (error), and a cross-type warning such as
+  `• API key configured` when another credential kind already covers that
+  provider. A neutral auth-type badge (`[API key]`, `[subscription]`,
+  `[custom]`) is drawn only when the picker list mixes types; a uniform list
+  omits it. Extensions declare their own state in the option's free-form
+  `extras` (`credential_state` = `configured` / `env` / `unresolved` /
+  `not_configured` / `not_required`, and `credential_env` for the variable
+  name); rows that do
+  not declare it (synthesized identity rows and user preset overrides) read the
+  shared credential store (`session` record kind, `api_key`, `access`).
+- **Dialog text follows the live theme.** Dialog and static chrome strings are
+  composed from the live `Theme` at paint time rather than baked with ANSI at
+  first build, so `/theme` and a terminal palette settle (`OSC 11` background
+  rebuild of the `system` palette) re-colour them without rebuilding state.
+  The extension/dialog multi-line editor keeps the full app `Editor` (undo,
+  kill ring, paste, modes) and opens the external editor through the live
+  `app.editor.external` binding: the default `Ctrl+X` then `Ctrl+E` chord, or
+  one key after a rebind (pi's `Ctrl+G`); its legend names that binding and the
+  saved text returns to the dialog draft, not the composer.
+
 ## `/reload`: the value every consumer reads (gh #637)
 
 **A reload before the session's first record is a reload of a *pending* session**

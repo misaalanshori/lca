@@ -96,6 +96,7 @@ pub(crate) fn mcp_cli_trust(cwd: &std::path::Path, approve: bool, no_approve: bo
 /// The `/login` picker flow (ADR-0033, `api-key-login-plan.md` D1): the
 /// state machine, with no I/O of its own.
 pub mod login;
+mod login_status;
 pub(crate) mod mcp_cli;
 
 /// The request-path consent for an endpoint host the manifest does not

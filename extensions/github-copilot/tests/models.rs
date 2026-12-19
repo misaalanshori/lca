@@ -311,3 +311,30 @@ fn manifest_toml_and_native_grants_agree() {
     assert_eq!(options[0].id, github_copilot::CHOICE_DEVICE);
     assert_eq!(options[0].fields, vec!["enterprise-domain".to_string()]);
 }
+
+// Verifies: gh #398 gap 4 - the synthesized login row's provider reports a
+// stored device-flow token as configured, and reports nothing before login.
+#[test]
+fn login_options_report_the_stored_device_token() {
+    let mock = mock_server();
+    let cap = sandbox(
+        "github-copilot",
+        "provenance-398",
+        &mock,
+        github_copilot::manifest_grants(),
+    );
+    let options = github_copilot::login_options_for(cap.as_ref());
+    assert_eq!(options.len(), 1);
+    assert_eq!(
+        options[0].credential_state(),
+        Some(lca_protocol::CREDENTIAL_NOT_CONFIGURED),
+        "a fresh namespace reports not configured explicitly"
+    );
+    lca_protocol::ProviderCap::credentials_set(&*cap, "github_token", "gho_fake_398")
+        .expect("seed");
+    let options = github_copilot::login_options_for(cap.as_ref());
+    assert_eq!(
+        options[0].credential_state(),
+        Some(lca_protocol::CREDENTIAL_CONFIGURED)
+    );
+}

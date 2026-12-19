@@ -246,6 +246,16 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Pasted secrets in chat text are scrubbed and counted without touching roles/timestamps/count/non-secret text; credential store never read into any bundle path | done | `pasted_secrets_in_chat_text_are_scrubbed_and_counted_with_structure_intact`, `the_credential_store_file_is_never_read_into_the_bundle`, `every_credential_family_is_scrubbed`, `the_session_log_is_byte_identical_afterwards`; `crates/lca-cli/src/bug_redact.rs` | — |
 | `summarize instead` writes a labeled summary bundle (`summary.md`, `-summary.zip`, no transcript rows) through the session's completion backend, and refuses by name with the remedy when no model is available | done | `the_summary_alternative_writes_a_labeled_summary_bundle_with_no_transcript_rows`, `summarizing_starts_the_worker_and_polls_into_the_inspection`, `a_summary_refusal_keeps_the_mode_screen_and_offers_the_remedy`, `a_failed_summary_worker_returns_to_the_mode_screen_with_the_error`; `crates/lca-cli/src/tui/bug.rs` | — |
 
+## #398 — one-key auth URL copy, cumulative login, expand-during-confirm, credential provenance, lazy themed dialog text
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| One-key exact OAuth URL copy + in-place confirmation (gh #398 gap 1) | done | `the_copy_target_is_the_url_byte_for_byte`, `the_copy_confirmation_appears_in_place_and_keeps_the_url`, `one_key_copies_the_exact_unwrapped_oauth_url_and_confirms_in_place`; `crates/lca-ui/src/chat_auth_url_tests.rs`, `crates/lca-ui/src/chat_overlays.rs` | — |
+| Cumulative multi-step login trail, masked secrets, spill on completion (gh #398 gap 2) | done | `a_multi_step_login_keeps_the_url_and_prior_answers_on_screen_through_completion`, `a_secret_step_stays_masked_after_the_flow_advances`, `a_three_step_flow_keeps_every_step`; `crates/lca-ui/src/login_trail.rs`, `crates/lca-ui/src/chat_login_trail_tests.rs` | — |
+| Expand/thinking inspect keys reach the transcript while a confirm modal holds focus (gh #398 gap 3) | done | `expand_keys_reach_transcript_cards_while_a_confirm_modal_holds_focus`, `the_thinking_toggle_also_reaches_the_transcript_under_a_modal`; `crates/lca-ui/src/chat_modals.rs` (`handle_modal_inspect_key`) | — |
+| `/login` rows name credential source and cross-type coverage; uniform lists omit badges (gh #398 gap 4) | done | `login_rows_name_their_credential_source_and_cross_type_coverage`, `stored_credentials_provide_fallback_provenance_for_identity_and_override_rows`, `a_stored_api_key_covers_a_fallback_subscription_row` (`lca-cli`), same-named UI row (`lca-ui`); `crates/lca-cli/src/login_status.rs`, `crates/lca-ui/src/login_picker.rs` | — |
+| Dialog/static text recolours on theme change and palette settle; modal editor keeps full editor + external `$EDITOR` (gh #398 gap 5) | done | `dialog_text_recolours_on_theme_change_and_palette_settle`, `a_dialog_modal_editor_offers_the_external_editor_for_its_draft`; `crates/lca-ui/src/chat_dialog_gap_398_tests.rs`, `crates/lca-ui/src/chat_modal_editor.rs` | — |
+
 ## The headline
 
 - **Mostly done**: #127 (trust scope — the whole finding is closed, including the

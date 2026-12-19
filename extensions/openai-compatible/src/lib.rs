@@ -890,14 +890,56 @@ pub fn login_options(cap: &dyn ProviderCap) -> Vec<lca_protocol::LoginOption> {
             } else {
                 preset.fields.clone()
             };
-            lca_protocol::LoginOption {
-                id: preset.id,
+            let mut option = lca_protocol::LoginOption {
+                id: preset.id.clone(),
                 name: preset.name,
                 kind: preset.kind,
                 host: host_of(&preset.base_url),
                 fields,
                 extras,
+            };
+            // Gh #398 gap 4: name the credential provenance the row would use.
+            // This follows the provider's own resolution order (profiles.rs):
+            // environment names first (universal names for the default profile,
+            // the preset's declared names for a named one), then the stored key.
+            if preset.auth == "none" {
+                option = option.with_credential_not_required();
+            } else {
+                let profile = if preset.default_profile {
+                    None
+                } else {
+                    Some(preset.id.clone())
+                };
+                let mut env_names: Vec<String> = if profile.is_none() {
+                    vec!["OPENAI_API_KEY".to_string(), "OPENCODE_API_KEY".to_string()]
+                } else {
+                    Vec::new()
+                };
+                env_names.extend(preset.env.iter().cloned());
+                if let Some(var) = env_names
+                    .iter()
+                    .find(|name| std::env::var(name).is_ok_and(|value| !value.trim().is_empty()))
+                {
+                    option = option.with_credential_env(var);
+                } else {
+                    let own = cap
+                        .credentials_get(&profiles::credential_key(
+                            &profile,
+                            profiles::API_KEY_FIELD,
+                        ))
+                        .is_some_and(|value| !value.trim().is_empty());
+                    let fallback = profile.is_some()
+                        && cap
+                            .credentials_get("api_key")
+                            .is_some_and(|value| !value.trim().is_empty());
+                    if own || fallback {
+                        option = option.with_credential_configured();
+                    } else {
+                        option = option.with_credential_not_configured();
+                    }
+                }
             }
+            option
         })
         .collect()
 }
