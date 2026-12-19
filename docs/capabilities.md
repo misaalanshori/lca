@@ -23,7 +23,8 @@ records a hash over it, not over the manifest text. Authority is the set of
 atomic facts the manifest declares: one per `fs` scope and mode, per `net` /
 `net-local` pattern, per `env` key, per `resources` kind, per `worlds` entry,
 plus the flag capabilities themselves (`process`, `pty`, `ui`, `tools`,
-`completion`, `serve-http`).
+`completion`, `cli`, `session-control`, `editor-component`,
+`autocomplete.trigger`, `serve-http`).
 
 Prose is not authority. Fixing a `reason` sentence, adding a comment, or
 reordering the file keeps the approval it already earned. `[limits]` is not

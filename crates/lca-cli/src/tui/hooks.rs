@@ -753,6 +753,9 @@ impl Ui {
             // gh #12: the transcript's pre-parse markdown pipeline rides
             // whatever native extensions provide, in registration order.
             markdown_transformers: collect_markdown_transformers(&self.registry().handles()),
+            // Gh #408: populated by `Ui::options` from the registry; `hooks()`
+            // itself stays pure because persona and other seams call it too.
+            autocomplete_triggers: Vec::new(),
             // Gh #373 gap 6: the panel takes 40 of the terminal's columns, so below
             // 90 it hides itself rather than squeezing the transcript to nothing -
             // pi's responsive-side-panel shape (`w >= 90`). The predicate is asked

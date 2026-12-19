@@ -834,6 +834,16 @@ submit, never a dead key. `Escape` with the popup open dismisses only the popup
 (`EditorEvent::Dismissed`), including during a streaming turn, so the turn is
 not interrupted.
 
+## Extension autocomplete triggers (gh #408)
+
+**One seam, one popup.** A trigger provider declares prefixes, answers an async query, and renders rows through the same popup, origin-tag column, window cap (`ui.autocomplete_max_visible`, 3..=20), column truncation and commit/dismiss choreography as `/` and `@`. The first-party `#` issue provider is an in-process instance of the seam; a granted extension can own the same prefixes through the `autocomplete-trigger` world. Built-in `/` at line start, `@` at a word boundary and plain path completion keep priority by construction; `/`, `@`, whitespace and the empty prefix are refused at registration by name, and the extension's registration can replace the built-in `#` (registered later, duplicate-prefix rule) but never `/` or `@`.
+
+**Arbitration is longest-prefix-first.** Collisions resolve by prefix length, not registration order (`#` and `##` both registered sends `##12` to `##`, `#12` to `#`). Trigger rows carry `Origin::Extension(<name>)`, rendered as `[extension: <name>]` after the description.
+
+**Abort-supersede by generation.** Every query takes a new generation; a result from an older generation is discarded before anything is built or painted - rows, a failure, a timeout or an over-cap refusal alike. The guest query runs off the UI thread through the extension driver; the chain waits on a channel with a hard budget (3 seconds), so a slow query becomes one dim `(unavailable)` row saying the query took too long rather than a frozen editor. A guest refusal (`err(reason)`) and an answer over the 20-row host cap become the same one dim row, named by the guest's reason or the count/cap; never a modal. An unchanged token is served from the `(prefix, token)` cache, and `Tab` (`force`) bypasses it.
+
+**Accept verdict.** A trigger row has `file_completion: false`, so the standard trailing-space verdict inserts `value` verbatim and closes the popup; `Tab` and `Enter` both accept, `Escape` dismisses only the popup. `@` file rows keep their own verdict (files add a trailing space, directories drill).
+
 ## The composer viewport, cursor moves, wrapped clicks, and history (gh #382)
 
 **The composer window is `max(5, floor(rows * 3 / 10))` editor rows.** At 24

@@ -56,6 +56,25 @@ Dates are UTC.
   Docs: `docs/tui.md`, `docs/backlog-state.md`.
 
 ### Added
+- **Extension-provided async autocomplete triggers** (gh #408). A granted
+  extension declares trigger prefixes through the new opt-in
+  `autocomplete-trigger` world (`get-triggers() -> list<string>`,
+  `query(prefix, token) -> result<list<row>, string>` with structured
+  `{ value, label, description }` rows) and the
+  `[capabilities."autocomplete.trigger"]` flag capability (required `reason`,
+  refused at link time without the grant). `/`, `@`, whitespace and empty
+  prefixes are refused by name; collisions resolve longest-prefix-first, and
+  `/`/`@`/path completion keep priority. The query runs off the UI thread with
+  a generation abort-on-keystroke (stale rows, refusals and timeouts are
+  dropped), a 3-second host budget and a 20-row host cap; failures, timeouts
+  and over-cap answers become one dim `(unavailable)` row naming the reason,
+  never a modal. Rows render in the one existing popup with the standard
+  origin tag (`[extension: <name>]`), window cap, columns and trailing-space
+  verdict. The conformance extension implements the world in both delivery
+  modes and its committed fixture is rebuilt; the built-in `#` issue provider
+  remains the first-party in-process consumer. Docs: `docs/capabilities.md`,
+  `docs/extension-authoring.md`, `docs/tui.md`, `docs/terminal-setup.md`,
+  `wit/CHANGELOG.md`, `docs/abi-versioning.md`.
 - **Interactive `/bug` flow with description prompt, summary alternative, and reviewed scrubbed bundle** (gh #411). `/bug` now asks *What happened?* and *What did you expect?* in plain fields, puts the answers in `report.txt`'s header, and then offers the session transcript or **Summarize instead**. It stages a scrubbed **copy** of the session (the original log is untouched), reports the session record count, per-file sizes, staged path, destination, and the scrub count (`scrubbed N secret-shaped strings`), and writes the zip only on `[y]`/Enter; `[n]`/`Escape` discards it and removes staging. `Escape` at any step aborts the flow and leaves nothing on disk. Content redaction now covers JSON token fields (`refresh_token`, `access_token`, `id_token`, `client_secret`, `x-api-key`) in addition to the existing prefix/bearer/JWT/label families, and scrubs the description and generated summary too. `summarize instead` calls the session's own `CompletionBackend` on a host worker, replaces `session.jsonl` with a labeled `summary.md`, names the zip `lca-bug-<session-id>-summary.zip`, marks `meta.json`/`report.txt` as summary-not-transcript, bundles no transcript rows, and refuses by name with `/login`/`/model`/include-transcript remedies when no model is configured or available. Pinned by `bug_asks_for_a_description_inspects_the_staged_bundle_and_writes_only_on_confirm`, `escape_at_any_step_of_bug_leaves_nothing_on_disk`, `pasted_secrets_in_chat_text_are_scrubbed_and_counted_with_structure_intact`, `the_credential_store_file_is_never_read_into_the_bundle`, and `the_summary_alternative_writes_a_labeled_summary_bundle_with_no_transcript_rows`. Docs: `docs/usage.md`, `docs/security.md`, `docs/tui.md`, `docs/backlog-state.md`.
 - **Atomic multi-file `patch` extension** (gh #223). A new tool-world extension
   `extensions/patch` (manifest `capabilities.fs` `workspace = "read-write"`,

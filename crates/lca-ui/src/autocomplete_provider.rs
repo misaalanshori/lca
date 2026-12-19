@@ -37,6 +37,17 @@ pub(crate) fn provider_for(options: &UiOptions) -> TriggerChain {
             options.workspace.clone(),
         )),
     );
+    // Gh #408: enabled extensions that declared `autocomplete-trigger`. They
+    // register after the built-in provider, so an extension that claims `#`
+    // replaces the in-process issue trigger by the chain's documented
+    // duplicate-prefix rule; every prefix was validated by the host adapter.
+    for trigger in &options.hooks.autocomplete_triggers {
+        let _ = chain.register(
+            &trigger.prefix,
+            trigger.origin.clone(),
+            Arc::clone(&trigger.query),
+        );
+    }
     chain
 }
 

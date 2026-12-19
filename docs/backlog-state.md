@@ -256,6 +256,16 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | `/login` rows name credential source and cross-type coverage; uniform lists omit badges (gh #398 gap 4) | done | `login_rows_name_their_credential_source_and_cross_type_coverage`, `stored_credentials_provide_fallback_provenance_for_identity_and_override_rows`, `a_stored_api_key_covers_a_fallback_subscription_row` (`lca-cli`), same-named UI row (`lca-ui`); `crates/lca-cli/src/login_status.rs`, `crates/lca-ui/src/login_picker.rs` | — |
 | Dialog/static text recolours on theme change and palette settle; modal editor keeps full editor + external `$EDITOR` (gh #398 gap 5) | done | `dialog_text_recolours_on_theme_change_and_palette_settle`, `a_dialog_modal_editor_offers_the_external_editor_for_its_draft`; `crates/lca-ui/src/chat_dialog_gap_398_tests.rs`, `crates/lca-ui/src/chat_modal_editor.rs` | — |
 
+## #408 — extension-provided async autocomplete triggers
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Extension trigger world + capability: granted guest declares prefixes and answers structured rows in both delivery modes; ungranted world refused at link time by name | done | `a_granted_extension_declares_triggers_and_answers_structured_rows`, `an_ungranted_extension_cannot_register_an_autocomplete_trigger`, `the_autocomplete_trigger_rows_agree_across_modes` (`lca-ext-host`), `the_autocomplete_trigger_capability_is_in_the_schema_and_has_a_consent_line` (`lca-registry`) | — |
+| Trigger arbitration: longest-prefix-first, `/`/`@`/whitespace/empty refused by name, `/` and `@` keep priority, multi-character/namespaced prefixes | done | `trigger_collisions_resolve_longest_prefix_first_and_never_steal_slash_or_at`, `a_namespaced_word_trigger_matches_its_whole_prefix`, `a_slash_at_line_start_keeps_command_priority`, `an_at_sign_keeps_attachment_priority` (`lca-tui`) | — |
+| Abort-on-keystroke, single dim failure row, host timeout and 20-row cap named, origin tags and window/column cap in the one popup | done | `rapid_typing_never_shows_stale_rows_for_an_aborted_query`, `an_aborted_older_failure_never_replaces_a_newer_answer`, `a_failing_trigger_query_shows_one_dim_unavailable_row`, `a_slow_trigger_query_times_out_by_name`, `an_oversized_result_is_refused_as_one_named_dim_row` (`lca-tui`), `an_extension_trigger_offers_async_rows_inline_with_origin_tags` (`lca-ui`), `an_extension_trigger_renders_inline_with_origin_tag_and_survives_real_typing` (`lca-cli` e2e) | — |
+| Standard accept verdict for extension rows (commit+close; Tab/Enter/Escape parity with `@`) | done | `accepting_an_extension_row_follows_the_standard_trailing_space_verdict` (`lca-ui`) | — |
+| Live registry adapter: disabled extension refuses by name, invalid guest prefixes refused by name at discovery | done | `the_registry_adapter_refuses_invalid_triggers_by_name`, `a_disabled_extension_trigger_refuses_by_name`, `the_registry_adapter_lists_rows_with_the_extension_origin` (`lca-cli`) | — |
+
 ## The headline
 
 - **Mostly done**: #127 (trust scope — the whole finding is closed, including the

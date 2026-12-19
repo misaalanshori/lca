@@ -20,6 +20,8 @@
 //! before and still is, proven by a compile probe rather than by inspection.
 
 mod attach;
+// Gh #408: the live registry adapter for extension autocomplete triggers.
+mod autocomplete_triggers;
 // Gh #543: the live cells and the model/agent-config resolution.
 mod cells;
 // Gh #601: the `/tree` `s` key's host side (start + poll).

@@ -21,6 +21,9 @@ mod ambient;
 mod autocomplete_command_tests;
 pub mod autocomplete_issues;
 pub mod autocomplete_provider;
+#[cfg(test)]
+#[path = "autocomplete_trigger_tests.rs"]
+mod autocomplete_trigger_tests;
 pub mod chat;
 /// Gh #372: the global debug chord's live-state snapshot.
 mod debug_snapshot;

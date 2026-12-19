@@ -266,14 +266,24 @@ impl TriggerChain {
             stats.queries += 1;
         }
         let handle = trigger.query.start(body, signal);
-        let rows = match handle.rx.recv_timeout(self.budget) {
-            Ok(QueryResult::Rows(rows)) => rows,
+        let outcome = match handle.rx.recv_timeout(self.budget) {
+            Ok(QueryResult::Rows(rows)) => Ok(rows),
             // A failure is one dim row; it is never a modal and never silent.
-            Ok(QueryResult::Failed(reason)) => return Some(Self::unavailable(token, &reason)),
+            Ok(QueryResult::Failed(reason)) => Err(reason),
             // Hitting the ceiling *is* the measurement: say so instead of hanging.
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                return Some(Self::unavailable(token, "the query took too long"));
+                Err("the query took too long".to_string())
             }
+        };
+        // Abort check first, for every outcome: a newer keystroke has already
+        // asked a different question, so even an older failure or timeout is
+        // about text the user no longer has and must not overwrite the popup.
+        if self.generation.load(Ordering::SeqCst) != mine {
+            return None;
+        }
+        let rows = match outcome {
+            Ok(rows) => rows,
+            Err(reason) => return Some(Self::unavailable(token, &reason)),
         };
         // The host cap is enforced before anything is cached or shown: an
         // oversized answer is refused by name rather than truncated or painted.
@@ -285,11 +295,6 @@ impl TriggerChain {
                     rows.len()
                 ),
             ));
-        }
-        // Abort check: a newer keystroke has already asked a different question, so
-        // this answer is about text the user no longer has.
-        if self.generation.load(Ordering::SeqCst) != mine {
-            return None;
         }
         if rows.is_empty() {
             // pi's example falls through to the inner provider when a trigger has

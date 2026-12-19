@@ -87,6 +87,12 @@ impl Ui {
         let (keybinding_overrides, keybinding_error) =
             crate::load_user_keybindings(&crate::data_dir());
         let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
+        // Gh #408: enabled extensions that declared `autocomplete-trigger`.
+        // Discovery is one guest call per such handle; a refused prefix or a
+        // failed enumeration lands as a startup warning line naming the cause.
+        let mut hooks = self.hooks();
+        let (triggers, trigger_warnings) = super::autocomplete_triggers::collected(&self.registry);
+        hooks.autocomplete_triggers = triggers;
         let invoke_command: lca_ui::CommandInvoker =
             // Gh #123: the invoker answers with an **ordered plan**. A guest
             // command's plan is passed through untouched (the registry's table is
@@ -120,7 +126,11 @@ impl Ui {
             initial_lines: self.initial_head.clone(),
             initial_header: self.initial_header.clone(),
             initial_records: self.initial_records.clone(),
-            initial_tail_lines: self.initial_tail.clone(),
+            initial_tail_lines: {
+                let mut lines = self.initial_tail.clone();
+                lines.extend(trigger_warnings);
+                lines
+            },
             initial_messages: self.initial_messages.clone(),
             models: super::display::model_rows(&self.offered_models(), &self.live_name()),
             // The session's prompt channel (run publishes its sender here)
@@ -166,7 +176,7 @@ impl Ui {
             complete_login: Some(self.login_complete()),
             confirm_login_grant: Some(self.login_confirm()),
             confirm_switch: Some(self.switch_confirm()),
-            hooks: self.hooks(),
+            hooks,
             // Gh #110: bare `-r` opens the picker over the fresh session.
             open_resume_picker: self.resume_picker,
             // FR-UI-21/R2: a fresh session starts on the main screen (the

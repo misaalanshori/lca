@@ -253,7 +253,7 @@ fn an_unregistered_trigger_character_does_not_open_the_popup() {
 }
 
 #[test]
-fn a_slow_first_query_result_never_lands_after_a_second_keystroke() {
+fn rapid_typing_never_shows_stale_rows_for_an_aborted_query() {
     // The bug this seam exists to avoid: a stale row overwriting newer text. Both
     // queries are answered by this thread in a deliberate order, so the assertion
     // is "the *first* query answered last, and its row does not appear".
@@ -307,12 +307,54 @@ fn a_slow_first_query_result_never_lands_after_a_second_keystroke() {
 }
 
 #[test]
-fn the_longest_registered_prefix_wins() {
+fn an_aborted_older_failure_never_replaces_a_newer_answer() {
+    // A failure or timeout from a superseded query is just as stale as rows
+    // are: the generation check runs before the failure row is built, so the
+    // older query cannot overwrite the newer query's popup.
+    let manual = Manual::new();
+    let inner = RecordingInner::new();
+    let mut built = TriggerChain::new(inner, Duration::from_secs(5));
+    built
+        .register("#", "issues", manual.clone())
+        .expect("legal");
+    let chain = Arc::new(built);
+
+    let first = {
+        let chain = Arc::clone(&chain);
+        std::thread::spawn(move || chain.get_suggestions("fix #1", false))
+    };
+    manual.wait_until_started().expect("first query starts");
+    let second = {
+        let chain = Arc::clone(&chain);
+        std::thread::spawn(move || chain.get_suggestions("fix #12", false))
+    };
+    manual.wait_until_started().expect("second query starts");
+    manual
+        .answer(1, vec![row("#12")])
+        .expect("second query answered");
+    let second = second.join().expect("joined").expect("offers");
+    assert_eq!(second.items[0].value, "#12");
+
+    // The superseded first query now fails with a reason; its caller must be
+    // told nothing rather than shown the stale failure as the current popup.
+    let started = Manual::lock(&manual.started);
+    let tx = started.first().cloned().expect("first handle exists");
+    let _ = tx.send(QueryResult::Failed("the old query failed".to_string()));
+    drop(started);
+    let first = first.join().expect("joined");
+    assert!(
+        first.is_none(),
+        "a superseded failure is discarded: {first:?}"
+    );
+}
+
+#[test]
+fn trigger_collisions_resolve_longest_prefix_first_and_never_steal_slash_or_at() {
     // Two legal prefixes, `#` and `##`: the longer one owns `##12`, and `#1`
     // still reaches the short one. Registered short-first so the assertion is
     // about the longest-prefix rule, not registration order.
     let inner = RecordingInner::new();
-    let mut chain = TriggerChain::new(inner, Duration::from_secs(2));
+    let mut chain = TriggerChain::new(inner.clone(), Duration::from_secs(2));
     chain
         .register("#", "short", Arc::new(Instant(vec![row("short")])))
         .expect("legal");
@@ -328,16 +370,45 @@ fn the_longest_registered_prefix_wins() {
 
     // And the same when the longer prefix is registered first: length, not
     // registration order, decides.
-    let inner = RecordingInner::new();
-    let mut chain = TriggerChain::new(inner, Duration::from_secs(2));
-    chain
+    let inner_two = RecordingInner::new();
+    let mut reversed = TriggerChain::new(inner_two, Duration::from_secs(2));
+    reversed
         .register("##", "long", Arc::new(Instant(vec![row("long")])))
         .expect("legal");
-    chain
+    reversed
         .register("#", "short", Arc::new(Instant(vec![row("short")])))
         .expect("legal");
-    let long = chain.get_suggestions("##12", false).expect("offers");
+    let long = reversed.get_suggestions("##12", false).expect("offers");
     assert_eq!(long.items[0].value, "long");
+
+    // `/`, `@`, whitespace and empty are refused by name and registered by
+    // nobody; `/` at line start and `@` still reach the inner provider untouched.
+    for (prefix, expected) in [
+        ("/", TriggerRefusal::Slash),
+        ("/cmd", TriggerRefusal::Slash),
+        ("@", TriggerRefusal::At),
+        ("@gh:", TriggerRefusal::At),
+        ("", TriggerRefusal::Empty),
+        ("a b", TriggerRefusal::Whitespace),
+    ] {
+        assert_eq!(
+            chain.register(prefix, "hijack", Arc::new(Instant(vec![row("x")]))),
+            Err(expected),
+            "`{prefix}` must be refused"
+        );
+    }
+    assert_eq!(chain.prefixes(), vec!["#".to_string(), "##".to_string()]);
+    assert!(
+        inner.seen.lock().expect("lock").is_empty(),
+        "trigger-owned tokens never reach the inner provider"
+    );
+    let _ = chain.get_suggestions("/model", false);
+    let _ = chain.get_suggestions("see @src", false);
+    assert_eq!(
+        inner.seen.lock().expect("lock").as_slice(),
+        ["/model", "see @src"],
+        "`/` and `@` still reach the inner provider"
+    );
 }
 
 #[test]
@@ -490,7 +561,7 @@ fn rows_are_typed_with_an_origin_tag() {
 }
 
 #[test]
-fn a_failure_renders_one_dim_unavailable_row_and_no_modal() {
+fn a_failing_trigger_query_shows_one_dim_unavailable_row() {
     let (chain, _) = chain_with(Arc::new(Failing("gh is not installed")));
     let suggestions = chain
         .get_suggestions("#1", false)
@@ -510,7 +581,7 @@ fn a_failure_renders_one_dim_unavailable_row_and_no_modal() {
 }
 
 #[test]
-fn a_timeout_is_an_error_row_not_a_hang() {
+fn a_slow_trigger_query_times_out_by_name() {
     // The chain's budget is what ends the wait; hitting it *is* the measurement.
     //
     // Gh #609: the upper half of this row used to be a stopwatch (`< 2 s`) on a

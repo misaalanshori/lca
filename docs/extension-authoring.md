@@ -901,6 +901,29 @@ Export the `editor` interface's `render(composer) -> result<list<widget>, string
 
 The pull is per frame. A refusal, a trap or an invalid row falls back to the app editor for that frame only (the next good frame overrides again; one broken answer never disables the extension), and the host journals the first failure per extension as an `editor-component` denial. When the guest is not loaded at paint - absent, disabled, removed by `/reload`, or a headless/print/JSON run where no interface mounts - the app editor draws the composer silently. `conformance` is the reference guest and exercises the seam in both delivery modes.
 
+**Inline completion triggers (`autocomplete-trigger`, gh #408).** An extension can own one or more trigger prefixes in the prompt editor and answer completion queries whose rows render in the same popup `/`, `@` and command arguments use. Declare the world and the capability:
+
+```toml
+worlds = ["autocomplete-trigger"]
+
+[capabilities."autocomplete.trigger"]
+reason = "Completes issue numbers and titles as you type after #."
+```
+
+Export the `autocomplete` interface:
+
+```wit
+record row { value: string, label: string, description: option<string> }
+get-triggers: func() -> list<string>;
+query: func(prefix: string, token: string) -> result<list<row>, string>;
+```
+
+`get-triggers` returns the prefixes you own (for example `#` or a namespaced word like `issue:`). Each prefix is one or more non-whitespace characters; `/`, `@` and any prefix starting with either are reserved for command and attachment completion and are refused by name at discovery. Arbitration between legal prefixes is longest-prefix-first (`#` and `##` both registered: `##12` goes to `##`). The host reads the prefixes once when it builds the editor's completion chain, then calls `query` with the matched `prefix` and the text after it (`token`) whenever the user types inside that token. The chain's per-token cache answers an unchanged token with no second query; `Tab` forces a fresh one.
+
+The query runs off the UI thread and is superseded by the next keystroke: a result from an older query (rows, a refusal, or a timeout) is dropped by a generation check and never painted over newer text. The host gives a query a hard budget (3 seconds) and caps the rows at 20; an answer over the cap is refused as one dim `(unavailable)` row naming the count, and a slow query becomes the same one row saying the query took too long. Your own `err(reason)` is rendered verbatim as that one dim row, never a modal. Rows map to the popup's structured item (`value`, `label`, `description`) with the origin tag `[extension: <your extension name>]` supplied by the host; accepting a row inserts `value` verbatim and closes the popup (a trigger row is not a file, so no trailing space is appended), and `Escape` dismisses without editing. The guest never sees raw keystrokes and never draws the popup: the window cap (`ui.autocomplete_max_visible`), column truncation, provenance tag and key choreography stay the host's. A manifest that declares the world without `[capabilities."autocomplete.trigger"]` is refused at link time naming the capability and how to grant it; the consent line says the extension can complete suggestions when you type one of its trigger prefixes and read the text after that prefix. `conformance` is the reference guest in both delivery modes.
+
+If an extension claims a prefix a first-party trigger already owns (for example `#`, whose built-in provider completes `gh` issue numbers), the extension's registration replaces it because it is registered after the built-in provider; `/` and `@` can never be replaced.
+
 The `compaction` world replaces an old range of session records with a summary when the host decides usage has crossed a threshold, or when the user runs a manual compact command. It exports a single `compact` function taking the candidate record range and returning a summary; the host writes the result as a durable record, and every later read of the session uses it without recomputing anything. A mechanical strategy, dropping the oldest turns or keeping only errored tool results, needs no capability beyond what it already reads through `fs` or the session state the host passes in. A strategy that summarizes with a model needs `completion`. An extension implementing `compaction` typically also implements `command`, for the manual trigger. See ADR-0015.
 
 The `context-transform` world reshapes the message list on its way out to the model, on every turn, touching nothing durable. **Append only `User`- or `Assistant`-role messages** (gh #299): every provider builder joins `System` messages into the vendor's root `system` / `systemInstruction`, so a "trailing" system message is really a mutation of the root prompt — it grows the prompt on the turn you inject and shrinks it again on the next turn, busting the KV cache twice. A `System` message is only ever the root; injected context belongs in a `User` message with a wrapper naming it as such. It exports one function taking the resolved messages and returning either a transformed list or a rejection. This is where something like pre-send redaction or skills-handling's implicit instruction injection belongs, not a special power added to hooks. The host chains every enabled transform extension in order; a rejection from any of them ends the turn with that reason surfaced. See ADR-0015 for why this is a separate world from `compaction` rather than the same mechanism doing two jobs.

@@ -314,7 +314,7 @@ start of a reply LCA asked for is now dropped instead, along with the tail of th
 reply; anything not shaped like one of those replies - including a pasted escape
 sequence - is still delivered as your input (gh #366).
 
-### Completion triggers: `/`, `@`, and `#`
+### Completion triggers: `/`, `@`, and extension prefixes
 
 Three things complete in the prompt editor, and they never compete:
 
@@ -325,16 +325,22 @@ Three things complete in the prompt editor, and they never compete:
 - **`#`** completes **issue numbers** from the `gh` CLI in the current
   repository: `#12` offers `#12`, `#123`; `#redact` searches titles. Rows
   read `#12  [open] the title  [issues]`, and accepting one inserts `#12`.
+  An installed extension granted `autocomplete.trigger` can own `#` (or a
+  namespaced word such as `issue:`) instead, rendering its rows in the same
+  popup with `[extension: <name>]`; it may also add other prefixes.
 
-The `#` provider is the first consumer of the trigger seam: an
-autocomplete provider declares the characters it owns and handles those
+The `#` provider is an in-process consumer of the trigger seam: an
+autocomplete provider declares the prefix(es) it owns and handles those
 tokens itself, delegating everything else to the built-in provider — so a
-trigger can never shadow `/`, `@`, or paths. `#` requires the GitHub CLI
-on `PATH`; without it (or outside a GitHub repository) the popup shows one
-dim `(unavailable)` row naming what to do instead of failing silently, and
-`Escape` dismisses it. Every trigger's query has a hard deadline: a slow
-answer becomes a dim row, never a frozen editor. Typing inside one token
-reuses the previous answer, so it costs no work and no repaint.
+trigger can never shadow `/`, `@`, or paths. Collisions between triggers are
+longest-prefix-first. `#` requires the GitHub CLI on `PATH`; without it (or
+outside a GitHub repository) the popup shows one dim `(unavailable)` row
+naming what to do instead of failing silently, and `Escape` dismisses it.
+Every trigger's query has a hard deadline (3 seconds) and a 20-row cap: a slow
+or oversized answer becomes one dim `(unavailable)` row naming the reason,
+never a frozen editor. Typing inside one token reuses the previous answer, so
+it costs no work and no repaint, and a newer keystroke supersedes an in-flight
+query so stale rows never paint.
 
 ## tmux, multiplexers, and SSH
 

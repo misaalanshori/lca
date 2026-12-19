@@ -790,6 +790,12 @@ pub struct UiHooks {
     /// collected by the host from native extensions. Empty by default -
     /// no consumer, no rewriting.
     pub markdown_transformers: Vec<lca_tui::widgets::markdown::MarkdownTransformer>,
+    /// Extension-owned autocomplete trigger prefixes (gh #408). The host builds
+    /// this from the live extension registry when it assembles [`UiOptions`];
+    /// each entry wraps an async query over the registry cell, so `/reload`
+    /// swaps the handle behind the same prefix. Empty by default (the built-in
+    /// providers own the editor's completion chain alone).
+    pub autocomplete_triggers: Vec<lca_tui::widgets::autocomplete::trigger::RegisteredTrigger>,
 }
 
 /// What the interface alone knows about the transcript at export time (gh #404
