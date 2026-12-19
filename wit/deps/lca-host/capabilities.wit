@@ -22,6 +22,10 @@ interface fs {
 
   read: func(scope: string, path: string) -> result<list<u8>, error>;
   write: func(scope: string, path: string, bytes: list<u8>) -> result<_, error>;
+  /// Delete one file inside a scope granted read-write (gh #223). The same
+  /// scope resolution, confinement and state-directory refusal as `read` and
+  /// `write` apply; directories are refused and a missing file is `not-found`.
+  delete: func(scope: string, path: string) -> result<_, error>;
   // The catalog's "list" function: `list` is a WIT keyword, so the
   // exported name is list-entries.
   list-entries: func(scope: string, path: string) -> result<list<string>, error>;

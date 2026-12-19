@@ -67,6 +67,15 @@ impl lca_ext_abi::host::tool::lca::host::fs::Host for HostState {
         self.cap.fs_write(&scope, &path, &bytes).map_err(fs_error)
     }
 
+    fn delete(&mut self, scope: String, path: String) -> Result<(), FsError> {
+        let result = self.cap.fs_delete(&scope, &path).map_err(fs_error);
+        lca_debug::wasm::event(
+            "import.fs.delete",
+            &format!("scope={scope} path={path} ok={}", result.is_ok()),
+        );
+        result
+    }
+
     fn list_entries(&mut self, scope: String, path: String) -> Result<Vec<String>, FsError> {
         self.cap.fs_list(&scope, &path).map_err(fs_error)
     }

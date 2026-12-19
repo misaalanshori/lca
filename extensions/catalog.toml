@@ -110,6 +110,15 @@ capabilities = ["completion"]
 # (`crates/lca-mcp`), not an installable extension (gh #418, ADR-0047).
 
 [[extension]]
+name = "patch"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Applies atomic multi-file Add/Update/Delete envelopes to the workspace."
+oci_ref = "ghcr.io/misaalanshori/lca/patch:abi-0.7"
+capabilities = ["fs"]
+
+[[extension]]
 name = "skills"
 version = "1.0.0"
 abi = "0.7"

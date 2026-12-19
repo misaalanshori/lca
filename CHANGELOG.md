@@ -7,6 +7,22 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Atomic multi-file `patch` extension** (gh #223). A new tool-world extension
+  `extensions/patch` (manifest `capabilities.fs` `workspace = "read-write"`,
+  ABI 0.7) parses one `patch_text` envelope between `*** Begin Patch` and
+  `*** End Patch` with `*** Add File:`, `*** Update File:` (`@@` anchors and
+  ` `/`-`/`+` hunk lines), and `*** Delete File:`. Every path and hunk is
+  validated in memory before anything is written: a failing hunk, unknown
+  directive, existing-path Add, missing-path Delete, absolute/traversal/NUL
+  path, or `*** Move to:` refuses by name and leaves every file untouched. A
+  successful call returns one `A <path>` / `M <path>` / `D <path>` line per
+  operation; a mid-commit write/delete failure rolls back best-effort and the
+  error says so. The `fs` capability gains `delete(scope, path)` so Delete
+  stays inside the existing read-write scope grant (ADR-0059,
+  `wit/CHANGELOG.md`); the extension is catalogued in `extensions/catalog.toml`
+  with a committed component fixture and its canonical probe pin. Named not
+  this slice: a `/patch` command, hooks, `*** Move to:` renames, binary hunks,
+  and fuzzy matching.
 - **Global debug chord and redraw forensics** (gh #372). `tui.onDebug`
   (`Shift+Ctrl+D` by default, rebindable/unbindable in
   `~/.lca/keybindings.toml`, listed by `/hotkeys`) fires before any focused

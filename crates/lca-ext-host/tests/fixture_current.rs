@@ -334,6 +334,20 @@ const PROBES: &[Probe] = &[
         fuel: 1964767,
     },
     Probe {
+        // Gh #223: the patch tool's committed component. The canonical call
+        // runs the real Add/Update/Delete machinery through the host fs
+        // import; the hunk replaces a line with itself so the second warm
+        // call sees the same file and returns the same summary.
+        extension: "patch",
+        fixture: "component.wasm",
+        world: "tool",
+        call: "A *** Begin Patch Update File hunk replaces alpha with alpha (idempotent)",
+        settings: &[],
+        // Measured 2026-12-19 on this 4-core x86_64 box, first pin.
+        digest: "a0ac8ef1bc09dec90aaf1461e37bf0f71adc130bcb62e634f83aab16ba171009",
+        fuel: 31117,
+    },
+    Probe {
         // Gh #634: the trust gate, at the component. The probe's store is
         // untrusted and the seed plants a memory file, so the canonical call must
         // render the conversation **unchanged**; a component that skipped the gate
@@ -583,6 +597,14 @@ fn seed(probe: &Probe, root: &std::path::Path, api_base: Option<&str>) {
         std::fs::write(&memory, "# Project Memory\n\n- PROBE-MEMORY-MARKER\n")
             .expect("memory file");
     }
+    if probe.extension == "patch" {
+        // Gh #223: the canonical call is an idempotent Update hunk on this
+        // seeded file, so the guest's read/validate/apply path runs and the
+        // summary is stable across the two calls.
+        let target = root.join("workspace/probe.txt");
+        std::fs::create_dir_all(target.parent().expect("dir")).expect("mkdir");
+        std::fs::write(&target, "alpha\nbeta\n").expect("probe file");
+    }
     if probe.extension == "skills" {
         let skill = root.join("workspace/.lca/skills/commit/SKILL.md");
         std::fs::create_dir_all(skill.parent().expect("dir")).expect("mkdir");
@@ -703,6 +725,11 @@ fn call_once(
         "tool" => {
             let arguments = if probe.extension == "conformance" {
                 r#"{"mode":"structured-ok"}"#.to_string()
+            } else if probe.extension == "patch" {
+                serde_json::json!({
+                    "patch_text": "*** Begin Patch\n*** Update File: probe.txt\n@@\n-alpha\n+alpha\n*** End Patch"
+                })
+                .to_string()
             } else {
                 r#"{"text":"probe"}"#.to_string()
             };

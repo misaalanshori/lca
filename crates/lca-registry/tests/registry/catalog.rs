@@ -188,6 +188,7 @@ fn shipped_catalog_parses_with_every_row_loadable() {
         "meta",
         "openrouter",
         "compaction-default",
+        "patch",
         "skills",
     ] {
         assert!(names.contains(&expected), "{expected} is catalogued");

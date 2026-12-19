@@ -1,0 +1,8 @@
+name = "patch"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["tool"]
+description = "Applies atomic multi-file Add/Update/Delete envelopes to the workspace."
+
+[capabilities.fs]
+workspace = "read-write"

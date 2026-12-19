@@ -2,7 +2,8 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #135 (below) adds the
+The interface changes on this line, newest first: gh #223 (below) adds
+`delete` to the `fs` import, gh #135 (below) adds the
 `session-control` capability and world, gh #407 §4.4 (below) adds the
 `editor-component` world, gh #407 §4.4 (below) adds the `tool-renderer` world,
 gh #407 §4.4 (below) gives
@@ -18,6 +19,22 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #223: the `fs` import gains `delete`
+
+`lca:host/fs` gained one member, `delete(scope: string, path: string) -> result<_, error>`,
+so a read-write fs grant can remove a file through the same scoped capability
+that reads and writes one. The same scope resolution, confinement, state-directory
+exclusion, and deny-recording apply; a read-only grant refuses the operation,
+a directory is refused as `invalid`, and a missing path is `not-found` (ADR-0059
+carries the decision). The member is **additive for old artifacts** - the host
+satisfies the interface whether or not a guest calls it - so committed components
+kept loading, the line stays 0.7, and only a guest that wants to delete rebuilds
+and maps `"lca:host/fs@0.7.0": generate` as before.
+
+**What an author must do.** Nothing to keep loading. To delete a file:
+rebuild against the current `wit/` and call `lca::host::fs::delete(scope, path)`
+with a `read-write` scope grant.
 
 ### gh #135: the `session-control` capability and world
 

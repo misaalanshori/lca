@@ -50,6 +50,27 @@ impl Capabilities {
         Ok(())
     }
 
+    /// Delete one file inside a scope granted read-write (gh #223).
+    ///
+    /// Same resolution and confinement as [`Self::fs_read`] and
+    /// [`Self::fs_write`]: the state-directory exclusion, the root
+    /// confinement and the deny-recording all apply, and a read-only grant
+    /// refuses the write-shaped operation. Directories are not removed; the
+    /// OS refusal is returned as an `io` error. A missing path is `NotFound`.
+    pub fn fs_delete(&self, scope: &str, path: &str) -> Result<(), CapabilityError> {
+        if !self.grants.fs_declared {
+            return Err(self.undeclared("fs"));
+        }
+        let resolved = self.resolve(scope, path, true)?;
+        let meta = std::fs::metadata(&resolved).map_err(CapabilityError::from)?;
+        if meta.is_dir() {
+            return Err(CapabilityError::Invalid(format!(
+                "`{path}` is a directory; delete removes files only"
+            )));
+        }
+        std::fs::remove_file(&resolved).map_err(CapabilityError::from)
+    }
+
     /// Write a **new** file inside a granted scope, refusing to clobber
     /// (gh #344).
     ///

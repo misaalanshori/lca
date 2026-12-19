@@ -157,7 +157,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| Atomic multi-file `*** Begin Patch` envelope tool | absent | no `extensions/patch`; `hash-edit` (#191) is the sibling precedent, not this tool | a new extension crate |
+| Atomic multi-file `*** Begin Patch` envelope tool | done | `a_patch_envelope_applies_add_update_and_delete_together`, `a_failing_hunk_leaves_every_file_untouched`, `a_patch_path_escaping_the_workspace_is_refused_before_any_write`, `a_patch_envelope_outside_the_markers_is_refused_by_name`, `the_patch_tool_schema_is_the_same_in_both_delivery_modes`, `the_wasm_patch_guest_applies_an_envelope_through_capabilities_fs`, `an_ungranted_fs_scope_refuses_the_wasm_patch_call_without_writing`; `extensions/patch` | — |
 
 ## #193 — Claude Code plugin ingestion
 
@@ -226,7 +226,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
 - **Genuinely untouched**: #54 and #192 (no script engine), #168/#364 (the two
   browser extensions),
-  #223/#224/#193 (the three backlog extensions), #395's hinge panel. #171 is
+  #224/#193 (the two backlog extensions), #395's hinge panel. #171 is
   partial: both CLI delegation slices landed - `lca <extension>.<command>`
   resolves through the registry's command table, and a `cli`-world extension
   runs as a real WASI command with argv, stdio, exit status and link-time
@@ -236,7 +236,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   live rows, recent-tools ring, rollup, `Ctrl+O` reports, whole-fleet abort,
   the self-restoring working caption, and role presets landed; the row is
   done.
-- **Closed since the inventory**: #372 (scrollback toast/padding/Termux/clear_on_shrink
+- **Closed since the inventory**: #223 (`extensions/patch` plus the `fs`
+  `delete` capability, ADR-0059), #372 (scrollback toast/padding/Termux/clear_on_shrink
   plus redraw forensics and the global debug chord), #404 (all rows `done`, its one remaining
   `absent` row re-classified `not-applicable` - LCA has no stacked TUIs to flush),
   in slices `a8ad61e1`/`8f3380df` (export state + theme), `57966b3b` (export
