@@ -583,3 +583,66 @@ fn a_retry_countdown_ticks_each_second_and_names_the_reason() {
         "Request failed: connection reset by peer"
     );
 }
+
+// Verifies: gh #382 AC1 - **narrow widths degrade the editor border labels
+// gracefully**: one width-exact row at every breadth, the `↑ N more` /
+// `↓ N more` labels embedded in the rules when they fit, and the working
+// status ladder still giving up words before the count.
+#[test]
+fn narrow_widths_degrade_the_editor_border_labels_gracefully() {
+    let theme = Theme::colored();
+    let border = border_of(&theme);
+
+    // Wide idle caps carry both counts inside the existing rules.
+    let idle = Separator::new();
+    let top = strip(&idle.render_top_with(60, &theme, &border, 4));
+    let bottom = strip(&idle.render_bottom_with(60, &border, 4));
+    assert!(top.contains("↑ 4 more"), "top badge: {top:?}");
+    assert!(bottom.contains("↓ 4 more"), "bottom badge: {bottom:?}");
+    assert_eq!(visible_width(&top), 60, "top is width-exact");
+    assert_eq!(visible_width(&bottom), 60, "bottom is width-exact");
+
+    // Every width stays one row with no newline and no overflow.
+    for width in [80u16, 60, 40, 30, 20, 10, 6, 4, 3] {
+        let top = idle.render_top_with(width, &theme, &border, 4);
+        let bottom = idle.render_bottom_with(width, &border, 4);
+        assert!(!top.contains('\n'), "width {width}: top wrapped: {top:?}");
+        assert!(
+            !bottom.contains('\n'),
+            "width {width}: bottom wrapped: {bottom:?}"
+        );
+        assert_eq!(
+            visible_width(&top),
+            width as usize,
+            "width {width}: top overflowed: {top:?}"
+        );
+        assert_eq!(
+            visible_width(&bottom),
+            width as usize,
+            "width {width}: bottom overflowed: {bottom:?}"
+        );
+    }
+
+    // The working status ladder keeps the count when the word must go, then
+    // drops the count only when the row cannot hold it.
+    let mut working = Separator::new();
+    working.working();
+    let wide = strip(&working.render_top_with(80, &theme, &border, 4));
+    assert!(
+        wide.contains("Working") && wide.contains("↑ 4 more"),
+        "width 80: full status plus count: {wide:?}"
+    );
+    let narrow = strip(&working.render_top_with(30, &theme, &border, 4));
+    assert!(
+        narrow.contains("↑ 4 more") && !narrow.contains("Working"),
+        "width 30: count survives, word drops: {narrow:?}"
+    );
+    let spinner = strip(&working.render_top_with(20, &theme, &border, 4));
+    assert!(
+        !spinner.contains("more") && spinner.contains("── "),
+        "width 20: count gone, spaced spinner remains: {spinner:?}"
+    );
+    let bare = strip(&working.render_top_with(10, &theme, &border, 4));
+    assert!(!bare.contains("more"), "width 10: bare row: {bare:?}");
+    assert_eq!(visible_width(&bare), 10, "width 10 stays exact");
+}

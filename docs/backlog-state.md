@@ -228,6 +228,15 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | `.gitignore` respected with hardcoded `.git`/`target`/`node_modules` fallback | done | `gitignored_directories_are_excluded_with_the_hardcoded_triple_as_fallback`; `crates/lca-tui/src/widgets/autocomplete/ignore.rs` | — |
 | `Tab`/`Enter`/`Escape` choreography (drill, commit, slash submit, no-op submit, dismiss-only) | done | `tab_on_a_directory_drills_with_the_popup_open_and_file_accept_closes_with_a_space`, `enter_on_a_slash_command_submits`, `enter_that_changed_nothing_still_submits_and_escape_dismisses_the_popup_without_interrupting` | — |
 
+## #382 — editor viewport cap with scroll-count borders, autocomplete refresh on cursor moves, wrapped-row click clamping, and history recall/cap
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Composer viewport capped at `max(5, floor(rows*30%))` with caret-following window and `↑ N more` / `↓ N more` embedded in the existing rules, degrading in one width-exact row | done | `a_tall_prompt_caps_the_editor_viewport_and_embeds_the_overflow_counts_in_its_rules`, `narrow_widths_degrade_the_editor_border_labels_gracefully` (`lca-ui`); `the_window_is_the_renderers_and_the_widget_stays_total`; `editor_view`, `editor_row_budget`, `render_top_with`, `render_bottom_with` | — |
+| Caret moves (Left/Right/Up/Down, history, click-to-place) re-query an open popup and close only on the provider's empty answer; stale argument picker cannot `Tab`-concatenate | done | `left_right_inside_an_open_token_refilters_and_leaving_the_token_closes_the_popup`, `no_tab_concat_onto_a_stale_argument_picker`, `clicking_inside_a_token_refilters_and_clicking_out_closes_the_popup` (`lca-tui`); `every_caret_move_refreshes_or_closes` (`382` guard) | — |
+| Wrapped-row click and vertical movement clamp a non-last row to its last grapheme (never next row column 0); last row still reaches line end | done | `a_click_past_the_end_of_a_wrapped_non_last_row_lands_on_its_last_grapheme`, `vertical_movement_onto_a_wrapped_row_lands_on_its_last_grapheme` (`lca-tui`); `cluster_start_at`, `is_last_row_of_line` | — |
+| History recall places the cursor at entry start on `Up`/`historyPrevious` and entry end on `Down`/`historyNext`; capped at 100 entries; consecutive duplicates skipped; marker + paste registry preserved | done | `history_recall_puts_the_cursor_at_entry_start_on_up_and_entry_end_on_down`, `history_is_capped_at_100_and_consecutive_duplicates_are_skipped` (`lca-tui`); `HISTORY_MAX`, `submit`, `cursor_up`, `cursor_down`, `history_browse` | — |
+
 ## The headline
 
 - **Mostly done**: #127 (trust scope — the whole finding is closed, including the

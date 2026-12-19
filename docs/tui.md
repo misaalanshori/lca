@@ -833,6 +833,46 @@ submit, never a dead key. `Escape` with the popup open dismisses only the popup
 (`EditorEvent::Dismissed`), including during a streaming turn, so the turn is
 not interrupted.
 
+## The composer viewport, cursor moves, wrapped clicks, and history (gh #382)
+
+**The composer window is `max(5, floor(rows * 3 / 10))` editor rows.** At 24
+terminal rows that is 7 rows: a 35-line prompt shows 7 rows between the border
+caps while the transcript above and footer below stay on screen. `Editor::render`
+itself stays total; the one cap lives in `lca-ui`'s `editor_view`, which follows
+the row carrying `CURSOR_MARKER` with the least scroll that keeps it visible and
+reports the hidden counts above and below. The counts live **inside** the
+existing top/bottom rules (`↑ N more` / `↓ N more`, never extra rows), measure in
+cells, and degrade as one width-exact row at every width: on the top rule with a
+live status the ladder is full status plus count, spinner plus count, spinner
+alone with its spaced head, then the bare glyph; idle caps drop to plain dashes
+when the label cannot fit. A narrow bottom cap truncates its badge inside the
+rule, never wrapping or overflowing.
+
+**A caret move re-derives an open completion popup; it does not clear it.**
+`Left`/`Right`/`Up`/`Down`, the history binding and click-to-place all ask the
+provider again at the new caret position with `force = false`. If the caret is
+still inside a `/` or `@` token the popup re-filters in place; if the new
+position yields no suggestions (leaving the token on either side) the provider's
+empty answer closes it. Accepting a suggestion only replaces the prefix that
+still ends at the caret, so `Tab` cannot concatenate a stale argument row onto a
+partial command name.
+
+**Wrapped visual rows clamp to their own last grapheme.** A non-last visual
+row's end is the next row's start, so clicking past its end or moving vertically
+onto it clamps to `end - 1` and snaps to the start of the last grapheme cluster
+(and out of a paste chip), never to column 0 of the next row. The last visual
+row of a logical line still reaches the line's end, including past the final
+character. Drag selection remains the screen layer's; the editor only handles a
+true click-to-place.
+
+**History recall keeps the cursor at the entry edge and the list bounded.** `Up`
+(or `historyPrevious`) restores the marker form and paste registry of an older
+prompt with the caret at its **start**, so repeated Up keeps walking history
+instead of walking the recalled entry's lines; `Down` (or `historyNext`) restores
+at the entry's **end**, and stepping past the newest entry resumes the draft.
+The editor keeps at most 100 submitted prompts, evicting the oldest, and skips a
+submission identical to the immediately previous entry.
+
 ## The editor border: status, overflow, colour, and key precedence (gh #388)
 
 The composer's top rule is the separator row, and the bottom rule closes the frame.

@@ -1147,6 +1147,10 @@ fn a_model_without_a_set_offers_every_level() {
 #[path = "chat_ctrl_c_tests.rs"]
 mod ctrl_c_tests;
 
+// Gh #382 AC1: the composer viewport cap and its embedded overflow labels.
+#[path = "chat_editor_view_tests.rs"]
+mod editor_view_tests;
+
 #[path = "dock_tests.rs"]
 mod dock_tests;
 

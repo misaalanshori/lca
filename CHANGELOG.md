@@ -6,6 +6,33 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Fixed
+- **The composer viewport, completion moves, wrapped-row clicks and prompt
+  history** (gh #382). The composer window stays at `max(5, floor(rows * 3 / 10))`
+  editor rows (7 rows in a 24-row terminal), follows the caret, and embeds the
+  `↑ N more` / `↓ N more` overflow counts inside the existing top and bottom
+  rules, degrading as one width-exact row at every width while the transcript
+  and footer stay visible. Moving the caret (Left/Right/Up/Down, history recall,
+  click-to-place) re-queries an open completion popup at the new position and
+  closes it only when the provider has no suggestions for the token there, so
+  moving back into `/mod` re-filters and `Tab` cannot concatenate a stale
+  argument picker onto a command name. Clicking past the end of a wrapped
+  non-last visual row, or moving vertically onto one, clamps to that row's last
+  grapheme rather than column 0 of the next row (the last row still reaches the
+  line end). History recall lands at the entry's start on `Up`/`historyPrevious`
+  and its end on `Down`/`historyNext`, keeps the marker form with its paste
+  registry, caps at 100 entries with consecutive duplicates skipped, and is
+  pinned by `a_tall_prompt_caps_the_editor_viewport_and_embeds_the_overflow_counts_in_its_rules`,
+  `narrow_widths_degrade_the_editor_border_labels_gracefully`,
+  `left_right_inside_an_open_token_refilters_and_leaving_the_token_closes_the_popup`,
+  `no_tab_concat_onto_a_stale_argument_picker`,
+  `a_click_past_the_end_of_a_wrapped_non_last_row_lands_on_its_last_grapheme`,
+  `vertical_movement_onto_a_wrapped_row_lands_on_its_last_grapheme`,
+  `history_recall_puts_the_cursor_at_entry_start_on_up_and_entry_end_on_down`,
+  and
+  `history_is_capped_at_100_and_consecutive_duplicates_are_skipped`.
+  Docs: `docs/tui.md`, `docs/backlog-state.md`.
+
 ### Added
 - **Atomic multi-file `patch` extension** (gh #223). A new tool-world extension
   `extensions/patch` (manifest `capabilities.fs` `workspace = "read-write"`,
