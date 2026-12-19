@@ -41,10 +41,8 @@ pub enum Completion {
 /// (the `autocomplete-trigger` world, gh #408).
 ///
 /// Structured fields rather than a formatted string: the editor's popup maps
-/// `value`/`label`/`description` into its own [`AutocompleteItem`] and supplies
-/// the origin tag from the extension's identity.
-///
-/// [`AutocompleteItem`]: https://docs.rs/lca-tui
+/// `value`/`label`/`description` into its own item type and supplies the origin
+/// tag from the extension's identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutocompleteRow {
     /// The literal text inserted on accept.
