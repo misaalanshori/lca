@@ -155,6 +155,10 @@ impl Editor {
                 let entry = &self.history[idx - 1];
                 let (text, pastes) = (entry.text.clone(), entry.pastes.clone());
                 self.set_text_with_pastes(&text, pastes);
+                // Gh #382: history recall puts Up at the entry's start and Down
+                // at its end, the same placement the Up/Down boundary arms use.
+                self.cursor_line = 0;
+                self.cursor_col = 0;
             }
         } else if let Some(idx) = self.history_index {
             if idx + 1 < self.history.len() {

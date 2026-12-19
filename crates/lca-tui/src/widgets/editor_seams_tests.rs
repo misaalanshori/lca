@@ -197,7 +197,9 @@ fn a_recalled_chip_is_still_one_unit_to_edit() {
     let mut e = with_chip("look: ", 24);
     e.submit();
     e.cursor_up();
-    // The chip ends the buffer, so one Backspace from the end removes all of it.
+    // Gh #382: Up recall lands at the entry's start; move to its end so this
+    // row still asks its question (one Backspace on the chip removes all of it).
+    e.cursor_line_end();
     e.backspace();
     assert_eq!(
         e.text(),

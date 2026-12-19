@@ -30,6 +30,9 @@ pub mod popup_layout;
 /// clipped, so the dock keeps the editor and footer on screen.
 pub const AUTOCOMPLETE_MAX_VISIBLE: usize = 5;
 
+/// How many submitted prompts the editor keeps for Up/Down recall (gh #382).
+const HISTORY_MAX: usize = 100;
+
 /// What a key did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorEvent {
@@ -232,11 +235,21 @@ impl Editor {
     /// still receives the expansion - it is `submit`'s return value.
     pub fn submit(&mut self) -> String {
         let text = atomic::expand_paste_markers(&self.text(), &self.pastes);
-        if !text.trim().is_empty() {
+        // Gh #382: a repeated consecutive prompt is not a second history step,
+        // and the list stops at 100 entries so a long session cannot grow it
+        // without bound.
+        let duplicate = self
+            .history
+            .last()
+            .is_some_and(|last| last.text == self.text());
+        if !text.trim().is_empty() && !duplicate {
             self.history.push(atomic::HistoryEntry {
                 text: self.text(),
                 pastes: self.pastes.clone(),
             });
+            if self.history.len() > HISTORY_MAX {
+                self.history.remove(0);
+            }
         }
         self.lines = vec![String::new()];
         self.cursor_line = 0;
@@ -557,6 +570,11 @@ impl Editor {
                     let entry = &self.history[idx - 1];
                     let (text, pastes) = (entry.text.clone(), entry.pastes.clone());
                     self.set_text_with_pastes(&text, pastes);
+                    // Gh #382: Up recall lands at the entry's start, so the next
+                    // Up keeps travelling history rather than walking the entry's
+                    // lines first.
+                    self.cursor_line = 0;
+                    self.cursor_col = 0;
                 }
             } else {
                 // pi: top line, not browsing, caret off the start - move to
@@ -589,6 +607,8 @@ impl Editor {
                 let entry = &self.history[idx + 1];
                 let (text, pastes) = (entry.text.clone(), entry.pastes.clone());
                 self.set_text_with_pastes(&text, pastes);
+                // Gh #382: Down recall lands at the entry's end (set_text's
+                // placement), which is also how the draft resumes below.
             } else {
                 self.history_index = None;
                 let draft = self.draft.clone();
@@ -1129,6 +1149,9 @@ mod tests;
 #[path = "editor_window_tests.rs"]
 mod window_tests;
 // Gh #638: a non-typing mutation must not leave the popup describing old text.
+#[cfg(test)]
+#[path = "editor_history_tests.rs"]
+mod history_tests;
 #[cfg(test)]
 #[path = "editor_undo_suggestions_tests.rs"]
 mod undo_suggestions_tests;
