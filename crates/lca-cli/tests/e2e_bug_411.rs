@@ -139,9 +139,10 @@ fn interactive_bug_asks_describes_inspects_and_writes_on_confirm() {
     );
 
     session.send(&["y"]);
-    let pane = session.wait_for("wrote ", Duration::from_secs(20));
+    let pane = session.wait_for("wrote", Duration::from_secs(20));
+    let flat = pane.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        pane.contains("share it explicitly"),
+        flat.contains("share it explicitly"),
         "the notice says the bundle is written locally:\n{pane}"
     );
     let zip = wait_for_file(&project, "lca-bug-", ".zip", Duration::from_secs(10));
@@ -322,7 +323,7 @@ fn summarize_instead_writes_a_labeled_summary_bundle_in_a_real_pane() {
     );
 
     session.send(&["y"]);
-    session.wait_for("wrote ", Duration::from_secs(20));
+    session.wait_for("wrote", Duration::from_secs(20));
     let zip = wait_for_file(
         &sandbox.project(),
         "lca-bug-",

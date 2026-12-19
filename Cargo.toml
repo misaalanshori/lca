@@ -360,6 +360,14 @@ opt-level = "z"
 # profile ever disagrees.
 [profile.release.package.lca-ext-host]
 opt-level = "z"
+# Gh #411: the interactive `/bug` flow's description/summary/inspection surface
+# landed the binary 13,872 bytes over NFR-1's 25 MB ceiling in CI
+# (26,228,272 vs 26,214,400). The size diet for this cycle goes to the library
+# crate that gained that surface: `opt-level = "s"` on `lca-ui` (a library, not
+# the binary crate - per-package opt on the latter balloons under fat LTO).
+# Revisit with a measurement if the UI cold-start/render numbers move.
+[profile.release.package.lca-ui]
+opt-level = "s"
 # Size-lever ruling: Cranelift itself compiles for size (adopted). The
 # guest-JIT compiler's own code shrinks while the guests it emits are
 # unaffected; first-load time is the watch metric (see the commit
