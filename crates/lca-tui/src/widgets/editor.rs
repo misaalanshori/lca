@@ -712,6 +712,9 @@ impl Editor {
         // grapheme, never inside it or on the next row.
         let snapped = Self::cluster_start_at(&line, clamped);
         self.cursor_col = Self::snap_out_of_chip(&line, snapped);
+        // Gh #382 gap 2: click-to-place is a caret move too, so an open popup
+        // re-derives at the clicked position or closes when no token is there.
+        self.refresh_or_close_suggestions();
         Some((self.cursor_line, self.cursor_col))
     }
 

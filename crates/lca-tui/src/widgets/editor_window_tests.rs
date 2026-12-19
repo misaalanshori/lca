@@ -418,3 +418,143 @@ fn vertical_movement_onto_a_wrapped_row_lands_on_its_last_grapheme() {
         .expect("the caret is painted");
     assert_eq!(marked, 0, "the caret paints on the target wrapped row");
 }
+
+// Verifies: gh #382 gap 2 - **Left/Right inside an open `/` or `@` token
+// refilter the popup, and moving out of the token closes it** (the move never
+// clears the popup merely because the caret moved).
+#[test]
+fn left_right_inside_an_open_token_refilters_and_leaving_the_token_closes_the_popup() {
+    let mut e = with_slash_provider("/mod");
+    assert_eq!(
+        e.suggestions().expect("open at /mod").prefix,
+        "/mod",
+        "the popup starts on the full token"
+    );
+
+    e.cursor_left();
+    assert_eq!(
+        e.suggestions().expect("still open at /mo").prefix,
+        "/mo",
+        "Left inside the token refilters the popup"
+    );
+    e.cursor_right();
+    assert_eq!(
+        e.suggestions().expect("still open at /mod").prefix,
+        "/mod",
+        "Right back inside the token refilters again"
+    );
+
+    // Leaving left of the trigger closes it because the provider has no token.
+    for _ in 0..4 {
+        e.cursor_left();
+    }
+    assert_eq!(e.cursor_col, 0, "the caret left the token");
+    assert!(e.suggestions().is_none(), "moving out closes the popup");
+
+    // And leaving right onto the space closes it for the same reason.
+    let mut e = with_slash_provider("/mod");
+    e.insert_str(" x");
+    e.cursor_col = 4;
+    e.refresh_suggestions(true);
+    assert!(e.suggestions().is_some(), "open at the end of /mod");
+    e.cursor_right();
+    assert!(
+        e.suggestions().is_none(),
+        "Right out of the token onto the space closes the popup"
+    );
+}
+
+// Verifies: gh #382 gap 2 - **Tab cannot concatenate a stale argument picker
+// onto the partial command** after the caret moves back into the command name.
+//
+// The defect: leaving the argument picker open against a `/model` prefix and
+// pressing Tab inserted the stale argument row onto the command. The move must
+// refresh to the command's own candidates (or close), and Tab must only apply
+// what belongs at that position.
+#[test]
+fn no_tab_concat_onto_a_stale_argument_picker() {
+    use crate::widgets::autocomplete::{CombinedAutocompleteProvider, SlashCommand};
+    let commands = vec![SlashCommand {
+        origin: Origin::Builtin,
+        name: "model".into(),
+        description: None,
+        argument_hint: None,
+        argument_completions: Some(Arc::new(|prefix: &str| {
+            ["gpt-4o"]
+                .iter()
+                .filter(|id| id.starts_with(prefix))
+                .map(|id| AutocompleteItem {
+                    value: (*id).to_string(),
+                    label: (*id).to_string(),
+                    description: None,
+                    origin: Origin::Builtin,
+                    dim: false,
+                })
+                .collect()
+        })),
+    }];
+    let mut e = Editor::new();
+    e.set_autocomplete(Arc::new(CombinedAutocompleteProvider::new(
+        commands,
+        std::env::temp_dir(),
+    )));
+    e.insert_str("/model ");
+    assert_eq!(
+        e.suggestions().expect("argument picker opens").items[0].value,
+        "gpt-4o",
+        "the argument row is offered after the space"
+    );
+
+    // Move back into the command name: the popup must re-derive to the command
+    // completion, not keep the stale argument picker.
+    e.cursor_left();
+    let refreshed = e.suggestions().expect("command completion replaces it");
+    assert_eq!(
+        refreshed.prefix, "/model",
+        "prefix matches the new position"
+    );
+    assert_eq!(
+        refreshed.items[0].value, "/model ",
+        "the command candidate, not the stale argument row"
+    );
+    assert!(
+        refreshed
+            .items
+            .iter()
+            .all(|item| !item.value.contains("gpt")),
+        "no argument row survives the move: {refreshed:?}"
+    );
+
+    e.handle_key("\t");
+    assert!(
+        !e.text().contains("gpt"),
+        "Tab must not concatenate the stale argument row: {:?}",
+        e.text()
+    );
+    assert_eq!(e.text().trim(), "/model", "only the command remains");
+}
+
+// Verifies: gh #382 gap 2 - **click-to-place also refreshes an open popup**
+// (pi's `handleMouse` calls `updateAutocomplete`), so clicking inside a token
+// re-filters and clicking out closes it.
+#[test]
+fn clicking_inside_a_token_refilters_and_clicking_out_closes_the_popup() {
+    let mut e = with_slash_provider("/mod");
+    let _ = e.render(40);
+    e.handle_click(2, 0);
+    assert_eq!(
+        e.suggestions()
+            .expect("click inside token keeps popup open")
+            .prefix,
+        "/m",
+        "the popup follows the clicked position"
+    );
+
+    let mut e = with_slash_provider("/mod");
+    let _ = e.render(40);
+    e.handle_click(0, 0);
+    assert!(
+        e.suggestions().is_none(),
+        "clicking before the token closes the popup"
+    );
+}

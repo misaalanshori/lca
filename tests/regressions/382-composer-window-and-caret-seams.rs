@@ -133,6 +133,7 @@ fn every_caret_move_refreshes_or_closes() {
         "pub fn cursor_right(&mut self",
         "pub fn cursor_up(&mut self",
         "pub fn cursor_down(&mut self",
+        "pub fn handle_click(&mut self",
     ] {
         let body = function_body(editor, signature);
         assert!(
