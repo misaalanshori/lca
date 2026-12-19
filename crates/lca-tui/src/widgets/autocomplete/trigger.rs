@@ -40,6 +40,14 @@ use std::time::Duration;
 
 use super::{AutocompleteItem, AutocompleteProvider, Origin, Suggestions};
 
+/// How many rows one trigger query may return (gh #408's host-enforced cap).
+///
+/// The popup windows its visible rows separately (`autocomplete_max_visible`);
+/// this bounds the guest's answer so one query cannot hand the editor a huge
+/// list. An answer over the cap is refused as one dim row naming the count, not
+/// silently truncated.
+pub const MAX_TRIGGER_ROWS: usize = 20;
+
 /// Why a trigger prefix was refused at registration (gh #408 rule 2).
 ///
 /// A trigger that can hijack command or path completion is the bug this whole seam
@@ -50,10 +58,13 @@ pub enum TriggerRefusal {
     /// `/` owns command completion; letting another provider claim it would make
     /// `/model` depend on registration order.
     Slash,
-    /// Whitespace ends a token, so it can never start one.
+    /// `@` owns attachment completion; a trigger starting with it would make a
+    /// path menu depend on registration order.
+    At,
+    /// Whitespace separates tokens, so a prefix containing it can never match.
     Whitespace,
-    /// A prefix is exactly one character.
-    NotSingle,
+    /// An empty prefix would match every token.
+    Empty,
 }
 
 impl std::fmt::Display for TriggerRefusal {
@@ -61,25 +72,35 @@ impl std::fmt::Display for TriggerRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Slash => f.write_str("`/` is reserved for commands; pick another trigger"),
-            Self::Whitespace => f.write_str("a whitespace character cannot start a token"),
-            Self::NotSingle => f.write_str("a trigger is exactly one character"),
+            Self::At => f.write_str("`@` is reserved for files; pick another trigger"),
+            Self::Whitespace => f.write_str("whitespace cannot appear in a trigger"),
+            Self::Empty => {
+                f.write_str("a trigger prefix cannot be empty; pick a character or word")
+            }
         }
     }
 }
 
 /// Validate a trigger prefix, returning the rejection reason (gh #408 rule 2).
-pub fn validate_trigger(prefix: &str) -> Result<char, TriggerRefusal> {
-    let mut chars = prefix.chars();
-    let (Some(first), None) = (chars.next(), chars.next()) else {
-        return Err(TriggerRefusal::NotSingle);
-    };
-    if first == '/' {
+///
+/// A prefix is one or more non-whitespace characters (a character like `#` or a
+/// namespaced word like `issue:`), never starting `/` or `@` so command and
+/// attachment completion keep priority. Arbitration between legal prefixes is
+/// longest-prefix-first (`owner`).
+pub fn validate_trigger(prefix: &str) -> Result<(), TriggerRefusal> {
+    if prefix.is_empty() {
+        return Err(TriggerRefusal::Empty);
+    }
+    if prefix.starts_with('/') {
         return Err(TriggerRefusal::Slash);
     }
-    if first.is_whitespace() {
+    if prefix.starts_with('@') {
+        return Err(TriggerRefusal::At);
+    }
+    if prefix.chars().any(char::is_whitespace) {
         return Err(TriggerRefusal::Whitespace);
     }
-    Ok(first)
+    Ok(())
 }
 
 /// The abort token a query holds (pi's `AbortSignal`).
@@ -130,8 +151,8 @@ pub trait TriggerQuery: Send + Sync {
 
 /// One registered trigger.
 pub struct RegisteredTrigger {
-    /// The character that starts it.
-    pub prefix: char,
+    /// The prefix that starts it (one character or a namespaced word).
+    pub prefix: String,
     /// Where the rows come from, e.g. `extension: github-issues`. Rendered as
     /// `[extension: github-issues]` (issuedraft 022's origin tag).
     pub origin: String,
@@ -159,7 +180,7 @@ pub struct TriggerChain {
     budget: Duration,
     /// Rows by `(prefix, token)`: an unchanged token costs no query and no new rows,
     /// which is what makes repeated keystrokes inside one token free.
-    cache: Mutex<HashMap<(char, String), Vec<AutocompleteItem>>>,
+    cache: Mutex<HashMap<(String, String), Vec<AutocompleteItem>>>,
     /// The current generation; bumped per query, read by [`AbortSignal`].
     generation: Arc<AtomicU64>,
     /// Counters.
@@ -190,13 +211,13 @@ impl TriggerChain {
         origin: impl Into<String>,
         query: Arc<dyn TriggerQuery>,
     ) -> Result<(), TriggerRefusal> {
-        let character = validate_trigger(prefix)?;
+        validate_trigger(prefix)?;
         let trigger = RegisteredTrigger {
-            prefix: character,
+            prefix: prefix.to_string(),
             origin: origin.into(),
             query,
         };
-        match self.triggers.iter_mut().find(|t| t.prefix == character) {
+        match self.triggers.iter_mut().find(|t| t.prefix == prefix) {
             Some(existing) => *existing = trigger,
             None => self.triggers.push(trigger),
         }
@@ -205,8 +226,8 @@ impl TriggerChain {
 
     /// The registered prefixes, in registration order.
     #[must_use]
-    pub fn prefixes(&self) -> Vec<char> {
-        self.triggers.iter().map(|t| t.prefix).collect()
+    pub fn prefixes(&self) -> Vec<String> {
+        self.triggers.iter().map(|t| t.prefix.clone()).collect()
     }
 
     /// The work counters.
@@ -241,21 +262,22 @@ impl TriggerChain {
         }
         let mut best: Option<&RegisteredTrigger> = None;
         for trigger in &self.triggers {
-            if !token.starts_with(trigger.prefix) {
+            if !token.starts_with(&trigger.prefix) {
                 continue;
             }
-            // Longest wins. Registration only ever admits one character, so this
-            // cannot tie today; it is written as a comparison so that admitting a
-            // longer prefix later cannot silently change the rule.
+            // Longest wins (by characters, so a multi-byte prefix is measured as
+            // the user sees it). Ties cannot happen: a duplicate prefix replaces.
             match best {
                 None => best = Some(trigger),
-                Some(current) if trigger.prefix.len_utf8() > current.prefix.len_utf8() => {
+                Some(current)
+                    if trigger.prefix.chars().count() > current.prefix.chars().count() =>
+                {
                     best = Some(trigger);
                 }
                 Some(_) => {}
             }
         }
-        best.map(|trigger| (trigger, &token[trigger.prefix.len_utf8()..]))
+        best.map(|trigger| (trigger, &token[trigger.prefix.len()..]))
     }
 
     /// Tag a row with where it came from.
@@ -314,6 +336,17 @@ impl TriggerChain {
                 return Some(Self::unavailable(token, "the query took too long"));
             }
         };
+        // The host cap is enforced before anything is cached or shown: an
+        // oversized answer is refused by name rather than truncated or painted.
+        if rows.len() > MAX_TRIGGER_ROWS {
+            return Some(Self::unavailable(
+                token,
+                &format!(
+                    "the query returned {} rows; the host cap is {MAX_TRIGGER_ROWS}",
+                    rows.len()
+                ),
+            ));
+        }
         // Abort check: a newer keystroke has already asked a different question, so
         // this answer is about text the user no longer has.
         if self.generation.load(Ordering::SeqCst) != mine {
@@ -329,7 +362,7 @@ impl TriggerChain {
             Self::tag_origin(row, &trigger.origin);
         }
         if let Ok(mut cache) = self.cache.lock() {
-            cache.insert((trigger.prefix, body.to_string()), rows.clone());
+            cache.insert((trigger.prefix.clone(), body.to_string()), rows.clone());
         }
         Some(Suggestions {
             items: rows,
@@ -354,7 +387,11 @@ impl AutocompleteProvider for TriggerChain {
         let cached = (!force)
             .then(|| self.cache.lock().ok())
             .flatten()
-            .and_then(|cache| cache.get(&(trigger.prefix, body.to_string())).cloned());
+            .and_then(|cache| {
+                cache
+                    .get(&(trigger.prefix.clone(), body.to_string()))
+                    .cloned()
+            });
         if let Some(rows) = cached {
             if let Ok(mut stats) = self.stats.lock() {
                 stats.cache_hits += 1;

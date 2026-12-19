@@ -51,10 +51,22 @@ fn a_hijacking_trigger_is_refused_with_a_named_reason() {
         source.contains("Err(TriggerRefusal::Slash)"),
         "`/` is refused explicitly, not by falling off the end"
     );
-    assert!(source.contains("is_whitespace()"), "whitespace is refused");
     assert!(
-        source.contains("(Some(first), None)"),
-        "the prefix must be exactly one character"
+        source.contains("starts_with('/')"),
+        "the `/` prefix is refused explicitly"
+    );
+    assert!(
+        source.contains("starts_with('@')"),
+        "the `@` prefix is refused explicitly"
+    );
+    assert!(
+        source.contains("any(char::is_whitespace)"),
+        "whitespace is refused anywhere in the prefix"
+    );
+    assert!(source.contains("is_empty()"), "an empty prefix is refused");
+    assert!(
+        source.contains("MAX_TRIGGER_ROWS"),
+        "the host enforces a row cap and names it"
     );
 }
 

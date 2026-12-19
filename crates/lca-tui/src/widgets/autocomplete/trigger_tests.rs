@@ -308,25 +308,59 @@ fn a_slow_first_query_result_never_lands_after_a_second_keystroke() {
 
 #[test]
 fn the_longest_registered_prefix_wins() {
-    // Registration admits one character today, so the rule is exercised through
-    // `owner` directly with a two-character prefix injected: the comparison must be
-    // by length, not by registration order, or admitting a longer prefix later
-    // would silently change which provider answers.
+    // Two legal prefixes, `#` and `##`: the longer one owns `##12`, and `#1`
+    // still reaches the short one. Registered short-first so the assertion is
+    // about the longest-prefix rule, not registration order.
     let inner = RecordingInner::new();
     let mut chain = TriggerChain::new(inner, Duration::from_secs(2));
     chain
         .register("#", "short", Arc::new(Instant(vec![row("short")])))
         .expect("legal");
-    // `##` is two characters, so the public API refuses it - which is exactly the
-    // rule this row pins. The longest-prefix arbitration is therefore asserted on
-    // the single-character set: registration order must not matter.
-    assert_eq!(
-        chain.register("##", "long", Arc::new(Instant(vec![row("long")]))),
-        Err(TriggerRefusal::NotSingle)
-    );
-    assert_eq!(chain.prefixes(), vec!['#']);
-    let suggestions = chain.get_suggestions("#", false).expect("offers");
-    assert_eq!(suggestions.items[0].value, "short");
+    chain
+        .register("##", "long", Arc::new(Instant(vec![row("long")])))
+        .expect("`##` is a legal namespaced prefix");
+    assert_eq!(chain.prefixes(), vec!["#".to_string(), "##".to_string()]);
+    let long = chain.get_suggestions("##12", false).expect("offers");
+    assert_eq!(long.items[0].value, "long");
+    assert_eq!(long.prefix, "##12", "the whole token is replaced");
+    let short = chain.get_suggestions("#12", false).expect("offers");
+    assert_eq!(short.items[0].value, "short");
+
+    // And the same when the longer prefix is registered first: length, not
+    // registration order, decides.
+    let inner = RecordingInner::new();
+    let mut chain = TriggerChain::new(inner, Duration::from_secs(2));
+    chain
+        .register("##", "long", Arc::new(Instant(vec![row("long")])))
+        .expect("legal");
+    chain
+        .register("#", "short", Arc::new(Instant(vec![row("short")])))
+        .expect("legal");
+    let long = chain.get_suggestions("##12", false).expect("offers");
+    assert_eq!(long.items[0].value, "long");
+}
+
+#[test]
+fn a_namespaced_word_trigger_matches_its_whole_prefix() {
+    // A word-shaped prefix (`issue:`) is legal and owns only tokens that start
+    // with all of it; the body after the colon is what the query receives.
+    let manual = Manual::new();
+    let inner = RecordingInner::new();
+    let mut chain = TriggerChain::new(inner, Duration::from_secs(2));
+    chain
+        .register("issue:", "tracker", manual.clone())
+        .expect("a namespaced word is a legal prefix");
+    let chain = Arc::new(chain);
+    let asking = {
+        let chain = Arc::clone(&chain);
+        std::thread::spawn(move || chain.get_suggestions("issue:12", false))
+    };
+    manual.wait_until_started().expect("the query starts");
+    assert_eq!(manual.asked_bodies(), vec!["12".to_string()]);
+    manual.answer(0, vec![row("#12")]).expect("answer");
+    let suggestions = asking.join().expect("joined").expect("offers");
+    assert_eq!(suggestions.prefix, "issue:12");
+    assert_eq!(suggestions.items[0].value, "#12");
 }
 
 #[test]
@@ -339,7 +373,11 @@ fn a_duplicate_prefix_replaces_rather_than_stacks() {
     chain
         .register("#", "second", Arc::new(Instant(vec![row("second")])))
         .expect("legal");
-    assert_eq!(chain.prefixes(), vec!['#'], "one provider per character");
+    assert_eq!(
+        chain.prefixes(),
+        vec!["#".to_string()],
+        "one provider per prefix"
+    );
     let suggestions = chain.get_suggestions("#", false).expect("offers");
     assert_eq!(suggestions.items[0].value, "second");
 }
@@ -360,28 +398,72 @@ fn a_slash_trigger_is_refused_at_registration() {
 fn a_whitespace_trigger_is_refused_at_registration() {
     let inner = RecordingInner::new();
     let mut chain = TriggerChain::new(inner, Duration::from_secs(1));
-    assert_eq!(
-        chain.register(" ", "x", Arc::new(Instant(vec![]))),
-        Err(TriggerRefusal::Whitespace)
-    );
-    assert_eq!(
-        chain.register("\t", "x", Arc::new(Instant(vec![]))),
-        Err(TriggerRefusal::Whitespace)
-    );
+    for prefix in [" ", "\t", "a b", "issue: "] {
+        assert_eq!(
+            chain.register(prefix, "x", Arc::new(Instant(vec![]))),
+            Err(TriggerRefusal::Whitespace),
+            "{prefix:?} cannot contain whitespace"
+        );
+    }
+    assert!(chain.prefixes().is_empty());
 }
 
 #[test]
-fn a_multi_character_trigger_is_refused_at_registration() {
+fn an_at_trigger_is_refused_at_registration() {
+    let inner = RecordingInner::new();
+    let mut chain = TriggerChain::new(inner, Duration::from_secs(1));
+    for prefix in ["@", "@gh:", "@issue"] {
+        assert_eq!(
+            chain.register(prefix, "x", Arc::new(Instant(vec![]))),
+            Err(TriggerRefusal::At),
+            "{prefix:?} would steal attachment completion"
+        );
+    }
+    assert!(chain.prefixes().is_empty());
+}
+
+#[test]
+fn an_empty_trigger_is_refused_at_registration() {
     let inner = RecordingInner::new();
     let mut chain = TriggerChain::new(inner, Duration::from_secs(1));
     assert_eq!(
-        chain.register("##", "x", Arc::new(Instant(vec![]))),
-        Err(TriggerRefusal::NotSingle)
-    );
-    assert_eq!(
         chain.register("", "x", Arc::new(Instant(vec![]))),
-        Err(TriggerRefusal::NotSingle)
+        Err(TriggerRefusal::Empty)
     );
+    assert!(chain.prefixes().is_empty());
+}
+
+#[test]
+fn an_oversized_result_is_refused_as_one_named_dim_row() {
+    // The host enforces the row cap: an answer over it is refused by name as a
+    // single dim row, never silently truncated or painted whole.
+    let huge: Vec<AutocompleteItem> = (0..=MAX_TRIGGER_ROWS)
+        .map(|index| row(&format!("#{index}")))
+        .collect();
+    let (chain, _) = chain_with(Arc::new(Instant(huge)));
+    let suggestions = chain
+        .get_suggestions("#1", false)
+        .expect("a refusal row, not none");
+    assert_eq!(suggestions.items.len(), 1, "one row names the refusal");
+    assert!(suggestions.items[0].dim);
+    assert_eq!(suggestions.items[0].label, "(unavailable)");
+    let reason = suggestions.items[0]
+        .description
+        .as_deref()
+        .expect("the refusal says why");
+    assert!(
+        reason.contains("rows") && reason.contains(&MAX_TRIGGER_ROWS.to_string()),
+        "the refusal names the count and the cap: {reason}"
+    );
+    assert_eq!(suggestions.items[0].value, "#1");
+
+    // Exactly at the cap is legal, so the boundary is the over-cap case.
+    let at_cap: Vec<AutocompleteItem> = (0..MAX_TRIGGER_ROWS)
+        .map(|index| row(&format!("#{index}")))
+        .collect();
+    let (chain, _) = chain_with(Arc::new(Instant(at_cap)));
+    let suggestions = chain.get_suggestions("#1", false).expect("offers");
+    assert_eq!(suggestions.items.len(), MAX_TRIGGER_ROWS);
 }
 
 #[test]
@@ -634,14 +716,15 @@ fn a_query_is_told_when_it_has_been_superseded() {
 fn every_refusal_names_what_to_do() {
     // Error copy says what to do, not what the subsystem called the failure.
     assert!(TriggerRefusal::Slash.to_string().contains("pick another"));
+    assert!(TriggerRefusal::At.to_string().contains("pick another"));
     assert!(
         TriggerRefusal::Whitespace
             .to_string()
-            .contains("cannot start a token")
+            .contains("cannot appear in a trigger")
     );
     assert!(
-        TriggerRefusal::NotSingle
+        TriggerRefusal::Empty
             .to_string()
-            .contains("exactly one character")
+            .contains("pick a character or word")
     );
 }
