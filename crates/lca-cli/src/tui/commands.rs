@@ -93,6 +93,13 @@ impl Ui {
         let mut hooks = self.hooks();
         let (triggers, trigger_warnings) = super::autocomplete_triggers::collected(&self.registry);
         hooks.autocomplete_triggers = triggers;
+        // Gh #224: the commands the interface must run off its own thread
+        // because they may open host dialogs. The registry records the
+        // declaration; the `/revert` alias shares the revert command's leaf.
+        let mut dialog_commands = self.registry().dialog_commands();
+        if dialog_commands.iter().any(|name| name == "revert.revert") {
+            dialog_commands.push("revert".to_string());
+        }
         let invoke_command: lca_ui::CommandInvoker =
             // Gh #123: the invoker answers with an **ordered plan**. A guest
             // command's plan is passed through untouched (the registry's table is
@@ -193,6 +200,7 @@ impl Ui {
             follow_up_mode: lca_protocol::QueueMode::parse(config.queue_follow_up_mode())
                 .unwrap_or_default(),
             slash_commands: self.slash_commands(),
+            dialog_commands,
             // Gh #123: each extension command's typed argument completion, from the
             // same registry snapshot the names come from.
             command_completions: self.registry().command_completions(),
@@ -229,12 +237,20 @@ impl Ui {
         )) {
             names.push(format!("/skill:{}", skill.name));
         }
+        let command_names = self.registry().command_names();
         names.extend(
-            self.registry()
-                .command_names()
-                .into_iter()
-                .map(|name| format!("/{}", lca_ui::sanitize_text(&name))),
+            command_names
+                .iter()
+                .map(|name| format!("/{}", lca_ui::sanitize_text(name))),
         );
+        // Gh #224: the first-party `revert` extension exports one command-world
+        // leaf (`revert.revert`) because a component's `command` world carries
+        // one command; the two documented verbs `/revert` and `/diff` are host
+        // aliases onto it, offered only while that extension is registered.
+        if command_names.iter().any(|name| name == "revert.revert") {
+            names.push("/revert".to_string());
+            names.push("/diff".to_string());
+        }
         names
     }
 
@@ -389,6 +405,32 @@ impl Ui {
             ))));
         for handle in self.registry().handles() {
             handle.set_turn_source(&turns);
+        }
+        // Gh #224: `/diff` / `/revert` alias the revert extension's one leaf.
+        // `/diff` invokes it with the `diff` argument (its extra words kept);
+        // `/revert` forwards its own argument unchanged (empty opens the
+        // selection modal). The registered `/revert.revert` leaf keeps working
+        // directly too.
+        let alias = match name {
+            "diff" => Some((
+                "revert.revert",
+                if argument.trim().is_empty() {
+                    "diff".to_string()
+                } else {
+                    format!("diff {argument}")
+                },
+            )),
+            "revert" => Some(("revert.revert", argument.to_string())),
+            _ => None,
+        };
+        if let Some((full, argument)) = alias {
+            return match self.registry().invoke_command(full, &argument) {
+                Some(plan) => plan,
+                None => vec![CommandEffect::ShowWidget(
+                    "the revert extension is not installed; add it with `lca ext install revert`"
+                        .to_string(),
+                )],
+            };
         }
         if let Some(plan) = self.registry().invoke_command(name, argument) {
             return plan;

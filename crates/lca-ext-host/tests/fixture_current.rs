@@ -348,6 +348,18 @@ const PROBES: &[Probe] = &[
         fuel: 31117,
     },
     Probe {
+        // Gh #224: the revert extension's command world, with no session
+        // attached and no snapshot yet - the deterministic first answer.
+        extension: "revert",
+        fixture: "component.wasm",
+        world: "command",
+        call: "run(\"diff\") with no session-start snapshot yet",
+        settings: &[],
+        // Measured 2026-12-20 on this 4-core x86_64 box, first pin.
+        digest: "813cbc127cddbfa6d43aa0a61eeadeb21f9228b1e9cb027dbf53ce090f4ca034",
+        fuel: 3867,
+    },
+    Probe {
         // Gh #634: the trust gate, at the component. The probe's store is
         // untrusted and the seed plants a memory file, so the canonical call must
         // render the conversation **unchanged**; a component that skipped the gate
@@ -778,6 +790,7 @@ fn call_once(
             // with no feed installed, `formatter` flips its switch.
             let (command, argument) = match probe.extension {
                 "formatter" => ("formatter", "off"),
+                "revert" => ("revert", "diff"),
                 "session-control-probe" => ("probe", "info"),
                 _ => ("handoff", "probe"),
             };

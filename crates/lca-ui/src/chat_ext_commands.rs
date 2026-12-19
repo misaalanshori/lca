@@ -35,9 +35,105 @@ pub(crate) const MAX_EFFECTS: usize = 32;
 
 impl Chat {
     /// Dispatch an extension's command: ask the host for its plan, then execute it.
+    ///
+    /// Gh #224: a command whose spec declares `extras["dialogs"] = "true"` runs
+    /// on a worker thread instead. `ui-dialogs` refuses on the loop thread (the
+    /// modal it would wait for needs this thread to answer), so the loop stays
+    /// free while the guest asks and applies the plan when it returns
+    /// ([`Self::poll_dialog_command`]). Every other command stays synchronous
+    /// under the loop-thread gate, exactly as before.
     pub(crate) fn dispatch_extension_command(&mut self, name: &str, argument: &str) -> Action {
-        let effects = (self.world.options.invoke_command)(name, argument);
+        if self
+            .world
+            .options
+            .dialog_commands
+            .iter()
+            .any(|declared| declared == name)
+        {
+            if self.dialog_command.is_some() {
+                self.say("a command is already waiting on your answer".to_string());
+                return Action::Continue;
+            }
+            let invoke = self.world.options.invoke_command.clone();
+            let waker = self.world.waker.clone();
+            let routed = name.to_string();
+            let argument = argument.to_string();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("lca-dialog-command".to_string())
+                .spawn(move || {
+                    let effects = invoke(&routed, &argument);
+                    let _ = tx.send(effects);
+                    if let Some(waker) = waker {
+                        waker.wake();
+                    }
+                });
+            match spawned {
+                Ok(_) => {
+                    self.dialog_command = Some((self.active_tab, rx));
+                    return Action::Continue;
+                }
+                Err(_) => {
+                    // Falling back to the loop thread would deadlock a dialog,
+                    // so say why no command ran rather than risk it.
+                    self.say(format!("cannot start /{name}: no thread available"));
+                    return Action::Continue;
+                }
+            }
+        }
+        let effects =
+            lca_tools::without_dialogs(|| (self.world.options.invoke_command)(name, argument));
         self.run_command_effects(effects)
+    }
+
+    /// Collect a finished dialog-capable command's plan and apply it (gh #224).
+    ///
+    /// Called once per loop iteration; returns whether anything changed. The
+    /// plan lands in the tab that invoked the command, and a queue flush that
+    /// parked behind the command resumes here when nothing else is running.
+    pub(crate) fn poll_dialog_command(&mut self) -> bool {
+        let Some((tab, rx)) = &self.dialog_command else {
+            return false;
+        };
+        let tab = *tab;
+        match rx.try_recv() {
+            Ok(effects) => {
+                self.dialog_command = None;
+                let tab = tab.min(self.tabs_len().saturating_sub(1));
+                self.with_tab_state(tab, |chat| {
+                    let _ = chat.run_command_effects(effects);
+                });
+                self.resume_parked_queue();
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.dialog_command = None;
+                self.resume_parked_queue();
+                true
+            }
+        }
+    }
+
+    /// Resume a queue a dialog-capable command parked (gh #224).
+    fn resume_parked_queue(&mut self) {
+        if !self.queue_parked_for_command {
+            return;
+        }
+        self.queue_parked_for_command = false;
+        if self.dialog_command.is_some() || self.turn_running || self.has_submitted() {
+            return;
+        }
+        if !self.compaction_queued.is_empty() {
+            let _ = self.flush_compaction_queue();
+            return;
+        }
+        if !self.pending.is_empty() {
+            let owner = self.active_tab;
+            if let Some(next) = self.with_tab_state(owner, |chat| chat.take_next_pending()) {
+                self.submit_for(owner, next);
+            }
+        }
     }
 
     /// Apply an ordered plan (gh #123). See the module doc for the stop rule.

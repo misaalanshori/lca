@@ -154,6 +154,13 @@ impl lca_ext_abi::host::tool::lca::ext::types::Host for HostState {}
 /// quote what the untrusted-project rule excludes) is theirs, while "one
 /// command cannot pull an unbounded document" is the host's.
 impl lca_ext_abi::host::command::lca::host::session_turns::Host for HostState {
+    /// Gh #224: the active session's id, always granted like the feed. Both
+    /// the command and hooks worlds read it to key a per-session snapshot store
+    /// in the extension's own `private` scope.
+    fn session_id(&mut self) -> Option<String> {
+        self.cap.current_session_id()
+    }
+
     fn get_recent_turns(
         &mut self,
         max_turns: u32,

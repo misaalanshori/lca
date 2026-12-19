@@ -298,3 +298,50 @@ fn the_gate_paints_as_a_modal() {
         "and it is a modal, so the frame reserves it"
     );
 }
+
+// Verifies: gh #224 - a command declared dialog-capable runs off the interface
+// thread (where `ui-dialogs` is allowed) and its plan lands through the poll;
+// an ordinary extension command still runs synchronously under the loop-thread
+// gate, exactly as gh #124 requires.
+#[test]
+fn a_dialog_capable_command_runs_off_the_loop_thread_and_its_plan_lands() {
+    let mut opts = options();
+    opts.slash_commands = vec!["/inspect".to_string(), "/sync".to_string()];
+    opts.dialog_commands = vec!["inspect".to_string()];
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = seen.clone();
+    opts.invoke_command = Arc::new(move |name, _argument| {
+        record
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push((name.to_string(), lca_tools::dialogs_forbidden()));
+        vec![CommandEffect::ShowWidget(format!("ran {name}"))]
+    });
+    let mut chat = Chat::new(
+        opts,
+        Arc::new(lca_tui::engine::keybindings::KeybindingsManager::new()),
+    );
+
+    // The ordinary command: synchronous, and the gate is shut on its thread.
+    assert_eq!(chat.dispatch_command("/sync"), Action::Continue);
+    assert_eq!(
+        seen.lock().unwrap_or_else(|p| p.into_inner()).as_slice(),
+        &[("sync".to_string(), true)],
+        "a sync command runs under the loop-thread gate"
+    );
+    assert_eq!(chat.last_notice().as_deref(), Some("ran sync"));
+
+    // The dialog-capable command: async, and the guest thread may ask.
+    assert_eq!(chat.dispatch_command("/inspect"), Action::Continue);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !chat.poll_dialog_command() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(chat.last_notice().as_deref(), Some("ran inspect"));
+    let calls = seen.lock().unwrap_or_else(|p| p.into_inner());
+    assert_eq!(
+        calls.last(),
+        Some(&("inspect".to_string(), false)),
+        "the dialog-capable command ran off the loop thread: {calls:?}"
+    );
+}

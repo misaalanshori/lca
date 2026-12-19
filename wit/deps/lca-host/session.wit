@@ -38,4 +38,13 @@ interface session-turns {
   /// An empty or not-yet-started session answers an empty list rather than an
   /// error - there is nothing to hand off, which is a fact, not a failure.
   get-recent-turns: func(max-turns: u32) -> list<message>;
+
+  /// The active session's identifier, when a session is attached (gh #224).
+  ///
+  /// Always granted, like the feed above: two worlds of one extension are
+  /// separate instances with separate memories, so a snapshot store keyed per
+  /// session needs one identifier both halves read from the host. `none` on a
+  /// host with no session installed (a bare test host, an early startup), and
+  /// a guest treats that as one default store.
+  session-id: func() -> option<string>;
 }

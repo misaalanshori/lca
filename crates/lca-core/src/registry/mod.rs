@@ -598,6 +598,17 @@ impl ExtensionRegistry {
         names
     }
 
+    /// The full names of the registered commands whose spec declared
+    /// `extras["dialogs"] = "true"` (gh #224): the interface must invoke them
+    /// off its own thread so they may call `lca:host/ui-dialogs` while the
+    /// loop answers the question.
+    pub fn dialog_commands(&self) -> Vec<String> {
+        self.refresh();
+        let mut names: Vec<String> = self.lock_table().dialog_commands.iter().cloned().collect();
+        names.sort();
+        names
+    }
+
     /// Each command's typed argument completion, by full name without the slash
     /// (gh #123): what the input editor completes an argument from.
     ///

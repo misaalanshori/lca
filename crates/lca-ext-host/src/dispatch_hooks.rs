@@ -137,7 +137,12 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         }
         let leaf = _name.to_string();
         let argument = argument.to_string();
-        self.blocking(move |inner| invoke_work(inner, &leaf, &argument))
+        // Gh #224: the loop-thread gate is a fact about the *caller*. Read it
+        // before the work moves to the driver thread, and refuse dialogs on
+        // the guest call only when a caller that may not ask (the interface
+        // thread) invoked us; a dialog-capable command runs off that thread.
+        let forbid_dialogs = lca_tools::dialogs_forbidden();
+        self.blocking(move |inner| invoke_work(inner, &leaf, &argument, forbid_dialogs))
             .map_err(|err| to_dispatch(err, self.name()))
     }
 

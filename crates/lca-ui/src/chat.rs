@@ -452,6 +452,15 @@ pub struct Chat {
     /// A background catalog discovery's rows (gh #232): the picker
     /// opened instantly and this fills it when the thread lands.
     pub(crate) model_refresh: Option<std::sync::mpsc::Receiver<Vec<crate::state::ModelRow>>>,
+    /// A dialog-capable extension command running off the interface thread
+    /// (gh #224): the owning tab and the channel its plan returns on.
+    pub(crate) dialog_command: Option<(
+        usize,
+        std::sync::mpsc::Receiver<Vec<lca_protocol::CommandEffect>>,
+    )>,
+    /// Whether a queue flush stopped because a dialog-capable command was in
+    /// flight, so the rest of the queue resumes when its plan lands (gh #224).
+    pub(crate) queue_parked_for_command: bool,
     /// Whether this terminal forwards `OSC 8` (gh #398 gap 1): the sign-in
     /// modal only offers a clickable label where a click can actually open
     /// the link. Defaults to the live detection; a test overrides it, because
@@ -688,6 +697,8 @@ impl Chat {
             shell: None,
             model_rows_cache: None,
             model_refresh: None,
+            dialog_command: None,
+            queue_parked_for_command: false,
             hyperlinks: lca_tui::engine::terminal::supports_hyperlinks(),
             startup_header,
             document: std::cell::RefCell::new(Vec::new()),

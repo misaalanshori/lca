@@ -899,6 +899,11 @@ pub struct UiOptions {
     pub invoke_command: CommandInvoker,
     /// Slash commands offered by completion.
     pub slash_commands: Vec<String>,
+    /// Commands the host must invoke **off the interface thread** because
+    /// they may call `lca:host/ui-dialogs` (gh #224): the router names, without
+    /// the leading slash. The loop keeps running while one is in flight so the
+    /// dialog it asks can be answered, then applies the returned plan.
+    pub dialog_commands: Vec<String>,
     /// Each extension command's **typed argument completion** (gh #123), by full
     /// name without the slash. Absent means the command declared none.
     pub command_completions: std::collections::BTreeMap<String, lca_protocol::Completion>,

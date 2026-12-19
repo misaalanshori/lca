@@ -684,6 +684,17 @@ impl Capabilities {
         self.session_control_call("switch-session", |source| source.switch_session(id))
     }
 
+    /// The active session's identifier, when the host installed a
+    /// session-control source (gh #224): **always granted**, like the
+    /// session-turn feed - a world needs one identifier to key its own
+    /// per-session store, and asking which session one is already inside is
+    /// not a consent-gated act. No grant check and no denial record; a host
+    /// with no source answers `None`.
+    pub fn current_session_id(&self) -> Option<String> {
+        self.session_control_source()
+            .and_then(|source| source.session_info().session_id)
+    }
+
     /// `lca:host/session-control.get-session-info` (gh #135): the record has
     /// no error channel, so an ungranted ask records the denial and answers
     /// the empty record rather than trapping.

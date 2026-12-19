@@ -4,6 +4,12 @@ wit_bindgen::generate!({
     export_macro_name: "export_hooks",
     with: {
         "lca:host/ui-dialogs@0.7.0": generate,
+        // Gh #224: the hooks world gained these three imports (fs for the
+        // revert snapshot lifecycle, session turns for the shared session id).
+        "lca:host/log@0.7.0": generate,
+        "lca:host/fs@0.7.0": generate,
+        "lca:host/session-turns@0.7.0": generate,
+        "lca:host/types@0.7.0": generate,
     },
 });
 

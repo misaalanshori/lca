@@ -392,9 +392,14 @@ pub(super) fn invoke_work(
     inner: &Inner,
     leaf: &str,
     argument: &str,
+    forbid_dialogs: bool,
 ) -> Result<Vec<CommandEffect>, CallError> {
-    // Command dispatch runs on the loop thread (gh #124): no questions.
-    super::host_imports::without_dialogs(|| {
+    // Command dispatch runs on the loop thread by default (gh #124): no
+    // questions. Gh #224: a command whose spec declares `extras["dialogs"] =
+    // "true"` is invoked off that thread by the interface; the caller's gate
+    // arrives as `forbid_dialogs`, so only the loop-thread call is refused
+    // while an off-thread invocation may ask the host's dialogs.
+    let run = || {
         let (mut store, instance) = inner.checkout_command(CallKind::OutOfTurn)?;
         let effect = instance
             .lca_ext_invoke()
@@ -405,7 +410,12 @@ pub(super) fn invoke_work(
         // Gh #123: the guest answers with an ordered plan; the host only
         // translates it, in the guest's order, and the executor applies it.
         Ok(effect.into_iter().map(to_effect).collect())
-    })
+    };
+    if forbid_dialogs {
+        super::host_imports::without_dialogs(run)
+    } else {
+        run()
+    }
 }
 
 /// The guest's completion case, in the protocol's vocabulary (gh #123).

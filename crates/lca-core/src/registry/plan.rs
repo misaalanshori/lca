@@ -15,7 +15,7 @@
 //! - [`Table::install`] and [`Table::withdraw`] are the mutations, under the
 //!   caller's lock.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lca_ext_abi::{ExtensionDispatch, World};
 use lca_protocol::{CommandSpec, DispatchError, ToolSpec};
@@ -75,6 +75,10 @@ pub(crate) struct Table {
     /// registration, from the handle's `None` default" - a fixed handle is
     /// never re-planned and costs one atomic load.
     pub(crate) planned: Vec<u64>,
+    /// Commands whose spec declared `extras["dialogs"] = "true"` (gh #224):
+    /// the interface runs these off its own thread so they may call
+    /// `lca:host/ui-dialogs` while the loop answers it. Full command names.
+    pub(crate) dialog_commands: HashSet<String>,
 }
 
 /// What one handle answered, fetched **outside** the table lock (gh #584).
@@ -87,6 +91,9 @@ pub(crate) struct Fetch {
 pub(crate) struct Planned {
     tools: Vec<ToolSpec>,
     commands: Vec<(String, PendingRoute, lca_protocol::Completion)>,
+    /// Full names of the commands that declared `extras["dialogs"] = "true"`
+    /// (gh #224): the interface must invoke them off the loop thread.
+    dialog_commands: Vec<String>,
     /// The collisions this handle lost (FR-EXT-11's report).
     pub(crate) reports: Vec<CollisionReport>,
 }
@@ -156,6 +163,9 @@ impl Table {
             }
             self.commands.insert(full, route);
         }
+        for full in planned.dialog_commands {
+            self.dialog_commands.insert(full);
+        }
     }
 
     /// Remove every name this entry owns **before** it is re-planned (gh #584).
@@ -185,6 +195,7 @@ impl Table {
             .collect();
         for name in &withdrawn {
             self.command_completions.remove(name);
+            self.dialog_commands.remove(name);
         }
         self.commands.retain(|_, route| route.entry() != entry);
     }
@@ -227,6 +238,7 @@ pub(crate) fn plan(
     let mut planned = Planned {
         tools: Vec::new(),
         commands: Vec::new(),
+        dialog_commands: Vec::new(),
         reports: Vec::new(),
     };
     plan_tools(table, entries, name, worlds, fetched.tools, &mut planned);
@@ -310,6 +322,13 @@ fn plan_commands(
         match fetched {
             Ok(specs) => {
                 for spec in specs {
+                    // Gh #224: a command that may call `lca:host/ui-dialogs`
+                    // declares it in the spec's reserved extras; the interface
+                    // then invokes it off its own thread.
+                    let dialogs = spec
+                        .extras
+                        .get("dialogs")
+                        .is_some_and(|value| value == "true");
                     // Only a native first-party handle may claim a reserved
                     // built-in slot, and only for one of the documented built-in
                     // names (ADR-0019); everything else namespaces as
@@ -335,11 +354,16 @@ fn plan_commands(
                             kind: "command",
                             winner,
                         }),
-                        None => planned.commands.push((
-                            full,
-                            PendingRoute::World(spec.name),
-                            spec.completion,
-                        )),
+                        None => {
+                            if dialogs {
+                                planned.dialog_commands.push(full.clone());
+                            }
+                            planned.commands.push((
+                                full,
+                                PendingRoute::World(spec.name),
+                                spec.completion,
+                            ));
+                        }
                     }
                 }
             }

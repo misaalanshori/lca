@@ -57,6 +57,7 @@ pub(crate) fn options() -> UiOptions {
         color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
         invoke_command: Arc::new(|_, _| vec![CommandEffect::None]),
         slash_commands: vec!["/help".into(), "/model".into(), "/login".into()],
+        dialog_commands: Vec::new(),
         command_completions: Default::default(),
         models: vec![
             crate::ModelRow::from(("alpha".into(), "alpha".into())),

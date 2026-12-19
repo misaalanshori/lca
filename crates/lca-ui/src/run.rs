@@ -833,6 +833,11 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         if poll_login(&mut chat) {
             frames.request_stream();
         }
+        // Gh #224: a dialog-capable command's plan lands here, after the loop
+        // answered whatever question it asked off-thread.
+        if chat.poll_dialog_command() {
+            frames.request_stream();
+        }
         // ...and the endpoint consent's second step: rows the host
         // discovered once the grant landed open the picker here (gh #31).
         if poll_pending_models(&mut chat) {

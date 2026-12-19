@@ -75,6 +75,19 @@ impl FakeExt {
         self
     }
 
+    fn with_dialog_command(mut self, leaf: &str) -> FakeExt {
+        self.worlds.push(World::Command);
+        let mut extras = std::collections::BTreeMap::new();
+        extras.insert("dialogs".to_string(), "true".to_string());
+        self.commands.push(CommandSpec {
+            name: leaf.to_string(),
+            hint: String::new(),
+            completion: lca_protocol::Completion::None,
+            extras,
+        });
+        self
+    }
+
     fn native(mut self) -> FakeExt {
         self.delivery = DeliveryMode::Native;
         self
@@ -269,6 +282,22 @@ fn extension_commands_are_namespaced() {
         Some(vec![CommandEffect::ShowWidget("foo:stats".to_string())])
     );
     assert_eq!(registry.invoke_command("stats", ""), None, "no bare shadow");
+}
+
+// Verifies: gh #224 - a command whose spec declares `extras["dialogs"] = "true"`
+// is reported by the registry so the interface can invoke it off its own
+// thread; a plain command is not.
+#[test]
+fn a_command_declaring_dialogs_is_reported_by_the_registry() {
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(
+        FakeExt::new("revert").with_dialog_command("revert"),
+    ));
+    registry.register(Arc::new(FakeExt::new("plain").with_command("probe")));
+    assert_eq!(
+        registry.dialog_commands(),
+        vec!["revert.revert".to_string()]
+    );
 }
 
 // A first-party native handle fills a reserved built-in slot, which is

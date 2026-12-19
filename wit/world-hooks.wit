@@ -6,6 +6,13 @@ package lca:ext@0.7.0;
 /// hook carries a verdict; every other point observes (FR-CORE-10).
 world hooks {
   import lca:host/ui-dialogs@0.7.0;
+  // Gh #224: the snapshot lifecycle needs the workspace and the extension's
+  // own store area, plus one identifier shared with the command world (each
+  // world is its own instance). All three are additive imports: the host
+  // satisfies them whether or not a guest calls them.
+  import lca:host/log@0.7.0;
+  import lca:host/fs@0.7.0;
+  import lca:host/session-turns@0.7.0;
   export hook-pre-turn;
   export hook-pre-tool-use;
   export hook-post-tool-use;

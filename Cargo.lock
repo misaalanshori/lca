@@ -2696,6 +2696,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "revert"
+version = "0.7.0"
+dependencies = [
+ "lca-ext-abi",
+ "lca-ext-host",
+ "lca-permissions",
+ "lca-protocol",
+ "lca-testkit",
+ "lca-tools",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "wit-bindgen 0.41.0",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

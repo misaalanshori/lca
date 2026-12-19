@@ -20,6 +20,30 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
+### gh #224: the hooks world gains fs/log/session-turns; session-turns gains session-id
+
+The `hooks` world gains three additive imports: `lca:host/log`, `lca:host/fs` and
+`lca:host/session-turns`. A hook-driven extension with its own store in the
+`private` fs scope (the new first-party `revert` extension's snapshot lifecycle)
+needs the workspace and its own private area at pre-turn and post-turn-end. An
+import is host-satisfied whether or not a guest names it, so every committed
+`hooks` component keeps loading; only a guest that wants the imports rebuilds -
+`conformance` and the committed `tool-world.wasm` fixture did.
+
+`lca:host/session-turns` gains one always-granted function,
+`session-id: func() -> option<string>`, returning the active session's id when
+a session is attached and `none` on a host with no session. Reading which
+session one is already inside is not a consent-gated act, like the feed
+itself; the value lets worlds that are separate instances share one per-session
+key. Additive for old artifacts on the same rule as the imports.
+
+**What an author must do.** Nothing to keep loading. To snapshot the workspace
+from a hook: rebuild against the current `wit/` and map `"lca:host/log@0.7.0":
+generate`, `"lca:host/fs@0.7.0": generate`,
+`"lca:host/session-turns@0.7.0": generate` and `"lca:host/types@0.7.0":
+generate` in the `hooks` world's `wit_bindgen::generate!` block. The line stays
+0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
+
 ### gh #408: the `autocomplete-trigger` world
 
 A new opt-in world, `autocomplete-trigger` (`wit/world-autocomplete-trigger.wit`),

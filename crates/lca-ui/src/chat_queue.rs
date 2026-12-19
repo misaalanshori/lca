@@ -54,6 +54,10 @@ impl Chat {
         while self.pending.first().is_some_and(|next| next.is_command) {
             let command = self.pending.remove(0);
             let _ = self.dispatch_command(&command.text);
+            if self.dialog_command.is_some() {
+                self.queue_parked_for_command = true;
+                return None;
+            }
             if self.has_submitted() {
                 return None;
             }
@@ -141,9 +145,17 @@ impl Chat {
         // text); a command that starts its own turn parks the rest.
         let mut rest: Vec<PendingMessage> = Vec::new();
         let mut first_prompt: Option<PendingMessage> = None;
-        for message in queued {
+        let mut iter = queued.into_iter();
+        while let Some(message) = iter.next() {
             if first_prompt.is_none() && message.is_command {
                 let _ = self.dispatch_command(&message.text);
+                if self.dialog_command.is_some() {
+                    // Gh #224: the rest waits in the queue and resumes when
+                    // the command's plan lands.
+                    self.queue_parked_for_command = true;
+                    self.compaction_queued.extend(iter);
+                    return true;
+                }
                 if self.has_submitted() {
                     rest.push(message);
                     break;

@@ -182,7 +182,7 @@ private = "read-write"
 home-config = "read"
 ```
 
-Import interface: `lca:host/fs`. Read, write, delete, list, and stat functions taking a scope name and a path relative to that scope. The `tool` world imports it, and (gh #354) the `command` world does too, so a command can write the artefact it produces without going through a tool. `delete` (gh #223, ADR-0059) is a write-shaped operation: it requires a `read-write` grant, removes one file inside the scope, refuses directories, and returns `not-found` for a missing path; its consent is the scope's existing read/write line.
+Import interface: `lca:host/fs`. Read, write, delete, list, and stat functions taking a scope name and a path relative to that scope. The `tool` world imports it, (gh #354) the `command` world does too, so a command can write the artefact it produces without going through a tool, and (gh #224, additive) the `hooks` world does too, so a hook can snapshot the workspace into the extension's `private` scope (the `revert` extension). `delete` (gh #223, ADR-0059) is a write-shaped operation: it requires a `read-write` grant, removes one file inside the scope, refuses directories, and returns `not-found` for a missing path; its consent is the scope's existing read/write line.
 
 | Scope | Resolves to | Typical use |
 |---|---|---|
@@ -384,9 +384,9 @@ On denial: a bad key or an over-cap write returns an invalid error; a read of an
 
 ### session-turns
 
-Always granted. Never declared in a manifest and never shown at install time (like `log`). The conversation the extension is running in, resolved through the **display view** the transcript itself reads (gh #354, ADR-0052).
+Always granted. Never declared in a manifest and never shown at install time (like `log`). The conversation the extension is running in, resolved through the **display view** the transcript itself reads (gh #354, ADR-0052), plus the active session's id (gh #224).
 
-Import interface: `lca:host/session-turns`, imported by the `command` world. `get-recent-turns(max-turns)` returns `list<message>` - the host package's own copy of the message record - oldest first, newest last.
+Import interface: `lca:host/session-turns`, imported by the `command` world and (gh #224, additive) the `hooks` world. `get-recent-turns(max-turns)` returns `list<message>` - the host package's own copy of the message record - oldest first, newest last. `session-id()` returns `option<string>`: the active session's identifier when a session is attached, `none` on a host with no session installed. It is always granted (asking which session one is already inside is not a consent-gated act) and lets two worlds of one extension - separate instances with separate memories - share one per-session key for their own store.
 
 Gating: none on *who* may ask (reading the session one is already inside is not a consent-gated act) and three on *how much*: the request is clamped to 200 turns, each message's text is cut at 4 KiB head-and-tail with a marker, and the whole answer is kept under 256 KiB by spending that budget from the newest end on whole turns. All three numbers live in `lca-tools::capabilities` with the measurement that chose them beside the constant.
 
