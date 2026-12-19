@@ -1,0 +1,581 @@
+//! Unit rows for the snapshot store, the diff engine, and the command logic
+//! (gh #224): driven over an in-memory filesystem and a scripted dialog
+//! prompter, so every branch is deterministic and needs no WASM runtime.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use revert::commands::{self, Answer, Pick, Question, RevertDialogs};
+use revert::diff;
+use revert::store::{self, RevertFs, Stat};
+
+#[derive(Debug, Clone)]
+enum Node {
+    Dir,
+    File(Vec<u8>),
+}
+
+#[derive(Default)]
+struct MemState {
+    scopes: BTreeMap<String, BTreeMap<String, Node>>,
+}
+
+struct MemFs {
+    state: Mutex<MemState>,
+}
+
+impl MemFs {
+    fn new() -> MemFs {
+        let mut scopes = BTreeMap::new();
+        for scope in ["workspace", "private"] {
+            let mut root = BTreeMap::new();
+            root.insert(String::new(), Node::Dir);
+            scopes.insert(scope.to_string(), root);
+        }
+        MemFs {
+            state: Mutex::new(MemState { scopes }),
+        }
+    }
+
+    fn ws(&self, path: &str, bytes: &str) {
+        self.ws_bytes(path, bytes.as_bytes());
+    }
+
+    fn ws_bytes(&self, path: &str, bytes: &[u8]) {
+        let mut state = self.state.lock().unwrap();
+        let scope = state.scopes.get_mut("workspace").unwrap();
+        ensure_parents(scope, path);
+        scope.insert(path.to_string(), Node::File(bytes.to_vec()));
+    }
+
+    fn remove_ws(&self, path: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.scopes.get_mut("workspace").unwrap().remove(path);
+    }
+
+    fn ws_text(&self, path: &str) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        match state.scopes.get("workspace")?.get(path)? {
+            Node::File(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+            Node::Dir => None,
+        }
+    }
+
+    fn ws_exists(&self, path: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .scopes
+            .get("workspace")
+            .unwrap()
+            .contains_key(path)
+    }
+
+    fn private_files(&self) -> Vec<String> {
+        let state = self.state.lock().unwrap();
+        state
+            .scopes
+            .get("private")
+            .unwrap()
+            .iter()
+            .filter(|(_, node)| matches!(node, Node::File(_)))
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+}
+
+fn ensure_parents(scope: &mut BTreeMap<String, Node>, path: &str) {
+    let mut prefix = String::new();
+    let parts: Vec<&str> = path.split('/').collect();
+    for part in &parts[..parts.len().saturating_sub(1)] {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        scope.entry(prefix.clone()).or_insert(Node::Dir);
+    }
+}
+
+fn normalize(path: &str) -> String {
+    let trimmed = path.trim_start_matches("./");
+    if trimmed == "." {
+        String::new()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+impl RevertFs for MemFs {
+    fn read(&self, scope: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let state = self.state.lock().unwrap();
+        let map = state
+            .scopes
+            .get(scope)
+            .ok_or_else(|| format!("unknown scope {scope}"))?;
+        match map.get(&normalize(path)) {
+            Some(Node::File(bytes)) => Ok(Some(bytes.clone())),
+            Some(Node::Dir) => Err(format!("`{path}` is a directory")),
+            None => Ok(None),
+        }
+    }
+
+    fn write(&self, scope: &str, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        let map = state
+            .scopes
+            .get_mut(scope)
+            .ok_or_else(|| format!("unknown scope {scope}"))?;
+        let key = normalize(path);
+        ensure_parents(map, &key);
+        map.insert(key, Node::File(bytes.to_vec()));
+        Ok(())
+    }
+
+    fn delete(&self, scope: &str, path: &str) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        let map = state
+            .scopes
+            .get_mut(scope)
+            .ok_or_else(|| format!("unknown scope {scope}"))?;
+        map.remove(&normalize(path));
+        Ok(())
+    }
+
+    fn list(&self, scope: &str, path: &str) -> Result<Vec<String>, String> {
+        let state = self.state.lock().unwrap();
+        let map = state
+            .scopes
+            .get(scope)
+            .ok_or_else(|| format!("unknown scope {scope}"))?;
+        let dir = normalize(path);
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        let mut names = Vec::new();
+        for key in map.keys() {
+            if key.is_empty() || !key.starts_with(&prefix) {
+                continue;
+            }
+            let rest = &key[prefix.len()..];
+            if rest.is_empty() {
+                continue;
+            }
+            let name = rest.split('/').next().unwrap_or("");
+            if !names.iter().any(|existing: &String| existing == name) {
+                names.push(name.to_string());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    fn stat(&self, scope: &str, path: &str) -> Result<Option<Stat>, String> {
+        let state = self.state.lock().unwrap();
+        let map = state
+            .scopes
+            .get(scope)
+            .ok_or_else(|| format!("unknown scope {scope}"))?;
+        match map.get(&normalize(path)) {
+            Some(Node::Dir) => Ok(Some(Stat {
+                is_dir: true,
+                len: 0,
+            })),
+            Some(Node::File(bytes)) => Ok(Some(Stat {
+                is_dir: false,
+                len: bytes.len() as u64,
+            })),
+            None => Ok(None),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ScriptDialogs {
+    select_choice: Option<String>,
+    select_options: Vec<String>,
+    select_calls: usize,
+    answers: Option<Vec<Answer>>,
+    questions: Vec<Question>,
+}
+
+impl RevertDialogs for ScriptDialogs {
+    fn select(&mut self, _title: &str, options: &[String]) -> Result<Option<String>, String> {
+        self.select_calls += 1;
+        self.select_options = options.to_vec();
+        Ok(self.select_choice.clone())
+    }
+
+    fn questionnaire(
+        &mut self,
+        _title: &str,
+        questions: &[Question],
+    ) -> Result<Option<Vec<Answer>>, String> {
+        self.questions = questions.to_vec();
+        Ok(self.answers.clone())
+    }
+}
+
+/// Run one pre-turn and post-turn hook pair with the given mutation.
+fn turn(fs: &MemFs, mutate: impl FnOnce(&MemFs)) -> store::PostTurn {
+    store::take_pre_turn(fs, Some("s1")).unwrap();
+    mutate(fs);
+    store::take_post_turn(fs, Some("s1"), "ok").unwrap()
+}
+
+// Verifies: gh #224 AC2 - `/diff` shows a unified diff with file headers and
+// `@@` hunks against the session-start snapshot; unchanged files are omitted.
+#[test]
+fn diff_shows_a_unified_diff_of_files_changed_since_the_session_start() {
+    let fs = MemFs::new();
+    fs.ws("keep.txt", "same\n");
+    fs.ws("a.txt", "one\ntwo\nthree\n");
+    fs.ws("gone.txt", "bye\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+
+    fs.ws("a.txt", "one\nTWO\nthree\n");
+    fs.remove_ws("gone.txt");
+    fs.ws("new.txt", "hello\nworld\n");
+
+    let out = commands::diff_output(&fs, Some("s1")).unwrap();
+    assert!(
+        out.contains("--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+hello\n+world\n"),
+        "new file shown as added:\n{out}"
+    );
+    assert!(
+        out.contains("--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"),
+        "deleted file shown as deleted:\n{out}"
+    );
+    assert!(!out.contains("keep.txt"), "unchanged files omitted:\n{out}");
+}
+
+// Verifies: gh #224 AC2 - a binary file is reported as differing instead of
+// being forced through the text differ.
+#[test]
+fn diff_reports_binary_files_as_differing() {
+    let fs = MemFs::new();
+    fs.ws_bytes("img.bin", &[0, 1, 2, 3]);
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws_bytes("img.bin", &[0, 9, 2, 3]);
+    let out = commands::diff_output(&fs, Some("s1")).unwrap();
+    assert!(
+        out.contains("Binary files a/img.bin and b/img.bin differ"),
+        "{out}"
+    );
+}
+
+// Verifies: gh #224 AC1 - the snapshot store lives in the extension's private
+// scope and never writes inside the workspace's `.git`: every private path is
+// under `revert/`, and the `.git` tree the walk ignores is byte-identical.
+#[test]
+fn a_shadow_snapshot_never_touches_the_users_git_index_or_refs() {
+    let fs = MemFs::new();
+    fs.ws(".git/index", "INDEX-BYTES");
+    fs.ws(".git/HEAD", "ref: refs/heads/main\n");
+    fs.ws("a.txt", "one\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws("a.txt", "changed\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    let _ = commands::diff_output(&fs, Some("s1")).unwrap();
+    let mut dialogs = ScriptDialogs {
+        select_choice: Some(commands::MODE_START.to_string()),
+        ..Default::default()
+    };
+    let _ = commands::run_command(&fs, &mut dialogs, Some("s1"), "").unwrap();
+
+    assert_eq!(fs.ws_text(".git/index").as_deref(), Some("INDEX-BYTES"));
+    assert_eq!(
+        fs.ws_text(".git/HEAD").as_deref(),
+        Some("ref: refs/heads/main\n")
+    );
+    let private = fs.private_files();
+    assert!(!private.is_empty(), "the store lives in private");
+    assert!(
+        private
+            .iter()
+            .all(|path| path.starts_with("revert/v1/sessions/")),
+        "every store file is under the extension's own subtree: {private:?}"
+    );
+}
+
+// Verifies: gh #224 AC3 - reverting the latest turn restores changed files to
+// their pre-turn bytes, removes files the turn added, and leaves unrelated
+// user edits outside the turn's changed set untouched.
+#[test]
+fn revert_restores_modified_files_to_their_pre_turn_state_and_removes_added_ones() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "before\n");
+    fs.ws("unrelated.txt", "keep user\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws("a.txt", "after\n");
+    fs.ws("added.txt", "new file\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    // A user edit to an untouched file after the turn.
+    fs.ws("unrelated.txt", "user edited it\n");
+
+    let out = commands::revert_latest(&fs, Some("s1")).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("before\n"));
+    assert!(!fs.ws_exists("added.txt"), "the added file was removed");
+    assert_eq!(
+        fs.ws_text("unrelated.txt").as_deref(),
+        Some("user edited it\n"),
+        "an unrelated edit is untouched"
+    );
+    assert!(
+        out.contains("2 file(s)") && out.contains("1 restored") && out.contains("1 removed"),
+        "{out}"
+    );
+}
+
+// Verifies: gh #224 - a turn whose physical tree did not change records no
+// checkpoint, so a later "revert latest" has nothing to revert.
+#[test]
+fn a_turn_that_changed_nothing_records_no_checkpoint() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "same\n");
+    let outcome = turn(&fs, |_| {});
+    assert_eq!(outcome, store::PostTurn::Unchanged);
+    assert!(
+        store::latest_checkpoint(&fs, Some("s1")).unwrap().is_none(),
+        "no checkpoint recorded"
+    );
+    let error = commands::revert_latest(&fs, Some("s1")).unwrap_err();
+    assert!(error.contains("no recorded turn checkpoint"), "{error}");
+}
+
+// Verifies: gh #224 - a file over the per-file cap is omitted from snapshots
+// and `/diff` says so honestly instead of pretending the tree is unchanged.
+#[test]
+fn a_file_over_the_per_file_cap_is_omitted_and_reported_honestly() {
+    let fs = MemFs::new();
+    fs.ws("small.txt", "ok\n");
+    fs.ws_bytes("big.bin", &vec![b'x'; (store::MAX_FILE_BYTES as usize) + 1]);
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws("small.txt", "changed\n");
+    let out = commands::diff_output(&fs, Some("s1")).unwrap();
+    assert!(out.contains("big.bin was not snapshotted"), "{out}");
+    assert!(
+        out.contains("1048577 bytes exceeds the 1048576 byte"),
+        "{out}"
+    );
+}
+
+// Verifies: gh #224 - the modal offers the three documented choices and the
+// specific-files arm asks one multi-select questionnaire over the changed files
+// and announces the outcome.
+#[test]
+fn the_revert_modal_offers_latest_turn_since_start_and_specific_files() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "one\n");
+    fs.ws("b.txt", "two\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws("a.txt", "changed\n");
+    fs.ws("b.txt", "also changed\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+
+    // The three choices are offered, in order.
+    let mut dialogs = ScriptDialogs::default();
+    let out = commands::run_command(&fs, &mut dialogs, Some("s1"), "").unwrap();
+    assert_eq!(dialogs.select_calls, 1);
+    assert_eq!(
+        dialogs.select_options,
+        vec![
+            commands::MODE_LATEST.to_string(),
+            commands::MODE_START.to_string(),
+            commands::MODE_FILES.to_string()
+        ]
+    );
+    assert_eq!(out, "revert cancelled; nothing changed");
+
+    // Selecting one file restores only that file.
+    let mut dialogs = ScriptDialogs {
+        select_choice: Some(commands::MODE_FILES.to_string()),
+        answers: Some(vec![Answer {
+            header: "files".to_string(),
+            picks: vec![Pick {
+                text: "a.txt".to_string(),
+                custom: false,
+            }],
+        }]),
+        ..Default::default()
+    };
+    let out = commands::run_command(&fs, &mut dialogs, Some("s1"), "").unwrap();
+    assert_eq!(dialogs.questions.len(), 1);
+    assert_eq!(dialogs.questions[0].options, vec!["a.txt", "b.txt"]);
+    assert!(dialogs.questions[0].multiple);
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("one\n"));
+    assert_eq!(
+        fs.ws_text("b.txt").as_deref(),
+        Some("also changed\n"),
+        "the unselected file is untouched"
+    );
+    assert!(
+        out.contains("reverted 1 file(s)") && out.contains("a.txt"),
+        "{out}"
+    );
+}
+
+// Verifies: gh #224 AC3 - the "since session start" arm restores everything
+// since the baseline, including files added earlier in the session.
+#[test]
+fn revert_since_start_restores_every_change_since_the_baseline() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "one\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws("a.txt", "two\n");
+    fs.ws("added.txt", "new\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    fs.ws("a.txt", "three\n");
+    fs.remove_ws("added.txt");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+
+    let mut dialogs = ScriptDialogs {
+        select_choice: Some(commands::MODE_START.to_string()),
+        ..Default::default()
+    };
+    let out = commands::run_command(&fs, &mut dialogs, Some("s1"), "").unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("one\n"));
+    assert!(!fs.ws_exists("added.txt"));
+    assert!(out.contains("the session start"), "{out}");
+}
+
+// Verifies: gh #224 AC5 - a workspace-escaping path is refused before any
+// write, including a tampered manifest inside the store aimed at `.git/index`
+// or outside the workspace.
+#[test]
+fn a_workspace_escaping_path_is_refused() {
+    for bad in [
+        "../escape.txt",
+        "/etc/passwd",
+        "C:/Windows/win.ini",
+        "dir/../../escape.txt",
+        ".git/index",
+        "sub\\path.txt",
+        "a//b.txt",
+        "./a.txt",
+    ] {
+        assert!(
+            store::validate_rel_path(bad).is_err(),
+            "`{bad}` must be refused"
+        );
+    }
+    for good in ["a.txt", "dir/file.txt", "targeted/x.rs"] {
+        assert!(store::validate_rel_path(good).is_ok(), "`{good}` is legal");
+    }
+
+    // A tampered snapshot manifest with an escaping path is refused when it is
+    // used to plan a restore (and nothing on the workspace is written).
+    let fs = MemFs::new();
+    fs.ws("a.txt", "one\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    let bad_manifest = store::Manifest {
+        version: 1,
+        entries: vec![store::Entry {
+            path: "../escape.txt".to_string(),
+            hash: store::sha256_hex(b"evil"),
+            size: 4,
+        }],
+        omitted: Vec::new(),
+    };
+    let paths = vec!["../escape.txt".to_string()];
+    let error = store::plan_restore(&fs, Some("s1"), &bad_manifest, &paths).unwrap_err();
+    assert!(error.contains("leaves the workspace"), "{error}");
+    assert!(!fs.private_files().iter().any(|p| p.contains("escape")));
+}
+
+// Verifies: gh #224 - retention keeps only the last MAX_CHECKPOINTS and
+// garbage-collects unreferenced snapshots and blobs.
+#[test]
+fn retention_keeps_the_last_checkpoints_and_prunes_the_rest() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "v0\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    let turns = store::MAX_CHECKPOINTS + 3;
+    for step in 1..=turns {
+        fs.ws("a.txt", &format!("v{step}\n"));
+        fs.ws(&format!("f{step}.txt"), "new\n");
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+        let _ = fs;
+        store::take_pre_turn(&fs, Some("s1")).unwrap();
+    }
+    let checkpoints: Vec<String> = fs
+        .private_files()
+        .into_iter()
+        .filter(|path| path.contains("/ckpt/"))
+        .collect();
+    assert_eq!(checkpoints.len(), store::MAX_CHECKPOINTS, "{checkpoints:?}");
+    let snaps: Vec<String> = fs
+        .private_files()
+        .into_iter()
+        .filter(|path| path.contains("/snap/"))
+        .collect();
+    assert!(
+        snaps.len() <= store::MAX_CHECKPOINTS * 2 + 2,
+        "old snapshots were pruned: {snaps:?}"
+    );
+}
+
+// Verifies: gh #224 - text edge cases: unterminated final lines keep their
+// marker and a trailing-newline-only change is still a change.
+#[test]
+fn unified_diff_handles_unterminated_lines_and_headers() {
+    let diff = diff::unified_file("f.txt", "a\nb", "a\nB", true, true).unwrap();
+    assert_eq!(
+        diff,
+        "--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n"
+    );
+    let added = diff::unified_file("new.txt", "", "x\n", false, true).unwrap();
+    assert_eq!(added, "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+x\n");
+    let newline_only = diff::unified_file("f.txt", "a\n", "a", true, true).unwrap();
+    assert_eq!(
+        newline_only,
+        "--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-a\n+a\n\\ No newline at end of file\n"
+    );
+    assert!(diff::unified_file("f.txt", "same\n", "same\n", true, true).is_none());
+}
+
+// Verifies: gh #224 - multiple hunks in one file get separate `@@` headers
+// with three lines of context and a gap larger than six lines splits them.
+#[test]
+fn unified_diff_splits_distant_changes_into_separate_hunks() {
+    let old: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+    let mut new_lines: Vec<String> = (1..=20).map(|n| format!("line {n}\n")).collect();
+    new_lines[1] = "changed 2\n".to_string();
+    new_lines[17] = "changed 18\n".to_string();
+    let new: String = new_lines.concat();
+    let diff = diff::unified_file("m.txt", &old, &new, true, true).unwrap();
+    assert_eq!(
+        diff.matches("@@ ").count(),
+        2,
+        "distant changes split into two hunks:\n{diff}"
+    );
+    assert!(diff.contains("@@ -1,5 +1,5 @@"), "{diff}");
+    assert!(diff.contains("@@ -15,6 +15,6 @@"), "{diff}");
+}
+
+// Verifies: gh #224 - arguments dispatch explicitly for the CLI verb and
+// unknown arguments are refused with the usage.
+#[test]
+fn explicit_arguments_select_the_mode_without_a_dialog() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "one\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws("a.txt", "two\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    let mut dialogs = ScriptDialogs::default();
+    let diff = commands::run_command(&fs, &mut dialogs, Some("s1"), "diff").unwrap();
+    assert!(diff.contains("-one\n+two\n"), "{diff}");
+    let out = commands::run_command(&fs, &mut dialogs, Some("s1"), "latest").unwrap();
+    assert!(out.contains("reverted 1 file(s)"), "{out}");
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("one\n"));
+    assert_eq!(dialogs.select_calls, 0, "explicit args need no modal");
+    let error = commands::run_command(&fs, &mut dialogs, Some("s1"), "bogus").unwrap_err();
+    assert!(error.contains("usage:"), "{error}");
+}

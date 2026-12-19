@@ -106,6 +106,7 @@ fn chat(seams: &Seams) -> Chat {
         // command, including each provider's auto-namespaced identity
         // exports (FR-PROV-10).
         slash_commands: vec!["/login".into(), "/antigravity.login".into()],
+        dialog_commands: Vec::new(),
         command_completions: Default::default(),
         models: Vec::new(),
         workspace: PathBuf::from("."),

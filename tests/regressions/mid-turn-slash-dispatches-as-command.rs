@@ -57,6 +57,7 @@ fn chat(invoked: Arc<Mutex<Vec<(String, String)>>>) -> Chat {
                 vec![lca_protocol::CommandEffect::None]
             }),
             slash_commands: vec!["/help".into(), "/compact".into()],
+            dialog_commands: Vec::new(),
             command_completions: Default::default(),
             models: Vec::new(),
             workspace: PathBuf::from("."),

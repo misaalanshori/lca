@@ -1102,7 +1102,9 @@ Declare `net` with exact hostnames where possible. A wildcard is sometimes neces
 
 Do not ask for `home-config` unless reading an existing tool's login is the actual goal. It is the scope most likely to make someone stop and think.
 
-The `process` and `pty` capabilities both need a reason string that is shown verbatim at install time. Write it for a person who does not know what the extension does. Reach for `pty` specifically when the spawned program checks whether it has a real terminal and behaves differently without one; `process`'s plain pipe-backed streams are enough for anything that doesn't.
+**A shadow store cannot be driven through `git` from a guest (gh #224).** `process.spawn(program, args, cwd-scope)` carries no `env` and the guest cannot learn the absolute path of its `private` scope, so `--git-dir`/`--work-tree`/`GIT_INDEX_FILE` cannot be pointed at the extension's private store from inside the sandbox. The `revert` extension therefore keeps a content-addressed snapshot store in its own `private` scope (keyed by `session-turns.session-id()`) and renders unified diffs in-guest; it declares no `process` capability at all. Anything with a similar "shell out against a private store" shape faces the same constraint.
+
+`process` and `pty` capabilities both need a reason string that is shown verbatim at install time. Write it for a person who does not know what the extension does. Reach for `pty` specifically when the spawned program checks whether it has a real terminal and behaves differently without one; `process`'s plain pipe-backed streams are enough for anything that doesn't.
 
 **A spawned process is yours to end, and `on_session_close` alone will not do it.** The host does reap a child eventually — the capability engine owns the handle table and its `drop` kills the whole tree — but that engine is shared by every extension in the session, so "eventually" means "when the registry goes": in between, your child keeps running with no one reading it. Hold nothing back, either: a handle your extension forgets is a process still alive, because the engine's own `drop` is the last resort, not the first.
 

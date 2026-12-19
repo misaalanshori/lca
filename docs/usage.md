@@ -507,6 +507,7 @@ their own `/`-commands to the same menu.
 | `/copy [N]` | copy the last assistant turn, or the last N turns, to the clipboard (native + OSC 52) |
 | `/exit` | leave the interface (`/quit` is the same) |
 | `/export` | write the session out (add html for the transcript page) |
+| `/diff` | show the unified diff of workspace changes since the session-start snapshot (revert extension) |
 | `/ext` | manage extensions (enable/disable, compaction strategy) |
 | `/extensions` | open the extension hub |
 | `/fork [n]` | fork a branch at a message (picker, or the nth) |
@@ -532,6 +533,7 @@ their own `/`-commands to the same menu.
 | `/reload` | re-run discovery without restarting |
 | `/rename <name>` | rename this session (`/name` is pi's spelling) |
 | `/resume` | search and reopen a session |
+| `/revert [latest\|start]` | restore workspace changes from a snapshot; no argument opens the selection modal (revert extension) |
 | `/scoped-models` | choose the quick-cycle rotation (`Ctrl+P`) |
 | `/session` | show this session's tokens, cache, and cost |
 | `/settings` | show the merged configuration and where each value came from |
@@ -758,6 +760,50 @@ Three honest limits:
   round-trip; a missed one leaks a credential.
 - **Your own session log is never touched.** The bundle is a copy, so the
   transcript you resume from still has everything.
+
+## Inspect and revert workspace changes
+
+Install the `revert` extension (`lca ext install revert`, or a project-local
+`.lca/extensions/revert/`) and it snapshots the physical workspace at every turn
+boundary, so it captures changes from built-in `edit`/`write`, `hash-edit`,
+`patch`, and `shell` commands alike. The store lives in the extension's own
+`~/.lca/private/revert` scope, never in `.git`: taking snapshots, reading
+`/diff`, and running `/revert` never touch the developer's `.git/index`, `HEAD`
+or refs.
+
+- **Lifecycle.** The first pre-turn of a session records the session-start
+  baseline. Every pre-turn records the pre-turn snapshot; `post-turn-end`
+  compares the physical tree and records a checkpoint **only when the tree
+  changed**, so a turn that changed nothing records nothing. Each session's
+  store is keyed by session id; the last 8 checkpoints and the session-start
+  baseline are kept, and unreferenced snapshots/blobs are pruned on every
+  checkpoint.
+- **`/diff`.** Compare the current workspace against the **session-start**
+  baseline: per-file `--- a/path` / `+++ b/path` headers, `@@` hunks with three
+  lines of context, `+`/`-` lines, added and deleted files against `/dev/null`,
+  unchanged files omitted. Binary files report `Binary files ... differ`.
+  Output is cut honestly at a 128 KiB cap with a note saying how many changed
+  files were not fully shown.
+- **`/revert`.** With no argument it opens the host selection modal offering
+  `Revert the latest turn` (the files that turn changed go back to their
+  pre-turn bytes; files it added are removed), `Revert everything since the
+  session start`, or `Select specific files…` (a multi-select questionnaire
+  restoring the picked files to the session-start snapshot). Only the selected
+  files are touched; unrelated user edits stay. `/revert latest` and
+  `/revert start` (and the registered CLI verb `lca revert.revert latest`) run
+  the same restores without a dialog. The extensions' one `command`-world leaf
+  is `revert.revert`; the interface offers `/diff` and `/revert` as aliases for
+  it.
+- **Limits, stated honestly.** `.git/`, `target/` and `node_modules/` are
+  skipped by the walk. A file over the 1 MiB per-file cap (or a tree over 2,000
+  files / 16 MiB) is not snapshotted: `/diff` lists it as omitted with the size
+  and reason, and a revert that would need it refuses naming the path (never
+  truncates or guesses). Everything runs inside the sandboxed WASM component
+  through its granted `workspace` and `private` fs scopes and the host's
+  `ui-dialogs`; no `process` capability is declared, because the issue's shadow
+  git design cannot be addressed from a guest (`process.spawn` carries no
+  environment and a guest cannot learn the absolute path of its `private`
+  scope), so the snapshot store and unified diff are implemented in the guest.
 
 ## Sessions, branches, and starting over
 

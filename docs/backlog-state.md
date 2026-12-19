@@ -151,7 +151,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| Shadow snapshot store, turn checkpoints, `/diff`, `/revert` with a selection modal | absent | no `extensions/revert`; `extensions/` has no snapshot extension | a new extension crate (process + fs capabilities already exist) |
+| Shadow snapshot store, turn checkpoints, `/diff`, `/revert` with a selection modal | done | `a_shadow_snapshot_never_touches_the_users_git_index_or_refs`, `diff_shows_a_unified_diff_of_files_changed_since_the_session_start`, `revert_restores_modified_files_to_their_pre_turn_state_and_removes_added_ones`, `a_turn_that_changed_nothing_records_no_checkpoint`, `changes_from_any_tool_are_captured_by_the_physical_tree_snapshot`, `the_revert_modal_offers_latest_turn_since_start_and_specific_files`, `a_workspace_escaping_path_is_refused_and_an_ungranted_scope_fails_by_name`, `the_wasm_revert_guest_uses_only_granted_capabilities`; `extensions/revert` | — (in-guest private-scope store + unified diff; no `process` capability, since `process.spawn` carries no env and a guest cannot address its absolute `private` path) |
 
 ## #223 — the multi-file atomic `patch` extension
 
@@ -274,8 +274,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   navigation memory, optimistic render), #407's dialog half (questionnaire,
   modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
 - **Genuinely untouched**: #54 and #192 (no script engine), #168/#364 (the two
-  browser extensions),
-  #224/#193 (the two backlog extensions), #395's hinge panel. #171 is
+  browser extensions), #193 (the Claude plugin backlog extension), #395's hinge panel. #171 is
   partial: both CLI delegation slices landed - `lca <extension>.<command>`
   resolves through the registry's command table, and a `cli`-world extension
   runs as a real WASI command with argv, stdio, exit status and link-time
@@ -286,7 +285,9 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   the self-restoring working caption, and role presets landed; the row is
   done.
 - **Closed since the inventory**: #223 (`extensions/patch` plus the `fs`
-  `delete` capability, ADR-0059), #372 (scrollback toast/padding/Termux/clear_on_shrink
+  `delete` capability, ADR-0059), #224 (`extensions/revert` plus the additive
+  hooks-world fs/log/session-turns imports, `session-turns.session-id`, and
+  off-loop dialog commands), #372 (scrollback toast/padding/Termux/clear_on_shrink
   plus redraw forensics and the global debug chord), #404 (all rows `done`, its one remaining
   `absent` row re-classified `not-applicable` - LCA has no stacked TUIs to flush),
   in slices `a8ad61e1`/`8f3380df` (export state + theme), `57966b3b` (export

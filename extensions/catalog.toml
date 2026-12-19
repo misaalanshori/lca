@@ -119,6 +119,15 @@ oci_ref = "ghcr.io/misaalanshori/lca/patch:abi-0.7"
 capabilities = ["fs"]
 
 [[extension]]
+name = "revert"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Non-destructive workspace snapshots: /diff shows unified hunks, /revert restores a turn, the session start, or picked files."
+oci_ref = "ghcr.io/misaalanshori/lca/revert:abi-0.7"
+capabilities = ["fs"]
+
+[[extension]]
 name = "skills"
 version = "1.0.0"
 abi = "0.7"

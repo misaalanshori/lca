@@ -131,7 +131,8 @@ fn the_mode_is_resolved_once_where_the_config_is_loaded() {
         "carrying it out on `Setup` for the RPC loop to use"
     );
     // TUI still parses the same key with the same fallback - two surfaces, one rule.
-    let tui = code_only(&read("crates/lca-cli/src/tui/commands.rs"));
+    // Gh #224 split `options()` (which reads this key) into its own sibling file.
+    let tui = code_only(&read("crates/lca-cli/src/tui/commands_options.rs"));
     assert!(
         tui.contains("QueueMode::parse(config.queue_follow_up_mode())"),
         "TUI parses the same key the same way"

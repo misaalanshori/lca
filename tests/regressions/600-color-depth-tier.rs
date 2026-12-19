@@ -62,6 +62,7 @@ fn chat_at(depth: ColorDepth, plain: bool) -> Chat {
             color_depth: depth,
             invoke_command: Arc::new(|_, _| vec![lca_protocol::CommandEffect::None]),
             slash_commands: Vec::new(),
+            dialog_commands: Vec::new(),
             command_completions: Default::default(),
             models: Vec::new(),
             workspace: PathBuf::from("."),

@@ -165,6 +165,10 @@ const NON_OVERLAY_EXEMPTIONS: &[&str] = &[
     // Gh #372: the debug chord's optional snapshot-file override. A host/test
     // configuration value, not an overlay; a tab switch must not discard it.
     "debug_snapshot_path",
+    // Gh #224: an in-flight dialog-capable command belongs to the tab that
+    // launched it (its plan lands through `with_tab_state(owner)`), so a tab
+    // switch must keep it - a pending worker, not a modal surface.
+    "dialog_command",
 ];
 
 /// The overlay-shaped field names on one struct, minus the exemptions.

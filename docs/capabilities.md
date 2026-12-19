@@ -676,7 +676,11 @@ A refusal from either path is **recorded like any other** (it shows in
 `lca ext info`'s denial count), never an allow and never a hang. Turning one into
 an allow would be a privilege escalation dressed as a convenience; turning it into
 a wait is the deadlock. A guest that needs an answer asks from a tool or a hook,
-where no one is blocking the interface.
+where no one is blocking the interface. The one command-shaped exception is
+explicit: a command whose spec declares `extras["dialogs"] = "true"` (gh #224) is
+invoked off the interface thread and its returned plan is polled, so the loop
+stays free to answer its modal; a command without the declaration stays gated
+exactly as above.
 
 
 ## Resource hints

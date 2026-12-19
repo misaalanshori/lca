@@ -1,0 +1,14 @@
+name = "revert"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["command", "hooks"]
+description = "Captures non-destructive workspace snapshots for /diff and /revert."
+license = "Apache-2.0"
+
+[capabilities.fs]
+workspace = "read-write"
+private = "read-write"
+
+[limits]
+memory_mb = 64
+fuel_per_call = 400000000

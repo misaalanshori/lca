@@ -50,6 +50,7 @@ fn chat_with_theme(theme: &str) -> Chat {
             color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
             invoke_command: Arc::new(|_, _| vec![lca_protocol::CommandEffect::None]),
             slash_commands: Vec::new(),
+            dialog_commands: Vec::new(),
             command_completions: Default::default(),
             models: Vec::new(),
             workspace: PathBuf::from("."),

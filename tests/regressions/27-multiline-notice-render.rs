@@ -44,6 +44,7 @@ fn chat() -> Chat {
             color_depth: lca_tui::engine::colors::ColorDepth::Truecolor,
             invoke_command: Arc::new(|_, _| vec![CommandEffect::None]),
             slash_commands: vec!["/help".into(), "/hotkeys".into()],
+            dialog_commands: Vec::new(),
             command_completions: Default::default(),
             models: Vec::new(),
             workspace: PathBuf::from("."),

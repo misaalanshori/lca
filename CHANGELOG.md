@@ -6,6 +6,42 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Added
+- **Non-destructive workspace snapshots, `/diff` and `/revert`** (gh #224). A new
+  sandboxed WASM extension `extensions/revert` (`worlds = ["command", "hooks"]`,
+  `fs` workspace + private read-write, no `process`) captures a session-start
+  baseline and a pre-turn snapshot in the extension's own `private` scope keyed
+  by session id (new always-granted `session-turns.session-id`), records an
+  end-of-turn checkpoint only when the physical workspace tree changed, and
+  keeps the last 8 checkpoints plus the baseline with unreferenced blob/snapshot
+  GC. `/diff` renders unified diffs (headers, `@@` hunks with three context
+  lines, added/deleted files against `/dev/null`, binary notices, unchanged
+  files omitted, 128 KiB honest output cap) against the session-start baseline.
+  `/revert` opens the host selection modal (`ui-dialogs`) offering the latest
+  turn, everything since session start, or a picked file set; `/revert latest`
+  and `/revert start` also run without a dialog. `.git/index`, `HEAD` and refs
+  are never touched; `.git/`, `target/` and `node_modules/` are skipped, files
+  over 1 MiB (or trees over 2,000 files / 16 MiB) are omitted and reported
+  honestly, and a escaping path is refused before any write. The issue's
+  shadow-git wording is implemented as an in-guest store and diff because
+  `process.spawn` carries no environment and a guest cannot learn its `private`
+  scope's absolute path. Supporting additive ABI changes: the `hooks` world
+  gains `log`/`fs`/`session-turns` imports, `session-turns` gains `session-id()`,
+  and a command that declares `command-spec.spec.extras["dialogs"] = "true"` is
+  invoked off the interface thread (polled) so it may ask host dialogs; the
+  interface maps `/diff` and `/revert` to the extension's `revert.revert` leaf.
+  Pinned by `a_shadow_snapshot_never_touches_the_users_git_index_or_refs`,
+  `diff_shows_a_unified_diff_of_files_changed_since_the_session_start`,
+  `revert_restores_modified_files_to_their_pre_turn_state_and_removes_added_ones`,
+  `a_turn_that_changed_nothing_records_no_checkpoint`,
+  `changes_from_any_tool_are_captured_by_the_physical_tree_snapshot`,
+  `the_revert_modal_offers_latest_turn_since_start_and_specific_files`,
+  `a_workspace_escaping_path_is_refused_and_an_ungranted_scope_fails_by_name`,
+  `the_wasm_revert_guest_uses_only_granted_capabilities`, and the related
+  `extensions/revert/tests/` rows. Docs: `docs/usage.md`, `docs/capabilities.md`,
+  `docs/extension-authoring.md`, `docs/abi-versioning.md`, `wit/CHANGELOG.md`,
+  `docs/backlog-state.md`.
+
 ### Fixed
 - **One-key exact OAuth URL copy, cumulative login history, inspect-during-confirm,
   credential provenance rows and live-themed dialogs** (gh #398 gaps 1–5). The
