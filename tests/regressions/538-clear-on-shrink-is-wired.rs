@@ -171,8 +171,8 @@ fn every_main_screen_construction_is_followed_by_the_apply() {
     );
     let applies = run.matches("apply_screen_tuning(").count();
     assert_eq!(
-        applies, 2,
-        "one apply per construction: {applies} applies for {constructions} sites"
+        applies, 3,
+        "two construction applies plus the live tick re-apply: {applies} for {constructions} sites"
     );
     assert!(
         run.contains("Screen::Main(MainScreenRenderer::new())")

@@ -328,3 +328,24 @@ fn clear_on_shrink_is_off_by_default_and_gated_on_shrinking() {
         "nothing turns it on by default"
     );
 }
+
+// Verifies: gh #372 AC2 - scrollback mode has one document-build path in
+// `Chat::viewport_for_protocol`: the duplicate `if !self.screen_mode` block from
+// #339 item 5 is gone, so there is one render and one toast seam.
+#[test]
+fn scrollback_mode_has_one_document_build_path() {
+    let source = render_source();
+    let viewport = function_body(&source, "pub fn viewport_for_protocol(");
+    assert_eq!(
+        viewport.matches("if !self.screen_mode {").count(),
+        1,
+        "exactly one scrollback branch builds the document:\n{viewport}"
+    );
+    assert_eq!(
+        viewport
+            .matches("let mut lines = self.render(width);")
+            .count(),
+        1,
+        "and exactly one document render exists:\n{viewport}"
+    );
+}

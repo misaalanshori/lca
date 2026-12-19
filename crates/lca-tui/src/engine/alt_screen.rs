@@ -48,6 +48,26 @@ mod right_click;
 pub use copy_out::{CopyOutcome, write_osc52};
 pub use flash::{FLASH_ERROR_MS, FLASH_SUCCESS_MS, Flash};
 
+/// A read-only copy of the alt-screen renderer's painted bookkeeping for the
+/// global debug snapshot (gh #372).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AltScreenMetrics {
+    /// Rows in the painted frame.
+    pub lines: usize,
+    /// Rows in the preserved document for exit handoff.
+    pub document_lines: usize,
+    /// Terminal width of the painted frame.
+    pub width: u16,
+    /// Terminal height of the painted frame.
+    pub height: u16,
+    /// Current scroll offset from the live bottom.
+    pub scroll: u16,
+    /// The caret from the last frame, if any.
+    pub last_cursor: Option<(u16, u16)>,
+    /// Whether an app-owned text selection is active.
+    pub selection_active: bool,
+}
+
 /// The fullscreen renderer.
 pub struct AltScreenRenderer {
     previous: Vec<String>,
@@ -174,6 +194,20 @@ impl AltScreenRenderer {
     /// Record that the terminal was handed away or taken back (gh #638 §2).
     pub fn set_ownership(&mut self, ownership: super::handoff::TerminalOwnership) {
         self.handoff = ownership;
+    }
+
+    /// This renderer's painted bookkeeping for the debug snapshot (gh #372).
+    #[must_use]
+    pub fn metrics(&self) -> AltScreenMetrics {
+        AltScreenMetrics {
+            lines: self.previous.len(),
+            document_lines: self.document.len(),
+            width: self.width,
+            height: self.height,
+            scroll: self.scroll,
+            last_cursor: self.last_cursor,
+            selection_active: self.selection.is_active(),
+        }
     }
 
     /// Enter the alt screen and enable mouse tracking.

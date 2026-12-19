@@ -111,3 +111,19 @@ fn an_open_panel_counts_as_an_overlay_for_padding() {
         "the panel needs the padded bottom, so the frame fills the viewport"
     );
 }
+
+// Verifies: gh #372 AC3 - a short scrollback transcript with no overlay or
+// toast open is not padded with trailing blank rows up to the terminal height.
+#[test]
+fn a_short_scrollback_transcript_is_not_padded_to_the_height() {
+    let mut chat = chat();
+    chat.screen_mode = false;
+    chat.transcript.push_user("one question");
+    let height = 45u16;
+    let frame = chat.viewport(80, height, 0);
+    assert!(
+        frame.len() < height as usize,
+        "no overlay: {} rows must not be padded to {height}",
+        frame.len()
+    );
+}

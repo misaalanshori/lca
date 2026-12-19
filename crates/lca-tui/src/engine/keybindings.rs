@@ -392,6 +392,15 @@ pub fn tui_keybindings() -> &'static [(&'static str, KeybindingDefinition)] {
             "tui.altScreen.bottom",
             def!(&["ctrl+end"], "Scroll viewport to bottom"),
         ),
+        // Gh #372: pi's global debug key (`Tui.onDebug`, Shift+Ctrl+D). Checked
+        // before focused components in the interface's key dispatch.
+        (
+            "tui.onDebug",
+            def!(
+                &["shift+ctrl+d"],
+                "Snapshot live TUI state to the debug file"
+            ),
+        ),
     ]
 }
 

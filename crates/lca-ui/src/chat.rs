@@ -160,6 +160,12 @@ pub struct Chat {
     /// [`Chat::take_document`]: one `sections` walk serves both the frame and the
     /// fullscreen exit dump.
     pub(crate) document: std::cell::RefCell<Vec<String>>,
+    /// The active renderer's last-frame metrics, for the global debug chord
+    /// (gh #372). `None` before any frame is recorded.
+    pub(crate) debug_frame: std::cell::Cell<Option<crate::debug_snapshot::FrameMetrics>>,
+    /// Override for the debug chord's snapshot file (gh #372); `None` uses the
+    /// default under `~/.lca/logs`.
+    pub(crate) debug_snapshot_path: Option<std::path::PathBuf>,
     /// The last painted frame's pointer hit geometry (gh #374): hit-tests read
     /// this table and never re-render to resolve a coordinate.
     pub(crate) pointer_frame: std::cell::RefCell<crate::pointer_frame::PointerFrame>,
@@ -685,6 +691,8 @@ impl Chat {
             hyperlinks: lca_tui::engine::terminal::supports_hyperlinks(),
             startup_header,
             document: std::cell::RefCell::new(Vec::new()),
+            debug_frame: std::cell::Cell::new(None),
+            debug_snapshot_path: None,
             pointer_frame: std::cell::RefCell::new(crate::pointer_frame::PointerFrame::default()),
         };
         // Gh #636 §2: the startup question opens on the **non-trusting** row.

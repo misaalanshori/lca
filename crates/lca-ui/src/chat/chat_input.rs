@@ -19,6 +19,11 @@ impl Chat {
     /// Handle one keypress: the modal first, then the pickers, the
     /// bindings, and the editor.
     pub fn handle_key(&mut self, data: &str) -> Action {
+        // Gh #372: the global debug chord fires before any focused component
+        // sees the key - editor, overlay or picker alike.
+        if self.handle_debug_chord(data, None) {
+            return Action::Continue;
+        }
         // Gh #210: any key dismisses a showing tooltip with zero
         // latency (and rearms the hover clock).
         self.dismiss_tooltip();

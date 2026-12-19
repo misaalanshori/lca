@@ -473,3 +473,36 @@ fn user_conflicts_are_reported() {
     assert_eq!(kb.conflicts().len(), 1);
     assert_eq!(kb.conflicts()[0].keybindings.len(), 2);
 }
+
+// Verifies: gh #372 - the global debug chord is pi's `tui.onDebug` on
+// Shift+Ctrl+D (both Kitty CSI-u and xterm modifyOtherKeys spellings), and a
+// user override/unbind changes it like any other action.
+#[test]
+fn the_global_debug_chord_is_shift_ctrl_d_and_respects_overrides() {
+    let kb = unix_defaults();
+    assert_eq!(kb.keys("tui.onDebug"), vec!["shift+ctrl+d"]);
+    assert!(kb.matches("\x1b[100;6u", "tui.onDebug"));
+    assert!(kb.matches("\x1b[27;6;100~", "tui.onDebug"));
+    let claimants: Vec<&str> = tui_keybindings()
+        .iter()
+        .filter(|(_, def)| def.default_keys.contains(&"shift+ctrl+d"))
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(
+        claimants,
+        vec!["tui.onDebug"],
+        "one action claims the debug chord"
+    );
+    let rebound = KeybindingsManager::with_user_bindings(BTreeMap::from([(
+        "tui.onDebug".to_string(),
+        vec!["ctrl+shift+x".to_string()],
+    )]));
+    assert_eq!(rebound.keys("tui.onDebug"), vec!["ctrl+shift+x"]);
+    assert!(!rebound.matches("\x1b[100;6u", "tui.onDebug"));
+    let unbound = KeybindingsManager::with_user_bindings(BTreeMap::from([(
+        "tui.onDebug".to_string(),
+        Vec::new(),
+    )]));
+    assert!(unbound.keys("tui.onDebug").is_empty());
+    assert!(!unbound.matches("\x1b[100;6u", "tui.onDebug"));
+}

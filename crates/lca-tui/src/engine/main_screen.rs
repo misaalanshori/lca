@@ -19,11 +19,114 @@
 //! - Changed range is only first_changed..=last_changed.
 //! - Width invariant defensively truncates rather than crashes.
 
+use std::sync::Arc;
+
 use super::core::{SEGMENT_RESET, extract_cursor_position, width_violation};
 use super::terminal::Terminal;
 use super::text::truncate_to_width;
 mod image_ranges;
 use image_ranges::{delete_kitty_image, expand_range_for_images, orphaned_image_ids};
+
+/// Largest single terminal write the renderer emits (gh #372).
+///
+/// A huge full redraw is split into chunks no larger than this, only at UTF-8
+/// character boundaries, so a pathological document cannot form one enormous
+/// write or split a multibyte character.
+pub const MAX_RENDER_WRITE_BYTES: usize = 1024 * 1024;
+
+/// Where `MainScreenRenderer` sends full-redraw and width-violation diagnostics
+/// (gh #372). The sink receives one record per call, without a trailing newline.
+pub type RedrawLog = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// A read-only copy of the main-screen renderer's painted bookkeeping for the
+/// global debug snapshot (gh #372).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MainScreenMetrics {
+    /// Rows in the previous frame.
+    pub lines: usize,
+    /// Terminal width of the previous frame.
+    pub width: u16,
+    /// Terminal height of the previous frame.
+    pub height: u16,
+    /// Logical row of the end of content.
+    pub cursor_row: usize,
+    /// Logical row of the hardware cursor.
+    pub hardware_cursor_row: usize,
+    /// High-water mark of rendered lines.
+    pub max_lines_rendered: usize,
+    /// Logical top of the previous viewport.
+    pub previous_viewport_top: usize,
+}
+
+/// The redraw-log sink slot; a newtype so the renderer can keep `Debug`.
+#[derive(Clone, Default)]
+struct RedrawLogger(Option<RedrawLog>);
+
+impl std::fmt::Debug for RedrawLogger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("RedrawLogger")
+            .field(&self.0.is_some())
+            .finish()
+    }
+}
+
+impl RedrawLogger {
+    fn from_env() -> Self {
+        let enabled = std::env::var("LCA_DEBUG_REDRAW").is_ok_and(|v| v == "1");
+        if enabled {
+            Self(Some(default_redraw_log()))
+        } else {
+            Self(None)
+        }
+    }
+}
+
+/// The production sink when `LCA_DEBUG_REDRAW=1`: append to
+/// `~/.lca/logs/tui-redraw.log` (gh #372). Every failure is swallowed because
+/// diagnostics must never take the interface down.
+fn default_redraw_log() -> RedrawLog {
+    let home = ["HOME", "USERPROFILE"]
+        .into_iter()
+        .find_map(|key| std::env::var_os(key).filter(|value| !value.is_empty()))
+        .map(std::path::PathBuf::from);
+    let path = match home {
+        Some(home) => home.join(".lca").join("logs").join("tui-redraw.log"),
+        None => std::env::temp_dir().join("lca-tui-redraw.log"),
+    };
+    Arc::new(move |record: &str| {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write as _;
+            let _ = writeln!(file, "{record}");
+        }
+    })
+}
+
+/// Write one frame's bytes in chunks of at most [`MAX_RENDER_WRITE_BYTES`],
+/// splitting only on UTF-8 character boundaries (gh #372).
+fn write_chunks(term: &mut dyn Terminal, data: &str) {
+    let mut start = 0;
+    while start < data.len() {
+        let mut end = (start + MAX_RENDER_WRITE_BYTES).min(data.len());
+        while end < data.len() && !data.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end == start {
+            end = data[start..]
+                .chars()
+                .next()
+                .map_or(data.len(), |ch| start + ch.len_utf8());
+        }
+        term.write(&data[start..end]);
+        start = end;
+    }
+}
 
 /// Whether this session is Termux, whose soft keyboard changes the terminal height by
 /// 10-15 rows every time it shows or hides (gh #372 bug 3).
@@ -45,6 +148,9 @@ fn is_termux_session_with(env: impl Fn(&str) -> Option<String>) -> bool {
 /// The main-screen differential renderer.
 #[derive(Debug, Default)]
 pub struct MainScreenRenderer {
+    /// Full-redraw diagnostics sink, enabled by `LCA_DEBUG_REDRAW=1` or set by
+    /// [`MainScreenRenderer::set_redraw_log`] (gh #372).
+    redraw_log: RedrawLogger,
     previous_lines: Vec<String>,
     previous_width: u16,
     previous_height: u16,
@@ -88,8 +194,67 @@ impl MainScreenRenderer {
             // once here rather than re-read per frame. `set_termux_session` is the seam
             // a test drives both directions through.
             termux: is_termux_session(),
+            redraw_log: RedrawLogger::from_env(),
             ..Self::default()
         }
+    }
+
+    /// Install or clear the full-redraw diagnostics sink (gh #372).
+    ///
+    /// `Some` enables capture without consulting `LCA_DEBUG_REDRAW`, so a test
+    /// or embedder can observe the exact records the renderer emits.
+    pub fn set_redraw_log(&mut self, sink: Option<RedrawLog>) {
+        self.redraw_log = RedrawLogger(sink);
+    }
+
+    /// Whether redraw diagnostics are being captured (gh #372).
+    #[must_use]
+    pub fn redraw_log_enabled(&self) -> bool {
+        self.redraw_log.0.is_some()
+    }
+
+    fn log_redraw(&self, reason: &str, prev: usize, next: usize, height: u16) {
+        let Some(log) = &self.redraw_log.0 else {
+            return;
+        };
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        log(&format!(
+            "[{ts}] full_render: {reason} (prev={prev}, new={next}, height={height})"
+        ));
+    }
+
+    /// Record every row wider than the terminal before it is defensively
+    /// truncated (gh #372): row, visible width, raw bytes, and the contract a
+    /// component broke.
+    fn report_width_violations(&self, lines: &[String], width: u16) {
+        let Some(log) = &self.redraw_log.0 else {
+            return;
+        };
+        let offenders: Vec<(usize, usize, &str)> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(row, line)| {
+                let visible = super::text::visible_width(line);
+                (visible > width as usize).then_some((row, visible, line.as_str()))
+            })
+            .collect();
+        if offenders.is_empty() {
+            return;
+        }
+        let mut record = format!(
+            "width violation: terminal width {width}; {} row(s) exceed it; a component \
+             must fit cells with truncate_to_width/splice_segment before painting",
+            offenders.len()
+        );
+        for (row, visible, line) in offenders {
+            record.push_str(&format!(
+                "\n  row {row}: visible_width={visible} raw={line:?}"
+            ));
+        }
+        log(&record);
     }
 
     /// Declare this renderer's session Termux (gh #372 bug 3).
@@ -106,6 +271,20 @@ impl MainScreenRenderer {
     /// The lines from the last render.
     pub fn previous(&self) -> &[String] {
         &self.previous_lines
+    }
+
+    /// This renderer's painted bookkeeping for the debug snapshot (gh #372).
+    #[must_use]
+    pub fn metrics(&self) -> MainScreenMetrics {
+        MainScreenMetrics {
+            lines: self.previous_lines.len(),
+            width: self.previous_width,
+            height: self.previous_height,
+            cursor_row: self.cursor_row,
+            hardware_cursor_row: self.hardware_cursor_row,
+            max_lines_rendered: self.max_lines_rendered,
+            previous_viewport_top: self.previous_viewport_top,
+        }
     }
 
     /// Record the fullscreen viewport's top document row as the main-screen
@@ -177,7 +356,9 @@ impl MainScreenRenderer {
 
         let (mut new_lines, cursor_pos) = extract_cursor_position(&lines);
 
-        // Width invariant: defensively truncate rather than crash.
+        // Width invariant: log every offender forensically, then defensively
+        // truncate rather than crash (gh #372).
+        self.report_width_violations(&new_lines, width);
         if let Some((_row, _w)) = width_violation(&new_lines, width) {
             for line in &mut new_lines {
                 if super::text::visible_width(line) > width as usize {
@@ -234,7 +415,13 @@ impl MainScreenRenderer {
             .collect();
         previous_ids.sort_unstable();
         previous_ids.dedup();
-        let mut full_render = |clear: bool, renderer: &mut Self| {
+        let mut full_render = |reason: &str, clear: bool, renderer: &mut Self| {
+            renderer.log_redraw(
+                reason,
+                renderer.previous_lines.len(),
+                new_lines.len(),
+                height,
+            );
             let mut out = String::new();
             out.push_str("\x1b[?2026h"); // synchronized output
             if clear {
@@ -251,7 +438,7 @@ impl MainScreenRenderer {
             }
             out.push_str(SEGMENT_RESET);
             out.push_str("\x1b[?2026l");
-            term.write(&out);
+            write_chunks(term, &out);
 
             renderer.cursor_row = new_lines.len().saturating_sub(1);
             renderer.hardware_cursor_row = renderer.cursor_row;
@@ -271,13 +458,17 @@ impl MainScreenRenderer {
 
         // First render: output everything without clearing (assumes clean terminal/scrollback start)
         if self.previous_lines.is_empty() && !width_changed && !height_changed {
-            full_render(false, self);
+            full_render("first render", false, self);
             return cursor_pos.map(|(r, c, _)| (r, c));
         }
 
         // Width changes invalidate wrapping: full clear + re-render
         if width_changed {
-            full_render(true, self);
+            let reason = format!(
+                "terminal width changed ({} -> {width})",
+                self.previous_width
+            );
+            full_render(&reason, true, self);
             return cursor_pos.map(|(r, c, _)| (r, c));
         }
 
@@ -298,7 +489,11 @@ impl MainScreenRenderer {
         // scroll arithmetic and this exemption together; upgrade when a Termux report
         // shows it, rather than widening the exemption blind.
         if height_changed && !self.termux {
-            full_render(true, self);
+            let reason = format!(
+                "terminal height changed ({} -> {height})",
+                self.previous_height
+            );
+            full_render(&reason, true, self);
             return cursor_pos.map(|(r, c, _)| (r, c));
         }
 
@@ -308,7 +503,11 @@ impl MainScreenRenderer {
         // overlay is open, because an overlay needs the padding that a cleared frame
         // would remove. Off by default: the flag is the user's, not a guess.
         if self.clear_on_shrink && new_lines.len() < self.max_lines_rendered {
-            full_render(true, self);
+            let reason = format!(
+                "clearOnShrink (maxLinesRendered={})",
+                self.max_lines_rendered
+            );
+            full_render(&reason, true, self);
             return cursor_pos.map(|(r, c, _)| (r, c));
         }
 
@@ -399,12 +598,12 @@ impl MainScreenRenderer {
                     out.push_str(&new_lines[doc_row]);
                     out.push_str(SEGMENT_RESET);
                     out.push_str("\x1b[?2026l");
-                    term.write(&out);
+                    write_chunks(term, &out);
                     self.hardware_cursor_row = doc_row;
                 }
             }
-            self.position_hardware_cursor(term, cursor_pos, new_lines.len(), height);
             self.previous_viewport_top = prev_viewport_top;
+            self.position_hardware_cursor(term, cursor_pos, new_lines.len(), height);
             self.previous_height = height;
             self.last_cursor = cursor_pos.map(|(r, c, _)| (r, c));
             return cursor_pos.map(|(r, c, _)| (r, c));
@@ -418,7 +617,10 @@ impl MainScreenRenderer {
             if self.previous_lines.len() > new_lines.len() {
                 let target_row = new_lines.len().saturating_sub(1);
                 if target_row < prev_viewport_top {
-                    full_render(true, self);
+                    let reason = format!(
+                        "deleted lines moved viewport up ({target_row} < {prev_viewport_top})"
+                    );
+                    full_render(&reason, true, self);
                     return cursor_pos.map(|(r, c, _)| (r, c));
                 }
                 let line_diff = compute_line_diff(
@@ -437,7 +639,8 @@ impl MainScreenRenderer {
                 out.push('\r');
                 let extra_lines = self.previous_lines.len() - new_lines.len();
                 if extra_lines > height as usize {
-                    full_render(true, self);
+                    let reason = format!("extraLines > height ({extra_lines} > {height})");
+                    full_render(&reason, true, self);
                     return cursor_pos.map(|(r, c, _)| (r, c));
                 }
                 let clear_start_offset = if new_lines.is_empty() { 0 } else { 1 };
@@ -455,15 +658,16 @@ impl MainScreenRenderer {
                     out.push_str(&format!("\x1b[{}A", move_back));
                 }
                 out.push_str("\x1b[?2026l");
-                term.write(&out);
+                write_chunks(term, &out);
                 self.cursor_row = target_row;
                 self.hardware_cursor_row = target_row;
             }
-            self.position_hardware_cursor(term, cursor_pos, new_lines.len(), height);
+            let total_lines = new_lines.len();
             self.previous_lines = new_lines;
             self.previous_width = width;
             self.previous_height = height;
             self.previous_viewport_top = prev_viewport_top;
+            self.position_hardware_cursor(term, cursor_pos, total_lines, height);
             self.last_cursor = cursor_pos.map(|(r, c, _)| (r, c));
             return cursor_pos.map(|(r, c, _)| (r, c));
         }
@@ -471,7 +675,9 @@ impl MainScreenRenderer {
         // Differential rendering can only touch what was actually visible on the terminal screen.
         // If the first changed line is above the visible viewport, fall back to a full redraw.
         if first_changed_idx < prev_viewport_top {
-            full_render(true, self);
+            let reason =
+                format!("firstChanged < viewportTop ({first_changed_idx} < {prev_viewport_top})");
+            full_render(&reason, true, self);
             return cursor_pos.map(|(r, c, _)| (r, c));
         }
 
@@ -667,7 +873,7 @@ impl MainScreenRenderer {
         }
 
         out.push_str("\x1b[?2026l"); // end synchronized output
-        term.write(&out);
+        write_chunks(term, &out);
 
         self.cursor_row = new_lines.len().saturating_sub(1);
         self.hardware_cursor_row = final_cursor_row;
@@ -756,7 +962,7 @@ impl MainScreenRenderer {
             out.push_str(&format!("\x1b[{down}B"));
         }
         out.push_str("\r\n\x1b[?7h\x1b[?25h");
-        term.write(&out);
+        write_chunks(term, &out);
     }
 }
 

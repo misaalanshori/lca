@@ -162,6 +162,9 @@ const NON_OVERLAY_EXEMPTIONS: &[&str] = &[
     // next tick to rest the badge done/error. Not an overlay and not tab-owned
     // state; a tab switch must not drop it or the settle would be lost.
     "compaction_settled",
+    // Gh #372: the debug chord's optional snapshot-file override. A host/test
+    // configuration value, not an overlay; a tab switch must not discard it.
+    "debug_snapshot_path",
 ];
 
 /// The overlay-shaped field names on one struct, minus the exemptions.

@@ -128,6 +128,12 @@ everything else: a new cursor or newline binding takes effect on the
 next keystroke, with no restart. `/hotkeys` prints the map the editor
 is actually accepting keys with, so it is a check rather than a guess.
 
+`tui.onDebug` defaults to `shift+ctrl+d` (pi's global debug chord, gh #372).
+It runs before any focused editor, picker or modal sees the key and writes a
+JSON snapshot of focus, raised overlays/donors, viewport and cursor metrics to
+`~/.lca/logs/tui-state.json` (overwritten each press); rebind or unbind it in
+`~/.lca/keybindings.toml` like any other action, and `/hotkeys` lists it.
+
 `app.clear` defaults to `Ctrl+C` and `app.exit` to `Ctrl+D` (gh #388).
 `Ctrl+C` clears non-empty input and arms a five-second two-press exit on an empty
 idle prompt; `Ctrl+D` exits only when the editor is empty and otherwise falls
@@ -155,6 +161,16 @@ to a single `lca.log.1` spare. `--verbose` also routes the same events
 to stderr. The level follows the `tracing-subscriber` `EnvFilter`
 convention: `LCA_LOG`, then `RUST_LOG`, then `warn` by default
 (`debug` under `--verbose`).
+
+`LCA_DEBUG_REDRAW=1` enables main-screen redraw forensics: every full redraw
+appends its branch reason (`first render`, width/height change,
+`clearOnShrink`, or a changed range above the viewport) and every width
+violation logs each offending row's index, visible width, raw bytes and the
+`truncate_to_width`/`splice_segment` contract it broke, before the defensive
+truncation and with huge frames chunked at 1 MiB on character boundaries. The
+log lands in `~/.lca/logs/tui-redraw.log`; unset or non-`1` adds no work. The
+global `tui.onDebug` chord writes `~/.lca/logs/tui-state.json` as described
+under [key bindings](#key-bindings).
 
 ## Keys
 
@@ -208,7 +224,7 @@ convention: `LCA_LOG`, then `RUST_LOG`, then `warn` by default
 | `ui.show_hardware_cursor` | boolean | `false` | Ask the terminal to show its own cursor at the caret as well as the painted one (gh #82, gh #371 bug 4, wired in the same cycle; pi's `showHardwareCursor`). An **accessibility opt-in** for screen-reader, magnifier and blinking-cursor users, who need a real cursor rather than a reverse-video cell painted into a row. It changes only the `?25h`/`?25l` visibility at the caret marker - the marker's position and the renderer's cursor bookkeeping are identical either way - and it applies live. **Off by default, and the default is unchanged: the painted caret remains the product**, because it is what makes selection, scrolling and repainting trustworthy (ADR-0037). On a plain theme there is nothing to paint, so the terminal cursor is already the caret and the key changes nothing. |
 | `terminal.show_images` | boolean | `true` | Display inline images (gh #82, pi's `terminal.showImages`). `false` drops image rows from the transcript. Applies live. |
 | `terminal.image_width_cells` | positive integer | `60` | Inline image width cap in cells (gh #82, pi's `terminal.imageWidthCells`). Applies live. |
-| `terminal.clear_on_shrink` | boolean | `false` | Clears the rows content left behind when it shrinks (gh #82, gh #372 bug 4, wired in gh #538; pi's `terminal.clearOnShrink`). On, a frame whose content shrank below what was last painted re-renders so the emptied rows do not linger; off, the previous rows stay as they were. Scrollback mode only - the fullscreen renderer repaints its whole viewport anyway - and it applies live. Off is pi's default: the redraw can flicker, so it is the user's call rather than a guess. |
+| `terminal.clear_on_shrink` | boolean | `false` | Clears the rows content left behind when it shrinks (gh #82, gh #372 bug 4, wired in gh #538; pi's `terminal.clearOnShrink`). On, a scrollback frame whose document shrank below the rendered high-water mark performs a full clear-and-repaint (the `2J/H/3J` path clears the screen and scrollback before repainting the current document) and resets the high-water mark to the new length, so emptied rows do not linger; off, the previous rows stay as they were and growth or an equal-length frame never clears. Scrollback mode only - the fullscreen renderer repaints its whole viewport anyway - and it applies live. Off is pi's default: the redraw can flicker and clears history, so it is the user's call rather than a guess. |
 | `terminal.show_progress` | boolean | `true` | OSC 9;4 taskbar progress around turns (gh #82, pi's `terminal.showTerminalProgress`). On is current behavior; `false` silences it. Applies live (next turn). |
 | `terminal.title_spinner` | boolean | `false` | Opt-in ambient title spinner (gh #369): while the unified working condition holds (a turn, a background `/compact`, or a `!`/`!!` run), the terminal title becomes `⠋ lca — <workspace> — working…`, advancing one braille frame per 125 ms animation pulse (at most 8 changes a second, the existing gated effect budget - a new clock is not created), and restores the idle title on settle. The idle title carries the short session id (`lca — <workspace> — <id>`), never prompt or output text. Off by default because a periodic title change is visible to window managers and tab bars; the pulse freezes behind a modal/overlay and headless/print/JSON runs never mount it. Applies live and is offered in `/settings`. |
 | `terminal.notify_on_complete` | boolean | `false` | Opt-in desktop notification when a turn finishes (gh #369): OSC 777 by default, OSC 99 under Kitty, OSC 9 under iTerm2, wrapped in tmux's DCS passthrough with doubled ESCs when `TMUX` is set. The body carries only a fixed outcome line and the short session id (provider auth failures suggest `/login`, context overflow suggests `/compact`); it never carries prompt, output, file, or error-message text. Off by default so no notification leaves the terminal without consent. Applies live and is offered in `/settings`. |

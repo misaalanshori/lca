@@ -205,6 +205,18 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 |---|---|---|---|
 | A model-written JS script tool (`tools.<name>`, parallelism, `store`/`load`, output budget) | absent | `codemode` in the tree is a tool-**exposure** class for MCP tools (`ToolExposure::Codemode`), not a script engine | #192's engine plus the tool surface, or a Rust-native alternative (the issue's own note) |
 
+## #372 — scrollback toasts, short-transcript padding, Termux height resizes, `clear_on_shrink`, redraw forensics and the global debug chord
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Scrollback toast paints inside the bottom visible viewport and never clears scrollback (`2J`/`3J`) | done | `a_toast_in_a_tall_scrollback_transcript_paints_in_the_visible_rows_and_never_clears_scrollback`, `a_toast_over_a_tall_document_never_clears_the_scrollback`, `a_toast_in_scrollback_mode_lands_in_the_visible_frame`, `the_renderers_document_has_no_toast_in_its_early_rows`; `tests/regressions/372-toast-does-not-wipe-scrollback.rs` | — |
+| One scrollback document-build path (dead duplicate block removed) | done | `scrollback_mode_has_one_document_build_path`; `crates/lca-ui/src/chat_render.rs` | — |
+| Short scrollback transcript is not padded to height without an overlay/toast | done | `a_short_scrollback_transcript_is_not_padded_to_the_height`, `a_short_session_with_no_overlay_is_not_padded`, `an_open_overlay_still_composites_over_the_padded_viewport`, `an_open_panel_counts_as_an_overlay_for_padding` | — |
+| Termux height-only resize is a differential update without clearing | done | `a_termux_height_resize_is_a_differential_update`, `a_height_only_change_on_termux_does_not_wipe_the_scrollback`, `a_width_change_on_termux_still_does_the_full_render`, `a_height_change_elsewhere_still_does_the_full_render` | — |
+| `terminal.clear_on_shrink` clears on shrink below the rendered maximum, resets the mark, default off | done | `clear_on_shrink_clears_when_the_document_shrinks_below_the_rendered_maximum`, `clear_on_shrink_clears_emptied_rows_when_enabled`, `clear_on_shrink_is_off_by_default`, `clear_on_shrink_does_not_fire_when_content_grows`; `tests/regressions/538-clear-on-shrink-is-wired.rs` | — |
+| `LCA_DEBUG_REDRAW=1` logs every full-redraw branch reason, width-violation forensics, 1 MiB char-boundary chunks | done | `debug_redraw_logs_each_full_redraw_reason_and_a_width_violation`, `a_huge_redraw_chunks_at_the_megabyte_boundary_on_char_boundaries`; `crates/lca-tui/src/engine/main_screen.rs` | — |
+| Global debug chord snapshots focus, overlays/donors and viewport/cursor metrics before focused components | done | `the_debug_chord_snapshots_live_tui_state_before_focused_components_see_the_key`; `crates/lca-ui/src/debug_snapshot.rs`, `crates/lca-tui/src/engine/keybindings.rs` | — |
+
 ## The headline
 
 - **Mostly done**: #127 (trust scope — the whole finding is closed, including the
@@ -224,7 +236,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   live rows, recent-tools ring, rollup, `Ctrl+O` reports, whole-fleet abort,
   the self-restoring working caption, and role presets landed; the row is
   done.
-- **Closed since the inventory**: #404 (all rows `done`, its one remaining
+- **Closed since the inventory**: #372 (scrollback toast/padding/Termux/clear_on_shrink
+  plus redraw forensics and the global debug chord), #404 (all rows `done`, its one remaining
   `absent` row re-classified `not-applicable` - LCA has no stacked TUIs to flush),
   in slices `a8ad61e1`/`8f3380df` (export state + theme), `57966b3b` (export
   navigation) and the slice-3 commit (nested micro-costs, the hub download race

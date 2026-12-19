@@ -96,6 +96,30 @@ own in-band markers (only `OSC 133` zone prefixes and the caret marker are
 stripped; SGR colours and OSC-8 links remain). The terminal's own scrollback
 and scrollbar take over from there.
 
+### Scrollback toasts, height resizes and `terminal.clear_on_shrink` (gh #372)
+
+In scrollback mode a toast floats over the **visible frame**, not the session
+document: the painter takes the bottom `height` rows before splicing the
+top-right confirmation, so the row index always addresses the screen. A toast
+appearing or expiring repaints only its own row; it never triggers a full clear,
+and `ESC[3J` never wipes the scrollback. A short transcript with no overlay open
+is not padded up to the terminal height, so nothing leaves a block of trailing
+blank rows behind. Padding is only for an overlay that needs the bottom edge.
+
+On Termux (`TERMUX_VERSION` set), showing or hiding the soft keyboard changes
+the height by 10–15 rows. A **height-only** resize there re-anchors the viewport
+and takes the differential path without a full clear, so the screen and
+scrollback survive; a width change still rebuilds because wrapping changed.
+Other terminals keep the full height-change render.
+
+`terminal.clear_on_shrink` is off by default. When on, a scrollback frame whose
+document becomes shorter than the rendered high-water mark performs the full
+clear-and-repaint so emptied rows do not linger (that path clears the screen and
+scrollback before repainting the current document), then resets the high-water
+mark to the new length. Growth or a frame merely equal to the mark never
+triggers it. It is a scrollback-only setting; fullscreen repaints its viewport
+anyway.
+
 ## Links, images, colors, progress
 
 LCA detects these automatically. Override only when detection is
@@ -379,3 +403,11 @@ Run with `--verbose` (tracing to stderr) or read
 follows `LCA_LOG`, then `RUST_LOG`, then `warn`. Include the
 renderer, the terminal (and tmux/client versions), and the relevant
 log lines in the report.
+
+For a redraw bug, `LCA_DEBUG_REDRAW=1` appends each full-redraw branch
+reason and any width-violation forensic record to
+`~/.lca/logs/tui-redraw.log` (see [the interface contracts](tui.md#redraw-forensics-and-the-debug-chord-gh-372)).
+The global `tui.onDebug` chord (`Shift+Ctrl+D` by default, rebindable in
+`~/.lca/keybindings.toml`) writes a live state snapshot to
+`~/.lca/logs/tui-state.json` from any screen, before the focused editor,
+picker or modal sees the key.

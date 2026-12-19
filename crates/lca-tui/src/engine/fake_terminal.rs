@@ -22,6 +22,9 @@ pub struct FakeTerminal {
     /// sync asserts the arm/disarm edges, which the byte stream alone
     /// cannot distinguish from a keepalive refresh.
     progress: bool,
+    /// Every individual `write` call's payload, in order (gh #372): chunking rows
+    /// assert that a huge frame is split at the byte cap without splitting a char.
+    writes: Arc<Mutex<Vec<String>>>,
     /// Whether the terminal is gone (gh #403 gap 4). An `Arc<AtomicBool>` for the
     /// same reason `output` is shared: `Terminal::hangup` takes `&self` and the
     /// real terminal reads an atomic its *reader thread* sets, so the double has to
@@ -88,6 +91,12 @@ impl FakeTerminal {
         std::mem::take(&mut *out)
     }
 
+    /// Take every individual `write` call's payload, in order.
+    pub fn take_writes(&self) -> Vec<String> {
+        let mut writes = self.writes.lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::take(&mut *writes)
+    }
+
     /// Peek at everything written so far.
     pub fn output(&self) -> String {
         self.output
@@ -114,6 +123,10 @@ impl Terminal for FakeTerminal {
         if self.hangup.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
+        self.writes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(data.to_string());
         self.output
             .lock()
             .unwrap_or_else(|p| p.into_inner())

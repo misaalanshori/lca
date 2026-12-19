@@ -251,3 +251,34 @@ fn the_sibling_overlay_composer_anchors_to_the_bottom_not_row_one() {
          window - the sibling would then carry the same defect"
     );
 }
+
+// Verifies: gh #372 AC1 - the acceptance row in one place: a toast in a tall
+// scrollback transcript paints inside the bottom visible viewport and never
+// emits 2J/3J while appearing or expiring.
+#[test]
+fn a_toast_in_a_tall_scrollback_transcript_paints_in_the_visible_rows_and_never_clears_scrollback()
+{
+    let mut chat = scrollback_chat(40);
+    let mut term = FakeTerminal::new(WIDTH, HEIGHT);
+    let mut renderer = MainScreenRenderer::new();
+    frame_bytes(&mut renderer, &mut term, &mut chat, WIDTH, HEIGHT);
+    chat.toast("settings saved");
+    let out = frame_bytes(&mut renderer, &mut term, &mut chat, WIDTH, HEIGHT);
+    assert!(
+        !out.contains("\x1b[2J") && !out.contains("\x1b[3J"),
+        "{out:?}"
+    );
+    let frame = strip(&chat.viewport(WIDTH, HEIGHT, 0));
+    let at = frame
+        .iter()
+        .position(|row| row.contains("settings saved"))
+        .expect("toast visible");
+    assert_eq!(at, frame.len().saturating_sub(HEIGHT as usize) + 1);
+    chat.toasts[0].until = std::time::Instant::now() - std::time::Duration::from_secs(1);
+    chat.expire_toasts();
+    let out = frame_bytes(&mut renderer, &mut term, &mut chat, WIDTH, HEIGHT);
+    assert!(
+        !out.contains("\x1b[2J") && !out.contains("\x1b[3J"),
+        "{out:?}"
+    );
+}

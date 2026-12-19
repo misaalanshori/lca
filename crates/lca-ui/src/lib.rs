@@ -22,6 +22,8 @@ mod autocomplete_command_tests;
 pub mod autocomplete_issues;
 pub mod autocomplete_provider;
 pub mod chat;
+/// Gh #372: the global debug chord's live-state snapshot.
+mod debug_snapshot;
 // Gh #407 §4.2: the live-effect surface (gated timer, lifecycle cleanup).
 pub mod chat_effect;
 // Gh #404 slice 3: the one money formatter (`format_cost`), shared by the card's

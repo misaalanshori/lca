@@ -998,6 +998,53 @@ viewport's top document row (and its offset from the bottom) as the main-screen
 anchor; main -> alt pins to the live bottom unless the main anchor was scrolled
 up, then restores the offset from the bottom.
 
+## Redraw forensics and the debug chord (gh #372)
+
+**Main-screen redraw forensics.** With `LCA_DEBUG_REDRAW=1`, every call to
+`MainScreenRenderer`'s full-render path appends one record to
+`~/.lca/logs/tui-redraw.log` naming the branch that fired: `first render`, a
+terminal width or height change with old and new values, `clearOnShrink` with
+the current high-water mark, the deleted-lines moves (`deleted lines moved
+viewport up`, `extraLines > height`), or a changed range above the viewport
+(`firstChanged < viewportTop`). Each record also carries the previous and new
+line counts and the frame height. The sink is injectable
+(`MainScreenRenderer::set_redraw_log`) and the default path is derived from
+`HOME`/`USERPROFILE`; unset or non-`1` costs nothing.
+
+A **width violation** is never silent corruption. Before the defensive
+truncation that keeps the frame addressable, the renderer logs a record naming
+the terminal width, every offending row's index, its visible width and its raw
+bytes, plus the contract a component broke (fit cells with `truncate_to_width`
+or `splice_segment` before painting). The frame is still truncated so the
+terminal stays in sync.
+
+**Huge writes are chunked.** Every frame write is split into chunks of at most
+1 MiB (`MAX_RENDER_WRITE_BYTES`), cutting only on UTF-8 character boundaries,
+so a very tall or wide document cannot form one enormous write or split a
+multibyte character.
+
+**The global debug chord.** `tui.onDebug` defaults to `shift+ctrl+d` (pi's
+`Tui.onDebug`), is listed by `/hotkeys`, and can be rebound or unbound in
+`~/.lca/keybindings.toml`. It fires before every other input path and before
+any focused editor, picker or modal sees the key, from either renderer, and
+writes `~/.lca/logs/tui-state.json` (overwritten each press; an unset home
+falls back to the OS temp directory). The JSON snapshot records:
+
+- `screen`: renderer mode, terminal size and scroll offset;
+- `focus`: top layer, keyboard owner, effective surface/field and explicit
+  focus baton;
+- `overlays`: every raised surface in the table's bottom-to-top order, with
+  its layer and whether it is focused/top;
+- `donors`: which live host contributors are wired (ambient regions, tool
+  cards, editor component, UI events, fleet), panel/search visibility, tab
+  count/active tab, pending messages and toast count;
+- `viewport` and `cursor`: frame/document line counts, previous viewport top,
+  max lines rendered, renderer cursor and hardware-cursor rows (alt screen:
+  caret row/col and selection state), plus editor line/character counts.
+
+The snapshot carries kinds, counts and coordinates only — no prompt, output or
+credential text.
+
 ## Handing the terminal to a child
 
 `$EDITOR` (`Ctrl+X Ctrl+E`), an interactive `!cmd` and `Ctrl+Z` all give the

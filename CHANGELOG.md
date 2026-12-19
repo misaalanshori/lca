@@ -7,6 +7,18 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Global debug chord and redraw forensics** (gh #372). `tui.onDebug`
+  (`Shift+Ctrl+D` by default, rebindable/unbindable in
+  `~/.lca/keybindings.toml`, listed by `/hotkeys`) fires before any focused
+  editor, picker or modal sees the key from either renderer and writes a JSON
+  snapshot of focus, raised overlays/donors, viewport and cursor metrics to
+  `~/.lca/logs/tui-state.json`. `LCA_DEBUG_REDRAW=1` appends every
+  main-screen full-redraw branch reason and full width-violation forensics
+  (all offending rows, widths, raw bytes, and the `truncate_to_width`/
+  `splice_segment` contract) to `~/.lca/logs/tui-redraw.log`; huge frame
+  writes now chunk at 1 MiB on UTF-8 character boundaries. The scrollback
+  toast/padding/Termux/`clear_on_shrink` contracts remain in
+  `docs/terminal-setup.md` and `docs/tui.md`.
 - **`/copy [N]` and renderer-owned copy flashes** (gh #374). `/copy` copies the last
   assistant turn (or the last N turns, oldest first, blank-line separated) and emits
   the native clipboard write **and** `OSC 52` together through the one clipboard
@@ -412,6 +424,15 @@ Dates are UTC.
   `Ctrl+R` (the highlighted row) run through one seam.
 
 ### Fixed
+- **Scrollback toasts, short transcripts, Termux height resizes and
+  `terminal.clear_on_shrink`** (gh #372 bugs 1–4, audited and hardened). The
+  toast painter takes a screen slice (the bottom `height` rows) so a toast never
+  splices into document row 1 or triggers `2J`/`3J`; a short scrollback
+  transcript with no overlay is no longer padded to the terminal height; a
+  Termux height-only resize takes the differential path (no `2J/H/3J`) and
+  re-anchors `previous_viewport_top`; `terminal.clear_on_shrink` clears and
+  resets the rendered high-water mark only on a shrink below it, is wired live
+  through `/settings`, and is off by default.
 - **Fullscreen exit, selection, copy and pointer routing hardening** (gh #374). The
   full-document exit dump is capped to its newest 5,000 rows and clears the editor's
   painted caret cell before stripping only `OSC 133` prefixes and `CURSOR_MARKER`

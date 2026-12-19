@@ -264,6 +264,11 @@ fn handle_input(
     cancel_flag: &Option<lca_tools::CancelFlag>,
     aborted: &mut bool,
 ) -> InputResult {
+    // Gh #372: the global debug chord fires before every other handler and any
+    // focused component, with the active renderer's live metrics.
+    if chat.handle_debug_chord(data, Some(screen.debug_metrics())) {
+        return InputResult::Continue;
+    }
     // Terminal capability replies (R10 + gh #379 gap 1): the OSC 11 background,
     // the DSR colour-scheme report, and the `DA1` sentinel that closes the query.
     // `theme_query::handle_reply` owns the dispatch and the lifecycle, so the
@@ -913,6 +918,10 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
         if chat.tick() {
             frames.request_stream();
         }
+        // A display tunable changed in `/settings` (including
+        // `terminal.clear_on_shrink`) reaches the active screen on this pass,
+        // without waiting for a restart or a `/fullscreen` switch.
+        crate::run_selection::apply_screen_tuning(&mut screen, &chat.display_tuning());
         // Fullscreen copy flashes fade on the same tick (gh #374 gap 4).
         if screen.tick_flashes(std::time::Instant::now()) {
             frames.request_stream();
@@ -966,6 +975,7 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
             // ignores it (its append contract already wrote every row).
             let document = chat.take_document();
             screen.render(&mut terminal, viewport, document, width, height);
+            chat.note_debug_frame(screen.debug_metrics());
             // gh #209: mirror the live scroll for per-tab restores.
             chat.last_scroll = screen.scroll();
             frames.mark_rendered(now);
@@ -1105,6 +1115,10 @@ mod batch_tests;
 #[cfg(test)]
 #[path = "run_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "run_debug_snapshot_tests.rs"]
+mod debug_snapshot_tests;
 
 #[cfg(test)]
 #[path = "run_viewport_keys_tests.rs"]

@@ -5,6 +5,20 @@
 
 use super::*;
 use crate::engine::terminal::FakeTerminal;
+use std::sync::{Arc, Mutex};
+
+/// A sink that records every redraw diagnostic the renderer emits (gh #372).
+fn capture_log() -> (RedrawLog, Arc<Mutex<Vec<String>>>) {
+    let records = Arc::new(Mutex::new(Vec::new()));
+    let sink_records = records.clone();
+    let sink: RedrawLog = Arc::new(move |record| {
+        sink_records
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(record.to_string());
+    });
+    (sink, records)
+}
 
 fn renderer() -> (MainScreenRenderer, FakeTerminal) {
     (MainScreenRenderer::new(), FakeTerminal::new(20, 10))
@@ -573,4 +587,229 @@ fn a_covered_shrink_never_emits_a_zero_line_move() {
             "a zero cursor move ({zero:?}) desyncs real terminals: {out:?}"
         );
     }
+}
+
+// Verifies: gh #372 AC7 - every full-redraw branch logs its reason under the
+// injected diagnostic sink (`LCA_DEBUG_REDRAW=1`'s seam), and a width violation
+// records every offender's row, visible width, raw bytes and the contract it
+// broke before the defensive truncation runs.
+#[test]
+fn debug_redraw_logs_each_full_redraw_reason_and_a_width_violation() {
+    let (sink, records) = capture_log();
+    let mut r = MainScreenRenderer::new();
+    r.set_redraw_log(Some(sink.clone()));
+    let mut term = FakeTerminal::new(40, 10);
+    let three: Vec<String> = ["one", "two", "three"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    r.render(&mut term, three.clone(), 20, 10);
+    r.render(&mut term, three.clone(), 30, 10);
+    r.render(&mut term, three, 30, 8);
+    r.set_clear_on_shrink(true);
+    let four: Vec<String> = ["one", "two", "three", "four"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    r.render(&mut term, four, 30, 8);
+    r.render(&mut term, vec!["one".into()], 30, 8);
+
+    // Deleted lines moved the viewport up: 10 lines in a 5-row pane, then the
+    // document collapses to its first row.
+    let mut r2 = MainScreenRenderer::new();
+    r2.set_redraw_log(Some(sink.clone()));
+    let mut t2 = FakeTerminal::new(40, 10);
+    let tall: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
+    r2.render(&mut t2, tall, 20, 5);
+    r2.render(&mut t2, vec!["line 0".into()], 20, 5);
+
+    // Deleted extra lines > height: reachable only with the previous frame's
+    // bookkeeping already at a full-pane viewport top; set it directly so the
+    // branch's log is pinned.
+    let mut r3 = MainScreenRenderer::new();
+    r3.set_redraw_log(Some(sink.clone()));
+    let mut t3 = FakeTerminal::new(40, 10);
+    r3.previous_lines = (0..10).map(|i| format!("old {i}")).collect();
+    r3.previous_width = 20;
+    r3.previous_height = 3;
+    r3.previous_viewport_top = 0;
+    r3.max_lines_rendered = 10;
+    r3.render(&mut t3, vec!["old 0".into()], 20, 3);
+
+    // firstChanged < viewportTop: edit the first row of a tall document.
+    let mut r4 = MainScreenRenderer::new();
+    r4.set_redraw_log(Some(sink.clone()));
+    let mut t4 = FakeTerminal::new(40, 10);
+    let tall4: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
+    r4.render(&mut t4, tall4.clone(), 20, 5);
+    let mut edited = tall4;
+    edited[0] = "CHANGED".into();
+    r4.render(&mut t4, edited, 20, 5);
+
+    // Width violation: both offending rows, their widths and raw bytes, and
+    // the author-actionable contract must be logged.
+    let wide_a = format!("{}!", "x".repeat(30));
+    let wide_b = format!("{}😀", "y".repeat(25));
+    let width_a = crate::engine::text::visible_width(&wide_a);
+    let width_b = crate::engine::text::visible_width(&wide_b);
+    let _ = r4.render(
+        &mut t4,
+        vec!["ok".into(), wide_a.clone(), wide_b.clone()],
+        20,
+        5,
+    );
+
+    let log = records
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .join("\n");
+    for needle in [
+        "full_render: first render",
+        "full_render: terminal width changed (20 -> 30)",
+        "full_render: terminal height changed (10 -> 8)",
+        "full_render: clearOnShrink (maxLinesRendered=4)",
+        "full_render: deleted lines moved viewport up (0 < 5)",
+        "full_render: extraLines > height (9 > 3)",
+        "full_render: firstChanged < viewportTop (0 < 5)",
+        "width violation: terminal width 20",
+        "truncate_to_width/splice_segment",
+        &format!("row 1: visible_width={width_a} raw={wide_a:?}"),
+        &format!("row 2: visible_width={width_b} raw={wide_b:?}"),
+    ] {
+        assert!(log.contains(needle), "missing {needle:?} in log:\n{log}");
+    }
+    assert!(
+        crate::engine::text::visible_width(&r4.previous()[1]) <= 20,
+        "the violating row is still defensively truncated: {:?}",
+        r4.previous()[1]
+    );
+}
+
+// Verifies: gh #372 AC7 - a huge full redraw is split into chunks of at most
+// 1 MiB, and a chunk boundary landing inside a multibyte character backs up to
+// the character boundary instead of splitting UTF-8.
+#[test]
+fn a_huge_redraw_chunks_at_the_megabyte_boundary_on_char_boundaries() {
+    // Exact boundary: the 1 MiB offset lands inside the 4-byte emoji, so the
+    // first chunk must stop one byte earlier.
+    let mut small = FakeTerminal::new(10, 10);
+    let boundary = format!("{}😀tail", "a".repeat(MAX_RENDER_WRITE_BYTES - 1));
+    write_chunks(&mut small, &boundary);
+    let chunks = small.take_writes();
+    assert_eq!(chunks.concat(), boundary);
+    assert_eq!(
+        chunks.len(),
+        2,
+        "the frame crossed the cap once: {chunks:?}"
+    );
+    assert_eq!(chunks[0].len(), MAX_RENDER_WRITE_BYTES - 1);
+    assert_eq!(chunks[1], "😀tail");
+    assert!(
+        chunks
+            .iter()
+            .all(|chunk| chunk.len() <= MAX_RENDER_WRITE_BYTES),
+        "no chunk exceeds the cap: {:?}",
+        chunks.iter().map(String::len).collect::<Vec<_>>()
+    );
+
+    // End-to-end through a real full render: 600 rows of 1000 two-byte
+    // characters is > 1 MiB of output.
+    let mut r = MainScreenRenderer::new();
+    let mut term = FakeTerminal::new(1000, 24);
+    let lines: Vec<String> = (0..600).map(|_| "é".repeat(1000)).collect();
+    r.render(&mut term, lines, 1000, 24);
+    let chunks = term.take_writes();
+    let total: usize = chunks.iter().map(String::len).sum();
+    assert!(
+        total > MAX_RENDER_WRITE_BYTES,
+        "the redraw really is over 1 MiB: {total} bytes"
+    );
+    assert!(chunks.len() > 1, "the redraw is chunked");
+    assert!(
+        chunks
+            .iter()
+            .all(|chunk| chunk.len() <= MAX_RENDER_WRITE_BYTES),
+        "every write stays within the cap: {:?}",
+        chunks.iter().map(String::len).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        chunks.concat(),
+        term.output(),
+        "the chunks reconstruct the exact frame"
+    );
+}
+
+// Verifies: gh #372 AC4 - with TERMUX_VERSION set (the injected seam), a
+// height-only resize re-anchors `previous_viewport_top` and takes the
+// differential path: no 2J/H/3J clear, and unchanged rows are not repainted.
+#[test]
+fn a_termux_height_resize_is_a_differential_update() {
+    let mut r = termux_renderer(true);
+    let mut term = FakeTerminal::new(40, 12);
+    let mut lines: Vec<String> = (0..12).map(|i| format!("line {i}")).collect();
+    r.render(&mut term, lines.clone(), 40, 12);
+    let _ = term.take_output();
+    lines[11] = "line 11 edited".into();
+    r.render(&mut term, lines, 40, 8);
+    let out = term.take_output();
+    assert!(
+        !out.contains("\x1b[2J") && !out.contains("\x1b[3J"),
+        "a Termux height-only resize never full-clears: {out:?}"
+    );
+    assert!(
+        out.contains("line 11 edited"),
+        "the changed row is painted: {out:?}"
+    );
+    assert!(
+        !out.contains("line 0"),
+        "unchanged rows are untouched by the differential update: {out:?}"
+    );
+    assert_eq!(
+        r.metrics().previous_viewport_top,
+        4,
+        "12 rows in a 12-row viewport becomes top 4 in an 8-row viewport"
+    );
+}
+
+// Verifies: gh #372 AC5 - clear_on_shrink fires only when the document becomes
+// shorter than the rendered high-water mark, resets that mark to the new line
+// count, and does not clear on growth or when the count merely equals it.
+#[test]
+fn clear_on_shrink_clears_when_the_document_shrinks_below_the_rendered_maximum() {
+    let mut r = shrink_renderer(true);
+    let mut term = FakeTerminal::new(20, 20);
+    r.render(&mut term, vec!["a".into(), "b".into(), "c".into()], 20, 20);
+    let _ = term.take_output();
+    assert_eq!(r.metrics().max_lines_rendered, 3);
+    r.render(&mut term, vec!["a".into(), "b".into()], 20, 20);
+    let out = term.take_output();
+    assert!(
+        out.contains("\x1b[2J") && out.contains("\x1b[3J"),
+        "shrinking below max triggers a full clear: {out:?}"
+    );
+    assert_eq!(
+        r.metrics().max_lines_rendered,
+        2,
+        "max resets to the new line count"
+    );
+    r.render(
+        &mut term,
+        vec!["a".into(), "b".into(), "c".into(), "d".into()],
+        20,
+        20,
+    );
+    let out = term.take_output();
+    assert!(!out.contains("\x1b[3J"), "growth is not shrink: {out:?}");
+    assert_eq!(r.metrics().max_lines_rendered, 4);
+    r.render(
+        &mut term,
+        vec!["a".into(), "B".into(), "c".into(), "d".into()],
+        20,
+        20,
+    );
+    let out = term.take_output();
+    assert!(
+        !out.contains("\x1b[3J"),
+        "equal to max is not below it: {out:?}"
+    );
 }
