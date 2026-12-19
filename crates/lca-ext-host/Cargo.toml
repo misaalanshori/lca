@@ -33,9 +33,6 @@ thiserror.workspace = true
 # graph through `lca-registry`'s digest pin, so this adds no package.
 sha2.workspace = true
 conformance = { path = "../../extensions/conformance" }
-# gh #223: the patch tool's native handle is compared with its committed
-# component for schema parity and driven in both delivery modes.
-patch = { path = "../../extensions/patch" }
 # gh #34: the shipped provider in both delivery modes - the native
 # handle and the committed component, driven from one test.
 openai-compatible = { path = "../../extensions/openai-compatible" }

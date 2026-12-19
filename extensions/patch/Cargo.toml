@@ -26,6 +26,12 @@ wit-bindgen = "0.41"
 
 [dev-dependencies]
 serde_json.workspace = true
+lca-ext-abi = { path = "../../crates/lca-ext-abi" }
+lca-ext-host = { path = "../../crates/lca-ext-host" }
+lca-permissions = { path = "../../crates/lca-permissions" }
+lca-testkit = { path = "../../crates/lca-testkit" }
+lca-tools = { path = "../../crates/lca-tools" }
+tokio.workspace = true
 
 [lints]
 workspace = true

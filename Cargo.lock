@@ -1636,7 +1636,6 @@ dependencies = [
  "lca-testkit",
  "lca-tools",
  "openai-compatible",
- "patch",
  "serde_json",
  "sha2",
  "thiserror",
@@ -2333,8 +2332,10 @@ name = "patch"
 version = "0.7.0"
 dependencies = [
  "lca-ext-abi",
+ "lca-ext-host",
  "lca-permissions",
  "lca-protocol",
+ "lca-testkit",
  "lca-tools",
  "serde_json",
  "tokio",

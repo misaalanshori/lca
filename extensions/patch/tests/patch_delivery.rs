@@ -20,8 +20,8 @@ use lca_ext_host::{ExtHost, ExtensionLimits, HostEnvironment};
 use lca_permissions::{Decision, GrantStore, PermissionPrompt, ProposalDiff, ScopeRoots};
 use lca_protocol::{ToolCall, ToolResultStatus};
 
-const MANIFEST: &str = include_str!("../../../extensions/patch/extension.toml");
-const COMPONENT: &[u8] = include_bytes!("../../../extensions/patch/fixtures/component.wasm");
+const MANIFEST: &str = include_str!("../extension.toml");
+const COMPONENT: &[u8] = include_bytes!("../fixtures/component.wasm");
 
 struct Always;
 impl PermissionPrompt for Always {
