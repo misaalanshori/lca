@@ -269,8 +269,11 @@ fn path_grant_validation_refuses_reserved_names_and_missing_paths() {
         )
         .expect_err("missing path");
     assert!(
-        missing.to_string().contains("does not exist")
-            || missing.to_string().contains("No such file")
+        missing
+            .to_string()
+            .contains("must exist before it can be attached")
+            && missing.to_string().contains("does-not-exist"),
+        "{missing}"
     );
     let bad_ext = store
         .approve_fs_path(&project, "BAD NAME", "sessions", &dir, FsMode::Read)
