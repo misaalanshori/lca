@@ -347,6 +347,34 @@ stream changes nothing. A guard that fails, traps or is slow is skipped for the
 rest of that stream and the answer continues normally; an extension cannot
 do any of this without the `stream-guard` capability granted at install.
 
+## Cross-session query (experimental)
+
+The optional `session-query` extension lets the model consult **earlier sessions
+of the same project** without dumping raw `log.jsonl` files into its context.
+It ships one tool, `session_query`, with three actions:
+
+- `list` - the project's prior sessions, newest first, as compact one-line rows
+  (`id | updated time | message count | title`). The current session is not
+  listed, and empty sessions stay hidden, matching the `/resume` picker's
+  current-folder scope.
+- `read` - one prior session's stripped dialogue by `session_id`: `[user] ...`,
+  `[assistant] ...`, `[tool] ...` text blocks in conversation order, the most
+  recent turns kept (up to 200 by default). Reasoning and system instructions
+  are never included, and the same per-message (4 KiB) and total (256 KiB)
+  caps as the session-turn feed apply.
+- `search` - a case-insensitive substring search across prior sessions'
+  conversation text, returning up to 20 hits as `id turn N [role]: snippet`.
+  It scans at most 32 sessions and examines at most 128 KiB of message text
+  per session, newest turns first, and caps snippets at 160 characters.
+
+The extension needs the `session-query` capability, which the install consent
+shows as "This lets it list, read, and search your prior sessions in this
+project (except the current one), including their conversation text." Session
+ids are looked up inside the project, never used as paths; a malformed or
+unknown id is refused by name. The tool refuses an over-cap `limit` or
+`max_turns` request by naming the cap, so the model can ask for the largest
+allowed slice. Sessions of other projects are not reachable from here.
+
 ## Time-aware (experimental)
 
 The optional `time-aware` extension injects wall-clock awareness into the

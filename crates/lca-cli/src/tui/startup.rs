@@ -488,9 +488,20 @@ pub(super) fn load_registry(
             session_cell.clone(),
         ))),
     );
+    // Gh #5: the session-archive source over the same store, workspace and
+    // live session cell, so a granted tool can list, read and search this
+    // project's prior sessions.
+    let session_archive_source: Arc<dyn std::any::Any + Send + Sync> = Arc::new(
+        lca_tools::SharedSessionArchive(Arc::new(lca_core::StoreSessionArchive::new(
+            store.clone(),
+            cwd.to_path_buf(),
+            session_cell.clone(),
+        ))),
+    );
     for handle in registry.handles() {
         handle.set_ui_state_source(&ui_state);
         handle.set_session_control_source(&session_control_source);
+        handle.set_session_archive_source(&session_archive_source);
     }
     (registry, manager, warnings)
 }

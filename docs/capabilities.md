@@ -24,7 +24,7 @@ atomic facts the manifest declares: one per `fs` scope and mode, per `net` /
 `net-local` pattern, per `env` key, per `resources` kind, per `worlds` entry,
 plus the flag capabilities themselves (`process`, `pty`, `ui`, `tools`,
 `completion`, `cli`, `session-control`, `editor-component`,
-`autocomplete.trigger`, `serve-http`, `stream-guard`).
+`autocomplete.trigger`, `serve-http`, `stream-guard`, `session-query`).
 
 Prose is not authority. Fixing a `reason` sentence, adding a comment, or
 reordering the file keeps the approval it already earned. `[limits]` is not
@@ -598,6 +598,31 @@ reason = "Inspects streaming replies and cancels a rule violation with a correct
 Import interface: `lca:host/fs`, `lca:host/log` and `lca:host/trust` (all already used by other worlds; the trust import is always granted and lets the guard keep untrusted project rules inactive). The world exports `hook-stream-guard.check-text(tail, window-dropped) -> verdict` where `verdict` is `continue` or `trip { rule-id, reminder }`. The host calls it for each text delta with a bounded tail of the stream ending at the newest delta; `trip` cancels the stream before the turn completes, emits a notice naming the rule id (and the reminder, never matched stream text), records an extension event, and queues the reminder as a follow-up for the next turn. The partial text already streamed stays in the transcript; the turn ends with the `cancelled` stop reason. A malformed answer, trap, error, timeout or slow guest is skipped for the remainder of that stream with one notice and the stream continues; the zero-guard case adds no per-delta await.
 
 On denial: the world is refused at load by name, so an ungranted extension can never intercept or cancel a live stream. Consent line: the author's reason followed by "This lets it inspect the live model stream and cancel it with a corrective reminder when one of its rules matches."
+
+### session-query
+
+Grants the right to consult this project's prior sessions through `lca:host/session-archive` (gh #5). The import is **additive on the `tool` world** (host-satisfied whether or not a guest calls it, so components built before it keep linking); there is no opt-in world and no link-time gate. Every call checks the manifest grant at run time, and an ungranted call is a recorded `not-granted` refusal, never data.
+
+```toml
+[capabilities.session-query]
+reason = "Reads earlier sessions in this project for context."
+```
+
+The `reason` field is required. Consent text uses it directly: the reason string, followed by "This lets it list, read, and search your prior sessions in this project (except the current one), including their conversation text."
+
+**Scope.** Only sessions of the **same project** as the workspace this session belongs to - what `/resume` shows in its current-folder scope. Sessions of another project are invisible (their directories are under a different project key). The **current** session is excluded from `list-sessions` and `search-sessions` (no self-echo); `read-session` of an existing same-project id is allowed. Session ids are validated with the session-id rule (`letters, numbers, '.', '_', '-'`) and resolved inside the project, never used as paths.
+
+**Projection.** `read-session` and `search-sessions` read each session through the same **display view** `session-turns` uses: fork ancestry is followed, context edits are applied, a compaction summary stands in for the range it replaced, and model reasoning blocks and system instructions are excluded. The read answer is the same message shape `lca:host/types.message` carries, with the same ceilings as the turn feed: at most 200 turns (`MAX_TURNS`), 4 KiB per message (`MAX_TURN_TEXT`, head-and-tail), and 256 KiB of text per answer (`MAX_FEED_TEXT`, spent from the newest end and keeping whole turns).
+
+Import interface: `lca:host/session-archive` (`wit/deps/lca-host/session-archive.wit`), three calls:
+
+- `list-sessions(limit) -> list<session-summary>` - prior sessions newest first, current session excluded, empty sessions (the ones the picker hides) omitted. Each row is `{ id, title, updated-ms, messages }`. `limit` is clamped to **50** rows; the title preview is a single-line, control-free, ANSI-stripped preview of the session title or first prompt capped at **80 characters** (an ellipsis counts toward the cap). An ungranted call records the denial and answers an empty list.
+- `read-session(session-id, max-turns) -> result<list<message>, error>` - the same display-view projection, most recent `max-turns` turns (clamped to **200**), oldest first. A malformed id is refused with `invalid` naming the id rule; an unknown id in this project with `invalid` naming the id; an unreadable log with `io`; an ungranted call with `not-granted`.
+- `search-sessions(query, limit) -> result<list<session-hit>, error>` - case-insensitive substring search across prior sessions' display text, newest session and newest turn first, at most one hit per matching message. A hit is `{ session-id, role, turn, snippet }` where `turn` is the 1-based turn number (a turn starts at a user message, the unit `session-turns` counts) and `snippet` is a single-line preview around the first match capped at **160 characters** with whitespace collapsed and ellipses at a cut. `limit` is clamped to **20** hits. The search budgets are **32 sessions scanned** (newest first) and **128 KiB of message text examined per session**, spent from the newest turn backwards; the query must be non-empty and at most **512 characters** (`invalid` names the cap). An unreadable session is skipped, never a failed search.
+
+The extension `session-query` (`extensions/session-query`, `worlds = ["tool"]`, `[capabilities.session-query]`) is the reference caller: one `session_query` tool with `action = list | read | search` that formats the host's answer as compact role-and-text dialogue and one-line rows, refusing an over-cap `limit` / `max_turns` request by name with the cap. It never returns raw JSONL, record schemas, usage metadata, or reasoning, and lists/caps appear in its description so the model can size requests.
+
+On denial: the engine checks the grant before touching any source; a `list-sessions` call records the denial and answers an empty list (its WIT shape has no error channel), and `read-session`/`search-sessions` return the `not-granted` error case and record it in the extension's denial journal. A host with no archive source attached answers empty for list and `io` for read/search. Even a granted call never sees another project's sessions, and the current session never appears in its own prior-session list or search.
 
 ### session-control
 

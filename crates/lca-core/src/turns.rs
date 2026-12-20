@@ -83,21 +83,10 @@ impl TurnSource for StoreTurns {
     }
 }
 
-/// The most recent `max_turns` display turns of `records`, oldest first, each
-/// turn a list of its messages (gh #354).
-///
-/// A **turn** starts at a user message and runs until the next one, so an
-/// assistant reply and the tool traffic it caused belong to the request that
-/// caused them - which is the unit a reader means by "turn", and the unit a fork
-/// point lands on. Records before the first user message (an orphan assistant
-/// reply, which only a hand-built log produces) are their own turn so nothing is
-/// invented away.
-pub fn recent_turns(records: &[Record], max_turns: usize) -> Vec<Vec<TurnMessage>> {
-    if max_turns == 0 {
-        return Vec::new();
-    }
-    // The system prompt is the host's own instruction, not conversation (see the
-    // module doc), so it is passed empty and dropped below.
+/// `records` grouped into display turns, oldest first: a turn starts at a user
+/// message and runs until the next one. System messages are dropped (the host's
+/// own instruction is not conversation, see the module doc).
+pub(crate) fn display_turns(records: &[Record]) -> Vec<Vec<TurnMessage>> {
     let messages = crate::assemble::assemble_with(records, "", &|_| None).messages;
     let mut turns: Vec<Vec<TurnMessage>> = Vec::new();
     for message in messages {
@@ -112,6 +101,23 @@ pub fn recent_turns(records: &[Record], max_turns: usize) -> Vec<Vec<TurnMessage
             turn.push(flat);
         }
     }
+    turns
+}
+
+/// The most recent `max_turns` display turns of `records`, oldest first, each
+/// turn a list of its messages (gh #354).
+///
+/// A **turn** starts at a user message and runs until the next one, so an
+/// assistant reply and the tool traffic it caused belong to the request that
+/// caused them - which is the unit a reader means by "turn", and the unit a fork
+/// point lands on. Records before the first user message (an orphan assistant
+/// reply, which only a hand-built log produces) are their own turn so nothing is
+/// invented away.
+pub fn recent_turns(records: &[Record], max_turns: usize) -> Vec<Vec<TurnMessage>> {
+    if max_turns == 0 {
+        return Vec::new();
+    }
+    let turns = display_turns(records);
     // One rule for "which turns", in one place: build them all, keep the tail.
     // (Measured: on a 2,000-turn session the build is 13 ms against the display
     // read's 1.6 s, so slicing the *records* first would buy nothing and would

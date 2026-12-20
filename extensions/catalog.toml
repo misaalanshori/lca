@@ -153,3 +153,12 @@ category = "context-transform"
 description = "Match a project skill against the latest user message and inject its instructions before the model sees the turn."
 oci_ref = "ghcr.io/misaalanshori/lca/skills:abi-0.7"
 capabilities = ["fs"]
+
+[[extension]]
+name = "session-query"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Lists, reads, and searches this project's prior sessions without exposing raw session log data."
+oci_ref = "ghcr.io/misaalanshori/lca/session-query:abi-0.7"
+capabilities = ["session-query"]

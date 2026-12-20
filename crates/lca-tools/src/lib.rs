@@ -51,6 +51,12 @@ pub use capabilities::serve_http::{
 };
 #[cfg(windows)]
 pub use capabilities::set_owner_only;
+/// The session-archive capability a tool guest reads prior sessions through (gh #5).
+pub use capabilities::{
+    ArchiveHit, ArchiveSession, MAX_ARCHIVE_HITS, MAX_ARCHIVE_LIST, MAX_ARCHIVE_QUERY_CHARS,
+    MAX_ARCHIVE_SCAN_SESSIONS, MAX_ARCHIVE_SESSION_TEXT_BYTES, MAX_ARCHIVE_SNIPPET_CHARS,
+    MAX_ARCHIVE_TITLE_CHARS, SessionArchiveSource, SharedSessionArchive,
+};
 pub use capabilities::{
     BrowserError, CompletionError, FlowId, MAX_OAUTH_FLOW_HOSTS, OAuthHostScope,
 };

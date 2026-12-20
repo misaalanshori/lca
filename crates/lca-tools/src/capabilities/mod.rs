@@ -45,11 +45,15 @@ mod process_io;
 mod proxy;
 #[cfg(test)]
 mod query_tests;
+// Gh #5: the session-query capability seam and shared turn-feed clamp.
 /// The inbound HTTP listener (gh #363, ADR-0049). Public because the host
 /// builds the namespace list and the session lifecycle owns the `Listener`.
 pub mod serve_http;
 #[cfg(test)]
 mod serve_http_tests;
+mod session_archive;
+#[cfg(test)]
+mod session_archive_tests;
 mod store;
 mod tls;
 mod traits;
@@ -60,6 +64,7 @@ mod turn_feed_tests;
 mod ui_state_tests;
 
 pub use oauth_page::{decode_query_component, loopback_oauth_page, parse_callback_query};
+use session_archive::bound_turn_feed;
 use tls::proxied_stack;
 
 /// Replace a file's ACL with an owner-only DACL (NFR-14, Windows).
@@ -83,11 +88,14 @@ pub fn set_owner_only(path: &std::path::Path) -> Result<(), String> {
 
 pub use errors::{BrowserError, CompletionError};
 pub use model::{
-    BrowserOpener, CapabilityGrants, Denial, FlowId, MAX_FEED_TEXT, MAX_OAUTH_FLOW_HOSTS,
-    MAX_TURN_TEXT, MAX_TURNS, RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES,
-    RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES,
-    SessionControlSource, SessionInfo, SharedSessionControl, SharedTurns, SharedUiState,
-    TurnMessage, TurnSource, UiStateSource, default_user_agent,
+    ArchiveHit, ArchiveSession, BrowserOpener, CapabilityGrants, Denial, FlowId, MAX_ARCHIVE_HITS,
+    MAX_ARCHIVE_LIST, MAX_ARCHIVE_QUERY_CHARS, MAX_ARCHIVE_SCAN_SESSIONS,
+    MAX_ARCHIVE_SESSION_TEXT_BYTES, MAX_ARCHIVE_SNIPPET_CHARS, MAX_ARCHIVE_TITLE_CHARS,
+    MAX_FEED_TEXT, MAX_OAUTH_FLOW_HOSTS, MAX_TURN_TEXT, MAX_TURNS, RESOURCE_FILE_MAX_BYTES,
+    RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES,
+    STATE_VALUE_MAX_BYTES, SessionArchiveSource, SessionControlSource, SessionInfo,
+    SharedSessionArchive, SharedSessionControl, SharedTurns, SharedUiState, TurnMessage,
+    TurnSource, UiStateSource, default_user_agent,
 };
 pub(crate) use model::{
     clamp_turn_text, collect_resources, lock, resolve_addrs, resource_relative, resource_under,
@@ -396,6 +404,11 @@ pub struct Capabilities {
     /// The session-control seam (gh #135): installed by the interface host
     /// over its live session, read by the session-control import.
     session_control: Arc<Mutex<Option<Arc<dyn SessionControlSource>>>>,
+    /// The session-archive seam (gh #5): installed by the interface host over
+    /// the workspace's project sessions, read by the `session-archive` import.
+    /// The grant is checked per call in [`Self::session_archive_list`] and its
+    /// siblings.
+    session_archive: Arc<Mutex<Option<Arc<dyn SessionArchiveSource>>>>,
     /// The session's file-freshness record (gh #628). A bare engine starts with
     /// its **own** tracker and the gate off (what an extension write did before
     /// the gate existed, gh #436); the host injects the session's instance with
@@ -469,6 +482,7 @@ impl Capabilities {
             turns: Arc::new(Mutex::new(None)),
             ui_state: Arc::new(Mutex::new(None)),
             session_control: Arc::new(Mutex::new(None)),
+            session_archive: Arc::new(Mutex::new(None)),
             freshness: Arc::new(crate::freshness::FileFreshnessTracker::new(false)),
         }
     }
@@ -788,50 +802,8 @@ impl Capabilities {
         // A source is asked for `max_turns` and then **held to it**: the ceiling
         // is the host's promise, so an in-tree source that over-answers (a bug)
         // or a future host's source that ignores the argument cannot widen it.
-        let mut turns: Vec<Vec<TurnMessage>> = source.recent_turns(max_turns);
-        let keep_from = turns.len().saturating_sub(max_turns);
-        turns.drain(..keep_from);
-        let turns: Vec<Vec<TurnMessage>> = turns
-            .into_iter()
-            .map(|turn| {
-                turn.into_iter()
-                    .map(|mut message| {
-                        message.text = clamp_turn_text(&message.text, MAX_TURN_TEXT);
-                        message
-                    })
-                    .collect()
-            })
-            .collect();
-        // Spend the byte budget from the newest end and keep **whole** turns, so
-        // the answer never opens with a tool result whose question was cut away.
-        let mut kept: Vec<Vec<TurnMessage>> = Vec::new();
-        let mut total = 0usize;
-        for mut turn in turns.into_iter().rev() {
-            let size: usize = turn.iter().map(|message| message.text.len()).sum();
-            if total + size > MAX_FEED_TEXT {
-                if kept.is_empty() {
-                    // The newest turn alone is over budget: keep the newest
-                    // messages of it that fit, so the feed still ends where the
-                    // conversation did rather than returning nothing.
-                    let mut partial: Vec<TurnMessage> = Vec::new();
-                    let mut part = 0usize;
-                    for message in turn.drain(..).rev() {
-                        if !partial.is_empty() && part + message.text.len() > MAX_FEED_TEXT {
-                            break;
-                        }
-                        part += message.text.len();
-                        partial.push(message);
-                    }
-                    partial.reverse();
-                    kept.push(partial);
-                }
-                break;
-            }
-            total += size;
-            kept.push(turn);
-        }
-        kept.reverse();
-        kept.into_iter().flatten().collect()
+        // The clamp body is shared with `session-archive.read-session` (gh #5).
+        bound_turn_feed(source.recent_turns(max_turns), max_turns)
     }
 
     /// The grant store this engine reads ad hoc grants from, shared so

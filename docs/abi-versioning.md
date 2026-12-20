@@ -77,6 +77,24 @@ no source change.
 
 **Annotated 2026-12-20 (0.7 line, gh #4):** no label bump. A new always-granted host interface, `lca:host/clock` (`wit/deps/lca-host/clock.wit`), exposes `now-ms: func() -> u64` (Unix epoch milliseconds). It is imported by the existing `hooks`, `hooks-message` and `hooks-tool-result` worlds, which also gain the `state` / `session-turns` imports their hook bodies need to keep per-session elapsed state; all are imports, so nothing a guest exports moved and every component built against `@0.7.0` keeps loading - proven by the frozen pre-change conformance component in `tests/data/pre-clock/` loaded in `crates/lca-ext-host/tests/clock_4.rs`. The line stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`. `wit/CHANGELOG.md` carries the snippet and what an author must do.
 
+**Annotated 2026-12-20 (0.7 line, gh #5):** no label bump. A new host-import
+interface, `lca:host/session-archive` (`list-sessions`, `read-session`,
+`search-sessions`, an `error` variant and two records), is imported by the
+`tool` world **additively** - the host satisfies an import whether or not a
+guest calls it, so every component built against `@0.7.0` keeps loading
+(`tests/data/pre-clock/conformance-tool-world.wasm`, built before the import,
+is the witness) - and the interface also pulls in the existing
+`lca:host/types` shapes, so a `tool`-world guest source adds both keys to its
+`wit_bindgen::generate!` `with:` map when it rebuilds. The manifest schema gains
+`[capabilities.session-query]`, a flag with a required `reason`; it is a run-time
+grant gate (an ungranted call is a recorded `not-granted` refusal, never data),
+not an opt-in world, so nothing is refused at link time and no world enum entry
+changes. The line stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`;
+`wit/CHANGELOG.md` carries the snippet and what an author must do. The in-tree
+`tool`-world guests and their committed fixtures are rebuilt against the new
+world import list, and the new `session-query` extension carries a committed
+component and probe pin.
+
 **Annotated 2026-12-20 (0.7 line, gh #194):** no label bump. A new world,
 `hooks-stream-guard` (`wit/world-hooks-stream-guard.wit`), exports
 `hook-stream-guard` (`check-text(tail, window-dropped) -> verdict` where verdict

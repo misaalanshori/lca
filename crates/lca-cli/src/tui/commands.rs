@@ -268,6 +268,21 @@ impl Ui {
         for handle in self.registry().handles() {
             handle.set_turn_source(&turns);
         }
+        // Gh #5: the session-archive source a granted `session-query` tool
+        // reads prior sessions through. Installed on the same seam as the
+        // turn feed so a handle registered after startup is covered too; the
+        // source reads the live session cell, so `/resume`, `/tabs` and a
+        // fork all exclude the session the reader is actually in.
+        let archive: Arc<dyn std::any::Any + Send + Sync> = Arc::new(
+            lca_tools::SharedSessionArchive(Arc::new(lca_core::StoreSessionArchive::new(
+                self.store.clone(),
+                self.cwd.clone(),
+                self.current_session.clone(),
+            ))),
+        );
+        for handle in self.registry().handles() {
+            handle.set_session_archive_source(&archive);
+        }
         // Gh #224: `/diff` / `/revert` alias the revert extension's one leaf.
         // `/diff` invokes it with the `diff` argument (its extra words kept);
         // `/revert` forwards its own argument unchanged (empty opens the

@@ -402,6 +402,18 @@ const PROBES: &[Probe] = &[
         fuel: 5132,
     },
     Probe {
+        // Gh #5: the session-query extension's tool world. With no archive
+        // source installed, the canonical `list` call answers the empty-listing
+        // text deterministically offline.
+        extension: "session-query",
+        fixture: "component.wasm",
+        world: "tool",
+        call: "execute action=list with no session archive source installed",
+        settings: &[],
+        digest: "3c76b90e936d32a31e340941003950afd2e1d850c7d2021d03c811b93abf7e3c",
+        fuel: 4672,
+    },
+    Probe {
         extension: "skills",
         fixture: "component.wasm",
         world: "context-transform",
@@ -769,7 +781,7 @@ fn call_once(
                     "patch_text": "*** Begin Patch\n*** Update File: probe.txt\n@@\n-alpha\n+alpha\n*** End Patch"
                 })
                 .to_string()
-            } else if probe.extension == "webkanban" {
+            } else if probe.extension == "webkanban" || probe.extension == "session-query" {
                 r#"{"action":"list"}"#.to_string()
             } else {
                 r#"{"text":"probe"}"#.to_string()

@@ -192,6 +192,7 @@ fn shipped_catalog_parses_with_every_row_loadable() {
         "skills",
         "webkanban",
         "time-aware",
+        "session-query",
     ] {
         assert!(names.contains(&expected), "{expected} is catalogued");
     }

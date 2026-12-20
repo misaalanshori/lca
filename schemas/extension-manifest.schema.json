@@ -139,6 +139,9 @@
         },
         "stream-guard": {
           "$ref": "#/$defs/streamGuardCapability"
+        },
+        "session-query": {
+          "$ref": "#/$defs/sessionQueryCapability"
         }
       }
     },
@@ -489,6 +492,22 @@
     "sessionControlCapability": {
       "type": "object",
       "description": "The right to drive the active session (gh #135): queue a user prompt, abort the running turn, read the live session record (active session id, provider, model, context usage and limit, whether a turn is running), and switch sessions. Every call is gated by the grant; the host answers from the interface that owns the session. A manifest that declares the `session-control` world without this grant is refused at link time, naming the capability. Scoped sub-grants are not part of this slice.",
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
+          "minLength": 10,
+          "maxLength": 200
+        }
+      }
+    },
+    "sessionQueryCapability": {
+      "type": "object",
+      "description": "The right to list, read, and search this project's prior sessions through `lca:host/session-archive` (gh #5). The interface is imported additively by the `tool` world; every call checks the grant and an ungranted call is a recorded `not-granted` refusal, never data. Scope is the same project's sessions as this workspace (what the `/resume` picker shows for this folder), the current session is excluded from listing and search, and the host bounds rows, hits, sessions scanned, turns, text per message and per answer, and snippet length. Only conversation display text is exposed (never reasoning, credentials, or raw log schemas).",
       "required": [
         "reason"
       ],

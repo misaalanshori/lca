@@ -948,6 +948,41 @@ check-text: func(tail: string, window-dropped: bool) -> verdict;
 
 The host calls `check-text` **only for text deltas** when at least one enabled extension declares the world, passing a bounded tail of the stream ending with the newest delta (`window-dropped` is true once older text was trimmed, so `^`/`\A` know the tail no longer starts at the stream's start). `continue` leaves the stream running; `trip` cancels the provider stream before the turn completes, emits a visible notice naming `rule-id` (and the rule's reminder, never the matched text), and queues `reminder` as a **follow-up** in the existing steer/follow-up queue so the next turn's request carries it. The trip returns the same terminal shape as a user cancel (`cancelled` stop reason, partial text already emitted kept), and the notice/telemetry is recorded as an extension event plus a session record. A failing, trapped, slow or invalid guard is skipped for the rest of that stream with one notice and the stream continues; the host bounds each consult at 200 ms and the attempt at 1 s total (under the extension's own per-call fuel budget and turn-scoped cancellation), and stops consulting a guard after its first failure. With no guard registered, the loop pays one registry scan per attempt and no per-delta await. A manifest that declares the world without `[capabilities.stream-guard]` is refused at link time naming the world, capability and how to grant it; a project's `rules.toml` is loaded only when `lca:host/trust` says the folder is trusted.
 
+**Cross-session query (`session-query`, gh #5).** A tool-world guest that declares `[capabilities.session-query]` (a flag with a required `reason`) may consult **this project's** prior sessions through the additive `lca:host/session-archive` import. The interface is imported by `tool` like `net`/`tools`: the host satisfies it whether or not a guest calls it, so components built before it keep linking, and the manifest grant gates every call at run time (an ungranted call is a recorded `not-granted` refusal; `list-sessions` has no error channel so it records the denial and answers empty, while `read-session`/`search-sessions` return the `not-granted` error case). Scope is the same project as the workspace (the `/resume` picker's current-folder scope); another project's sessions are invisible and the current session is excluded from listing and search. Every read goes through the display view `session-turns` uses (fork ancestry followed, context edits applied, compaction summaries substituted, reasoning and system instructions excluded):
+
+```wit
+interface session-archive {
+  use types.{message, message-role};
+  variant error { not-granted(string), invalid(string), io(string) }
+  record session-summary { id: string, title: string, updated-ms: u64, messages: u32 }
+  record session-hit { session-id: string, role: message-role, turn: u32, snippet: string }
+  list-sessions: func(limit: u32) -> list<session-summary>;
+  read-session: func(session-id: string, max-turns: u32) -> result<list<message>, error>;
+  search-sessions: func(query: string, limit: u32) -> result<list<session-hit>, error>;
+}
+```
+
+The host owns the caps and the scope; a guest cannot widen them. `list-sessions` returns at most **50** rows newest first (current session and empty sessions omitted), each title a 80-character single-line control-free preview. `read-session` uses the same turn feed ceilings as `session-turns`: **200** turns, **4 KiB** per message (head-and-tail), **256 KiB** per answer; a malformed id (`invalid` naming the id rule), unknown id (`invalid` naming the id), or unreadable log (`io`) is refused by name. `search-sessions` is a case-insensitive substring search returning at most **20** hits (newest session and turn first), session, role, 1-based turn number, and a 160-character collapsed snippet; it scans at most **32** sessions and examines at most **128 KiB of message text per session** from the newest turn backwards; empty or over-512-character queries are refused with `invalid`. Session ids are validated by the host and resolved inside the project - never used as paths.
+
+```toml
+worlds = ["tool"]
+
+[capabilities.session-query]
+reason = "Reads earlier sessions in this project for context."
+```
+
+```rust
+// in the tool world's wit_bindgen::generate! block, map the new imports:
+// "lca:host/session-archive@0.7.0": generate,
+// "lca:host/types@0.7.0": generate,
+
+let rows = lca::host::session_archive::list_sessions(10);
+let turns = lca::host::session_archive::read_session("1766...", 20)?;
+let hits = lca::host::session_archive::search_sessions("migration", 10)?;
+```
+
+The worked example is `extensions/session-query`: one `session_query` tool (`action = list | read | search`) that formats the host's answer as compact `[role] text` dialogue or one-line rows with no JSONL, record schema, usage metadata, or reasoning, and refuses over-cap requests by name with the cap. Any existing tool-world guest must add the two `with:` keys above to its `wit_bindgen::generate!` block (the world's import list must match the mapping exactly); rebuilding a committed fixture is otherwise only needed for a guest that calls the import.
+
 The `compaction` world replaces an old range of session records with a summary when the host decides usage has crossed a threshold, or when the user runs a manual compact command. It exports a single `compact` function taking the candidate record range and returning a summary; the host writes the result as a durable record, and every later read of the session uses it without recomputing anything. A mechanical strategy, dropping the oldest turns or keeping only errored tool results, needs no capability beyond what it already reads through `fs` or the session state the host passes in. A strategy that summarizes with a model needs `completion`. An extension implementing `compaction` typically also implements `command`, for the manual trigger. See ADR-0015.
 
 The `context-transform` world reshapes the message list on its way out to the model, on every turn, touching nothing durable. **Append only `User`- or `Assistant`-role messages** (gh #299): every provider builder joins `System` messages into the vendor's root `system` / `systemInstruction`, so a "trailing" system message is really a mutation of the root prompt — it grows the prompt on the turn you inject and shrinks it again on the next turn, busting the KV cache twice. A `System` message is only ever the root; injected context belongs in a `User` message with a wrapper naming it as such. It exports one function taking the resolved messages and returning either a transformed list or a rejection. This is where something like pre-send redaction or skills-handling's implicit instruction injection belongs, not a special power added to hooks. The host chains every enabled transform extension in order; a rejection from any of them ends the turn with that reason surfaced. See ADR-0015 for why this is a separate world from `compaction` rather than the same mechanism doing two jobs.

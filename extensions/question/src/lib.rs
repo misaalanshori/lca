@@ -514,6 +514,8 @@ mod wasm_mode {
             "lca:host/resources@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
             "lca:host/net@0.7.0": generate,
+            "lca:host/session-archive@0.7.0": generate,
+            "lca:host/types@0.7.0": generate,
         },
     });
 

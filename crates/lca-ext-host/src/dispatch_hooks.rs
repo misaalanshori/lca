@@ -618,6 +618,14 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
         }
     }
 
+    /// Install the session-archive source (gh #5). Anything else downcasts to
+    /// nothing and is ignored, like the sources above.
+    fn set_session_archive_source(&self, source: &Arc<dyn std::any::Any + Send + Sync>) {
+        if let Ok(shared) = source.clone().downcast::<lca_tools::SharedSessionArchive>() {
+            self.inner.cap.set_session_archive_source(shared.0.clone());
+        }
+    }
+
     fn turn_started(&self) {
         // Gh #627: the boundary owns **the turn's own** cancellation record and
         // nothing else. A call's scope clears itself when the call ends, so

@@ -1,0 +1,9 @@
+name = "session-query"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["tool"]
+description = "Lists, reads, and searches this project's prior sessions without exposing raw session log data."
+license = "Apache-2.0"
+
+[capabilities.session-query]
+reason = "Reads prior sessions in this project so the model can consult earlier work without dumping raw session logs."

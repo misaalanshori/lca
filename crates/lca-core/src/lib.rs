@@ -22,6 +22,7 @@ mod compact;
 pub mod instructions;
 mod quota;
 mod registry;
+mod session_archive;
 mod turn;
 mod turns;
 mod ui_state;
@@ -42,6 +43,7 @@ pub use registry::{
     BUILTIN_COMMANDS, BUILTIN_TOOL_ALIASES, BUILTIN_TOOLS, CollisionReport, ExtensionRegistry,
     OPT_IN_BUILTINS, accept_pre_turn_override, canonical_builtin,
 };
+pub use session_archive::StoreSessionArchive;
 pub use turn::{catalog_context_window, effective_context_window};
 pub use turns::{StoreTurns, recent_turns};
 pub use ui_state::StoreUiState;

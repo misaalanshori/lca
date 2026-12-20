@@ -102,6 +102,12 @@ pub struct Manifest {
     /// text deltas and trip a rule. The world is opt-in too; a manifest that
     /// declares the world without this grant is refused at link time.
     pub stream_guard: bool,
+    /// The `session-query` capability was declared (`capabilities.session-query`,
+    /// gh #5): the extension's `tool` world may list, read, and search this
+    /// project's prior sessions through `lca:host/session-archive`. The
+    /// interface is imported additively by the `tool` world, so there is no
+    /// opt-in world; the grant gates every call at run time.
+    pub session_query: bool,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -248,6 +254,7 @@ impl Manifest {
             session_control: self.session_control,
             autocomplete_trigger: self.autocomplete_trigger,
             stream_guard: self.stream_guard,
+            session_query: self.session_query,
             serve_http: self.serve_http.clone(),
         }
     }
@@ -319,6 +326,7 @@ impl Manifest {
         let mut session_control = false;
         let mut autocomplete_trigger = false;
         let mut stream_guard = false;
+        let mut session_query = false;
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -328,7 +336,7 @@ impl Manifest {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
                     | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer"
                     | "editor-component" | "cli" | "session-control" => {}
-                    "autocomplete.trigger" | "stream-guard" => {}
+                    "autocomplete.trigger" | "stream-guard" | "session-query" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
                             "unknown capability `{other}`"
@@ -677,6 +685,13 @@ impl Manifest {
                 reason_of(cap, "capabilities.stream-guard")?;
                 stream_guard = true;
             }
+            // Gh #5: the session-query capability. A flag with a required
+            // reason like `stream-guard`: the guest can read prior sessions of
+            // this project, so the consent line leads with the author's reason.
+            if let Some(cap) = table.get("session-query") {
+                reason_of(cap, "capabilities.session-query")?;
+                session_query = true;
+            }
         }
 
         // gh #287: `[limits]` is a resource hint, not a capability. It used
@@ -724,6 +739,7 @@ impl Manifest {
             session_control,
             autocomplete_trigger,
             stream_guard,
+            session_query,
             limits: parsed_limits,
             login_env_base_url,
         })

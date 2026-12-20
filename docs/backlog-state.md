@@ -306,7 +306,9 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   live rows, recent-tools ring, rollup, `Ctrl+O` reports, whole-fleet abort,
   the self-restoring working caption, and role presets landed; the row is
   done.
-- **Closed since the inventory**: #4 (`extensions/time-aware` plus the additive
+- **Closed since the inventory**: #5 (`extensions/session-query` with the
+  additive `lca:host/session-archive` interface and the `session-query`
+  capability), #4 (`extensions/time-aware` plus the additive
   `lca:host/clock` interface and the hooks-world `clock`/`state`/`session-turns`
   imports), #223 (`extensions/patch` plus the `fs`
   `delete` capability, ADR-0059), #224 (`extensions/revert` plus the additive
@@ -326,6 +328,16 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   complete**: the animation budget, UI lifecycle leases, focus batons,
   tool-renderer overrides, `!` interactive detector and the editor-component
   override all landed.
+
+## #5 — cross-session query: `lca:host/session-archive` + `session-query`
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Additive `session-archive` host interface imported by the `tool` world, `session-query` flag capability with required reason, schema/$defs, consent authority + line, docs | done | `the_session_archive_interface_is_additive_in_the_tool_world_and_grant_gated` (`lca-regressions`), `the_session_query_capability_is_in_the_schema_and_has_a_consent_line` (`lca-registry`), `the_session_query_manifest_flag_requires_a_reason_and_reaches_the_grants`, `a_tool_world_component_without_the_session_query_grant_still_links` (`lca-ext-host`); `wit/deps/lca-host/session-archive.wit`, `wit/world-tool.wit`, `schemas/extension-manifest.schema.json`, `crates/lca-registry/src/consent.rs` | — |
+| Same-project scope (picker current-folder), current session excluded from list/search, display-view read with reasoning excluded, unknown/malformed ids refused by name | done | `the_session_archive_lists_prior_sessions_newest_first_with_bounded_previews`, `reading_a_previous_session_returns_the_stripped_display_turns`, `searching_sessions_returns_bounded_hits_with_session_and_snippet`, `an_unknown_or_malformed_session_id_is_refused_by_name` (`lca-core`); `crates/lca-core/src/session_archive.rs` | — |
+| Bounded search budgets (sessions scanned, hits returned, message-text bytes per session, snippet/query/title caps) and shared turn-feed caps | done | `the_search_budgets_cap_sessions_hits_and_bytes` (`lca-core`), `the_engine_clamps_the_sources_answers_and_names_the_caps` (`lca-tools`) | — |
+| Ungranted call is a recorded `not-granted` refusal, never data; granted WASM guest reads a prior session through the capability | done | `an_ungranted_session_query_call_is_a_recorded_not_granted_refusal` (`lca-ext-host`, `lca-tools`, `session-query`), `the_wasm_session_query_guest_reads_a_prior_session_through_the_capability` (`session-query`) | — |
+| `session-query` extension: one compact `session_query` tool (list/read/search), stripped role-and-text dialogue, no raw JSON/schema noise, self-echo impossible, committed fixture + probe pin + catalog/CI/publish bookkeeping | done | `the_native_and_wasm_session_query_tool_schemas_agree`, `the_session_query_tool_output_is_compact_and_stripped`, `a_sessions_own_content_never_appears_as_its_own_prior_session` (`session-query`), `the_session_query_tool_output_is_stripped_and_never_echoes_the_current_session` (`lca-regressions`); `extensions/session-query`, `extensions/catalog.toml`, `ci.yml`, `publish-extensions.yml`, `fixture_current.rs` | cross-machine/network sharing, writing/editing/forgetting sessions, semantic search, and a UI command are named not this slice |
 
 ## The next two, in order
 

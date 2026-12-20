@@ -87,6 +87,9 @@ toml.workspace = true
 # gh #299: the skill-injection payload guard drives the real transform the
 # skills extension runs, and the three provider body builders it feeds.
 skills = { path = "extensions/skills" }
+# Gh #5: the cross-session query guard drives the committed `session-query`
+# component over a real session store.
+session-query = { path = "extensions/session-query" }
 # gh #296: the memory-freeze guard drives the real `ProjectMemory` handle
 # through its whole learn/transform lifecycle.
 project-memory = { path = "extensions/project-memory" }

@@ -887,3 +887,9 @@ mod session_delete_is_the_store_only;
 // refuses `--in-place`, and section 13 carries the four hand-run rules.
 #[path = "660-in-place-never-touches-the-tree.rs"]
 mod in_place_never_touches_the_tree;
+
+// Gh #5: the cross-session query interface is additive in the tool world and
+// grant-gated, and the extension's output is stripped and never echoes the
+// current session.
+#[path = "5-session-query.rs"]
+mod session_query;

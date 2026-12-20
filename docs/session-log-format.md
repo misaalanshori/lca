@@ -276,6 +276,23 @@ Environment variables. Tool results carry command output, and the agent redacts 
 
 The content of a file read outside the workspace, unless the user's action put it there. A path is recorded; the content goes to an attachment only when it is part of the conversation.
 
+## Querying another session (gh #5)
+
+The extension-facing archive (`lca:host/session-archive`, grant-gated by the
+`session-query` capability) reads sessions through the same **display view** the
+transcript reads: fork ancestry followed, context edits applied, compaction
+summaries substituted, reasoning and system instructions excluded. Its scope is
+the calling session's **project** only (the `/resume` picker's current-folder
+scope; another project's keyed directory is invisible), and the calling session
+is excluded from `list-sessions` and `search-sessions` so a session cannot echo
+itself as its own prior session. Session ids are validated with the id rule and
+resolved inside the project, never used as paths. The host bounds every answer:
+50 listing rows with an 80-character single-line preview, 20 search hits,
+32 sessions scanned, 128 KiB of message text examined per searched session from
+the newest turn backwards, 160-character snippets, a 512-character query cap,
+and the same 200-turn / 4 KiB per message / 256 KiB per answer ceilings as
+`session-turns`. These are host ceilings, not guest requests.
+
 ## Export
 
 A session export produces a single file containing the metadata, the resolved record list with forks followed, and the attachments inline as base64 or as a sidecar directory. `lca export <id>` writes the JSON; `--html` adds the self-contained transcript page, `--output` relocates both. `/export` in the interface exports the current session the same way. `lca import <file.jsonl>` reads JSONL lines (one record per line, the log's own shape) into a new resumable session; `/import` does the same from the interface. A corrupt line aborts before any session exists.
