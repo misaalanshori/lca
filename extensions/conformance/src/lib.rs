@@ -300,6 +300,20 @@ pub fn redact_text(text: &str) -> Option<String> {
         .then(|| text.replace("conformance-secret", "conformance-redacted"))
 }
 
+/// The live stream-guard script both delivery modes run (gh #194): a tail
+/// carrying the marker trips the fixed conformance rule, anything else
+/// continues. Shared so the cross-mode diff compares one decision.
+pub fn stream_guard_verdict(tail: &str) -> lca_protocol::StreamGuardVerdict {
+    if tail.contains("conformance-stream-trip") {
+        lca_protocol::StreamGuardVerdict::Trip(lca_protocol::StreamGuardTrip {
+            rule_id: "conformance-rule".to_string(),
+            reminder: "conformance course correction".to_string(),
+        })
+    } else {
+        lca_protocol::StreamGuardVerdict::Continue
+    }
+}
+
 /// The mutation markers (gh #45): `tag-mutate` rewrites in place,
 /// `tag-block` vetoes with a reason. Both inert unless asked.
 pub fn mutate_args(arguments: &str) -> lca_protocol::ToolCallPatch {
@@ -990,6 +1004,10 @@ mod hooks_tool_result;
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)] // generated wit-bindgen export shims (see crate docs)
 mod hooks_stream;
+
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)] // generated wit-bindgen export shims (see crate docs)
+mod hooks_stream_guard;
 
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)] // generated wit-bindgen export shims (see crate docs)

@@ -413,6 +413,7 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
             lca_ext_abi::World::HooksToolCall,
             lca_ext_abi::World::HooksToolResult,
             lca_ext_abi::World::HooksStream,
+            lca_ext_abi::World::HooksStreamGuard,
             lca_ext_abi::World::HooksSettle,
             lca_ext_abi::World::HooksCompaction,
             lca_ext_abi::World::HooksCache,
@@ -435,6 +436,17 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
     /// This is what makes the conformance comparison meaningful: the *host*
     /// owns the listener in both modes, so what differs between them is only
     /// how a request reaches the handler.
+    fn stream_guard_check<'a>(
+        &'a self,
+        tail: &'a str,
+        _window_dropped: bool,
+    ) -> lca_ext_abi::DispatchFuture<
+        'a,
+        Result<lca_protocol::StreamGuardVerdict, lca_protocol::DispatchError>,
+    > {
+        Box::pin(std::future::ready(Ok(crate::stream_guard_verdict(tail))))
+    }
+
     fn serve_http_mount(
         &self,
         session: &str,

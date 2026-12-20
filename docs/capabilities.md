@@ -24,7 +24,7 @@ atomic facts the manifest declares: one per `fs` scope and mode, per `net` /
 `net-local` pattern, per `env` key, per `resources` kind, per `worlds` entry,
 plus the flag capabilities themselves (`process`, `pty`, `ui`, `tools`,
 `completion`, `cli`, `session-control`, `editor-component`,
-`autocomplete.trigger`, `serve-http`).
+`autocomplete.trigger`, `serve-http`, `stream-guard`).
 
 Prose is not authority. Fixing a `reason` sentence, adding a comment, or
 reordering the file keeps the approval it already earned. `[limits]` is not
@@ -577,6 +577,19 @@ Import interface contract: the `cli` world exports `wasi:cli/run@0.2.12` and imp
 The `reason` field is required. Consent text uses it directly: the reason string, followed by "This lets it run as a command with your terminal's arguments, input and output."
 
 On denial: the refusal is **at link time**, not a runtime "denied". A manifest that declares the `cli` world without `[capabilities.cli]` fails to load with `cannot link extension: the `cli` world's WASI command imports are refused: the manifest does not grant the `cli` capability`, before the component is instantiated, so a half-allowed command never runs. (wasmtime-wasi links the WASI CLI interfaces for every component because Rust's `wasm32-wasip2` standard library imports them; the host's load gate is what refuses the `cli` world by capability.) Nothing the `cli` capability grants covers filesystem, process, network or environment access - those remain their own capabilities.
+
+### stream-guard
+
+Grants the right to inspect the live model stream and cancel it with a corrective reminder when one of the extension's rules matches (gh #194). The world is opt-in (`worlds = ["hooks-stream-guard"]`); a manifest that declares the world without this grant is refused at link time, naming the capability and `[capabilities.stream-guard]`, before any store or instantiation.
+
+```toml
+[capabilities.stream-guard]
+reason = "Inspects streaming replies and cancels a rule violation with a corrective reminder."
+```
+
+Import interface: `lca:host/fs`, `lca:host/log` and `lca:host/trust` (all already used by other worlds; the trust import is always granted and lets the guard keep untrusted project rules inactive). The world exports `hook-stream-guard.check-text(tail, window-dropped) -> verdict` where `verdict` is `continue` or `trip { rule-id, reminder }`. The host calls it for each text delta with a bounded tail of the stream ending at the newest delta; `trip` cancels the stream before the turn completes, emits a notice naming the rule id (and the reminder, never matched stream text), records an extension event, and queues the reminder as a follow-up for the next turn. The partial text already streamed stays in the transcript; the turn ends with the `cancelled` stop reason. A malformed answer, trap, error, timeout or slow guest is skipped for the remainder of that stream with one notice and the stream continues; the zero-guard case adds no per-delta await.
+
+On denial: the world is refused at load by name, so an ungranted extension can never intercept or cancel a live stream. Consent line: the author's reason followed by "This lets it inspect the live model stream and cancel it with a corrective reminder when one of its rules matches."
 
 ### session-control
 

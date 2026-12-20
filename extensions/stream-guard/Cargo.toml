@@ -1,6 +1,6 @@
 [package]
 name = "stream-guard"
-description = "Time-traveling stream rules: regex guardrails over streaming deltas, observe-only (gh #194)."
+description = "Time-traveling stream rules: regex guardrails over streaming deltas with live interception (gh #194)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

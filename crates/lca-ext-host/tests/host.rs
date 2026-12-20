@@ -332,6 +332,7 @@ fn manifest_parses_identity_fields() {
             "hooks-tool-call".to_string(),
             "hooks-tool-result".to_string(),
             "hooks-stream".to_string(),
+            "hooks-stream-guard".to_string(),
             "hooks-settle".to_string(),
             "hooks-compaction".to_string(),
             "hooks-cache".to_string(),

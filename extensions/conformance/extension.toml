@@ -1,7 +1,7 @@
 name = "conformance"
 version = "0.1.0"
 abi = "0.7"
-worlds = ["tool", "tool-catalog", "command", "hooks", "hooks-message", "hooks-tool-call", "hooks-tool-result", "hooks-stream", "hooks-settle", "hooks-compaction", "hooks-cache", "hooks-trust", "provider", "compaction", "context-transform", "ui", "tool-renderer", "serve-http", "editor-component", "autocomplete-trigger"]
+worlds = ["tool", "tool-catalog", "command", "hooks", "hooks-message", "hooks-tool-call", "hooks-tool-result", "hooks-stream", "hooks-stream-guard", "hooks-settle", "hooks-compaction", "hooks-cache", "hooks-trust", "provider", "compaction", "context-transform", "ui", "tool-renderer", "serve-http", "editor-component", "autocomplete-trigger"]
 description = "ABI conformance probe covering every world, import, and denied path."
 license = "Apache-2.0"
 
@@ -57,3 +57,6 @@ reason = "Answers probe requests so the inbound HTTP path is exercised in both d
 
 [capabilities."autocomplete.trigger"]
 reason = "Completes tokens in the prompt editor so the autocomplete-trigger seam is exercised in both delivery modes."
+
+[capabilities.stream-guard]
+reason = "Answers the live stream-guard seam so it is exercised in both delivery modes."

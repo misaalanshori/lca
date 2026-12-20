@@ -368,6 +368,28 @@ async fn the_new_hooks_agree_across_modes() {
         .await
         .expect("native stream");
 
+    // Gh #194: the live stream-guard verdict agrees across modes for a clean
+    // tail and for the marker tail that trips.
+    for tail in ["clean prose", "the conformance-stream-trip marker"] {
+        assert_eq!(
+            wasm.stream_guard_check(tail, false).await.expect("wasm"),
+            native
+                .stream_guard_check(tail, false)
+                .await
+                .expect("native"),
+            "stream-guard verdict diverges for {tail:?}"
+        );
+    }
+    assert_eq!(
+        wasm.stream_guard_check("the conformance-stream-trip marker", false)
+            .await
+            .expect("wasm"),
+        lca_protocol::StreamGuardVerdict::Trip(lca_protocol::StreamGuardTrip {
+            rule_id: "conformance-rule".to_string(),
+            reminder: "conformance course correction".to_string(),
+        })
+    );
+
     // Cache votes decline the marked model; trust votes decide the
     // marked paths and fall through everywhere else.
     for model in ["m", "model-no-warm"] {

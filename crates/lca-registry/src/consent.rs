@@ -136,7 +136,8 @@ pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
                 | "completion"
                 | "cli"
                 | "session-control"
-                | "autocomplete.trigger" => {
+                | "autocomplete.trigger"
+                | "stream-guard" => {
                     facts.insert(format!("capability:{name}"));
                 }
                 // An unknown capability keeps its canonical value, so any
@@ -392,6 +393,10 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
             )),
             "autocomplete.trigger" => lines.push(format!(
                 "{} This lets it complete suggestions in the prompt editor when you type one of its trigger prefixes, and read the text after that prefix.",
+                reason(value, "reason")
+            )),
+            "stream-guard" => lines.push(format!(
+                "{} This lets it inspect the live model stream and cancel it with a corrective reminder when one of its rules matches.",
                 reason(value, "reason")
             )),
             other => {

@@ -569,6 +569,12 @@ impl Capabilities {
         &self.name
     }
 
+    /// Whether the manifest granted the live stream-guard capability
+    /// (gh #194). A native handle checks this before intercepting a stream.
+    pub fn stream_guard_granted(&self) -> bool {
+        self.grants.stream_guard
+    }
+
     /// Every recorded refusal (FR-EXT-9's data).
     pub fn denials(&self) -> Vec<Denial> {
         lock(&self.denials).clone()

@@ -86,6 +86,10 @@ pub(super) struct InstanceCache {
         Store<HostState>,
         lca_ext_abi::host::hooks_stream::HooksStream,
     )>,
+    hooks_stream_guard: Option<(
+        Store<HostState>,
+        lca_ext_abi::host::hooks_stream_guard::HooksStreamGuard,
+    )>,
     hooks_settle: Option<(
         Store<HostState>,
         lca_ext_abi::host::hooks_settle::HooksSettle,
@@ -265,6 +269,14 @@ impl Inner {
         hooks_stream,
         lca_ext_abi::host::hooks_stream::HooksStream,
         CallError::InvalidArguments("no hooks-stream world".into())
+    );
+    cached_world!(
+        hooks_stream_guard,
+        checkout_hooks_stream_guard,
+        checkin_hooks_stream_guard,
+        hooks_stream_guard,
+        lca_ext_abi::host::hooks_stream_guard::HooksStreamGuard,
+        CallError::InvalidArguments("no hooks-stream-guard world".into())
     );
     cached_world!(
         hooks_settle,

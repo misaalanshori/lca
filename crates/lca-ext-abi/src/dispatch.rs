@@ -270,6 +270,19 @@ pub trait ExtensionDispatch: Send + Sync {
         Box::pin(std::future::ready(Ok(())))
     }
 
+    /// Live stream-guard verdict (`hooks-stream-guard` world, gh #194):
+    /// the host passes the bounded text tail and asks whether to continue or
+    /// trip a rule. The default continues.
+    fn stream_guard_check<'a>(
+        &'a self,
+        _tail: &'a str,
+        _window_dropped: bool,
+    ) -> DispatchFuture<'a, Result<lca_protocol::StreamGuardVerdict, DispatchError>> {
+        Box::pin(std::future::ready(Ok(
+            lca_protocol::StreamGuardVerdict::Continue,
+        )))
+    }
+
     /// Actionable turn end (`hooks-settle` world, gh #45). The
     /// default settles.
     fn on_turn_end(

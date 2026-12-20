@@ -144,9 +144,20 @@ fn the_command_lists_and_probes() {
 #[test]
 fn manifest_grants_match_the_manifest() {
     let manifest = stream_guard::MANIFEST;
-    assert!(manifest.contains("worlds = [\"tool\"]"), "{manifest}");
+    assert!(
+        manifest.contains("worlds = [\"tool\", \"hooks-stream-guard\"]"),
+        "{manifest}"
+    );
     let grants = stream_guard::manifest_grants();
     assert_eq!(grants.fs.len(), 2, "workspace + private, read only");
+    assert!(
+        grants.stream_guard,
+        "the declared live stream-guard capability is in the native grants"
+    );
+    assert!(
+        manifest.contains("[capabilities.stream-guard]"),
+        "{manifest}"
+    );
     assert!(
         manifest.contains("regions = [\"status-line\"]"),
         "{manifest}"
@@ -622,4 +633,52 @@ fn the_status_badge_clears_at_the_next_turn() {
         "the next turn starts with a clean status line"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------------------
+// Gh #194: the stateless live tail scan
+// ---------------------------------------------------------------------------
+
+// Verifies: gh #194 - the live guard scans a host-supplied tail without
+// carrying a window, so a pattern spanning two deltas is found when the host
+// concatenates them, and rule order picks the first match.
+#[test]
+fn the_stateless_tail_scan_finds_split_patterns_and_honors_rule_order() {
+    let rules = rules();
+    assert!(stream_guard::scan_tail(&rules, "let x = opt.", false).is_none());
+    let hit = stream_guard::scan_tail(&rules, "let x = opt.unwrap();", false)
+        .expect("the concatenated tail matches");
+    assert_eq!(hit.rule, "no-unwrap");
+    let ordered = parse_rules_toml(
+        r#"
+[[rule]]
+id = "first"
+pattern = 'forbidden'
+reminder = "one"
+[[rule]]
+id = "second"
+pattern = 'forbidden'
+reminder = "two"
+"#,
+    )
+    .expect("parse");
+    let hit = stream_guard::scan_tail(&ordered, "forbidden", false).expect("hit");
+    assert_eq!(hit.rule, "first", "first rule in order wins");
+}
+
+// Verifies: gh #194 - a dropped window front is not the stream start: `^`
+// matches only at offset 0 when `window-dropped` is false.
+#[test]
+fn the_stateless_tail_scan_respects_the_dropped_front() {
+    let rules =
+        parse_rules_toml("[[rule]]\nid = \"anchored\"\npattern = '^SECRET'\nreminder = \"r\"\n")
+            .expect("parse");
+    assert!(
+        stream_guard::scan_tail(&rules, "SECRET", false).is_some(),
+        "the stream's start still matches"
+    );
+    assert!(
+        stream_guard::scan_tail(&rules, "SECRET tail", true).is_none(),
+        "a trimmed tail's offset 0 is not the stream's start"
+    );
 }

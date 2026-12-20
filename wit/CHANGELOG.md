@@ -2,8 +2,9 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #223 (below) adds
-`delete` to the `fs` import, gh #135 (below) adds the
+The interface changes on this line, newest first: gh #194 (below) adds
+the `hooks-stream-guard` world and the `stream-guard` capability, gh #223
+(below) adds `delete` to the `fs` import, gh #135 (below) adds the
 `session-control` capability and world, gh #407 §4.4 (below) adds the
 `editor-component` world, gh #407 §4.4 (below) adds the `tool-renderer` world,
 gh #407 §4.4 (below) gives
@@ -19,6 +20,42 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #194: the `hooks-stream-guard` world
+
+A new opt-in world, `hooks-stream-guard` (`wit/world-hooks-stream-guard.wit`),
+lets an extension answer a per-delta verdict on a live provider stream without
+changing the observe-only `hooks-stream` world. It imports the always-granted
+`log`, `fs` and `trust` interfaces and exports:
+
+```wit
+interface hook-stream-guard {
+  record trigger { rule-id: string, reminder: string }
+  variant verdict { continue, trip(trigger) }
+  check-text: func(tail: string, window-dropped: bool) -> verdict;
+}
+```
+
+The host passes a bounded tail ending with the newest text delta; `trip` cancels
+the stream before the turn completes, emits a notice naming `rule-id` and queues
+`reminder` as a follow-up for the next turn. The manifest schema gains
+`hooks-stream-guard` in `worlds` and the opt-in flag capability
+`[capabilities.stream-guard]` with a required `reason`; a manifest declaring the
+world without the grant is refused at link time naming the capability and how to
+grant it. A **new world is additive**: every component built against `@0.7.0`
+keeps loading unchanged, and only a guest that opts into
+`worlds = ["hooks-stream-guard"]` rebuilds. `conformance` implements the world in
+both delivery modes and its committed fixture is rebuilt. The line stays 0.7, so
+`lca 0.7.x` keeps shipping `abi 0.7`.
+
+**What an author must do.** Nothing to keep loading. To intercept live streams:
+declare `hooks-stream-guard` in `worlds` (beside the world you are invoked
+through, e.g. `worlds = ["tool", "hooks-stream-guard"]`), add
+`[capabilities.stream-guard]` with a `reason`, map `"lca:host/log@0.7.0":
+generate`, `"lca:host/fs@0.7.0": generate` and `"lca:host/trust@0.7.0":
+generate` in the `wit_bindgen::generate!` block, and export
+`hook-stream-guard.check-text`. The line stays 0.7, so `lca 0.7.x` keeps
+shipping `abi 0.7`.
 
 ### gh #224: the hooks world gains fs/log/session-turns; session-turns gains session-id
 

@@ -99,6 +99,11 @@ pub mod hooks_stream {
     wasmtime::component::bindgen!({ path: "../../wit", world: "hooks-stream" });
 }
 
+/// The `hooks-stream-guard` world (gh #194): live stream interception.
+pub mod hooks_stream_guard {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "hooks-stream-guard" });
+}
+
 /// The `hooks-settle` world (gh #45): actionable settle.
 pub mod hooks_settle {
     wasmtime::component::bindgen!({ path: "../../wit", world: "hooks-settle" });

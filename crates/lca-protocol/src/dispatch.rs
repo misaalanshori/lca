@@ -189,6 +189,24 @@ pub struct SettleDecision {
     pub continue_once: bool,
 }
 
+/// One live stream guard's matched rule (`hooks-stream-guard` world, gh #194).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamGuardTrip {
+    /// The rule id the notice names.
+    pub rule_id: String,
+    /// The corrective reminder queued for the next turn.
+    pub reminder: String,
+}
+
+/// A live stream guard's verdict on the current text tail (gh #194).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamGuardVerdict {
+    /// Keep the stream running.
+    Continue,
+    /// Stop the stream and queue the reminder.
+    Trip(StreamGuardTrip),
+}
+
 /// A `session_before_compact` handler's veto (gh #45): allow compacts
 /// as planned, deny cancels this compaction with the reason.
 #[derive(Debug, Clone, PartialEq)]

@@ -124,6 +124,19 @@ impl ExtHost {
                     .to_string(),
             ));
         }
+        // Gh #194: the live stream-guard world can stop a model stream and
+        // queue a reminder into the next turn, so a manifest that declares the
+        // world without granting `[capabilities.stream-guard]` is refused at
+        // link time, naming the capability and how to grant it.
+        if declared.contains(&lca_ext_abi::World::HooksStreamGuard) && !manifest.stream_guard {
+            return Err(LoadError::Link(
+                "the `hooks-stream-guard` world is refused: the manifest does not grant the \
+                 `stream-guard` capability. Add `[capabilities.stream-guard]` with a \
+                 `reason` to let this extension inspect the live model stream and cancel it \
+                 with a corrective reminder when one of its rules matches."
+                    .to_string(),
+            ));
+        }
         // Resource limits come from the manifest, clamped to the
         // host's maxima (flows.md); a manifest without `limits` gets
         // the host's own values (the hints are optional).
@@ -254,6 +267,12 @@ impl ExtHost {
             &manifest.worlds,
             "hooks-stream",
             lca_ext_abi::host::hooks_stream::HooksStreamPre::new,
+        )?;
+        let hooks_stream_guard = Self::hooks_pre(
+            &pre,
+            &manifest.worlds,
+            "hooks-stream-guard",
+            lca_ext_abi::host::hooks_stream_guard::HooksStreamGuardPre::new,
         )?;
         let hooks_settle = Self::hooks_pre(
             &pre,
@@ -389,6 +408,8 @@ impl ExtHost {
                 hooks_tool_call,
                 hooks_tool_result,
                 hooks_stream,
+                hooks_stream_guard,
+                stream_guard_granted: manifest.stream_guard,
                 hooks_settle,
                 hooks_compaction,
                 hooks_cache,

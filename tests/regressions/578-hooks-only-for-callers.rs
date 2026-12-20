@@ -350,6 +350,7 @@ fn the_reference_ui_extension_implements_no_hook() {
 /// belongs beside that caller, not on a public surface.
 const WORLD_EXPORTS: &[(&str, &[&str])] = &[
     ("ui", &["render", "interaction"]),
+    ("hooks-stream-guard", &["hook-stream-guard"]),
     (
         "hooks",
         &[

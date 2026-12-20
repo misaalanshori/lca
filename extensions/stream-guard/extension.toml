@@ -1,12 +1,15 @@
 name = "stream-guard"
 version = "0.1.0"
 abi = "0.7"
-worlds = ["tool"]
-description = "Time-traveling stream rule guard: scan text against regex guardrails."
+worlds = ["tool", "hooks-stream-guard"]
+description = "Time-traveling stream rule guard: scan text and intercept live streams with regex guardrails."
 
 [capabilities.fs]
 workspace = "read"
 private = "read"
+
+[capabilities.stream-guard]
+reason = "Inspects streaming replies and cancels a rule violation with a corrective reminder."
 
 [capabilities.ui]
 regions = ["status-line"]

@@ -1,0 +1,44 @@
+package lca:ext@0.7.0;
+
+/// The `hooks-stream-guard` world (gh #194): live mid-stream interception.
+///
+/// The host calls `check-text` for each text delta as it arrives, passing a
+/// bounded tail of the stream so far. The guest answers `continue` or `trip`
+/// with the matched rule's id and corrective reminder. A trip cancels the
+/// stream before the turn completes and queues the reminder as a follow-up for
+/// the next turn. The existing `hooks-stream` world stays observe-only and
+/// post-close.
+///
+/// Opt-in: declare the world in the manifest and grant
+/// `[capabilities.stream-guard]` with a reason. A manifest that declares the
+/// world without the grant is refused at link time. The world imports `fs` and
+/// `trust` so a guard can read its rule files behind the project-trust gate.
+world hooks-stream-guard {
+  import lca:host/log@0.7.0;
+  import lca:host/fs@0.7.0;
+  import lca:host/trust@0.7.0;
+  export hook-stream-guard;
+}
+
+interface hook-stream-guard {
+  /// One matched rule's corrective instruction.
+  record trigger {
+    /// The rule id named in the notice.
+    rule-id: string,
+    /// The reminder queued for the next turn.
+    reminder: string,
+  }
+
+  /// What the live guard decides for the current tail.
+  variant verdict {
+    /// Keep streaming.
+    continue,
+    /// Stop the stream and queue `trigger.reminder`.
+    trip(trigger),
+  }
+
+  /// Consult the guard for the stream's bounded text tail, ending with the
+  /// newest delta. `window-dropped` is true once older text was trimmed from
+  /// the front, meaning the tail no longer begins at the stream's start.
+  check-text: func(tail: string, window-dropped: bool) -> verdict;
+}

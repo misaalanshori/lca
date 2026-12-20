@@ -48,6 +48,7 @@
           "hooks-tool-call",
           "hooks-tool-result",
           "hooks-stream",
+          "hooks-stream-guard",
           "hooks-settle",
           "hooks-compaction",
           "hooks-cache",
@@ -135,6 +136,9 @@
         },
         "autocomplete.trigger": {
           "$ref": "#/$defs/autocompleteTriggerCapability"
+        },
+        "stream-guard": {
+          "$ref": "#/$defs/streamGuardCapability"
         }
       }
     },
@@ -453,6 +457,22 @@
     "autocompleteTriggerCapability": {
       "type": "object",
       "description": "The right for an extension to own trigger prefixes in the prompt editor and answer completion queries (gh #408). The host reads the prefixes from the extension's `autocomplete-trigger` world when it builds the editor's completion chain, then asks `query(prefix, token)` when the user types a token starting with one of them. Each prefix is one or more non-whitespace characters, never `/` or `@` or a prefix starting with either; longest-prefix-first wins. Rows cross as structured {value, label, description} records, are capped and time-boxed by the host, and render in the one existing popup tagged with the extension's name. The guest sees the token typed after its prefix; every key and the popup lifecycle stay the host's.",
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
+          "minLength": 10,
+          "maxLength": 200
+        }
+      }
+    },
+    "streamGuardCapability": {
+      "type": "object",
+      "description": "The right to inspect the live model stream and cancel it with a corrective reminder when a rule matches (gh #194). The host consults the extension's `hooks-stream-guard` world for each text delta with a bounded tail of the stream so far; `continue` leaves the stream alone, and `trip { rule-id, reminder }` stops the stream before the turn completes, emits a notice naming the rule, and queues the reminder as a follow-up for the next turn. A manifest that declares the `hooks-stream-guard` world without this grant is refused at link time, naming the capability and how to grant it.",
       "required": [
         "reason"
       ],

@@ -42,8 +42,8 @@ pub use autocomplete::{MAX_TRIGGER_ROWS, TriggerRefusal, validate_trigger};
 pub use capability::CapabilityError;
 pub use dispatch::{
     AutocompleteRow, CommandEffect, CommandSpec, CompactVerdict, Completion, DispatchError,
-    HookAction, PostToolObservation, SettleDecision, ToolCallPatch, ToolReplacement,
-    ToolResultPatch, TrustVote,
+    HookAction, PostToolObservation, SettleDecision, StreamGuardTrip, StreamGuardVerdict,
+    ToolCallPatch, ToolReplacement, ToolResultPatch, TrustVote,
 };
 pub use fleet::{Fleet, FleetStatus, FleetToolCall, FleetTotals, FleetWorker, SharedFleet};
 pub use format::format_cost;

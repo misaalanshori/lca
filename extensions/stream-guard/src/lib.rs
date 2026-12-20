@@ -1,11 +1,8 @@
-//! Time-traveling stream rules, observe-only (gh #194): regex rules
-//! scan the provider's streaming deltas; a match fires telemetry,
-//! never steering. The hooks-stream contract is post-close
-//! observation ("observation never steers or stalls a live stream"),
-//! so mid-token cancellation and steer-queue reminder injection wait
-//! on a host affordance that does not exist yet — the code marks the
-//! SEAM, and the matcher below is the half that survives unchanged
-//! when it lands.
+//! Time-traveling stream rules (gh #194): regex rules scan the provider's
+//! streaming deltas. The `hooks-stream` world stays observe-only after close;
+//! the `hooks-stream-guard` world is the live surface where a matching tail
+//! answers `trip { rule-id, reminder }` so the host cancels the stream and
+//! queues the reminder as a follow-up for the next turn.
 //!
 //! Rules live in `rules.toml`, project before global:
 //! `.lca/extensions/stream-guard/rules.toml` under the `workspace`
@@ -48,6 +45,7 @@ pub fn manifest_grants() -> lca_tools::CapabilityGrants {
             ScopeGrant::parse("private", FsMode::Read).expect("the manifest's own scope parses"),
         ],
         fs_declared: true,
+        stream_guard: true,
         ..Default::default()
     }
 }
@@ -224,6 +222,21 @@ impl Scanner {
             return Vec::new();
         }
         self.window.push_str(data);
+        let matches = self.scan_window();
+        let dropped = self.trim_window();
+        if dropped > 0 {
+            self.dropped += dropped;
+            // Every cursor moves back by what the window dropped, so an offset
+            // keeps meaning "this far into the text I have read".
+            for cursor in &mut self.scanned {
+                *cursor = cursor.saturating_sub(dropped);
+            }
+        }
+        matches
+    }
+
+    /// Scan the current window from every rule's cursor, in rule order.
+    fn scan_window(&mut self) -> Vec<Match> {
         let mut matches = Vec::new();
         for (index, rule) in self.rules.iter().enumerate() {
             let mut from = self.scanned[index].min(self.window.len());
@@ -253,15 +266,6 @@ impl Scanner {
             // The cursor is the end of the last reported span; the text before it
             // has been examined and must not report again (gh #300).
             self.scanned[index] = from.min(self.window.len());
-        }
-        let dropped = self.trim_window();
-        if dropped > 0 {
-            self.dropped += dropped;
-            // Every cursor moves back by what the window dropped, so an offset
-            // keeps meaning "this far into the text I have read".
-            for cursor in &mut self.scanned {
-                *cursor = cursor.saturating_sub(dropped);
-            }
         }
         matches
     }
@@ -296,6 +300,22 @@ impl Scanner {
     pub fn buffered(&self) -> usize {
         self.window.len()
     }
+}
+
+/// Stateless live consultation over a host-supplied stream tail (gh #194).
+/// `window_dropped` means the tail no longer starts at the stream's start, so
+/// `^`/`\A` cannot match at offset 0; returns the first rule in rule order.
+pub fn scan_tail(rules: &[Rule], tail: &str, window_dropped: bool) -> Option<Match> {
+    if rules.is_empty() || tail.is_empty() {
+        return None;
+    }
+    let mut scanner = Scanner {
+        rules: rules.to_vec(),
+        window: tail.to_string(),
+        scanned: vec![0; rules.len()],
+        dropped: usize::from(window_dropped),
+    };
+    scanner.scan_window().into_iter().next()
 }
 
 /// The status-line widget for the last fired rule, or nothing before
@@ -439,6 +459,7 @@ mod native {
                 World::Tool,
                 World::Hooks,
                 World::HooksStream,
+                World::HooksStreamGuard,
                 World::Command,
                 World::Ui,
             ]
@@ -592,11 +613,34 @@ mod native {
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner()) = Some(hit.rule.clone());
             }
-            // SEAM (gh #194): observation only. A cancellation plus
-            // steer-queue reminder needs a host affordance the
-            // hooks-stream contract deliberately withholds; when it
-            // exists, this is where the match fires it.
+            // Observation only: the live verdict rides `stream_guard_check`.
             Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn stream_guard_check<'a>(
+            &'a self,
+            tail: &'a str,
+            window_dropped: bool,
+        ) -> DispatchFuture<'a, Result<lca_protocol::StreamGuardVerdict, DispatchError>> {
+            if !self.cap.stream_guard_granted() {
+                return Box::pin(std::future::ready(Ok(
+                    lca_protocol::StreamGuardVerdict::Continue,
+                )));
+            }
+            let verdict = match scan_tail(&self.rules, tail, window_dropped) {
+                Some(hit) => {
+                    *self
+                        .last_match
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner()) = Some(hit.rule.clone());
+                    lca_protocol::StreamGuardVerdict::Trip(lca_protocol::StreamGuardTrip {
+                        rule_id: hit.rule,
+                        reminder: hit.reminder,
+                    })
+                }
+                None => lca_protocol::StreamGuardVerdict::Continue,
+            };
+            Box::pin(std::future::ready(Ok(verdict)))
         }
 
         fn ui_regions(&self) -> Vec<String> {
@@ -624,17 +668,14 @@ mod native {
 pub use native::StreamGuard;
 
 // ---------------------------------------------------------------------------
-// WASM delivery mode: the `guard-scan` tool.
+// WASM delivery mode: the `guard-scan` tool and the live stream guard.
 //
-// Only the `tool` (and `context-transform`) worlds import the `fs`
-// capability — `hooks-stream`, `command`, and `ui` guests cannot
-// read `rules.toml` at all. So the WASM component serves the tool
-// world, where every call re-reads the rules behind the shared
-// matcher: the model (or a scripted tool call) scans any text
-// against the user's rules. The stream-observe, probe-command, and
-// status halves are native-only for exactly this reason; the
-// manifest below is the WASM install contract (one component, one
-// servable world), while the native handle additionally wires the
+// Both worlds import `fs`; the live `hooks-stream-guard` world also imports
+// `trust`, so the WASM component serves the tool (every call re-reads the
+// rules behind the shared matcher) and the live guard (rules cached per guest
+// instance, keyed by the live trust answer). The observe-only `hooks-stream`,
+// probe-command, and status halves remain native-only; the manifest below is
+// the WASM install contract, while the native handle additionally wires the
 // worlds the sandbox cannot feed.
 // ---------------------------------------------------------------------------
 
@@ -753,4 +794,73 @@ mod wasm_mode {
     }
 
     export_guard_tool!(GuardTool);
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)] // generated wit-bindgen export shims
+mod stream_guard_world {
+    wit_bindgen::generate!({
+        path: "../../wit",
+        world: "hooks-stream-guard",
+        export_macro_name: "export_hooks_stream_guard",
+        with: {
+            "lca:host/log@0.7.0": generate,
+            "lca:host/fs@0.7.0": generate,
+            "lca:host/trust@0.7.0": generate,
+        },
+    });
+
+    use exports::lca::ext::hook_stream_guard::{Guest, Trigger, Verdict};
+    use lca::host::{fs, trust};
+    use std::sync::Mutex;
+
+    struct GuardFs;
+
+    impl super::FsView for GuardFs {
+        fn read(
+            &self,
+            scope: &str,
+            path: &str,
+        ) -> Result<Option<String>, lca_protocol::CapabilityError> {
+            match fs::read(scope, path) {
+                Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+                Err(_) => Ok(None),
+            }
+        }
+    }
+
+    /// Rules cached for the lifetime of this guest instance, keyed by the
+    /// live project-trust answer so `/trust` mid-session reloads them.
+    static RULES: Mutex<Option<(bool, Vec<super::Rule>)>> = Mutex::new(None);
+
+    pub struct StreamGuardComponent;
+
+    impl Guest for StreamGuardComponent {
+        fn check_text(tail: String, window_dropped: bool) -> Verdict {
+            let trusted = trust::project_trusted();
+            let rules = {
+                let mut cache = RULES.lock().unwrap_or_else(|poison| poison.into_inner());
+                if cache.as_ref().is_none_or(|(known, _)| *known != trusted) {
+                    let (loaded, warnings) = super::load_rules(&GuardFs, trusted);
+                    for warning in warnings {
+                        lca::host::log::warn(&warning);
+                    }
+                    *cache = Some((trusted, loaded));
+                }
+                cache
+                    .as_ref()
+                    .map(|(_, rules)| rules.clone())
+                    .unwrap_or_default()
+            };
+            match super::scan_tail(&rules, &tail, window_dropped) {
+                Some(hit) => Verdict::Trip(Trigger {
+                    rule_id: hit.rule,
+                    reminder: hit.reminder,
+                }),
+                None => Verdict::Continue,
+            }
+        }
+    }
+
+    export_hooks_stream_guard!(StreamGuardComponent);
 }

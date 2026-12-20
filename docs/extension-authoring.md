@@ -290,6 +290,7 @@ fix. The vocabulary is:
 | `hooks-tool-call` | mutate or block tool calls compositionally |
 | `hooks-tool-result` | mutate tool results compositionally |
 | `hooks-stream` | observe normalized provider stream events |
+| `hooks-stream-guard` | live mid-stream rule interception (gh #194) |
 | `hooks-settle` | append entries and continue once before settling |
 | `hooks-compaction` | veto compaction, observe its failure |
 | `hooks-cache` | vote on prompt-cache warming |
@@ -923,6 +924,25 @@ query: func(prefix: string, token: string) -> result<list<row>, string>;
 The query runs off the UI thread and is superseded by the next keystroke: a result from an older query (rows, a refusal, or a timeout) is dropped by a generation check and never painted over newer text. The host gives a query a hard budget (3 seconds) and caps the rows at 20; an answer over the cap is refused as one dim `(unavailable)` row naming the count, and a slow query becomes the same one row saying the query took too long. Your own `err(reason)` is rendered verbatim as that one dim row, never a modal. Rows map to the popup's structured item (`value`, `label`, `description`) with the origin tag `[extension: <your extension name>]` supplied by the host; accepting a row inserts `value` verbatim and closes the popup (a trigger row is not a file, so no trailing space is appended), and `Escape` dismisses without editing. The guest never sees raw keystrokes and never draws the popup: the window cap (`ui.autocomplete_max_visible`), column truncation, provenance tag and key choreography stay the host's. A manifest that declares the world without `[capabilities."autocomplete.trigger"]` is refused at link time naming the capability and how to grant it; the consent line says the extension can complete suggestions when you type one of its trigger prefixes and read the text after that prefix. `conformance` is the reference guest in both delivery modes.
 
 If an extension claims a prefix a first-party trigger already owns (for example `#`, whose built-in provider completes `gh` issue numbers), the extension's registration replaces it because it is registered after the built-in provider; `/` and `@` can never be replaced.
+
+**Live stream guards (`hooks-stream-guard`, gh #194).** The `hooks-stream` world stays observe-only and post-close. A guard that needs to stop a stream mid-token instead declares the opt-in `hooks-stream-guard` world and grants `[capabilities.stream-guard]` with a required `reason`:
+
+```toml
+worlds = ["tool", "hooks-stream-guard"]
+
+[capabilities.stream-guard]
+reason = "Inspects streaming replies and cancels a rule violation with a corrective reminder."
+```
+
+The world imports `lca:host/log`, `lca:host/fs` and `lca:host/trust`, and exports `hook-stream-guard.check-text`:
+
+```wit
+record trigger { rule-id: string, reminder: string }
+variant verdict { continue, trip(trigger) }
+check-text: func(tail: string, window-dropped: bool) -> verdict;
+```
+
+The host calls `check-text` **only for text deltas** when at least one enabled extension declares the world, passing a bounded tail of the stream ending with the newest delta (`window-dropped` is true once older text was trimmed, so `^`/`\A` know the tail no longer starts at the stream's start). `continue` leaves the stream running; `trip` cancels the provider stream before the turn completes, emits a visible notice naming `rule-id` (and the rule's reminder, never the matched text), and queues `reminder` as a **follow-up** in the existing steer/follow-up queue so the next turn's request carries it. The trip returns the same terminal shape as a user cancel (`cancelled` stop reason, partial text already emitted kept), and the notice/telemetry is recorded as an extension event plus a session record. A failing, trapped, slow or invalid guard is skipped for the rest of that stream with one notice and the stream continues; the host bounds each consult (200 ms, under the extension's own per-call fuel budget and turn-scoped cancellation) and stops consulting a guard after its first failure. With no guard registered, the loop pays one registry scan per attempt and no per-delta await. A manifest that declares the world without `[capabilities.stream-guard]` is refused at link time naming the world, capability and how to grant it; a project's `rules.toml` is loaded only when `lca:host/trust` says the folder is trusted.
 
 The `compaction` world replaces an old range of session records with a summary when the host decides usage has crossed a threshold, or when the user runs a manual compact command. It exports a single `compact` function taking the candidate record range and returning a summary; the host writes the result as a durable record, and every later read of the session uses it without recomputing anything. A mechanical strategy, dropping the oldest turns or keeping only errored tool results, needs no capability beyond what it already reads through `fs` or the session state the host passes in. A strategy that summarizes with a model needs `completion`. An extension implementing `compaction` typically also implements `command`, for the manual trigger. See ADR-0015.
 

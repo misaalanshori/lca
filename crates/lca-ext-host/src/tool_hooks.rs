@@ -759,6 +759,42 @@ pub(super) fn stream_event_work(
     Ok(())
 }
 
+/// One live stream-guard consult (`hooks-stream-guard` world, gh #194).
+///
+/// A guest answer is data; an empty rule id or reminder is refused as an
+/// invalid answer (the caller treats that as a failing guard and fails open).
+pub(super) fn stream_guard_work(
+    inner: &Inner,
+    tail: &str,
+    window_dropped: bool,
+) -> Result<lca_protocol::StreamGuardVerdict, CallError> {
+    if inner.hooks_stream_guard.is_none() {
+        return Ok(lca_protocol::StreamGuardVerdict::Continue);
+    }
+    let (mut store, instance) = inner.checkout_hooks_stream_guard(CallKind::Turn)?;
+    let verdict = instance
+        .lca_ext_hook_stream_guard()
+        .call_check_text(&mut store, tail, window_dropped)
+        .map_err(|err| inner.classify(err))?;
+    inner.checkin_hooks_stream_guard(store, instance);
+    use lca_ext_abi::host::hooks_stream_guard::exports::lca::ext::hook_stream_guard::Verdict as Wit;
+    Ok(match verdict {
+        Wit::Continue => lca_protocol::StreamGuardVerdict::Continue,
+        Wit::Trip(trigger) => {
+            let rule_id = trigger.rule_id.trim();
+            if rule_id.is_empty() || trigger.reminder.trim().is_empty() {
+                return Err(CallError::InvalidArguments(
+                    "a stream guard trip needs a non-empty rule id and reminder".to_string(),
+                ));
+            }
+            lca_protocol::StreamGuardVerdict::Trip(lca_protocol::StreamGuardTrip {
+                rule_id: rule_id.to_string(),
+                reminder: trigger.reminder,
+            })
+        }
+    })
+}
+
 fn map_settle(
     out: lca_ext_abi::host::hooks_settle::exports::lca::ext::hook_turn_end::SettleDecision,
 ) -> lca_protocol::SettleDecision {

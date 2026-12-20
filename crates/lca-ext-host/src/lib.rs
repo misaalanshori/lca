@@ -39,6 +39,7 @@ use lca_ext_abi::host::autocomplete_trigger::AutocompleteTriggerPre;
 use lca_ext_abi::host::compaction::CompactionPre;
 use lca_ext_abi::host::context_transform::ContextTransformPre;
 use lca_ext_abi::host::editor_component::EditorComponentPre;
+use lca_ext_abi::host::hooks_stream_guard::HooksStreamGuardPre;
 use lca_ext_abi::host::provider::ProviderPre;
 use lca_ext_abi::host::tool::{Tool, ToolPre};
 use lca_ext_abi::host::tool_renderer::ToolRendererPre;
@@ -433,6 +434,11 @@ struct Inner {
     hooks_tool_call: Option<lca_ext_abi::host::hooks_tool_call::HooksToolCallPre<HostState>>,
     hooks_tool_result: Option<lca_ext_abi::host::hooks_tool_result::HooksToolResultPre<HostState>>,
     hooks_stream: Option<lca_ext_abi::host::hooks_stream::HooksStreamPre<HostState>>,
+    /// The `hooks-stream-guard` world (gh #194), instantiated when declared.
+    hooks_stream_guard: Option<HooksStreamGuardPre<HostState>>,
+    /// The manifest granted the live stream-guard capability
+    /// (`capabilities.stream-guard`, gh #194); the world alone is not enough.
+    stream_guard_granted: bool,
     hooks_settle: Option<lca_ext_abi::host::hooks_settle::HooksSettlePre<HostState>>,
     hooks_compaction: Option<lca_ext_abi::host::hooks_compaction::HooksCompactionPre<HostState>>,
     hooks_cache: Option<lca_ext_abi::host::hooks_cache::HooksCachePre<HostState>>,

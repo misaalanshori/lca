@@ -97,6 +97,11 @@ pub struct Manifest {
     /// types one of its trigger prefixes. The world is opt-in too; a manifest
     /// that declares the world without this grant is refused at link time.
     pub autocomplete_trigger: bool,
+    /// The `stream-guard` capability was declared (`capabilities.stream-guard`,
+    /// gh #194): the extension's `hooks-stream-guard` world may inspect live
+    /// text deltas and trip a rule. The world is opt-in too; a manifest that
+    /// declares the world without this grant is refused at link time.
+    pub stream_guard: bool,
     /// The manifest's resource hints, clamped to the host's maxima at
     /// load (schema `limits`: memory64MB/fuel10M defaults,512MB/1B
     /// maximums; absent means the host's own values apply).
@@ -242,6 +247,7 @@ impl Manifest {
             cli: self.cli,
             session_control: self.session_control,
             autocomplete_trigger: self.autocomplete_trigger,
+            stream_guard: self.stream_guard,
             serve_http: self.serve_http.clone(),
         }
     }
@@ -312,6 +318,7 @@ impl Manifest {
         let mut cli = false;
         let mut session_control = false;
         let mut autocomplete_trigger = false;
+        let mut stream_guard = false;
         if let Some(capabilities) = value.get("capabilities") {
             let table = capabilities.as_table().ok_or_else(|| {
                 LoadError::InvalidManifest("`capabilities` must be a table".into())
@@ -321,7 +328,7 @@ impl Manifest {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
                     | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer"
                     | "editor-component" | "cli" | "session-control" => {}
-                    "autocomplete.trigger" => {}
+                    "autocomplete.trigger" | "stream-guard" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
                             "unknown capability `{other}`"
@@ -662,6 +669,14 @@ impl Manifest {
                 reason_of(cap, "capabilities.\"autocomplete.trigger\"")?;
                 autocomplete_trigger = true;
             }
+            // Gh #194: the stream-guard capability. A flag with a required
+            // reason like `cli`: the guest can stop a live stream and inject a
+            // reminder into the next turn, so the consent line leads with the
+            // author's reason.
+            if let Some(cap) = table.get("stream-guard") {
+                reason_of(cap, "capabilities.stream-guard")?;
+                stream_guard = true;
+            }
         }
 
         // gh #287: `[limits]` is a resource hint, not a capability. It used
@@ -708,6 +723,7 @@ impl Manifest {
             cli,
             session_control,
             autocomplete_trigger,
+            stream_guard,
             limits: parsed_limits,
             login_env_base_url,
         })

@@ -107,6 +107,9 @@ pub enum World {
     /// Observe normalized provider stream events (`hooks-stream`
     /// world, gh #45).
     HooksStream,
+    /// Answer a live stream-guard verdict per text delta
+    /// (`hooks-stream-guard` world, gh #194).
+    HooksStreamGuard,
     /// Append entries and continue once before settling
     /// (`hooks-settle` world, gh #45).
     HooksSettle,
@@ -235,6 +238,7 @@ pub const WORLDS: &[(&str, World)] = &[
     ("hooks-tool-call", World::HooksToolCall),
     ("hooks-tool-result", World::HooksToolResult),
     ("hooks-stream", World::HooksStream),
+    ("hooks-stream-guard", World::HooksStreamGuard),
     ("hooks-settle", World::HooksSettle),
     ("hooks-compaction", World::HooksCompaction),
     ("hooks-cache", World::HooksCache),

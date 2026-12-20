@@ -225,8 +225,13 @@ async fn native_and_wasm_modes_produce_identical_results() {
     // dropped world and an added one cannot cancel each other out.
     assert_eq!(
         wasm.worlds().len(),
-        20,
-        "tool, tool-catalog, command, hooks, the eight hooks-*, provider, compaction, context-transform, ui, tool-renderer, serve-http, editor-component, autocomplete-trigger"
+        21,
+        "tool, tool-catalog, command, hooks, the nine hooks-*, provider, compaction, context-transform, ui, tool-renderer, serve-http, editor-component, autocomplete-trigger"
+    );
+    assert!(
+        wasm.worlds().contains(&World::HooksStreamGuard),
+        "the fixture must exercise every world, including hooks-stream-guard: {:?}",
+        wasm.worlds()
     );
     // Gh #407 §4.4: the tool-renderer world, still declared.
     assert!(

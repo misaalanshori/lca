@@ -329,6 +329,24 @@ nothing is sent without you. `Alt+Up` does the same on demand while
 the turn keeps running. Typing during `/compact` queues the message
 for the moment compaction finishes instead of being refused.
 
+## Stream guards (TTSR)
+
+The optional `stream-guard` extension watches text as the model streams it.
+Rules live in `rules.toml`: project rules at
+`.lca/extensions/stream-guard/rules.toml` (active only after you trust the
+folder) and your global rules under the extension's private data directory.
+Each `[[rule]]` names an `id`, a regex `pattern`, and the `reminder` to inject.
+
+When a rule matches the accumulated tail of the stream (including a pattern
+split across deltas), LCA stops the provider stream before the rest of the
+answer arrives, keeps the partial text already on screen, and shows a notice
+naming the rule id and its reminder — never the matched text. The reminder is
+queued as a follow-up, so the next turn asks the model with the correction in
+context; the status line carries the last rule id until the next turn. A clean
+stream changes nothing. A guard that fails, traps or is slow is skipped for the
+rest of that stream and the answer continues normally; an extension cannot
+do any of this without the `stream-guard` capability granted at install.
+
 ## Run a shell command with `!`
 
 `!<command>` runs it and streams the output into a card in the transcript; `!!`

@@ -6,7 +6,8 @@ use super::*;
 use crate::tool_hooks::{
     before_compact_work, before_settle_work, cache_decision_work, compact_failed_work,
     message_end_work, observe_work, pre_tool_work, pre_turn_work, session_close_work,
-    stream_event_work, tool_call_work, tool_result_work, trust_work, turn_end_work,
+    stream_event_work, stream_guard_work, tool_call_work, tool_result_work, trust_work,
+    turn_end_work,
 };
 
 impl lca_ext_abi::ExtensionDispatch for WasmExtension {
@@ -808,6 +809,24 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
             })
             .await
             .map_err(|err| to_dispatch(err, self.name()))
+        })
+    }
+
+    fn stream_guard_check<'a>(
+        &'a self,
+        tail: &'a str,
+        window_dropped: bool,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::StreamGuardVerdict, DispatchError>>
+    {
+        Box::pin(async move {
+            if !self.worlds().contains(&World::HooksStreamGuard) || !self.inner.stream_guard_granted
+            {
+                return Ok(lca_protocol::StreamGuardVerdict::Continue);
+            }
+            let tail = tail.to_string();
+            self.on_blocking_pool(move |inner| stream_guard_work(inner, &tail, window_dropped))
+                .await
+                .map_err(|err| to_dispatch(err, self.name()))
         })
     }
 

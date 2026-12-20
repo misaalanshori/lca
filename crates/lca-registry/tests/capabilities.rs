@@ -233,6 +233,48 @@ fn the_session_control_capability_is_in_the_schema_and_has_a_consent_line() {
     );
 }
 
+/// Gh #194: the stream-guard capability is in the normative schema, is a flag
+/// with a required reason, and has a consent line that leads with the author's
+/// reason and names the live interception authority.
+#[test]
+fn the_stream_guard_capability_is_in_the_schema_and_has_a_consent_line() {
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../schemas/extension-manifest.schema.json"),
+        )
+        .expect("read schema"),
+    )
+    .expect("schema parses");
+    assert!(
+        schema["properties"]["capabilities"]["properties"]
+            .get("stream-guard")
+            .is_some(),
+        "stream-guard is a capability property in the manifest schema"
+    );
+    assert!(
+        schema["$defs"].get("streamGuardCapability").is_some(),
+        "and has its own $defs shape"
+    );
+    assert!(
+        schema["properties"]["worlds"]["items"]["enum"]
+            .as_array()
+            .expect("worlds enum")
+            .iter()
+            .any(|world| world.as_str() == Some("hooks-stream-guard")),
+        "and the world is in the worlds enum"
+    );
+    let manifest = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"hooks-stream-guard\"]\ndescription = \"x\"\n\n[capabilities.stream-guard]\nreason = \"Inspects streaming replies and cancels a rule violation.\"\n";
+    let lines = lca_registry::consent_lines(manifest).expect("stream-guard has a consent line");
+    assert_eq!(
+        lines,
+        vec![
+            "Inspects streaming replies and cancels a rule violation. This lets it inspect the live model stream and cancel it with a corrective reminder when one of its rules matches."
+                .to_string()
+        ]
+    );
+}
+
 /// Gh #408: the autocomplete.trigger capability is in the normative schema, is
 /// a flag with a required reason, and has a consent line that leads with the
 /// author's reason and names what the guest can see and complete.
