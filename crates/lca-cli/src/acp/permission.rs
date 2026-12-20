@@ -3,21 +3,20 @@
 //!
 //! The turn runs on the session worker thread, so blocking there is fine as
 //! long as the protocol loop is free to read the client's answer. The callback
-//! registers a pending request, sends a `WorkerEvent::PermissionAsk` through
-//! the same ordered channel as the turn's `session/update` rows, and waits on a
-//! standard channel until the loop resolves it, the turn is cancelled, or the
-//! connection closes.
+//! writes its request straight to the shared stdout writer (the worker has
+//! already written any preceding `tool_call` row), registers a pending entry,
+//! and waits on a standard channel until the loop resolves it, the turn is
+//! cancelled, or the connection closes.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use lca_permissions::{Action, Decision, PermissionPrompt, ProposalDiff};
 use lca_tools::CancelFlag;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::worker::WorkerEvent;
+use super::{Out, json_str};
 
 /// The option ids this server offers in `session/request_permission`.
 pub(crate) const ALLOW_ONCE: &str = "allow-once";
@@ -29,6 +28,7 @@ pub(crate) const REJECT_ONCE: &str = "reject-once";
 static NEXT_PERMISSION: AtomicU64 = AtomicU64::new(1);
 
 struct Pending {
+    id: String,
     reply: SyncSender<Decision>,
 }
 
@@ -36,8 +36,8 @@ struct Pending {
 /// see. Every field is independent; no lock is held across I/O or a wait.
 pub(crate) struct PermissionBridge {
     session_id: Mutex<String>,
-    events: tokio::sync::mpsc::UnboundedSender<WorkerEvent>,
-    pending: Mutex<HashMap<String, Pending>>,
+    out: Arc<Out>,
+    pending: Mutex<Vec<Pending>>,
     active_cancel: Mutex<Option<CancelFlag>>,
     closed: AtomicBool,
 }
@@ -51,14 +51,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl PermissionBridge {
     /// A bridge for one session; the worker fills the session id as soon as
     /// `Session::create`/`resume` returns it.
-    pub(crate) fn new(
-        events: tokio::sync::mpsc::UnboundedSender<WorkerEvent>,
-        session_id: String,
-    ) -> PermissionBridge {
+    pub(crate) fn new(out: Arc<Out>, session_id: String) -> PermissionBridge {
         PermissionBridge {
             session_id: Mutex::new(session_id),
-            events,
-            pending: Mutex::new(HashMap::new()),
+            out,
+            pending: Mutex::new(Vec::new()),
             active_cancel: Mutex::new(None),
             closed: AtomicBool::new(false),
         }
@@ -76,7 +73,7 @@ impl PermissionBridge {
 
     /// Whether a request id is still waiting for its answer.
     pub(crate) fn has_pending(&self, id: &str) -> bool {
-        lock(&self.pending).contains_key(id)
+        lock(&self.pending).iter().any(|pending| pending.id == id)
     }
 
     /// Ask the client about one action and block until it answers, the turn is
@@ -87,45 +84,27 @@ impl PermissionBridge {
         }
         let id = format!("perm-{}", NEXT_PERMISSION.fetch_add(1, Ordering::SeqCst));
         let (reply, answer) = std::sync::mpsc::sync_channel(1);
-        lock(&self.pending).insert(id.clone(), Pending { reply });
-        let session_id = lock(&self.session_id).clone();
-        let request = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "session/request_permission",
-            "params": {
-                "sessionId": session_id,
-                "toolCall": {
-                    "toolCallId": id,
-                    "title": display,
-                    "kind": "other",
-                    "status": "pending",
-                    "rawInput": Value::Null
-                },
-                "options": [
-                    {"optionId": ALLOW_ONCE, "name": "Allow once", "kind": "allow_once"},
-                    {"optionId": ALLOW_ALWAYS, "name": "Always allow this pattern", "kind": "allow_always"},
-                    {"optionId": REJECT_ONCE, "name": "Deny", "kind": "reject_once"}
-                ]
-            }
+        lock(&self.pending).push(Pending {
+            id: id.clone(),
+            reply,
         });
-        if self
-            .events
-            .send(WorkerEvent::PermissionAsk {
-                session_id: session_id.clone(),
-                id: id.clone(),
-                request,
-            })
-            .is_err()
-        {
-            lock(&self.pending).remove(&id);
-            return Decision::Denied;
-        }
+        let session_id = lock(&self.session_id).clone();
+        let request = format!(
+            r#"{{"jsonrpc":"2.0","id":{},"method":"session/request_permission","params":{{"sessionId":{},"toolCall":{{"toolCallId":{},"title":{},"kind":"other","status":"pending","rawInput":null}},"options":[{{"optionId":"{}","name":"Allow once","kind":"allow_once"}},{{"optionId":"{}","name":"Always allow this pattern","kind":"allow_always"}},{{"optionId":"{}","name":"Deny","kind":"reject_once"}}]}}}}"#,
+            json_str(&id),
+            json_str(&session_id),
+            json_str(&id),
+            json_str(display),
+            ALLOW_ONCE,
+            ALLOW_ALWAYS,
+            REJECT_ONCE
+        );
+        self.out.line(request);
         let cancel = lock(&self.active_cancel).clone().unwrap_or_default();
         match crate::dialog_wait::wait_for_answer_until(&answer, &cancel, None) {
             Some(decision) => decision,
             None => {
-                lock(&self.pending).remove(&id);
+                lock(&self.pending).retain(|pending| pending.id != id);
                 Decision::Denied
             }
         }
@@ -183,14 +162,22 @@ impl PermissionBridge {
 
     /// Resolve one pending request with a decision, if it is still pending.
     fn resolve(&self, id: &str, decision: Decision) {
-        if let Some(pending) = lock(&self.pending).remove(id) {
+        let pending = {
+            let mut pending = lock(&self.pending);
+            pending
+                .iter()
+                .position(|entry| entry.id == id)
+                .map(|index| pending.remove(index))
+        };
+        if let Some(pending) = pending {
             let _ = pending.reply.send(decision);
         }
     }
 
     /// Deny every pending permission request for this turn (a cancel).
     pub(crate) fn cancel_pending(&self) {
-        for (_, pending) in lock(&self.pending).drain() {
+        let drained = std::mem::take(&mut *lock(&self.pending));
+        for pending in drained {
             let _ = pending.reply.send(Decision::Denied);
         }
     }

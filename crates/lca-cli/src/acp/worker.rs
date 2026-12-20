@@ -1,13 +1,13 @@
 //! The ACP session worker: owns `lca_sdk::Session` values on one thread and
-//! runs one turn at a time, streaming `TurnEvent`s back to the protocol loop.
+//! runs one turn at a time, streaming `session/update` lines straight to the
+//! shared stdout writer.
 //!
-//! The SDK turn future is not `Send`, so the worker owns a current-thread Tokio
-//! runtime and never hands a `Session` to another thread. The protocol loop
-//! stays free to read stdin (cancel flags, permission answers) while a turn
-//! runs, because cancellation is a shared `CancelFlag` and permission asks
-//! cross the ordered worker-event channel.
+//! The SDK turn future is not `Send`, so the worker drives it on its own
+//! thread using the main runtime's handle. The protocol loop stays free to read
+//! stdin (cancel flags, permission answers) while a turn runs, because
+//! cancellation is a shared `CancelFlag` and permission asks register in a
+//! shared table the loop resolves.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,9 +16,9 @@ use lca_core::{TurnEvent, TurnOutcome, TurnStatus};
 use lca_permissions::{Decision, GrantStore};
 use lca_protocol::StopReason;
 use lca_tools::CancelFlag;
-use serde_json::Value;
 
 use super::permission::{BridgePrompt, PermissionBridge};
+use super::{Event, Out};
 
 /// What one session's `session/new` or `session/resume` needs from the CLI.
 pub(crate) struct SessionOptions {
@@ -34,46 +34,26 @@ pub(crate) struct SessionOptions {
     pub(crate) allow_host: Vec<String>,
 }
 
-/// Main → worker commands. Replies for session creation/resume use one-shot
-/// channels; prompt completion rides the ordered event channel.
+/// Main → worker commands. Replies for session creation/resume use a plain
+/// channel; prompt completion rides the ordered event channel.
 pub(crate) enum WorkerCmd {
     New {
         cwd: PathBuf,
         options: Arc<SessionOptions>,
         bridge: Arc<PermissionBridge>,
-        reply: tokio::sync::oneshot::Sender<Result<String, String>>,
+        reply: std::sync::mpsc::Sender<Result<String, String>>,
     },
     Resume {
         id: String,
         cwd: PathBuf,
         options: Arc<SessionOptions>,
         bridge: Arc<PermissionBridge>,
-        reply: tokio::sync::oneshot::Sender<Result<String, String>>,
+        reply: std::sync::mpsc::Sender<Result<String, String>>,
     },
     Prompt {
         session_id: String,
         input: String,
         cancel: CancelFlag,
-    },
-}
-
-/// Worker → main events, in the order the turn produced them.
-pub(crate) enum WorkerEvent {
-    /// One turn event to map into `session/update`.
-    Turn {
-        session_id: String,
-        event: TurnEvent,
-    },
-    /// A permission ask ready to be written as `session/request_permission`.
-    PermissionAsk {
-        session_id: String,
-        id: String,
-        request: Value,
-    },
-    /// The turn finished; the loop emits the idle update and prompt response.
-    TurnDone {
-        session_id: String,
-        outcome: TurnOutcome,
     },
 }
 
@@ -85,33 +65,23 @@ struct OpenedSession {
     _cwd: PathBuf,
 }
 
-/// Start the session worker thread.
-///
-/// Returns the command sender, the event receiver the protocol loop selects on,
-/// and a sender clone the permission bridges share so their requests ride the
-/// same ordered queue as turn events.
-#[allow(clippy::type_complexity)]
-pub(crate) fn spawn() -> Result<
-    (
-        std::sync::mpsc::Sender<WorkerCmd>,
-        tokio::sync::mpsc::UnboundedReceiver<WorkerEvent>,
-        tokio::sync::mpsc::UnboundedSender<WorkerEvent>,
-    ),
-    String,
-> {
+/// Start the session worker thread with its own current-thread runtime.
+pub(crate) fn spawn(
+    events: std::sync::mpsc::Sender<Event>,
+    out: Arc<Out>,
+) -> Result<std::sync::mpsc::Sender<WorkerCmd>, String> {
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
-    let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
-    let worker_events = events_tx.clone();
     std::thread::Builder::new()
         .name("lca-acp-session".to_string())
-        .spawn(move || worker_loop(cmd_rx, worker_events))
+        .spawn(move || worker_loop(cmd_rx, events, out))
         .map_err(|err| format!("cannot start the ACP session worker: {err}"))?;
-    Ok((cmd_tx, events_rx, events_tx))
+    Ok(cmd_tx)
 }
 
 fn worker_loop(
     cmd_rx: std::sync::mpsc::Receiver<WorkerCmd>,
-    events_tx: tokio::sync::mpsc::UnboundedSender<WorkerEvent>,
+    events_tx: std::sync::mpsc::Sender<Event>,
+    out: Arc<Out>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -123,7 +93,7 @@ fn worker_loop(
             return;
         }
     };
-    let mut sessions: HashMap<String, OpenedSession> = HashMap::new();
+    let mut sessions: Vec<(String, OpenedSession)> = Vec::new();
     while let Ok(command) = cmd_rx.recv() {
         match command {
             WorkerCmd::New {
@@ -134,7 +104,8 @@ fn worker_loop(
             } => {
                 let result = open_session(&cwd, None, &options, bridge).map(|opened| {
                     let id = opened.session.id().to_string();
-                    sessions.insert(id.clone(), opened);
+                    sessions.retain(|(existing, _)| existing != &id);
+                    sessions.push((id.clone(), opened));
                     id
                 });
                 let _ = reply.send(result);
@@ -148,7 +119,8 @@ fn worker_loop(
             } => {
                 let result = open_session(&cwd, Some(&id), &options, bridge).map(|opened| {
                     let resumed = opened.session.id().to_string();
-                    sessions.insert(resumed.clone(), opened);
+                    sessions.retain(|(existing, _)| existing != &resumed);
+                    sessions.push((resumed.clone(), opened));
                     resumed
                 });
                 let _ = reply.send(result);
@@ -158,41 +130,50 @@ fn worker_loop(
                 input,
                 cancel,
             } => {
-                let Some(entry) = sessions.get(&session_id) else {
-                    let outcome = TurnOutcome {
-                        status: TurnStatus::Error,
-                        stop_reason: StopReason::Error,
-                        usage: Default::default(),
-                        error: Some(format!("session `{session_id}` is not open")),
-                        error_class: Some("internal".to_string()),
-                    };
-                    let _ = events_tx.send(WorkerEvent::TurnDone {
-                        session_id,
-                        outcome,
+                let result = sessions
+                    .iter()
+                    .find(|(id, _)| id == &session_id)
+                    .map(|(_, entry)| {
+                        runtime.block_on(run_turn(entry, &session_id, &input, &cancel, &out))
                     });
-                    continue;
-                };
-                let outcome =
-                    runtime.block_on(run_turn(entry, &session_id, &input, &cancel, &events_tx));
-                let _ = events_tx.send(WorkerEvent::TurnDone {
+                let (outcome, error) = result.unwrap_or_else(|| {
+                    (
+                        TurnOutcome {
+                            status: TurnStatus::Error,
+                            stop_reason: StopReason::Error,
+                            usage: Default::default(),
+                            error: Some(format!("session `{session_id}` is not open")),
+                            error_class: Some("internal".to_string()),
+                        },
+                        None,
+                    )
+                });
+                let _ = events_tx.send(Event::Done {
                     session_id,
                     outcome,
+                    error,
                 });
             }
         }
     }
 }
 
-/// Run one turn, forwarding every `TurnEvent` to the loop before returning.
+/// Run one turn, writing every mapped update to stdout before returning.
 async fn run_turn(
     entry: &OpenedSession,
     session_id: &str,
     input: &str,
     cancel: &CancelFlag,
-    events: &tokio::sync::mpsc::UnboundedSender<WorkerEvent>,
-) -> TurnOutcome {
+    out: &Out,
+) -> (TurnOutcome, Option<String>) {
+    let mut mapping = super::mapping::TurnMapping::default();
     let mut receiver = entry.session.subscribe();
     let mut receiver_open = true;
+    let mut send_event = |event: TurnEvent| {
+        if let Some(update) = mapping.on_event(&event) {
+            out.line(super::mapping::session_update(session_id, update));
+        }
+    };
     let outcome = {
         let send = entry.session.send_with_cancel(input, cancel);
         tokio::pin!(send);
@@ -200,12 +181,7 @@ async fn run_turn(
             tokio::select! {
                 biased;
                 event = receiver.recv(), if receiver_open => match event {
-                    Ok(event) => {
-                        let _ = events.send(WorkerEvent::Turn {
-                            session_id: session_id.to_string(),
-                            event,
-                        });
-                    }
+                    Ok(event) => send_event(event),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         receiver_open = false;
@@ -220,17 +196,13 @@ async fn run_turn(
     // tool result that preceded it.
     loop {
         match receiver.try_recv() {
-            Ok(event) => {
-                let _ = events.send(WorkerEvent::Turn {
-                    session_id: session_id.to_string(),
-                    event,
-                });
-            }
+            Ok(event) => send_event(event),
             Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
             Err(_) => break,
         }
     }
-    outcome
+    let error = mapping.error().map(str::to_string);
+    (outcome, error)
 }
 
 /// Build one SDK session rooted at `cwd`, wiring config, provider, extension

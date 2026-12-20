@@ -349,6 +349,11 @@ panic = "abort"
 opt-level = "z"
 [profile.release.package.lca-session]
 opt-level = "z"
+# Gh #1: `lca acp` links `lca-sdk` into the binary for the first time and adds
+# the ACP transport; the SDK is cold-path at startup, so it compiles for size
+# with the rest of the plumbing crates.
+[profile.release.package.lca-sdk]
+opt-level = "z"
 [profile.release.package.lca-config]
 opt-level = "z"
 [profile.release.package.lca-registry]
@@ -363,6 +368,12 @@ opt-level = "z"
 # profile ever disagrees.
 [profile.release.package.lca-ext-host]
 opt-level = "z"
+# Gh #1 size diet: `lca-tools` joins the plumbing list so the ACP surface stays
+# under NFR-1's 25 MB ceiling. Tools are dominated by their I/O and child
+# processes, not by instruction count; revisit with a measurement if a tool
+# profile ever shows a real cost.
+[profile.release.package.lca-tools]
+opt-level = "z"
 # Gh #411: the interactive `/bug` flow's description/summary/inspection surface
 # landed the binary 13,872 bytes over NFR-1's 25 MB ceiling in CI
 # (26,228,272 vs 26,214,400). The size diet for this cycle goes to the library
@@ -370,7 +381,7 @@ opt-level = "z"
 # the binary crate - per-package opt on the latter balloons under fat LTO).
 # Revisit with a measurement if the UI cold-start/render numbers move.
 [profile.release.package.lca-ui]
-opt-level = "s"
+opt-level = "z"
 # Size-lever ruling: Cranelift itself compiles for size (adopted). The
 # guest-JIT compiler's own code shrinks while the guests it emits are
 # unaffected; first-load time is the watch metric (see the commit

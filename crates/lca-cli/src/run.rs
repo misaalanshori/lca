@@ -90,9 +90,7 @@ pub async fn run(cli: Cli) -> i32 {
                 }
             }
         }
-        Route::Acp => {
-            crate::acp::acp(cli.model.as_deref(), cli.yolo, &cli.allow_host, &flags).await
-        }
+        Route::Acp => crate::acp::acp(cli.model.as_deref(), cli.yolo, &cli.allow_host, &flags),
         Route::Interactive {
             resume,
             resume_picker,

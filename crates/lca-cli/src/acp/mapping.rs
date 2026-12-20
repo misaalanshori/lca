@@ -9,7 +9,9 @@ use std::collections::HashMap;
 
 use lca_core::{StopReason, TurnEvent, TurnOutcome};
 use lca_protocol::ToolCall;
-use serde_json::{Value, json};
+use serde_json::Value;
+
+use super::json_str;
 
 /// Per-turn mapping state (delta dedup and accumulated tool output).
 #[derive(Default)]
@@ -20,8 +22,8 @@ pub(crate) struct TurnMapping {
 }
 
 impl TurnMapping {
-    /// One event's ACP update, when it has a counterpart.
-    pub(crate) fn on_event(&mut self, event: &TurnEvent) -> Option<Value> {
+    /// One event's ACP update JSON object, when it has a counterpart.
+    pub(crate) fn on_event(&mut self, event: &TurnEvent) -> Option<String> {
         match event {
             TurnEvent::MessageStarted { role } if *role == "assistant" => {
                 self.saw_text_delta = false;
@@ -43,25 +45,23 @@ impl TurnMapping {
                 }
             }
             TurnEvent::UserInjected { text, .. } => Some(chunk("user_message_chunk", text)),
-            TurnEvent::ToolStarted(call) => Some(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": call.call_id,
-                "title": tool_title(call),
-                "name": call.name,
-                "kind": tool_kind(&call.name),
-                "status": "pending",
-                "rawInput": raw_input(&call.arguments)
-            })),
+            TurnEvent::ToolStarted(call) => Some(format!(
+                r#"{{"sessionUpdate":"tool_call","toolCallId":{},"title":{},"name":{},"kind":{},"status":"pending","rawInput":{}}}"#,
+                json_str(&call.call_id),
+                json_str(&tool_title(call)),
+                json_str(&call.name),
+                json_str(tool_kind(&call.name)),
+                raw_input(&call.arguments)
+            )),
             TurnEvent::ToolOutputChunk { call_id, chunk } => {
                 let text = self.tool_outputs.entry(call_id.clone()).or_default();
                 text.push_str(chunk);
-                let full = text.clone();
-                Some(json!({
-                    "sessionUpdate": "tool_call_update",
-                    "toolCallId": call_id,
-                    "status": "in_progress",
-                    "content": [text_content(&full)]
-                }))
+                let content = format!("[{}]", text_content(text));
+                Some(format!(
+                    r#"{{"sessionUpdate":"tool_call_update","toolCallId":{},"status":"in_progress","content":{}}}"#,
+                    json_str(call_id),
+                    content
+                ))
             }
             TurnEvent::ToolFinished(result) => {
                 self.tool_outputs.remove(&result.call_id);
@@ -71,18 +71,28 @@ impl TurnMapping {
                     | lca_protocol::ToolResultStatus::Denied
                     | lca_protocol::ToolResultStatus::Timeout => "failed",
                 };
-                let mut update = json!({
-                    "sessionUpdate": "tool_call_update",
-                    "toolCallId": result.call_id,
-                    "status": status,
-                    "content": [text_content(&result.content)]
-                });
+                let content = format!("[{}]", text_content(&result.content));
+                let mut update = format!(
+                    r#"{{"sessionUpdate":"tool_call_update","toolCallId":{},"status":{},"content":{}}}"#,
+                    json_str(&result.call_id),
+                    json_str(status),
+                    content
+                );
                 if result.exit_code.is_some() || result.truncated {
-                    update["rawOutput"] = json!({
-                        "content": result.content,
-                        "truncated": result.truncated,
-                        "exit_code": result.exit_code
-                    });
+                    let exit = result
+                        .exit_code
+                        .map(|code| code.to_string())
+                        .unwrap_or_else(|| "null".to_string());
+                    let raw_output = format!(
+                        r#"{{"content":{},"truncated":{},"exit_code":{}}}"#,
+                        json_str(&result.content),
+                        result.truncated,
+                        exit
+                    );
+                    update.pop();
+                    update.push_str(",\"rawOutput\":");
+                    update.push_str(&raw_output);
+                    update.push('}');
                 }
                 Some(update)
             }
@@ -103,16 +113,13 @@ impl TurnMapping {
     }
 }
 
-/// The `session/update` notification envelope.
-pub(crate) fn session_update(session_id: &str, update: Value) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "method": "session/update",
-        "params": {
-            "sessionId": session_id,
-            "update": update
-        }
-    })
+/// The `session/update` notification envelope as one JSON line.
+pub(crate) fn session_update(session_id: &str, update: String) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":{},"update":{}}}}}"#,
+        json_str(session_id),
+        update
+    )
 }
 
 /// The ACP v1 stop reason for a completed turn.
@@ -129,25 +136,29 @@ pub(crate) fn stop_reason(outcome: &TurnOutcome) -> &'static str {
     }
 }
 
-fn chunk(session_update: &str, text: &str) -> Value {
-    json!({
-        "sessionUpdate": session_update,
-        "content": {"type": "text", "text": text}
-    })
+fn chunk(session_update: &str, text: &str) -> String {
+    format!(
+        r#"{{"sessionUpdate":{},"content":{{"type":"text","text":{}}}}}"#,
+        json_str(session_update),
+        json_str(text)
+    )
 }
 
-fn text_content(text: &str) -> Value {
-    json!({
-        "type": "content",
-        "content": {"type": "text", "text": text}
-    })
+fn text_content(text: &str) -> String {
+    format!(
+        r#"{{"type":"content","content":{{"type":"text","text":{}}}}}"#,
+        json_str(text)
+    )
 }
 
-fn raw_input(arguments: &str) -> Value {
+fn raw_input(arguments: &str) -> String {
     if arguments.trim().is_empty() {
-        return Value::Null;
+        return "null".to_string();
     }
-    serde_json::from_str(arguments).unwrap_or_else(|_| Value::String(arguments.to_string()))
+    match serde_json::from_str::<Value>(arguments) {
+        Ok(value) => serde_json::to_string(&value).unwrap_or_else(|_| json_str(arguments)),
+        Err(_) => json_str(arguments),
+    }
 }
 
 fn tool_kind(name: &str) -> &'static str {

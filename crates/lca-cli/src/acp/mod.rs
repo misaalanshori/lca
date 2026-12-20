@@ -11,15 +11,15 @@ mod mapping;
 mod permission;
 mod worker;
 
+use lca_core::TurnOutcome;
 use lca_tools::CancelFlag;
-use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::io::Read as _;
+use serde_json::Value;
+use std::io::{BufWriter, Read as _, Write as _};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use permission::PermissionBridge;
-use worker::{SessionOptions, WorkerCmd, WorkerEvent};
+use worker::{SessionOptions, WorkerCmd};
 
 /// The one ACP protocol version this server implements.
 pub(crate) const PROTOCOL_VERSION: u64 = 1;
@@ -35,11 +35,65 @@ pub(crate) const RESOURCE_NOT_FOUND: i64 = -32002;
 /// One JSON-RPC request error.
 pub(crate) type RpcError = (i64, String);
 
+/// One event on the protocol loop's single input queue: a stdin frame, a
+/// worker turn completion, or EOF.
+pub(crate) enum Event {
+    /// A complete stdin line (or the reader's I/O/UTF-8 error).
+    Line(frame::Line),
+    /// End of stdin.
+    Eof,
+    /// A turn finished; the loop emits the idle update and prompt response.
+    Done {
+        /// Which session ended.
+        session_id: String,
+        /// The turn's outcome.
+        outcome: TurnOutcome,
+        /// The last surfaced error event, when any.
+        error: Option<String>,
+    },
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The one stdout writer: complete compact JSON lines, flushed per line.
+pub(crate) struct Out {
+    writer: Mutex<BufWriter<std::io::Stdout>>,
+}
+
+impl Out {
+    fn new() -> Arc<Out> {
+        Arc::new(Out {
+            writer: Mutex::new(BufWriter::new(std::io::stdout())),
+        })
+    }
+
+    /// Write one complete protocol line.
+    pub(crate) fn line(&self, line: String) {
+        let mut out = lock(&self.writer);
+        let _ = out.write_all(line.as_bytes());
+        let _ = out.write_all(b"\n");
+        let _ = out.flush();
+    }
+}
+
+/// Serialize one string as a JSON string literal (quoted and escaped).
+pub(crate) fn json_str(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_default()
+}
+
+fn json_value(value: &Value) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "null".to_string())
+}
+
 /// `lca acp`: serve ACP over stdin/stdout until stdin closes.
 ///
 /// Returns 0 on a clean EOF. Startup itself has no session; configuration and
 /// provider failures surface as JSON-RPC errors on `session/new`.
-pub async fn acp(
+pub fn acp(
     model_override: Option<&str>,
     yolo: bool,
     allow_host: &[String],
@@ -52,74 +106,55 @@ pub async fn acp(
         yolo,
         allow_host: allow_host.to_vec(),
     });
-    let (out_tx, out_rx) = std::sync::mpsc::channel::<Value>();
-    let writer = std::thread::Builder::new()
-        .name("lca-acp-writer".to_string())
-        .spawn(move || write_records(out_rx));
-    let writer = match writer {
-        Ok(handle) => handle,
-        Err(err) => {
-            eprintln!("error: cannot start the ACP writer thread: {err}");
-            return crate::exit::INTERNAL;
-        }
-    };
-
-    let (worker_tx, mut worker_rx, events_tx) = match worker::spawn() {
-        Ok(tuple) => tuple,
+    let out = Out::new();
+    let (events_tx, event_rx) = std::sync::mpsc::channel::<Event>();
+    let worker_tx = match worker::spawn(events_tx.clone(), out.clone()) {
+        Ok(sender) => sender,
         Err(err) => {
             eprintln!("error: {err}");
-            drop(out_tx);
-            let _ = writer.join();
             return crate::exit::INTERNAL;
         }
     };
 
-    let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<frame::Line>();
+    let reader_events = events_tx.clone();
     let reader = std::thread::Builder::new()
         .name("lca-acp-reader".to_string())
-        .spawn(move || read_lines(line_tx));
+        .spawn(move || read_lines(reader_events));
     if let Err(err) = reader {
         eprintln!("error: cannot start the ACP reader thread: {err}");
         return crate::exit::INTERNAL;
     }
+    drop(events_tx);
 
     let mut server = Server {
         options,
         worker_tx,
-        events_tx,
-        out_tx,
-        sessions: HashMap::new(),
+        out,
+        sessions: Vec::new(),
     };
 
-    enum Input {
-        Line(Option<frame::Line>),
-        Worker(Option<WorkerEvent>),
-    }
-    loop {
-        let input = tokio::select! {
-            line = line_rx.recv() => Input::Line(line),
-            event = worker_rx.recv() => Input::Worker(event),
-        };
-        match input {
-            Input::Line(Some(line)) => server.on_line(line).await,
-            Input::Line(None) => break,
-            Input::Worker(Some(event)) => server.on_worker_event(event),
-            Input::Worker(None) => break,
+    while let Ok(event) = event_rx.recv() {
+        match event {
+            Event::Line(line) => server.on_line(line),
+            Event::Eof => break,
+            Event::Done {
+                session_id,
+                outcome,
+                error,
+            } => server.on_turn_done(&session_id, outcome, error),
         }
     }
-    for state in server.sessions.values() {
+    for state in &server.sessions {
         if let Some(active) = &state.active {
             active.cancel.cancel();
         }
         state.bridge.close();
     }
-    drop(server);
-    let _ = writer.join();
     crate::exit::OK
 }
 
-/// Read stdin byte chunks through the LF framer into the async loop.
-fn read_lines(tx: tokio::sync::mpsc::UnboundedSender<frame::Line>) {
+/// Read stdin byte chunks through the LF framer into the event queue.
+fn read_lines(tx: std::sync::mpsc::Sender<Event>) {
     let mut stdin = std::io::stdin().lock();
     let mut framer = frame::Framer::new();
     let mut buf = [0u8; 8192];
@@ -127,41 +162,29 @@ fn read_lines(tx: tokio::sync::mpsc::UnboundedSender<frame::Line>) {
         match stdin.read(&mut buf) {
             Ok(0) => {
                 if let Some(last) = framer.finish() {
-                    let _ = tx.send(last);
+                    let _ = tx.send(Event::Line(last));
                 }
+                let _ = tx.send(Event::Eof);
                 break;
             }
             Ok(read) => {
                 for line in framer.push(&buf[..read]) {
-                    if tx.send(line).is_err() {
+                    if tx.send(Event::Line(line)).is_err() {
                         return;
                     }
                 }
             }
             Err(err) => {
-                let _ = tx.send(Err(format!("cannot read stdin: {err}")));
+                let _ = tx.send(Event::Line(Err(format!("cannot read stdin: {err}"))));
+                let _ = tx.send(Event::Eof);
                 break;
             }
         }
     }
 }
 
-/// The one stdout writer: compact JSON, one line per message, flushed.
-fn write_records(rx: std::sync::mpsc::Receiver<Value>) {
-    use std::io::Write as _;
-    let stdout = std::io::stdout();
-    let mut out = std::io::BufWriter::new(stdout.lock());
-    while let Ok(value) = rx.recv() {
-        let Ok(line) = serde_json::to_string(&value) else {
-            continue;
-        };
-        let _ = out.write_all(line.as_bytes());
-        let _ = out.write_all(b"\n");
-        let _ = out.flush();
-    }
-}
-
 struct SessionState {
+    id: String,
     bridge: Arc<PermissionBridge>,
     active: Option<ActiveTurn>,
 }
@@ -169,34 +192,32 @@ struct SessionState {
 struct ActiveTurn {
     request_id: Option<Value>,
     cancel: CancelFlag,
-    mapping: mapping::TurnMapping,
 }
 
 struct Server {
     options: Arc<SessionOptions>,
     worker_tx: std::sync::mpsc::Sender<WorkerCmd>,
-    events_tx: tokio::sync::mpsc::UnboundedSender<WorkerEvent>,
-    out_tx: std::sync::mpsc::Sender<Value>,
-    sessions: HashMap<String, SessionState>,
+    out: Arc<Out>,
+    sessions: Vec<SessionState>,
 }
 
 impl Server {
-    fn send(&self, value: Value) {
-        let _ = self.out_tx.send(value);
+    fn send(&self, line: String) {
+        self.out.line(line);
     }
 
     fn send_error(&self, id: Value, code: i64, message: String) {
         self.send(error_response(id, code, message));
     }
 
-    async fn on_line(&mut self, line: frame::Line) {
+    fn on_line(&mut self, line: frame::Line) {
         match line {
-            Ok(text) => self.handle_text(&text).await,
+            Ok(text) => self.handle_text(&text),
             Err(err) => self.send_error(Value::Null, PARSE_ERROR, format!("parse error: {err}")),
         }
     }
 
-    async fn handle_text(&mut self, text: &str) {
+    fn handle_text(&mut self, text: &str) {
         let value: Value = match serde_json::from_str(text) {
             Ok(value) => value,
             Err(err) => {
@@ -224,7 +245,7 @@ impl Server {
         if let Some(method) = object.get("method").and_then(Value::as_str) {
             let params = object.get("params").cloned().unwrap_or(Value::Null);
             let request_id = id.clone();
-            match self.dispatch(method, &params, request_id.clone()).await {
+            match self.dispatch(method, &params, request_id.clone()) {
                 Ok(Some(result)) => {
                     if let Some(id) = request_id {
                         self.send(success_response(id, result));
@@ -250,7 +271,7 @@ impl Server {
         );
     }
 
-    fn handle_permission_response(&self, value: &Value) {
+    fn handle_permission_response(&mut self, value: &Value) {
         let Some(object) = value.as_object() else {
             return;
         };
@@ -261,7 +282,7 @@ impl Server {
         };
         let owner = self
             .sessions
-            .values()
+            .iter()
             .find(|state| state.bridge.has_pending(id))
             .map(|state| state.bridge.clone());
         match owner {
@@ -278,16 +299,16 @@ impl Server {
         }
     }
 
-    async fn dispatch(
+    fn dispatch(
         &mut self,
         method: &str,
         params: &Value,
         id: Option<Value>,
-    ) -> Result<Option<Value>, RpcError> {
+    ) -> Result<Option<String>, RpcError> {
         match method {
             "initialize" => initialize(params).map(Some),
-            "session/new" => self.session_new(params).await,
-            "session/resume" => self.session_resume(params).await,
+            "session/new" => self.session_new(params),
+            "session/resume" => self.session_resume(params),
             "session/list" => self.session_list(params),
             "session/prompt" => self.session_prompt(params, id),
             "session/cancel" => self.session_cancel(params),
@@ -302,18 +323,18 @@ impl Server {
     }
 
     fn any_active(&self) -> bool {
-        self.sessions.values().any(|state| state.active.is_some())
+        self.sessions.iter().any(|state| state.active.is_some())
     }
 
-    async fn session_new(&mut self, params: &Value) -> Result<Option<Value>, RpcError> {
-        let Some(object) = params.as_object() else {
+    fn session_new(&mut self, params: &Value) -> Result<Option<String>, RpcError> {
+        let Some(params_object) = params.as_object() else {
             return Err(invalid_params(
                 "session/new needs a params object with `cwd`",
             ));
         };
-        let cwd = validated_cwd(object, "session/new")?;
-        check_mcp_servers(object)?;
-        check_additional_directories(object)?;
+        let cwd = validated_cwd(params_object, "session/new")?;
+        check_mcp_servers(params_object)?;
+        check_additional_directories(params_object)?;
         if self.any_active() {
             return Err((
                 INTERNAL_ERROR,
@@ -321,8 +342,8 @@ impl Server {
                     .to_string(),
             ));
         }
-        let bridge = Arc::new(PermissionBridge::new(self.events_tx.clone(), String::new()));
-        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let bridge = Arc::new(PermissionBridge::new(self.out.clone(), String::new()));
+        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         self.worker_tx
             .send(WorkerCmd::New {
                 cwd,
@@ -331,36 +352,38 @@ impl Server {
                 reply: reply_tx,
             })
             .map_err(|_| (INTERNAL_ERROR, "the session worker is gone".to_string()))?;
-        match reply_rx.await {
+        match reply_rx.recv_timeout(std::time::Duration::from_secs(120)) {
             Ok(Ok(id)) => {
-                self.sessions.insert(
-                    id.clone(),
-                    SessionState {
-                        bridge,
-                        active: None,
-                    },
-                );
-                Ok(Some(json!({"sessionId": id})))
+                self.sessions.push(SessionState {
+                    id: id.clone(),
+                    bridge,
+                    active: None,
+                });
+                Ok(Some(format!(r#"{{"sessionId":{}}}"#, json_str(&id))))
             }
             Ok(Err(message)) => Err((INTERNAL_ERROR, message)),
-            Err(_) => Err((
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err((
+                INTERNAL_ERROR,
+                "the session worker did not answer in time".to_string(),
+            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err((
                 INTERNAL_ERROR,
                 "the session worker stopped before answering".to_string(),
             )),
         }
     }
 
-    async fn session_resume(&mut self, params: &Value) -> Result<Option<Value>, RpcError> {
-        let Some(object) = params.as_object() else {
+    fn session_resume(&mut self, params: &Value) -> Result<Option<String>, RpcError> {
+        let Some(params_object) = params.as_object() else {
             return Err(invalid_params(
                 "session/resume needs a params object with `sessionId` and `cwd`",
             ));
         };
-        let id = param_str(object, "sessionId", "session/resume")?.to_string();
-        let cwd = validated_cwd(object, "session/resume")?;
-        check_mcp_servers(object)?;
-        check_additional_directories(object)?;
-        if self.sessions.contains_key(&id) {
+        let id = param_str(params_object, "sessionId", "session/resume")?.to_string();
+        let cwd = validated_cwd(params_object, "session/resume")?;
+        check_mcp_servers(params_object)?;
+        check_additional_directories(params_object)?;
+        if self.sessions.iter().any(|state| state.id == id) {
             return Err(invalid_params(format!(
                 "session `{id}` is already open; send prompts to it or cancel it first"
             )));
@@ -372,8 +395,8 @@ impl Server {
                     .to_string(),
             ));
         }
-        let bridge = Arc::new(PermissionBridge::new(self.events_tx.clone(), id.clone()));
-        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let bridge = Arc::new(PermissionBridge::new(self.out.clone(), id.clone()));
+        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         self.worker_tx
             .send(WorkerCmd::Resume {
                 id,
@@ -383,26 +406,28 @@ impl Server {
                 reply: reply_tx,
             })
             .map_err(|_| (INTERNAL_ERROR, "the session worker is gone".to_string()))?;
-        match reply_rx.await {
+        match reply_rx.recv_timeout(std::time::Duration::from_secs(120)) {
             Ok(Ok(resumed)) => {
-                self.sessions.insert(
-                    resumed,
-                    SessionState {
-                        bridge,
-                        active: None,
-                    },
-                );
-                Ok(Some(json!({})))
+                self.sessions.push(SessionState {
+                    id: resumed,
+                    bridge,
+                    active: None,
+                });
+                Ok(Some("{}".to_string()))
             }
             Ok(Err(message)) => Err((RESOURCE_NOT_FOUND, message)),
-            Err(_) => Err((
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err((
+                INTERNAL_ERROR,
+                "the session worker did not answer in time".to_string(),
+            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err((
                 INTERNAL_ERROR,
                 "the session worker stopped before answering".to_string(),
             )),
         }
     }
 
-    fn session_list(&self, params: &Value) -> Result<Option<Value>, RpcError> {
+    fn session_list(&self, params: &Value) -> Result<Option<String>, RpcError> {
         let cwd = match params {
             Value::Null => None,
             Value::Object(object) => {
@@ -439,17 +464,28 @@ impl Server {
             }
         };
         let store = lca_session::SessionStore::new(self.options.data_dir.clone());
-        let mut sessions = Vec::new();
+        let mut sessions = String::from(r#"{"sessions":["#);
+        let mut first = true;
+        let mut push = |sessions: &mut String, id: &str, cwd: &str, title: &str| {
+            if !first {
+                sessions.push(',');
+            }
+            first = false;
+            sessions.push_str(&format!(
+                r#"{{"sessionId":{},"cwd":{},"title":{}}}"#,
+                json_str(id),
+                json_str(cwd),
+                json_str(title)
+            ));
+        };
         if let Some(cwd) = cwd {
             let listed = store
                 .list_sessions(&cwd)
                 .map_err(|err| (INTERNAL_ERROR, format!("cannot list sessions: {err}")))?;
+            let cwd_text = cwd.to_string_lossy().into_owned();
             for summary in listed {
-                sessions.push(json!({
-                    "sessionId": summary.id,
-                    "cwd": cwd.to_string_lossy(),
-                    "title": summary.display_title()
-                }));
+                let title = summary.display_title();
+                push(&mut sessions, &summary.id, &cwd_text, &title);
             }
         } else {
             let all = store
@@ -465,30 +501,33 @@ impl Server {
                 let Ok(meta) = store.meta(&handle) else {
                     continue;
                 };
-                sessions.push(json!({
-                    "sessionId": summary.id,
-                    "cwd": meta.working_dir,
-                    "title": summary.display_title()
-                }));
+                let title = summary.display_title();
+                push(&mut sessions, &summary.id, &meta.working_dir, &title);
             }
         }
-        Ok(Some(json!({"sessions": sessions})))
+        sessions.push_str("]}");
+        Ok(Some(sessions))
     }
 
     fn session_prompt(
         &mut self,
         params: &Value,
         request_id: Option<Value>,
-    ) -> Result<Option<Value>, RpcError> {
-        let Some(object) = params.as_object() else {
+    ) -> Result<Option<String>, RpcError> {
+        let Some(params_object) = params.as_object() else {
             return Err(invalid_params(
                 "session/prompt needs a params object with `sessionId` and `prompt`",
             ));
         };
-        let session_id = param_str(object, "sessionId", "session/prompt")?.to_string();
-        let input = prompt_text(object.get("prompt"))?;
-        let (bridge, cancel) = {
-            let Some(state) = self.sessions.get_mut(&session_id) else {
+        let session_id = param_str(params_object, "sessionId", "session/prompt")?.to_string();
+        let input = prompt_text(params_object.get("prompt"))?;
+        let cancel = CancelFlag::new();
+        {
+            let Some(state) = self
+                .sessions
+                .iter_mut()
+                .find(|state| state.id == session_id)
+            else {
                 return Err((
                     RESOURCE_NOT_FOUND,
                     format!("unknown session `{session_id}`"),
@@ -502,24 +541,17 @@ impl Server {
                     ),
                 ));
             }
-            let cancel = CancelFlag::new();
-            let bridge = state.bridge.clone();
             state.active = Some(ActiveTurn {
                 request_id,
                 cancel: cancel.clone(),
-                mapping: mapping::TurnMapping::default(),
             });
-            bridge.set_active_cancel(Some(cancel.clone()));
-            (bridge, cancel)
-        };
-        let _ = bridge;
-        self.send(mapping::session_update(
-            &session_id,
-            json!({
-                "sessionUpdate": "user_message_chunk",
-                "content": {"type": "text", "text": input}
-            }),
-        ));
+            state.bridge.set_active_cancel(Some(cancel.clone()));
+        }
+        let update = format!(
+            r#"{{"sessionUpdate":"user_message_chunk","content":{{"type":"text","text":{}}}}}"#,
+            json_str(&input)
+        );
+        self.send(mapping::session_update(&session_id, update));
         if self
             .worker_tx
             .send(WorkerCmd::Prompt {
@@ -529,7 +561,11 @@ impl Server {
             })
             .is_err()
         {
-            if let Some(state) = self.sessions.get_mut(&session_id) {
+            if let Some(state) = self
+                .sessions
+                .iter_mut()
+                .find(|state| state.id == session_id)
+            {
                 state.active = None;
                 state.bridge.set_active_cancel(None);
             }
@@ -538,14 +574,18 @@ impl Server {
         Ok(None)
     }
 
-    fn session_cancel(&mut self, params: &Value) -> Result<Option<Value>, RpcError> {
-        let Some(object) = params.as_object() else {
+    fn session_cancel(&mut self, params: &Value) -> Result<Option<String>, RpcError> {
+        let Some(params_object) = params.as_object() else {
             return Err(invalid_params(
                 "session/cancel needs a params object with `sessionId`",
             ));
         };
-        let session_id = param_str(object, "sessionId", "session/cancel")?.to_string();
-        let Some(state) = self.sessions.get_mut(&session_id) else {
+        let session_id = param_str(params_object, "sessionId", "session/cancel")?.to_string();
+        let Some(state) = self
+            .sessions
+            .iter_mut()
+            .find(|state| state.id == session_id)
+        else {
             return Err((
                 RESOURCE_NOT_FOUND,
                 format!("unknown session `{session_id}`"),
@@ -556,71 +596,44 @@ impl Server {
             state.bridge.cancel_pending();
         }
         // An idle cancel is a harmless no-op: no update, no error.
-        Ok(Some(json!({})))
+        Ok(Some("{}".to_string()))
     }
 
-    fn on_worker_event(&mut self, event: WorkerEvent) {
-        match event {
-            WorkerEvent::Turn { session_id, event } => {
-                let update = match self
-                    .sessions
-                    .get_mut(&session_id)
-                    .and_then(|state| state.active.as_mut())
-                {
-                    Some(active) => active.mapping.on_event(&event),
-                    None => None,
-                };
-                if let Some(update) = update {
-                    self.send(mapping::session_update(&session_id, update));
-                }
-            }
-            WorkerEvent::PermissionAsk {
-                session_id,
-                id,
-                request,
-            } => {
-                let still_pending = self
-                    .sessions
-                    .get(&session_id)
-                    .is_some_and(|state| state.bridge.has_pending(&id));
-                if still_pending {
-                    self.send(request);
-                }
-            }
-            WorkerEvent::TurnDone {
-                session_id,
-                outcome,
-            } => {
-                let Some(active) = self.sessions.get_mut(&session_id).and_then(|state| {
-                    let active = state.active.take()?;
-                    state.bridge.set_active_cancel(None);
-                    Some(active)
-                }) else {
-                    return;
-                };
-                let stop = mapping::stop_reason(&outcome);
-                let mut idle = json!({
-                    "sessionUpdate": "state_update",
-                    "state": "idle",
-                    "stopReason": stop
-                });
-                let error = outcome
-                    .error
-                    .clone()
-                    .or_else(|| active.mapping.error().map(str::to_string));
-                if let Some(message) = error {
-                    idle["_meta"] = json!({"error": message});
-                }
-                self.send(mapping::session_update(&session_id, idle));
-                if let Some(id) = active.request_id {
-                    self.send(success_response(id, json!({"stopReason": stop})));
-                }
-            }
+    fn on_turn_done(&mut self, session_id: &str, outcome: TurnOutcome, error: Option<String>) {
+        let Some(active) = self
+            .sessions
+            .iter_mut()
+            .find(|state| state.id == session_id)
+            .and_then(|state| {
+                let active = state.active.take()?;
+                state.bridge.set_active_cancel(None);
+                Some(active)
+            })
+        else {
+            return;
+        };
+        let stop = mapping::stop_reason(&outcome);
+        let error = error.or_else(|| outcome.error.clone());
+        let mut idle = format!(
+            r#"{{"sessionUpdate":"state_update","state":"idle","stopReason":{}}}"#,
+            json_str(stop)
+        );
+        if let Some(message) = error {
+            idle.pop();
+            idle.push_str(r#","_meta":{"error":"#);
+            idle.push_str(&json_str(&message));
+            idle.push('}');
+            idle.push('}');
+        }
+        self.send(mapping::session_update(session_id, idle));
+        if let Some(id) = active.request_id {
+            let result = format!(r#"{{"stopReason":{}}}"#, json_str(stop));
+            self.send(success_response(id, result));
         }
     }
 }
 
-/// Parse one transport request's params as a JSON object.
+/// Build a JSON-RPC error for invalid params.
 fn invalid_params(message: impl Into<String>) -> RpcError {
     (INVALID_PARAMS, message.into())
 }
@@ -733,13 +746,13 @@ fn prompt_text(prompt: Option<&Value>) -> Result<String, RpcError> {
 }
 
 /// `initialize`: negotiate protocol version 1 and advertise capabilities.
-fn initialize(params: &Value) -> Result<Value, RpcError> {
-    let Some(object) = params.as_object() else {
+fn initialize(params: &Value) -> Result<String, RpcError> {
+    let Some(params_object) = params.as_object() else {
         return Err(invalid_params(
             "initialize needs a params object with protocolVersion",
         ));
     };
-    let Some(version) = object.get("protocolVersion").and_then(Value::as_u64) else {
+    let Some(version) = params_object.get("protocolVersion").and_then(Value::as_u64) else {
         return Err(invalid_params(
             "initialize needs an integer protocolVersion",
         ));
@@ -749,65 +762,47 @@ fn initialize(params: &Value) -> Result<Value, RpcError> {
             "unsupported protocol version {version}; lca acp implements protocolVersion {PROTOCOL_VERSION}"
         )));
     }
-    Ok(json!({
-        "protocolVersion": PROTOCOL_VERSION,
-        "agentCapabilities": {
-            "loadSession": false,
-            "promptCapabilities": {
-                "image": false,
-                "audio": false,
-                "embeddedContext": false
-            },
-            "mcpCapabilities": {
-                "http": false,
-                "sse": false
-            },
-            "sessionCapabilities": {
-                "list": {},
-                "resume": {}
-            },
-            "auth": {}
-        },
-        "agentInfo": {
-            "name": "lca",
-            "title": "LCA",
-            "version": env!("CARGO_PKG_VERSION")
-        },
-        "authMethods": []
-    }))
+    Ok(format!(
+        r#"{{"protocolVersion":{},"agentCapabilities":{{"loadSession":false,"promptCapabilities":{{"image":false,"audio":false,"embeddedContext":false}},"mcpCapabilities":{{"http":false,"sse":false}},"sessionCapabilities":{{"list":{{}},"resume":{{}}}},"auth":{{}}}},"agentInfo":{{"name":"lca","title":"LCA","version":{}}},"authMethods":[]}}"#,
+        PROTOCOL_VERSION,
+        json_str(env!("CARGO_PKG_VERSION"))
+    ))
 }
 
 /// A JSON-RPC success envelope.
-pub(crate) fn success_response(id: Value, result: Value) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": result
-    })
+pub(crate) fn success_response(id: Value, result: String) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{},"result":{}}}"#,
+        json_value(&id),
+        result
+    )
 }
 
 /// A JSON-RPC error envelope.
-pub(crate) fn error_response(id: Value, code: i64, message: String) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": {
-            "code": code,
-            "message": message
-        }
-    })
+pub(crate) fn error_response(id: Value, code: i64, message: String) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{},"error":{{"code":{},"message":{}}}}}"#,
+        json_value(&id),
+        code,
+        json_str(&message)
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn initialize_value(params: &Value) -> Result<Value, RpcError> {
+        initialize(params).map(|text| serde_json::from_str(&text).expect("initialize JSON"))
+    }
 
     // Verifies: #1 (ACP initialize) - protocolVersion 1 is echoed with the
     // documented capability object, agentInfo reports lca, and no auth
     // methods are advertised.
     #[test]
     fn initialize_echoes_version_1_and_advertises_no_auth() {
-        let result = dispatch_initialize(&json!({"protocolVersion": 1, "clientCapabilities": {}}))
+        let result = initialize_value(&json!({"protocolVersion": 1, "clientCapabilities": {}}))
             .expect("initialize succeeds");
         assert_eq!(result["protocolVersion"], 1);
         assert_eq!(result["agentInfo"]["name"], "lca");
@@ -823,10 +818,6 @@ mod tests {
         );
     }
 
-    fn dispatch_initialize(params: &Value) -> Result<Value, RpcError> {
-        initialize(params)
-    }
-
     // Verifies: #1 (ACP initialize) - an unknown major version is refused
     // with Invalid params naming both the requested version and the supported
     // one, and a missing/non-integer version is refused rather than guessed.
@@ -840,9 +831,8 @@ mod tests {
         assert_eq!(code, INVALID_PARAMS);
     }
 
-    // Verifies: #1 (ACP errors) - malformed JSON is a parse error naming the
-    // failure, malformed prompt content blocks are refused by name, and the
-    // session list requires an absolute cwd.
+    // Verifies: #1 (ACP errors) - malformed prompt content blocks are refused
+    // by name, and session params validate cwd and refused fields by name.
     #[test]
     fn prompt_and_list_params_are_validated_by_name() {
         let (code, message) =
