@@ -41,8 +41,8 @@ pub use rules::{RuleDecision, RuleScope, RuleSet, RuleView, ScopedRule, wildcard
 // The `fs` vocabulary and its path resolution (ADR-0005), which is its own
 // file so this one stays under the workspace's 1,200-line ceiling.
 pub use scope::{
-    FsMode, OAuthSettings, ScopeGrant, ScopeRoots, ScopeViolation, ScopeViolationKind,
-    ServeHttpError, ServeHttpSettings,
+    FsMode, FsPathGrant, OAuthSettings, ScopeGrant, ScopeRoots, ScopeViolation, ScopeViolationKind,
+    ServeHttpError, ServeHttpSettings, is_fixed_scope_name, valid_path_scope_name,
 };
 
 // The store and its prompt seam (ADR-0006, ADR-0042): re-exported so the

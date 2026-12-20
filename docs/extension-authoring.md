@@ -1204,6 +1204,34 @@ Build on the shared wire kits (gh #189) instead of writing your own SSE parser. 
 
 Refresh expired tokens before the next call, not on failure. Waiting for a 401 costs a round trip and produces a confusing error if the refresh also fails. The reactive path still exists and is not optional: a server may reject a token the clock still trusts, so `with_401_retry` handles the `401` a proactive refresh could not prevent. Store the triple as one record (`lca_subscription::Credentials`) and refresh behind `lca_subscription::single_flight`, or two concurrent callers will replay one single-use refresh token and the loser will log the user out.
 
+## Ad hoc path grants (`[capabilities.fs]` with no fixed scopes, gh #5)
+
+There are two ways a guest reaches files through `lca:host/fs`. A manifest can request the four fixed vocabulary scopes (`workspace`, `private`, `home-config`, `temp`) as before, and the user approves them at install. Or a manifest can declare `[capabilities.fs]` with **no fixed scopes** and reach only paths the user explicitly attaches to that extension with `lca ext grant-path`:
+
+```toml
+worlds = ["tool"]
+
+[capabilities.fs]
+```
+
+That empty declaration is the fs counterpart of `[capabilities.net] hosts = []`: it asks for the capability, holds no path, and its consent line reads "Files: no fixed scopes. It can only reach paths you attach to it yourself as ad hoc grants." The manifest can never name a path or widen this; the user attaches an exact file or directory under a scope name they choose:
+
+```sh
+lca ext grant-path my-extension sessions ~/.lca/sessions       # scope `sessions`, read-only
+lca ext grant-path my-extension out ./generated --read-write   # read-write
+lca ext revoke-path my-extension sessions
+lca ext paths my-extension
+```
+
+A grant is persisted per project and per extension in the grant store, with the exact path canonicalized at attach time and its mode. The guest calls the existing `lca:host/fs` functions naming the attached scope and a path relative to it:
+
+```rust
+let entries = lca::host::fs::list_entries("sessions", ".")?;
+let bytes = lca::host::fs::read("sessions", "project/session-id/log.jsonl")?;
+```
+
+The attached root is the confinement boundary exactly as a fixed scope is: parent traversal, absolute paths and symlinks out are refused, a `read` grant refuses `write`/`delete`, an unattached/unknown scope name is refused by name and recorded as an `fs` denial, and broad grants (`$HOME`, `/`) are just directory attaches. One deliberate difference from the fixed scopes: an attached path **inside the agent state directory** (for example `<data>/sessions`) is allowed - it is the user's explicit attachment - while any non-attached state-directory path stays refused under every fixed scope and under an attached root that does not contain it. The engine reads the grant store per call, so attach/revoke takes effect on the next `fs` call without a reload. The worked example is `extensions/session-query` (which asks only for `[capabilities.fs]` and documents its `sessions` scope); a per-call arbitrary-path prompt is not in this slice.
+
 ## Capabilities in practice
 
 Ask for the smallest set that works. A user comparing two extensions that do the same thing picks the one asking for less, and a reviewer will say so publicly if the set looks wide.

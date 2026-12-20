@@ -87,6 +87,33 @@ pub enum ExtCmd {
         #[arg(allow_hyphen_values = true)]
         filters: Vec<String>,
     },
+    /// Attach one exact path (file or directory) to an extension for this
+    /// project, read-only unless `--read-write` (gh #5). The extension calls
+    /// `lca:host/fs` with `<scope>` as the scope name; revoke with
+    /// `lca ext revoke-path`.
+    GrantPath {
+        /// The extension the path is attached to.
+        name: String,
+        /// The scope name the extension calls (`lca:host/fs` scope).
+        scope: String,
+        /// The exact file or directory path to attach (must exist).
+        path: std::path::PathBuf,
+        /// Allow writes and deletes as well as reads.
+        #[arg(long = "read-write")]
+        read_write: bool,
+    },
+    /// Revoke an attached path grant from an extension for this project.
+    RevokePath {
+        /// The extension the path is attached to.
+        name: String,
+        /// The scope name to revoke.
+        scope: String,
+    },
+    /// List ad hoc path grants attached for this project.
+    Paths {
+        /// Show only this extension's path grants.
+        name: Option<String>,
+    },
     /// List installed extensions.
     List,
 }

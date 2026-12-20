@@ -183,6 +183,7 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
     let CapabilityGrants {
         fs,
         fs_declared,
+        adhoc_fs,
         process,
         pty,
         net_declared,
@@ -203,9 +204,12 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
     } = native;
     assert_eq!(fs, manifest.fs, "fs scopes");
     assert_eq!(
-        fs_declared,
-        !manifest.fs.is_empty(),
+        fs_declared, manifest.fs_declared,
         "fs_declared follows the declaration"
+    );
+    assert!(
+        adhoc_fs.is_empty(),
+        "ad hoc fs path grants are the user's, never the manifest's"
     );
     assert_eq!(process, manifest.process, "process");
     assert_eq!(pty, manifest.pty, "pty");

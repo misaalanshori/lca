@@ -654,6 +654,32 @@ command world and the hook world are separate instances, so "is the formatter on
 lives in the extension's own state bag rather than in a variable one instance
 holds and the other cannot see.
 
+### Attach a path to an extension
+
+For an extension that declares `[capabilities.fs]` with no fixed scopes (the
+`session-query` extension is the first one), you grant it access by attaching
+one exact file or directory under a scope name the extension documents:
+
+```sh
+lca ext grant-path session-query sessions ~/.lca/sessions      # read-only (default)
+lca ext grant-path session-query out ./generated --read-write  # read and write
+lca ext paths session-query                                    # list this project's path grants
+lca ext revoke-path session-query sessions                     # remove it
+```
+
+The attach line names the exact path, scope and mode ("This lets session-query
+read `/home/u/.lca/sessions` through fs scope `sessions`."). Grants are saved in
+the same user grant store as the other ad hoc grants, **per project and per
+extension** - repeat the attach in another project if you want it there too.
+The four fixed scopes (`workspace`, `private`, `home-config`, `temp`) are
+unchanged. An attached directory is the whole boundary: traversal and symlinks
+out of it are refused, a read grant refuses writes/deletes, and an unattached
+scope name is refused by name. Attaching `$HOME` or `/` is just a directory
+attach. A path inside the agent's own state directory (such as
+`~/.lca/sessions`) is reachable only when you attach that exact path. `/grants`
+lists each attached path as a revocable "ad hoc fs path" entry; revoking takes
+effect on the next call.
+
 ### Permission rules
 
 `/permissions deny read muffin-recipe.txt` refuses any read of that file, and

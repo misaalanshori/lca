@@ -353,3 +353,54 @@ fn the_session_query_capability_is_in_the_schema_and_has_a_consent_line() {
         ]
     );
 }
+
+/// Gh #5: an empty `[capabilities.fs]` table is a declared capability with no
+/// fixed scopes, its consent line says paths arrive only by user attachment,
+/// and the ad hoc path-grant consent line names the exact path, scope and mode.
+#[test]
+fn an_empty_fs_table_and_an_adhoc_path_grant_have_honest_consent_lines() {
+    let manifest = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\ndescription = \"x\"\n\n[capabilities.fs]\n";
+    let lines = lca_registry::consent_lines(manifest).expect("empty fs has a consent line");
+    assert_eq!(
+        lines,
+        vec![
+            "Files: no fixed scopes. It can only reach paths you attach to it yourself as ad hoc grants."
+                .to_string()
+        ]
+    );
+    let facts = lca_registry::authority(manifest).expect("authority");
+    assert!(facts.contains("fs:declared"), "{facts:?}");
+
+    let read_line = lca_registry::fs_path_grant_line(
+        "session-query",
+        "sessions",
+        std::path::Path::new("/home/u/.lca/sessions"),
+        "read",
+    )
+    .expect("read line");
+    assert_eq!(
+        read_line,
+        "This lets session-query read `/home/u/.lca/sessions` through fs scope `sessions`."
+    );
+    let rw_line = lca_registry::fs_path_grant_line(
+        "session-query",
+        "sessions",
+        std::path::Path::new("/home/u/.lca/sessions"),
+        "read-write",
+    )
+    .expect("rw line");
+    assert_eq!(
+        rw_line,
+        "This lets session-query read and write `/home/u/.lca/sessions` through fs scope `sessions`."
+    );
+    assert!(
+        lca_registry::fs_path_grant_line(
+            "session-query",
+            "sessions",
+            std::path::Path::new("/x"),
+            "admin"
+        )
+        .is_err(),
+        "an unknown mode is refused"
+    );
+}

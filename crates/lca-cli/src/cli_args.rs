@@ -705,3 +705,56 @@ impl CliFlags {
         flags
     }
 }
+
+#[cfg(test)]
+mod path_grant_arg_tests {
+    use super::*;
+
+    // Verifies: gh #5 - `lca ext grant-path NAME SCOPE PATH [--read-write]`,
+    // `revoke-path`, and `paths` parse into their subcommands.
+    #[test]
+    fn the_ext_path_grant_subcommands_parse() {
+        let cli = Cli::try_parse_from([
+            "lca",
+            "ext",
+            "grant-path",
+            "session-query",
+            "sessions",
+            "/tmp/sessions",
+            "--read-write",
+        ])
+        .expect("grant-path parses");
+        match cli.command {
+            Some(Command::Ext {
+                cmd:
+                    ext::ExtCmd::GrantPath {
+                        name,
+                        scope,
+                        path,
+                        read_write,
+                    },
+            }) => {
+                assert_eq!(name, "session-query");
+                assert_eq!(scope, "sessions");
+                assert_eq!(path, std::path::PathBuf::from("/tmp/sessions"));
+                assert!(read_write);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cli = Cli::try_parse_from(["lca", "ext", "revoke-path", "session-query", "sessions"])
+            .expect("revoke-path parses");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Ext {
+                cmd: ext::ExtCmd::RevokePath { name, scope }
+            }) if name == "session-query" && scope == "sessions"
+        ));
+        let cli = Cli::try_parse_from(["lca", "ext", "paths"]).expect("paths parses");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Ext {
+                cmd: ext::ExtCmd::Paths { name: None }
+            })
+        ));
+    }
+}

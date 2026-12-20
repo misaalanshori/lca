@@ -107,6 +107,164 @@ pub fn set_extension_enabled(
     ))
 }
 
+/// `lca ext grant-path`: attach one exact path to an extension for the
+/// current project (gh #5). Persisted per project and per extension in the
+/// one grant store (`grants.json`), the same store ad hoc net grants use.
+pub(super) fn grant_path(name: &str, scope: &str, path: &std::path::Path, read_write: bool) -> i32 {
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(err) => {
+            eprintln!("error: cannot read the working directory: {err}");
+            return crate::exit::INTERNAL;
+        }
+    };
+    match grant_path_in(&crate::data_dir(), &cwd, name, scope, path, read_write) {
+        Ok(notice) => {
+            println!("{notice}");
+            crate::exit::OK
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            crate::exit::USAGE
+        }
+    }
+}
+
+/// The testable core of [`grant_path`]: the data dir and project are injected.
+pub(super) fn grant_path_in(
+    data: &std::path::Path,
+    cwd: &std::path::Path,
+    name: &str,
+    scope: &str,
+    path: &std::path::Path,
+    read_write: bool,
+) -> Result<String, String> {
+    let mut store = lca_permissions::GrantStore::open(&data.join("grants.json"))
+        .map_err(|err| format!("cannot open the grant store: {err}"))?;
+    let mode = if read_write {
+        lca_permissions::FsMode::ReadWrite
+    } else {
+        lca_permissions::FsMode::Read
+    };
+    store
+        .approve_fs_path(cwd, name, scope, path, mode)
+        .map_err(|err| err.to_string())?;
+    let grant = store
+        .fs_path_grants(cwd, name)
+        .into_iter()
+        .find(|grant| grant.scope == scope)
+        .ok_or_else(|| format!("the grant for `{name}` scope `{scope}` did not persist"))?;
+    let mode_text = if read_write { "read-write" } else { "read" };
+    let line = lca_registry::fs_path_grant_line(name, scope, &grant.path, mode_text)
+        .map_err(|err| err.to_string())?;
+    Ok(format!(
+        "{line}\nattached for this project; revoke with: lca ext revoke-path {name} {scope}"
+    ))
+}
+
+/// `lca ext revoke-path`: remove one attached path grant for this project.
+pub(super) fn revoke_path(name: &str, scope: &str) -> i32 {
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(err) => {
+            eprintln!("error: cannot read the working directory: {err}");
+            return crate::exit::INTERNAL;
+        }
+    };
+    match revoke_path_in(&crate::data_dir(), &cwd, name, scope) {
+        Ok(notice) => {
+            println!("{notice}");
+            crate::exit::OK
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            crate::exit::USAGE
+        }
+    }
+}
+
+/// The testable core of [`revoke_path`].
+pub(super) fn revoke_path_in(
+    data: &std::path::Path,
+    cwd: &std::path::Path,
+    name: &str,
+    scope: &str,
+) -> Result<String, String> {
+    let mut store = lca_permissions::GrantStore::open(&data.join("grants.json"))
+        .map_err(|err| format!("cannot open the grant store: {err}"))?;
+    if !store
+        .fs_path_grants(cwd, name)
+        .iter()
+        .any(|grant| grant.scope == scope)
+    {
+        return Err(format!(
+            "{name} has no path grant for scope `{scope}` in this project"
+        ));
+    }
+    store
+        .revoke_fs_path(cwd, name, scope)
+        .map_err(|err| err.to_string())?;
+    Ok(format!(
+        "revoked {name}'s path grant for scope `{scope}`; the next fs call will refuse it"
+    ))
+}
+
+/// `lca ext paths [name]`: list ad hoc path grants attached for this project.
+pub(super) fn paths(name: Option<String>) -> i32 {
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(err) => {
+            eprintln!("error: cannot read the working directory: {err}");
+            return crate::exit::INTERNAL;
+        }
+    };
+    match paths_in(&crate::data_dir(), &cwd, name.as_deref()) {
+        Ok(lines) if lines.is_empty() => {
+            match name {
+                Some(name) => println!("no ad hoc path grants for {name} in this project"),
+                None => println!("no ad hoc path grants in this project"),
+            }
+            crate::exit::OK
+        }
+        Ok(lines) => {
+            for line in lines {
+                println!("{line}");
+            }
+            crate::exit::OK
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            crate::exit::INTERNAL
+        }
+    }
+}
+
+/// The testable core of [`paths`].
+pub(super) fn paths_in(
+    data: &std::path::Path,
+    cwd: &std::path::Path,
+    filter: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let store = lca_permissions::GrantStore::open(&data.join("grants.json"))
+        .map_err(|err| format!("cannot open the grant store: {err}"))?;
+    Ok(store
+        .all_fs_path_grants(cwd)
+        .into_iter()
+        .filter(|(extension, _)| filter.is_none_or(|name| name == extension))
+        .map(|(extension, grant)| {
+            format!(
+                "{extension} scope `{}` -> {} ({})",
+                grant.scope,
+                grant.path.display(),
+                match grant.mode {
+                    lca_permissions::FsMode::Read => "read",
+                    lca_permissions::FsMode::ReadWrite => "read-write",
+                }
+            )
+        })
+        .collect())
+}
+
 /// `lca update --extensions`: every installed extension, yes to
 /// capability widening alike (gh #50 reuses the non-interactive
 /// `ext update --all` path).
@@ -304,6 +462,22 @@ pub(super) fn info(tree: &InstallTree, query: &str) -> i32 {
             if state_bytes > 0 {
                 println!("state:    {state_bytes} bytes (`lca ext state clear {name}`)");
             }
+            if let Ok(cwd) = std::env::current_dir()
+                && let Ok(store) =
+                    lca_permissions::GrantStore::open(&crate::data_dir().join("grants.json"))
+            {
+                for grant in store.fs_path_grants(&cwd, &name) {
+                    println!(
+                        "path:     {} scope `{}` ({})",
+                        grant.path.display(),
+                        grant.scope,
+                        match grant.mode {
+                            lca_permissions::FsMode::Read => "read",
+                            lca_permissions::FsMode::ReadWrite => "read-write",
+                        }
+                    );
+                }
+            }
             crate::exit::OK
         }
         Ok(None) => {
@@ -420,4 +594,67 @@ pub(super) fn list(tree: &InstallTree) -> i32 {
         println!("nothing installed");
     }
     crate::exit::OK
+}
+
+#[cfg(test)]
+mod path_grant_tests {
+    use super::{grant_path_in, paths_in, revoke_path_in};
+
+    // Verifies: gh #5 - the CLI attach core names the exact path/mode and
+    // revoke hint, lists the grant, persists it across a reopen, and revoking
+    // removes it.
+    #[test]
+    fn path_grants_attach_persist_list_and_revoke_in_the_shared_store() {
+        let root = lca_testkit::scratch_path("lca-cli-path-grant");
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("data");
+        let project = root.join("project");
+        let attached = project.join("sessions");
+        std::fs::create_dir_all(&data).expect("mkdir data");
+        std::fs::create_dir_all(&attached).expect("mkdir sessions");
+
+        let out = grant_path_in(
+            &data,
+            &project,
+            "session-query",
+            "sessions",
+            &attached,
+            false,
+        )
+        .expect("grant");
+        let canonical = std::fs::canonicalize(&attached).expect("canonical");
+        assert!(out.contains(canonical.to_string_lossy().as_ref()), "{out}");
+        assert!(out.contains("fs scope `sessions`"), "{out}");
+        assert!(out.contains("read `"), "{out}");
+        assert!(
+            out.contains("lca ext revoke-path session-query sessions"),
+            "{out}"
+        );
+
+        let listed = paths_in(&data, &project, Some("session-query")).expect("paths");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0],
+            format!(
+                "session-query scope `sessions` -> {} (read)",
+                canonical.display()
+            )
+        );
+        assert!(
+            paths_in(&data, &project, Some("other-ext"))
+                .expect("paths")
+                .is_empty()
+        );
+
+        let notice = revoke_path_in(&data, &project, "session-query", "sessions").expect("revoke");
+        assert!(
+            notice.contains("revoked") && notice.contains("sessions"),
+            "{notice}"
+        );
+        assert!(paths_in(&data, &project, None).expect("paths").is_empty());
+        let missing = revoke_path_in(&data, &project, "session-query", "sessions")
+            .expect_err("already revoked");
+        assert!(missing.contains("no path grant"), "{missing}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

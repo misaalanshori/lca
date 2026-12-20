@@ -57,8 +57,8 @@ pub use catalog::{
 };
 pub use channel::{Channel, catalog_ref_for_channel, default_refs, expand_shorthand_with};
 pub use consent::{
-    Consent, authority, consent_lines, grant_hash, update_consent, update_widens_grants,
-    validate_extension_name,
+    Consent, authority, consent_lines, fs_path_grant_line, grant_hash, update_consent,
+    update_widens_grants, validate_extension_name,
 };
 pub use git::{parse_git_source, resolve_git, resolve_git_within};
 use http::http_client;

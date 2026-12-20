@@ -175,6 +175,48 @@ impl ScopeGrant {
     }
 }
 
+/// One user-attached path grant (gh #5): an exact file or directory attached
+/// to one extension under a scope name of the user's choosing, with a mode.
+///
+/// Unlike [`ScopeGrant`], whose name comes from the fixed ADR-0005 vocabulary,
+/// an ad hoc grant's scope name and host path are both chosen by the user
+/// through `lca ext grant-path` and persisted in the per-project grant store.
+/// A manifest can never produce one: it can only declare `fs` (possibly with
+/// no fixed scopes), and the user decides what path, if any, the extension
+/// may reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FsPathGrant {
+    /// The scope name the guest passes to `lca:host/fs`.
+    pub scope: String,
+    /// Canonical absolute path of the attached file or directory.
+    pub path: PathBuf,
+    /// Read or read-write.
+    pub mode: FsMode,
+}
+
+/// Whether `name` is one of the four fixed manifest scopes.
+#[must_use]
+pub fn is_fixed_scope_name(name: &str) -> bool {
+    matches!(name, "workspace" | "private" | "home-config" | "temp")
+}
+
+/// Whether `name` is a legal ad hoc path-grant scope name (gh #5): 1-32 ASCII
+/// letters, digits, `-`, or `_`, starting and ending with a letter or digit,
+/// and not one of the four fixed vocabulary names.
+#[must_use]
+pub fn valid_path_scope_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 32 || is_fixed_scope_name(name) {
+        return false;
+    }
+    let bytes = name.as_bytes();
+    let edge = |byte: &u8| byte.is_ascii_alphanumeric();
+    edge(&bytes[0])
+        && edge(&bytes[bytes.len() - 1])
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 /// A refused resolution, carrying enough detail to record the attempt
 /// (capability catalog: path-escape attempts are recorded separately).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,16 +279,40 @@ impl ScopeRoots {
         }
     }
 
-    /// Resolve a guest-supplied path inside a granted scope.
+    /// Resolve a guest-supplied path inside a granted fixed scope.
     ///
     /// `write` requests a write; a `read` grant refuses it. The resolution
     /// is canonical as far as the deepest existing ancestor, so parent
     /// traversal and symlinks (including one created after the grant) are
     /// caught before anything opens (FR-PERM-12), and the state directory
-    /// is refused under every scope.
+    /// is refused under every fixed scope except `private` and `temp`.
     pub fn resolve(
         &self,
         grants: &[ScopeGrant],
+        scope: &str,
+        rel: &str,
+        write: bool,
+    ) -> Result<PathBuf, ScopeViolation> {
+        self.resolve_with_adhoc(grants, &[], scope, rel, write)
+    }
+
+    /// Resolve a guest-supplied path against the fixed scopes plus the
+    /// user-attached path grants (gh #5).
+    ///
+    /// An ad hoc grant resolves against its own attached root with the same
+    /// canonicalization, mode check, and root confinement as a fixed scope.
+    /// **The state-directory refusal deliberately does not apply to an ad hoc
+    /// grant**: an attached path is the user's explicit choice, and an
+    /// attachment inside the state directory (for example `<data>/sessions`)
+    /// is the only way such content becomes reachable. A path that leaves the
+    /// attached root - including through a symlink into the state directory -
+    /// still fails the root confinement check. Fixed scopes keep the state
+    /// refusal (except `private` and `temp`, whose roots live there and are
+    /// confined to themselves).
+    pub fn resolve_with_adhoc(
+        &self,
+        grants: &[ScopeGrant],
+        adhoc: &[FsPathGrant],
         scope: &str,
         rel: &str,
         write: bool,
@@ -257,14 +323,18 @@ impl ScopeRoots {
             path: rel.to_string(),
         };
 
-        let root = self
-            .root_for(scope)
-            .ok_or_else(|| violation(ScopeViolationKind::UnknownScope))?;
-        let grant = grants
-            .iter()
-            .find(|grant| grant.scope == scope)
-            .ok_or_else(|| violation(ScopeViolationKind::NotGranted))?;
-        if write && grant.mode == FsMode::Read {
+        let (root, mode, is_adhoc) = if let Some(root) = self.root_for(scope) {
+            let grant = grants
+                .iter()
+                .find(|grant| grant.scope == scope)
+                .ok_or_else(|| violation(ScopeViolationKind::NotGranted))?;
+            (root.to_path_buf(), grant.mode, false)
+        } else if let Some(grant) = adhoc.iter().find(|grant| grant.scope == scope) {
+            (grant.path.clone(), grant.mode, true)
+        } else {
+            return Err(violation(ScopeViolationKind::UnknownScope));
+        };
+        if write && mode == FsMode::Read {
             return Err(violation(ScopeViolationKind::ModeRefused));
         }
         if rel.contains('\0') || Path::new(rel).is_absolute() {
@@ -274,15 +344,13 @@ impl ScopeRoots {
         let joined = root.join(rel);
         let resolved = canonicalize_deepest(&joined);
 
-        let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canonical_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.to_path_buf());
         let canonical_state =
             std::fs::canonicalize(&self.state_dir).unwrap_or_else(|_| self.state_dir.clone());
         // The state-directory exclusion protects the sessions, the extension
-        // tree, and the credential store from every scope and every ad hoc
-        // grant. Two scopes are sanctioned exceptions because their own roots
-        // live under the state directory and are confined by the
-        // `starts_with(root)` check below, so they cannot reach those
-        // subtrees:
+        // tree, and the credential store from every fixed scope except the two
+        // whose own roots live under the state directory and are confined by
+        // the `starts_with(root)` check below:
         //
         // - `private` is `<data>/private/<name>` (ADR-0005). Excluding all of
         //   the state directory made it unusable.
@@ -293,9 +361,14 @@ impl ScopeRoots {
         //   scope tests used sibling `tmp`/`data` roots, nothing caught it
         //   until gh #344 tried to stage through it.
         //
-        // Everything else still cannot reach the agent's own tree through a
-        // mis-set root: the root check below is what contains these two.
-        if scope != "private" && scope != "temp" && resolved.starts_with(&canonical_state) {
+        // An ad hoc grant is the user's explicit attachment of one exact path;
+        // when that path lies inside the state directory the attached root is
+        // the grant, and the root check below keeps everything outside it out.
+        if !is_adhoc
+            && scope != "private"
+            && scope != "temp"
+            && resolved.starts_with(&canonical_state)
+        {
             return Err(violation(ScopeViolationKind::StateDirectory));
         }
         if !resolved.starts_with(&canonical_root) {

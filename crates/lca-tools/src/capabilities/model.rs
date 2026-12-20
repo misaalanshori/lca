@@ -47,10 +47,17 @@ pub struct Denial {
 pub struct CapabilityGrants {
     /// Approved `fs` scopes and modes.
     pub fs: Vec<ScopeGrant>,
-    /// The `fs` capability was declared at all (FR-PERM-1); an empty
-    /// declared set is rejected at manifest parse, so this is exactly
-    /// "the manifest declared fs".
+    /// The `fs` capability was declared at all (FR-PERM-1). An empty
+    /// `[capabilities.fs]` table is the consent-first shape for an extension
+    /// that only ever uses user-attached path grants (gh #5): it declares the
+    /// capability, holds no fixed scope, and can reach nothing until the user
+    /// attaches a path.
     pub fs_declared: bool,
+    /// Ad hoc filesystem path grants attached by the user in the grant store
+    /// (gh #5), never produced by a manifest. Live attachments are read from
+    /// the store per call; this snapshot carries ones a caller installed
+    /// directly (tests and native wiring).
+    pub adhoc_fs: Vec<lca_permissions::FsPathGrant>,
     /// The `process` capability was declared.
     pub process: bool,
     /// The programs a manifest named for `process` (gh #645). Empty means the

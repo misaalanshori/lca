@@ -28,8 +28,15 @@ pub struct Manifest {
     /// Declared `resources/` kinds (ADR-0030): the installer refuses an
     /// undeclared kind; the host serves the bag by convention.
     pub resources: Vec<String>,
-    /// Declared `fs` scopes with their modes (FR-PERM-1).
+    /// Declared `fs` scopes with their modes (FR-PERM-1). Empty is legal when
+    /// the manifest declares `[capabilities.fs]` with no fixed scopes (gh #5:
+    /// the consent-first shape for an extension whose paths all arrive as user
+    /// ad hoc attachments); `fs_declared` distinguishes that from absence.
     pub fs: Vec<ScopeGrant>,
+    /// The `fs` capability was declared at all (gh #5): an empty
+    /// `[capabilities.fs]` table is a declaration, not an absence, exactly as
+    /// `net`'s `hosts = []` is (gh #302).
+    pub fs_declared: bool,
     /// The `process` capability was declared (FR-PERM-1).
     pub process: bool,
     /// The programs `capabilities.process.programs` named (gh #645). Empty means
@@ -235,9 +242,11 @@ impl Manifest {
     pub fn capability_grants(&self) -> lca_tools::CapabilityGrants {
         lca_tools::CapabilityGrants {
             fs: self.fs.clone(),
-            // An empty declared scope set is rejected at parse, so this is
-            // exactly "the manifest declared fs".
-            fs_declared: !self.fs.is_empty(),
+            fs_declared: self.fs_declared,
+            // Gh #5: ad hoc path grants are the user's; the manifest carries
+            // none, and both delivery paths fill this from the grant store at
+            // call time.
+            adhoc_fs: Vec::new(),
             process: self.process,
             process_programs: self.process_programs.clone(),
             pty: self.pty,
@@ -306,6 +315,7 @@ impl Manifest {
         }
 
         let mut fs = Vec::new();
+        let mut fs_declared = false;
         let mut process = false;
         let mut process_programs: Vec<String> = Vec::new();
         let mut pty = false;
@@ -348,6 +358,10 @@ impl Manifest {
                 let scopes = cap.as_table().ok_or_else(|| {
                     LoadError::InvalidManifest("`capabilities.fs` must be a table".into())
                 })?;
+                // Gh #5: declaring the table with no scopes is a real
+                // declaration ("fs, paths only by user attachment"), exactly
+                // like `net`'s `hosts = []` (gh #302).
+                fs_declared = true;
                 for (scope, mode) in scopes {
                     let mode = match mode.as_str() {
                         Some("read") => lca_permissions::FsMode::Read,
@@ -361,11 +375,6 @@ impl Manifest {
                     fs.push(ScopeGrant::parse(scope, mode).map_err(|_| {
                         LoadError::InvalidManifest(format!("unknown fs scope `{scope}`"))
                     })?);
-                }
-                if fs.is_empty() {
-                    return Err(LoadError::InvalidManifest(
-                        "`capabilities.fs` must grant at least one scope".into(),
-                    ));
                 }
             }
             // Gh #170: the `env` grant. Exact names only; `keys = []` is a
@@ -719,6 +728,7 @@ impl Manifest {
             worlds,
             resources,
             fs,
+            fs_declared,
             process,
             process_programs,
             pty,

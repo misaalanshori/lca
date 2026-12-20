@@ -262,8 +262,7 @@
     },
     "fsCapability": {
       "type": "object",
-      "description": "Access to named filesystem scopes. Scope names are validated against the host vocabulary rather than a fixed enum in the ABI, so new scopes are additive. Unknown names are rejected at install time with the list of names this host supports. Resolution never reaches the agent's own state directory (sessions, extension tree, credential store).",
-      "minProperties": 1,
+      "description": "Access to named filesystem scopes. Scope names are validated against the host vocabulary rather than a fixed enum in the ABI, so new scopes are additive. Unknown names are rejected at install time with the list of names this host supports. Resolution never reaches the agent's own state directory (sessions, extension tree, credential store) under a fixed scope; a path inside it is reachable only when the user explicitly attaches that exact path as an ad hoc path grant (gh #5). An empty table is legal and means the extension declares the fs capability but holds no fixed scope: every path it can reach is one the user attaches later via `lca ext grant-path` (the fs counterpart of `[capabilities.net] hosts = []`). Ad hoc path grants are never manifest keys and cannot be requested by a manifest.",
       "additionalProperties": false,
       "properties": {
         "workspace": {

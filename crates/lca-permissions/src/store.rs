@@ -134,9 +134,28 @@ struct ProjectEntry {
     /// fs path, never a bare wildcard.
     #[serde(default)]
     net_patterns: BTreeSet<String>,
+    /// Ad hoc filesystem path grants attached by the user (gh #5): keyed by
+    /// extension name, then by the guest-facing scope name, each naming one
+    /// exact canonical path and its mode. Absent in older stores and never
+    /// produced from a manifest.
+    #[serde(default)]
+    fs_paths: BTreeMap<String, BTreeMap<String, StoredFsPathGrant>>,
     /// Project rules (allow/deny globs).
     #[serde(default)]
     rules: RuleSet,
+}
+
+/// One persisted ad hoc filesystem path grant (gh #5): the canonical path and
+/// its mode as stored in `grants.json`. Read back through
+/// [`GrantStore::fs_path_grants`], which parses the mode and skips an entry
+/// that no longer parses rather than failing every later call over one corrupt
+/// line (the same rule the ad hoc net patterns follow).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct StoredFsPathGrant {
+    /// Canonical absolute path of the attached file or directory.
+    path: String,
+    /// `read` or `read-write`.
+    mode: String,
 }
 
 /// The user grant store: one JSON file outside every project directory.
@@ -671,6 +690,168 @@ impl GrantStore {
         })
     }
 
+    // --- ad hoc filesystem path grants (gh #5) ----------------------------
+
+    /// Persist one ad hoc filesystem path grant for `extension` in this
+    /// project (gh #5). The scope name is the user's, validated against the
+    /// ad hoc rule (it may not shadow a fixed scope), and the path is
+    /// canonicalized now so the grant names the exact existing file or
+    /// directory the user approved. Attaching the same scope again replaces
+    /// that grant.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::FsGrant`] for an invalid or reserved scope name, or a path that
+    /// does not exist or cannot be canonicalized.
+    pub fn approve_fs_path(
+        &mut self,
+        project_dir: &Path,
+        extension: &str,
+        scope: &str,
+        path: &Path,
+        mode: crate::scope::FsMode,
+    ) -> Result<(), Error> {
+        if extension.trim().is_empty()
+            || extension.len() > 64
+            || !extension
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err(Error::FsGrant(format!(
+                "`{extension}` is not a valid extension name"
+            )));
+        }
+        if crate::scope::is_fixed_scope_name(scope) {
+            return Err(Error::FsGrant(format!(
+                "scope `{scope}` is a reserved fixed scope name; choose another name for the attached path"
+            )));
+        }
+        if !crate::scope::valid_path_scope_name(scope) {
+            return Err(Error::FsGrant(format!(
+                "scope `{scope}` is not a valid path scope name: use 1-32 letters, digits, `-`, or `_`, starting and ending with a letter or digit"
+            )));
+        }
+        let canonical = std::fs::canonicalize(path).map_err(|err| {
+            Error::FsGrant(format!(
+                "cannot attach `{}`: {err}; the path must exist before it can be attached",
+                path.display()
+            ))
+        })?;
+        if !canonical.is_absolute() {
+            return Err(Error::FsGrant(format!(
+                "`{}` did not resolve to an absolute path",
+                path.display()
+            )));
+        }
+        let stored = StoredFsPathGrant {
+            path: canonical.to_string_lossy().into_owned(),
+            mode: match mode {
+                crate::scope::FsMode::Read => "read".to_string(),
+                crate::scope::FsMode::ReadWrite => "read-write".to_string(),
+            },
+        };
+        let key = canonical_key(project_dir);
+        let extension = extension.to_string();
+        let scope = scope.to_string();
+        self.mutate(move |data| {
+            data.projects
+                .entry(key)
+                .or_default()
+                .fs_paths
+                .entry(extension)
+                .or_default()
+                .insert(scope, stored);
+        })
+    }
+
+    /// The ad hoc filesystem path grants attached to one extension in this
+    /// project (gh #5), in scope-name order. A stored entry whose mode no
+    /// longer parses is skipped; a path is returned as stored.
+    pub fn fs_path_grants(
+        &self,
+        project_dir: &Path,
+        extension: &str,
+    ) -> Vec<crate::scope::FsPathGrant> {
+        self.data
+            .projects
+            .get(&canonical_key(project_dir))
+            .and_then(|entry| entry.fs_paths.get(extension))
+            .map(|grants| {
+                grants
+                    .iter()
+                    .filter_map(|(scope, stored)| {
+                        let mode = match stored.mode.as_str() {
+                            "read" => crate::scope::FsMode::Read,
+                            "read-write" => crate::scope::FsMode::ReadWrite,
+                            _ => return None,
+                        };
+                        Some(crate::scope::FsPathGrant {
+                            scope: scope.clone(),
+                            path: PathBuf::from(&stored.path),
+                            mode,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Every ad hoc filesystem path grant for this project, as
+    /// `(extension, grant)` pairs ordered by extension then scope (the grants
+    /// view and `lca ext paths` read this).
+    pub fn all_fs_path_grants(
+        &self,
+        project_dir: &Path,
+    ) -> Vec<(String, crate::scope::FsPathGrant)> {
+        let Some(entry) = self.data.projects.get(&canonical_key(project_dir)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (extension, grants) in &entry.fs_paths {
+            for (scope, stored) in grants {
+                let mode = match stored.mode.as_str() {
+                    "read" => crate::scope::FsMode::Read,
+                    "read-write" => crate::scope::FsMode::ReadWrite,
+                    _ => continue,
+                };
+                out.push((
+                    extension.clone(),
+                    crate::scope::FsPathGrant {
+                        scope: scope.clone(),
+                        path: PathBuf::from(&stored.path),
+                        mode,
+                    },
+                ));
+            }
+        }
+        out
+    }
+
+    /// Remove one ad hoc filesystem path grant (the grants view's revoke path
+    /// and `lca ext revoke-path`, gh #5). Removing a grant that is absent is
+    /// not an error; the caller may check [`Self::fs_path_grants`] first when
+    /// it wants to report "not attached".
+    pub fn revoke_fs_path(
+        &mut self,
+        project_dir: &Path,
+        extension: &str,
+        scope: &str,
+    ) -> Result<(), Error> {
+        let key = canonical_key(project_dir);
+        let extension = extension.to_string();
+        let scope = scope.to_string();
+        self.mutate(move |data| {
+            if let Some(entry) = data.projects.get_mut(&key)
+                && let Some(grants) = entry.fs_paths.get_mut(&extension)
+            {
+                grants.remove(&scope);
+                if grants.is_empty() {
+                    entry.fs_paths.remove(&extension);
+                }
+            }
+        })
+    }
+
     /// Difference between the project's proposals and the approved set
     /// (FR-PERM-10).
     pub fn proposal_diff(&self, project_dir: &Path, proposals: &Proposals) -> ProposalDiff {
@@ -966,4 +1147,8 @@ pub enum Error {
     /// A pattern value failed validation.
     #[error("invalid pattern: {0}")]
     Pattern(String),
+    /// An ad hoc filesystem path grant failed validation (gh #5): an invalid
+    /// scope name, a reserved fixed-scope name, or a path that does not exist.
+    #[error("invalid path grant: {0}")]
+    FsGrant(String),
 }

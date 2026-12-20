@@ -73,6 +73,14 @@ pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
             match name.as_str() {
                 "fs" => {
                     if let Some(scopes) = value.as_table() {
+                        if scopes.is_empty() {
+                            // Gh #5: an empty fs table is a real declaration
+                            // (fs, fixed scopes none; paths only by user
+                            // attachment), so switching to or from it is a new
+                            // authority fact. Non-empty tables keep their
+                            // established per-scope facts unchanged.
+                            facts.insert("fs:declared".to_string());
+                        }
                         for (scope, mode) in scopes {
                             facts.insert(format!("fs:{scope}:read"));
                             match mode.as_str().unwrap_or("read") {
@@ -231,15 +239,25 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
                         });
                     }
                 }
-                lines.push(format!(
-                    "Files: {}. {}",
-                    scopes.join(", "),
-                    if writable {
-                        "It can read and write those files."
-                    } else {
-                        "It can read those files."
-                    }
-                ));
+                if scopes.is_empty() {
+                    // Gh #5: empty declaration - no fixed scope. The exact path
+                    // and mode arrive in a separate user attach action whose
+                    // own consent line names both.
+                    lines.push(
+                        "Files: no fixed scopes. It can only reach paths you attach to it yourself as ad hoc grants."
+                            .to_string(),
+                    );
+                } else {
+                    lines.push(format!(
+                        "Files: {}. {}",
+                        scopes.join(", "),
+                        if writable {
+                            "It can read and write those files."
+                        } else {
+                            "It can read those files."
+                        }
+                    ));
+                }
             }
             "process" => {
                 // Gh #645: a manifest may name the programs it runs. Naming them
@@ -415,6 +433,35 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
         lines.push(line);
     }
     Ok(lines)
+}
+
+/// The consent sentence for one ad hoc filesystem path grant (gh #5): names
+/// the extension, the exact path, the guest-facing scope name, and whether the
+/// grant is read-only or read-write. There is no manifest vocabulary entry to
+/// summarize it under, so the path itself is always spelled out.
+///
+/// # Errors
+///
+/// [`Error::Invalid`] when `mode` is not `read` or `read-write`.
+pub fn fs_path_grant_line(
+    extension: &str,
+    scope: &str,
+    path: &std::path::Path,
+    mode: &str,
+) -> Result<String, Error> {
+    let access = match mode {
+        "read" => "read",
+        "read-write" => "read and write",
+        other => {
+            return Err(Error::Invalid(format!(
+                "path grant mode must be `read` or `read-write`, got `{other}`"
+            )));
+        }
+    };
+    Ok(format!(
+        "This lets {extension} {access} `{}` through fs scope `{scope}`.",
+        path.display()
+    ))
 }
 
 /// The consent line for a manifest's declared resource kinds, when any.

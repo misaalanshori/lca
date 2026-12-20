@@ -364,6 +364,14 @@ pub async fn run(cmd: ExtCmd, offline: bool) -> i32 {
         ExtCmd::State { cmd } => match cmd {
             StateCmd::Clear { name } => clear_state(&name),
         },
+        ExtCmd::GrantPath {
+            name,
+            scope,
+            path,
+            read_write,
+        } => super::manage::grant_path(&name, &scope, &path, read_write),
+        ExtCmd::RevokePath { name, scope } => super::manage::revoke_path(&name, &scope),
+        ExtCmd::Paths { name } => super::manage::paths(name),
         ExtCmd::List => list(&tree),
     }
 }

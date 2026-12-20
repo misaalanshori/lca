@@ -502,6 +502,10 @@ impl Capabilities {
             .fs
             .iter()
             .any(|grant| grant.mode == lca_permissions::FsMode::ReadWrite)
+            || self
+                .live_adhoc_fs()
+                .iter()
+                .any(|grant| grant.mode == lca_permissions::FsMode::ReadWrite)
             || self.grants.process
             || self.grants.pty
             || self.grants.tools
@@ -813,6 +817,22 @@ impl Capabilities {
         self.store.clone()
     }
 
+    /// The ad hoc filesystem path grants for this session (gh #5): whatever
+    /// the user attached to this extension in the grant store for this
+    /// project, plus any snapshot a caller installed directly. Read live so an
+    /// attach or revoke in the running interface is honored on the next `fs`
+    /// call without a restart (FR-PERM-18).
+    pub(super) fn live_adhoc_fs(&self) -> Vec<lca_permissions::FsPathGrant> {
+        let mut grants = self.grants.adhoc_fs.clone();
+        let stored = lock(&self.store).fs_path_grants(&self.project, &self.name);
+        for grant in stored {
+            if !grants.contains(&grant) {
+                grants.push(grant);
+            }
+        }
+        grants
+    }
+
     /// The ad hoc hosts for this session: the manifest's own plus
     /// whatever the user has attached in the grant store for this
     /// project (FR-PERM-18: an attachment during a session is honored
@@ -999,7 +1019,7 @@ impl Capabilities {
 
     fn resolve(&self, scope: &str, path: &str, write: bool) -> Result<PathBuf, CapabilityError> {
         self.roots
-            .resolve(&self.grants.fs, scope, path, write)
+            .resolve_with_adhoc(&self.grants.fs, &self.live_adhoc_fs(), scope, path, write)
             .map_err(|violation| {
                 let err = CapabilityError::from(violation.clone());
                 self.record("fs", &format!("{scope}:{path}"), &violation.to_string());

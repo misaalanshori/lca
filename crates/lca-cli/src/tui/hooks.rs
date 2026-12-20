@@ -846,6 +846,23 @@ impl Ui {
                     revocable: true,
                 });
             }
+            for (extension, grant) in store.all_fs_path_grants(&cwd) {
+                out.push(lca_ui::state::GrantEntry {
+                    install_consent: false,
+                    subject: "ad hoc fs path".to_string(),
+                    detail: format!(
+                        "{} {} {} {}",
+                        extension,
+                        grant.scope,
+                        grant.path.display(),
+                        match grant.mode {
+                            lca_permissions::FsMode::Read => "read",
+                            lca_permissions::FsMode::ReadWrite => "read-write",
+                        }
+                    ),
+                    revocable: true,
+                });
+            }
             out
         })
     }
@@ -858,10 +875,19 @@ impl Ui {
             let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
             let result = if entry.subject == "ad hoc net" {
                 store.revoke_net_pattern(&cwd, &entry.detail)
+            } else if entry.subject == "ad hoc fs path" {
+                let mut parts = entry.detail.splitn(3, ' ');
+                match (parts.next(), parts.next()) {
+                    (Some(extension), Some(scope)) => store.revoke_fs_path(&cwd, extension, scope),
+                    _ => return format!("could not revoke {}: unreadable grant", entry.detail),
+                }
             } else {
                 store.revoke_pattern(&cwd, &entry.detail)
             };
             match result {
+                Ok(()) if entry.subject == "ad hoc fs path" => {
+                    format!("revoked {} - the next call will refuse it", entry.detail)
+                }
                 Ok(()) => format!("revoked {} - the next action will ask again", entry.detail),
                 Err(err) => format!("could not revoke {}: {err}", entry.detail),
             }
