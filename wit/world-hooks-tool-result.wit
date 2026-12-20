@@ -16,6 +16,11 @@ world hooks-tool-result {
   // guest built before this line: the host satisfies an import whether or not
   // the guest calls it.
   import lca:host/state@0.7.0;
+  // Gh #4: the clock and the active session's id, so a tool-result hook can
+  // turn the start `pre-tool-use` recorded into a duration and finish time.
+  // Both are always granted and additive.
+  import lca:host/clock@0.7.0;
+  import lca:host/session-turns@0.7.0;
   export hook-tool-result;
 }
 

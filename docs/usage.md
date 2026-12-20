@@ -347,6 +347,28 @@ stream changes nothing. A guard that fails, traps or is slow is skipped for the
 rest of that stream and the answer continues normally; an extension cannot
 do any of this without the `stream-guard` capability granted at install.
 
+## Time-aware (experimental)
+
+The optional `time-aware` extension injects wall-clock awareness into the
+model's context by appending notices at the **end** of content, so the text
+before them stays an unchanged prefix for prompt caching:
+
+- user inputs and assistant replies end with
+  `Time is 2026-12-20 16:40:00 UTC (2m 5s since session started, 45s since previous message)`;
+- tool results end with
+  `Tool took 5s to run, finished at 2026-12-20 16:40:00 UTC`, or
+  `Tool duration was not measured, finished at ...` when the pre-tool start was
+  not recorded (for example after a state write failed). A tool result never
+  carries the standard time notice as well.
+
+Timestamps are UTC only and elapsed durations are humanized (`45s`, `2m 5s`,
+`1h 3m`, `2d 4h`). The session-start and previous-message timestamps and the
+in-flight tool starts live in the extension's own state bag, keyed per session
+(a host with no session uses one fallback key), so resuming a session keeps its
+elapsed clock. The extension needs no capabilities at all - the host clock,
+state bag and session id are always granted - and is experimental: these are
+notices in the conversation the model reads, not a clock in the interface.
+
 ## Run a shell command with `!`
 
 `!<command>` runs it and streams the output into a card in the transcript; `!!`

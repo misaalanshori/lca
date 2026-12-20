@@ -7,6 +7,44 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Experimental `time-aware` extension and the always-granted `lca:host/clock`
+  interface** (gh #4). A new host-import interface, `lca:host/clock`
+  (`wit/deps/lca-host/clock.wit`), exposes `now-ms: func() -> u64` (Unix epoch
+  milliseconds) and is always granted like `log`: reading the host's clock is
+  not a consent-gated act, so there is no manifest capability. The `hooks`,
+  `hooks-message` and `hooks-tool-result` worlds gain `clock` plus the `state`
+  / `session-turns` imports their hook bodies need, all additively (imports are
+  host-satisfied; the frozen pre-change conformance component in
+  `tests/data/pre-clock/` still links). The new sandboxed WASM extension
+  `extensions/time-aware` (`worlds = ["hooks", "hooks-message",
+  "hooks-tool-result"]`, no capabilities) appends time notices at the **end** of
+  content only, keeping the original text a byte-identical prefix for prompt
+  caching: user and assistant messages end with `Time is <YYYY-MM-DD HH:MM:SS
+  UTC> (<elapsed> since session started, <elapsed> since previous message)`,
+  tool results end with `Tool took <duration> to run, finished at <datetime>`
+  (or `Tool duration was not measured, finished at <datetime>` when no start was
+  recorded). Per-session timestamps and tool starts live in the extension's own
+  state bag keyed by a hashed session id (with a documented `none` fallback);
+  a state failure skips the notice instead of breaking the turn. The core now
+  fires `hooks-message` for the user message before the first request is
+  assembled, so the current turn's time reaches the model (steered mid-turn
+  inputs remain on their own record path). The extension ships a committed
+  `wasm32-wasip2` fixture with a `fixture_current` probe, a catalog row, and
+  CI/publish lists. Pinned by
+  `the_clock_interface_returns_host_epoch_milliseconds`,
+  `a_guest_built_without_the_clock_import_still_links` (`lca-ext-host`),
+  `a_finalized_message_gets_its_time_notice_appended_at_the_end`,
+  `the_notice_names_elapsed_since_session_start_and_previous_message`,
+  `state_is_keyed_per_session_so_two_sessions_do_not_share_elapsed`,
+  `a_tool_result_gets_its_duration_and_finish_time_appended`,
+  `a_missing_tool_start_still_appends_the_finish_time_without_a_fake_duration`,
+  `a_state_failure_skips_the_notice_instead_of_breaking_the_turn`,
+  `the_wasm_time_aware_guest_injects_time_through_the_hook_worlds`
+  (`time-aware`), and
+  `a_user_message_is_finalized_through_message_end_before_the_first_request`
+  (`lca-core`). Docs: `docs/usage.md`, `docs/capabilities.md`,
+  `docs/extension-authoring.md`, `docs/abi-versioning.md`,
+  `wit/CHANGELOG.md`, `docs/backlog-state.md`.
 - **Live mid-stream interception for `stream-guard` (TTSR)** (gh #194). A new
   opt-in `hooks-stream-guard` WIT world (additive on the 0.7 line; the existing
   `hooks-stream` world stays observe-only and post-close) lets a granted

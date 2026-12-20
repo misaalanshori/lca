@@ -202,7 +202,7 @@ why it cannot be one ([ADR-0013](docs/adr/0013-three-kinds-of-pluggability.md)).
 
 **Nine named grants, deny by default.** `fs`, `net`, `net-local`, `oauth`,
 `credentials`, `process`, `pty`, `ui`, `completion`, plus the always-granted
-`log`, `resources`, and `state`. Anything not granted is not reachable: the
+`log`, `resources`, `state`, and `clock`. Anything not granted is not reachable: the
 host links every capability interface in a denied state and checks the grant
 on each call, filesystem grants are named scopes (`workspace`, `private`,
 `home-config`, `temp`) rather than raw paths, and every denial is recorded

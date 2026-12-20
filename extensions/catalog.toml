@@ -137,6 +137,15 @@ oci_ref = "ghcr.io/misaalanshori/lca/webkanban:abi-0.7"
 capabilities = ["fs", "serve-http"]
 
 [[extension]]
+name = "time-aware"
+version = "0.1.0"
+abi = "0.7"
+category = "hooks"
+description = "Experimental time awareness: appends end-of-message timestamps and tool-duration notices at the end of content."
+oci_ref = "ghcr.io/misaalanshori/lca/time-aware:abi-0.7"
+capabilities = []
+
+[[extension]]
 name = "skills"
 version = "1.0.0"
 abi = "0.7"

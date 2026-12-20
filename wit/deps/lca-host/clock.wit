@@ -1,0 +1,20 @@
+package lca:host@0.7.0;
+
+/// The host's clock (gh #4): one wall-clock reading, milliseconds since the
+/// Unix epoch (1970-01-01T00:00:00Z), for an extension that stamps a notice or
+/// measures a duration.
+///
+/// Always granted, never declared in a manifest and never shown at install
+/// time, like `log` and `resources`: reading the host's clock is not a
+/// consent-gated act. The host answers its system clock; a test host may
+/// answer any fixed value, because nothing here promises monotonicity across
+/// calls - a guest that wants a duration subtracts two readings and clamps a
+/// negative difference to zero.
+interface clock {
+  /// Milliseconds since the Unix epoch (1970-01-01T00:00:00Z).
+  ///
+  /// Wall clock, not monotonic: it may jump backwards when the machine's clock
+  /// is corrected. Subtract two readings for an elapsed duration; never use a
+  /// reading as a cross-process ordering token.
+  now-ms: func() -> u64;
+}

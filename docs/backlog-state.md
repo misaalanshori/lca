@@ -275,6 +275,19 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Standard accept verdict for extension rows (commit+close; Tab/Enter/Escape parity with `@`) | done | `accepting_an_extension_row_follows_the_standard_trailing_space_verdict` (`lca-ui`) | — |
 | Live registry adapter: disabled extension refuses by name, invalid guest prefixes refused by name at discovery | done | `the_registry_adapter_refuses_invalid_triggers_by_name`, `a_disabled_extension_trigger_refuses_by_name`, `the_registry_adapter_lists_rows_with_the_extension_origin` (`lca-cli`) | — |
 
+## #4 — the time-aware experimental extension and the additive `lca:host/clock`
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Always-granted `lca:host/clock` (`now-ms`) and additive world imports on `hooks`, `hooks-message`, `hooks-tool-result`; a pre-clock guest still links | done | `the_clock_interface_returns_host_epoch_milliseconds`, `a_guest_built_without_the_clock_import_still_links` (`lca-ext-host`); `crates/lca-ext-host/tests/clock_4.rs`, `tests/data/pre-clock/conformance-tool-world.wasm`, `wit/deps/lca-host/clock.wit` | — |
+| End-of-message time notice appended at the end only, original text an exact byte prefix; user message fires `message_end` before the first request and assistant after persist | done | `a_finalized_message_gets_its_time_notice_appended_at_the_end` (`time-aware`), `a_user_message_is_finalized_through_message_end_before_the_first_request` (`lca-core`); `crates/lca-core/src/turn/mod.rs`, `crates/lca-core/src/turn/persist.rs` | steered mid-turn user injects (`drain_steer`) do not pass through `message_end` |
+| Elapsed since session start and previous message from a deterministic clock; state keyed per session with a documented `none` fallback | done | `the_notice_names_elapsed_since_session_start_and_previous_message`, `state_is_keyed_per_session_so_two_sessions_do_not_share_elapsed`, `utc_timestamps_format_correctly`, `elapsed_durations_humanize_compactly` (`time-aware`) | — |
+| Tool duration notice (`Tool took <duration> to run, finished at <datetime>`); start recorded in `hooks` `pre-tool-use`, consumed in `hooks-tool-result`; missing start appends the finish time with no invented duration; state failure skips the notice | done | `a_tool_result_gets_its_duration_and_finish_time_appended`, `a_missing_tool_start_still_appends_the_finish_time_without_a_fake_duration`, `a_state_failure_skips_the_notice_instead_of_breaking_the_turn`, `the_tool_start_map_is_bounded_and_prunes_the_oldest_entries` (`time-aware`) | — |
+| A tool-result role is not double-stamped with the standard notice | done | `a_tool_result_role_gets_no_second_time_notice` (`time-aware`), `a_user_message_is_finalized_through_message_end_before_the_first_request` (`lca-core`) | — |
+| Extension ships real: committed component, canonical probe pin, catalog row, CI test-split, publish lists | done | `the_wasm_time_aware_guest_injects_time_through_the_hook_worlds` (`time-aware`); `every_committed_component_answers_its_canonical_call_the_same_way`, `the_probe_table_covers_every_committed_component` (`lca-ext-host`); `extensions/time-aware/fixtures/component.wasm`, `extensions/catalog.toml`, `ci.yml`, `publish-extensions.yml` | — |
+
+Named not this slice: local timezones (UTC only), a configurable notice format, and model-behaviour experiments beyond the proposed mechanics.
+
 ## The headline
 
 - **Mostly done**: #127 (trust scope — the whole finding is closed, including the
@@ -293,7 +306,9 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
   live rows, recent-tools ring, rollup, `Ctrl+O` reports, whole-fleet abort,
   the self-restoring working caption, and role presets landed; the row is
   done.
-- **Closed since the inventory**: #223 (`extensions/patch` plus the `fs`
+- **Closed since the inventory**: #4 (`extensions/time-aware` plus the additive
+  `lca:host/clock` interface and the hooks-world `clock`/`state`/`session-turns`
+  imports), #223 (`extensions/patch` plus the `fs`
   `delete` capability, ADR-0059), #224 (`extensions/revert` plus the additive
   hooks-world fs/log/session-turns imports, `session-turns.session-id`, and
   off-loop dialog commands), #364 (`extensions/webkanban`, the `kanban` tool

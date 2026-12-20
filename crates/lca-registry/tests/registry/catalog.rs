@@ -191,6 +191,7 @@ fn shipped_catalog_parses_with_every_row_loadable() {
         "patch",
         "skills",
         "webkanban",
+        "time-aware",
     ] {
         assert!(names.contains(&expected), "{expected} is catalogued");
     }

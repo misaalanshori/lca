@@ -1596,6 +1596,7 @@ dependencies = [
  "similar",
  "stream-guard",
  "thiserror",
+ "time-aware",
  "tokio",
  "toml",
  "tracing",
@@ -3223,6 +3224,20 @@ dependencies = [
  "quick-error 2.0.1",
  "weezl",
  "zune-jpeg",
+]
+
+[[package]]
+name = "time-aware"
+version = "0.7.0"
+dependencies = [
+ "lca-ext-abi",
+ "lca-ext-host",
+ "lca-permissions",
+ "lca-protocol",
+ "lca-testkit",
+ "lca-tools",
+ "tokio",
+ "wit-bindgen 0.41.0",
 ]
 
 [[package]]

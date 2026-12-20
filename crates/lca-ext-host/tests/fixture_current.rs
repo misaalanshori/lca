@@ -411,6 +411,20 @@ const PROBES: &[Probe] = &[
         fuel: 7770,
     },
     Probe {
+        // Gh #4: the time-aware extension's `hooks` world. The canonical call
+        // records a tool start (using the host clock and the state bag) and
+        // answers `Allow`; the rendered answer is deterministic even though the
+        // recorded timestamp moves.
+        extension: "time-aware",
+        fixture: "component.wasm",
+        world: "hooks",
+        call: "on_pre_tool_use for a fixed call (records the start, answers Allow)",
+        settings: &[],
+        // Measured 2026-12-20 on this 4-core x86_64 box, first pin.
+        digest: "e213c161d5cefa520c8dd4155c9569076d9a40406111465136a6f1b207045761",
+        fuel: 7651,
+    },
+    Probe {
         extension: "tool-legacy",
         fixture: "component.wasm",
         world: "tool",
@@ -792,6 +806,20 @@ fn call_once(
                     .collect::<Vec<_>>()
                     .join(",")
             )
+        }
+        "hooks" => {
+            // Gh #4: a hooks-world probe. The call's answer is what is pinned;
+            // the clock and state reads happen inside and stay out of the render.
+            let call = lca_protocol::ToolCall {
+                call_id: "probe".to_string(),
+                name: handle.name().to_string(),
+                arguments: r#"{"path":"probe.txt"}"#.to_string(),
+                parent_call_id: None,
+            };
+            let action = runtime()
+                .block_on(handle.on_pre_tool_use(&call))
+                .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));
+            format!("{action:?}")
         }
         "cli" => {
             let argv = vec!["cli-probe.probe".to_string(), "quiet".to_string()];

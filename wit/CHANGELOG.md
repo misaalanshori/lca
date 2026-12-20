@@ -2,7 +2,9 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #194 (below) adds
+The interface changes on this line, newest first: gh #4 (below) adds the
+always-granted `lca:host/clock` interface and threads it through the `hooks`,
+`hooks-message` and `hooks-tool-result` worlds, gh #194 (below) adds
 the `hooks-stream-guard` world and the `stream-guard` capability, gh #223
 (below) adds `delete` to the `fs` import, gh #135 (below) adds the
 `session-control` capability and world, gh #407 §4.4 (below) adds the
@@ -20,6 +22,34 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #4: the always-granted `lca:host/clock` interface
+
+A new host-import interface, `lca:host/clock` (`wit/deps/lca-host/clock.wit`),
+carries one function: `now-ms: func() -> u64`, the host's wall clock in
+milliseconds since the Unix epoch (1970-01-01T00:00:00Z). It is **always
+granted** like `log` and `resources`: reading the host's clock is not a
+consent-gated act, so there is no manifest capability and no install consent.
+Three worlds gain it additively, together with the imports their hook bodies
+need for per-session timing state: `hooks-message` gains `clock`, `state` and
+`session-turns`; `hooks-tool-result` gains `clock` and `session-turns` (it
+already had `state`); and the six-point `hooks` world gains `clock` and `state`
+(it already had `session-turns`). Imports are host-satisfied whether or not a
+guest calls them, so every component built against `@0.7.0` keeps loading -
+`tests/data/pre-clock/conformance-tool-world.wasm` is the frozen pre-change
+witness, loaded by `crates/lca-ext-host/tests/clock_4.rs`. The new experimental
+`time-aware` extension (`worlds = ["hooks", "hooks-message",
+"hooks-tool-result"]`, no capabilities) is the caller. `conformance` and the
+`formatter` and `revert` hooks fixtures rebuild to map the new imports; the line
+stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
+
+**What an author must do.** Nothing to keep loading. To read the host clock:
+rebuild against the current `wit/` and map `"lca:host/clock@0.7.0": generate`
+in the `wit_bindgen::generate!` block for any of `hooks`, `hooks-message` or
+`hooks-tool-result` (plus the `state`, `session-turns` and `types` keys the
+world now declares), then call `lca::host::clock::now_ms()`. Subtract two
+readings for a duration and clamp a negative difference to zero - the clock is
+wall time, not monotonic.
 
 ### gh #194: the `hooks-stream-guard` world
 

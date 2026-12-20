@@ -61,6 +61,14 @@ Messages go to the agent's diagnostic output under the extension's identity. The
 
 The host truncates a message longer than the configured limit. There is no rate limit in 0.1, which is a known gap: a noisy extension can flood the diagnostic output. It cannot flood the interface, because log output is not rendered in the interactive view.
 
+### clock
+
+Always granted. Never declared in a manifest and never shown at install time, like `log` and `resources`: reading the host's clock is not a consent-gated act.
+
+Import interface: `lca:host/clock`. One function, `now-ms() -> u64`: milliseconds since the Unix epoch (1970-01-01T00:00:00Z), read from the host's system clock.
+
+The reading is wall time, not monotonic: it may move backwards when the machine's clock is corrected. Subtract two readings for an elapsed duration and clamp a negative difference to zero; do not use it as a cross-process ordering token. Imported by `hooks`, `hooks-message` and `hooks-tool-result`. There is no grant, no denial record, and no rate limit.
+
 ### net
 
 Grants outbound HTTPS to a list of host patterns, each optionally pinning a port. The extension never touches a socket.

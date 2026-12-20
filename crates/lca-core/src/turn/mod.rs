@@ -15,6 +15,7 @@
 //! | [`stream`] | one provider attempt's events, accumulated and replayed |
 //! | `request` | assembling one request: transform chain, skills merge, the three stable-prefix steps, and the protocol refusal |
 //! | `persist` | writing the response and the compaction decisions around it |
+//! | `tail` | the turn's exits and record-tail helpers (own-tail anchoring, steer drain) and the user message's `hooks-message` finalization (gh #4) |
 //!
 //! [`turn_body`](Agent::turn_body) is the framing wrapper: it writes the user
 //! record, opens a [`frames::TurnFrame`], runs [`turn_rounds`](Agent::turn_rounds),
@@ -42,6 +43,7 @@ pub(super) mod stream;
 // `crate::module_sources` walks (#548 phase 2).
 mod persist;
 mod request;
+mod tail;
 use self::execute::{NestedGuard, NestedServer};
 use self::frames::{TurnEnd, TurnFrame};
 use lca_provider::ProtocolError;
@@ -185,6 +187,17 @@ impl Agent<'_> {
         // first record it appends links to that record rather than to whatever a
         // detached summarizer may have appended in the meantime.
         self.note_own(&turn_record_id);
+        // Gh #4: finalize the user message through `hooks-message` before the
+        // first request is assembled from the log (the sibling holds the edit).
+        if let Err(err) = self.finalize_user_message(&turn_record_id, input).await {
+            return TurnOutcome {
+                status: lca_protocol::TurnStatus::Error,
+                stop_reason: StopReason::Error,
+                usage: Usage::default(),
+                error: Some(format!("cannot write to the session log: {err}")),
+                error_class: Some("internal".to_string()),
+            };
+        }
         // The run boundaries headless `--mode json` and `--mode rpc`
         // reconstruct from (pi's agent/turn/message taxonomy, our names). The
         // frame owns the turn's own pair from here; the user message is opened
@@ -512,88 +525,6 @@ impl Agent<'_> {
                 }
             }
         }
-    }
-
-    /// The cancellation exit: the turn ends `Ok` with `Cancelled`, keeping
-    /// every record already written (and, from the wrapper, the usage the
-    /// interrupted round had already been billed for).
-    fn cancelled(&self) -> TurnEnd {
-        TurnEnd::ok(StopReason::Cancelled)
-    }
-
-    /// The parent the turn's next record should name (gh #625 §2): the last
-    /// record **this turn** wrote, or `None` for the very first one (the store
-    /// stamps from the log's tip, which is the same record when nothing has
-    /// landed in between).
-    pub(super) fn own_parent(&self) -> lca_session::Result<Option<String>> {
-        let Some(anchor) = super::lock(&self.own_tail).clone() else {
-            return Ok(None);
-        };
-        // A compaction that landed during this turn continues the chain and must
-        // stay on it (its summary replaces records the model needs); a branch
-        // summary navigated away and must not.
-        let continuing = self.store.continuing_tip(self.session, &anchor, 16)?;
-        Ok(Some(continuing.unwrap_or(anchor)))
-    }
-
-    /// Remember a record the turn just wrote, so the next one links to it.
-    pub(super) fn note_own(&self, id: &str) {
-        *super::lock(&self.own_tail) = Some(id.to_string());
-    }
-
-    /// Whether a queued steer is waiting (gh #621 §4): the settle point asks
-    /// this before ending the turn, and the answer is the loop's own boundary
-    /// condition, not a copy of the queue's lock discipline.
-    fn steer_waiting(&self) -> bool {
-        !super::lock(&self.config.steer).is_empty()
-    }
-
-    /// Drain the steering queue into user records at this boundary
-    /// (ADR-0038): each steered message extends the message list the way any
-    /// user message does, so the stable cache prefix keeps its value.
-    /// Gh #76: `OneAtATime` drains the first waiting message and leaves
-    /// the rest queued, in order; `All` flushes everything (historical).
-    fn drain_steer(&self, sink: &mut dyn TurnSink) -> TurnStep<()> {
-        let steered: Vec<lca_protocol::QueuedMessage> = {
-            let mut queue = super::lock(&self.config.steer);
-            match self.config.steering_mode {
-                lca_protocol::QueueMode::All => std::mem::take(&mut *queue),
-                lca_protocol::QueueMode::OneAtATime => {
-                    if queue.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![queue.remove(0)]
-                    }
-                }
-            }
-        };
-        for message in steered {
-            let marker = message.mode.marker().to_string();
-            // Gh #258: the drain (counts and markers, never text).
-            lca_debug::core::event("steer.drain", &format!("marker={marker}"));
-            if let Err(err) = self.store.append(
-                self.session,
-                Record::User {
-                    v: FORMAT_VERSION,
-                    ts: lca_session::now_ms(),
-                    id: lca_session::new_record_id(),
-                    parent: None,
-                    content: message.text.clone(),
-                    attachments: Vec::new(),
-                    queue: Some(marker.clone()),
-                },
-            ) {
-                return TurnStep::End(self.fail(
-                    StopReason::Error,
-                    format!("cannot write to the session log: {err}"),
-                ));
-            }
-            sink.on_event(TurnEvent::UserInjected {
-                text: message.text,
-                mode: marker,
-            });
-        }
-        TurnStep::Continue(())
     }
 }
 

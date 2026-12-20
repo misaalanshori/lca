@@ -1,0 +1,35 @@
+[package]
+name = "time-aware"
+description = "Experimental time awareness: appends end-of-message timestamps and tool-duration notices at the end of content (gh #4)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# rlib for the native twin (tests, parity), cdylib for the wasm32-wasip2 component.
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+lca-protocol = { path = "../../crates/lca-protocol" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lca-ext-abi = { path = "../../crates/lca-ext-abi" }
+lca-tools = { path = "../../crates/lca-tools" }
+tokio.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen = "0.41"
+
+[dev-dependencies]
+lca-ext-abi = { path = "../../crates/lca-ext-abi" }
+lca-ext-host = { path = "../../crates/lca-ext-host" }
+lca-permissions = { path = "../../crates/lca-permissions" }
+lca-testkit = { path = "../../crates/lca-testkit" }
+lca-tools = { path = "../../crates/lca-tools" }
+tokio.workspace = true
+
+[lints]
+workspace = true

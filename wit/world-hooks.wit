@@ -13,6 +13,13 @@ world hooks {
   import lca:host/log@0.7.0;
   import lca:host/fs@0.7.0;
   import lca:host/session-turns@0.7.0;
+  // Gh #4: the clock and the extension's own state bag, for a hook that stamps
+  // a time notice or records when a tool call started (the time-aware
+  // extension records starts in `pre-tool-use` and its tool-result world reads
+  // them back). Both are always granted and additive: every committed hooks
+  // component keeps loading.
+  import lca:host/clock@0.7.0;
+  import lca:host/state@0.7.0;
   export hook-pre-turn;
   export hook-pre-tool-use;
   export hook-post-tool-use;

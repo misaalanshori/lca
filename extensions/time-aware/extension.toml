@@ -1,0 +1,8 @@
+name = "time-aware"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["hooks", "hooks-message", "hooks-tool-result"]
+description = "Experimental time awareness: appends end-of-message timestamps and tool-duration notices at the end of content."
+
+# No capabilities: the clock, the state bag, and the session id are always
+# granted, and the extension only appends a suffix to content it already owns.

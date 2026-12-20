@@ -7,6 +7,13 @@ package lca:ext@0.7.0;
 /// returns text, never a role.
 world hooks-message {
   import lca:host/log@0.7.0;
+  // Gh #4: the clock, the extension's own state bag, and the active session's
+  // id, so a message hook can stamp the time and keep per-session elapsed
+  // state. Always granted and additive: the host satisfies the imports whether
+  // or not a guest calls them.
+  import lca:host/clock@0.7.0;
+  import lca:host/state@0.7.0;
+  import lca:host/session-turns@0.7.0;
   export hook-message-end;
 }
 

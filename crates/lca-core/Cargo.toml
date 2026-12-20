@@ -40,6 +40,8 @@ lca-ext-native = { path = "../lca-ext-native" }
 conformance = { path = "../../extensions/conformance" }
 # Gh #194: the live stream-guard rows drive the real `stream-guard` handle.
 stream-guard = { path = "../../extensions/stream-guard" }
+# Gh #4: the time-aware rows drive the real native handle through a turn.
+time-aware = { path = "../../extensions/time-aware" }
 # gh #418 Phase A: `lca-mcp` is a first-class crate now. This edge is
 # test-only (`tests/mcp_bridge.rs` drives the real bridge); `lca-core` carries
 # no MCP dependency at run time, which is the decoupling the phase pins.

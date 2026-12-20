@@ -810,6 +810,10 @@ mod wasm_hook {
             // Gh #634 slice 2: the hooks world imports `state` (a switch the
             // command world writes must be readable from the hook).
             "lca:host/state@0.7.0": generate,
+            // Gh #4: the clock and the active session's id (additive).
+            "lca:host/clock@0.7.0": generate,
+            "lca:host/session-turns@0.7.0": generate,
+            "lca:host/types@0.7.0": generate,
         },
     });
 

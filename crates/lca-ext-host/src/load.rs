@@ -210,6 +210,15 @@ impl ExtHost {
             |state| state,
         )
         .map_err(|err| LoadError::Link(format!("session-turns imports: {err}")))?;
+        // Gh #4: the host clock, always granted like `log` (reading the clock
+        // is not a consent-gated act). Imported by `hooks`, `hooks-message`
+        // and `hooks-tool-result`; the hooks world's generated registration
+        // defines the one `lca:host/clock@0.7.0` interface for all of them.
+        lca_ext_abi::host::hooks::lca::host::clock::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|err| LoadError::Link(format!("clock imports: {err}")))?;
         // Gh #135: the session-control import. Linked unconditionally in a
         // denied state until the manifest grants it (FR-PERM-3), so a guest
         // that imports it links and a call without the grant returns a recorded

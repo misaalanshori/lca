@@ -8,6 +8,27 @@ use lca_protocol::CapabilityError;
 use crate::HostState;
 use crate::lock;
 
+/// Gh #4: the host's wall clock, in milliseconds since the Unix epoch.
+///
+/// Shared by the `lca:host/clock` import and the native delivery mode, so a
+/// native twin and a WASM guest read the same clock. A system clock set before
+/// the epoch answers `0` rather than wrapping to a huge value.
+pub(crate) fn host_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+impl lca_ext_abi::host::hooks::lca::host::clock::Host for HostState {
+    /// Gh #4: the host's system clock reading. Always granted like `log`:
+    /// reading the clock is not a consent-gated act, so there is no grant
+    /// check here and nothing to record.
+    fn now_ms(&mut self) -> u64 {
+        host_now_ms()
+    }
+}
+
 impl lca_ext_abi::host::tool::lca::host::log::Host for HostState {
     fn trace(&mut self, message: String) {
         self.record_log(message);

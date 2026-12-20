@@ -795,13 +795,17 @@ each iteration. Scoped sub-grants (`submit`/`abort`/`inspect`/`navigate`),
 a separate steer/fork call, and a guest-side session-event subscription are not
 part of this slice.
 
-The `hooks` world observes and intercepts the agent loop, one function per hook point: `pre-turn`, `pre-tool-use`, `post-tool-use`, `post-turn-end`, `attention-required`, and `session-close`. It imports `ui-dialogs` and, since gh #224 (additively), `log`, `fs` and `session-turns` - so a hook can snapshot the workspace into its own `private` scope and read the active session id (`session-turns.session-id()`) without a separate consent; the `revert` extension's snapshot lifecycle is the worked example. Two of them have power. The pre-tool hook returns allow, deny with a reason, or replace the call; a replaced call passes through the permission layer like any other call and is not fed back through the hooks, and a denial's reason is what the model sees, which is how a policy extension teaches a model what not to do. **A replacement may change the tool's name and its argument string and nothing else** (`tool-replacement { name, arguments }`, gh #622): the call id and the parent id belong to the model's request, and the host stamps them onto whatever runs. That is a shape, not a rule - a guest that tries to set a call id does not compile - because a replacement carrying its own id orphaned the call it replaced, and the next turn's read of that session log turned into a permanent provider `400`. Naming a *different* tool is allowed: the host re-checks the replacement's name through the same callability predicate the model's call went through, so a hook cannot reach a disabled or hidden tool, and the replacement is still subject to the permission prompt. The pre-turn hook receives the turn's text and may answer the reasoning effort **that turn** runs at (`on-pre-turn(prompt: string) -> option<string>`, ADR-0057): return a level (`minimal`…`max`, `off`) to override it for that turn, or `none` to keep the session's, which is what an observer does and what the trait's default body already answers. The session's own level never moves, the override reaches no log, and an unrecognised name is dropped and reported rather than forwarded to a provider. Changing effort busts prompt-cache affinity on several providers, so a boost is a deliberate decision, not a default. These six points are frozen: they keep their shapes.
+The `hooks` world observes and intercepts the agent loop, one function per hook point: `pre-turn`, `pre-tool-use`, `post-tool-use`, `post-turn-end`, `attention-required`, and `session-close`. It imports `ui-dialogs` and, since gh #224 (additively), `log`, `fs` and `session-turns` - so a hook can snapshot the workspace into its own `private` scope and read the active session id (`session-turns.session-id()`) without a separate consent; the `revert` extension's snapshot lifecycle is the worked example. Since gh #4 it also imports the always-granted `clock` and `state` bag - `hooks` needs both to record a tool call's start timestamp where its separate `hooks-tool-result` instance can read it back. Two of them have power. The pre-tool hook returns allow, deny with a reason, or replace the call; a replaced call passes through the permission layer like any other call and is not fed back through the hooks, and a denial's reason is what the model sees, which is how a policy extension teaches a model what not to do. **A replacement may change the tool's name and its argument string and nothing else** (`tool-replacement { name, arguments }`, gh #622): the call id and the parent id belong to the model's request, and the host stamps them onto whatever runs. That is a shape, not a rule - a guest that tries to set a call id does not compile - because a replacement carrying its own id orphaned the call it replaced, and the next turn's read of that session log turned into a permanent provider `400`. Naming a *different* tool is allowed: the host re-checks the replacement's name through the same callability predicate the model's call went through, so a hook cannot reach a disabled or hidden tool, and the replacement is still subject to the permission prompt. The pre-turn hook receives the turn's text and may answer the reasoning effort **that turn** runs at (`on-pre-turn(prompt: string) -> option<string>`, ADR-0057): return a level (`minimal`…`max`, `off`) to override it for that turn, or `none` to keep the session's, which is what an observer does and what the trait's default body already answers. The session's own level never moves, the override reaches no log, and an unrecognised name is dropped and reported rather than forwarded to a provider. Changing effort busts prompt-cache affinity on several providers, so a boost is a deliberate decision, not a default. These six points are frozen: they keep their shapes.
 
 Eight more worlds opt in per point, each declared in the manifest:
-`hooks-message` observes finalized assistant and tool-result messages
+`hooks-message` observes finalized user, assistant and tool-result messages
 and may replace their text (the host writes an append-only edit, so
-a redaction hook's whole job is returning the rewritten text);
-`hooks-tool-call` mutates calls compositionally in registration order
+a redaction hook's whole job is returning the rewritten text; the user
+message is finalized before the first request is assembled from the log, so a
+replacement reaches that request). Since gh #4 `hooks-message` imports `log`,
+`clock`, `state` and `session-turns`, and `hooks-tool-result` imports `log`,
+`state`, `clock` and `session-turns` (both always granted); `hooks-tool-call`
+mutates calls compositionally in registration order
 (each handler sees the previous arguments; a block vetoes with its
 reason) before the `pre-tool-use` verdict runs; `hooks-tool-result`
 composes results the same way before the log keeps them;
@@ -1004,6 +1008,50 @@ lca::host::state::write("last-model", b"gpt-4o")?;
 ```
 
 A data-only extension declares `worlds = []` and ships only a manifest and a `resources/` bag; it installs through the same pipeline (a skill pack needs no component).
+
+## Time awareness: the `clock` interface and `time-aware`
+
+There is one guest-facing clock, `lca:host/clock` (`wit/deps/lca-host/clock.wit`), and it is **always granted** like `log` and `resources`: reading the host's clock is not a consent-gated act, so it takes no manifest capability and never shows at install time. It has one function:
+
+```wit
+interface clock {
+  now-ms: func() -> u64; // milliseconds since 1970-01-01T00:00:00Z
+}
+```
+
+The reading is wall time, not monotonic: it may jump backwards when the machine's clock is corrected. Subtract two readings for a duration and clamp a negative difference to zero; never use a reading as a cross-process ordering token. Three worlds import it, each with the imports its hook bodies need to keep elapsed state across separate world instances: `hooks-message` (`log`, `clock`, `state`, `session-turns`), `hooks-tool-result` (`log`, `state`, `clock`, `session-turns`) and `hooks` (`ui-dialogs`, `log`, `fs`, `session-turns`, `clock`, `state`). Map those keys in every `wit_bindgen::generate!` block for those worlds - the `with:` block must match the world's import list exactly.
+
+The worked example is the experimental `time-aware` extension (`extensions/time-aware`):
+
+```toml
+name = "time-aware"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["hooks", "hooks-message", "hooks-tool-result"]
+# no capabilities: clock, state and session-turns are always granted
+```
+
+It injects time at the **end** of content only, so the text before a notice stays a byte-identical prefix for prompt caching:
+
+* `hooks-message`'s `on-message-end(role, text)` appends
+  `\n\nTime is <datetime> (<elapsed> since session started, <elapsed> since previous message)`
+  to user and assistant messages. `on-tool-result`'s `hooks-tool-result` body appends
+  `\n\nTool took <duration> to run, finished at <datetime>` (or
+  `\n\nTool duration was not measured, finished at <datetime>` when no start is recorded - never an invented duration). A `tool-result` role is left to the tool-duration notice, so a tool result is not stamped twice.
+* `<datetime>` is `YYYY-MM-DD HH:MM:SS UTC` (UTC only in this slice), formatted in-guest from `now-ms` by a civil-from-days conversion. Elapsed durations are humanized: `45s`, `2m 5s`, `1h 3m`, `2d 4h`.
+* The state bag holds the per-session timestamps: `ta.session.<session>` (first sight), `ta.last.<session>` (previous message), and `ta.tool.<session>.<call>` (a `pre-tool-use` start, consumed by the tool-result hook, bounded to 64 entries with the oldest pruned). `<session>` is a 16-hex FNV-1a hash of `session-turns.session-id()` when a session is attached, or the literal `none` on a host with no session; the call token is the same hash of the call id, because provider call ids are not constrained to the state key charset. The bag is the only shared medium between the worlds: each world is its own instance with its own linear memory.
+* A state read/write/delete failure skips the affected notice instead of breaking the turn. `clock::now_ms()` never fails.
+
+```rust
+// the hooks-message world's generate! block maps:
+// "lca:host/log@0.7.0", "lca:host/clock@0.7.0", "lca:host/state@0.7.0",
+// "lca:host/session-turns@0.7.0", "lca:host/types@0.7.0"
+let now = lca::host::clock::now_ms();
+let session = lca::host::session_turns::session_id();
+lca::host::state::write("ta.last.none", now.to_string().as_bytes())?;
+```
+
+The full source, the notice formats and the rows live in `extensions/time-aware` (`docs/usage.md` describes what a user sees). Named not in this slice: local timezones, a configurable format, and model-behaviour experiments.
 
 ## Markdown transforms
 
