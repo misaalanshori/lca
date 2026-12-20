@@ -329,7 +329,7 @@ fn a_shadow_snapshot_never_touches_the_users_git_index_or_refs() {
     let store: Vec<String> = sb
         .private_files()
         .iter()
-        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
         .collect();
     assert!(!store.is_empty(), "snapshots landed in the private scope");
     assert!(
@@ -495,7 +495,7 @@ fn a_workspace_escaping_path_is_refused_and_an_ungranted_scope_fails_by_name() {
     // Tamper the session-start snapshot manifest to point outside the workspace.
     let mut tampered = false;
     for path in sb.private_files() {
-        let name = path.to_string_lossy().into_owned();
+        let name = path.to_string_lossy().replace('\\', "/");
         if name.ends_with("/snap/") || !name.contains("/snap/") {
             continue;
         }
