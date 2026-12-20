@@ -39,6 +39,7 @@ debug-trace = [
 compaction-default = { path = "../../extensions/compaction-default", optional = true }
 lca-debug = { path = "../lca-debug" }
 lca-protocol = { path = "../lca-protocol" }
+lca-sdk = { path = "../lca-sdk" }
 lca-config = { path = "../lca-config" }
 lca-session = { path = "../lca-session" }
 lca-registry = { path = "../lca-registry" }

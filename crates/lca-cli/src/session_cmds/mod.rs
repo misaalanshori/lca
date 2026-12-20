@@ -122,6 +122,8 @@ pub enum Route {
         /// The output protocol (gh #56).
         mode: OutputMode,
     },
+    /// The Agent Client Protocol stdio server (gh #1).
+    Acp,
     /// The interactive interface in the working directory (FR-CORE-2).
     Interactive {
         /// The session to resume, when the subcommand names one.
@@ -376,6 +378,22 @@ pub fn check_flag_contradictions(cli: &Cli) -> Option<String> {
             "--mode rpc takes no @file arguments; send prompt commands on stdin".to_string(),
         );
     }
+    // gh #1: `lca acp` owns both stdio streams for the ACP transport; a
+    // mode/json flag or a headless continue selector would be silently
+    // ignored, so refuse them by name.
+    if matches!(cli.command, Some(Command::Acp)) {
+        if cli.mode.is_some() || cli.json {
+            return Some(
+                "lca acp speaks ACP on stdio; drop --mode/--json (use `lca -p --mode json` or `--mode rpc` for the LCA protocols)"
+                    .to_string(),
+            );
+        }
+        if cli.r#continue {
+            return Some(
+                "lca acp opens sessions from ACP commands; drop -c/--continue".to_string(),
+            );
+        }
+    }
     // gh #56: `--mode rpc` is a command loop, not a turn runner.
     if cli.mode.as_deref() == Some("rpc") {
         if cli.command.is_some() {
@@ -592,6 +610,7 @@ pub fn route_with(cli: &Cli, inv: &Invocation) -> Route {
         // gh #418 Phase F (gh #73): the shell management surface needs the
         // project's trust state (FR-PERM-9 decides whether its `mcp.json`
         // participates) and nothing else.
+        Some(Command::Acp) => Route::Acp,
         Some(Command::Mcp { cmd }) => Route::Mcp {
             cmd: Box::new(cmd.clone()),
             approve: cli.approve,

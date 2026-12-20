@@ -77,6 +77,26 @@ fn mode_selector_routes_each_protocol() {
     );
 }
 
+// Verifies: gh #1 (ACP subcommand) - `lca acp` routes to the protocol
+// server, refuses a mode/json flag it would silently ignore, and keeps
+// prompt arguments a usage error like every other subcommand.
+#[test]
+fn acp_routes_to_the_protocol_server_and_refuses_mode_flags() {
+    assert_eq!(route(&parse(&["acp"])), Route::Acp);
+    assert!(
+        check_flag_contradictions(&parse(&["--mode", "json", "acp"])).is_some(),
+        "acp owns stdout; --mode json is refused"
+    );
+    assert!(
+        check_flag_contradictions(&parse(&["-p", "hi", "acp"])).is_some(),
+        "a subcommand takes no prompt arguments"
+    );
+    assert!(
+        check_flag_contradictions(&parse(&["--mode", "rpc", "acp"])).is_some(),
+        "rpc mode takes no subcommand"
+    );
+}
+
 // Verifies: gh #56 (contradictions are usage errors): `--json` against
 // a non-json `--mode`, prompts with `--mode rpc`, and bogus modes.
 #[test]

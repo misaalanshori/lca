@@ -389,6 +389,9 @@ pub enum Command {
         #[command(subcommand)]
         cmd: AuthCmd,
     },
+    // gh #1: the Agent Client Protocol stdio server (editor integration).
+    /// Run the Agent Client Protocol stdio server for editors (Zed, VS Code).
+    Acp,
     // The SRDD's command-line section, FR-DIST-*.
     /// Install, update, remove, and inspect extensions.
     Ext {
