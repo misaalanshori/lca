@@ -190,6 +190,7 @@ fn shipped_catalog_parses_with_every_row_loadable() {
         "compaction-default",
         "patch",
         "skills",
+        "webkanban",
     ] {
         assert!(names.contains(&expected), "{expected} is catalogued");
     }

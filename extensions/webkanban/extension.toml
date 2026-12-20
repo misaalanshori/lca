@@ -1,0 +1,12 @@
+name = "webkanban"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["tool", "serve-http"]
+description = "Visual browser Kanban board with a compact agent tool, stored at .lca/kanban/board.json."
+license = "Apache-2.0"
+
+[capabilities.fs]
+workspace = "read-write"
+
+[capabilities.serve-http]
+reason = "Serves the local Kanban board page and its JSON API on the host's loopback listener."

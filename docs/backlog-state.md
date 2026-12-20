@@ -145,7 +145,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
 | `capabilities.serve-http` host half (the dependency) | done | `crates/lca-ext-host/src/serve_http.rs`, `wit/world-serve-http.wit`, gh #363 | — |
-| The `webkanban` extension: `kanban` tool, `.lca/kanban/board.json`, web UI, real-time sync | absent | no `extensions/webkanban` in the tree | a new extension crate |
+| The `webkanban` extension: `kanban` tool, `.lca/kanban/board.json`, web UI, real-time sync | done | `the_kanban_tool_creates_lists_searches_updates_and_moves_cards`, `a_kanban_mutation_persists_to_the_workspace_board_json`, `the_web_board_serves_the_embedded_page_and_the_current_board_state`, `a_human_edit_through_the_web_api_is_visible_to_the_next_agent_list`, `a_corrupt_or_unreadable_board_is_refused_by_name_and_not_overwritten`, `a_board_path_escape_is_refused_by_name`, `the_wasm_webkanban_guest_uses_only_granted_capabilities`, `the_wasm_webkanban_mount_serves_over_the_host_listener`; `extensions/webkanban` | — (real-time sync is a 2 s poll plus refresh after own writes; SSE/WebSocket not expressible in the one-response serve-http world, named deferral in ADR-0049) |
 
 ## #224 — the `revert` extension (shadow git snapshots, `/diff`, `/revert`)
 
@@ -287,7 +287,9 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 - **Closed since the inventory**: #223 (`extensions/patch` plus the `fs`
   `delete` capability, ADR-0059), #224 (`extensions/revert` plus the additive
   hooks-world fs/log/session-turns imports, `session-turns.session-id`, and
-  off-loop dialog commands), #372 (scrollback toast/padding/Termux/clear_on_shrink
+  off-loop dialog commands), #364 (`extensions/webkanban`, the `kanban` tool
+  plus the embedded polling web board over `serve-http`), #372 (scrollback
+  toast/padding/Termux/clear_on_shrink
   plus redraw forensics and the global debug chord), #404 (all rows `done`, its one remaining
   `absent` row re-classified `not-applicable` - LCA has no stacked TUIs to flush),
   in slices `a8ad61e1`/`8f3380df` (export state + theme), `57966b3b` (export

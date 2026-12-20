@@ -348,6 +348,19 @@ const PROBES: &[Probe] = &[
         fuel: 31117,
     },
     Probe {
+        // Gh #364: the webkanban extension's tool world. A missing board
+        // answers the same compact `no items` table on every run; the HTTP
+        // world is exercised by the extension's own delivery rows.
+        extension: "webkanban",
+        fixture: "component.wasm",
+        world: "tool",
+        call: "execute action=list on a missing board (the empty board answer)",
+        settings: &[],
+        // Measured 2026-12-20 on this 4-core x86_64 box, first pin.
+        digest: "1afa3a0f47cffbf265328d49af01a5e32a23130f64c56ebfd8bf6e0846f6840c",
+        fuel: 9361,
+    },
+    Probe {
         // Gh #224: the revert extension's command world, with no session
         // attached and no snapshot yet - the deterministic first answer.
         extension: "revert",
@@ -742,6 +755,8 @@ fn call_once(
                     "patch_text": "*** Begin Patch\n*** Update File: probe.txt\n@@\n-alpha\n+alpha\n*** End Patch"
                 })
                 .to_string()
+            } else if probe.extension == "webkanban" {
+                r#"{"action":"list"}"#.to_string()
             } else {
                 r#"{"text":"probe"}"#.to_string()
             };

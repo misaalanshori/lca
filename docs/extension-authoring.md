@@ -948,6 +948,13 @@ The one thing to get right: **the path you receive is already stripped.** A requ
 Two rules on the response. The host owns `content-length`, `connection`, and any header value containing a newline, so setting them does nothing; return your body and let the host frame it. And a refusal is an ordinary response: return a `4xx`/`5xx` status rather than the WIT `error` variant, which is reserved for "the grant is gone" and "the handler itself failed" and produces a host-written error page.
 
 Loopback is not private, and the consent line says so. Any program on the machine can reach the port, and a web page the user has open can `POST` to it. The token is what makes the drive-by case fail, and the host keeps it out of your sight: it is consumed before the request reaches you, so it is not in `headers` and you cannot log or forward it. Treat every request you receive as having been authenticated to the agent, not to the individual user — if your routes do something consequential, that decision is yours, not the listener's. See [ADR-0049](adr/0049-inbound-http-capability.md) for what is deferred (WebSocket bridging, a dedicated-port mode, a root dashboard).
+The `extensions/webkanban` guest is a worked multi-world example: it pairs
+`serve-http` with `tool`, embeds its HTML/CSS/JS as inline constants, and
+serves a small JSON API over the same `.lca/kanban/board.json` the tool edits
+(the page polls because the world cannot stream). Note that the `serve-http`
+world itself imports only `log`; a combined component's handler can reuse the
+capability imports another declared world (here `tool`'s `fs`) brings into the
+component under the same manifest grant.
 
 ## Resources and state
 

@@ -333,6 +333,15 @@ On denial: the extension has no route at all — the host mounts only what it
 granted — so a request naming an ungranted extension is a `404` with the same
 body as any other unknown namespace.
 
+**Multi-world use.** A component may declare `serve-http` alongside another
+world, and the `webkanban` extension pairs it with `tool`: both worlds share the
+component's grants, so the HTTP handler can read and write the workspace board
+through the `tool` world's `fs` import while the host still owns the socket and
+token. Because one request returns one response, a browser UI that wants live
+updates polls a small JSON endpoint (the `webkanban` page polls every 2 s and
+refreshes after its own writes); SSE and WebSocket streaming are not part of
+this world.
+
 ### credentials
 
 Grants read and write access to one namespace in the credential store. The namespace is the extension's own identity and cannot be another extension's.

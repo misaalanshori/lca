@@ -7,6 +7,39 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Visual web Kanban board with a compact `kanban` tool** (gh #364). A new
+  sandboxed WASM extension `extensions/webkanban` declares `worlds = ["tool",
+  "serve-http"]` with `fs` `workspace = "read-write"` and the `serve-http`
+  grant. One `kanban` tool exposes `create | update | move | delete | list |
+  search` with `item_id`, `title`, markdown `description`, `column` (defaults
+  `todo`/`in_progress`/`done`, custom columns added), `priority`
+  (`low|medium|high|urgent`), `tags`, and `query`; `create` returns a generated
+  `TASK-n` id, `list`/`search` return compact `id | title | column | priority`
+  rows, and unknown ids refuse by name. Every mutation persists immediately to
+  human-readable `.lca/kanban/board.json` (columns, items, tags, priorities,
+  timestamps); a missing board starts empty, while a corrupt or unreadable board
+  refuses by name and is never overwritten. The embedded SPA (inline HTML/CSS/JS,
+  zero external URLs or resources) is served through the host's loopback
+  `serve-http` gateway at `http://127.0.0.1:<port>/<session-id>/webkanban/`,
+  renders columns and cards with drag-and-drop, and opens card details with a
+  safe Markdown preview, tags, and priority; its relative-path JSON API (`GET`/
+  `POST api/board`) shares the tool's actions and reads/writes the same file.
+  The page polls every 2 seconds and refreshes after its own writes because the
+  serve-http world is one request to one response (no SSE/WebSocket, named
+  deferral). The guest binds no socket and declares no `net`; path escapes and
+  ungranted `fs`/`serve-http` refuse by name. Pinned by
+  `the_kanban_tool_creates_lists_searches_updates_and_moves_cards`,
+  `a_kanban_mutation_persists_to_the_workspace_board_json`,
+  `the_web_board_serves_the_embedded_page_and_the_current_board_state`,
+  `a_human_edit_through_the_web_api_is_visible_to_the_next_agent_list`,
+  `a_corrupt_or_unreadable_board_is_refused_by_name_and_not_overwritten`,
+  `a_board_path_escape_is_refused_by_name`,
+  `the_wasm_webkanban_guest_uses_only_granted_capabilities`,
+  `the_wasm_webkanban_mount_serves_over_the_host_listener`,
+  `the_webkanban_tool_schema_is_the_same_in_both_delivery_modes`, and the
+  committed component's canonical probe pin. Docs: `docs/usage.md`,
+  `docs/capabilities.md`, `docs/extension-authoring.md`,
+  `docs/backlog-state.md`.
 - **Non-destructive workspace snapshots, `/diff` and `/revert`** (gh #224). A new
   sandboxed WASM extension `extensions/revert` (`worlds = ["command", "hooks"]`,
   `fs` workspace + private read-write, no `process`) captures a session-start

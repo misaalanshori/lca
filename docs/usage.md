@@ -805,6 +805,49 @@ or refs.
   environment and a guest cannot learn the absolute path of its `private`
   scope), so the snapshot store and unified diff are implemented in the guest.
 
+## Track work on a Kanban board
+
+Install the `webkanban` extension (`lca ext install webkanban`, or a
+project-local `.lca/extensions/webkanban/`) to give the model one compact
+`kanban` tool and a browser board over the host's loopback gateway. The board
+persists as human-readable JSON at `.lca/kanban/board.json` in the workspace,
+so it is git-trackable and shared by every session in that folder.
+
+- **The tool.** `kanban` takes one `action` per call: `create` (`title`, plus
+  optional `column`, `priority`, `description`, `tags`; returns the generated
+  `TASK-n` id), `update` (`item_id` plus the fields to change), `move`
+  (`item_id`, `column`), `delete` (`item_id`), `list` (compact `id | title |
+  column | priority` rows, without descriptions), and `search` (`query`
+  matches ids, titles, descriptions, columns, priorities, and tags). Columns
+  default to `todo`, `in_progress`, and `done`; naming a new column adds it.
+  An unknown id or an empty title refuses by name. Missing board files start
+  empty and are created on the first mutation; a corrupt or unreadable board
+  is refused by name and never overwritten.
+- **The web board.** When the extension is enabled in an interactive session,
+  the session notice prints the gateway URL, for example
+  `http://127.0.0.1:8080/<session-id>/webkanban/?token=…`. Open it in a browser
+  on the same machine. The page renders the columns and cards, supports
+  drag-and-drop between columns, and opens a card detail view with its
+  Markdown description, tags, and priority; create, edit, move, and delete all
+  POST to the same board file the tool uses. The host strips the
+  `/<session-id>/webkanban` prefix before the extension sees the request, so
+  the page uses relative paths and works under any mount.
+- **Synchronisation is polling, not push.** The serve-http world answers one
+  request with one response and refuses WebSocket upgrades (`501`), so the page
+  polls `GET api/board` every 2 seconds (and immediately after its own writes).
+  An agent mutation therefore appears on the next poll, and a browser mutation
+  is visible to the next `kanban(action: "list")`. The page is embedded in the
+  component with inline CSS and JavaScript and makes no external requests.
+- **Local only, and the honest limits.** The host owns the single loopback
+  listener and its token (see
+  [capabilities](capabilities.md#serve-http)); the guest binds no socket and
+  declares no `net` capability. The tool and HTTP worlds run as separate guest
+  instances sharing the same file with no cross-instance lock, so two
+  mutations that overlap exactly can leave one overwritten (last writer wins);
+  normal use is sequential and the write is a single `fs.write` of the whole
+  document. Multiple boards, streaming updates (SSE/WebSocket), and auth beyond
+  the host gateway are not in this slice.
+
 ## Sessions, branches, and starting over
 
 Every session persists as an append-only log; `/resume` reopens any

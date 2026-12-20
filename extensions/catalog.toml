@@ -128,6 +128,15 @@ oci_ref = "ghcr.io/misaalanshori/lca/revert:abi-0.7"
 capabilities = ["fs"]
 
 [[extension]]
+name = "webkanban"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Visual browser Kanban board with a compact agent tool, stored at .lca/kanban/board.json."
+oci_ref = "ghcr.io/misaalanshori/lca/webkanban:abi-0.7"
+capabilities = ["fs", "serve-http"]
+
+[[extension]]
 name = "skills"
 version = "1.0.0"
 abi = "0.7"
