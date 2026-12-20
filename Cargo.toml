@@ -376,9 +376,9 @@ opt-level = "z"
 opt-level = "z"
 # Gh #411: the interactive `/bug` flow's description/summary/inspection surface
 # landed the binary 13,872 bytes over NFR-1's 25 MB ceiling in CI
-# (26,228,272 vs 26,214,400). The size diet for this cycle goes to the library
-# crate that gained that surface: `opt-level = "s"` on `lca-ui` (a library, not
-# the binary crate - per-package opt on the latter balloons under fat LTO).
+# (26,228,272 vs 26,214,400), so `lca-ui` moved to `opt-level = "s"`. Gh #1's
+# ACP surface needed more headroom and moved it to `opt-level = "z"` (a library,
+# not the binary crate - per-package opt on the latter balloons under fat LTO).
 # Revisit with a measurement if the UI cold-start/render numbers move.
 [profile.release.package.lca-ui]
 opt-level = "z"
