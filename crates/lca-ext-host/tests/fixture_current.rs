@@ -402,16 +402,16 @@ const PROBES: &[Probe] = &[
         fuel: 5132,
     },
     Probe {
-        // Gh #5: the session-query extension's tool world. With no archive
-        // source installed, the canonical `list` call answers the empty-listing
-        // text deterministically offline.
+        // Gh #5: the session-query extension's tool world. With no attached
+        // path grant, the canonical `list` call answers the attach-hint
+        // refusal deterministically offline.
         extension: "session-query",
         fixture: "component.wasm",
         world: "tool",
-        call: "execute action=list with no session archive source installed",
+        call: "execute action=list with no attached sessions path grant (attach-hint refusal)",
         settings: &[],
-        digest: "3c76b90e936d32a31e340941003950afd2e1d850c7d2021d03c811b93abf7e3c",
-        fuel: 4672,
+        digest: "0f821235a0e58247a78a854552df5a26669b0c6ede4a040d435b93b6dc2e81a3",
+        fuel: 6395,
     },
     Probe {
         extension: "skills",

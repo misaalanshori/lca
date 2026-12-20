@@ -17,7 +17,6 @@
 //! * `wit` - the ABI crossing: WIT records <-> protocol types.
 //! * `ui_tools` - `ui-dialogs` and the shared `tools` import.
 //! * `session_control` - the session-control capability (gh #135).
-//! * `session_archive` - the session-query capability (gh #5).
 //!
 //! A domain file imports what it uses by name. The previous file began with
 //! `use super::*;`, which is exactly what makes a security surface hard to
@@ -32,7 +31,6 @@
 
 mod bags;
 mod net_oauth;
-mod session_archive;
 mod session_control;
 mod sys;
 mod ui_tools;

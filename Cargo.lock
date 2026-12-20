@@ -2927,7 +2927,6 @@ dependencies = [
 name = "session-query"
 version = "0.7.0"
 dependencies = [
- "lca-core",
  "lca-ext-abi",
  "lca-ext-host",
  "lca-permissions",

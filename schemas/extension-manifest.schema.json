@@ -139,9 +139,6 @@
         },
         "stream-guard": {
           "$ref": "#/$defs/streamGuardCapability"
-        },
-        "session-query": {
-          "$ref": "#/$defs/sessionQueryCapability"
         }
       }
     },
@@ -504,23 +501,7 @@
         }
       }
     },
-    "sessionQueryCapability": {
-      "type": "object",
-      "description": "The right to list, read, and search this project's prior sessions through `lca:host/session-archive` (gh #5). The interface is imported additively by the `tool` world; every call checks the grant and an ungranted call is a recorded `not-granted` refusal, never data. Scope is the same project's sessions as this workspace (what the `/resume` picker shows for this folder), the current session is excluded from listing and search, and the host bounds rows, hits, sessions scanned, turns, text per message and per answer, and snippet length. Only conversation display text is exposed (never reasoning, credentials, or raw log schemas).",
-      "required": [
-        "reason"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "reason": {
-          "type": "string",
-          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
-          "minLength": 10,
-          "maxLength": 200
-        }
-      }
-    },
-    "toolsCapability": {
+"toolsCapability": {
       "type": "object",
       "description": "The right for one tool to call another through the host. Every nested call runs the same validation, hooks, and permission checks as a model-issued call.",
       "properties": {

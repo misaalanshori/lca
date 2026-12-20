@@ -2,8 +2,10 @@ name = "session-query"
 version = "0.1.0"
 abi = "0.7"
 worlds = ["tool"]
-description = "Lists, reads, and searches this project's prior sessions without exposing raw session log data."
+description = "Lists, reads, and searches prior session logs through a user-attached fs path scope (no fixed fs scopes)."
 license = "Apache-2.0"
 
-[capabilities.session-query]
-reason = "Reads prior sessions in this project so the model can consult earlier work without dumping raw session logs."
+# Gh #5: no fixed scopes. The user attaches one exact directory to this
+# extension with `lca ext grant-path session-query sessions <sessions-dir>`;
+# until then the tool refuses with that instruction and reads nothing.
+[capabilities.fs]

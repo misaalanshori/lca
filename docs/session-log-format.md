@@ -278,20 +278,27 @@ The content of a file read outside the workspace, unless the user's action put i
 
 ## Querying another session (gh #5)
 
-The extension-facing archive (`lca:host/session-archive`, grant-gated by the
-`session-query` capability) reads sessions through the same **display view** the
-transcript reads: fork ancestry followed, context edits applied, compaction
-summaries substituted, reasoning and system instructions excluded. Its scope is
-the calling session's **project** only (the `/resume` picker's current-folder
-scope; another project's keyed directory is invisible), and the calling session
-is excluded from `list-sessions` and `search-sessions` so a session cannot echo
-itself as its own prior session. Session ids are validated with the id rule and
-resolved inside the project, never used as paths. The host bounds every answer:
-50 listing rows with an 80-character single-line preview, 20 search hits,
-32 sessions scanned, 128 KiB of message text examined per searched session from
-the newest turn backwards, 160-character snippets, a 512-character query cap,
-and the same 200-turn / 4 KiB per message / 256 KiB per answer ceilings as
-`session-turns`. These are host ceilings, not guest requests.
+Another session's log is reachable to an extension only through a generic user
+**ad hoc path grant** on `lca:host/fs` (the same mechanism as any attached file
+or directory; the manifest cannot request a path). An extension that wants to
+read prior sessions must declare `[capabilities.fs]` with no fixed scopes and
+ask the user to attach the sessions directory under a scope name (the
+`session-query` extension documents `sessions` and attaches
+`<data>/sessions`). The host's grant check, root confinement and state-directory
+rule apply exactly as for any attached path: an explicitly attached path inside
+the state directory (for example `<data>/sessions`) is allowed, a path that
+escapes the attached root is refused, and a non-attached state-dir path stays
+refused.
+
+Because the guest reads the raw `log.jsonl` files through `fs`, it parses the
+JSONL itself. It must keep only conversation text it is meant to show (the
+reference `session-query` extension keeps `user` content and `assistant` `text`
+content blocks, never reasoning or tool-call schema), and it does not get the
+store's display-view projection: fork ancestry is not followed (a fork's log
+holds only its own records and a `fork-point`), compaction summaries are not
+substituted, context edits and `/tree` branch navigation are not applied, and
+the guest cannot identify the current session. It reads each log linearly and
+stops at the first unparseable line, the same rule as the store's reader.
 
 ## Export
 

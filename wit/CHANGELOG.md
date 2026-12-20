@@ -2,9 +2,10 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #5 (below) adds the
-grant-gated `lca:host/session-archive` interface imported by the `tool` world,
-gh #4 (below) adds the always-granted `lca:host/clock` interface and threads it through the `hooks`,
+The interface changes on this line, newest first: gh #5 (below) adds and then
+withdraws `lca:host/session-archive` inside the unreleased 0.7 window (no
+interface change survives), gh #4 (below) adds the always-granted
+`lca:host/clock` interface and threads it through the `hooks`,
 `hooks-message` and `hooks-tool-result` worlds, gh #194 (below) adds
 the `hooks-stream-guard` world and the `stream-guard` capability, gh #223
 (below) adds `delete` to the `fs` import, gh #135 (below) adds the
@@ -24,49 +25,30 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
-### gh #5: `lca:host/session-archive` and the `session-query` capability
+### gh #5: `lca:host/session-archive` added and withdrawn (no surviving interface change)
 
-A new host-import interface, `lca:host/session-archive`
-(`wit/deps/lca-host/session-archive.wit`), gives a capability-gated guest
-read access to **this project's prior sessions** through the display view:
-`list-sessions(limit) -> list<session-summary>`,
-`read-session(session-id, max-turns) -> result<list<message>, error>`, and
-`search-sessions(query, limit) -> result<list<session-hit>, error>`, with an
-`error` variant (`not-granted`, `invalid`, `io`) and two records
-(`session-summary { id, title, updated-ms, messages }`, `session-hit
-{ session-id, role, turn, snippet }`). It imports `lca:host/types` (the
-`message` and `message-role` shapes the turn feed already uses) and is imported
-by the `tool` world **additively**: the host satisfies an import whether or not
-a guest calls it, so every component built against `@0.7.0` keeps linking
-(tests/data/pre-clock/conformance-tool-world.wasm, built before this import,
-still loads). Existing `tool`-world guest sources add
-`"lca:host/session-archive@0.7.0": generate` and
-`"lca:host/types@0.7.0": generate` to their `wit_bindgen::generate!` `with:`
-map; the in-tree `tool`-world guests and committed fixtures were rebuilt.
+An experimental `lca:host/session-archive` interface and `session-query`
+capability were added for one cycle inside the **unreleased** 0.7 development
+window, then **withdrawn** after review: the owner's direction is generic
+arbitrary-path access, not a session-only interface. `wit/deps/lca-host/session-archive.wit`
+and its additive `tool`-world import are deleted, `lca:host/types` is no longer
+imported by the `tool` world, and the `session-query` manifest capability is
+removed from the schema, consent catalog, manifest parser and grants. No line
+move and no compatibility shim are needed: 0.7 has not been released, and the
+line stays 0.7 (`lca 0.7.x` keeps shipping `abi 0.7`). The in-tree `tool`-world
+guest sources had the two extra `with:` keys removed and their committed
+fixtures were rebuilt (`scripts/wasm-check.sh` verifies all 18).
 
-**Scope and caps.** Only sessions of the same project as the workspace (the
-`/resume` picker's current-folder scope) are visible; the current session is
-excluded from `list-sessions` and `search-sessions`. `read-session` uses the
-same display projection and ceilings as `session-turns` (200 turns, 4 KiB per
-message, 256 KiB per answer; no reasoning or system instructions). The host caps
-listing rows at 50 with an 80-character single-line preview, search hits at 20,
-sessions scanned at 32, message-text bytes examined per session at 128 KiB from
-the newest turn backwards, snippets at 160 characters, queries at 512
-characters, and the query must be non-empty. Ids are validated by the session-id
-rule and resolved inside the project, never used as paths; an unknown or
-malformed id is refused by name (`invalid`).
-
-**Grant.** The manifest schema gains the opt-in flag capability
-`[capabilities.session-query]` with a required `reason`; the consent line leads
-with it and states "This lets it list, read, and search your prior sessions in
-this project (except the current one), including their conversation text." Every
-call checks the grant at run time: `list-sessions` records the denial and
-answers empty (no error channel in its shape), and `read-session` /
-`search-sessions` return the recorded `not-granted` error case, never data. A
-guest that wants the archive maps `"lca:host/session-archive@0.7.0": generate`
-and `"lca:host/types@0.7.0": generate` in its `tool` world's bindgen block and
-declares the grant; the new first-party `session-query` extension is the worked
-example. The line stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
+**What an author must do.** Nothing to keep loading: the withdrawn import was
+additive (`tests/data/pre-clock/conformance-tool-world.wasm`, built before it,
+still links), and after withdrawal a guest simply no longer maps it. Path access
+now uses the existing `lca:host/fs` import with a user-attached scope (see
+`docs/capabilities.md` `### fs` and the `session-query` extension): the manifest
+may declare `[capabilities.fs]` with no fixed scopes, the user attaches one
+exact path under a chosen scope name (`lca ext grant-path <ext> <scope> <path>
+[--read-write]`), and the guest calls the scope name. This is a manifest/schema
+change only (empty `fs` table allowed; the schema no longer has a
+`session-query` property), not a WIT signature change.
 
 ### gh #4: the always-granted `lca:host/clock` interface
 

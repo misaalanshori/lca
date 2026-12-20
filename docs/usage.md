@@ -349,31 +349,47 @@ do any of this without the `stream-guard` capability granted at install.
 
 ## Cross-session query (experimental)
 
-The optional `session-query` extension lets the model consult **earlier sessions
-of the same project** without dumping raw `log.jsonl` files into its context.
-It ships one tool, `session_query`, with three actions:
+The optional `session-query` extension lets the model consult earlier session
+logs without dumping raw `log.jsonl` files into its context. It holds **no
+fixed filesystem scope**: you attach one exact directory to it under the scope
+name `sessions`:
 
-- `list` - the project's prior sessions, newest first, as compact one-line rows
-  (`id | updated time | message count | title`). The current session is not
-  listed, and empty sessions stay hidden, matching the `/resume` picker's
-  current-folder scope.
-- `read` - one prior session's stripped dialogue by `session_id`: `[user] ...`,
-  `[assistant] ...`, `[tool] ...` text blocks in conversation order, the most
-  recent turns kept (up to 200 by default). Reasoning and system instructions
-  are never included, and the same per-message (4 KiB) and total (256 KiB)
-  caps as the session-turn feed apply.
+```sh
+lca ext install session-query
+lca ext grant-path session-query sessions ~/.lca/sessions   # read-only
+```
+
+Until that grant exists the tool refuses with the attach instruction and reads
+nothing. Attach a single project directory (`~/.lca/sessions/<project-key>`)
+instead if you want the tool limited to that project. The extension calls only
+`list-entries`, `stat` and `read` on the attached root; a read grant refuses
+writes/deletes and the host confines every path to the attached root. Revoke
+with `lca ext revoke-path session-query sessions` (or in `/grants`).
+
+The tool is `session_query`, with three actions:
+
+- `list` - sessions found under the attached directory, newest first, as
+  compact one-line rows (`id | updated time | message count | title`), up to
+  50 rows with an 80-character single-line preview. Empty sessions are hidden.
+- `read` - one session's stripped dialogue by `session_id`: `[user] ...` and
+  `[assistant] ...` text blocks in log order, the most recent turns kept (up to
+  200), with the same 4 KiB per-message and 256 KiB per-answer ceilings as the
+  turn feed. Reasoning, tool calls, tool results, usage and record metadata are
+  never included.
 - `search` - a case-insensitive substring search across prior sessions'
-  conversation text, returning up to 20 hits as `id turn N [role]: snippet`.
-  It scans at most 32 sessions and examines at most 128 KiB of message text
-  per session, newest turns first, and caps snippets at 160 characters.
+  user/assistant text, returning up to 20 hits as `id turn N [role]: snippet`.
+  It scans at most 32 sessions and examines at most 128 KiB of message text per
+  session from the newest turn backwards, and caps snippets at 160 characters.
 
-The extension needs the `session-query` capability, which the install consent
-shows as "This lets it list, read, and search your prior sessions in this
-project (except the current one), including their conversation text." Session
-ids are looked up inside the project, never used as paths; a malformed or
-unknown id is refused by name. The tool refuses an over-cap `limit` or
-`max_turns` request by naming the cap, so the model can ask for the largest
-allowed slice. Sessions of other projects are not reachable from here.
+The guest parses the session JSONL itself, so the projection is deliberately
+simple and honest about its limits: it does not follow fork ancestry (a fork's
+inherited history lives in the parent log), does not apply compaction summaries,
+context edits, or `/tree` branch navigation, and cannot identify the current
+session - if the attached directory holds it, it appears as just another
+session. Session ids are validated and matched against discovered directory
+names, never used as paths; an unknown or malformed id is refused by name, and
+over-cap requests are refused naming the cap. A log over 8 MiB is skipped by
+list/search and refused by read.
 
 ## Time-aware (experimental)
 

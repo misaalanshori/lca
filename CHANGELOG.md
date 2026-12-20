@@ -7,51 +7,59 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
-- **Cross-session query: `lca:host/session-archive` and the `session-query`
-  extension** (gh #5). A new host-import interface,
-  `lca:host/session-archive` (`wit/deps/lca-host/session-archive.wit`), imported
-  additively by the `tool` world, lets a granted extension list, read, and
-  search **this project's** prior sessions (the `/resume` picker's
-  current-folder scope; the current session is excluded from listing and
-  search). `list-sessions(limit)` returns up to 50 newest-first rows with an
-  80-character single-line title preview; `read-session(session-id, max-turns)`
-  returns the display-view projection (fork ancestry followed, context edits
-  applied, compaction summary stands in, reasoning/system excluded) under the
-  same 200-turn / 4 KiB per message / 256 KiB cut ceilings as `session-turns`;
-  `search-sessions(query, limit)` does a bounded case-insensitive substring
-  search returning up to 20 hits (session, role, 1-based turn, 160-character
-  snippet), scanning at most 32 sessions and 128 KiB of message text per
-  session from the newest turn backwards, with an empty/512-character query cap.
-  Malformed or unknown ids are refused by name. The new flag capability
-  `[capabilities.session-query]` takes a required `reason`; it is in the schema,
-  consent authority, catalog and `docs/capabilities.md`, and every call checks
-  it at run time - an ungranted call is a recorded `not-granted` refusal (or an
-  empty list for `list-sessions`), never data. The new sandboxed WASM extension
-  `extensions/session-query` (`worlds = ["tool"]`, `[capabilities.session-query]`)
-  exposes one compact `session_query` tool (`action = list | read | search`)
-  whose output is stripped role-and-text dialogue and one-line rows with no
-  raw JSONL, record fields, usage metadata, or reasoning; over-cap requests are
-  refused by name with the cap. It ships a committed `wasm32-wasip2` fixture
-  with a `fixture_current` probe, a catalog row, and CI/publish lists; the
-  additive ABI change is annotated in `wit/CHANGELOG.md` and
-  `docs/abi-versioning.md` (0.7 line) and the `tool`-world guests' bindgen maps
-  and committed fixtures were rebuilt. Pinned by
-  `the_session_archive_lists_prior_sessions_newest_first_with_bounded_previews`,
-  `reading_a_previous_session_returns_the_stripped_display_turns`,
-  `searching_sessions_returns_bounded_hits_with_session_and_snippet`,
-  `an_unknown_or_malformed_session_id_is_refused_by_name`,
-  `the_search_budgets_cap_sessions_hits_and_bytes` (`lca-core`),
-  `the_session_query_capability_is_in_the_schema_and_has_a_consent_line`
+- **Generic ad hoc filesystem path grants and `session-query` over them**
+  (gh #5). An extension can now be attached one **exact path** (file or
+  directory) under a user-chosen scope name with `read` or `read-write` mode:
+  `lca ext grant-path <extension> <scope> <path> [--read-write]`, listed with
+  `lca ext paths [extension]`, revoked with `lca ext revoke-path <extension>
+  <scope>` or in `/grants`. A grant is persisted per project and per extension
+  in the existing user grant store (`grants.json`, same store as ad hoc net
+  grants), names the exact path/scope/mode in its consent line, and is read
+  live per `fs` call. `lca:host/fs` resolves the attached scope with the same
+  canonicalization, mode check, traversal/symlink confinement and root
+  boundary as the four fixed scopes; a read grant refuses writes/deletes; an
+  unattached/unknown scope name is refused by name and recorded. One state
+  rule changes: an **explicitly attached** path inside the agent state
+  directory (for example `<data>/sessions`) is allowed, while any non-attached
+  state-directory path stays refused under every fixed scope and under an
+  attached root that does not contain it. The manifest may now declare
+  `[capabilities.fs]` with no fixed scopes (consent: "Files: no fixed scopes.
+  It can only reach paths you attach to it yourself as ad hoc grants."), and
+  manifests still cannot request any path. The temporary
+  `lca:host/session-archive` interface and `session-query` capability added
+  earlier in this unreleased cycle are **withdrawn** (never in a release; 0.7
+  line stays 0.7). The `session-query` extension now declares only an empty
+  `[capabilities.fs]`, reads the user-attached `sessions` scope through
+  `lca:host/fs` (it never calls write/delete), parses the JSONL in the guest
+  keeping only user/assistant text (no reasoning, tool schema, usage or record
+  metadata), and returns the same compact `session_query` tool output
+  (`list` newest-first bounded previews, `read` `[role] text` turns, `search`
+  hits with id + turn + snippet) with named caps (50 rows, 20 hits, 32 sessions
+  scanned, 128 KiB text per session, 200 turns / 4 KiB per message / 256 KiB
+  feed, 8 MiB log cap) and an attach-command refusal with no data when no grant
+  exists. Its guest-side projection is documented honestly: fork ancestry,
+  compaction summaries, context edits, branch navigation and current-session
+  exclusion are not replayed without the host. Pinned by
+  `an_attached_directory_resolves_under_its_scope_and_confines_children`,
+  `a_read_grant_refuses_write_and_a_read_write_grant_allows_it`,
+  `a_symlink_escaping_the_attached_root_is_refused`,
+  `an_attached_state_dir_path_is_allowed_while_unattached_state_paths_stay_refused`,
+  `path_grants_persist_per_project_and_extension_and_revoke_removes_them`
+  (`lca-permissions`),
+  `attaching_a_directory_then_reading_a_file_under_it_succeeds`,
+  `writing_and_deleting_under_a_read_grant_refuse`,
+  `revoking_an_attached_path_stops_access`,
+  `an_unattached_scope_name_is_refused_by_name_and_recorded` (`lca-tools`),
+  `an_empty_fs_table_declares_fs_with_no_fixed_scopes` (`lca-ext-host`),
+  `an_empty_fs_table_and_an_adhoc_path_grant_have_honest_consent_lines`
   (`lca-registry`),
-  `an_ungranted_session_query_call_is_a_recorded_not_granted_refusal`
-  (`lca-ext-host`, `lca-tools`, `session-query`),
-  `the_wasm_session_query_guest_reads_a_prior_session_through_the_capability`,
-  `the_session_query_tool_output_is_compact_and_stripped`,
-  `a_sessions_own_content_never_appears_as_its_own_prior_session` (`session-query`),
-  and `the_session_query_tool_output_is_stripped_and_never_echoes_the_current_session`
+  `the_wasm_session_query_guest_reads_a_seeded_sessions_dir_through_the_ad_hoc_fs_grant`,
+  `without_an_attached_grant_the_tool_refuses_with_the_attach_hint_and_no_data`,
+  `the_session_query_budgets_cap_rows_hits_sessions_and_bytes` (`session-query`),
+  and `the_session_query_tool_refuses_without_grant_and_is_stripped_with_one`
   (`lca-regressions`). Docs: `docs/capabilities.md`,
-  `docs/extension-authoring.md`, `docs/usage.md`,
-  `docs/session-log-format.md`, `docs/backlog-state.md`.
+  `docs/extension-authoring.md`, `docs/usage.md`, `docs/session-log-format.md`,
+  `docs/backlog-state.md`, `wit/CHANGELOG.md`, `docs/abi-versioning.md`.
 - **Experimental `time-aware` extension and the always-granted `lca:host/clock`
   interface** (gh #4). A new host-import interface, `lca:host/clock`
   (`wit/deps/lca-host/clock.wit`), exposes `now-ms: func() -> u64` (Unix epoch

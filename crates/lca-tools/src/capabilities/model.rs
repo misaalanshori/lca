@@ -112,12 +112,6 @@ pub struct CapabilityGrants {
     /// `hooks-stream-guard` world. The world is opt-in too; the loader refuses
     /// the world without this grant at link time.
     pub stream_guard: bool,
-    /// The `session-query` capability, when declared (gh #5): list, read and
-    /// search this project's prior sessions through `lca:host/session-archive`.
-    /// The interface is imported by the `tool` world additively; the grant
-    /// gates every call (an ungranted call is a recorded `not-granted`
-    /// refusal, never data).
-    pub session_query: bool,
     /// The `serve-http` capability's parameters (gh #363, ADR-0049), when
     /// declared. The listener is the host's; this is what the extension
     /// claimed, and its `Some(..)` is also "may be mounted on the port".
@@ -345,115 +339,6 @@ impl Default for TurnMessage {
 /// [`SharedBackend`]: super::SharedBackend
 #[derive(Clone)]
 pub struct SharedTurns(pub Arc<dyn TurnSource>);
-
-// ---------------------------------------------------------------------------
-// The session-archive capability (gh #5): prior sessions of the same project
-// ---------------------------------------------------------------------------
-
-/// The most rows `list-sessions` returns (gh #5).
-///
-/// A request is clamped here rather than trusted: a guest asking for
-/// `u32::MAX` rows gets this many. Fifty is the picker's practical list length
-/// enough to find the session you want by title and time, small enough that
-/// one answer is a screen of rows rather than a dump.
-pub const MAX_ARCHIVE_LIST: u32 = 50;
-
-/// The longest title/first-prompt preview one listing row carries (gh #5),
-/// in characters. The same 80-column budget the `/resume` row label uses: a
-/// preview is for recognition, not for reproducing the message.
-pub const MAX_ARCHIVE_TITLE_CHARS: usize = 80;
-
-/// The most search hits `search-sessions` returns (gh #5).
-pub const MAX_ARCHIVE_HITS: u32 = 20;
-
-/// The most sessions one `search-sessions` call scans (gh #5), newest first.
-///
-/// Bounds the I/O a single search can cause: the oldest sessions beyond this
-/// window are reachable by `list-sessions` + `read-session`, but a broad query
-/// cannot walk the whole archive.
-pub const MAX_ARCHIVE_SCAN_SESSIONS: usize = 32;
-
-/// How many bytes of message text one session contributes to a search (gh
-/// #5), spent from the **newest** turn backwards. Matches the `/resume`
-/// picker's index cap: the newest text is what a query is looking for, and one
-/// session cannot make every keystroke scan a huge log.
-pub const MAX_ARCHIVE_SESSION_TEXT_BYTES: usize = 128 * 1024;
-
-/// The longest search snippet one hit carries (gh #5), in characters, after
-/// whitespace collapse and any ellipses.
-pub const MAX_ARCHIVE_SNIPPET_CHARS: usize = 160;
-
-/// The longest `search-sessions` query accepted (gh #5), in characters.
-pub const MAX_ARCHIVE_QUERY_CHARS: usize = 512;
-
-/// One prior session's listing row (gh #5): what `list-sessions` answers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchiveSession {
-    /// The session directory name (a valid session id).
-    pub id: String,
-    /// A bounded, single-line, control-free title/first-prompt preview.
-    pub title: String,
-    /// Last activity, epoch milliseconds.
-    pub updated_ms: u64,
-    /// User and assistant message count, as the session listing counts it.
-    pub messages: u32,
-}
-
-/// One search hit inside a prior session's display text (gh #5).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchiveHit {
-    /// The session the match was found in.
-    pub session_id: String,
-    /// The role of the message that matched.
-    pub role: lca_protocol::MessageRole,
-    /// The 1-based turn number within that session.
-    pub turn: u32,
-    /// A bounded preview of the text around the first match in that message.
-    pub snippet: String,
-}
-
-/// The session archive seam (gh #5): the host implements it over the session
-/// store of the workspace's project; the capability engine gates and bounds
-/// every call.
-///
-/// The engine above this trait owns the guest-facing caps ([`MAX_ARCHIVE_LIST`],
-/// [`MAX_ARCHIVE_HITS`], [`MAX_ARCHIVE_QUERY_CHARS`], the bounds passed to the
-/// source) and the grant check; the source owns the scope (this project's
-/// sessions, current session excluded), id validation, and the display-view
-/// projection.
-pub trait SessionArchiveSource: Send + Sync {
-    /// Prior sessions of this project, newest first, current session excluded,
-    /// at most `limit` rows. Rows the store's listing would hide (no messages)
-    /// are left out.
-    fn list(&self, limit: usize) -> Vec<ArchiveSession>;
-    /// One session's display turns, most recent `max_turns`, oldest first, the
-    /// same projection `session-turns` uses. The returned turns are held to
-    /// `max_turns` by the engine as well.
-    ///
-    /// # Errors
-    ///
-    /// An invalid or unknown session id is named ([`CapabilityError::Invalid`]);
-    /// a log that cannot be read is [`CapabilityError::Io`].
-    fn read_turns(
-        &self,
-        session_id: &str,
-        max_turns: usize,
-    ) -> Result<Vec<Vec<TurnMessage>>, CapabilityError>;
-    /// Case-insensitive substring hits across prior sessions' display text,
-    /// newest session and newest turn first, at most `limit`.
-    ///
-    /// # Errors
-    ///
-    /// An empty or oversized query is named ([`CapabilityError::Invalid`]).
-    fn search(&self, query: &str, limit: usize) -> Result<Vec<ArchiveHit>, CapabilityError>;
-}
-
-/// A [`SessionArchiveSource`] behind a type-free boundary, the way
-/// [`SharedTurns`] is: the extension-dispatch trait cannot name this crate, so
-/// the host wraps the `Arc` in this carrier and the capability engine
-/// downcasts it back.
-#[derive(Clone)]
-pub struct SharedSessionArchive(pub Arc<dyn SessionArchiveSource>);
 
 /// Per-value cap for one `state` entry (ADR-0030's "few MB").
 pub const STATE_VALUE_MAX_BYTES: u64 = 4 * 1024 * 1024;

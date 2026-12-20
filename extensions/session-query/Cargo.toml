@@ -1,6 +1,6 @@
 [package]
 name = "session-query"
-description = "Cross-session query tool: list, read, and search this project's prior sessions through the session-query capability (gh #5)."
+description = "Cross-session query tool: list, read, and search prior session logs through a user-attached fs path scope (gh #5)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -24,10 +24,10 @@ lca-tools = { path = "../../crates/lca-tools" }
 wit-bindgen = "0.41"
 
 [dev-dependencies]
-lca-core = { path = "../../crates/lca-core" }
 lca-ext-abi = { path = "../../crates/lca-ext-abi" }
 lca-ext-host = { path = "../../crates/lca-ext-host" }
 lca-permissions = { path = "../../crates/lca-permissions" }
+lca-protocol = { path = "../../crates/lca-protocol" }
 lca-session = { path = "../../crates/lca-session" }
 lca-testkit = { path = "../../crates/lca-testkit" }
 lca-tools = { path = "../../crates/lca-tools" }

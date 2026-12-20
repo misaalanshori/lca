@@ -586,9 +586,6 @@ pub trait ExtensionDispatch: Send + Sync {
     ) {
     }
 
-    /// Install the session-archive source (gh #5), type-free like `set_turn_source`.
-    fn set_session_archive_source(&self, _s: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
-
     /// Start-of-turn bookkeeping on the host side: clear the
     /// cancellation `interrupt` left behind, so the next turn's first
     /// call is not pre-cancelled by the previous turn's cancel

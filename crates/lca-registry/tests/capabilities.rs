@@ -312,48 +312,6 @@ fn the_autocomplete_trigger_capability_is_in_the_schema_and_has_a_consent_line()
     );
 }
 
-/// Gh #5: the session-query capability is in the normative schema, is a flag
-/// with a required reason, and has a consent line that leads with the author's
-/// reason and names the prior-session access it grants.
-#[test]
-fn the_session_query_capability_is_in_the_schema_and_has_a_consent_line() {
-    let schema: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../schemas/extension-manifest.schema.json"),
-        )
-        .expect("read schema"),
-    )
-    .expect("schema parses");
-    assert!(
-        schema["properties"]["capabilities"]["properties"]
-            .get("session-query")
-            .is_some(),
-        "session-query is a capability property in the manifest schema"
-    );
-    assert!(
-        schema["$defs"].get("sessionQueryCapability").is_some(),
-        "and has its own $defs shape"
-    );
-    assert!(
-        schema["$defs"]["sessionQueryCapability"]["required"]
-            .as_array()
-            .expect("required list")
-            .iter()
-            .any(|key| key.as_str() == Some("reason")),
-        "and requires a reason"
-    );
-    let manifest = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\ndescription = \"x\"\n\n[capabilities.session-query]\nreason = \"Reads earlier sessions in this project for context.\"\n";
-    let lines = lca_registry::consent_lines(manifest).expect("session-query has a consent line");
-    assert_eq!(
-        lines,
-        vec![
-            "Reads earlier sessions in this project for context. This lets it list, read, and search your prior sessions in this project (except the current one), including their conversation text."
-                .to_string()
-        ]
-    );
-}
-
 /// Gh #5: an empty `[capabilities.fs]` table is a declared capability with no
 /// fixed scopes, its consent line says paths arrive only by user attachment,
 /// and the ad hoc path-grant consent line names the exact path, scope and mode.

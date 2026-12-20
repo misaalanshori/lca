@@ -86,9 +86,6 @@ reason = "Declares every capability, so the parity row cannot pass by both sides
 
 [capabilities.stream-guard]
 reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
-
-[capabilities.session-query]
-reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
 "#;
 
 /// A manifest declaring nothing beyond `net`, for the "no accidental broad
@@ -199,7 +196,6 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
         session_control,
         autocomplete_trigger,
         stream_guard,
-        session_query,
         process_programs: _,
     } = native;
     assert_eq!(fs, manifest.fs, "fs scopes");
@@ -225,10 +221,6 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
     assert_eq!(
         stream_guard, manifest.stream_guard,
         "stream-guard - the gh #194 live stream-guard grant"
-    );
-    assert_eq!(
-        session_query, manifest.session_query,
-        "session-query - the gh #5 prior-session archive grant"
     );
     assert_eq!(
         net_declared, manifest.net_declared,

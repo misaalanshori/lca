@@ -28,12 +28,6 @@ world tool {
   // user-initiated call, and a convenience request still gets the
   // plain deny. Nothing here is webfetch-specific.
   import lca:host/net@0.7.0;
-  // Gh #5: the session archive, for a tool that consults prior sessions of
-  // this project. An import is host-satisfied whether or not a guest calls it,
-  // so components built before this line keep linking; the `session-query`
-  // manifest grant gates every call at run time (an ungranted call is a
-  // recorded `not-granted` refusal, never data).
-  import lca:host/session-archive@0.7.0;
   export tool-schema;
   export execute;
 }

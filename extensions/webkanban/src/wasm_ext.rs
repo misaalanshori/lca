@@ -22,8 +22,6 @@ pub mod tool_world {
             "lca:host/ui-dialogs@0.7.0": generate,
             "lca:host/tools@0.7.0": generate,
             "lca:host/net@0.7.0": generate,
-            "lca:host/session-archive@0.7.0": generate,
-            "lca:host/types@0.7.0": generate,
         },
     });
 

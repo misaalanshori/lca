@@ -92,8 +92,16 @@ fn no_seam_marker_survives_in_any_guest() {
 /// into it, which are different jobs.
 #[test]
 fn no_guest_reads_the_session_log() {
+    // Gh #5 sanctions one exception: `session-query` reads a sessions
+    // directory the user explicitly attached through the generic ad hoc `fs`
+    // path grant (scope `sessions`), never a host path of its own. Every other
+    // guest still reads its current session through `session-turns`.
+    let sanctioned = root().join("extensions/session-query");
     let mut offenders = Vec::new();
     for (path, text) in sources_under(&root().join("extensions")) {
+        if path.starts_with(&sanctioned) {
+            continue;
+        }
         for (index, line) in code_only(&text).lines().enumerate() {
             if line.contains("log.jsonl") {
                 offenders.push(format!("{}:{}", path.display(), index + 1));
@@ -104,6 +112,13 @@ fn no_guest_reads_the_session_log() {
         offenders.is_empty(),
         "read the session through `lca:host/session-turns`, never from the log file:\n{}",
         offenders.join("\n")
+    );
+    let sanctioned_source = std::fs::read_to_string(sanctioned.join("src/lib.rs"))
+        .expect("the sanctioned session-query guest");
+    assert!(
+        sanctioned_source.contains("pub const SCOPE: &str = \"sessions\";")
+            && sanctioned_source.contains("fs::read(super::SCOPE, path)"),
+        "session-query reads the log only through its user-attached fs scope"
     );
 }
 
