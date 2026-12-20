@@ -422,3 +422,27 @@ fn a_flushed_queue_message_keeps_its_marker() {
     );
     assert_eq!(chat.take_submitted_queue(), None);
 }
+
+// Verifies: gh #194 - a live stream guard's reminder rides the running turn's
+// shared queue as a FollowUp; the settle salvage moves it into the pending
+// queue so the ordinary next-turn flush carries it.
+#[test]
+fn a_stream_guard_follow_up_in_the_shared_queue_is_salvaged_for_the_next_turn() {
+    let mut chat = new_chat();
+    let steer = lca_protocol::steer_queue();
+    chat.begin_turn(steer.clone());
+    steer.lock().unwrap().push(lca_protocol::QueuedMessage {
+        text: "adjust the answer".into(),
+        mode: lca_protocol::SubmitMode::FollowUp,
+    });
+    assert_eq!(chat.salvage_follow_ups(), 1);
+    assert!(
+        steer.lock().unwrap().is_empty(),
+        "the reminder left the shared queue"
+    );
+    assert_eq!(chat.visible_pending_len(), 1);
+    assert_eq!(
+        chat.take_next_pending().as_deref(),
+        Some("adjust the answer")
+    );
+}

@@ -165,6 +165,12 @@ impl TurnState {
         // Gh #462: a tab switch that arrived mid-turn reaches the host here,
         // once the worker has stopped writing.
         chat.apply_deferred_host_switch();
+        // Gh #194: a live stream guard queues its reminder as a follow-up in
+        // the turn's shared queue; salvage it onto the owner's pending list
+        // before the queue is dropped, so the next turn carries it.
+        chat.with_tab_state(owner, |chat| {
+            chat.salvage_follow_ups();
+        });
         chat.clear_steer();
         // Gh #369: the taskbar spinner is now driven by the unified
         // `sync_program_status` (turn, compaction, and shell all count), so

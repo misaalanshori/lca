@@ -409,6 +409,18 @@ impl ExtensionRegistry {
         (lca_protocol::TrustVote::Undecided, false)
     }
 
+    /// Enabled `hooks-stream-guard` handles in registration order (gh #194).
+    ///
+    /// The live stream loop calls this once per provider attempt: an empty
+    /// list is the zero-guard fast path, so no per-delta await is added when
+    /// no guard is installed.
+    pub fn stream_guard_handles(&self) -> Vec<Arc<dyn lca_ext_abi::ExtensionDispatch>> {
+        self.enabled()
+            .filter(|handle| handle.worlds().contains(&World::HooksStreamGuard))
+            .cloned()
+            .collect()
+    }
+
     /// `provider_stream_event` observation (gh #45): normalized
     /// events, in order, after the stream closes. Errors skip.
     pub async fn observe_stream_event(&self, provider: &str, model: &str, kind: &str, data: &str) {

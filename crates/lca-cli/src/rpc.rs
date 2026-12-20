@@ -767,8 +767,19 @@ pub async fn rpc(
                 // turn ended before a model-call boundary, the message never
                 // lands - and it must not hijack a later prompt (gh #643).
                 // No `queue-flushed` was emitted for it, so "accepted, never
-                // injected" stays a distinct fact.
-                super::lock(&queued.steer).clear();
+                // injected" stays a distinct fact. Gh #194: a live guard's
+                // reminder rides the same queue as a FollowUp; move it into
+                // the pending follow-ups so the next turn carries it.
+                {
+                    let mut steer = super::lock(&queued.steer);
+                    let reminders: Vec<_> = steer
+                        .drain(..)
+                        .filter(|message| message.mode == lca_protocol::SubmitMode::FollowUp)
+                        .collect();
+                    queued
+                        .follow_ups
+                        .extend(reminders.into_iter().map(|message| message.text));
+                }
                 match queued.take_follow_up(follow_up_mode) {
                     Some(next) => {
                         // Gh #643: the drain is visible to a JSON client, the

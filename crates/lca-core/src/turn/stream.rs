@@ -7,6 +7,9 @@ use lca_protocol::{GENERATION_US_EXTRA, StreamEvent, TurnEvent, Usage};
 use lca_provider::{CompletionRequest, ToolCallAccumulator};
 use lca_tools::CancelFlag;
 
+mod guard;
+
+use self::guard::StreamGuardRun;
 use super::{CallFail, CallResponse};
 use crate::{Agent, TurnSink};
 
@@ -513,6 +516,9 @@ impl Agent<'_> {
         // Gh #464: the generation span, stamped here - where the events are
         // consumed - rather than in whatever thread renders the footer.
         let mut span = Span::default();
+        // Gh #194: one registry scan per attempt; empty means no per-delta await.
+        let mut stream_guard = StreamGuardRun::new(self.config.extensions.stream_guard_handles());
+        let mut stream_guard_tripped = false;
 
         loop {
             tokio::select! {
@@ -539,6 +545,12 @@ impl Agent<'_> {
                 item = rx.recv() => match item {
                     Some(StreamEvent::TextDelta { delta }) => {
                         accepted = true;
+                        if stream_guard.active()
+                            && stream_guard.feed(self, sink, &delta).await
+                        {
+                            stream_guard_tripped = true;
+                            break;
+                        }
                         committed = true;
                         stream_log.push(StreamEvent::TextDelta { delta: delta.clone() });
                         text.push_str(&delta);
@@ -606,6 +618,12 @@ impl Agent<'_> {
                     while let Some(item) = rx.recv().await {
                         match item {
                             StreamEvent::TextDelta { delta } => {
+                                if stream_guard.active()
+                                    && stream_guard.feed(self, sink, &delta).await
+                                {
+                                    stream_guard_tripped = true;
+                                    break;
+                                }
                                 committed = true;
                                 stream_log.push(StreamEvent::TextDelta { delta: delta.clone() });
                                 text.push_str(&delta);
@@ -656,6 +674,19 @@ impl Agent<'_> {
         }
 
         self.replay_stream(&model, stream_log).await;
+        if stream_guard_tripped {
+            return Attempt {
+                response: Err(AttemptFail {
+                    message: "the stream was stopped by a stream guard".to_string(),
+                    class: "cancelled".to_string(),
+                    retryable: false,
+                    cancelled: true,
+                    billed: usage,
+                }),
+                committed,
+                accepted,
+            };
+        }
         if let Some((message, class, retryable)) = failure {
             return Attempt {
                 response: Err(AttemptFail::provider(message, class, retryable, usage)),

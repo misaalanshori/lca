@@ -154,6 +154,9 @@ mod one_adapter;
 // Gh #626 slice 2: the fork lifecycle and a turn's own error class.
 #[path = "gh626b-fork-and-turn-state.rs"]
 mod gh626b_fork_and_turn_state;
+// Gh #194: live mid-stream interception for stream-guard (TTSR).
+#[path = "194-live-stream-guard.rs"]
+mod live_stream_guard;
 
 /// Every implementation file a module is spread across, as
 /// `(path, source)` pairs in declaration order.

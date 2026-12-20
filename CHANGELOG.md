@@ -7,6 +7,39 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Live mid-stream interception for `stream-guard` (TTSR)** (gh #194). A new
+  opt-in `hooks-stream-guard` WIT world (additive on the 0.7 line; the existing
+  `hooks-stream` world stays observe-only and post-close) lets a granted
+  extension answer a per-text-delta verdict (`continue` or `trip { rule-id,
+  reminder }`) over a bounded stream tail. The new flag capability
+  `[capabilities.stream-guard]` carries a required `reason`; a manifest that
+  declares the world without the grant is refused at link time by name, and
+  the capability is in the closed schema, consent authority and catalog. The
+  stream loop consults guards only when at least one is registered (zero-guard
+  path adds no per-delta await), with a bounded tail/chunking (4 KiB window,
+  2 KiB chunks, scan before trim), a 200 ms per-consult timeout and a 1 s
+  per-attempt budget; a failing, trapped, slow or malformed guard is skipped
+  for that stream with one notice and the stream continues. A trip cancels the
+  stream before the turn completes with the same terminal shape as a user
+  cancel (partial text already painted stays), emits a visible notice naming
+  the rule id and reminder (never the matched text), records an extension event
+  in the session log, and queues the reminder as a follow-up through the
+  existing steer/follow-up queue so the next turn sends it; the interface and
+  RPC carry that queued follow-up into the next turn. `stream-guard` now
+  implements the live world in both delivery modes (rules cached per guest and
+  gated on `lca:host/trust`, private rules active always, project rules only
+  when trusted), and the conformance fixture covers the new surface. Pinned by
+  `a_streaming_delta_matching_a_rule_cancels_the_stream_before_the_turn_completes`,
+  `a_pattern_split_across_two_deltas_is_caught_by_the_sliding_window`,
+  `the_tripped_rules_reminder_is_queued_as_a_follow_up_and_reaches_the_next_request`,
+  `a_tripped_rule_emits_a_notice_naming_the_rule_id_and_the_turn_shows_its_partial_text`,
+  `a_rule_in_an_untrusted_project_is_not_active_while_private_rules_are`,
+  `a_clean_stream_triggers_no_rule_and_completes_normally`,
+  `a_failing_or_slow_guard_never_stalls_or_corrupts_the_stream`,
+  `an_extension_without_the_grant_cannot_intercept_a_live_stream`, and
+  `the_live_stream_guard_is_a_separate_world_consumed_before_painting`. Docs:
+  `docs/usage.md`, `docs/capabilities.md`, `docs/extension-authoring.md`,
+  `docs/abi-versioning.md`, `wit/CHANGELOG.md`, `docs/backlog-state.md`.
 - **Visual web Kanban board with a compact `kanban` tool** (gh #364). A new
   sandboxed WASM extension `extensions/webkanban` declares `worlds = ["tool",
   "serve-http"]` with `fs` `workspace = "read-write"` and the `serve-http`

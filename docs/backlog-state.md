@@ -31,6 +31,15 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | External editor handoff re-emits the live badge | done | `returning_from_external_editor_reemits_the_badge_state` (`lca-ui`) | — |
 | Opt-in title spinner and completion notifications (OSC 777/99/9, tmux DCS wrap), privacy-safe, default off | done | `ambient_title_and_notifications_default_off_and_carry_no_conversation_text` (`lca-ui`), `a_notification_under_tmux_is_dcs_wrapped_with_doubled_escapes`, `a_completion_notification_picks_osc_by_terminal` (`lca-tui`), `ambient_signals_default_off_and_are_reachable_from_settings` (`lca-cli`), `osc_7501_payload_still_carries_only_state_and_app` (`lca-tui`) | — |
 
+## #194 — live mid-stream interception for `stream-guard` (TTSR)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `hooks-stream-guard` world + `stream-guard` capability; ungranted manifest refused at link time by name; rules load behind the project-trust gate | done | `an_extension_without_the_grant_cannot_intercept_a_live_stream` (`lca-ext-host`), `the_stream_guard_capability_is_in_the_schema_and_has_a_consent_line` (`lca-registry`), `the_stateless_tail_scan_respects_the_dropped_front` (`stream-guard`), `the_live_stream_guard_is_a_separate_world_consumed_before_painting` (`regressions`); `wit/world-hooks-stream-guard.wit`, `crates/lca-ext-host/src/load.rs` | — |
+| Matching text delta cancels the stream before the turn completes; split patterns catch in the bounded tail; clean and zero-guard streams unaffected | done | `a_streaming_delta_matching_a_rule_cancels_the_stream_before_the_turn_completes`, `a_pattern_split_across_two_deltas_is_caught_by_the_sliding_window`, `a_clean_stream_triggers_no_rule_and_completes_normally` (`lca-core`), `a_rule_in_an_untrusted_project_is_not_active_while_private_rules_are` (`lca-core`) | — |
+| Trip emits a visible notice naming the rule id/reminder plus the extension record, keeps partial text, queues the reminder as a follow-up and the next request carries it | done | `a_tripped_rule_emits_a_notice_naming_the_rule_id_and_the_turn_shows_its_partial_text`, `the_tripped_rules_reminder_is_queued_as_a_follow_up_and_reaches_the_next_request` (`lca-core`), `a_stream_guard_follow_up_in_the_shared_queue_is_salvaged_for_the_next_turn` (`lca-ui`) | — |
+| Fail-open bounded guard: error/timeout/slow guard skipped with one notice, stream continues; the interface and RPC salvage the queued follow-up | done | `a_failing_or_slow_guard_never_stalls_or_corrupts_the_stream` (`lca-core`), `crates/lca-core/src/turn/stream/guard.rs`, `crates/lca-ui/src/run_turns.rs`, `crates/lca-cli/src/rpc.rs` | rule hot-reload and multiple-guard conflict policy beyond first-trip-wins are named not-this-slice |
+
 ## #388 — editor-border status × overflow, states, key precedence, `$EDITOR`
 
 | behaviour | state | evidence | what is left |

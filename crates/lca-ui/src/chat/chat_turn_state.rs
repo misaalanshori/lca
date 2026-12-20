@@ -33,6 +33,39 @@ impl Chat {
         self.current_steer = None;
     }
 
+    /// Move follow-up entries the host queued into the running turn's shared
+    /// steer queue (gh #194: a live stream-guard reminder) into this tab's
+    /// pending queue, so the ordinary turn-end flush starts the next turn
+    /// carrying them. User submissions are `Steer` entries and stay put.
+    pub(crate) fn salvage_follow_ups(&mut self) -> usize {
+        let Some(queue) = &self.current_steer else {
+            return 0;
+        };
+        let mut moved = Vec::new();
+        {
+            let mut queue = queue
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            queue.retain(|message| {
+                if message.mode == lca_protocol::SubmitMode::FollowUp {
+                    moved.push(message.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        let count = moved.len();
+        for message in moved {
+            self.pending.push(super::PendingMessage {
+                text: message.text,
+                mode: message.mode,
+                is_command: false,
+            });
+        }
+        count
+    }
+
     /// Hand a prompt to the loop for the **live** tab (gh #635).
     ///
     /// The ordinary submit path: `live_tab` is `active_tab` outside

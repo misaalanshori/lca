@@ -8,8 +8,8 @@ use crate::{DeliveryMode, World};
 use lca_protocol::{
     ChatMessage, CommandEffect, CommandSpec, CompactVerdict, CompletionRequest, DispatchError,
     EventSink, HookAction, IdentityOutcome, LoginAnswer, LoginOption, ModelInfo,
-    PostToolObservation, Record, SettleDecision, ToolCall, ToolCallPatch, ToolResult,
-    ToolResultPatch, ToolSpec, TrustVote, Usage,
+    PostToolObservation, Record, SettleDecision, StreamGuardVerdict, ToolCall, ToolCallPatch,
+    ToolResult, ToolResultPatch, ToolSpec, TrustVote, Usage,
 };
 
 /// Boxed future bound for dispatch calls, tied to the handle's life.
@@ -159,22 +159,9 @@ pub trait ExtensionDispatch: Send + Sync {
 
     /// `pre-turn`: observe.
     ///
-    /// **The six `hooks` methods below have default bodies on purpose**
-    /// (gh #578). They are exported only by the `hooks` world
-    /// (`wit/world-hooks.wit`), and the host dispatches each one only to a
-    /// handle whose `worlds()` declares `Hooks`
-    /// (`ExtensionRegistry`'s per-hook filters). While they were *required*,
-    /// the compiler forced every implementor - including a `ui`-only handle
-    /// like the reference `ui-example` - to write a body the host could never
-    /// call. `ui-example` did exactly that and shipped a dead
-    /// `on_session_close` under a comment claiming it was "the correct half
-    /// of the contract", which is the trap: a required method reads as a live
-    /// obligation.
-    ///
-    /// Defaulted, an undeclared world simply inherits the observation no-op,
-    /// which is what the dispatch filter already means. A `hooks` implementor
-    /// overrides what it needs, exactly as the `gh #45` worlds below already
-    /// work.
+    /// The six `hooks` methods below have default bodies on purpose (gh #578):
+    /// the host dispatches each only to a handle whose `worlds()` declares
+    /// `Hooks`, so a required method forced dead bodies onto other worlds.
     fn on_pre_turn(
         &self,
         _prompt: &str,
@@ -270,17 +257,13 @@ pub trait ExtensionDispatch: Send + Sync {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    /// Live stream-guard verdict (`hooks-stream-guard` world, gh #194):
-    /// the host passes the bounded text tail and asks whether to continue or
-    /// trip a rule. The default continues.
+    /// Live stream-guard verdict (`hooks-stream-guard`, gh #194); default continues.
     fn stream_guard_check<'a>(
         &'a self,
         _tail: &'a str,
         _window_dropped: bool,
-    ) -> DispatchFuture<'a, Result<lca_protocol::StreamGuardVerdict, DispatchError>> {
-        Box::pin(std::future::ready(Ok(
-            lca_protocol::StreamGuardVerdict::Continue,
-        )))
+    ) -> DispatchFuture<'a, Result<StreamGuardVerdict, DispatchError>> {
+        Box::pin(std::future::ready(Ok(StreamGuardVerdict::Continue)))
     }
 
     /// Actionable turn end (`hooks-settle` world, gh #45). The
