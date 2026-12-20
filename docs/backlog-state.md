@@ -306,7 +306,7 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   live rows, recent-tools ring, rollup, `Ctrl+O` reports, whole-fleet abort,
   the self-restoring working caption, and role presets landed; the row is
   done.
-- **Closed since the inventory**: #5 (`extensions/session-query` moved onto
+- **Closed since the inventory**: #1 (`lca acp` — ACP stdio server over `lca-sdk` with native framing, sessions, streaming updates, cancel, resume/list and permission flow), #5 (`extensions/session-query` moved onto
   generic ad hoc `fs` path grants - user-attached exact path, read or
   read-write, per project and extension, revocable; the interim
   `lca:host/session-archive` interface was withdrawn inside the unreleased 0.7
@@ -339,6 +339,17 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
 | Empty `[capabilities.fs]` declaration (no fixed scopes), schema/consent/authority entries, exact-path consent sentence naming scope/path/mode, `/grants` + `lca ext paths`/`grant-path`/`revoke-path` | done | `an_empty_fs_table_and_an_adhoc_path_grant_have_honest_consent_lines` (`lca-registry`); `docs/usage.md` and `docs/capabilities.md`; `schemas/extension-manifest.schema.json`, `crates/lca-registry/src/consent.rs`, `crates/lca-cli/src/ext/manage.rs`, `crates/lca-cli/src/tui/hooks.rs` | — |
 | Bespoke `lca:host/session-archive` interface and `session-query` capability withdrawn inside the unreleased 0.7 window; docs/ABI note that no interface survives; tool-world guest maps/fixtures rebuilt | done | `the_session_query_extension_uses_the_generic_ad_hoc_fs_grant_not_a_session_interface` (`lca-regressions`), `wit/world-tool.wit`, `wit/CHANGELOG.md`, `docs/abi-versioning.md`; `scripts/wasm-check.sh` (18 fixtures match) | — |
 | `session-query` extension over the ad hoc `sessions` scope: guest-side JSONL parse keeping only user/assistant text (no reasoning/tool schema), list newest-first with bounded previews, read turns, search hits with id+turn+snippet, unknown/malformed ids refused by name, caps (rows/hits/sessions/bytes/turns/messages), attach hint and no data without a grant | done | `the_wasm_session_query_guest_reads_a_seeded_sessions_dir_through_the_ad_hoc_fs_grant`, `without_an_attached_grant_the_tool_refuses_with_the_attach_hint_and_no_data`, `the_session_query_tool_output_is_compact_and_stripped_and_reports_caps`, `the_session_query_budgets_cap_rows_hits_sessions_and_bytes`, `the_native_session_query_answers_the_same_compact_output_as_the_wasm_guest`, `the_native_and_wasm_session_query_tool_schemas_agree`, `the_manifest_declares_fs_with_no_fixed_scopes` (`session-query`), `the_session_query_tool_refuses_without_grant_and_is_stripped_with_one` (`lca-regressions`); committed fixture + `fixture_current` probe pin, catalog/CI/publish bookkeeping | honest projection limits (no fork ancestry, compaction summaries, context edits, branch navigation, or current-session exclusion without the host) are documented; cross-machine sharing, writing/editing/forgetting sessions, semantic search, and a UI command are named not this slice |
+
+## #1 — `lca acp` (Agent Client Protocol stdio server)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Native stdio JSON-RPC 2.0 framing (no new dependency), protocolVersion 1 negotiation, no auth methods; unknown majors refused | done | `the_stdio_framer_handles_split_merged_and_escaped_newline_messages`, `initialize_negotiates_protocol_version_1_and_refuses_an_unknown_major`, `an_unknown_method_and_invalid_json_answer_json_rpc_errors_and_auth_methods_are_refused` (`lca-cli`); `docs/acp.md` dependency decision | — |
+| `session/new` → `session/prompt` streams user message, text deltas, tool call rows, terminal idle update and matching prompt stop reason | done | `session_new_prompt_streams_deltas_tool_calls_and_a_terminal_idle_update` (`lca-cli`) | — |
+| `session/cancel` mid-tool-call aborts to idle and the next prompt works; idle cancel is a no-op | done | `session_cancel_mid_tool_call_aborts_to_idle_and_the_next_prompt_works` (`lca-cli`) | — |
+| `session/resume` reattaches and `session/list` lists prior sessions; unknown ids refused by name | done | `session_resume_reattaches_a_prior_session_and_session_list_lists_it` (`lca-cli`) | — |
+| Permission-gated tool calls surface `session/request_permission` with named allow/deny options and honor allow/deny; malformed options refused by name | done | `a_permission_gated_tool_call_surfaces_a_request_permission_and_honors_allow_and_deny` (`lca-cli`) | — |
+| Client-supplied `mcpServers`, client `fs/*`/`terminal/*`, history replay on resume, pagination, auth methods, v2-unstable features | named not this slice | `docs/acp.md` limits; `session/new` refuses non-empty `mcpServers` by name | follow-up when an editor integration needs them |
 
 ## The next two, in order
 

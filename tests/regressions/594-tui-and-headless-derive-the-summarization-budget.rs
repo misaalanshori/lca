@@ -338,8 +338,9 @@ fn every_backend_site_is_classified() {
     }
     // Not covered, stated: `lca-sdk` builds its own `AgentConfig` with no
     // `completion_backend` and registers no compaction strategy, so it has no
-    // summarization to budget. `lca acp` does not exist in this tree. If either
-    // grows a compaction path, it is the fourth front end this row must name.
+    // summarization to budget. `lca acp` rides `lca-sdk`, so it inherits that
+    // absence. If either grows a compaction path, it is the fourth front end
+    // this row must name.
     let sdk = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/lca-sdk/src/lib.rs"),
     )

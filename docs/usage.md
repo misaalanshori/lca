@@ -1100,6 +1100,24 @@ lca conformance.probe echo:hi there   # its argument is "echo:hi there"
   path does. How an extension declares the command in the first place is in
   [extension authoring](extension-authoring.md#other-worlds).
 
+## Connect an editor with `lca acp`
+
+Editors that speak the Agent Client Protocol (for example Zed) can launch LCA
+as their agent subprocess:
+
+```sh
+lca acp
+```
+
+LCA then speaks newline-delimited JSON-RPC 2.0 on stdin/stdout: the editor
+calls `session/new` with the project directory, sends prompts on
+`session/prompt`, cancels with `session/cancel`, and can list or resume prior
+LCA sessions with `session/list`/`session/resume`. Streamed updates carry
+assistant text, reasoning, tool-call rows and a terminal idle status; approval
+prompts arrive as `session/request_permission` with allow/deny options instead
+of a terminal modal. Stdout is protocol-only; logs stay on stderr. See
+[Agent Client Protocol](acp.md) for the full method surface and current limits.
+
 ## Adjust the interface
 
 `/settings` edits the user-facing keys with the winning source

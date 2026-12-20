@@ -130,3 +130,23 @@ One JSON object per line on stdin, responses plus the event stream
 on stdout. A `prompt` response means accepted or queued, not done —
 consume through `agent_settled` when completion matters. Closing
 stdin persists the session and exits 0.
+
+## Editor integration (`lca acp`)
+
+`lca acp` serves the Agent Client Protocol (newline-delimited JSON-RPC 2.0 on
+stdio) so ACP clients such as Zed can drive LCA as a subprocess:
+
+```sh
+lca acp                                  # the client supplies cwd/prompts
+lca --model zen-free --yolo acp          # CLI flags ride before the subcommand
+```
+
+`initialize` negotiates protocol version 1 and advertises no auth methods;
+`session/new`, `session/prompt`, `session/cancel`, `session/resume` and
+`session/list` map onto the `lca-sdk` turn loop and the session store.
+`session/update` streams `user_message_chunk`, `agent_message_chunk`,
+`agent_thought_chunk`, `tool_call`/`tool_call_update` rows and a terminal idle
+`state_update` with the stop reason; `session/request_permission` surfaces
+approvals with named allow/deny options. Stdout carries only JSON-RPC lines —
+diagnostics go to stderr. The full method table, dependency decision and
+omissions are in [docs/acp.md](acp.md).

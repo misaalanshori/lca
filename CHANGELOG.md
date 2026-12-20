@@ -7,6 +7,24 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`lca acp`: Agent Client Protocol stdio server** (gh #1). A new `lca acp`
+  subcommand serves newline-delimited JSON-RPC 2.0 on stdin/stdout for ACP
+  editors (Zed, VS Code): `initialize` negotiates protocol version 1 with no
+  auth methods, `session/new`/`session/prompt`/`session/cancel`/`session/resume`/
+  `session/list` map onto `lca-sdk` and the existing session store, streamed
+  `session/update` notifications carry user/agent text, reasoning, tool-call
+  rows and a terminal idle status, and permission-gated actions become
+  `session/request_permission` requests with named allow/deny options. Stdout
+  is protocol-only (diagnostics on stderr). Native framing over `serde_json`
+  was chosen over the external ACP crate (no new dependency, no WIT/ABI
+  change); docs in `docs/acp.md`, `docs/cli-integration.md`, `docs/usage.md`.
+  Pinned by `initialize_negotiates_protocol_version_1_and_refuses_an_unknown_major`,
+  `the_stdio_framer_handles_split_merged_and_escaped_newline_messages`,
+  `session_new_prompt_streams_deltas_tool_calls_and_a_terminal_idle_update`,
+  `session_cancel_mid_tool_call_aborts_to_idle_and_the_next_prompt_works`,
+  `session_resume_reattaches_a_prior_session_and_session_list_lists_it`,
+  `a_permission_gated_tool_call_surfaces_a_request_permission_and_honors_allow_and_deny`,
+  and `an_unknown_method_and_invalid_json_answer_json_rpc_errors_and_auth_methods_are_refused`.
 - **Generic ad hoc filesystem path grants and `session-query` over them**
   (gh #5). An extension can now be attached one **exact path** (file or
   directory) under a user-chosen scope name with `read` or `read-write` mode:

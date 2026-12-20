@@ -148,6 +148,7 @@ lca -p "fix the failing test"   # one headless turn, reply on stdout
 lca -p one two            # headless turns, in order, in one session
 lca -p "..." --json       # one JSON object per line (docs/headless.md)
 lca --mode rpc            # stdin/stdout JSONL command loop (docs/headless.md)
+lca acp                   # Agent Client Protocol stdio server for editors (docs/acp.md)
 lca auth check --provider openai-compatible  # ready/not_ready/invalid, exit 0/1/2 (docs/headless.md)
 lca -c -p "continue"        # headless, appending to the last session (#111)
 lca resume                # list this project's sessions, reopen one
@@ -407,6 +408,7 @@ document and the index for everything else. From there:
 | [`docs/testing-plan.md`](docs/testing-plan.md) | how this is built test-first, and how CI runs it |
 | [`docs/platform-notes.md`](docs/platform-notes.md) | the easy-to-get-wrong behavior per OS |
 | [`docs/configuration.md`](docs/configuration.md), [`docs/headless.md`](docs/headless.md) | configuration keys; the scripting contract |
+| [`docs/acp.md`](docs/acp.md) | `lca acp`: the Agent Client Protocol server, method surface and limits |
 | [`docs/usage.md`](docs/usage.md), [`docs/terminal-setup.md`](docs/terminal-setup.md) | the interactive tutorial; terminal quirks |
 | [`docs/tui.md`](docs/tui.md) | the interface's behavioural contracts: overlay order, the startup trust gate, the auto-approve countdown |
 | [`docs/security.md`](docs/security.md), [`docs/environment-variables.md`](docs/environment-variables.md), [`docs/cli-integration.md`](docs/cli-integration.md) | the user-facing security page; every variable; scripting recipes |

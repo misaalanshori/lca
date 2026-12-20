@@ -752,6 +752,12 @@ The dependency list stays short on purpose. Each entry below states what it does
 
 Build-time tools do not ship in the binary. Only the library crates in the top half of the table become part of the release artifact.
 
+*Annotation (2026-12-21, gh #1):* `lca acp` implements the Agent Client
+Protocol stdio transport natively as newline-delimited JSON-RPC 2.0 over the
+existing `serde_json` dependency; no ACP runtime crate was added to this table
+and no WIT/ABI interface changed. The only new edge is the internal path
+dependency `lca-cli -> lca-sdk`.
+
 ## Folder structure
 
 ```
