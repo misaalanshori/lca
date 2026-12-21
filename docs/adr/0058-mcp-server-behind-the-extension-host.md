@@ -9,7 +9,7 @@ Date: 2026-12-09.
 ADR-0047 made MCP a first-class internal subsystem: the `lca-mcp` bridge owns
 the client, the child lifecycle, the `/mcp` surface, and the capability grants a
 server runs under. That remains the right shape for a server the **user**
-configures in `mcp.toml`.
+configures in `mcp.json`.
 
 gh #645 names the other case: an extension that wants to **ship** an MCP server
 - as an installable artifact, with the server behind the extension sandbox
@@ -181,3 +181,5 @@ A server mounted this way appears under **`/ext`** and nowhere else.
 A future phase may add a **read-only projection** of extension-mounted servers to
 `/mcp` (name, state, "owned by extension X") if a user request needs it. That is a
 display, not a second control path, and it is not built because nobody has asked.
+
+**Annotated 2026-12-21 (gh #648):** the configuration filename in this record is `mcp.json`; the earlier filename prose was a typo, and no other filename is read.

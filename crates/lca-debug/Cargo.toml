@@ -1,6 +1,6 @@
 [package]
 name = "lca-debug"
-version = "0.6.0"
+version.workspace = true
 edition = "2021"
 description = "Internal lifecycle tracing and boundary inspection (gh #258). Always a dependency; emission is a no-op unless the `debug-trace` feature is on."
 license = "MIT"

@@ -893,3 +893,30 @@ mod in_place_never_touches_the_tree;
 // current session.
 #[path = "5-session-query.rs"]
 mod session_query;
+
+// Gh #647: lca-ui and lca-ext-host declared anyhow with no use left; only the
+// binary may declare it, and library source names it nowhere in code.
+#[path = "647-unused-anyhow-manifests.rs"]
+mod unused_anyhow_manifests;
+
+// Gh #648: the MCP config file is mcp.json; no doc, source or manifest names
+// the nonexistent mcp.toml.
+#[path = "648-mcp-config-filename-is-json.rs"]
+mod mcp_config_filename_is_json;
+
+// Gh #649: the format doc's context-edit entry states whole-unit omission and
+// assembly-side drop-and-count refusal (ADR-0056), with no stale warning.
+#[path = "649-context-edit-whole-unit-doc.rs"]
+mod context_edit_whole_unit_doc;
+
+// Gh #652: the ABI policy makes no false "publishing is tracked" claim.
+#[path = "652-wit-publishing-claim-honest.rs"]
+mod wit_publishing_claim_honest;
+
+// Gh #653: every workspace crate inherits the workspace version; no literal pin.
+#[path = "653-workspace-version-inheritance.rs"]
+mod workspace_version_inheritance;
+
+// Gh #656: the dead manager_opt getter is gone; manager() stays.
+#[path = "656-no-dead-manager-opt.rs"]
+mod no_dead_manager_opt;

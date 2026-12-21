@@ -1638,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "lca-debug"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "lca-testkit",
  "serde_json",
@@ -1659,7 +1659,6 @@ dependencies = [
 name = "lca-ext-host"
 version = "0.7.0"
 dependencies = [
- "anyhow",
  "compaction-default",
  "conformance",
  "lca-debug",
@@ -1923,7 +1922,6 @@ dependencies = [
 name = "lca-ui"
 version = "0.7.0"
 dependencies = [
- "anyhow",
  "lca-debug",
  "lca-permissions",
  "lca-protocol",

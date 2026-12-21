@@ -21,7 +21,7 @@ the agent loop and depends on neither `lca-core` nor `lca-cli`. See
 
 A server reaches the model in one of two ways, and they have different owners:
 
-- **The bridge** (the rest of this guide): `mcp.toml` names the server, the host
+- **The bridge** (the rest of this guide): `mcp.json` names the server, the host
   owns the child, and `/mcp` manages it. This is the right choice for a server
   **you** configure - a local stdio command, a remote endpoint, an OAuth login.
 - **An extension** (gh #645): a first-party or third-party extension wraps one

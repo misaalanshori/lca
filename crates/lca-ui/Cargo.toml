@@ -25,7 +25,6 @@ lca-debug = { path = "../lca-debug" }
 # renderer name out of it (gh #393 gap 3).
 serde_json.workspace = true
 regex.workspace = true
-anyhow.workspace = true
 # S5: custom theme files are TOML, the project's config format (ADR-0036 addendum).
 toml.workspace = true
 

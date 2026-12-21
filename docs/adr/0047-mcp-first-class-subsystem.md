@@ -173,5 +173,7 @@ client, the `/mcp` surface, the configured-server lifecycle, and the capability
 set `manifest_grants()` declares. The guest is for an extension that **ships** a
 server as an artifact and needs the import boundary, fuel/memory bounds, recorded
 denials, and the `/ext` consent screen; the bridge remains the right answer for a
-server the user configures in `mcp.toml`. A server mounted by an extension has one
+server the user configures in `mcp.json`. A server mounted by an extension has one
 owner - the extension - and therefore no `/mcp` row in phase 1.
+
+**Annotated 2026-12-21 (gh #648):** the configuration filename in this record is `mcp.json`; the earlier filename prose was a typo, and no other filename is read.

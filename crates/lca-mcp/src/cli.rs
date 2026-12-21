@@ -262,11 +262,6 @@ impl CliMcp {
             .ok_or_else(|| "this command does not connect to any server".to_string())
     }
 
-    /// The manager (the tests' seam).
-    pub fn manager_opt(&self) -> Option<&McpManager> {
-        self.manager.as_ref()
-    }
-
     /// The path a verb writes for `scope`.
     fn path_for(&self, scope: Scope) -> &Path {
         match scope {

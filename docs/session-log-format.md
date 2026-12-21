@@ -126,7 +126,7 @@ its own for `settle-append` (gh #45: a settle handler's appended
 entries, injected for the continued request). Readers: assembly injects it as a user message carrying `custom-type` and `display` in its extras; `display = false` hides it from the transcript, never from the model.
 
 `context-edit` appends an omission or replacement of one earlier context-producing entry (gh #47: pi's `context_edit` semantics). Fields: `id`, `target_id` (a `user`, `assistant`, `tool-result`, or `custom-message` record), `replacement` (absent omits the target from future model context; present swaps its text, keeping role and tool linkage - an assistant replacement keeps its tool calls, a tool-result keeps its `call_id`). Writer: the interface's context-surgery surfaces, and `message_end`
-hooks (gh #45) - a replacement lands here, never as a rewrite. Readers: assembly applies the latest edit per target; the target record itself stays unchanged in raw history, display, exports, and accounting. Omitting an assistant message whose tool calls have results leaves orphan `tool` messages a provider may reject - the surgery is explicit, so the log keeps what was asked.
+hooks (gh #45) - a replacement lands here, never as a rewrite. Readers: assembly applies the latest edit per target; the target record itself stays unchanged in raw history, display, exports, and accounting. Omission hides the **whole indivisible unit** (gh #623, ADR-0056; `docs/compaction.md` states the same rule): an assistant tool-calling step is one unit with its tool calls, their results, and the permission/usage/custom/extension-event/model-change records that ride between them, so omitting any member hides the step whole (`assemble::units::transcript_units` is the one partition). Assembly never sends a tool result whose declaring assistant is missing: a `tool-result` whose unit declared no such `call_id` is refused at assembly by being dropped and counted (the `Assembled` result records the count), so a pre-#623 or hand-edited log still produces a valid request instead of a provider rejection and the dropped count stays visible to the caller.
 
 ## Ordering and identity
 
@@ -250,8 +250,8 @@ running* therefore sits between the turn's own records, and the turn's next
 record must link through it - its summary replaced records the model needs to see
 summarized. A `/tree` navigation is different: `branch-point` + `branch-summary`
 start their **own chain**, and the running turn must not link through them, or the
-answer is grafted onto a summary it does not belong to and the user's message is
-orphaned.
+answer is grafted onto a summary it does not belong to and the user's message
+loses its chain.
 
 The turn keeps its own tail and links each record to it
 (`SessionStore::continuing_tip`): the log's tip is used only when its chain
