@@ -713,21 +713,10 @@ impl KeybindingsManager {
         self.kitty_state = Some(state);
     }
 
-    /// Detach, falling back to the ambient process value.
-    pub fn clear_kitty_state(&mut self) {
-        self.kitty_state = None;
-    }
-
     /// Whether this manager knows its terminal's Kitty state.
     #[must_use]
     pub fn has_kitty_state(&self) -> bool {
         self.kitty_state.is_some()
-    }
-
-    /// Replace the user override map and rebuild.
-    pub fn set_user_bindings(&mut self, user_bindings: BTreeMap<String, Vec<String>>) {
-        self.user_bindings = user_bindings;
-        self.rebuild();
     }
 
     /// The current user override map.

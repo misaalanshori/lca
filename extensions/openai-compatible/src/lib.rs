@@ -853,21 +853,6 @@ pub fn context_window_for(
         .unwrap_or(0)
 }
 
-/// Split a `models` setting into `(id, window)` pairs (gh #34). Every list
-/// written before gh #34 is bare ids, and each reads as "no window known",
-/// so the shape is backward-tolerant by construction. An id containing
-/// `=` is only split when the tail is a number, so an id that happens to
-/// carry one still arrives whole.
-pub fn parse_models_setting(value: &str) -> Vec<(String, Option<u32>)> {
-    // One parser for the setting (gh #34's `id=window`, gh #31's profile
-    // tag): `profiles::model_entries` owns the grammar, this stays as the
-    // id/window view callers outside the picker read.
-    profiles::model_entries(value)
-        .into_iter()
-        .map(|entry| (entry.id, entry.window))
-        .collect()
-}
-
 /// The host's picker options (ADR-0033), one per preset.
 pub fn login_options(cap: &dyn ProviderCap) -> Vec<lca_protocol::LoginOption> {
     load_presets(cap)

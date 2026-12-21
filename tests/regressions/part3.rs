@@ -920,3 +920,8 @@ mod workspace_version_inheritance;
 // Gh #656: the dead manager_opt getter is gone; manager() stays.
 #[path = "656-no-dead-manager-opt.rs"]
 mod no_dead_manager_opt;
+
+// Gh #654-#659: the dead pub-API batch-B removals (protocol/core/ui/tui/openai-compatible)
+// stay gone while their surviving seams remain.
+#[path = "654-659-dead-pub-api-removals.rs"]
+mod dead_pub_api_removals;

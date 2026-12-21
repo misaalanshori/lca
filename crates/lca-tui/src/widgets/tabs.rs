@@ -526,16 +526,6 @@ impl TabsWidget {
         }
     }
 
-    /// The span of one tab for host styling (gh #208): `(row, start,
-    /// end)` cells, or `None` past the list.
-    pub fn tab_span(&self, index: usize, width: u16) -> Option<(usize, usize, usize)> {
-        let layout = self.layout(width);
-        layout
-            .tabs
-            .get(index)
-            .map(|cell| (cell.row, cell.start.0, cell.end.0))
-    }
-
     /// The span of the `[+]` cell for host styling (gh #208).
     pub fn add_span(&self, width: u16) -> Option<(usize, usize, usize)> {
         self.layout(width).add

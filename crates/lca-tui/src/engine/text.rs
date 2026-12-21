@@ -86,11 +86,6 @@ pub use super::word::{
 /// a punctuation run member, which makes `...` and `()->` move as single units.
 pub const PUNCTUATION: &str = "(){}[]<>.,;:'\"!?+-=*/\\|&%^$#@~`";
 
-/// Whether a character is whitespace.
-pub fn is_whitespace_char(c: char) -> bool {
-    c.is_whitespace()
-}
-
 /// Whether a character is punctuation.
 pub fn is_punctuation_char(c: char) -> bool {
     PUNCTUATION.contains(c)

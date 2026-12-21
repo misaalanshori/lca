@@ -107,12 +107,6 @@ impl EarlyInput {
         self.quit
     }
 
-    /// How many keystrokes are buffered right now, without draining them.
-    #[must_use]
-    pub fn pending_len(&self) -> usize {
-        self.pending.len()
-    }
-
     /// Whether a quit was already seen and acted on.
     #[must_use]
     pub fn quit(&self) -> bool {

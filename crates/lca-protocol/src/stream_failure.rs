@@ -152,11 +152,6 @@ impl AttemptFailure {
             failure,
         }
     }
-
-    /// Whether this attempt was refused by the server with `status`.
-    pub fn refused_with(&self, status: u16) -> bool {
-        self.status == Some(status)
-    }
 }
 
 impl From<CapabilityError> for AttemptFailure {

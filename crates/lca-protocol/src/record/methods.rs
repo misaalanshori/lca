@@ -213,17 +213,6 @@ impl Record {
     }
 }
 
-/// Convenience constructor for a `thinking-level-change` record.
-pub fn thinking_level_change_record(ts: u64, id: impl Into<String>, level: &str) -> Record {
-    Record::ThinkingLevelChange {
-        v: FORMAT_VERSION,
-        ts,
-        id: id.into(),
-        parent: None,
-        level: level.to_string(),
-    }
-}
-
 /// Convenience constructor for a `usage` record: model-attributed usage
 /// outside any assistant message.
 pub fn usage_record(
@@ -302,27 +291,6 @@ pub fn custom_record(
         parent: None,
         custom_type: custom_type.to_string(),
         data,
-    }
-}
-
-/// Convenience constructor for a `custom-message` record: extension
-/// context injection, host-appended like `custom`.
-pub fn custom_message_record(
-    ts: u64,
-    id: impl Into<String>,
-    custom_type: &str,
-    content: &str,
-    display: bool,
-) -> Record {
-    Record::CustomMessage {
-        v: FORMAT_VERSION,
-        ts,
-        id: id.into(),
-        parent: None,
-        custom_type: custom_type.to_string(),
-        content: content.to_string(),
-        display,
-        details: None,
     }
 }
 

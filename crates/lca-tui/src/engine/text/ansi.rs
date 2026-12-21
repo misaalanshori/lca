@@ -190,21 +190,6 @@ impl AnsiCodeTracker {
             .unwrap_or_default()
     }
 
-    /// Whether any state is active.
-    pub fn has_active_codes(&self) -> bool {
-        self.bold
-            || self.dim
-            || self.italic
-            || self.underline
-            || self.blink
-            || self.inverse
-            || self.hidden
-            || self.strikethrough
-            || self.fg_color.is_some()
-            || self.bg_color.is_some()
-            || self.active_hyperlink.is_some()
-    }
-
     /// Reset only what bleeds at line end: underline off and the hyperlink
     /// close (re-opened on the next line).
     pub fn line_end_reset(&self) -> String {

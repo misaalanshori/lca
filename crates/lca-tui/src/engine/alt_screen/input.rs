@@ -9,7 +9,6 @@
 use super::super::core::extract_cursor_position;
 use super::super::selection::{Granularity, SelectionPoint};
 use super::super::terminal::Terminal;
-use super::super::text::visible_width;
 use super::{
     AltScreenRenderer, FOCUS_IN, FOCUS_OUT, SgrMouse, expand_for_image_blocks, parse_sgr_mouse,
 };
@@ -352,10 +351,5 @@ impl AltScreenRenderer {
             self.drag_edge = None;
             true
         }
-    }
-
-    /// Whether a line is entirely blank.
-    pub fn is_blank(line: &str) -> bool {
-        visible_width(line) == 0
     }
 }

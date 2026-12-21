@@ -677,12 +677,4 @@ impl ExtensionRegistry {
     ) -> std::sync::Arc<view::TurnToolsView> {
         view::TurnToolsView::new(self.clone(), nested)
     }
-
-    /// Force any running WASM call to trap (epoch interruption,
-    /// FR-CONC-1); native handles share the caller's cancellation flag.
-    pub fn interrupt_all(&self) {
-        for handle in self.enabled() {
-            handle.interrupt();
-        }
-    }
 }

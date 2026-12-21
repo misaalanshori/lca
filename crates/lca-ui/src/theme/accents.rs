@@ -26,7 +26,7 @@
 //! pi's own. See `the_light_accents_clear_the_floor_on_the_reading_surfaces` for
 //! the pairs that *are* asserted and why the others are not.
 
-use super::palette::{Palette, parse_color};
+use super::palette::Palette;
 use super::panels::{from_oklch, oklab_lightness, oklch_of};
 use super::{Color, Role};
 use lca_tui::engine::colors::RgbColor;
@@ -176,12 +176,6 @@ pub fn neutral(okhsl: f64, chroma: f64) -> RgbColor {
 #[must_use]
 pub fn hex(color: RgbColor) -> String {
     format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
-}
-
-/// Whether a palette entry parses to exactly `expected`.
-#[must_use]
-pub fn role_is(palette: &Palette, role: Role, expected: RgbColor) -> bool {
-    parse_color(&hex(expected)) == Some(palette.get(role))
 }
 
 #[cfg(test)]

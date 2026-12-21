@@ -36,14 +36,6 @@ impl ExtensionProvider {
     ) -> ExtensionProvider {
         ExtensionProvider { handle, settings }
     }
-
-    /// The cell this adapter hands `list-models`. The host writes the
-    /// opaque settings it persisted from `login-submit` here (ADR-0033)
-    /// and they reach the call on the same terms `complete` gets them in
-    /// its request `extras` (ADR-0035).
-    pub fn settings_cell(&self) -> std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>> {
-        self.settings.clone()
-    }
 }
 
 /// Mid-buffer between the handle's synchronous `EventSink` pushes and

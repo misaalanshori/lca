@@ -421,11 +421,6 @@ impl OverlayStack {
         self.top().map(|(kind, _)| kind)
     }
 
-    /// The payload of `kind`, whatever it is.
-    pub fn by_kind(&self, kind: OverlayKind) -> Option<&Overlay> {
-        self.surfaces.get(&kind)
-    }
-
     /// Remove `kind`'s surface, whatever it is, **without** cleanup.
     pub fn take_kind(&mut self, kind: OverlayKind) -> Option<Overlay> {
         let removed = self.surfaces.remove(&kind);
