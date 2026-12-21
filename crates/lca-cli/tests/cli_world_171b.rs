@@ -17,6 +17,9 @@ const COMPONENT: &[u8] = include_bytes!("../../../extensions/cli-probe/fixtures/
 const CONFORMANCE_MANIFEST: &str = include_str!("../../../extensions/conformance/extension.toml");
 const CONFORMANCE_COMPONENT: &[u8] =
     include_bytes!("../../../extensions/conformance/fixtures/tool-world.wasm");
+/// The `cli-probe` component frozen before the optional `cli-spec` export.
+const PRE_CLI_SPEC_COMPONENT: &[u8] =
+    include_bytes!("../../../tests/data/pre-cli-spec/cli-probe.wasm");
 
 fn sandbox_with_cli_probe(name: &str) -> Sandbox {
     let sandbox = sandbox(name);
@@ -175,5 +178,175 @@ fn an_installed_cli_world_without_the_capability_runs_nothing_and_names_it() {
     assert!(
         err.contains("`cli`") && err.contains("[capabilities.cli]"),
         "the load refusal names the capability and the grant: {err}"
+    );
+}
+
+const CLI_ONLY_MANIFEST: &str = include_str!("../../../extensions/cli-only-probe/extension.toml");
+const CLI_ONLY_COMPONENT: &[u8] =
+    include_bytes!("../../../extensions/cli-only-probe/fixtures/component.wasm");
+
+// Verifies: gh #171 slice 3 - a truly cli-only component (no `command` world
+// exports, manifest `worlds = ["cli"]` only) registers a verb from its
+// `cli-spec` export, the verb runs the cli world, the unknown-verb refusal
+// lists it, and the nil `--help` prints its usage.
+#[test]
+fn a_cli_only_extension_registers_a_verb_from_its_cli_spec() {
+    let sandbox = sandbox("cli-171c-cli-only");
+    sandbox.install_component("cli-only-probe", CLI_ONLY_MANIFEST, CLI_ONLY_COMPONENT);
+
+    let output = sandbox.run(None, &["cli-only-probe.probe", "echo", "hi"]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
+    assert_eq!(
+        stdout(&output),
+        "argc=3\n[0]=cli-only-probe.probe\n[1]=echo\n[2]=hi\n"
+    );
+
+    let refused = sandbox.run(None, &["nobody.here"]);
+    assert_eq!(
+        refused.status.code(),
+        Some(2),
+        "unknown verb is a usage error"
+    );
+    let err = stderr(&refused);
+    assert!(
+        err.contains("no such command `nobody.here`") && err.contains("cli-only-probe.probe"),
+        "the refusal lists the cli-only verb: {err}"
+    );
+
+    let help = sandbox.run(None, &["cli-only-probe.probe", "--help"]);
+    assert_eq!(
+        help.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&help),
+        stderr(&help)
+    );
+    assert!(
+        stdout(&help).starts_with("Usage: lca cli-only-probe.probe"),
+        "nil --help prints usage: {}",
+        stdout(&help)
+    );
+    assert!(
+        stdout(&help).contains("CLI-only probe: no command world, only cli-spec."),
+        "the description crosses: {}",
+        stdout(&help)
+    );
+}
+
+// Verifies: gh #171 slice 3 - per-verb `--help` (and `-h`) prints the usage
+// line plus description from the `cli-spec` export WITHOUT running the guest,
+// and with an extra word after it `--help` is still an argv word (slice 2).
+#[test]
+fn per_verb_help_prints_usage_from_the_cli_spec_without_running_the_guest() {
+    let sandbox = sandbox_with_cli_probe("cli-171c-help");
+    for flag in ["--help", "-h"] {
+        let help = sandbox.run(None, &["cli-probe.probe", flag]);
+        assert_eq!(
+            help.status.code(),
+            Some(0),
+            "stdout: {}\nstderr: {}",
+            stdout(&help),
+            stderr(&help)
+        );
+        assert_eq!(
+            stdout(&help),
+            "Usage: lca cli-probe.probe echo|stdin|exit N|fail|trap\n\
+             CLI delegation probe: echoes argv and stdin, and chooses its exit status.\n",
+            "usage comes from the cli-spec export, not the guest's run"
+        );
+        assert!(
+            stderr(&help).is_empty(),
+            "help writes no error: {}",
+            stderr(&help)
+        );
+    }
+
+    // The guest's own "--help" answer would be `unknown mode: --help`, exit 1;
+    // the output above proves it never ran. With another word, slice 2's argv
+    // rule wins: --help is passed through as a word.
+    let passed = sandbox.run(None, &["cli-probe.probe", "--help", "extra"]);
+    assert_eq!(
+        passed.status.code(),
+        Some(1),
+        "the guest runs and rejects the unknown mode: {} / {}",
+        stdout(&passed),
+        stderr(&passed)
+    );
+    assert_eq!(
+        stdout(&passed),
+        "unknown mode: --help\n",
+        "--help with extra words stays an argv word"
+    );
+}
+
+// Verifies: gh #171 slice 3 - both-worlds precedence is unchanged: the
+// command world still names the verb and serves the slash route, the cli
+// world still executes the CLI verb, and a command-only extension keeps
+// slice 1's joined-argument route.
+#[test]
+fn a_command_world_extension_keeps_its_slice_one_and_two_behaviour() {
+    let both = sandbox_with_cli_probe("cli-171c-both");
+    let cli = both.run(None, &["cli-probe.probe", "echo", "kept"]);
+    assert_eq!(cli.status.code(), Some(0));
+    assert_eq!(
+        stdout(&cli),
+        "argc=3\n[0]=cli-probe.probe\n[1]=echo\n[2]=kept\n",
+        "cli wins execution for the registered verb"
+    );
+    let help = both.run(None, &["cli-probe.probe", "--help"]);
+    assert_eq!(
+        help.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&help),
+        stderr(&help)
+    );
+    assert!(
+        stdout(&help).starts_with("Usage: lca cli-probe.probe echo|stdin|exit N|fail|trap\n"),
+        "the command-named verb keeps its cli-spec help: {}",
+        stdout(&help)
+    );
+
+    let command_only = sandbox("cli-171c-command-only");
+    command_only.install_component("conformance", CONFORMANCE_MANIFEST, CONFORMANCE_COMPONENT);
+    let output = command_only.run(
+        None,
+        &["conformance.probe", "echo:", "hello", "world", "--help"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
+    assert_eq!(
+        stdout(&output),
+        "echo: hello world --help\n",
+        "slice 1 still joins the words, --help included"
+    );
+
+    // A slice-2 cli guest (no `cli-spec` export) still loads and runs, and
+    // `--help` is not intercepted because there is no spec to print from.
+    let old = sandbox("cli-171c-old-cli");
+    old.install_component("cli-probe", MANIFEST, PRE_CLI_SPEC_COMPONENT);
+    let passed = old.run(None, &["cli-probe.probe", "--help"]);
+    assert_eq!(
+        passed.status.code(),
+        Some(1),
+        "without a spec the guest receives --help as a word: {} / {}",
+        stdout(&passed),
+        stderr(&passed)
+    );
+    assert_eq!(
+        stdout(&passed),
+        "unknown mode: --help\n",
+        "--help stays an argv word for a slice-2 cli guest"
     );
 }

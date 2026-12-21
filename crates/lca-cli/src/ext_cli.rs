@@ -212,6 +212,29 @@ pub fn resolve(verb: &str, commands: &[String]) -> Resolution {
     }
 }
 
+/// The short usage `lca <verb> --help` prints from a `cli-spec` export
+/// (gh #171 slice 3): one usage line naming the verb and its hint, plus the
+/// one-line description when present. Extension-authored text is sanitized
+/// so an escape sequence cannot reach the terminal.
+pub fn usage(verb: &str, spec: &lca_protocol::CliSpec) -> String {
+    let hint = lca_ui::sanitize_text(&spec.hint);
+    let hint = hint.trim();
+    let mut out = if hint.is_empty() {
+        format!("Usage: lca {verb}")
+    } else {
+        format!("Usage: lca {verb} {hint}")
+    };
+    if let Some(description) = spec.description.as_deref() {
+        let description = lca_ui::sanitize_text(description);
+        let description = description.trim();
+        if !description.is_empty() {
+            out.push('\n');
+            out.push_str(description);
+        }
+    }
+    out
+}
+
 /// The refusal sentence for an unknown verb: names the verb, lists the
 /// commands that do exist (or says none are installed), and points at
 /// `lca --help` for the built-ins the external lookup does not cover.
@@ -306,6 +329,17 @@ pub(crate) fn run(
                 eprintln!("error: {message}");
                 return exit::USAGE;
             };
+            // Gh #171 slice 3: per-verb `--help` from the optional `cli-spec`
+            // export. Only when `--help`/`-h` is the SOLE word after the verb;
+            // any other word keeps it an argv word (slice 2) or the joined
+            // argument (slice 1), and no guest run is invoked here.
+            if argv.len() == 1
+                && matches!(argv[0].as_str(), "--help" | "-h")
+                && let Some(spec) = registry.cli_spec(&full)
+            {
+                println!("{}", usage(&full, &spec));
+                return exit::OK;
+            }
             // Gh #171 slice 2: the `cli` world is the command entry point when
             // the extension declares it (cli wins over the `command` world for
             // `lca <verb>`, while the slash command still uses `command`). It
