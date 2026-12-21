@@ -557,7 +557,7 @@ pub(crate) fn not_installed(tree: &InstallTree, query: &str) {
 /// The first-party native extensions this build carries (labels only:
 /// they have no lockfile record by design, ADR-0013).
 pub(crate) fn builtin_names() -> Vec<&'static str> {
-    let mut names = vec!["hooks-example"];
+    let mut names = vec!["hooks-example", "native-cli-example"];
     if cfg!(feature = "bundled-openai-compat") {
         names.push("openai-compatible");
     }

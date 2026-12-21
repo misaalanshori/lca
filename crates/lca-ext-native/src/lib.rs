@@ -45,8 +45,9 @@ impl NativeRegistry {
     }
 }
 
-/// The first-party handles this binary ships **compiled in**: today exactly one,
-/// `hooks-example` (its own crate under `extensions/`).
+/// The first-party handles this binary ships **compiled in**: `hooks-example`
+/// (the `/stats` slot and reference hooks policy) and `native-cli-example`
+/// (a compiled-in `cli` verb, gh #171 slice 5).
 ///
 /// Narrowed deliberately (gh #339 finding 8). The doc used to read "the first-party
 /// extensions this binary ships compiled in (`extensions/`, each behind its own crate)",
@@ -57,6 +58,11 @@ impl NativeRegistry {
 ///
 /// `stats` feeds the `/stats` command's text; the Phase 2 move that proved the path was
 /// relocating that built-in behavior out of the TUI and into `hooks-example`.
+/// `native-cli-example` proves a compiled-in handle can own a dotted CLI verb through
+/// the same registry path a WASM `cli` guest uses.
 pub fn default_native_extensions(stats: StatsSource) -> Vec<NativeHandle> {
-    vec![Arc::new(hooks_example::HooksExample::new(stats))]
+    vec![
+        Arc::new(hooks_example::HooksExample::new(stats)),
+        Arc::new(native_cli_example::NativeCliExample::new()),
+    ]
 }

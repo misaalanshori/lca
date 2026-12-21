@@ -1,0 +1,20 @@
+[package]
+name = "native-cli-example"
+description = "Reference compiled-in CLI extension: cli_spec + run_cli as a dotted CLI verb (gh #171)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# rlib only: this reference handle is compiled in, never shipped as a component.
+crate-type = ["rlib"]
+
+[dependencies]
+lca-ext-abi = { path = "../../crates/lca-ext-abi" }
+lca-protocol = { path = "../../crates/lca-protocol" }
+
+[lints]
+workspace = true

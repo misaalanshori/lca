@@ -58,8 +58,9 @@ fn an_unknown_subcommand_with_no_match_is_refused_by_name_and_lists_the_commands
     assert!(
         err.contains(
             "installed extension commands: conformance.login, conformance.logout, \
-             conformance.probe, conformance.usage, openai-compatible.login, \
-             openai-compatible.logout, openai-compatible.usage, stats"
+             conformance.probe, conformance.usage, native-cli-example.probe, \
+             openai-compatible.login, openai-compatible.logout, openai-compatible.usage, \
+             stats"
         ),
         "the refusal lists every registered command: {err}"
     );

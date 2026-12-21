@@ -1,0 +1,9 @@
+name = "native-cli-example"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["cli"]
+description = "Reference compiled-in CLI extension: a cli-spec verb with argv and exit status."
+license = "Apache-2.0"
+
+[capabilities.cli]
+reason = "Runs the compiled-in example's argv and exit-status checks from `lca <verb>`."

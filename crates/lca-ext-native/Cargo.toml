@@ -11,6 +11,7 @@ repository.workspace = true
 lca-ext-abi = { path = "../lca-ext-abi" }
 lca-protocol = { path = "../lca-protocol" }
 hooks-example = { path = "../../extensions/hooks-example" }
+native-cli-example = { path = "../../extensions/native-cli-example" }
 
 [lints]
 workspace = true

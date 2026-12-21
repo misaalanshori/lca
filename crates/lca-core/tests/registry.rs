@@ -402,11 +402,9 @@ fn both_delivery_modes_share_one_table() {
     assert_eq!(native.name(), "native-two");
 }
 
-// The real native conformance handle registers through the same table
-// (FR-EXT-6 with the Phase 2 fixture, not just a test double).
-#[test]
-fn the_native_conformance_handle_registers_through_the_table() {
-    let store_root = lca_testkit::scratch_path("lca-reg-conf");
+/// Build the real native conformance handle over scratch capabilities.
+fn native_conformance_handle(tag: &str) -> Arc<dyn ExtensionDispatch> {
+    let store_root = lca_testkit::scratch_path(tag);
     let _ = std::fs::remove_dir_all(&store_root);
     std::fs::create_dir_all(store_root.join("workspace")).expect("mkdir");
     let roots = lca_permissions::ScopeRoots {
@@ -445,7 +443,14 @@ fn the_native_conformance_handle_registers_through_the_table() {
         store_root.join("workspace"),
         None,
     ));
-    let handle: Arc<dyn ExtensionDispatch> = Arc::new(conformance::NativeConformance::new(caps));
+    Arc::new(conformance::NativeConformance::new(caps))
+}
+
+// The real native conformance handle registers through the same table
+// (FR-EXT-6 with the Phase 2 fixture, not just a test double).
+#[test]
+fn the_native_conformance_handle_registers_through_the_table() {
+    let handle = native_conformance_handle("lca-reg-conf");
     let mut registry = ExtensionRegistry::new();
     registry.register(handle);
     // The command world's own spec plus ADR-0012's auto-namespaced
@@ -468,6 +473,38 @@ fn the_native_conformance_handle_registers_through_the_table() {
     // Gh #77's suite: three tools through the table, sorted.
     assert_eq!(registry.tool_specs().len(), 3);
     let _ = spec_name("unused");
+}
+
+// Verifies: gh #171 slice 5 - a native command-world-only handle stays on
+// slice 1's route: it declares no cli world and its dotted command verb takes
+// the CLI's joined argument string unchanged.
+#[test]
+fn a_native_command_world_handle_keeps_its_slice_one_behaviour() {
+    let handle = native_conformance_handle("lca-reg-conf-slice1");
+    assert_eq!(handle.delivery(), DeliveryMode::Native);
+    assert!(
+        !handle.worlds().contains(&World::Cli),
+        "the conformance native twin is command-world-only"
+    );
+    assert!(
+        handle.cli_spec().expect("cli_spec default").is_none(),
+        "no cli-spec means no cli-only verb"
+    );
+
+    let mut registry = ExtensionRegistry::new();
+    registry.register(handle);
+    assert!(
+        registry
+            .command_names()
+            .contains(&"conformance.probe".to_string()),
+        "the command world still names its dotted verb"
+    );
+    let joined = "echo:hello world --help";
+    assert_eq!(
+        registry.invoke_command("conformance.probe", joined),
+        Some(vec![CommandEffect::ShowWidget(joined.to_string())]),
+        "the joined CLI argument reaches the command unchanged"
+    );
 }
 
 // Verifies: the tool table handed to the provider is deterministic (sorted by
