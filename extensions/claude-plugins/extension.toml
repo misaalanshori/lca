@@ -1,0 +1,16 @@
+name = "claude-plugins"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["command"]
+description = "Ingest Claude Code plugin catalogs: add/list/install/remove skills and MCP servers."
+
+[capabilities.fs]
+workspace = "read-write"
+private = "read-write"
+
+[capabilities.net]
+hosts = ["api.github.com", "raw.githubusercontent.com"]
+
+[limits]
+memory_mb = 64
+fuel_per_call = 400000000
