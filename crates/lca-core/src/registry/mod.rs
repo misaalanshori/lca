@@ -589,13 +589,37 @@ impl ExtensionRegistry {
             .any(|entry| entry.handle.name() == name && entry.is_enabled())
     }
 
-    /// Full command names without the leading slash (the input editor
-    /// adds it).
+    /// Full command names without the leading slash, across every route the
+    /// command table holds (the CLI resolves extension verbs against this).
     pub fn command_names(&self) -> Vec<String> {
         self.refresh();
         let mut names: Vec<String> = self.lock_table().commands.keys().cloned().collect();
         names.sort();
         names
+    }
+
+    /// Full slash-command names without the leading slash (the input editor
+    /// adds it). A `cli`-only verb (gh #171 slice 3) runs only from the shell,
+    /// so the interface does not advertise it as a slash command.
+    pub fn slash_command_names(&self) -> Vec<String> {
+        self.refresh();
+        let mut names: Vec<String> = self
+            .lock_table()
+            .commands
+            .iter()
+            .filter(|(_, route)| !matches!(route, plan::Route::Cli { .. }))
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The optional `cli-spec` metadata for a CLI verb (gh #171 slice 3), when
+    /// its extension exported `lca:ext/cli-spec`. `None` for a command-only
+    /// verb or a slice-2 cli guest without the export.
+    pub fn cli_spec(&self, full: &str) -> Option<lca_protocol::CliSpec> {
+        self.refresh();
+        self.lock_table().cli_specs.get(full).cloned()
     }
 
     /// The full names of the registered commands whose spec declared
@@ -660,6 +684,8 @@ impl ExtensionRegistry {
         match route {
             Route::World { leaf, .. } => handle.invoke_command(&leaf, argument).ok(),
             Route::Identity { op, .. } => Some(vec![self.identity_effect(&handle, op)]),
+            // A `cli`-only verb has no `command` world to serve the slash form.
+            Route::Cli { .. } => None,
         }
     }
 

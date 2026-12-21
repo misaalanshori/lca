@@ -134,7 +134,7 @@ impl Ui {
         )) {
             names.push(format!("/skill:{}", skill.name));
         }
-        let command_names = self.registry().command_names();
+        let command_names = self.registry().slash_command_names();
         names.extend(
             command_names
                 .iter()

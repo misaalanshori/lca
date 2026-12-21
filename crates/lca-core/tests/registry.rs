@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use lca_core::ExtensionRegistry;
 use lca_ext_abi::{DeliveryMode, ExtensionDispatch, World};
-use lca_protocol::{CommandEffect, CommandSpec, DispatchError, HookAction, ToolCall, ToolSpec};
+use lca_protocol::{
+    CliSpec, CommandEffect, CommandSpec, DispatchError, HookAction, ToolCall, ToolSpec,
+};
 
 struct FakeExt {
     name: String,
@@ -17,6 +19,7 @@ struct FakeExt {
     worlds: Vec<World>,
     tools: Vec<ToolSpec>,
     commands: Vec<CommandSpec>,
+    cli: Option<CliSpec>,
     slots: Vec<String>,
     patch: Option<lca_protocol::ToolCallPatch>,
     /// How many times the registry told this handle it was disabled (gh #629 §3).
@@ -31,6 +34,7 @@ impl FakeExt {
             worlds: Vec::new(),
             tools: Vec::new(),
             commands: Vec::new(),
+            cli: None,
             slots: Vec::new(),
             patch: None,
             disabled_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -85,6 +89,13 @@ impl FakeExt {
             completion: lca_protocol::Completion::None,
             extras,
         });
+        self
+    }
+
+    /// Add the `cli` world, optionally with the optional `cli-spec` export.
+    fn with_cli(mut self, spec: Option<CliSpec>) -> FakeExt {
+        self.worlds.push(World::Cli);
+        self.cli = spec;
         self
     }
 
@@ -175,6 +186,10 @@ impl ExtensionDispatch for FakeExt {
             self.name
         ))])
     }
+    fn cli_spec(&self) -> Result<Option<CliSpec>, DispatchError> {
+        Ok(self.cli.clone())
+    }
+
     fn builtin_command_slots(&self) -> Vec<String> {
         self.slots.clone()
     }
@@ -930,5 +945,86 @@ fn a_fixed_handle_is_never_asked_for_its_specs_again() {
         1,
         "a handle with no specs version is never re-asked (gh #584): a re-read \
          per declaration would cost every fixed extension an allocation per turn"
+    );
+}
+
+// Verifies: gh #171 slice 3 - a `cli`-only handle (no `command` world)
+// registers its verb from the optional `cli-spec` export, and the verb is
+// shell-only: listed for the CLI table, absent from slash suggestions, and
+// not invocable through the command-world route.
+#[test]
+fn a_cli_only_handle_registers_its_verb_from_the_cli_spec() {
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(FakeExt::new("only").with_cli(Some(CliSpec {
+        name: "probe".to_string(),
+        hint: "echo|quiet".to_string(),
+        description: Some("CLI only.".to_string()),
+    }))));
+    assert_eq!(registry.command_names(), vec!["only.probe".to_string()]);
+    assert!(
+        registry.slash_command_names().is_empty(),
+        "a cli-only verb is not advertised as a slash command"
+    );
+    assert_eq!(
+        registry.invoke_command("only.probe", ""),
+        None,
+        "there is no command world to serve the slash form"
+    );
+    assert_eq!(
+        registry.cli_spec("only.probe").map(|spec| spec.hint),
+        Some("echo|quiet".to_string())
+    );
+
+    // Without the optional export a cli-only manifest still registers no verb.
+    let mut bare = ExtensionRegistry::new();
+    bare.register(Arc::new(FakeExt::new("only").with_cli(None)));
+    assert!(
+        bare.command_names().is_empty(),
+        "cli-spec is what names a cli-only verb"
+    );
+}
+
+// Verifies: gh #171 slice 3 - when both worlds are declared the command spec
+// still names the verb (cli-spec's own name does not register a second verb),
+// and a matching cli-spec decorates it with `--help` metadata.
+#[test]
+fn a_both_worlds_handle_keeps_the_command_spec_name() {
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(FakeExt::new("both").with_command("run").with_cli(
+        Some(CliSpec {
+            name: "other".to_string(),
+            hint: "[args]".to_string(),
+            description: Some("help".to_string()),
+        }),
+    )));
+    assert_eq!(
+        registry.command_names(),
+        vec!["both.run".to_string()],
+        "command-spec names the verb; cli-spec's name adds no second verb"
+    );
+    assert!(
+        registry.cli_spec("both.run").is_some(),
+        "matching leaf/decorating rule attaches help: {:?}",
+        registry.cli_spec("both.run")
+    );
+    assert!(registry.cli_spec("both.other").is_none());
+
+    // A matching cli-spec name attaches to the command verb too.
+    let mut matching = ExtensionRegistry::new();
+    matching.register(Arc::new(FakeExt::new("both").with_command("run").with_cli(
+        Some(CliSpec {
+            name: "run".to_string(),
+            hint: "[args]".to_string(),
+            description: None,
+        }),
+    )));
+    assert_eq!(
+        matching.cli_spec("both.run").map(|spec| spec.hint),
+        Some("[args]".to_string())
+    );
+    assert_eq!(
+        matching.slash_command_names(),
+        vec!["both.run".to_string()],
+        "a both-worlds verb stays a slash command"
     );
 }

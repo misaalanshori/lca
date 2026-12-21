@@ -18,26 +18,30 @@
 use std::collections::{HashMap, HashSet};
 
 use lca_ext_abi::{ExtensionDispatch, World};
-use lca_protocol::{CommandSpec, DispatchError, ToolSpec};
+use lca_protocol::{CliSpec, CommandSpec, DispatchError, ToolSpec};
 
 use super::{
     BUILTIN_COMMANDS, BUILTIN_TOOL_ALIASES, BUILTIN_TOOLS, CollisionReport, IdentityCommand,
     Registered, TOOL_SEARCH_NAME,
 };
 
-/// Where a full command name leads: the extension's `command` world, or
-/// one of its `provider`-world identity exports (FR-PROV-10).
+/// Where a full command name leads: the extension's `command` world, one of
+/// its `provider`-world identity exports (FR-PROV-10), or a `cli`-only verb
+/// declared by the optional `cli-spec` export (gh #171 slice 3).
 #[derive(Debug, Clone)]
 pub(crate) enum Route {
     World { entry: usize, leaf: String },
     Identity { entry: usize, op: IdentityCommand },
+    Cli { entry: usize },
 }
 
 impl Route {
     /// The entry that answers this route.
     pub(crate) fn entry(&self) -> usize {
         match self {
-            Route::World { entry, .. } | Route::Identity { entry, .. } => *entry,
+            Route::World { entry, .. } | Route::Identity { entry, .. } | Route::Cli { entry } => {
+                *entry
+            }
         }
     }
 }
@@ -46,6 +50,7 @@ impl Route {
 pub(crate) enum PendingRoute {
     World(String),
     Identity(IdentityCommand),
+    Cli,
 }
 
 /// The registry's name tables (gh #584): behind one lock so a re-plan,
@@ -79,12 +84,18 @@ pub(crate) struct Table {
     /// the interface runs these off its own thread so they may call
     /// `lca:host/ui-dialogs` while the loop answers it. Full command names.
     pub(crate) dialog_commands: HashSet<String>,
+    /// The optional `cli-spec` metadata per full verb (gh #171 slice 3): the
+    /// `--help` hint and description for a CLI verb whose extension exported
+    /// `lca:ext/cli-spec` (and declined to have a `command` world name it or
+    /// supplied help for one that did).
+    pub(crate) cli_specs: HashMap<String, CliSpec>,
 }
 
 /// What one handle answered, fetched **outside** the table lock (gh #584).
 pub(crate) struct Fetch {
     tools: Result<Vec<ToolSpec>, DispatchError>,
     commands: Result<Vec<CommandSpec>, DispatchError>,
+    cli: Result<Option<CliSpec>, DispatchError>,
 }
 
 /// What [`plan`] decided, ready to install.
@@ -94,6 +105,8 @@ pub(crate) struct Planned {
     /// Full names of the commands that declared `extras["dialogs"] = "true"`
     /// (gh #224): the interface must invoke them off the loop thread.
     dialog_commands: Vec<String>,
+    /// Optional `cli-spec` help keyed by full verb (gh #171 slice 3).
+    cli_specs: Vec<(String, CliSpec)>,
     /// The collisions this handle lost (FR-EXT-11's report).
     pub(crate) reports: Vec<CollisionReport>,
 }
@@ -157,6 +170,7 @@ impl Table {
             let route = match pending {
                 PendingRoute::World(leaf) => Route::World { entry, leaf },
                 PendingRoute::Identity(op) => Route::Identity { entry, op },
+                PendingRoute::Cli => Route::Cli { entry },
             };
             if !matches!(completion, lca_protocol::Completion::None) {
                 self.command_completions.insert(full.clone(), completion);
@@ -165,6 +179,9 @@ impl Table {
         }
         for full in planned.dialog_commands {
             self.dialog_commands.insert(full);
+        }
+        for (full, spec) in planned.cli_specs {
+            self.cli_specs.insert(full, spec);
         }
     }
 
@@ -196,6 +213,7 @@ impl Table {
         for name in &withdrawn {
             self.command_completions.remove(name);
             self.dialog_commands.remove(name);
+            self.cli_specs.remove(name);
         }
         self.commands.retain(|_, route| route.entry() != entry);
     }
@@ -216,7 +234,16 @@ pub(crate) fn fetch(handle: &dyn ExtensionDispatch, worlds: &[World]) -> Fetch {
     } else {
         Ok(Vec::new())
     };
-    Fetch { tools, commands }
+    let cli = if worlds.contains(&World::Cli) {
+        handle.cli_spec()
+    } else {
+        Ok(None)
+    };
+    Fetch {
+        tools,
+        commands,
+        cli,
+    }
 }
 
 /// Plan one handle's names against the table, mutating nothing.
@@ -239,6 +266,7 @@ pub(crate) fn plan(
         tools: Vec::new(),
         commands: Vec::new(),
         dialog_commands: Vec::new(),
+        cli_specs: Vec::new(),
         reports: Vec::new(),
     };
     plan_tools(table, entries, name, worlds, fetched.tools, &mut planned);
@@ -250,6 +278,7 @@ pub(crate) fn plan(
         native_claim,
         slots,
         fetched.commands,
+        fetched.cli,
         &mut planned,
     );
     planned
@@ -316,8 +345,13 @@ fn plan_commands(
     native_claim: bool,
     slots: &[String],
     fetched: Result<Vec<CommandSpec>, DispatchError>,
+    fetched_cli: Result<Option<CliSpec>, DispatchError>,
     planned: &mut Planned,
 ) {
+    // The command-world verbs this handle planned, by (full, leaf), so the
+    // optional `cli-spec` help can attach to the verb the `command` world
+    // named (gh #171 slice 3: command spec still names the verb).
+    let mut command_verbs: Vec<(String, String)> = Vec::new();
     if worlds.contains(&World::Command) {
         match fetched {
             Ok(specs) => {
@@ -358,6 +392,7 @@ fn plan_commands(
                             if dialogs {
                                 planned.dialog_commands.push(full.clone());
                             }
+                            command_verbs.push((full.clone(), spec.name.clone()));
                             planned.commands.push((
                                 full,
                                 PendingRoute::World(spec.name),
@@ -408,6 +443,69 @@ fn plan_commands(
                     PendingRoute::Identity(op),
                     lca_protocol::Completion::None,
                 )),
+            }
+        }
+    }
+
+    // Gh #171 slice 3: a `cli` guest's optional `cli-spec` export names a verb
+    // when no `command` world does, and supplies `--help` metadata. When both
+    // worlds are declared the `command` spec still names the verb (slice 2's
+    // precedence is unchanged); the cli spec only decorates it.
+    if worlds.contains(&World::Cli) {
+        match fetched_cli {
+            Ok(Some(spec)) => {
+                if worlds.contains(&World::Command) {
+                    // Precedence: command spec names the verb. Attach help to
+                    // the command verb whose leaf matches the cli spec's name,
+                    // or to the one command verb when there is exactly one.
+                    let target = command_verbs
+                        .iter()
+                        .find(|(_, leaf)| leaf == &spec.name)
+                        .map(|(full, _)| full.clone())
+                        .or_else(|| (command_verbs.len() == 1).then(|| command_verbs[0].0.clone()));
+                    if let Some(full) = target {
+                        planned.cli_specs.push((full, spec));
+                    }
+                } else {
+                    let full = format!("{name}.{}", spec.name);
+                    let winner = table
+                        .commands
+                        .get(&full)
+                        .and_then(|route| entries.get(route.entry()))
+                        .map(|entry| entry.handle.name().to_string())
+                        .or_else(|| {
+                            planned
+                                .commands
+                                .iter()
+                                .find(|(planned_full, ..)| planned_full == &full)
+                                .map(|_| name.to_string())
+                        });
+                    match winner {
+                        Some(winner) => planned.reports.push(CollisionReport {
+                            extension: name.to_string(),
+                            name: full,
+                            kind: "command",
+                            winner,
+                        }),
+                        None => {
+                            planned.commands.push((
+                                full.clone(),
+                                PendingRoute::Cli,
+                                lca_protocol::Completion::None,
+                            ));
+                            planned.cli_specs.push((full, spec));
+                        }
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                planned.reports.push(CollisionReport {
+                    extension: name.to_string(),
+                    name: "(cli spec)".to_string(),
+                    kind: "command",
+                    winner: format!("unavailable: {err}"),
+                });
             }
         }
     }
