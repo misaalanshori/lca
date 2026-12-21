@@ -47,6 +47,41 @@ fn python3_available() -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a candidate POSIX shell runs a trivial `-c` command.
+fn posix_shell_runs(program: &str) -> bool {
+    std::process::Command::new(program)
+        .arg("-c")
+        .arg("exit 0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Pick the seam rows' shell: `sh` when it runs, otherwise the product's
+/// shell ladder's bash (on Windows Git Bash is found by known install path
+/// because `sh`/`bash` are usually not on PATH). `Err` carries the named skip
+/// reason when the host has no POSIX shell to drive the seam rows (gh #651).
+fn select_posix_shell(sh_runs: bool, ladder_bash: Option<&str>) -> Result<String, &'static str> {
+    if sh_runs {
+        return Ok("sh".to_string());
+    }
+    match ladder_bash.filter(|program| !program.is_empty()) {
+        Some(program) => Ok(program.to_string()),
+        None => Err("skip: no POSIX shell (sh or bash) is installed"),
+    }
+}
+
+fn posix_shell() -> Result<String, &'static str> {
+    let ladder_bash = lca_tools::shell::resolve("bash", None)
+        .ok()
+        .map(|shell| shell.program)
+        .filter(|program| posix_shell_runs(program));
+    select_posix_shell(posix_shell_runs("sh"), ladder_bash.as_deref())
+}
+
 fn root(name: &str) -> PathBuf {
     let dir = lca_testkit::scratch_path(&format!("lca-mcp-459-{name}"));
     for part in ["workspace", "private", "config", "data", "tmp"] {
@@ -198,7 +233,14 @@ fn a_silent_live_server_lands_failed_instead_of_connecting() {
 #[test]
 fn a_child_that_wrote_and_exited_keeps_its_tail() {
     use std::io::Read;
-    let mut child = std::process::Command::new("sh")
+    let shell = match posix_shell() {
+        Ok(shell) => shell,
+        Err(reason) => {
+            eprintln!("{reason}");
+            return;
+        }
+    };
+    let mut child = std::process::Command::new(&shell)
         .arg("-c")
         .arg("printf 'chatty-crash: upstream returned 503\\n' >&2")
         .stdin(std::process::Stdio::piped())
@@ -283,9 +325,16 @@ fn a_server_that_exits_reports_its_error_not_a_hang() {
 #[test]
 fn reading_an_empty_live_pipe_returns_without_waiting() {
     use std::io::Write;
-    let mut child = std::process::Command::new("sh")
+    let shell = match posix_shell() {
+        Ok(shell) => shell,
+        Err(reason) => {
+            eprintln!("{reason}");
+            return;
+        }
+    };
+    let mut child = std::process::Command::new(&shell)
         .arg("-c")
-        .arg("sleep 30")
+        .arg("read _") // a shell builtin wait: no external tool needed
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -314,9 +363,16 @@ fn reading_an_empty_live_pipe_returns_without_waiting() {
 #[test]
 fn a_partial_line_from_a_live_child_is_returned() {
     use std::io::Write;
-    let mut child = std::process::Command::new("sh")
+    let shell = match posix_shell() {
+        Ok(shell) => shell,
+        Err(reason) => {
+            eprintln!("{reason}");
+            return;
+        }
+    };
+    let mut child = std::process::Command::new(&shell)
         .arg("-c")
-        .arg("printf 'half a traceback' >&2; sleep 30")
+        .arg("printf 'half a traceback' >&2; read _")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -346,4 +402,19 @@ fn a_partial_line_from_a_live_child_is_returned() {
     );
     let _ = child.kill();
     let _ = child.wait();
+}
+
+// Verifies: gh #651 - the shell guard names its skip when no POSIX shell can
+// run the seam rows, and otherwise picks `sh` or the ladder's bash path.
+#[test]
+fn the_posix_shell_guard_names_its_skip_when_no_shell_runs() {
+    assert_eq!(
+        select_posix_shell(false, None),
+        Err("skip: no POSIX shell (sh or bash) is installed")
+    );
+    assert_eq!(select_posix_shell(true, None), Ok("sh".to_string()));
+    assert_eq!(
+        select_posix_shell(false, Some("C:\\Program Files\\Git\\bin\\bash.exe")),
+        Ok("C:\\Program Files\\Git\\bin\\bash.exe".to_string())
+    );
 }
