@@ -465,20 +465,33 @@ impl Sandbox {
         // look like a torn tree to `ext update`, which is a different state
         // and has its own rows.
         let approved = lca_registry::grant_hash(manifest).unwrap_or_default();
-        let lock = serde_json::json!({
-            "version": 1,
-            "extensions": {
-                name: {
-                    "digest": digest,
-                    "source": "test-fixture",
-                    "grant_hash": approved,
-                    "version": field("version"),
-                    "abi": field("abi"),
-                }
-            }
+        let lock_path = self.extensions_root().join("lockfile.json");
+        // Merge into an existing lockfile: a test that installs several
+        // fixtures must have the registry see all of them, not only the last.
+        let mut lock = std::fs::read_to_string(&lock_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .unwrap_or_else(|| serde_json::json!({ "version": 1, "extensions": {} }));
+        let entry = serde_json::json!({
+            "digest": digest,
+            "source": "test-fixture",
+            "grant_hash": approved,
+            "version": field("version"),
+            "abi": field("abi"),
         });
+        match lock
+            .get_mut("extensions")
+            .and_then(|value| value.as_object_mut())
+        {
+            Some(extensions) => {
+                extensions.insert(name.to_string(), entry);
+            }
+            None => {
+                lock = serde_json::json!({ "version": 1, "extensions": { name: entry } });
+            }
+        }
         std::fs::write(
-            self.extensions_root().join("lockfile.json"),
+            lock_path,
             serde_json::to_vec_pretty(&lock).expect("lockfile serialize"),
         )
         .expect("write lockfile");

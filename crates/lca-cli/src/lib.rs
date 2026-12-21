@@ -38,6 +38,8 @@ pub mod bug_redact;
 /// refusal, and the way back.
 pub mod crash_notice;
 
+/// `lca __complete`: the hidden runtime completion query (gh #171 slice 4).
+mod complete;
 /// Debug tracing setup (gh #258): `--debug` / `--debug-wire`.
 pub mod debug;
 /// `lca ext ...`: resolve, consent, store (FR-DIST-*).

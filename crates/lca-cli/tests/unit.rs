@@ -77,6 +77,41 @@ fn mode_selector_routes_each_protocol() {
     );
 }
 
+// Verifies: gh #171 slice 4 - the hidden completion subcommand captures the
+// typed words verbatim, including an empty trailing word and hyphen/flag
+// shaped words (they are completion input, never lca flags).
+#[test]
+fn complete_routes_its_words_including_empty_and_hyphen_words() {
+    assert_eq!(
+        route(&parse(&["__complete", "cli"])),
+        Route::Complete {
+            words: vec!["cli".to_string()],
+        }
+    );
+    assert_eq!(
+        route(&parse(&["__complete"])),
+        Route::Complete { words: Vec::new() }
+    );
+    assert_eq!(
+        route(&parse(&["__complete", "cli-probe.probe", ""])),
+        Route::Complete {
+            words: vec!["cli-probe.probe".to_string(), String::new()],
+        }
+    );
+    assert_eq!(
+        route(&parse(&["__complete", "--help"])),
+        Route::Complete {
+            words: vec!["--help".to_string()],
+        }
+    );
+    assert_eq!(
+        route(&parse(&["__complete", "-p", "x"])),
+        Route::Complete {
+            words: vec!["-p".to_string(), "x".to_string()],
+        }
+    );
+}
+
 // Verifies: gh #1 (ACP subcommand) - `lca acp` routes to the protocol
 // server, refuses a mode/json flag it would silently ignore, and keeps
 // prompt arguments a usage error like every other subcommand.

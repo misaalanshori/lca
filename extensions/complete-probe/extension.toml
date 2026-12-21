@@ -1,0 +1,9 @@
+name = "complete-probe"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["command"]
+description = "Completion probe: a command whose run writes a workspace marker, to prove completion never invokes it."
+license = "Apache-2.0"
+
+[capabilities.fs]
+workspace = "read-write"

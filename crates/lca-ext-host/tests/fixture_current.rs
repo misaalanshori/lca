@@ -316,6 +316,19 @@ const PROBES: &[Probe] = &[
         fuel: 2044,
     },
     Probe {
+        // Gh #171 slice 4: the completion probe's inert `list` arm (its
+        // `touch` arm writes a workspace marker, so the canonical call stays
+        // side-effect free).
+        extension: "complete-probe",
+        fixture: "component.wasm",
+        world: "command",
+        call: "run(\"list\") - the inert arm of the side-effect probe",
+        settings: &[],
+        // Measured 2026-12-21 on this 4-core x86_64 box, first pin.
+        digest: "2a775bdab2597e8aa6dc05950a4d488a3dbda81c01deac4de99968f681162fb7",
+        fuel: 1265,
+    },
+    Probe {
         // Gh #193: the claude-plugins command world with no registered
         // catalogs yet - `/claude-plugins list` answers the empty-registry
         // notice without touching the network.
@@ -889,6 +902,7 @@ fn call_once(
                 "formatter" => ("formatter", "off"),
                 "revert" => ("revert", "diff"),
                 "session-control-probe" => ("probe", "info"),
+                "complete-probe" => ("probe", "list"),
                 _ => ("handoff", "probe"),
             };
             let plan = handle

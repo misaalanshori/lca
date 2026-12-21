@@ -448,6 +448,20 @@ pub enum Command {
         #[arg(long)]
         changelog: bool,
     },
+    /// Answer a shell completion query from the registry (gh #171 slice 4).
+    /// Hidden from `--help`: the shell snippet calls
+    /// `lca __complete <words typed after lca...>` with the last word as the
+    /// current partial token.
+    #[command(name = "__complete", hide = true, disable_help_flag = true)]
+    Complete {
+        /// The words typed after `lca`; the last is the current partial token.
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "WORD"
+        )]
+        words: Vec<String>,
+    },
     /// An unrecognised subcommand (gh #171): shaped like
     /// `<extension>.<command>`, it delegates to that extension's `command`
     /// world. Hidden from `--help`; the parser splits it off before clap.

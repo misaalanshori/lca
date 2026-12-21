@@ -62,4 +62,15 @@ fn a_builtin_subcommand_never_reads_the_extension_registry() {
         after_builtin + 1,
         "the external verb assembles the extension registry exactly once"
     );
+
+    // Gh #171 slice 4: the hidden completion query is the one completion
+    // path that assembles the registry, and it does so exactly once.
+    let complete = lca_cli::Cli::parse_from(["lca", "__complete", "conf"]);
+    let code = runtime.block_on(lca_cli::run(complete));
+    assert_eq!(code, 0, "the completion query exits ok");
+    assert_eq!(
+        lca_cli::registry::assemble_count(),
+        after_builtin + 2,
+        "the completion query assembles the extension registry exactly once"
+    );
 }

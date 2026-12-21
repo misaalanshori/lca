@@ -134,6 +134,12 @@ pub async fn run(cli: Cli) -> i32 {
         Route::Migrate { session } => migrate_command(&cwd, &session),
         Route::Ext(cmd) => ext::run(cmd, flags.offline).await,
         Route::Auth(cmd) => auth::run(&cmd, &cli.allow_host),
+        // Gh #171 slice 4: the hidden completion query. It assembles the
+        // registry only here (on demand from the shell), never for a
+        // built-in invocation.
+        Route::Complete { words } => {
+            crate::complete::run(&words, &cwd, &flags, cli.yolo, &cli.allow_host)
+        }
         // Gh #171: the only place the extension registry is read for an
         // unrecognised verb; built-ins never reach this arm.
         Route::External { verb, argv } => {

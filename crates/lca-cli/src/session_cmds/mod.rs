@@ -243,6 +243,12 @@ pub enum Route {
         /// Session id.
         session: String,
     },
+    /// The hidden `lca __complete` shell-completion query (gh #171 slice 4):
+    /// the words typed after `lca`, last one the current partial token.
+    Complete {
+        /// The words after `lca`; empty means the bare first-word slot.
+        words: Vec<String>,
+    },
     /// An unknown CLI verb shaped like an extension command (gh #171): run the
     /// declared command through the registry's `command` table, the same
     /// lookup the slash route uses.
@@ -684,6 +690,9 @@ pub fn route_with(cli: &Cli, inv: &Invocation) -> Route {
         },
         Some(Command::Ext { cmd }) => Route::Ext(cmd.clone()),
         Some(Command::Auth { cmd }) => Route::Auth(cmd.clone()),
+        Some(Command::Complete { words }) => Route::Complete {
+            words: words.clone(),
+        },
         Some(Command::External(words)) => {
             let verb = words.first().cloned().unwrap_or_default();
             let argv = words.iter().skip(1).cloned().collect();

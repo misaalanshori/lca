@@ -247,23 +247,33 @@ pub fn refusal(verb: &str, available: &[String]) -> String {
     format!("no such command `{verb}`; {list}; run `lca --help` for built-in commands")
 }
 
-/// Run one external verb: assemble the registry, resolve the verb against its
-/// command table, invoke it with the joined argv, and print the plan's
-/// output. Returns the process exit code.
-pub(crate) fn run(
-    verb: &str,
-    argv: &[String],
+/// What a CLI-only registry setup produced: the assembled registry plus the
+/// notices the external-verb path prints. The completion query reuses the
+/// same setup and drops the notices so shell output stays clean.
+pub(crate) struct CliRegistry {
+    /// The assembled extension registry.
+    pub registry: lca_core::ExtensionRegistry,
+    /// The permission-mode banner, when one applies.
+    pub banner: Option<&'static str>,
+    /// Non-fatal load warnings.
+    pub warnings: Vec<String>,
+}
+
+/// Assemble the extension registry the way an external CLI verb (and the
+/// completion query) does: no session exists, so the system temp dir, the
+/// headless deny prompt, and the same grant/config/trust resolution.
+pub(crate) fn assemble_for_cli(
     cwd: &Path,
     flags: &CliFlags,
     yolo: bool,
     allow_host: &[String],
-) -> i32 {
+) -> Result<CliRegistry, i32> {
     let data = crate::data_dir();
     let grants = match lca_permissions::GrantStore::open(&data.join("grants.json")) {
         Ok(grants) => Arc::new(Mutex::new(grants)),
         Err(err) => {
             eprintln!("error: cannot open the grant store: {err}");
-            return exit::INTERNAL;
+            return Err(exit::INTERNAL);
         }
     };
     // Gh #29 (QA-004): `--allow-host` is a per-run grant on every CLI surface,
@@ -273,7 +283,7 @@ pub(crate) fn run(
     for host in allow_host {
         if let Err(err) = lock(&grants).attach_session_net_pattern(cwd, host) {
             eprintln!("error: {err}");
-            return exit::USAGE;
+            return Err(exit::USAGE);
         }
     }
     let trust_default = crate::trust_default_fallback();
@@ -282,12 +292,10 @@ pub(crate) fn run(
         Ok(config) => config,
         Err(err) => {
             eprintln!("error: {err}");
-            return exit::USAGE;
+            return Err(exit::USAGE);
         }
     };
-    if let Some(banner) = crate::apply_permission_mode(&config, &mut lock(&grants)) {
-        eprintln!("{banner}");
-    }
+    let banner = crate::apply_permission_mode(&config, &mut lock(&grants));
     // No session exists for a management verb: the system temp dir, as
     // `--list-models` passes. Dialogs and permission prompts have nobody to
     // ask, so the headless prompt denies instead of hanging.
@@ -306,9 +314,35 @@ pub(crate) fn run(
         flags,
         None,
     );
-    for warning in warnings {
+    Ok(CliRegistry {
+        registry,
+        banner,
+        warnings,
+    })
+}
+
+/// Run one external verb: assemble the registry, resolve the verb against its
+/// command table, invoke it with the joined argv, and print the plan's
+/// output. Returns the process exit code.
+pub(crate) fn run(
+    verb: &str,
+    argv: &[String],
+    cwd: &Path,
+    flags: &CliFlags,
+    yolo: bool,
+    allow_host: &[String],
+) -> i32 {
+    let assembled = match assemble_for_cli(cwd, flags, yolo, allow_host) {
+        Ok(assembled) => assembled,
+        Err(code) => return code,
+    };
+    if let Some(banner) = assembled.banner {
+        eprintln!("{banner}");
+    }
+    for warning in assembled.warnings {
         eprintln!("{warning}");
     }
+    let registry = assembled.registry;
     let names = registry.command_names();
     match resolve(verb, &names) {
         Resolution::Unknown { verb, available } => {
