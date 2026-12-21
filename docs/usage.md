@@ -1210,6 +1210,17 @@ lca cli-only-probe.probe echo hi # cli-spec names `cli-only-probe.probe`
   help text when its leaf matches), and `cli` still wins execution. A slice-2
   `cli` guest that exports only `wasi:cli/run` keeps loading and running
   unchanged.
+- **A compiled-in extension gets the same verb (gh #171 slice 5).** A
+  first-party native handle declaring `World::Cli` + `cli_spec()` registers
+  `<extension>.<leaf>` through the same command table, receives the raw argv
+  tail with boundaries kept, returns the exit code, and answers `--help` from
+  its spec without running. It is compiled into the binary, so no WASM is
+  loaded and there is no manifest `[capabilities.cli]` link gate (native
+  delivery is unsandboxed first-party code). The built-in reference is
+  `native-cli-example`: `lca native-cli-example.probe echo hi`, `lca
+  native-cli-example.probe --help`, `lca native-cli-example.probe exit 7`.
+  Bare built-in-slot names stay slash commands (`stats` is still a message,
+  not a CLI verb); the native CLI verb is always dotted.
 - **Per-verb `--help` (gh #171 slice 3).** For a `cli` verb whose extension
   exports `cli-spec`, `lca <verb> --help` (and `-h`) as the **only** word after
   the verb prints a short usage — `Usage: lca <verb> <hint>` plus the
@@ -1220,7 +1231,7 @@ lca cli-only-probe.probe echo hi # cli-spec names `cli-only-probe.probe`
   `lca <verb> --help` on a `command`-world-only verb is also unchanged.
 - **One lookup, the slash route's own.** The verb is resolved against the
   registry's command table — the names `/help` lists after the slash plus
-  `cli`-only verbs from `cli-spec` (a provider's
+  `cli`-only verbs from `cli-spec` (WASM or compiled-in; a provider's
   `<extension>.login|logout|usage` identity commands resolve too).
   An unknown verb exits 2 with the verb and every command that does exist:
   `error: no such command `nobody.here`; installed extension commands: ...; run
@@ -1259,8 +1270,8 @@ the shell. The contract:
 - **Stdout:** one candidate per line, sorted and deduplicated. Exit 0 even
   when there are none; stderr is diagnostics only.
 - **First word (verb completion):** registered extension verbs starting with
-  the partial — `command`-world verbs, `cli`-only `cli-spec` verbs, and
-  provider identity exports. Static built-in subcommand names are not emitted
+  the partial — `command`-world verbs, `cli`-only `cli-spec` verbs (WASM or
+  compiled-in native handles), and provider identity exports. Static built-in subcommand names are not emitted
   by the query (the shell completes its static built-in surface; built-in
   flags/options are out of scope), and native bare built-in-slot names are
   excluded because bare words are messages.

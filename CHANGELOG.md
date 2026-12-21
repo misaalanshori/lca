@@ -7,6 +7,22 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Native-linked CLI entry points** (gh #171 slice 5). A compiled-in
+  handle can now own a dotted CLI verb: return `World::Cli` from `worlds()`,
+  answer `cli_spec()` with a verb leaf/hint/description, and implement
+  `run_cli(argv)` to receive `argv[0]` = the registered verb plus the raw
+  words with boundaries kept and return the exit code. The registry plans
+  `<extension>.<leaf>` through the same planner and command table a WASM
+  `cli`/`cli-spec` guest uses, so `lca <verb> --help`/`-h` prints the spec
+  usage without calling `run_cli`, and `lca __complete` offers the verb
+  automatically. No WASM is loaded and no second table exists; native
+  delivery is compiled-in first-party code (unsandboxed, no WASM manifest
+  `[capabilities.cli]` gate). Bare built-in-slot names stay slash commands
+  (`stats` is still a message, not a CLI verb). New reference handle
+  `extensions/native-cli-example` is registered in
+  `lca_ext_native::default_native_extensions` beside `hooks-example`; a
+  command-world-only native handle keeps slice 1's joined-argument route.
+  No WIT/ABI change.
 - **Hidden runtime completion query `lca __complete`** (gh #171 slice 4). The
   hidden subcommand answers shell completions from the assembled registry on
   demand: a partial first word lists registered extension verbs (command-world,

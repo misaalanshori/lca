@@ -807,6 +807,87 @@ The manifest still declares only `cli` (with `[capabilities.cli]`); `cli-verb`
 is not a manifest `worlds` vocabulary entry. A `cli`-only manifest without the
 export registers no verb — the export is what names it.
 
+**A compiled-in (native) extension provides the same CLI surface (gh #171 slice 5).**
+Native delivery compiles the handle into the binary instead of loading a component,
+so it answers the Rust trait directly: `worlds()` returns `World::Cli`, `cli_spec()`
+returns `Ok(Some(CliSpec { name, hint, description }))`, and `run_cli(argv)` runs the
+verb and returns its exit code. The registry plans `<extension>.<spec.name>` through
+the same command table and the same `ext_cli` dispatch as a WASM `cli` guest, so no
+second table exists:
+
+```rust
+use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
+use lca_protocol::{CliSpec, CommandEffect, CommandSpec, DispatchError, ToolCall, ToolResult, ToolSpec};
+
+struct NativeProbe;
+
+impl ExtensionDispatch for NativeProbe {
+    fn name(&self) -> &str { "native-probe" }
+    fn delivery(&self) -> DeliveryMode { DeliveryMode::Native }
+    fn worlds(&self) -> Vec<World> { vec![World::Cli] }
+    fn cli_spec(&self) -> Result<Option<CliSpec>, DispatchError> {
+        Ok(Some(CliSpec {
+            name: "probe".to_string(),
+            hint: "[words...]".to_string(),
+            description: Some("One-line description shown in --help.".to_string()),
+        }))
+    }
+    fn run_cli(&self, argv: &[String]) -> Result<i32, DispatchError> {
+        let _ = argv; // argv[0] is `native-probe.probe`, the rest is the raw tail
+        Ok(0)
+    }
+    // The remaining required methods (tool_specs, execute_tool, command_specs,
+    // invoke_command) answer MissingWorld, as for any handle without those worlds.
+    fn tool_specs(&self) -> Result<Vec<ToolSpec>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "tool",
+        })
+    }
+    fn execute_tool<'a>(
+        &'a self,
+        _call: &'a ToolCall,
+    ) -> DispatchFuture<'a, Result<ToolResult, DispatchError>> {
+        Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "tool",
+        })))
+    }
+    fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "command",
+        })
+    }
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "command",
+        })
+    }
+}
+```
+
+`lca native-probe.probe ...` calls `run_cli` with `argv[0]` set to the registered
+verb and every word after it with boundaries kept; the returned code becomes `lca`'s
+exit code (an `Err` prints an error and exits non-zero, never panics). `lca
+native-probe.probe --help`/`-h` as the sole word after the verb prints the spec's
+usage and description without calling `run_cli`, exactly as for a WASM `cli-spec`
+export. `lca __complete` picks the verb up automatically because it reads the same
+`command_names` table. A bare built-in slot stays a slash command, not a bare CLI
+word: `hooks-example`'s `/stats` is still `stats` in the table but `lca stats` is a
+message; a native CLI verb is always the dotted `<extension>.<leaf>`.
+
+A native handle does not pass through `ExtHost::load`, so the WASM manifest's
+link-time `[capabilities.cli]` check does not apply to it; native delivery is
+first-party code compiled into the binary and runs unsandboxed by design (the
+extension list labels it so). The reference is `extensions/native-cli-example`,
+registered in `lca_ext_native::default_native_extensions` beside `hooks-example`.
+
 **The `session-control` world: drive the active session (gh #135).** A manifest
 that wants to submit prompts, abort the running turn, read the live session
 record or switch sessions declares the `session-control` world alongside the
