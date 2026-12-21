@@ -7,6 +7,26 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Deterministic `batch` tool via `extensions/batch`** (gh #54 slice 1,
+  option (b) of the codemode issue). One `tool`-world guest declaring
+  `[capabilities.tools]` runs a JSON `calls` list (1-32, **sequential** in
+  input order) through `lca:host/tools.execute-tool`, so nested calls get the
+  host's `<parent>/<n>` ids and the same validation, hooks, and permission
+  checks as model-issued calls. Each call takes `arguments` (object or JSON
+  object string), `lines_containing` (literal line filter reporting omitted
+  lines, run first), and `max_chars` (kept-text cap naming the characters cut);
+  `total_chars` caps the whole returned text (default 16000, hard cap 32000)
+  with `[batch budget: omitted N chars; K of M calls not fully shown]` and never
+  exceeds the requested budget. A failing nested call is reported and the batch
+  continues; invalid JSON, missing/empty `calls`, more than 32 calls, unknown
+  fields, bad types, empty tool names, non-object arguments, and nested `batch`
+  refuse with `batch: ...` by name, and malformed input is property-fuzzed
+  (never panics). Without the grant every nested call answers a recorded
+  `not granted` refusal. Not this slice: the JS runtime (option (a) / #192),
+  parallel execution, loops/conditionals, and a persistent `store`/`load`.
+  Pinned by the `batch` rows, the committed fixture's `fixture_current` probe
+  pin, catalog/CI/publish rows, and `docs/usage.md` +
+  `docs/extension-authoring.md`.
 - **Claude Code plugin ingestion via `extensions/claude-plugins`** (gh #193).
   One `command`-world leaf (`claude-plugins.claude-plugins`, with a host
   `/claude-plugins` alias) offers `add <github-url>` (fetch a GitHub repo's

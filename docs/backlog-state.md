@@ -212,7 +212,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| A model-written JS script tool (`tools.<name>`, parallelism, `store`/`load`, output budget) | absent | `codemode` in the tree is a tool-**exposure** class for MCP tools (`ToolExposure::Codemode`), not a script engine | #192's engine plus the tool surface, or a Rust-native alternative (the issue's own note) |
+| Deterministic `batch` tool (option b): one model round runs a JSON list of up to 32 tool calls through `capabilities.tools`, per-call `lines_containing`/`max_chars` filters, whole-output `total_chars` budget, named refusals, sequential execution | done | `a_batch_call_runs_two_or_more_tool_calls_in_one_turn_and_returns_filtered_output`, `a_calls_max_chars_and_lines_containing_filter_the_output_and_report_what_was_dropped`, `the_total_output_budget_caps_the_whole_batch_and_marks_the_cut`, `a_failing_nested_call_is_reported_with_its_error_and_the_batch_continues`, `the_batch_tool_refuses_invalid_arguments_and_too_many_calls_by_name`, `malformed_batch_arguments_never_panic_and_always_name_their_refusal`, `an_ungranted_batch_extension_cannot_call_other_tools`, `the_wasm_batch_guest_executes_nested_calls_through_the_tools_capability`, `the_batch_tool_schema_is_the_same_in_both_delivery_modes` (`batch`); `extensions/batch` fixture + `fixture_current` probe pin + catalog/CI/publish rows | parallel execution, loops/conditionals/expressions, and a persistent `store`/`load` are the script runtime's job (option a / #192) |
+| A model-written JS script tool (`tools.<name>`, parallelism, `store`/`load`, output budget) | absent | `codemode` in the tree is a tool-**exposure** class for MCP tools (`ToolExposure::Codemode`), not a script engine; the deterministic `batch` tool above is option (b) of this issue | #192's engine plus the tool surface (option (a)) |
 
 ## #372 — scrollback toasts, short-transcript padding, Termux height resizes, `clear_on_shrink`, redraw forensics and the global debug chord
 
@@ -295,7 +296,8 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   anchor, budget, trash), #397's wizard/settings half (wizards, cycles, tri-state,
   navigation memory, optimistic render), #407's dialog half (questionnaire,
   modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
-- **Genuinely untouched**: #54 and #192 (no script engine), #168/#364 (the two
+- **Genuinely untouched**: #192 (no script engine; #54's deterministic `batch`
+  slice landed as option (b), and its JS runtime remains option (a) / #192), #168/#364 (the two
   browser extensions), #395's hinge panel. #171 is
   partial: both CLI delegation slices landed - `lca <extension>.<command>`
   resolves through the registry's command table, and a `cli`-world extension
@@ -314,6 +316,8 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   `lca:host/clock` interface and the hooks-world `clock`/`state`/`session-turns`
   imports), #193 (`extensions/claude-plugins` plus the additive `net` import
   on the `command` world, project `.lca/skills` and `.lca/mcp.json` writers),
+  #54 slice 1 (`extensions/batch`, the deterministic `batch` tool over
+  `capabilities.tools`; the JS runtime stays #192),
   #223 (`extensions/patch` plus the `fs`
   `delete` capability, ADR-0059), #224 (`extensions/revert` plus the additive
   hooks-world fs/log/session-turns imports, `session-turns.session-id`, and
@@ -364,6 +368,6 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
    multi-fetch result relay) and #407 has no rows left.
 
 Deliberately **not** next: the fleet capsules (#409) and the script engine
-(#54/#192). Both need a design decision and a new subsystem, not a slice of an
+(#192; #54 slice 1, the deterministic `batch` tool, shipped). Both need a design decision and a new subsystem, not a slice of an
 existing one; starting either before the two above would repeat the pattern
 this cycle exists to stop — a brief aimed at text rather than at the tree.

@@ -1098,6 +1098,58 @@ directory, git-URL or object plugin sources, non-GitHub forges, user-global
 `/claude-plugins` is registered in `crates/lca-cli/src/tui/commands.rs` beside
 `/revert` and `/diff`.
 
+## Nested tool calls: the deterministic `batch` extension (gh #54)
+
+The `batch` extension is the worked example of a `tool`-world guest that
+orchestrates other tools through the host (option (b) of the codemode issue;
+the JS runtime remains option (a) / #192):
+
+```toml
+name = "batch"
+worlds = ["tool"]
+[capabilities.tools]
+reason = "Runs the listed tool calls through the host's tools orchestrator."
+```
+
+The manifest declares only `[capabilities.tools]`; without it the world still
+links (the host serves `lca:host/tools` in its denied state) and every nested
+call answers a recorded `not-granted` refusal. The guest maps every tool-world
+import in its `wit_bindgen::generate!` `with:` block (including
+`lca:host/tools@0.7.0`) and implements `get-schema`/`run`; its
+`ToolRunner` implementation is a two-line call to
+`lca::host::tools::execute_tool(name, arguments)`. The host stamps the child's
+`<parent>/<n>` call id, runs the same validation, hooks, and permission checks
+as a model-issued call, enforces the eight-level nesting cap, and returns
+unknown tools, blocks, and failures as `is_error` results rather than host
+errors. A `batch` call inside `batch` is refused by the guest at parse time
+(recursion is not allowed) before the host depth cap would even matter.
+
+The core is one shared pure module over a `ToolRunner` trait: the WASM guest
+implements it over the import, the native twin over the turn's
+`ToolsRegistryView` (plus `Capabilities::check_tools` for the same recorded
+denial), and `batch_tool_spec()` builds the model-facing schema once for both
+delivery modes (pinned by `the_batch_tool_schema_is_the_same_in_both_delivery_modes`).
+The native `execute_tool_for_turn` runs the synchronous core on
+`spawn_blocking`, because the batch blocks on each nested reply while the turn
+serves those nested calls on its own polling task; blocking the polling thread
+would deadlock the turn against itself.
+
+`calls` is 1 to 32 entries, run sequentially in input order (a WASM guest is
+single-threaded; pi's parallel `Promise.allSettled` is deliberately not faked).
+Each call is `{tool, arguments?, max_chars?, lines_containing?}` and the batch
+takes `total_chars` (default 16000, hard cap 32000). Filters compose in a fixed
+order: `lines_containing` splits on `\n`, keeps matching lines, and reports
+`omitted N of M lines`; `max_chars` keeps the first N characters of that kept
+text and reports `truncated N chars`. The whole rendered summary is then capped
+at `total_chars` by keeping a prefix and appending
+`[batch budget: omitted N chars; K of M calls not fully shown]` such that the
+returned text never exceeds the budget. Every malformed-input refusal starts
+with `batch: ` and names the rule; the parser is property-fuzzed over arbitrary
+strings (and the budget invariant over arbitrary unicode output) like the other
+untrusted-input parsers. The committed component carries its
+`fixture_current` probe pin and the catalog/CI/publish rows, and
+`docs/usage.md` describes the model-facing shape.
+
 ## Markdown transforms
 
 The markdown pipeline takes an ordered list of pre-parse transforms (gh #12): pi's `registerMarkdownTransformer`. Each transform sees the raw source and a small context (whose markdown it is, whether the message is streaming, the available width) and returns the source the parser sees next. Transforms run in registration order; a transform that panics behaves as identity, so a hostile transform cannot break the render.

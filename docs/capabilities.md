@@ -699,6 +699,13 @@ returns it as an error result (a guest cannot distinguish a denied
 call from a failed one, by design); the refusal is recorded
 (FR-EXT-9) either way.
 
+The shipped `batch` extension (gh #54 slice 1) is the worked example: it
+declares `[capabilities.tools]` with a reason, calls `execute-tool` for each
+entry of a JSON list (1-32, sequentially), and returns a filtered, budgeted
+summary instead of the raw nested outputs. It relies on the callable predicate
+above and refuses a nested `batch` call by name; the JS script runtime
+(option (a) of #54) remains future work.
+
 ## A prompt is never asked on the interface's own thread
 
 Some of what a guest runs is dispatched on the **TUI's thread**: a `ui` render, a

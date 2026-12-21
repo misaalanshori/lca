@@ -163,6 +163,71 @@ LCA does not ask before every tool call. Watch the transcript,
 review diffs, and keep credentials out of the room (see
 [Security](security.md)).
 
+## Run a batch of tool calls
+
+The optional `batch` extension lets the model run several tool calls in one
+model round and read only a filtered, budgeted summary instead of every raw
+output:
+
+```sh
+lca ext install batch
+```
+
+It is one model-visible `batch` tool (a `tool`-world guest) holding the `tools`
+grant. Every listed call goes through `lca:host/tools` and the host's
+`execute-tool`, so it runs with the same argument validation, hooks, and
+permission checks as a call issued by the model; the nested calls carry
+`<parent>/<n>` ids in the transcript and session log. The install consent names
+the grant and its reason: "This lets it list, activate, and call other tools in
+the session."
+
+The model calls `batch` with:
+
+```json
+{
+  "calls": [
+    {
+      "tool": "read",
+      "arguments": {"path": "src/lib.rs"},
+      "lines_containing": "pub fn",
+      "max_chars": 2000
+    },
+    {"tool": "list", "arguments": {"path": "src"}}
+  ],
+  "total_chars": 8000
+}
+```
+
+- `calls` (required) holds 1 to 32 calls, run **sequentially in input order**.
+  A WASM guest is single-threaded, so calls do not run in parallel (pi's
+  codemode script can run them concurrently with `Promise.allSettled`).
+- `tool` names any callable tool (direct tools while active, codemode and
+  deferred tools whenever registered; never hidden or model-only tools).
+  Calling `batch` inside `batch` is refused by name; the host's eight-level
+  nesting cap still applies to other orchestrators.
+- `arguments` is the tool's argument object, or a JSON object string; it
+  defaults to `{}` and is normalized to compact JSON object text.
+- `lines_containing` keeps only lines containing that literal substring and
+  reports `omitted N of M lines` (lines are split on `\n`). The filter runs
+  first.
+- `max_chars` then keeps at most that many characters of the filtered text
+  (1 to 32000) and appends `[max_chars: truncated N chars]` naming how much was
+  cut; the marker itself is additive and does not count against `max_chars`.
+- `total_chars` caps the whole returned text (default 16000, hard cap 32000).
+  When the rendered text would exceed it, the result keeps a prefix and appends
+  `[batch budget: omitted N chars; K of M calls not fully shown]`; the returned
+  text never exceeds the budget (a budget smaller than the marker returns the
+  marker truncated to the budget).
+
+The summary has one section per call, in input order, headed
+`[1] read ok (call-1/1)` (or `error` with the nested error text). A failing
+nested call does not abort the batch: its section reports the error and the
+remaining calls still run; only invalid batch arguments make `batch` itself
+fail. Invalid JSON, a missing or empty `calls`, more than 32 calls, unknown
+fields, wrong field types, empty tool names, non-object arguments, and nested
+`batch` are refused with a message starting `batch: ` that names the rule;
+malformed arguments never panic.
+
 ## Delegate a task to a worker
 
 `delegate` is an opt-in built-in: it is not declared to the model until you
