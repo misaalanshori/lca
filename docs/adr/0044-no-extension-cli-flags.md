@@ -95,3 +95,29 @@ The completions question is now settled the same way:
 
 Nothing here permits dynamic flags or shortcuts: the revisit conditions above
 are unchanged.
+
+## Annotated 2026-12-21: the runtime completion query implemented (gh #171 slice 4)
+
+The named route above is now implemented as the hidden subcommand
+`lca __complete <words...>`. The ADR's promise is unchanged: `lca --help` and
+`lca --version` stay static and list no extension verbs, and no generated
+completion file embeds installed names. The shell snippet opt-in calls the
+hidden query at completion time instead.
+
+**Contract.** The words after `__complete` are the words typed after `lca`
+(the last is the current partial token; an earlier word is the resolved verb
+context; a trailing empty word means "start of the next argument"). Output is
+one candidate per line on stdout, sorted and deduplicated, with exit 0 even
+when there are none; diagnostics are stderr-only. A partial first word yields
+registered extension verbs (command-world, `cli`-only from `cli-spec`, and
+provider identity exports; native bare built-in-slot names are excluded
+because they are not CLI verbs). Built-in subcommand names are static clap
+data and are not emitted by the query; built-in flags/options are out of this
+slice. For a known verb, the second word onward uses its
+`command-spec.completion`: `candidates(list)` filters by prefix, `file` prints
+nothing (the shell falls back to filenames), and `none` or a `cli`-only verb
+prints nothing. The query reads the same registry table the shell verb route
+uses, assembles the registry only in this path, and never runs a guest
+command (`invoke_command`/`run_cli` are not called).
+
+Static generated completion files remain declined for the reason above.

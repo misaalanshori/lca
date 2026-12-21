@@ -1231,11 +1231,9 @@ lca cli-only-probe.probe echo hi # cli-spec names `cli-only-probe.probe`
 - **No generated shell completions for extension verbs.** `lca --help` and any
   static shell-completion script stay independent of what is installed
   (ADR-0044): neither lists extension verbs, and `lca <verb> --help` is the
-  only per-verb help page. A runtime completion query (`lca __complete
-  <line>`-style, reading the same registry table) is the named future route
-  for verb and argument completion; it would need a hidden entry point that
-  assembles the registry only when the shell asks, and the shell-side script
-  would call it instead of embedding extension names.
+  only per-verb help page. The runtime completion query below is the opt-in
+  route: a shell function calls it at completion time instead of embedding
+  installed names.
 - **Only what a shell can run.** A CLI call has no editor or session, so a
   `show-widget` effect prints to stdout (control characters neutralised) and
   `none` does nothing; `insert-text`, `submit-prompt`, `send-message`,
@@ -1243,8 +1241,69 @@ lca cli-only-probe.probe echo hi # cli-spec names `cli-only-probe.probe`
   telling you to run `/<name>` in the interface instead.
 - **Built-ins pay nothing.** A built-in subcommand (`lca config`, `lca ext
   list`, …) never assembles the extension registry; only the external-verb
-  path does. How an extension declares the command in the first place is in
+  path and the hidden completion query do. How an extension declares the
+  command in the first place is in
   [extension authoring](extension-authoring.md#other-worlds).
+
+### Shell completions via `lca __complete`
+
+`lca __complete` is a **hidden** runtime query (it never appears in
+`lca --help`) that answers shell completions from the same registry table on
+demand; no generated completion files or installed-verb lists are baked into
+the shell. The contract:
+
+- The words after `__complete` are the words typed after `lca`. The **last**
+  word is the current partial token; earlier words are the resolved context.
+  A trailing empty word (`lca __complete cli-probe.probe ""`) means "start of
+  the next argument"; no words means an empty first word.
+- **Stdout:** one candidate per line, sorted and deduplicated. Exit 0 even
+  when there are none; stderr is diagnostics only.
+- **First word (verb completion):** registered extension verbs starting with
+  the partial — `command`-world verbs, `cli`-only `cli-spec` verbs, and
+  provider identity exports. Static built-in subcommand names are not emitted
+  by the query (the shell completes its static built-in surface; built-in
+  flags/options are out of scope), and native bare built-in-slot names are
+  excluded because bare words are messages.
+- **Known verb (argument completion):** `command-spec.completion` decides:
+  `candidates(list)` prints matching candidates (prefix-filtered);
+  `file` prints nothing so the shell falls back to filenames; `none` and a
+  `cli`-only verb (which carries a hint only) print nothing. An unknown verb
+  or a non-verb context prints nothing. The query never runs a guest command
+  — it reads metadata fetched at registration.
+
+Bash example (install beside your existing completion setup; it completes
+extension verbs and their candidates, and falls back to filenames when the
+query returns nothing):
+
+```bash
+_lca_complete() {
+  local cur="${COMP_WORDS[COMP_CWORD]}"
+  local words=("${COMP_WORDS[@]:1:COMP_CWORD}")
+  mapfile -t COMPREPLY < <(command lca __complete "${words[@]}" 2>/dev/null)
+  if [ "${#COMPREPLY[@]}" -eq 0 ]; then
+    COMPREPLY=($(compgen -f -- "$cur"))
+  fi
+}
+complete -F _lca_complete lca
+```
+
+Zsh equivalent:
+
+```zsh
+#compdef lca
+_lca() {
+  local -a args reply
+  args=("${words[2,CURRENT]}")
+  reply=("${(@f)$(command lca __complete "${args[@]}" 2>/dev/null)}")
+  if (( ${#reply} )); then compadd -- "${reply[@]}"; else _files; fi
+}
+compdef _lca lca
+```
+
+The filename fallback in these snippets also applies to a `none` verb when
+the query returns nothing; drop the fallback if you want `none` to offer only
+explicit candidates. Built-in options and generated completion files are
+deliberately not provided (ADR-0044 annotation, 2026-12-21).
 
 ## Connect an editor with `lca acp`
 

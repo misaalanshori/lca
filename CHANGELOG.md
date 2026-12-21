@@ -7,6 +7,21 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Hidden runtime completion query `lca __complete`** (gh #171 slice 4). The
+  hidden subcommand answers shell completions from the assembled registry on
+  demand: a partial first word lists registered extension verbs (command-world,
+  `cli`-only `cli-spec` verbs, and provider identity exports; bare built-in-slot
+  names excluded), and a known verb completes its arguments from
+  `command-spec.completion` (`candidates(list)` prefix-filtered, `file` prints
+  nothing so the shell falls back to filenames, `none` and `cli`-only print
+  nothing). Output is one sorted, deduplicated candidate per line on stdout,
+  exit 0 even when empty, stderr diagnostics only; the query reads plan-time
+  metadata and never invokes a guest command. `lca --help` stays static and
+  `lca __complete` is hidden; built-ins still never assemble the registry.
+  Bash and zsh function examples are documented in `docs/usage.md`; the
+  ADR-0044 annotation records the implemented contract (generated static
+  completion files and built-in flag/option completion remain declined/out of
+  scope).
 - **CLI verbs for `cli`-only extensions and per-verb `--help`** (gh #171
   slice 3). `wit/world-cli.wit` gains the optional `lca:ext/cli-spec` export
   (`spec { name, hint, description: option<string> }`, `get-spec`) and its
@@ -19,8 +34,8 @@ Dates are UTC.
   with extra words or no `cli-spec`, `--help` stays an argv/argument word as
   before. The new `extensions/cli-only-probe` fixture pins the cli-only path.
   Completions decision recorded on ADR-0044 (2026-12-21): no generated static
-  shell completions or `lca --help` entries for extension verbs; a runtime
-  `lca __complete` query is the named future route.
+  shell completions or `lca --help` entries for extension verbs; the runtime
+  `lca __complete` query below is the opt-in route.
 - **Deterministic `batch` tool via `extensions/batch`** (gh #54 slice 1,
   option (b) of the codemode issue). One `tool`-world guest declaring
   `[capabilities.tools]` runs a JSON `calls` list (1-32, **sequential** in

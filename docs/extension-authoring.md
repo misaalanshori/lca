@@ -674,9 +674,13 @@ impl InvokeGuest for Deploy {
 ```
 
 Declaring a completion is worth doing: unlike before gh #123, the field now reaches
-the editor. `candidates` filters its own list by the typed prefix and names your
-extension as the row's provenance; `file` walks the workspace through the same walk
-the `@` trigger uses; an empty candidate list is legal and completes nothing.
+the editor **and** shell completion (`lca __complete`, gh #171 slice 4).
+`candidates` filters its own list by the typed prefix and names your extension as
+the row's provenance; for shell completion `candidates(list)` prints matching
+items one per line, `file` prints nothing (the shell falls back to filenames), and
+`none` prints nothing. `file` walks the workspace through the same walk the `@`
+trigger uses in the editor; an empty candidate list is legal and completes
+nothing.
 
 **The same command is also an `lca` subcommand (gh #171, slice 1).** Installing
 the extension registers the command under `<extension>.<name>` — the name the slash
@@ -750,8 +754,9 @@ panic. The `[capabilities.cli]` grant is checked **at link time**: a manifest th
 declares the `cli` world without it is refused at load, naming the capability,
 before the component is instantiated. The `env` capability is still the only source
 of environment variables inside the guest. Per-verb `--help` and a `cli`-only
-verb come from the optional `cli-spec` export below; completion of extension
-verbs is not generated (see [usage](usage.md#run-an-extension-command-from-the-shell)).
+verb come from the optional `cli-spec` export below; shell completion for
+extension verbs and their arguments comes from the runtime `lca __complete`
+query (see [usage](usage.md#shell-completions-via-lca-__complete)).
 
 **The optional `cli-spec` export: a verb for a `cli`-only extension (gh #171
 slice 3).** A component may also export `lca:ext/cli-spec` (the companion world
@@ -1565,7 +1570,7 @@ The practical constraint in 0.1 is that Rust has the most complete tooling. Go, 
 
 ## Per-extension knobs are config keys, not CLI flags
 
-An extension cannot add a `--flag` or a keybinding (ADR-0044, gh #79): the CLI surface and the keymap are static, so `--help`, completions, and startup order never depend on what is installed. A knob the extension needs is a typed config key through the normal settings process — documented in `docs/configuration.md`, visible in `/settings`, file over env over flag. An action it needs is a slash command (the `command` world), which is also an `lca <extension>.<command>` subcommand (`docs/extension-authoring.md#other-worlds`, gh #171), optionally with a `cli` world for real argv, stdio and exit status and the optional `cli-spec` export for per-verb `--help` or a `cli`-only verb. Static shell completions never include extension verbs; a runtime completion query is the named future route (ADR-0044 annotation, 2026-12-21). Ask for the key, not the flag.
+An extension cannot add a `--flag` or a keybinding (ADR-0044, gh #79): the CLI surface and the keymap are static, so `--help`, completions, and startup order never depend on what is installed. A knob the extension needs is a typed config key through the normal settings process — documented in `docs/configuration.md`, visible in `/settings`, file over env over flag. An action it needs is a slash command (the `command` world), which is also an `lca <extension>.<command>` subcommand (`docs/extension-authoring.md#other-worlds`, gh #171), optionally with a `cli` world for real argv, stdio and exit status and the optional `cli-spec` export for per-verb `--help` or a `cli`-only verb. Static generated shell completions never include extension verbs; the opt-in runtime query is implemented as `lca __complete` (ADR-0044 annotation, 2026-12-21), using the same `command-spec` completion metadata as the in-prompt editor. Ask for the key, not the flag.
 
 ## Common mistakes
 
