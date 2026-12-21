@@ -35,11 +35,13 @@ struct RefreshCap {
 
 impl RefreshCap {
     /// A cap holding an expired access token and a refresh token, so
-    /// `access_token` takes the refresh path.
-    fn expired(status: u16, body: &str) -> Self {
+    /// `access_token` takes the refresh path. The refresh token is unique per
+    /// row: the single flight is keyed by the credential (gh #650), and parallel
+    /// `cargo test` rows must not share one flight.
+    fn expired(name: &str, status: u16, body: &str) -> Self {
         let credentials = HashMap::from([
             ("access".to_string(), "stale-access".to_string()),
-            ("refresh".to_string(), "dead-refresh".to_string()),
+            ("refresh".to_string(), format!("dead-refresh-{name}")),
             // Expired ten seconds ago: inside the 60-second refresh window.
             ("expires".to_string(), "0".to_string()),
         ]);
@@ -130,7 +132,7 @@ const INVALID_GRANT: &str =
 // retrying a token that can never work.
 #[test]
 fn a_400_invalid_grant_purges_the_dead_tokens() {
-    let cap = RefreshCap::expired(400, INVALID_GRANT);
+    let cap = RefreshCap::expired("invalid-grant", 400, INVALID_GRANT);
     let err =
         lca_subscription::access_token(&cap, &spec()).expect_err("a rejected refresh is an error");
     assert!(!cap.has("refresh"), "the dead refresh token is gone");
@@ -152,6 +154,7 @@ fn a_400_invalid_grant_purges_the_dead_tokens() {
 #[test]
 fn a_400_with_another_error_keeps_the_credentials() {
     let cap = RefreshCap::expired(
+        "other-400",
         400,
         r#"{"error":"invalid_client","error_description":"unknown client"}"#,
     );
@@ -168,7 +171,7 @@ fn a_400_with_another_error_keeps_the_credentials() {
 // pre-existing behavior, which was right).
 #[test]
 fn a_401_still_purges() {
-    let cap = RefreshCap::expired(401, r#"{"error":"invalid_token"}"#);
+    let cap = RefreshCap::expired("401", 401, r#"{"error":"invalid_token"}"#);
     let _ = lca_subscription::access_token(&cap, &spec()).expect_err("error");
     assert!(!cap.has("refresh"), "401 purges as before");
     assert!(!cap.has("access"));
@@ -179,6 +182,7 @@ fn a_401_still_purges() {
 #[test]
 fn a_200_stores_the_new_tokens_and_purges_nothing() {
     let cap = RefreshCap::expired(
+        "200",
         200,
         r#"{"access_token":"fresh-access","refresh_token":"fresh-refresh","expires_in":3600}"#,
     );
@@ -197,7 +201,7 @@ fn a_200_stores_the_new_tokens_and_purges_nothing() {
 // over an outage.
 #[test]
 fn a_500_does_not_purge() {
-    let cap = RefreshCap::expired(500, "upstream exploded");
+    let cap = RefreshCap::expired("500", 500, "upstream exploded");
     let _ = lca_subscription::access_token(&cap, &spec()).expect_err("error");
     assert!(cap.has("refresh"), "an outage is not a credential verdict");
     assert!(cap.has("access"));
@@ -209,6 +213,7 @@ fn a_500_does_not_purge() {
 #[test]
 fn the_match_reads_the_error_field_not_the_text() {
     let cap = RefreshCap::expired(
+        "match-field",
         400,
         r#"{"error":"server_error","error_description":"this is not invalid_grant exactly"}"#,
     );
@@ -225,7 +230,7 @@ fn the_match_reads_the_error_field_not_the_text() {
 // one more failed call, versus a forced re-login.)
 #[test]
 fn an_unparseable_400_body_keeps_the_credentials() {
-    let cap = RefreshCap::expired(400, "<html>bad gateway</html>");
+    let cap = RefreshCap::expired("unparseable", 400, "<html>bad gateway</html>");
     let _ = lca_subscription::access_token(&cap, &spec()).expect_err("error");
     assert!(cap.has("refresh"), "an unreadable body is not a verdict");
 }
@@ -236,7 +241,7 @@ fn an_unparseable_400_body_keeps_the_credentials() {
 // narrow so an unrelated `invalid_request` cannot sign a user out.
 #[test]
 fn a_400_invalid_request_keeps_the_credentials() {
-    let cap = RefreshCap::expired(400, r#"{"error":"invalid_request"}"#);
+    let cap = RefreshCap::expired("invalid-request", 400, r#"{"error":"invalid_request"}"#);
     let _ = lca_subscription::access_token(&cap, &spec()).expect_err("error");
     assert!(
         cap.has("refresh"),

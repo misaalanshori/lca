@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use lca_protocol::ProviderCap;
+use sha2::{Digest, Sha256};
 
 use crate::IdentityFailure;
 use crate::credentials::{Credentials, RotationNotStored};
@@ -103,10 +104,39 @@ struct Flight {
     ready: Condvar,
 }
 
-/// The refresh currently in flight, per provider name. A `static` because the
+/// The refresh currently in flight, per credential. A `static` because the
 /// provider's capability views are per-instance objects over one shared
 /// credential store: two of them refreshing at once must still be one exchange.
-static FLIGHTS: Mutex<BTreeMap<&'static str, Arc<Flight>>> = Mutex::new(BTreeMap::new());
+///
+/// The key is the provider **and** a fingerprint of the credential being
+/// refreshed, not the provider alone: a process can hold two logins for one
+/// provider (two tests, or a future multi-account switch), and a refresh for
+/// one must never return the other's outcome (gh #650). The token is hashed so
+/// the process-global map never holds a live secret.
+static FLIGHTS: Mutex<BTreeMap<FlightKey, Arc<Flight>>> = Mutex::new(BTreeMap::new());
+
+/// One credential's flight key: the provider it belongs to plus a SHA-256
+/// fingerprint of the token being rotated (the refresh token, or the access
+/// token when there is nothing to refresh and no exchange can happen). Hashed,
+/// not a cheap hash, because a collision would merge two credentials' flights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct FlightKey {
+    provider: &'static str,
+    credential: [u8; 32],
+}
+
+impl FlightKey {
+    fn new(provider: &'static str, credential: &Credentials) -> Self {
+        let identity = credential.refresh_token().unwrap_or(&credential.access);
+        let digest = Sha256::digest(identity.as_bytes());
+        let mut fingerprint = [0u8; 32];
+        fingerprint.copy_from_slice(&digest);
+        Self {
+            provider,
+            credential: fingerprint,
+        }
+    }
+}
 
 /// Lock without panicking: poisoning is a previous holder's panic, and the map
 /// (or the slot) is still perfectly usable (S3: one poison-tolerant style).
@@ -116,28 +146,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Run `refresh` once for this provider name, or await the run already in
-/// flight (gh #633 §1).
+/// Run `refresh` once for this credential, or await the run already in flight
+/// (gh #633 §1, gh #650).
 ///
 /// Public because a provider that keeps its own refresh exchange (antigravity's
 /// Google token endpoint, kimi's backoff, anthropic's JSON body) still needs the
 /// same rotation guard: two concurrent refreshes of one single-use refresh token
-/// is the defect, wherever the exchange lives. The key is the provider name, so
-/// two providers never share a flight.
+/// is the defect, wherever the exchange lives. The key is the provider **and the
+/// credential** (a fingerprint of the token being refreshed), so two providers
+/// never share a flight and neither do two different logins under one provider.
 pub fn single_flight(
-    name: &'static str,
+    provider: &'static str,
+    credential: &Credentials,
     refresh: impl FnOnce() -> Result<String, IdentityFailure>,
 ) -> Result<String, IdentityFailure> {
+    let key = FlightKey::new(provider, credential);
     let (flight, leading) = {
         let mut flights = lock(&FLIGHTS);
-        match flights.get(name) {
+        match flights.get(&key) {
             Some(existing) => (Arc::clone(existing), false),
             None => {
                 let fresh = Arc::new(Flight {
                     outcome: Mutex::new(None),
                     ready: Condvar::new(),
                 });
-                flights.insert(name, Arc::clone(&fresh));
+                flights.insert(key, Arc::clone(&fresh));
                 (fresh, true)
             }
         }
@@ -155,10 +188,10 @@ pub fn single_flight(
         // have replaced it while we held it.
         let mut flights = lock(&FLIGHTS);
         if flights
-            .get(name)
+            .get(&key)
             .is_some_and(|current| Arc::ptr_eq(current, &flight))
         {
-            flights.remove(name);
+            flights.remove(&key);
         }
         return outcome;
     }
@@ -182,10 +215,13 @@ fn refresh_flight(
     spec: &OAuthSpec,
     force: bool,
 ) -> Result<String, IdentityFailure> {
-    single_flight(spec.name, || {
+    // Read once to identify the credential for the flight key (gh #650), then
+    // re-read inside the flight: another caller's refresh may have landed
+    // between the first read and this one, and a follower must not refresh
+    // again on a value it read before the rotation landed.
+    let current = Credentials::load(cap).ok_or_else(|| no_login(spec))?;
+    single_flight(spec.name, &current, || {
         let stored = Credentials::load(cap).ok_or_else(|| no_login(spec))?;
-        // Another caller's refresh may have landed between the read above the
-        // flight and this one: then there is nothing to do.
         if !force && stored.is_fresh() {
             return Ok(stored.access);
         }

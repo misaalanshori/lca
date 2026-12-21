@@ -12,7 +12,8 @@
 //!   a new access token with the old refresh token, or the old expiry.
 //!
 //! The rows below pin the replacement: a single record written in one step, a
-//! single-flight refresh keyed per provider, and a rotation whose write fails
+//! single-flight refresh keyed per credential (provider plus a fingerprint
+//! of the token being refreshed, gh #650), and a rotation whose write fails
 //! saying so instead of pretending it landed.
 //!
 //! Verifies: gh #633 §1.
@@ -73,11 +74,11 @@ impl FakeCap {
 
     /// A drawer holding the pre-record three-key shape, expired - the state a
     /// user upgrading into this release actually has.
-    fn with_legacy_login(self) -> Self {
+    fn with_legacy_login(self, refresh: &str) -> Self {
         {
             let mut drawer = self.credentials.lock().unwrap();
             drawer.insert("access".to_string(), "stale-access".to_string());
-            drawer.insert("refresh".to_string(), "R1".to_string());
+            drawer.insert("refresh".to_string(), refresh.to_string());
             drawer.insert("expires".to_string(), "0".to_string());
         }
         self
@@ -207,7 +208,7 @@ fn rotated(access: &str, refresh: Option<&str>) -> (u16, String) {
 fn two_concurrent_refreshes_produce_one_request() {
     let cap = Arc::new(
         FakeCap::new(vec![rotated("A2", Some("R2"))])
-            .with_legacy_login()
+            .with_legacy_login("R1-two-concurrent")
             .slow(std::time::Duration::from_millis(150)),
     );
     let spec = Arc::new(spec("codex"));
@@ -246,7 +247,7 @@ fn two_concurrent_refreshes_produce_one_request() {
 // could have observed is wholly-old or wholly-new.
 #[test]
 fn a_rotated_credential_is_never_read_half_updated() {
-    let cap = FakeCap::new(vec![rotated("A2", Some("R2"))]).with_legacy_login();
+    let cap = FakeCap::new(vec![rotated("A2", Some("R2"))]).with_legacy_login("R1-half-updated");
     let token =
         lca_subscription::access_token(&cap, &spec("codex")).expect("refreshed after rotation");
     assert_eq!(token, "A2");
@@ -314,7 +315,7 @@ fn a_rotated_credential_is_never_read_half_updated() {
 // the log.
 #[test]
 fn a_failed_store_write_does_not_silently_continue() {
-    let cap = FakeCap::failing_writes().with_legacy_login();
+    let cap = FakeCap::failing_writes().with_legacy_login("R1-failing-write");
     let err = lca_subscription::access_token(&cap, &spec("codex"))
         .expect_err("the rotation could not be stored, so the call cannot succeed");
     let text = err.0.clone();
@@ -369,7 +370,7 @@ fn a_401_refreshes_once_and_retries_the_request() {
         let mut drawer = cap.credentials.lock().unwrap();
         drawer.insert(
             "session".to_string(),
-            r#"{"access":"A1","refresh":"R1","expires_at":99999999999}"#.to_string(),
+            r#"{"access":"A1","refresh":"R1-401-retry","expires_at":99999999999}"#.to_string(),
         );
     }
     let spec = spec("codex");
@@ -410,13 +411,13 @@ fn a_401_refreshes_once_and_retries_the_request() {
 // what made kimi-coding re-POST a consumed token and log the user out.
 #[test]
 fn a_refresh_that_omits_the_refresh_token_keeps_the_stored_one() {
-    let cap = FakeCap::new(vec![rotated("A2", None)]).with_legacy_login();
+    let cap = FakeCap::new(vec![rotated("A2", None)]).with_legacy_login("R1-omit-refresh");
     let token = lca_subscription::access_token(&cap, &spec("codex")).expect("refreshed");
     assert_eq!(token, "A2");
     let stored = Credentials::load(&cap).expect("record");
     assert_eq!(
         stored.refresh.as_deref(),
-        Some("R1"),
+        Some("R1-omit-refresh"),
         "the old refresh token is still the only one the server knows"
     );
 }
@@ -426,7 +427,7 @@ fn a_refresh_that_omits_the_refresh_token_keeps_the_stored_one() {
 // a rotation guard rather than a rate limit.
 #[test]
 fn a_caller_after_the_flight_reads_the_store_instead_of_refreshing() {
-    let cap = FakeCap::new(vec![rotated("A2", Some("R2"))]).with_legacy_login();
+    let cap = FakeCap::new(vec![rotated("A2", Some("R2"))]).with_legacy_login("R1-after-flight");
     let spec = spec("codex");
     assert_eq!(
         lca_subscription::access_token(&cap, &spec).expect("first"),

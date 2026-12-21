@@ -11,7 +11,7 @@ use common::{mock_server, sandbox};
 fn live_cap(mock: &common::Mock, name: &str) -> Arc<lca_tools::Capabilities> {
     let cap = sandbox("kimi-coding", name, mock, kimi_coding::manifest_grants());
     cap.credentials_set("access", "kimi-live").expect("seed");
-    cap.credentials_set("refresh", "kimi-live-refresh")
+    cap.credentials_set("refresh", &format!("kimi-live-refresh-{name}"))
         .expect("seed");
     cap.credentials_set("expires", &format!("{}", u64::MAX - 60))
         .expect("seed");

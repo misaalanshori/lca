@@ -41,9 +41,11 @@ works.
 **once**, however many calls see it as stale. The credential is stored as one
 record (`Credentials { access, refresh, expires_at }` under one key), so a reader
 can never pair a new access token with the refresh token it replaced, and the
-exchange itself is single-flighted per provider name: the second caller awaits
-the first's result instead of replaying a refresh token the authorization server
-has already spent. That race is not theoretical - a status-line usage probe and
+exchange itself is single-flighted per credential (provider name plus a
+fingerprint of the token being refreshed): the second caller for the same login
+awaits the first's result instead of replaying a refresh token the authorization
+server has already spent, while two different logins in one process never share
+a flight (gh #650). That race is not theoretical - a status-line usage probe and
 a turn starting together was enough to trigger OAuth 2.1 reuse detection and log
 the user out mid-turn. A refresh reply that omits a new `refresh_token` keeps the
 stored one (RFC 6749 §6). A refresh that rotates the token but cannot save the

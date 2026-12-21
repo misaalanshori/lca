@@ -364,7 +364,7 @@ fn an_expired_token_refreshes_before_the_next_call() {
     let mock = mock_server();
     let cap = sandbox("refresh", &mock);
     cap.credentials_set("access", "stale-access").expect("seed");
-    cap.credentials_set("refresh", "mock-refresh")
+    cap.credentials_set("refresh", "expired-refresh-seed")
         .expect("seed");
     cap.credentials_set("expires", "1").expect("seed"); // long expired
     cap.credentials_set("project", "p").expect("seed");
@@ -375,7 +375,7 @@ fn an_expired_token_refreshes_before_the_next_call() {
     // The refresh body is the only one that carries a refresh_token.
     let refreshes = requests_of(&mock, "refresh_token");
     assert_eq!(refreshes.len(), 1, "one refresh: {refreshes:?}");
-    assert!(refreshes[0].contains("mock-refresh"));
+    assert!(refreshes[0].contains("expired-refresh-seed"));
     // The refreshed access replaced the stale one (gh #633 §1: the record).
     let record = record(&cap).expect("the record");
     assert_eq!(record.access, "mock-access");
@@ -671,7 +671,7 @@ fn a_revoked_refresh_token_ends_the_login_and_asks_again() {
     let cap = sandbox("revoked-grant", &mock);
     lca_subscription::Credentials {
         access: "stale-access".to_string(),
-        refresh: Some("revoked-refresh".to_string()),
+        refresh: Some("revoked-grant-refresh-seed".to_string()),
         // Expired, so the next call refreshes (and meets the revocation).
         expires_at: 1,
         ..Default::default()
@@ -709,7 +709,7 @@ fn a_revoked_refresh_token_ends_the_login_and_asks_again() {
     let cap = sandbox("transient-400", &mock);
     lca_subscription::Credentials {
         access: "stale-access".to_string(),
-        refresh: Some("still-good-refresh".to_string()),
+        refresh: Some("transient-400-refresh-seed".to_string()),
         expires_at: 1,
         ..Default::default()
     }
@@ -806,7 +806,7 @@ fn a_401_refreshes_and_retries_the_request() {
     let cap = sandbox("retry-401", &mock);
     cap.credentials_set("access", "revoked-access")
         .expect("seed");
-    cap.credentials_set("refresh", "revoked-refresh")
+    cap.credentials_set("refresh", "retry-401-refresh-seed")
         .expect("seed");
     cap.credentials_set("expires", &format!("{}", u64::MAX - 60))
         .expect("seed");
@@ -858,7 +858,7 @@ fn a_second_401_asks_the_user_to_sign_in_again_and_keeps_the_credential() {
     let cap = sandbox("retry-401-twice", &mock);
     cap.credentials_set("access", "revoked-access")
         .expect("seed");
-    cap.credentials_set("refresh", "revoked-refresh")
+    cap.credentials_set("refresh", "retry-twice-refresh-seed")
         .expect("seed");
     cap.credentials_set("expires", &format!("{}", u64::MAX - 60))
         .expect("seed");

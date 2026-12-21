@@ -285,14 +285,16 @@ fn no_login() -> IdentityFailure {
     IdentityFailure("no Antigravity login yet; run /login antigravity".to_string())
 }
 
-/// One refresh per provider at a time (gh #633 §1): concurrent callers share
-/// the winner's result instead of replaying a consumed refresh token against
-/// Google's rotation.
+/// One refresh per credential at a time (gh #633 §1, gh #650): concurrent
+/// callers for the same login share the winner's result instead of replaying a
+/// consumed refresh token against Google's rotation, while two different logins
+/// in one process never share a flight.
 fn refresh_flight(cap: &dyn ProviderCap, force: bool) -> Result<String, IdentityFailure> {
+    let current = Credentials::load(cap).ok_or_else(no_login)?;
     // The flight speaks the kit's error type; this crate has its own (it banks
     // `IdentityFailure` as a public shape). One conversion at the seam, rather
     // than a second implementation of the guard.
-    let outcome = single_flight("antigravity", || {
+    let outcome = single_flight("antigravity", &current, || {
         let stored = Credentials::load(cap)
             .ok_or_else(|| lca_subscription::IdentityFailure(no_login().0))?;
         if !force && stored.is_fresh() {

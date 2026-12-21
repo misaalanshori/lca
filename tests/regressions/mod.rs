@@ -379,3 +379,9 @@ fn collect_sources(root: &std::path::Path, rel: &str, out: &mut Vec<(String, Str
         collect_sources(root, &child, out);
     }
 }
+
+// Gh #650: the single flight is keyed by the credential (provider plus a
+// fingerprint of the token being refreshed), not the provider alone, so two
+// logins in one process never join each other's outcome.
+#[path = "650-single-flight-key-is-the-credential.rs"]
+mod single_flight_key_is_the_credential;

@@ -12,7 +12,7 @@ use common::{mock_server, sandbox};
 fn live_cap(mock: &common::Mock, name: &str) -> Arc<lca_tools::Capabilities> {
     let cap = sandbox("anthropic", name, mock, anthropic::manifest_grants());
     cap.credentials_set("access", "live-access").expect("seed");
-    cap.credentials_set("refresh", "live-refresh")
+    cap.credentials_set("refresh", &format!("live-refresh-{name}"))
         .expect("seed");
     cap.credentials_set("expires", &format!("{}", u64::MAX - 60))
         .expect("seed");

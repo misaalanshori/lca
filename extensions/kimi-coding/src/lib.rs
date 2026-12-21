@@ -219,10 +219,13 @@ fn no_login() -> IdentityFailure {
     IdentityFailure("no kimi-coding login yet; run /login kimi-coding".to_string())
 }
 
-/// One refresh per provider at a time (gh #633 §1): the second concurrent
-/// caller awaits the first's result instead of replaying a consumed token.
+/// One refresh per credential at a time (gh #633 §1, gh #650): the second
+/// concurrent caller for the same login awaits the first's result instead of
+/// replaying a consumed token, while two different logins in one process never
+/// share a flight.
 fn refresh_flight(cap: &dyn ProviderCap, force: bool) -> Result<String, IdentityFailure> {
-    single_flight("kimi-coding", || {
+    let current = Credentials::load(cap).ok_or_else(no_login)?;
+    single_flight("kimi-coding", &current, || {
         let stored = Credentials::load(cap).ok_or_else(no_login)?;
         if !force && stored.is_fresh() {
             return Ok(stored.access);
