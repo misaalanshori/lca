@@ -1,0 +1,41 @@
+[package]
+name = "batch"
+description = "Runs a JSON list of tool calls in one round and returns a filtered, budgeted summary (gh #54)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+lca-protocol = { path = "../../crates/lca-protocol" }
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+lca-ext-abi = { path = "../../crates/lca-ext-abi" }
+lca-permissions = { path = "../../crates/lca-permissions" }
+lca-tools = { path = "../../crates/lca-tools" }
+tokio.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen = "0.41"
+
+[dev-dependencies]
+lca-core = { path = "../../crates/lca-core" }
+lca-ext-abi = { path = "../../crates/lca-ext-abi" }
+lca-ext-host = { path = "../../crates/lca-ext-host" }
+lca-permissions = { path = "../../crates/lca-permissions" }
+lca-protocol = { path = "../../crates/lca-protocol" }
+lca-session = { path = "../../crates/lca-session" }
+lca-testkit = { path = "../../crates/lca-testkit" }
+lca-tools = { path = "../../crates/lca-tools" }
+proptest.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

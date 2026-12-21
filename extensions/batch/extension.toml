@@ -1,0 +1,9 @@
+name = "batch"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["tool"]
+description = "Runs a JSON list of tool calls in one round and returns a filtered, budgeted summary (gh #54)."
+license = "Apache-2.0"
+
+[capabilities.tools]
+reason = "Runs the listed tool calls through the host's tools orchestrator."

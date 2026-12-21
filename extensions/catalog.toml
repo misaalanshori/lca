@@ -119,6 +119,15 @@ oci_ref = "ghcr.io/misaalanshori/lca/patch:abi-0.7"
 capabilities = ["fs"]
 
 [[extension]]
+name = "batch"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Runs a JSON list of tool calls in one round and returns a filtered, budgeted summary."
+oci_ref = "ghcr.io/misaalanshori/lca/batch:abi-0.7"
+capabilities = ["tools"]
+
+[[extension]]
 name = "revert"
 version = "0.1.0"
 abi = "0.7"

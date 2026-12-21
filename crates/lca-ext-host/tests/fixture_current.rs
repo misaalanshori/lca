@@ -244,6 +244,20 @@ const PROBES: &[Probe] = &[
         fuel: 3412733,
     },
     Probe {
+        // Gh #54 slice 1: the deterministic batch tool's committed component.
+        // With no turn's tools surface installed, the canonical call's nested
+        // `read` answers the host's deterministic refusal, which the batch
+        // summaries wrap in one error section without touching the disk.
+        extension: "batch",
+        fixture: "component.wasm",
+        world: "tool",
+        call: "execute one call to read with no tools surface installed (the nested error summary)",
+        settings: &[],
+        // Measured 2026-12-21 on this 4-core x86_64 box, first pin.
+        digest: "750ae1b7b94ffcf2eaa93dc872098224207f56eaf6d5634996d3c2c7c5dd9f1d",
+        fuel: 19508,
+    },
+    Probe {
         extension: "codex",
         fixture: "component.wasm",
         world: "provider",
@@ -793,6 +807,8 @@ fn call_once(
                     "patch_text": "*** Begin Patch\n*** Update File: probe.txt\n@@\n-alpha\n+alpha\n*** End Patch"
                 })
                 .to_string()
+            } else if probe.extension == "batch" {
+                r#"{"calls":[{"tool":"read","arguments":{"path":"probe.txt"}}]}"#.to_string()
             } else if probe.extension == "webkanban" || probe.extension == "session-query" {
                 r#"{"action":"list"}"#.to_string()
             } else {
