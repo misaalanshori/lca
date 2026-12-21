@@ -28,6 +28,11 @@ pub mod cli {
     wasmtime::component::bindgen!({ path: "../../wit", world: "cli" });
 }
 
+/// The optional `cli-spec` export companion world (gh #171 slice 3).
+pub mod cli_verb {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "cli-verb" });
+}
+
 /// The `session-control` world (gh #135): the opt-in session-control marker.
 pub mod session_control {
     wasmtime::component::bindgen!({ path: "../../wit", world: "session-control" });

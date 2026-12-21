@@ -6,8 +6,8 @@ use std::pin::Pin;
 
 use crate::{DeliveryMode, World};
 use lca_protocol::{
-    ChatMessage, CommandEffect, CommandSpec, CompactVerdict, CompletionRequest, DispatchError,
-    EventSink, HookAction, IdentityOutcome, LoginAnswer, LoginOption, ModelInfo,
+    ChatMessage, CliSpec, CommandEffect, CommandSpec, CompactVerdict, CompletionRequest,
+    DispatchError, EventSink, HookAction, IdentityOutcome, LoginAnswer, LoginOption, ModelInfo,
     PostToolObservation, Record, SettleDecision, StreamGuardVerdict, ToolCall, ToolCallPatch,
     ToolResult, ToolResultPatch, ToolSpec, TrustVote, Usage,
 };
@@ -75,6 +75,14 @@ pub trait ExtensionDispatch: Send + Sync {
             extension: self.name().to_string(),
             world: "cli",
         })
+    }
+
+    /// The optional CLI verb declaration (`cli-spec` export, gh #171 slice
+    /// 3): `None` when the guest exports no `lca:ext/cli-spec` interface (a
+    /// slice-2 `cli` guest, or any non-cli handle). Default `Ok(None)`, so a
+    /// handle that never opts in loads and registers exactly as before.
+    fn cli_spec(&self) -> Result<Option<CliSpec>, DispatchError> {
+        Ok(None)
     }
 
     /// Reserved built-in slash slots this handle fills (SRDD's

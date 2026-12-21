@@ -113,6 +113,17 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
             .map_err(|err| to_dispatch(err, self.name()))
     }
 
+    fn cli_spec(&self) -> Result<Option<lca_protocol::CliSpec>, DispatchError> {
+        if !self.worlds().contains(&World::Cli) {
+            return Err(DispatchError::MissingWorld {
+                extension: self.name().to_string(),
+                world: "cli",
+            });
+        }
+        self.blocking(crate::cli::cli_spec_work)
+            .map_err(|err| to_dispatch(err, self.name()))
+    }
+
     fn run_cli(&self, argv: &[String]) -> Result<i32, DispatchError> {
         if !self.worlds().contains(&World::Cli) {
             return Err(DispatchError::MissingWorld {

@@ -303,6 +303,19 @@ const PROBES: &[Probe] = &[
         fuel: 2065,
     },
     Probe {
+        // Gh #171 slice 3: a cli-only extension (no `command` world) whose
+        // verb comes from the optional `cli-spec` export. `quiet` exits 0
+        // without writing to the inherited stdio.
+        extension: "cli-only-probe",
+        fixture: "component.wasm",
+        world: "cli",
+        call: "run_cli(argv=[cli-only-probe.probe, quiet]) - a clean exit 0 with no output",
+        settings: &[],
+        // Measured 2026-12-21 on this 4-core x86_64 box, first pin.
+        digest: "804cb8b0d0ccd96791ae5eed231de68f307bffbdf3522e93d8bc0ec856db38de",
+        fuel: 2044,
+    },
+    Probe {
         // Gh #193: the claude-plugins command world with no registered
         // catalogs yet - `/claude-plugins list` answers the empty-registry
         // notice without touching the network.
@@ -862,7 +875,7 @@ fn call_once(
             format!("{action:?}")
         }
         "cli" => {
-            let argv = vec!["cli-probe.probe".to_string(), "quiet".to_string()];
+            let argv = vec![format!("{}.probe", probe.extension), "quiet".to_string()];
             let code = handle
                 .run_cli(&argv)
                 .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));

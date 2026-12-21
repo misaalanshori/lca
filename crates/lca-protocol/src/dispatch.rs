@@ -20,6 +20,19 @@ pub struct CommandSpec {
     pub extras: BTreeMap<String, String>,
 }
 
+/// The optional verb declaration a `cli` guest exports (`lca:ext/cli-spec`,
+/// gh #171 slice 3): the leaf name for a `cli`-only extension, plus the hint
+/// and one-line description per-verb `--help` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliSpec {
+    /// The verb leaf without `<extension>.`; the host namespaces it.
+    pub name: String,
+    /// Argument hint shown in usage (`lca <verb> <hint>`).
+    pub hint: String,
+    /// One-line description shown under the usage line, when present.
+    pub description: Option<String>,
+}
+
 /// How the editor completes a command's argument (gh #123).
 ///
 /// **A typed variant, not a string.** The string it replaced (`"none"`,

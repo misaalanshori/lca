@@ -101,6 +101,7 @@ pub(super) struct InstanceCache {
     hooks_cache: Option<(Store<HostState>, lca_ext_abi::host::hooks_cache::HooksCache)>,
     hooks_trust: Option<(Store<HostState>, lca_ext_abi::host::hooks_trust::HooksTrust)>,
     serve_http: Option<(Store<HostState>, lca_ext_abi::host::serve_http::ServeHttp)>,
+    cli_spec: Option<(Store<HostState>, lca_ext_abi::host::cli_verb::CliVerb)>,
 }
 
 impl InstanceCache {
@@ -173,6 +174,14 @@ impl Inner {
         command,
         lca_ext_abi::host::command::Command,
         CallError::InvalidArguments("no command world".into())
+    );
+    cached_world!(
+        cli_spec,
+        checkout_cli_spec,
+        checkin_cli_spec,
+        cli_spec,
+        lca_ext_abi::host::cli_verb::CliVerb,
+        CallError::InvalidArguments("no cli-spec export".into())
     );
     cached_world!(
         hooks,

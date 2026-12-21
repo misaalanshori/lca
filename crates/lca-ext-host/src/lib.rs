@@ -450,6 +450,10 @@ struct Inner {
     /// The `cli` world (gh #171): instantiated when the manifest declares it
     /// and grants `[capabilities.cli]`, so a CLI verb runs it as a WASI command.
     cli: Option<lca_ext_abi::host::cli::CliPre<HostState>>,
+    /// The optional `cli-spec` export's pre-instance (gh #171 slice 3):
+    /// present only when the component exports `lca:ext/cli-spec`, so a
+    /// slice-2 `cli` guest that exports only `wasi:cli/run` keeps loading.
+    cli_spec: Option<lca_ext_abi::host::cli_verb::CliVerbPre<HostState>>,
     hooks: Option<lca_ext_abi::host::hooks::HooksPre<HostState>>,
     provider: Option<ProviderPre<HostState>>,
     compaction: Option<CompactionPre<HostState>>,

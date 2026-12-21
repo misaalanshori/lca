@@ -1,0 +1,9 @@
+name = "cli-only-probe"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["cli"]
+description = "CLI-only probe: declares a verb through cli-spec with no command world."
+license = "Apache-2.0"
+
+[capabilities.cli]
+reason = "Runs the CLI-only probe's argv, stdin and exit-status checks."

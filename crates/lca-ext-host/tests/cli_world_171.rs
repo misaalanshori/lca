@@ -170,3 +170,52 @@ fn the_command_world_still_answers_when_the_cli_world_is_declared() {
         )]
     );
 }
+
+/// The `cli-probe` component frozen before gh #171 slice 3 added the optional
+/// `cli-spec` export.
+const PRE_CLI_SPEC: &[u8] = include_bytes!("../../../tests/data/pre-cli-spec/cli-probe.wasm");
+
+// Verifies: gh #171 slice 3 - the optional `cli-spec` export is read from the
+// current guest, and a slice-2 `cli` guest built before it existed still loads
+// and runs with no spec (so the new export is genuinely optional at load).
+#[test]
+fn a_slice_two_cli_guest_without_the_spec_export_still_loads_and_runs() {
+    let mut host = ExtHost::new(limits(), env("pre-cli-spec"));
+    let old = host
+        .load(PRE_CLI_SPEC, MANIFEST)
+        .expect("the slice-2 component still links");
+    assert_eq!(
+        old.cli_spec().expect("no transport error"),
+        None,
+        "a guest without the cli-spec export reports no spec"
+    );
+    assert_eq!(
+        old.run_cli(&["cli-probe.probe".to_string(), "quiet".to_string()])
+            .expect("the old cli guest still runs"),
+        0
+    );
+    let plan = old
+        .invoke_command("probe", "")
+        .expect("and its command world still answers");
+    assert_eq!(
+        plan,
+        vec![CommandEffect::ShowWidget(
+            "cli-probe command world (interactive route)".to_string()
+        )]
+    );
+
+    let mut host = ExtHost::new(limits(), env("with-cli-spec"));
+    let new = host.load(FIXTURE, MANIFEST).expect("the probe loads");
+    let spec = new
+        .cli_spec()
+        .expect("the spec export is readable")
+        .expect("the fixture exports cli-spec");
+    assert_eq!(spec.name, "probe");
+    assert_eq!(spec.hint, "echo|stdin|exit N|fail|trap");
+    assert!(
+        spec.description
+            .as_deref()
+            .is_some_and(|text| text.contains("CLI delegation probe")),
+        "the description crosses: {spec:?}"
+    );
+}

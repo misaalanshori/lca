@@ -64,6 +64,31 @@ pub(crate) fn cli_run_work(inner: &Inner, argv: &[String]) -> Result<i32, CallEr
     }
 }
 
+/// The optional `cli-spec` export's component export name (gh #171 slice 3).
+/// Presence of this export is what makes a slice-2 guest load unchanged: the
+/// host probes it before building a typed pre for the companion world.
+pub(crate) const CLI_SPEC_EXPORT: &str = "lca:ext/cli-spec@0.7.0";
+
+/// Read the optional `cli-spec` export (`lca:ext/cli-spec`, gh #171 slice 3).
+/// `Ok(None)` when the component does not export it; a malformed/trapping
+/// guest is the usual call error.
+pub(crate) fn cli_spec_work(inner: &Inner) -> Result<Option<lca_protocol::CliSpec>, CallError> {
+    if inner.cli_spec.is_none() {
+        return Ok(None);
+    }
+    let (mut store, instance) = inner.checkout_cli_spec(CallKind::OutOfTurn)?;
+    let spec = instance
+        .lca_ext_cli_spec()
+        .call_get_spec(&mut store)
+        .map_err(|err| inner.classify(err))?;
+    inner.checkin_cli_spec(store, instance);
+    Ok(Some(lca_protocol::CliSpec {
+        name: spec.name,
+        hint: spec.hint,
+        description: spec.description,
+    }))
+}
+
 /// The code a guest asked `wasi:cli/exit` for, when that is why the call
 /// ended. wasmtime-wasi reports it as an `I32Exit` error (possibly wrapped in
 /// context), so the chain is walked rather than downcasting only the top.

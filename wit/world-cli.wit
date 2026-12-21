@@ -40,3 +40,34 @@ world cli {
   import wasi:io/streams@0.2.12;
   export wasi:cli/run@0.2.12;
 }
+
+/// The optional `cli-spec` export (gh #171 slice 3): a `cli` guest that also
+/// exports this interface declares a verb name, an argument hint, and a
+/// one-line description, so a manifest with `worlds = ["cli"]` alone can
+/// register a CLI verb and answer per-verb `--help` without a `command` world.
+///
+/// It is **optional at load**: `world cli` above is unchanged, so a slice-2
+/// `cli` guest that exports only `wasi:cli/run` keeps loading and running.
+/// A Rust guest opts in by generating this companion world alongside `cli`;
+/// the manifest still declares only `cli` (the `cli` capability covers it).
+interface cli-spec {
+  /// The verb declaration a `cli` guest may export.
+  record spec {
+    /// The verb leaf: the host namespaces it as `<extension>.<name>`.
+    name: string,
+    /// The argument hint shown in per-verb `--help` usage.
+    hint: string,
+    /// A one-line description shown under the usage line, when present.
+    description: option<string>,
+  }
+
+  /// Read the guest's CLI verb declaration once, at registration time.
+  get-spec: func() -> spec;
+}
+
+/// The optional companion world for the `cli-spec` export. Generate this
+/// world in the same crate (and component) as `world cli`; it is not a
+/// manifest `worlds` entry - declaring `cli` covers it.
+world cli-verb {
+  export cli-spec;
+}

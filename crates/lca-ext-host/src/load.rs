@@ -328,6 +328,23 @@ impl ExtHost {
             .contains(&lca_ext_abi::World::Cli)
             .then(|| lca_ext_abi::host::cli::CliPre::new(pre.clone()).map_err(LoadError::link))
             .transpose()?;
+        // Gh #171 slice 3: the `cli-spec` export is optional at load. A
+        // slice-2 `cli` guest exports only `wasi:cli/run`, so the companion
+        // world's pre is built only when the component actually exports the
+        // interface (checked on the component type, not assumed).
+        let cli_spec = declared
+            .contains(&lca_ext_abi::World::Cli)
+            .then(|| {
+                component
+                    .get_export_index(None, crate::cli::CLI_SPEC_EXPORT)
+                    .map(|_| {
+                        lca_ext_abi::host::cli_verb::CliVerbPre::new(pre.clone())
+                            .map_err(LoadError::link)
+                    })
+                    .transpose()
+            })
+            .transpose()?
+            .flatten();
         let provider = declares_provider
             .then(|| ProviderPre::new(pre.clone()).map_err(LoadError::link))
             .transpose()?;
@@ -379,6 +396,7 @@ impl ExtHost {
                 tool_catalog,
                 command,
                 cli,
+                cli_spec,
                 hooks,
                 provider,
                 compaction,

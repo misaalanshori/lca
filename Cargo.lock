@@ -360,6 +360,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cli-only-probe"
+version = "0.7.0"
+dependencies = [
+ "lca-protocol",
+ "wit-bindgen 0.41.0",
+]
+
+[[package]]
 name = "cli-probe"
 version = "0.7.0"
 dependencies = [

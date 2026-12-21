@@ -44,6 +44,19 @@ pub fn command_leaf() -> lca_protocol::CommandSpec {
     }
 }
 
+/// The optional `cli-spec` export's declaration (gh #171 slice 3): the verb
+/// leaf (`cli-probe.probe`) and the hint/description per-verb `--help` prints.
+#[must_use]
+pub fn cli_spec() -> lca_protocol::CliSpec {
+    lca_protocol::CliSpec {
+        name: "probe".to_string(),
+        hint: "echo|stdin|exit N|fail|trap".to_string(),
+        description: Some(
+            "CLI delegation probe: echoes argv and stdin, and chooses its exit status.".to_string(),
+        ),
+    }
+}
+
 /// The `command` world's answer to every slash invocation. Deliberately
 /// different from anything the `cli` world prints: the CLI dispatch test
 /// asserts the `cli` world won, and a slash `/cli-probe.probe` still says
