@@ -180,6 +180,7 @@ fn shipped_catalog_parses_with_every_row_loadable() {
         "openai-compatible",
         "anthropic",
         "antigravity",
+        "claude-plugins",
         "codex",
         "github-copilot",
         "grok",

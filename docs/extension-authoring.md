@@ -1056,6 +1056,48 @@ lca::host::state::write("ta.last.none", now.to_string().as_bytes())?;
 
 The full source, the notice formats and the rows live in `extensions/time-aware` (`docs/usage.md` describes what a user sees). Named not in this slice: local timezones, a configurable format, and model-behaviour experiments.
 
+## Claude Code plugin catalogs (gh #193): `claude-plugins`
+
+The `claude-plugins` extension is the worked example of a `command` guest that
+uses the additive `net` import, `fs` scopes and off-loop dialogs together:
+
+```toml
+name = "claude-plugins"
+worlds = ["command"]
+[capabilities.fs]
+workspace = "read-write"
+private = "read-write"
+[capabilities.net]
+hosts = ["api.github.com", "raw.githubusercontent.com"]
+```
+
+Its `get-spec` returns `name = "claude-plugins"`, a candidate list
+(`add`, `list`, `install`, `remove`) and `extras = [("dialogs", "true")]`, so
+the interface invokes the leaf on a worker thread while the confirm modal is
+answered. `run(argument)` routes `add <github-url>`, `list`, `install <plugin>`
+and `remove <plugin>` over the same pure logic the unit rows drive. Fetching
+uses `lca::host::net::request` — the manifest's `net` grant holds the GitHub
+hosts; the loopback mirror form is exercised with a test manifest that adds
+`[capabilities.net-local] addresses = ["127.0.0.1"]`, because `net` never
+reaches loopback and a command-world request is denied rather than prompted
+when unmatched. Installed files go through `lca::host::fs` (`workspace` for
+`.lca/skills/<plugin>-<skill>/SKILL.md` and `.lca/mcp.json`; `private` for
+`installed_plugins.json`), and the preview crosses `ui-dialogs.confirm`.
+
+Everything fetched is validated in memory before any write: the marketplace
+and `.mcp.json` must parse, plugin source paths must stay relative inside the
+catalog repository, names are `[A-Za-z0-9_-]` up to 64 characters, existing
+skill files and MCP server names collide by name, and a failed write rolls
+back the earlier writes. The `.mcp.json` merge splices only the new member text
+into the existing document so unrelated entries and keys keep their exact
+bytes. Bounds (1 MiB per response, 256 KiB per skill, 512 KiB manifest,
+16/256/64/32 counts) are named in refusals. Not this slice, stated plainly:
+hooks/commands/agents of a Claude plugin, companion files under a skill
+directory, git-URL or object plugin sources, non-GitHub forges, user-global
+`~/.lca` installs, and catalog removal. The command's host alias
+`/claude-plugins` is registered in `crates/lca-cli/src/tui/commands.rs` beside
+`/revert` and `/diff`.
+
 ## Markdown transforms
 
 The markdown pipeline takes an ordered list of pre-parse transforms (gh #12): pi's `registerMarkdownTransformer`. Each transform sees the raw source and a small context (whose markdown it is, whether the message is streaming, the available width) and returns the source the parser sees next. Transforms run in registration order; a transform that panics behaves as identity, so a hostile transform cannot break the render.

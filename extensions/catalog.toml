@@ -146,6 +146,15 @@ oci_ref = "ghcr.io/misaalanshori/lca/time-aware:abi-0.7"
 capabilities = []
 
 [[extension]]
+name = "claude-plugins"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Ingests Claude Code plugin catalogs: extracts skills into .lca/skills and merges MCP servers into .lca/mcp.json."
+oci_ref = "ghcr.io/misaalanshori/lca/claude-plugins:abi-0.7"
+capabilities = ["fs", "net"]
+
+[[extension]]
 name = "skills"
 version = "1.0.0"
 abi = "0.7"

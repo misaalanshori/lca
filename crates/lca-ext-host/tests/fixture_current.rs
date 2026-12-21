@@ -289,6 +289,18 @@ const PROBES: &[Probe] = &[
         fuel: 2065,
     },
     Probe {
+        // Gh #193: the claude-plugins command world with no registered
+        // catalogs yet - `/claude-plugins list` answers the empty-registry
+        // notice without touching the network.
+        extension: "claude-plugins",
+        fixture: "component.wasm",
+        world: "command",
+        call: "run(\"list\") with no catalogs registered",
+        settings: &[],
+        digest: "b6db9c1c4287aaea6766f49e33fdbd060cf3586d181af825f86bf19bb18d0b42",
+        fuel: 1904,
+    },
+    Probe {
         // Gh #354: the command world's first committed component. With no feed
         // installed the call answers the empty-session notice - the one path that
         // needs neither a model nor a clock, which is what makes a command probe
@@ -844,6 +856,7 @@ fn call_once(
             // A command probe's argument is its canonical call: `handoff` answers
             // with no feed installed, `formatter` flips its switch.
             let (command, argument) = match probe.extension {
+                "claude-plugins" => ("claude-plugins", "list"),
                 "formatter" => ("formatter", "off"),
                 "revert" => ("revert", "diff"),
                 "session-control-probe" => ("probe", "info"),

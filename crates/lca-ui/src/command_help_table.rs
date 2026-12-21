@@ -55,6 +55,9 @@ pub(crate) fn command_help(command: &str) -> &'static str {
         "/settings" => "show the merged configuration and where each value came from",
         "/session" => "show this session's tokens, cache, and cost",
         "/diff" => "show the unified diff of workspace changes since the session start snapshot",
+        "/claude-plugins" => {
+            "ingest Claude Code plugin catalogs: add/list/install/remove (skills + MCP servers)"
+        }
         "/revert" => {
             "restore workspace changes from a snapshot (latest turn, session start, or picked files)"
         }

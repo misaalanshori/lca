@@ -34,8 +34,10 @@ impl Ui {
         // because they may open host dialogs. The registry records the
         // declaration; the `/revert` alias shares the revert command's leaf.
         let mut dialog_commands = self.registry().dialog_commands();
-        if dialog_commands.iter().any(|name| name == "revert.revert") {
-            dialog_commands.push("revert".to_string());
+        for full in self.registry().dialog_commands() {
+            if let Some(alias) = super::commands::dialog_alias(&full) {
+                dialog_commands.push(alias.to_string());
+            }
         }
         let invoke_command: lca_ui::CommandInvoker =
             // Gh #123: the invoker answers with an **ordered plan**. A guest

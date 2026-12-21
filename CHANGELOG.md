@@ -7,6 +7,26 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Claude Code plugin ingestion via `extensions/claude-plugins`** (gh #193).
+  One `command`-world leaf (`claude-plugins.claude-plugins`, with a host
+  `/claude-plugins` alias) offers `add <github-url>` (fetch a GitHub repo's
+  `.claude-plugin/marketplace.json` and register its catalog in the extension's
+  `private` manifest), `list`, `install <plugin>` (preview skills and MCP
+  commands over an off-loop `ui-dialogs.confirm`, extract each
+  `skills/*/SKILL.md` to `.lca/skills/<plugin>-<skill>/SKILL.md`, and merge
+  `.mcp.json` servers into `.lca/mcp.json` under `<plugin>-<server>` while
+  preserving existing entries and keys byte-wise), and `remove <plugin>`
+  (delete only that plugin's recorded files and MCP entries). Refusals name the
+  limit: 1 MiB response, 256 KiB skill, 512 KiB manifest, 16 catalogs, 256
+  plugins, 64 skills, 32 MCP servers, 64-character names; a failed write rolls
+  back earlier writes. The `command` world gains the additive
+  `lca:host/net@0.7.0` import so a command guest can fetch. Not this slice:
+  hooks/commands/agents, companion skill files, git-URL/object plugin sources,
+  non-GitHub hosts, user-global installs. Pinned by the `claude-plugins` rows
+  above plus `an_install_write_failure_rolls_back_earlier_writes`,
+  `the_host_aliases_resolve_to_registered_leaves_and_dialog_aliases_match`,
+  the committed fixture's `fixture_current` probe pin, catalog/CI/publish
+  rows, and the additive ABI changelog/annotation.
 - **`lca acp`: Agent Client Protocol stdio server** (gh #1). A new `lca acp`
   subcommand serves newline-delimited JSON-RPC 2.0 on stdin/stdout for ACP
   editors (Zed, VS Code): `initialize` negotiates protocol version 1 with no

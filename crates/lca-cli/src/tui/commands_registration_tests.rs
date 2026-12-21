@@ -372,3 +372,34 @@ fn the_completion_list_is_one_ordered_literal() {
         "each entry becomes `/name` in list order"
     );
 }
+
+// Verifies: gh #224 / gh #193 - the host aliases resolve to the extension's
+// one registered leaf (with `/diff` keeping the revert argument rule), and the
+// dialog-capable aliases mirror their canonical leaves so a confirm can open.
+#[test]
+fn the_host_aliases_resolve_to_registered_leaves_and_dialog_aliases_match() {
+    use super::super::commands::{alias_target, dialog_alias};
+    assert_eq!(
+        alias_target("diff", ""),
+        Some(("revert.revert", "diff".to_string()))
+    );
+    assert_eq!(
+        alias_target("diff", "a.txt"),
+        Some(("revert.revert", "diff a.txt".to_string()))
+    );
+    assert_eq!(
+        alias_target("revert", "latest"),
+        Some(("revert.revert", "latest".to_string()))
+    );
+    assert_eq!(
+        alias_target("claude-plugins", "install demo"),
+        Some(("claude-plugins.claude-plugins", "install demo".to_string()))
+    );
+    assert_eq!(alias_target("other", ""), None);
+    assert_eq!(dialog_alias("revert.revert"), Some("revert"));
+    assert_eq!(
+        dialog_alias("claude-plugins.claude-plugins"),
+        Some("claude-plugins")
+    );
+    assert_eq!(dialog_alias("other"), None);
+}

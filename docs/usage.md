@@ -585,6 +585,7 @@ their own `/`-commands to the same menu.
 | `/attach <path>` | attach an image file to the next message |
 | `/bug` | answer what happened/expected, then review a scrubbed bundle or write a summary instead |
 | `/changelog` | show the latest released changes |
+| `/claude-plugins` | ingest Claude Code plugins: add/list/install/remove (skills + MCP servers) |
 | `/clone [name]` | duplicate this session at its tip and switch |
 | `/compact` | summarize the session to free context |
 | `/config` | list resources by owner and scope; toggle packaged files with filters |
@@ -957,6 +958,55 @@ so it is git-trackable and shared by every session in that folder.
   normal use is sequential and the write is a single `fs.write` of the whole
   document. Multiple boards, streaming updates (SSE/WebSocket), and auth beyond
   the host gateway are not in this slice.
+
+## Ingest Claude Code plugins
+
+Install the `claude-plugins` extension (`lca ext install claude-plugins`, or a
+project-local `.lca/extensions/claude-plugins/`) to bring Claude Code marketplace
+plugins into LCA. It runs as one `command`-world leaf — the registered verb is
+`claude-plugins.claude-plugins` (`lca claude-plugins.claude-plugins ...` for
+scripts), and `/claude-plugins` is the host alias for it. The manifest grants
+`workspace`/`private` `fs` and `net` only (`api.github.com`,
+`raw.githubusercontent.com`; no process, shell or credential access).
+
+- **`/claude-plugins add <github-url>`** fetches
+  `https://github.com/<owner>/<repo>` (a trailing `/` or `.git` is tolerated),
+  reads the repository's default branch from `api.github.com`, fetches
+  `.claude-plugin/marketplace.json` from `raw.githubusercontent.com`, and
+  stores the catalog's plugin list in the extension's own `private` scope
+  (`~/.lca/private/claude-plugins/installed_plugins.json`). Only GitHub HTTPS
+  URLs (and the loopback mirror form used by the extension's tests) are
+  accepted; other hosts, git URLs, missing/rate-limited responses and bad JSON
+  are refused by name without writing anything.
+- **`/claude-plugins list`** shows every registered catalog's plugins with
+  `[installed]` or `[available]`, then the installed plugins, their skill names
+  and their namespaced MCP server names. With no catalog it says how to add
+  one.
+- **`/claude-plugins install <plugin>`** resolves the plugin from the
+  registered catalogs and first shows a host yes/no confirmation naming the
+  plugin, every skill it would write, and every MCP server with its command
+  line or URL. Declining or a headless run writes nothing. On confirmation it
+  writes each `skills/<name>/SKILL.md` to
+  `.lca/skills/<plugin>-<name>/SKILL.md` (only `SKILL.md`; companion files are
+  not fetched) and merges the plugin's `.mcp.json` `mcpServers` into
+  `.lca/mcp.json` under `<plugin>-<server>`, preserving existing entries and
+  unrelated keys byte-wise. A failed fetch/parse or an existing file/server
+  collision refuses before any write; a later write failure rolls back the
+  earlier writes.
+- **`/claude-plugins remove <plugin>`** deletes only the skill files and MCP
+  entries recorded for that plugin (leaving unrelated files, servers, and
+  keys untouched) and clears its record from the manifest. Removing a plugin
+  that is not installed is refused by name.
+
+The project files it writes are LCA's native project skill source and project
+MCP configuration, so LCA loads them only when the folder is **trusted** (the
+install summary says so). The manifest lives under `~/.lca/private/claude-plugins/`
+rather than the issue's `~/.lca/extensions/claude-plugins/` because the state
+directory is outside every fs scope; hooks, commands and agents of Claude
+plugins, git-clone/non-GitHub sources and user-global installs are named not
+this slice. Bounds are stated in every refusal: 1 MiB per fetched response,
+256 KiB per `SKILL.md`, 512 KiB manifest, 16 catalogs, 256 plugins per catalog,
+64 skills and 32 MCP servers per plugin, and 64-character names.
 
 ## Sessions, branches, and starting over
 

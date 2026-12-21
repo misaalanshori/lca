@@ -11,6 +11,45 @@ use super::Ui;
 use super::commands_list::COMPLETION_NAMES;
 use super::model_select::pick_model;
 
+/// Resolve a host command alias to the registered extension leaf and argument.
+///
+/// Gh #224: `/diff` and `/revert` alias the revert extension's one leaf;
+/// gh #193: `/claude-plugins` aliases the claude-plugins extension's leaf.
+/// The canonical `<extension>.<leaf>` names keep working directly.
+pub(super) fn alias_target(name: &str, argument: &str) -> Option<(&'static str, String)> {
+    match name {
+        "diff" => Some((
+            "revert.revert",
+            if argument.trim().is_empty() {
+                "diff".to_string()
+            } else {
+                format!("diff {argument}")
+            },
+        )),
+        "revert" => Some(("revert.revert", argument.to_string())),
+        "claude-plugins" => Some(("claude-plugins.claude-plugins", argument.to_string())),
+        _ => None,
+    }
+}
+
+/// The host alias a dialog-capable command needs beside its canonical leaf.
+pub(super) fn dialog_alias(full: &str) -> Option<&'static str> {
+    match full {
+        "revert.revert" => Some("revert"),
+        "claude-plugins.claude-plugins" => Some("claude-plugins"),
+        _ => None,
+    }
+}
+
+fn missing_extension_notice(full: &str) -> String {
+    if full == "revert.revert" {
+        "the revert extension is not installed; add it with `lca ext install revert`".to_string()
+    } else {
+        "the claude-plugins extension is not installed; add it with `lca ext install claude-plugins`"
+            .to_string()
+    }
+}
+
 impl Ui {
     /// Every model this session offers: every enabled provider's list
     /// (each across its profiles, gh #31), cut to the enabled scope
@@ -108,6 +147,15 @@ impl Ui {
         if command_names.iter().any(|name| name == "revert.revert") {
             names.push("/revert".to_string());
             names.push("/diff".to_string());
+        }
+        // Gh #193: the `claude-plugins` extension's one leaf is
+        // `claude-plugins.claude-plugins`; `/claude-plugins` is the documented
+        // host alias onto it, offered only while the extension is registered.
+        if command_names
+            .iter()
+            .any(|name| name == "claude-plugins.claude-plugins")
+        {
+            names.push("/claude-plugins".to_string());
         }
         names
     }
@@ -268,30 +316,11 @@ impl Ui {
         for handle in self.registry().handles() {
             handle.set_turn_source(&turns);
         }
-        // Gh #224: `/diff` / `/revert` alias the revert extension's one leaf.
-        // `/diff` invokes it with the `diff` argument (its extra words kept);
-        // `/revert` forwards its own argument unchanged (empty opens the
-        // selection modal). The registered `/revert.revert` leaf keeps working
-        // directly too.
-        let alias = match name {
-            "diff" => Some((
-                "revert.revert",
-                if argument.trim().is_empty() {
-                    "diff".to_string()
-                } else {
-                    format!("diff {argument}")
-                },
-            )),
-            "revert" => Some(("revert.revert", argument.to_string())),
-            _ => None,
-        };
-        if let Some((full, argument)) = alias {
+        // Gh #224 / gh #193: host aliases onto an extension's one command leaf.
+        if let Some((full, argument)) = alias_target(name, argument) {
             return match self.registry().invoke_command(full, &argument) {
                 Some(plan) => plan,
-                None => vec![CommandEffect::ShowWidget(
-                    "the revert extension is not installed; add it with `lca ext install revert`"
-                        .to_string(),
-                )],
+                None => vec![CommandEffect::ShowWidget(missing_extension_notice(full))],
             };
         }
         if let Some(plan) = self.registry().invoke_command(name, argument) {

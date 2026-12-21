@@ -172,7 +172,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| `/claude-plugins add/list/install/remove`, marketplace parsing, skills/rules/MCP mapping | absent | no `extensions/claude-plugins`; skills and MCP install paths exist separately | a new extension crate |
+| `/claude-plugins add/list/install/remove`, marketplace parsing, skills/MCP mapping, preview/confirm, isolated remove, atomic refusal | done | `claude_plugins_add_fetches_and_registers_a_marketplace_catalog`, `claude_plugins_list_shows_installed_and_available_plugins`, `installing_a_plugin_extracts_skills_into_the_project_skills_dir_and_merges_mcp_servers`, `installing_requires_the_preview_confirmation_and_a_decline_writes_nothing`, `removing_a_plugin_deletes_only_its_extracted_files_and_mcp_entries_and_updates_the_manifest`, `a_failed_fetch_or_bad_marketplace_json_is_refused_by_name_without_partial_writes`, `a_plugin_file_path_escaping_the_workspace_is_refused_before_any_write`, `the_wasm_claude_plugins_guest_runs_through_the_command_world_and_net_fs_capabilities`, `an_install_write_failure_rolls_back_earlier_writes` (`claude-plugins`); `extensions/claude-plugins` fixture + probe pin + catalog/CI/publish rows; additive `net` import on `command` world (`wit/world-command.wit`) | hooks/commands/agents, skill companion files, git-URL/object plugin sources, non-GitHub forges, user-global `~/.lca` installs and catalog removal are named not this slice; manifest lives in the extension's `private` scope and project files land in `.lca/skills` + `.lca/mcp.json` |
 
 ## #192 — the QuickJS `js-host` extension
 
@@ -296,7 +296,7 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   navigation memory, optimistic render), #407's dialog half (questionnaire,
   modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
 - **Genuinely untouched**: #54 and #192 (no script engine), #168/#364 (the two
-  browser extensions), #193 (the Claude plugin backlog extension), #395's hinge panel. #171 is
+  browser extensions), #395's hinge panel. #171 is
   partial: both CLI delegation slices landed - `lca <extension>.<command>`
   resolves through the registry's command table, and a `cli`-world extension
   runs as a real WASI command with argv, stdio, exit status and link-time
@@ -312,7 +312,9 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   `lca:host/session-archive` interface was withdrawn inside the unreleased 0.7
   development window), #4 (`extensions/time-aware` plus the additive
   `lca:host/clock` interface and the hooks-world `clock`/`state`/`session-turns`
-  imports), #223 (`extensions/patch` plus the `fs`
+  imports), #193 (`extensions/claude-plugins` plus the additive `net` import
+  on the `command` world, project `.lca/skills` and `.lca/mcp.json` writers),
+  #223 (`extensions/patch` plus the `fs`
   `delete` capability, ADR-0059), #224 (`extensions/revert` plus the additive
   hooks-world fs/log/session-turns imports, `session-turns.session-id`, and
   off-loop dialog commands), #364 (`extensions/webkanban`, the `kanban` tool
