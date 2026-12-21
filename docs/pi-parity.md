@@ -54,7 +54,10 @@ behavior is pi parity). Extension-registered CLI flags and shortcuts over pi's `
 that fails because of one of these is a wrong case, not a failing product. Non-chat model types over the provider
 contract: classifier models (`models.classify`) are declined for the `provider` world, which is strictly LLM
 chat and reasoning completions, and image generation is a tool (`generate_image`-style, e.g. via Antigravity or
-Replicate) rather than an alteration of the core completion interface (gh #61, PG-009/PG-019).
+Replicate) rather than an alteration of the core completion interface (gh #61, PG-009/PG-019). MCP prompts are
+not surfaced (gh #596): the client advertises no `prompts` capability, `notifications/prompts/list_changed` is
+ignored, and there is no slash or skill surface for a server's prompts (see `docs/mcp.md` "Prompts are not
+surfaced, on purpose") — revisit only on a real user request whose shape fits.
 
 ## Red witnesses (2, `#[ignore]`-gated)
 
