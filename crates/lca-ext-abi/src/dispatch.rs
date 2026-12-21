@@ -77,10 +77,7 @@ pub trait ExtensionDispatch: Send + Sync {
         })
     }
 
-    /// The optional CLI verb declaration (`cli-spec` export, gh #171 slice
-    /// 3): `None` when the guest exports no `lca:ext/cli-spec` interface (a
-    /// slice-2 `cli` guest, or any non-cli handle). Default `Ok(None)`, so a
-    /// handle that never opts in loads and registers exactly as before.
+    /// Optional `cli-spec` export (gh #171 slice 3); `Ok(None)` when absent.
     fn cli_spec(&self) -> Result<Option<CliSpec>, DispatchError> {
         Ok(None)
     }
