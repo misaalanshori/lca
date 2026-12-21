@@ -26,6 +26,44 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
+### gh #171 slice 3: the optional `cli-spec` export and the `cli-verb` companion world
+
+`wit/world-cli.wit` gains an optional interface, `lca:ext/cli-spec`, carrying
+the verb declaration a `cli`-only extension needs:
+
+```wit
+interface cli-spec {
+  record spec {
+    name: string,
+    hint: string,
+    description: option<string>,
+  }
+  get-spec: func() -> spec;
+}
+```
+
+and a companion bindgen world, `cli-verb`, that exports it. The `cli` world
+itself is unchanged (it still exports only `wasi:cli/run@0.2.12`), so a
+slice-2 `cli` guest that exports only `wasi:cli/run` keeps loading and running:
+the host probes the component for `lca:ext/cli-spec@0.7.0` at load and only
+builds the optional pre when it is present. A guest opts in by generating
+`world "cli-verb"` alongside `world "cli"`; its manifest still declares only
+`worlds = ["cli"]` (with `[capabilities.cli]`), and `cli-verb` is not a
+manifest `worlds` entry. With the export, `lca <extension>.<spec.name>`
+registers the verb for a `cli`-only manifest and `lca <verb> --help`/`-h`
+prints `Usage: lca <verb> <hint>` plus the description without running the
+guest. When both `command` and `cli` are declared, the `command` spec still
+names the verb and a matching `cli-spec` only supplies help. The frozen
+pre-change witness is `tests/data/pre-cli-spec/cli-probe.wasm`, loaded by
+`crates/lca-ext-host/tests/cli_world_171.rs`. No manifest schema change; the
+line stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
+
+**What an author must do.** Nothing to keep loading. To name a `cli`-only verb
+or provide per-verb help: rebuild against the current `wit/`, add a second
+`wit_bindgen::generate!({ path: "../../wit", world: "cli-verb" })` block (no
+`with:` imports), export `cli-spec.get-spec` with `{ name, hint, description }`,
+and keep `worlds = ["cli"]` plus `[capabilities.cli]` in the manifest.
+
 ### gh #193: the `command` world gains the `net` import
 
 `wit/world-command.wit` gains `import lca:host/net@0.7.0`, so a command guest

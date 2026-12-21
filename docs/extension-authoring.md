@@ -283,7 +283,7 @@ fix. The vocabulary is:
 | `tool` | one callable tool (`get-schema`, `run-tool`) |
 | `tool-catalog` | a suite of tools with exposure and namespaces (gh #77) |
 | `command` | one slash command |
-| `cli` | run the registered CLI verb as a WASI command with argv, stdio and exit status (gh #171) |
+| `cli` | run the registered CLI verb as a WASI command with argv, stdio and exit status (gh #171); an optional `cli-spec` export names the verb for a `cli`-only extension |
 | `session-control` | opt into the capability-gated session-control interface (gh #135) |
 | `hooks` | the six frozen hook points |
 | `hooks-message` | observe and replace finalized messages |
@@ -694,7 +694,9 @@ argument, and `lca <verb> --help` is not a generated help page. The verb is
 resolved through the same registry command table the slash route uses, so the
 name must be a pure lowercase extension name, a dot, and a command name (letters,
 digits, `_`, `-`, `.`) to be reachable from the CLI, and an unknown verb is
-refused by name with the registered commands listed. A CLI call has no editor or
+refused by name with the registered commands listed. A `command`-only verb
+still treats `--help` as an argument word; per-verb help exists only for a verb
+whose extension also exports `cli-spec` (below). A CLI call has no editor or
 session: `show-widget` prints to stdout, `none` is silent, and every other effect
 (`insert-text`, `submit-prompt`, `send-message`, `switch-session`, `set-model`,
 `confirm`) is refused by name with exit 2 — run the slash form in the interface
@@ -747,9 +749,58 @@ guest trap is an error with a non-zero exit (name + remedy on stderr), never a h
 panic. The `[capabilities.cli]` grant is checked **at link time**: a manifest that
 declares the `cli` world without it is refused at load, naming the capability,
 before the component is instantiated. The `env` capability is still the only source
-of environment variables inside the guest. Per-verb `--help` from a guest is not
-generated and completion of extension verbs is not in this slice; `lca <verb>
---help` is just an argument word.
+of environment variables inside the guest. Per-verb `--help` and a `cli`-only
+verb come from the optional `cli-spec` export below; completion of extension
+verbs is not generated (see [usage](usage.md#run-an-extension-command-from-the-shell)).
+
+**The optional `cli-spec` export: a verb for a `cli`-only extension (gh #171
+slice 3).** A component may also export `lca:ext/cli-spec` (the companion world
+`cli-verb` in `wit/world-cli.wit`; `world cli` itself is unchanged):
+
+```wit
+interface cli-spec {
+  record spec {
+    name: string,
+    hint: string,
+    description: option<string>,
+  }
+  get-spec: func() -> spec;
+}
+```
+
+The host probes the component for that export at load, so it is optional: a
+slice-2 `cli` guest that exports only `wasi:cli/run` still loads and runs. A
+manifest may declare `worlds = ["cli"]` alone — the export's `name` leaf is
+registered as `<extension>.<name>`, the `hint` and `description` feed
+`lca <verb> --help`/`-h` (printed without running the guest when it is the only
+word after the verb). When the manifest also declares `command`, the `command`
+spec still names the verb and only a matching leaf's `cli-spec` supplies help.
+Generate both worlds in the guest's wasm module:
+
+```rust
+// alongside the `cli` world's generate! block
+wit_bindgen::generate!({
+    path: "../../wit",
+    world: "cli-verb",
+});
+
+use exports::lca::ext::cli_spec::{Guest as SpecGuest, Spec};
+
+struct CliSpec;
+impl SpecGuest for CliSpec {
+    fn get_spec() -> Spec {
+        Spec {
+            name: "probe".to_string(),
+            hint: "[words...]".to_string(),
+            description: Some("One-line description shown in --help.".to_string()),
+        }
+    }
+}
+```
+
+The manifest still declares only `cli` (with `[capabilities.cli]`); `cli-verb`
+is not a manifest `worlds` vocabulary entry. A `cli`-only manifest without the
+export registers no verb — the export is what names it.
 
 **The `session-control` world: drive the active session (gh #135).** A manifest
 that wants to submit prompts, abort the running turn, read the live session
@@ -1514,7 +1565,7 @@ The practical constraint in 0.1 is that Rust has the most complete tooling. Go, 
 
 ## Per-extension knobs are config keys, not CLI flags
 
-An extension cannot add a `--flag` or a keybinding (ADR-0044, gh #79): the CLI surface and the keymap are static, so `--help`, completions, and startup order never depend on what is installed. A knob the extension needs is a typed config key through the normal settings process — documented in `docs/configuration.md`, visible in `/settings`, file over env over flag. An action it needs is a slash command (the `command` world), which is also an `lca <extension>.<command>` subcommand (`docs/extension-authoring.md#other-worlds`, gh #171), optionally with a `cli` world for real argv, stdio and exit status. Ask for the key, not the flag.
+An extension cannot add a `--flag` or a keybinding (ADR-0044, gh #79): the CLI surface and the keymap are static, so `--help`, completions, and startup order never depend on what is installed. A knob the extension needs is a typed config key through the normal settings process — documented in `docs/configuration.md`, visible in `/settings`, file over env over flag. An action it needs is a slash command (the `command` world), which is also an `lca <extension>.<command>` subcommand (`docs/extension-authoring.md#other-worlds`, gh #171), optionally with a `cli` world for real argv, stdio and exit status and the optional `cli-spec` export for per-verb `--help` or a `cli`-only verb. Static shell completions never include extension verbs; a runtime completion query is the named future route (ADR-0044 annotation, 2026-12-21). Ask for the key, not the flag.
 
 ## Common mistakes
 

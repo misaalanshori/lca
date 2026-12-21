@@ -1163,12 +1163,15 @@ disk would be the same lie in the other direction.
 
 An installed extension that exports the `command` world adds a CLI verb under
 its registered name, `<extension>.<command>` — the same namespaced name the
-slash command carries without the `/` (gh #171). One command per extension is
-the world's shape, so the words after the verb are its argument text:
+slash command carries without the `/` (gh #171). A `cli`-only extension (no
+`command` world) gets its verb the same way from the optional `cli-spec`
+export: its leaf names `<extension>.<leaf>`. One verb per extension is the
+shape, so the words after the verb are its argument text:
 
 ```sh
 lca conformance.probe chain      # runs the registered command `conformance.probe`
 lca conformance.probe echo:hi there   # its argument is "echo:hi there"
+lca cli-only-probe.probe echo hi # cli-spec names `cli-only-probe.probe`
 ```
 
 - **The reserved shape is `<extension>.<command>`.** The extension half must
@@ -1193,18 +1196,46 @@ lca conformance.probe echo:hi there   # its argument is "echo:hi there"
   exit status becomes `lca`'s exit code (`wasi:cli/exit`'s code as-is; a clean
   `run` result maps `ok` to 0 and `err` to 1). A guest trap exits non-zero with
   an error naming the extension and the remedy, never a host panic. The slash
-  command `/<verb>` in the interface still runs the `command` world. A manifest
-  that declares `cli` without the capability is refused at load, naming the
+  command `/<verb>` in the interface still runs the `command` world, and a
+  `cli`-only verb is not advertised as a slash command. A manifest that
+  declares `cli` without the capability is refused at load, naming the
   capability, and nothing runs.
+- **A `cli`-only extension names its verb with `cli-spec` (gh #171 slice 3).**
+  A manifest may declare `worlds = ["cli"]` alone. When the component also
+  exports the optional `lca:ext/cli-spec` interface (a verb leaf, an argument
+  hint, and an optional one-line description), the host registers
+  `<extension>.<leaf>` as a CLI verb; without the export a `cli`-only manifest
+  still registers no verb, exactly as before. When both `command` and `cli` are
+  declared, the `command` spec still names the verb (`cli` only supplies the
+  help text when its leaf matches), and `cli` still wins execution. A slice-2
+  `cli` guest that exports only `wasi:cli/run` keeps loading and running
+  unchanged.
+- **Per-verb `--help` (gh #171 slice 3).** For a `cli` verb whose extension
+  exports `cli-spec`, `lca <verb> --help` (and `-h`) as the **only** word after
+  the verb prints a short usage — `Usage: lca <verb> <hint>` plus the
+  description when present — without running the guest. With any other word
+  after it (`lca <verb> --help extra`), or when the guest exports no `cli-spec`,
+  `--help` stays an ordinary argv word (a `cli` guest sees it as `argv[1]`; a
+  `command`-world verb keeps slice 1's joined argument string). A bare
+  `lca <verb> --help` on a `command`-world-only verb is also unchanged.
 - **One lookup, the slash route's own.** The verb is resolved against the
-  registry's command table — the names `/help` lists after the slash (a
-  provider's `<extension>.login|logout|usage` identity commands resolve too).
+  registry's command table — the names `/help` lists after the slash plus
+  `cli`-only verbs from `cli-spec` (a provider's
+  `<extension>.login|logout|usage` identity commands resolve too).
   An unknown verb exits 2 with the verb and every command that does exist:
   `error: no such command `nobody.here`; installed extension commands: ...; run
   `lca --help` for built-in commands`. A command whose extension is disabled
   names the extension and `lca ext enable <name>`. A bare built-in-slot name
   (`stats` is a native first-party slot) is not a CLI verb: bare words are
   messages.
+- **No generated shell completions for extension verbs.** `lca --help` and any
+  static shell-completion script stay independent of what is installed
+  (ADR-0044): neither lists extension verbs, and `lca <verb> --help` is the
+  only per-verb help page. A runtime completion query (`lca __complete
+  <line>`-style, reading the same registry table) is the named future route
+  for verb and argument completion; it would need a hidden entry point that
+  assembles the registry only when the shell asks, and the shell-side script
+  would call it instead of embedding extension names.
 - **Only what a shell can run.** A CLI call has no editor or session, so a
   `show-widget` effect prints to stdout (control characters neutralised) and
   `none` does nothing; `insert-text`, `submit-prompt`, `send-message`,

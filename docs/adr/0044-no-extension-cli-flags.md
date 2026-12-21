@@ -64,3 +64,34 @@ need that config keys plus delegation cannot express (a flag that
 changes startup behavior before config loads, with the extension
 named). Either alone does not. A revisit is a new ADR; this one is
 never edited.
+
+## Annotated 2026-12-21: the completions decision (gh #171 slice 3)
+
+This ADR's promise stands: `lca --help`, shell completions, and startup order
+never depend on what is installed. The `lca <extension>.<command>` delegation
+that landed in 0.7 is a pre-clap split of an **already typed** namespaced verb,
+not a flag or a help-table addition, so it did not reopen the decision.
+
+The completions question is now settled the same way:
+
+- **No generated static shell completions for extension verbs.** A completion
+  script is installed once and must not be regenerated whenever an extension
+  is added or removed; embedding installed verb names in it would make the
+  script depend on installed state, which is the thing this ADR forbids.
+- **`lca --help` stays static.** It never lists extension verbs. Per-verb
+  help exists (gh #171 slice 3) only for a `cli` verb whose guest exports the
+  optional `lca:ext/cli-spec` interface: `lca <verb> --help`/`-h` as the sole
+  word after the verb prints that spec's usage/hint/description without
+  running the guest. It is a runtime lookup reached only after the user has
+  already typed the verb, so the static help output is untouched.
+- **A runtime completion query is the named future route.** A hidden
+  `lca __complete <line>`-style subcommand that reads the same registry table
+  (and the `command-spec` completion metadata already used by the TUI editor)
+  could answer both verb and argument completion. It would need: an opt-in
+  shell snippet that calls it instead of embedding names; a host entry point
+  that assembles the registry only when the shell asks (keeping built-ins at
+  zero registry cost); and a stable, cheap output contract for verb/hint rows.
+  It is not implemented in this slice.
+
+Nothing here permits dynamic flags or shortcuts: the revisit conditions above
+are unchanged.

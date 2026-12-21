@@ -7,6 +7,20 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **CLI verbs for `cli`-only extensions and per-verb `--help`** (gh #171
+  slice 3). `wit/world-cli.wit` gains the optional `lca:ext/cli-spec` export
+  (`spec { name, hint, description: option<string> }`, `get-spec`) and its
+  companion `cli-verb` bindgen world; the `cli` world itself is unchanged, so
+  slice-2 guests exporting only `wasi:cli/run` keep loading (frozen witness
+  `tests/data/pre-cli-spec/cli-probe.wasm`). A manifest with `worlds = ["cli"]`
+  alone now registers `<extension>.<spec.name>` when the component exports it,
+  and `lca <verb> --help`/`-h` as the sole word after the verb prints
+  `Usage: lca <verb> <hint>` plus the description without running the guest;
+  with extra words or no `cli-spec`, `--help` stays an argv/argument word as
+  before. The new `extensions/cli-only-probe` fixture pins the cli-only path.
+  Completions decision recorded on ADR-0044 (2026-12-21): no generated static
+  shell completions or `lca --help` entries for extension verbs; a runtime
+  `lca __complete` query is the named future route.
 - **Deterministic `batch` tool via `extensions/batch`** (gh #54 slice 1,
   option (b) of the codemode issue). One `tool`-world guest declaring
   `[capabilities.tools]` runs a JSON `calls` list (1-32, **sequential** in

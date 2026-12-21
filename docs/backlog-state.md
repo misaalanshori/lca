@@ -186,6 +186,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 |---|---|---|---|
 | CLI verb delegation to an installed extension's `command` world (slice 1) | done | `an_unknown_subcommand_resolves_to_an_installed_extensions_command`, `an_unknown_subcommand_with_no_match_is_refused_by_name_and_lists_the_commands`, `a_builtin_subcommand_never_reads_the_extension_registry`, `help_does_not_advertise_the_fallback_as_a_command`, `argv_beyond_the_verb_is_delivered_or_refused_by_name`; `crates/lca-cli/src/ext_cli.rs`, `crates/lca-cli/src/cli_args.rs` (`External`), `crates/lca-cli/src/registry.rs` (`assemble_count`) | — |
 | A real WASI CLI entry point: the `cli` world exports `wasi:cli/run` with host argv/stdio/exit wiring and link-time `[capabilities.cli]` gating (slice 2) | done | `a_cli_world_extension_receives_its_argv_words_and_echoes_them`, `a_cli_world_extension_exits_and_lca_carries_the_exit_code`, `a_cli_world_extension_reads_stdin_and_writes_stdout`, `a_cli_world_without_the_capability_is_refused_at_link_time_by_name`, `a_command_world_only_extension_still_uses_the_slice_one_route`, `a_cli_world_guest_trap_is_an_error_with_nonzero_exit_not_a_panic`, `a_cli_world_wins_over_the_command_world_for_the_cli_verb`; `wit/world-cli.wit`, `crates/lca-ext-host/src/cli.rs`, `crates/lca-cli/src/ext_cli.rs`, `extensions/cli-probe`; `zero_cost_171` unchanged | shell completion generation for extension verbs, argument completion for them, per-verb `--help` from a guest, and an argv list on the `command` world's `argument: string` if the one-string form is ever revisited |
+| A verb name for a `cli`-only extension and per-verb `--help` (slice 3): optional `lca:ext/cli-spec` export (`cli-verb` companion world), slice-2 `cli` guests unchanged, `lca <verb> --help`/`-h` prints usage without running the guest | done | `a_cli_only_extension_registers_a_verb_from_its_cli_spec`, `per_verb_help_prints_usage_from_the_cli_spec_without_running_the_guest`, `a_slice_two_cli_guest_without_the_spec_export_still_loads_and_runs`, `a_command_world_extension_keeps_its_slice_one_and_two_behaviour`; `extensions/cli-only-probe`, frozen witness `tests/data/pre-cli-spec/cli-probe.wasm`; `wit/CHANGELOG.md`, `docs/abi-versioning.md`, ADR-0044 annotation | shell completion generation for extension verbs stays out by the ADR-0044 completion decision (static completions never include installed verbs; a runtime `lca __complete` query is the named future route), and an argv-list `command` world plus native-linked CLI entry points remain #171 remainder |
 
 ## #168 — `lca-webcontrol` (browser TUI mirror via wterm)
 
@@ -302,8 +303,11 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   partial: both CLI delegation slices landed - `lca <extension>.<command>`
   resolves through the registry's command table, and a `cli`-world extension
   runs as a real WASI command with argv, stdio, exit status and link-time
-  `[capabilities.cli]` gating - while extension-verb completions, per-verb
-  help, and an argv-list `command` world remain. #409's fleet
+  `[capabilities.cli]` gating - and a `cli`-only extension gets its verb and
+  per-verb `--help` from the optional `cli-spec` export (slice 3). Extension
+  verb completions are settled against ADR-0044 (no generated static
+  completions; a runtime `lca __complete` query is the named future route); an
+  argv-list `command` world and native-linked CLI verbs remain. #409's fleet
   capsules are now partial: single/parallel/chain fleets,
   live rows, recent-tools ring, rollup, `Ctrl+O` reports, whole-fleet abort,
   the self-restoring working caption, and role presets landed; the row is
