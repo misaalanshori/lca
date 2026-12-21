@@ -25,6 +25,12 @@ world command {
   // worlds are separate instances with separate memories, so this bag is the
   // only authority two worlds can share. Additive for guests built before it.
   import lca:host/state@0.7.0;
+  // Gh #193: the network capability interface, so a command guest can fetch
+  // catalog files (the `claude-plugins` extension reads GitHub's API and raw
+  // hosts). Additive for old artifacts: the host satisfies the import whether
+  // or not a guest calls it, and the manifest's `net`/`net-local` grant gates
+  // every call (FR-PERM-3).
+  import lca:host/net@0.7.0;
   // Gh #135: the session-control capability interface, so a command guest can
   // drive the active session when the manifest declares the `session-control`
   // world and grants `[capabilities.session-control]`. The host satisfies the

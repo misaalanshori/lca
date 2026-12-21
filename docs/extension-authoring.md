@@ -778,6 +778,7 @@ are refused by name). The error variant is `not-granted`, `invalid`, `io`.
 ```rust
 // in the command world's wit_bindgen::generate! block, map the import:
 // "lca:host/session-control@0.7.0": generate,
+// "lca:host/net@0.7.0": generate,
 
 let info = lca::host::session_control::get_session_info();
 let _ = info.turn_running;

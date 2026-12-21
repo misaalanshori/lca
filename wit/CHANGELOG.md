@@ -2,7 +2,8 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #5 (below) adds and then
+The interface changes on this line, newest first: gh #193 (below) adds the
+`net` import to the `command` world, gh #5 (below) adds and then
 withdraws `lca:host/session-archive` inside the unreleased 0.7 window (no
 interface change survives), gh #4 (below) adds the always-granted
 `lca:host/clock` interface and threads it through the `hooks`,
@@ -24,6 +25,28 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #193: the `command` world gains the `net` import
+
+`wit/world-command.wit` gains `import lca:host/net@0.7.0`, so a command guest
+can fetch over the host's capability-gated `net`/`net-local` transports. It is
+an import, host-satisfied whether or not a guest calls it, so every component
+built against `@0.7.0` keeps loading and nothing a guest exports moved; the
+host registered the `lca:host/net@0.7.0` interface already for the `tool` and
+`provider` worlds. The `claude-plugins` extension is the caller (it fetches
+Claude Code marketplace and plugin files). Imports are gated at call time by
+the manifest's `[capabilities.net]`/`[capabilities.net-local]`, unchanged; a
+command-world request with no matching grant is denied, never prompted (the
+ad hoc consent path is the `tool`/`tool-catalog` worlds'). Every in-tree
+command-world guest's `wit_bindgen::generate!` `with:` block names the new key
+because the macro requires the world's import list exactly. The line stays
+0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
+
+**What an author must do.** Nothing to keep loading. To fetch from a command:
+rebuild against the current `wit/`, map `"lca:host/net@0.7.0": generate` in the
+`command` world's `generate!` block, declare `[capabilities.net]` or
+`[capabilities.net-local]` in the manifest, and call
+`lca::host::net::request(method, url, headers, body)`.
 
 ### gh #5: `lca:host/session-archive` added and withdrawn (no surviving interface change)
 

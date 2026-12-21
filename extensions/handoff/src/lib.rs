@@ -418,6 +418,7 @@ mod wasm_mode {
             "lca:host/types@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
             "lca:host/session-control@0.7.0": generate,
+            "lca:host/net@0.7.0": generate,
         },
     });
 

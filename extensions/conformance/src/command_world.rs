@@ -13,6 +13,7 @@ wit_bindgen::generate!({
         // Gh #634 slice 2: the bag a command writes and another world reads.
         "lca:host/state@0.7.0": generate,
         "lca:host/session-control@0.7.0": generate,
+        "lca:host/net@0.7.0": generate,
     },
 });
 

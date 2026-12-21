@@ -36,6 +36,21 @@ fn net_error_tool(err: CapabilityError) -> tool_host_net::Error {
     }
 }
 
+/// The `command` world's net error type is the same WIT shape as the tool
+/// world's, generated per world; map through the shared error rather than
+/// restating the match a third time.
+fn net_error_command(err: CapabilityError) -> lca_ext_abi::host::command::lca::host::net::Error {
+    use lca_ext_abi::host::command::lca::host::net::Error as E;
+    match net_error_tool(err) {
+        tool_host_net::Error::Permission(detail) => E::Permission(detail),
+        tool_host_net::Error::NotGranted(detail) => E::NotGranted(detail),
+        tool_host_net::Error::Dns(detail) => E::Dns(detail),
+        tool_host_net::Error::Tls(detail) => E::Tls(detail),
+        tool_host_net::Error::Io(detail) => E::Io(detail),
+        tool_host_net::Error::Invalid(detail) => E::Invalid(detail),
+    }
+}
+
 fn oauth_error(err: CapabilityError) -> provider_host::oauth::Error {
     use provider_host::oauth::Error as E;
     match err {
@@ -81,6 +96,7 @@ impl provider_host::log::Host for HostState {
 
 impl lca_ext_abi::host::provider::lca::ext::types::Host for HostState {}
 
+use lca_ext_abi::host::command::lca::host::net as command_host_net;
 use lca_ext_abi::host::tool::lca::host::net as tool_host_net;
 use provider_host::net as provider_host_net;
 
@@ -162,6 +178,7 @@ macro_rules! net_host_for {
 
 net_host_for!(provider_host_net, net_error);
 net_host_for!(tool_host_net, net_error_tool);
+net_host_for!(command_host_net, net_error_command);
 
 /// The instant a guest's `timeout-ms` asks under (gh #407 §4.4).
 ///
