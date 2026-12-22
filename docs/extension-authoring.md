@@ -691,10 +691,12 @@ lca <extension>.<name> [text...]
 ```
 
 There is nothing extra to declare: the `command` world's `get-spec` name and
-`run` export are the whole surface. The CLI joins the words after the verb with
-single spaces and passes that one string as `run`'s `argument` (the WIT has no
-argv list, so shell quoting is flattened); flags after the verb are part of the
-argument, and `lca <verb> --help` is not a generated help page. The verb is
+`run` export are the whole surface. By default the CLI joins the words after the
+verb with single spaces and passes that one string as `run`'s `argument` (shell
+quoting is flattened); flags after the verb are part of the argument, and
+`lca <verb> --help` is not a generated help page. A guest that wants the real
+words can opt into the optional `command-argv` export described directly below;
+a guest that does not keeps this slice-1 behavior. The verb is
 resolved through the same registry command table the slash route uses, so the
 name must be a pure lowercase extension name, a dot, and a command name (letters,
 digits, `_`, `-`, `.`) to be reachable from the CLI, and an unknown verb is
@@ -705,6 +707,74 @@ session: `show-widget` prints to stdout, `none` is silent, and every other effec
 (`insert-text`, `submit-prompt`, `send-message`, `switch-session`, `set-model`,
 `confirm`) is refused by name with exit 2 — run the slash form in the interface
 for those. Built-in subcommands parse statically and never assemble the registry.
+
+**Real argv: the optional `command-argv` export (gh #171 slice 6).** A
+`command`-world guest can opt into receiving a real argv list instead of the one
+space-joined string. `wit/world-command.wit` defines the optional companion
+interface and bindgen world (the same optional-export shape as `cli-spec`):
+
+```wit
+interface command-argv {
+  use invoke.{effect};
+  invoke-argv: func(args: list<string>) -> list<effect>;
+}
+
+world command-argv-verb {
+  export command-argv;
+}
+```
+
+The `command` world itself is unchanged, so a guest that exports only
+`command-spec` and `invoke` keeps loading and receiving the joined string. The
+host probes the component for `lca:ext/command-argv@0.7.0` at load and builds the
+companion pre only when it is present. The manifest still declares only
+`worlds = ["command"]`; `command-argv-verb` is not a manifest `worlds` entry and
+no new capability is required. Generate the companion world alongside `world
+command`:
+
+```rust
+// alongside the `command` world's generate! block
+wit_bindgen::generate!({
+    path: "../../wit",
+    world: "command-argv-verb",
+    export_macro_name: "export_my_command_argv",
+});
+
+use exports::lca::ext::command_argv::{Effect, Guest as ArgvGuest};
+
+struct Argv;
+impl ArgvGuest for Argv {
+    fn invoke_argv(args: Vec<String>) -> Vec<Effect> {
+        // args are the words the CLI or slash line delivered; return the same
+        // ordered `effect` plan `invoke` returns.
+        let _ = args;
+        vec![Effect::None]
+    }
+}
+
+export_my_command_argv!(Argv);
+```
+
+**CLI path.** `lca <extension>.<verb> <words...>` passes `args` as the words
+*after* the verb with their boundaries kept — an empty word and a word with an
+embedded space both survive, in order. This is the same word list slice 1 used to
+join; a guest without the export still receives that joined single string.
+Flags after the verb remain argument words, and `command-spec` still names the
+verb/metadata.
+
+**TUI slash path.** The slash grammar stays one argument string (`/verb a b c`);
+there is no new slash syntax. For an argv-exporting guest the host builds `args`
+with the existing POSIX shell-word splitter (`shell_words`, the rule prompt
+templates already use): whitespace separates words, single/double quotes and
+backslashes group them, `""` yields an empty word, and an unbalanced quote falls
+back to one argument carrying the raw string. A guest that exports only `invoke`
+still receives the raw slash argument string untouched (multiple spaces and
+literal quotes included) — the host does not normalise it through the splitter.
+The same `command-spec` completion, dialog metadata (`extras["dialogs"]`),
+effects, and `lca __complete` rules are unchanged; `invoke` remains for old
+guests. For a native handle, the trait's default `invoke_command_argv` forwards
+its `argument` to `invoke_command`, so native command-world handles keep slice-1
+behavior unless they override it.
 
 **The `cli` world: a real command entry point (gh #171, slice 2).** By default the
 `command` world's `run(argument: string)` is the whole CLI surface. A manifest that

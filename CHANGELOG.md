@@ -7,6 +7,24 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Real argv for command-world extensions** (gh #171 slice 6, the last
+  item of #171). `wit/world-command.wit` gains the optional
+  `lca:ext/command-argv` export (`invoke-argv(args: list<string>) ->
+  list<effect>`, reusing `invoke.effect`) and companion bindgen world
+  `command-argv-verb`. The host probes the component export at load exactly
+  like `cli-spec`, so a slice-1 guest exporting only `command-spec` and
+  `invoke` keeps loading and receiving the joined string (frozen witness
+  `tests/data/pre-command-argv/conformance-tool-world.wasm`). With the export,
+  `lca <extension>.<verb> <words...>` delivers the words after the verb with
+  boundaries kept (empty and space-bearing words survive), while the TUI slash
+  path splits its one argument string with the existing POSIX shell-word
+  splitter (`shell_words`; quotes/backslashes group, `""` is an empty word, an
+  unbalanced quote falls back to one raw argument); a non-argv guest keeps the
+  raw slash argument and joined CLI string. No manifest schema or capability
+  change; `command-spec`, completion, dialog metadata, effects, `lca
+  __complete` and ordering are unchanged. Conformance fixture rebuilt;
+  `wit/CHANGELOG.md` and `docs/abi-versioning.md` record the additive 0.7
+  change.
 - **Native-linked CLI entry points** (gh #171 slice 5). A compiled-in
   handle can now own a dotted CLI verb: return `World::Cli` from `worlds()`,
   answer `cli_spec()` with a verb leaf/hint/description, and implement

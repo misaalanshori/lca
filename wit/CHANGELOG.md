@@ -2,7 +2,9 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #193 (below) adds the
+The interface changes on this line, newest first: gh #171 slice 6 (below) adds
+the optional `command-argv` companion export (`command-argv-verb` world) so a
+command guest can receive real argv, gh #193 (below) adds the
 `net` import to the `command` world, gh #5 (below) adds and then
 withdraws `lca:host/session-archive` inside the unreleased 0.7 window (no
 interface change survives), gh #4 (below) adds the always-granted
@@ -25,6 +27,52 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #171 slice 6: the optional `command-argv` export and the `command-argv-verb` companion world
+
+`wit/world-command.wit` gains an optional export interface,
+`lca:ext/command-argv`, whose single function reuses the existing `invoke.effect`
+type, plus a companion bindgen world `command-argv-verb` that exports it:
+
+```wit
+interface command-argv {
+  use invoke.{effect};
+  invoke-argv: func(args: list<string>) -> list<effect>;
+}
+
+world command-argv-verb {
+  export command-argv;
+}
+```
+
+The `command` world itself is unchanged (it still exports only `command-spec`
+and `invoke`), so a slice-1 guest that exports only those keeps loading and
+receiving the one space-joined `argument: string`. The host probes the component
+for `lca:ext/command-argv@0.7.0` at load and only builds a pre-instance for the
+companion world when the export is present, exactly like `cli-spec`. A guest
+opts in by generating `world "command-argv-verb"` alongside `world "command"`;
+its manifest still declares only `worlds = ["command"]` - no new manifest
+`worlds` entry, no manifest-schema change, and no new capability. With the
+export, `lca <extension>.<verb> <words...>` delivers `args` as the words after
+the verb with boundaries kept (including an empty word or a word with an
+embedded space from the shell), and the TUI slash path splits its one argument
+string with the existing POSIX shell-word splitter (`shell_words`, the same rule
+prompt templates use; quotes group, `""` yields an empty word, an unbalanced
+quote falls back to one raw argument). A guest without the export still gets
+the joined string from the CLI and the raw argument string from the slash path.
+`command-spec` still names the verb and carries completion/dialog metadata;
+`invoke` stays for old guests and effects/ordering are unchanged. The frozen
+pre-change witness is `tests/data/pre-command-argv/conformance-tool-world.wasm`,
+loaded by `crates/lca-ext-host/tests/command_argv_171f.rs`. The conformance
+fixture is rebuilt with the optional export; no WIT breaking change and the line
+stays 0.7, so `lca 0.7.x` keeps shipping `abi 0.7`.
+
+**What an author must do.** Nothing to keep loading. To receive real argv:
+rebuild against the current `wit/`, add a second
+`wit_bindgen::generate!({ path: "../../wit", world: "command-argv-verb" })`
+block alongside `world command`, export `command-argv.invoke-argv(args)` with
+the same `effect` list the old `invoke` returns, and keep `worlds = ["command"]`
+in the manifest.
 
 ### gh #171 slice 3: the optional `cli-spec` export and the `cli-verb` companion world
 

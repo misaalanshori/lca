@@ -1181,13 +1181,25 @@ lca cli-only-probe.probe echo hi # cli-spec names `cli-only-probe.probe`
   opens the interface with that message, #109). A lowercase dotted first word
   is looked up as a verb and refused if no command has that name; to send one
   as a message, pass it with `-p` or after `--` (`lca -- foo.rs`).
-- **The rest of the line is the command's argument.** The `command` world's
-  `run` takes one string, not an argv list, so the words after the verb are
-  joined with single spaces — including flags: `--help` after the verb is not
-  a generated help page, it is part of the argument string. Flags *before* the
-  verb stay LCA's own (`lca --offline conformance.probe chain`; an
+- **The rest of the line is the command's argument.** A slice-1 `command`
+  guest's `run` takes one string, not an argv list, so the words after the verb
+  are joined with single spaces — including flags: `--help` after the verb is
+  not a generated help page, it is part of the argument string. Flags *before*
+  the verb stay LCA's own (`lca --offline conformance.probe chain`; an
   `--allow-host` before it is the per-run endpoint grant for a command whose
   world calls `completion`).
+- **An argv-capable command receives the real words (gh #171 slice 6).** A
+  `command` guest may also export the optional `lca:ext/command-argv` interface
+  (`invoke-argv(args: list<string>) -> list<effect>`); no manifest change or
+  new capability is needed. On `lca <verb> <words...>` the guest gets `args` =
+  the words after the verb with boundaries kept (empty and space-bearing words
+  survive), instead of the joined string; the ordered effects and `command-spec`
+  naming are unchanged. On the TUI slash path the argument string
+  is split with the existing POSIX shell-word rule (`shell_words`, same as
+  prompt templates): whitespace separates, quotes/backslashes group, `""` is an
+  empty word, and an unbalanced quote falls back to one raw argument. A guest
+  that exports only `invoke` still receives the raw slash argument string and
+  the joined CLI string.
 - **An extension with a `cli` world runs a real command.** If the manifest
   also declares `worlds = [..., "cli"]` and grants `[capabilities.cli]`, the
   `cli` world wins for `lca <verb>`: it receives `argv[0]` = the verb and every
