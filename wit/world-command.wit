@@ -5,7 +5,10 @@ package lca:ext@0.7.0;
 /// Every import below is host-satisfied whether or not a guest uses it, so a
 /// command guest built before any of these lines keeps loading and running -
 /// only the two exports are the byte-compatibility promise (the same argument
-/// `world-tool.wit` makes for `tools` and `net`).
+/// `world-tool.wit` makes for `tools` and `net`). The optional `command-argv`
+/// companion export below is not part of this world's required exports: a
+/// component exporting only `command-spec` and `invoke` keeps the slice-1
+/// joined-string behavior.
 world command {
   import lca:host/ui-dialogs@0.7.0;
   // Gh #354: the session's own turns, so a command that must read the
@@ -112,4 +115,35 @@ interface invoke {
   }
 
   run: func(argument: string) -> list<effect>;
+}
+
+/// The optional `command-argv` export (gh #171 slice 6): a `command` guest that
+/// also exports this interface receives the raw argument words instead of the
+/// one space-joined string slice 1 delivered. The effect vocabulary is the same
+/// `invoke.effect` so both exports return one ordered plan type.
+///
+/// It is **optional at load**: `world command` above is unchanged, so a guest
+/// exporting only `command-spec` and `invoke` keeps loading and receiving the
+/// joined `argument: string`. A Rust guest opts in by generating the companion
+/// `command-argv-verb` world alongside `world command`; the manifest still
+/// declares only `worlds = ["command"]` - no new manifest vocabulary entry and
+/// no new capability are needed.
+interface command-argv {
+  use invoke.{effect};
+
+  /// Run the command with the argument words the CLI or slash line supplied.
+  ///
+  /// On `lca <extension>.<verb> <words...>` the list is the words after the
+  /// verb with their boundaries kept (including an empty word or a word with
+  /// spaces from the shell). On the TUI slash path the host builds the list by
+  /// its documented slash split rule; a guest exporting only `invoke` still
+  /// receives the raw single string there.
+  invoke-argv: func(args: list<string>) -> list<effect>;
+}
+
+/// The optional companion world for the `command-argv` export. Generate this
+/// world in the same crate (and component) as `world command`; it is not a
+/// manifest `worlds` entry - declaring `command` covers it.
+world command-argv-verb {
+  export command-argv;
 }

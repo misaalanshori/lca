@@ -50,6 +50,10 @@ pub(super) struct InstanceCache {
         lca_ext_abi::host::tool_catalog::ToolCatalog,
     )>,
     command: Option<(Store<HostState>, lca_ext_abi::host::command::Command)>,
+    command_argv: Option<(
+        Store<HostState>,
+        lca_ext_abi::host::command_argv_verb::CommandArgvVerb,
+    )>,
     hooks: Option<(Store<HostState>, lca_ext_abi::host::hooks::Hooks)>,
     provider: Option<(Store<HostState>, lca_ext_abi::host::provider::Provider)>,
     compaction: Option<(Store<HostState>, lca_ext_abi::host::compaction::Compaction)>,
@@ -174,6 +178,14 @@ impl Inner {
         command,
         lca_ext_abi::host::command::Command,
         CallError::InvalidArguments("no command world".into())
+    );
+    cached_world!(
+        command_argv,
+        checkout_command_argv,
+        checkin_command_argv,
+        command_argv,
+        lca_ext_abi::host::command_argv_verb::CommandArgvVerb,
+        CallError::InvalidArguments("no command-argv export".into())
     );
     cached_world!(
         cli_spec,

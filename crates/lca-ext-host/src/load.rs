@@ -324,6 +324,23 @@ impl ExtHost {
                 lca_ext_abi::host::command::CommandPre::new(pre.clone()).map_err(LoadError::link)
             })
             .transpose()?;
+        // Gh #171 slice 6: the `command-argv` export is optional at load. A
+        // slice-1 command guest exports only `command-spec` and `invoke`, so
+        // the companion world's pre is built only when the component actually
+        // exports the interface (checked on the component type, not assumed).
+        let command_argv = declared
+            .contains(&lca_ext_abi::World::Command)
+            .then(|| {
+                component
+                    .get_export_index(None, crate::tool_hooks::COMMAND_ARGV_EXPORT)
+                    .map(|_| {
+                        lca_ext_abi::host::command_argv_verb::CommandArgvVerbPre::new(pre.clone())
+                            .map_err(LoadError::link)
+                    })
+                    .transpose()
+            })
+            .transpose()?
+            .flatten();
         let cli = declared
             .contains(&lca_ext_abi::World::Cli)
             .then(|| lca_ext_abi::host::cli::CliPre::new(pre.clone()).map_err(LoadError::link))
@@ -395,6 +412,7 @@ impl ExtHost {
                 tool,
                 tool_catalog,
                 command,
+                command_argv,
                 cli,
                 cli_spec,
                 hooks,

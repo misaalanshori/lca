@@ -752,6 +752,15 @@ impl lca_ext_abi::ExtensionDispatch for NativeConformance {
         Ok(invoke_command(argument, &turns))
     }
 
+    fn invoke_command_argv(
+        &self,
+        _name: &str,
+        _argument: &str,
+        args: &[String],
+    ) -> Result<Vec<lca_protocol::CommandEffect>, lca_protocol::DispatchError> {
+        Ok(invoke_command_argv(args))
+    }
+
     /// Install the session-turn feed (gh #354), the same type-free carrier the
     /// WASM host downcasts.
     fn set_turn_source(&self, turns: &Arc<dyn std::any::Any + Send + Sync>) {

@@ -946,7 +946,7 @@ mod structured;
 
 // The command fixture's two names, at the crate root where their callers (the
 // native handle, the wasm bridge, the conformance diff) already name them.
-pub use command::{command_leaf, invoke_command};
+pub use command::{command_leaf, invoke_command, invoke_command_argv};
 pub use specs::{catalog_specs, schema_json};
 pub use structured::{
     OUTPUT_SCHEMA, output_schema_value, schema_extras, structured_bad, structured_ok,
@@ -981,6 +981,10 @@ mod catalog_world;
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)] // generated wit-bindgen export shims (see crate docs)
 mod command_world;
+
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)] // generated wit-bindgen export shims (see crate docs)
+mod command_argv_world;
 
 #[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)] // generated wit-bindgen export shims (see crate docs)

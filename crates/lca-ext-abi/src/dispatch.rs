@@ -15,6 +15,8 @@ use lca_protocol::{
 /// Boxed future bound for dispatch calls, tied to the handle's life.
 pub type DispatchFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+mod defaults;
+use defaults::extension_dispatch_defaults;
 mod markdown;
 pub use markdown::{MarkdownMessageType, MarkdownTransformContext, MarkdownTransformFn};
 
@@ -59,6 +61,20 @@ pub trait ExtensionDispatch: Send + Sync {
         name: &str,
         argument: &str,
     ) -> Result<Vec<CommandEffect>, DispatchError>;
+
+    /// Invoke one command with the raw argv words a shell or slash line
+    /// supplied (gh #171 slice 6). `argument` is the raw/joined fallback;
+    /// the default ignores `args` and forwards `argument` to
+    /// [`invoke_command`](Self::invoke_command), so a handle without an
+    /// argv-capable export keeps slice 1's behaviour.
+    fn invoke_command_argv(
+        &self,
+        name: &str,
+        argument: &str,
+        _args: &[String],
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        self.invoke_command(name, argument)
+    }
 
     /// Run the `cli` world as a command entry point (gh #171): `argv[0]` is
     /// the registered verb (`<extension>.<command>`) and the remaining words
@@ -559,41 +575,5 @@ pub trait ExtensionDispatch: Send + Sync {
         Box::pin(std::future::ready(Ok(Ok(messages))))
     }
 
-    /// Force a running call to trap: Wasmtime epoch interruption for
-    /// WASM handles (FR-CONC-1), a no-op for native code that shares
-    /// the caller's cancellation flag.
-    fn interrupt(&self) {}
-
-    /// Install the turn's nested-completion backend (#49): the turn
-    /// wraps it in `lca_tools::SharedBackend` because this contract
-    /// cannot name the backend type. Hosts with a capability engine
-    /// install where empty (compaction keeps its own); the default
-    /// ignores it, so handles without that machinery keep today's
-    /// shape (their tools cannot complete, exactly as before).
-    fn set_completion_backend(&self, _backend: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
-
-    /// Install the session-turn feed a command guest may read (gh #354,
-    /// ADR-0052), type-free like [`set_completion_backend`](Self::set_completion_backend):
-    /// the host wraps it in `lca_tools::SharedTurns` and a capable handle
-    /// downcasts it back; the default ignores it (import answers empty).
-    fn set_turn_source(&self, _turns: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
-
-    /// Install the branch-scoped UI-state source (gh #407 §4.7), type-free like
-    /// [`set_turn_source`](Self::set_turn_source); default ignores it.
-    fn set_ui_state_source(&self, _state: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
-
-    /// Install the session-control source (gh #135), type-free like
-    /// [`set_turn_source`](Self::set_turn_source): the host wraps it in
-    /// `lca_tools::SharedSessionControl` and a capable handle downcasts it back.
-    fn set_session_control_source(
-        &self,
-        _source: &std::sync::Arc<dyn std::any::Any + Send + Sync>,
-    ) {
-    }
-
-    /// Start-of-turn bookkeeping on the host side: clear the
-    /// cancellation `interrupt` left behind, so the next turn's first
-    /// call is not pre-cancelled by the previous turn's cancel
-    /// (FR-CONC-1). Called once per turn, before that turn's work.
-    fn turn_started(&self) {}
+    extension_dispatch_defaults!();
 }

@@ -318,12 +318,14 @@ impl Ui {
         }
         // Gh #224 / gh #193: host aliases onto an extension's one command leaf.
         if let Some((full, argument)) = alias_target(name, argument) {
-            return match self.registry().invoke_command(full, &argument) {
+            let argv = lca_tools::prompts::split_args(&argument);
+            return match self.registry().invoke_command_argv(full, &argument, &argv) {
                 Some(plan) => plan,
                 None => vec![CommandEffect::ShowWidget(missing_extension_notice(full))],
             };
         }
-        if let Some(plan) = self.registry().invoke_command(name, argument) {
+        let argv = lca_tools::prompts::split_args(argument);
+        if let Some(plan) = self.registry().invoke_command_argv(name, argument, &argv) {
             return plan;
         }
         vec![self.dispatch_command(name, argument)]

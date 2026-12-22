@@ -35,7 +35,7 @@ fn wit_completion(completion: lca_protocol::Completion) -> Completion {
 ///
 /// `AttachImage` is host-only (the built-in `/attach`); a guest never produces it,
 /// so it is dropped rather than given an invented encoding.
-fn wit_effects(effects: Vec<lca_protocol::CommandEffect>) -> Vec<Effect> {
+pub(crate) fn wit_effects(effects: Vec<lca_protocol::CommandEffect>) -> Vec<Effect> {
     use lca_protocol::CommandEffect;
     effects
         .into_iter()

@@ -40,6 +40,27 @@ pub fn command_leaf() -> lca_protocol::CommandSpec {
     }
 }
 
+/// The raw-argv arm (gh #171 slice 6): the `argv` mode reports the exact
+/// words the host delivered, so a test can see boundaries an empty word and an
+/// embedded space survive; every other argument line falls back to the old
+/// slice-1 `invoke` behavior on the joined string.
+pub fn invoke_command_argv(args: &[String]) -> Vec<lca_protocol::CommandEffect> {
+    use lca_protocol::CommandEffect;
+    if args.first().map(String::as_str) == Some("argv") {
+        return vec![CommandEffect::ShowWidget(argv_report(args))];
+    }
+    invoke_command(&args.join(" "), &[])
+}
+
+/// One line per argv entry, in order (including the mode word at `[0]`).
+fn argv_report(args: &[String]) -> String {
+    let mut out = format!("argc={}", args.len());
+    for (index, arg) in args.iter().enumerate() {
+        out.push_str(&format!("\n[{index}]={arg}"));
+    }
+    out
+}
+
 /// The command plan both modes produce (gh #123's ordered effects).
 ///
 /// Four arguments, and between them every shape the interface has to run:

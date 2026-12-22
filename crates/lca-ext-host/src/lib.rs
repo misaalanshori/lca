@@ -36,6 +36,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lca_ext_abi::host::autocomplete_trigger::AutocompleteTriggerPre;
+use lca_ext_abi::host::command_argv_verb::CommandArgvVerbPre;
 use lca_ext_abi::host::compaction::CompactionPre;
 use lca_ext_abi::host::context_transform::ContextTransformPre;
 use lca_ext_abi::host::editor_component::EditorComponentPre;
@@ -93,7 +94,7 @@ use provider::{
 use scope::{CallKind, CallScope, LiveScopes};
 use tool_hooks::{
     DispatchCommandSpec, InFlightGuard, catalog_specs_work, command_specs_work,
-    execute_catalog_work, execute_work, invoke_work, schema_work,
+    execute_catalog_work, execute_work, invoke_argv_work, invoke_work, schema_work,
 };
 use transform::{compact_work, transform_work};
 use ui::{event_work, render_editor_work, render_tool_card_work, render_work};
@@ -447,6 +448,11 @@ struct Inner {
     /// manifest declares it, so the host's listener has something to call.
     serve_http: Option<lca_ext_abi::host::serve_http::ServeHttpPre<HostState>>,
     command: Option<lca_ext_abi::host::command::CommandPre<HostState>>,
+    /// The optional `command-argv` export's pre-instance (gh #171 slice 6):
+    /// present only when the component exports `lca:ext/command-argv`, so a
+    /// slice-1 command guest that exports only `command-spec` and `invoke`
+    /// keeps loading and receiving the joined string.
+    command_argv: Option<CommandArgvVerbPre<HostState>>,
     /// The `cli` world (gh #171): instantiated when the manifest declares it
     /// and grants `[capabilities.cli]`, so a CLI verb runs it as a WASI command.
     cli: Option<lca_ext_abi::host::cli::CliPre<HostState>>,

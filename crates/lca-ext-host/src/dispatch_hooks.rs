@@ -158,6 +158,26 @@ impl lca_ext_abi::ExtensionDispatch for WasmExtension {
             .map_err(|err| to_dispatch(err, self.name()))
     }
 
+    fn invoke_command_argv(
+        &self,
+        name: &str,
+        argument: &str,
+        args: &[String],
+    ) -> Result<Vec<CommandEffect>, DispatchError> {
+        if !self.worlds().contains(&World::Command) {
+            return Err(DispatchError::MissingWorld {
+                extension: self.name().to_string(),
+                world: "command",
+            });
+        }
+        let leaf = name.to_string();
+        let argument = argument.to_string();
+        let args = args.to_vec();
+        let forbid_dialogs = lca_tools::dialogs_forbidden();
+        self.blocking(move |inner| invoke_argv_work(inner, &leaf, &argument, &args, forbid_dialogs))
+            .map_err(|err| to_dispatch(err, self.name()))
+    }
+
     fn provider_models(
         &self,
         settings: &[(String, String)],

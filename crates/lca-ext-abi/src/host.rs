@@ -23,6 +23,11 @@ pub mod command {
     wasmtime::component::bindgen!({ path: "../../wit", world: "command" });
 }
 
+/// The optional `command-argv` export companion world (gh #171 slice 6).
+pub mod command_argv_verb {
+    wasmtime::component::bindgen!({ path: "../../wit", world: "command-argv-verb" });
+}
+
 /// The `cli` world (gh #171): the WASI command entry point.
 pub mod cli {
     wasmtime::component::bindgen!({ path: "../../wit", world: "cli" });

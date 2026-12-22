@@ -689,6 +689,33 @@ impl ExtensionRegistry {
         }
     }
 
+    /// Invoke a full command name with the raw argv words a shell or slash
+    /// line supplied (gh #171 slice 6). `argument` is the raw/joined fallback;
+    /// a handle without an argv-capable export forwards it to its slice-1
+    /// `invoke_command` through the trait default.
+    pub fn invoke_command_argv(
+        &self,
+        full: &str,
+        argument: &str,
+        args: &[String],
+    ) -> Option<Vec<CommandEffect>> {
+        self.refresh();
+        let route = self.lock_table().commands.get(full).cloned()?;
+        let entry = route.entry();
+        let handle = self.entries.get(entry)?.handle.clone();
+        if !self.entries[entry]
+            .enabled
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return None;
+        }
+        match route {
+            Route::World { leaf, .. } => handle.invoke_command_argv(&leaf, argument, args).ok(),
+            Route::Identity { op, .. } => Some(vec![self.identity_effect(&handle, op)]),
+            Route::Cli { .. } => None,
+        }
+    }
+
     /// The `tools` import's surface **for one turn** (gh #77, gh #622): the
     /// registry's callability answer plus this turn's own nested endpoint.
     ///

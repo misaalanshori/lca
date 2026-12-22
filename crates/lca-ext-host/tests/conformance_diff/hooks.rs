@@ -80,6 +80,27 @@ async fn commands_and_hooks_agree_across_modes() {
             "conformance submitted".to_string()
         )]
     );
+    // Gh #171 slice 6: the optional `command-argv` export agrees across modes
+    // too, including boundaries the joined string would lose.
+    let argv = vec![
+        "argv".to_string(),
+        "hello world".to_string(),
+        String::new(),
+        "tail".to_string(),
+    ];
+    let wasm_argv = wasm
+        .invoke_command_argv("probe", "argv hello world  tail", &argv)
+        .expect("wasm argv");
+    let native_argv = native
+        .invoke_command_argv("probe", "argv hello world  tail", &argv)
+        .expect("native argv");
+    assert_eq!(wasm_argv, native_argv, "argv command plan divergence");
+    assert_eq!(
+        native_argv,
+        vec![CommandEffect::ShowWidget(
+            "argc=4\n[0]=argv\n[1]=hello world\n[2]=\n[3]=tail".to_string()
+        )]
+    );
 
     for tool in ["read", "probe-deny-tool", "shell"] {
         let call = ToolCall {

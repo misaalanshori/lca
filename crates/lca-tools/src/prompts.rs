@@ -239,7 +239,12 @@ fn args_at(args: &[String], start: usize) -> &[String] {
 
 /// Shell-like argument splitting; an unbalanced line is one argument
 /// rather than an error.
-fn split_args(arguments: &str) -> Vec<String> {
+///
+/// The slash-command argv path reuses this rule (gh #171 slice 6): whitespace
+/// separates words, POSIX quotes/backslashes group them, `""` yields an empty
+/// word, and an unbalanced quote falls back to one raw argument.
+#[must_use]
+pub fn split_args(arguments: &str) -> Vec<String> {
     if arguments.trim().is_empty() {
         return Vec::new();
     }

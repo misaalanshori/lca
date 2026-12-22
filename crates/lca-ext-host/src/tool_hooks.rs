@@ -388,6 +388,11 @@ pub(super) fn autocomplete_query_work(
     })
 }
 
+/// The optional `command-argv` export's component export name (gh #171
+/// slice 6). Presence is what keeps a slice-1 command guest loading; the host
+/// probes it before building the companion world's pre.
+pub(crate) const COMMAND_ARGV_EXPORT: &str = "lca:ext/command-argv@0.7.0";
+
 pub(super) fn invoke_work(
     inner: &Inner,
     leaf: &str,
@@ -415,6 +420,54 @@ pub(super) fn invoke_work(
         super::host_imports::without_dialogs(run)
     } else {
         run()
+    }
+}
+
+/// Invoke a `command` guest with raw argv when it exported `command-argv`;
+/// otherwise fall back to slice-1 `invoke` with the raw/joined `argument`
+/// (gh #171 slice 6).
+pub(super) fn invoke_argv_work(
+    inner: &Inner,
+    leaf: &str,
+    argument: &str,
+    args: &[String],
+    forbid_dialogs: bool,
+) -> Result<Vec<CommandEffect>, CallError> {
+    if inner.command_argv.is_none() {
+        return invoke_work(inner, leaf, argument, forbid_dialogs);
+    }
+    let run = || {
+        let (mut store, instance) = inner.checkout_command_argv(CallKind::OutOfTurn)?;
+        let effects = instance
+            .lca_ext_command_argv()
+            .call_invoke_argv(&mut store, args)
+            .map_err(|err| inner.classify(err))?;
+        let _ = leaf;
+        inner.checkin_command_argv(store, instance);
+        Ok(effects.into_iter().map(to_effect_argv).collect())
+    };
+    if forbid_dialogs {
+        super::host_imports::without_dialogs(run)
+    } else {
+        run()
+    }
+}
+
+/// One effect from the optional `command-argv` export's generated copy of the
+/// shared vocabulary.
+fn to_effect_argv(
+    effect: lca_ext_abi::host::command_argv_verb::exports::lca::ext::command_argv::Effect,
+) -> CommandEffect {
+    use lca_ext_abi::host::command_argv_verb::exports::lca::ext::command_argv::Effect;
+    match effect {
+        Effect::InsertText(text) => CommandEffect::InsertText(text),
+        Effect::SubmitPrompt(text) => CommandEffect::SubmitPrompt(text),
+        Effect::SendMessage(text) => CommandEffect::SendMessage(text),
+        Effect::SwitchSession(id) => CommandEffect::SwitchSession(id),
+        Effect::SetModel(id) => CommandEffect::SetModel(id),
+        Effect::ShowWidget(text) => CommandEffect::ShowWidget(text),
+        Effect::Confirm(prompt) => CommandEffect::Confirm(prompt),
+        Effect::None => CommandEffect::None,
     }
 }
 

@@ -399,11 +399,11 @@ pub(crate) fn run(
                     }
                 };
             }
-            // The WIT argument is one string; argv is joined with single
-            // spaces, so a shell-quoted word keeps its spaces but loses its
-            // boundary (documented in docs/usage.md).
+            // Gh #171 slice 6: a `command-argv` guest receives the raw words
+            // with boundaries kept; a slice-1 guest falls back to the joined
+            // single string (documented in docs/usage.md).
             let argument = argv.join(" ");
-            match registry.invoke_command(&full, &argument) {
+            match registry.invoke_command_argv(&full, &argument, argv) {
                 Some(effects) => run_effects(&full, effects),
                 None => {
                     eprintln!("error: command `{full}` is not enabled");
