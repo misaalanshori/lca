@@ -1039,6 +1039,7 @@ fn the_probe_table_covers_every_committed_component() {
         "llama",
         "mcp-server",
         "meta",
+        "native-cli-example",
         "openrouter",
         "question",
         "rules-compat",
