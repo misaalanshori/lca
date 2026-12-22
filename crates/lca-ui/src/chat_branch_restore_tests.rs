@@ -7,7 +7,6 @@ use lca_protocol::CommandEffect;
 
 use super::Chat;
 use super::tests::{options, strip};
-use crate::chat_branch_restore::{KEEP_OPTION, MISSING_EXTENSION, RESTORE_OPTION};
 use crate::state::{Action, BranchChoice, TreeRow, TreeRowKind, UiOptions};
 use lca_tui::engine::keybindings::KeybindingsManager;
 
@@ -120,7 +119,8 @@ fn branching_back_to_an_older_turn_offers_restore_code_or_keep_files() {
     );
     let frame = strip(&chat.viewport(100, 30, 0)).join("\n");
     assert!(
-        frame.contains(RESTORE_OPTION) && frame.contains(KEEP_OPTION),
+        frame.contains("Restore code to that turn's checkpoint")
+            && frame.contains("Keep the files as they are"),
         "both options are offered:\n{frame}"
     );
 
@@ -253,7 +253,7 @@ fn restoring_without_the_revert_extension_is_refused_by_name_and_keep_files_stil
     );
     assert_eq!(
         chat.last_notice().as_deref(),
-        Some(MISSING_EXTENSION),
+        Some("no checkpoint extension installed — install revert to restore code"),
         "the refusal names the missing extension and what to install"
     );
     assert!(!chat.world.overlays.has::<BranchChoice>());
