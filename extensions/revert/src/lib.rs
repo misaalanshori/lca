@@ -56,7 +56,15 @@ mod wasm_mode {
         use exports::lca::ext::hook_pre_tool_use::{Action, Guest as PreToolGuest};
         use exports::lca::ext::hook_pre_turn::Guest as PreTurnGuest;
         use exports::lca::ext::hook_session_close::Guest as CloseGuest;
-        use lca::host::{fs, log, session_turns};
+        use lca::host::{fs, log, session_turns, state};
+
+        fn state_error(err: state::Error) -> String {
+            match err {
+                state::Error::Invalid(detail) => format!("invalid: {detail}"),
+                state::Error::Permission(detail) => format!("permission: {detail}"),
+                state::Error::Io(detail) => format!("io: {detail}"),
+            }
+        }
 
         fn fs_error(err: fs::Error) -> String {
             match err {
@@ -114,12 +122,27 @@ mod wasm_mode {
             }
         }
 
+        struct WasmState;
+
+        impl super::super::store::StateBag for WasmState {
+            fn read_state(&self, key: &str) -> Option<Vec<u8>> {
+                state::read(key)
+            }
+
+            fn write_state(&self, key: &str, value: &[u8]) -> Result<(), String> {
+                state::write(key, value).map_err(state_error)
+            }
+        }
+
         pub struct RevertHooks;
 
         impl PreTurnGuest for RevertHooks {
             fn on_pre_turn(_prompt: String) -> Option<String> {
                 let session = session_turns::session_id();
-                if let Err(err) = super::super::store::take_pre_turn(&WasmFs, session.as_deref()) {
+                let turn = super::super::store::begin_turn(&WasmFs, &WasmState, session.as_deref());
+                if let Err(err) =
+                    super::super::store::take_pre_turn_with_turn(&WasmFs, session.as_deref(), turn)
+                {
                     log::warn(&format!("revert: pre-turn snapshot refused: {err}"));
                 }
                 None
@@ -296,7 +319,7 @@ mod wasm_mode {
             fn get_spec() -> Spec {
                 Spec {
                     name: "revert".to_string(),
-                    hint: "[latest|start]".to_string(),
+                    hint: "[latest|start|to-turn <N>]".to_string(),
                     completion: Completion::None,
                     // Gh #224: the command may call ui-dialogs; the interface
                     // runs it off its own thread so the modal can be answered.

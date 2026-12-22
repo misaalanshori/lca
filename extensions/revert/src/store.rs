@@ -7,10 +7,20 @@
 //! ```text
 //! revert/v1/sessions/<key>/start              session-start snapshot hash
 //! revert/v1/sessions/<key>/pre                the current turn's pre-turn hash
+//! revert/v1/sessions/<key>/pre_turn           the current turn's 1-based turn number
 //! revert/v1/sessions/<key>/snap/<hash>.json   one manifest per distinct tree
 //! revert/v1/sessions/<key>/blob/<hash>        file bytes, content-addressed
 //! revert/v1/sessions/<key>/ckpt/<seq>.json    recorded end-of-turn checkpoints
 //! ```
+//!
+//! Checkpoints written before gh #394 AC4 carry no `turn` field. Such a
+//! checkpoint is read at its sequence number (`seq`), the old store's only
+//! ordering, so an existing store keeps working for `to-turn`.
+//!
+//! The turn counter itself lives in the extension's `state` bag, keyed by
+//! session id, because the `hooks` and `command` worlds are separate guest
+//! instances with separate memories; the store's `pre_turn` marker carries the
+//! active turn from `pre-turn` to `post-turn-end` within one turn.
 //!
 //! Nothing here touches the workspace's `.git`; `.git`, `target` and
 //! `node_modules` are skipped by the walk exactly as the agent's own walker
@@ -46,6 +56,16 @@ pub struct Stat {
     pub is_dir: bool,
     /// Byte length.
     pub len: u64,
+}
+
+/// The extension's always-granted `state` bag surface, needed only for the
+/// per-session turn counter. The WASM adapter and the unit rows' in-memory bag
+/// both implement it, so the counter logic is testable without a runtime.
+pub trait StateBag {
+    /// Read one key from this extension's own state bag (`None` when absent).
+    fn read_state(&self, key: &str) -> Option<Vec<u8>>;
+    /// Write one key into this extension's own state bag.
+    fn write_state(&self, key: &str, value: &[u8]) -> Result<(), String>;
 }
 
 /// The filesystem surface the store needs; the WASM adapter and the tests'
@@ -107,6 +127,19 @@ pub struct Checkpoint {
     /// Turn status label (`ok` / `error`), for the record.
     #[serde(default)]
     pub status: String,
+    /// 1-based turn number this checkpoint belongs to; absent on checkpoints
+    /// written before gh #394 AC4, which are read at their `seq` order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u32>,
+}
+
+impl Checkpoint {
+    /// The turn number this checkpoint belongs to: its recorded `turn`, or its
+    /// `seq` for a pre-existing checkpoint that predates the field.
+    #[must_use]
+    pub fn turn_number(&self) -> u32 {
+        self.turn.unwrap_or(self.seq)
+    }
 }
 
 /// A scanned workspace: its manifest, its hash, and the bytes of every tracked
@@ -553,17 +586,101 @@ fn checkpoint_seqs(fs: &dyn RevertFs, base: &str) -> Result<Vec<u32>, String> {
     Ok(seqs)
 }
 
+/// The state-bag key holding one session's turn counter.
+#[must_use]
+pub fn turn_state_key(session_id: Option<&str>) -> String {
+    format!("turn.{}", session_key(session_id))
+}
+
+fn parse_turn_bytes(bytes: &[u8]) -> Option<u32> {
+    std::str::from_utf8(bytes)
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|turn| *turn > 0)
+}
+
+fn pre_turn_marker(base: &str) -> String {
+    format!("{base}/pre_turn")
+}
+
+/// The highest turn recorded in the private store, from the pending pre-turn
+/// marker and every checkpoint (whose missing `turn` reads as `seq`). Used to
+/// seed the state-bag counter when an older store is upgraded.
+fn recorded_turn(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<u32, String> {
+    let base = session_base(session_id);
+    let mut highest = read_text(fs, &pre_turn_marker(&base))?
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    highest = highest.max(
+        checkpoints(fs, session_id)?
+            .iter()
+            .map(Checkpoint::turn_number)
+            .max()
+            .unwrap_or(0),
+    );
+    Ok(highest)
+}
+
+/// Increment and return the per-session turn number in the `state` bag.
+///
+/// The read is compared with the private store's recorded turn so a store
+/// written before the state counter existed continues from its last recorded
+/// checkpoint instead of restarting at 1. A state write failure is ignored
+/// here: the turn still gets its number and its snapshot.
+pub fn begin_turn(fs: &dyn RevertFs, state: &dyn StateBag, session_id: Option<&str>) -> u32 {
+    let key = turn_state_key(session_id);
+    let counter = state
+        .read_state(&key)
+        .and_then(|bytes| parse_turn_bytes(&bytes))
+        .unwrap_or(0);
+    let recorded = recorded_turn(fs, session_id).unwrap_or(0);
+    let next = counter.max(recorded).saturating_add(1);
+    let _ = state.write_state(&key, next.to_string().as_bytes());
+    next
+}
+
+/// The current turn number recorded by [`begin_turn`] for this session, when
+/// one exists.
+#[must_use]
+pub fn current_turn(state: &dyn StateBag, session_id: Option<&str>) -> Option<u32> {
+    state
+        .read_state(&turn_state_key(session_id))
+        .and_then(|bytes| parse_turn_bytes(&bytes))
+}
+
 /// Persist a pre-turn snapshot and point the turn's `pre` marker at it. The
 /// first pre-turn of a session also writes the session-start baseline.
+///
+/// This old two-argument entry point keeps the store's own turn sequence for
+/// tests and callers without a state bag; the extension hooks use
+/// [`begin_turn`] plus [`take_pre_turn_with_turn`].
 ///
 /// # Errors
 ///
 /// A named refusal from the scan or the store write.
 pub fn take_pre_turn(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<(), String> {
+    let next = recorded_turn(fs, session_id)?.saturating_add(1);
+    take_pre_turn_with_turn(fs, session_id, next)
+}
+
+/// Persist a pre-turn snapshot for a known turn number and point the turn's
+/// `pre` and `pre_turn` markers at it.
+///
+/// # Errors
+///
+/// A named refusal from the scan or the store write.
+pub fn take_pre_turn_with_turn(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    turn: u32,
+) -> Result<(), String> {
     let base = session_base(session_id);
     let scanned = scan_workspace(fs)?;
     persist_scanned(fs, &base, &scanned)?;
     write_text(fs, &format!("{base}/pre"), &scanned.hash)?;
+    write_text(fs, &pre_turn_marker(&base), &turn.to_string())?;
     if read_text(fs, &format!("{base}/start"))?.is_none() {
         write_text(fs, &format!("{base}/start"), &scanned.hash)?;
     }
@@ -606,11 +723,15 @@ pub fn take_post_turn(
     }
     persist_scanned(fs, &base, &scanned)?;
     let seq = checkpoint_seqs(fs, &base)?.last().copied().unwrap_or(0) + 1;
+    let turn = read_text(fs, &pre_turn_marker(&base))?
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .filter(|turn| *turn > 0);
     let checkpoint = Checkpoint {
         seq,
         pre,
         end: scanned.hash,
         status: status.to_string(),
+        turn,
     };
     let bytes = serde_json::to_vec(&checkpoint)
         .map_err(|err| format!("cannot serialize checkpoint: {err}"))?;
@@ -704,6 +825,25 @@ pub fn start_snapshot(
     Ok(Some((hash, manifest)))
 }
 
+/// Every recorded checkpoint for this session, ordered by `seq`.
+///
+/// # Errors
+///
+/// A malformed checkpoint file.
+pub fn checkpoints(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<Vec<Checkpoint>, String> {
+    let base = session_base(session_id);
+    let mut out = Vec::new();
+    for seq in checkpoint_seqs(fs, &base)? {
+        let Some(bytes) = fs.read("private", &checkpoint_path(&base, seq))? else {
+            continue;
+        };
+        let checkpoint: Checkpoint = serde_json::from_slice(&bytes)
+            .map_err(|err| format!("checkpoint {seq} is unreadable: {err}"))?;
+        out.push(checkpoint);
+    }
+    Ok(out)
+}
+
 /// The most recent recorded turn checkpoint, when one exists.
 ///
 /// # Errors
@@ -713,16 +853,7 @@ pub fn latest_checkpoint(
     fs: &dyn RevertFs,
     session_id: Option<&str>,
 ) -> Result<Option<Checkpoint>, String> {
-    let base = session_base(session_id);
-    let Some(seq) = checkpoint_seqs(fs, &base)?.last().copied() else {
-        return Ok(None);
-    };
-    let Some(bytes) = fs.read("private", &checkpoint_path(&base, seq))? else {
-        return Ok(None);
-    };
-    let checkpoint: Checkpoint = serde_json::from_slice(&bytes)
-        .map_err(|err| format!("checkpoint {seq} is unreadable: {err}"))?;
-    Ok(Some(checkpoint))
+    Ok(checkpoints(fs, session_id)?.pop())
 }
 
 fn states_equal(left: PathState<'_>, right: PathState<'_>) -> bool {

@@ -554,3 +554,44 @@ fn snapshots_are_keyed_by_session_id() {
         "session-b's baseline was `changed by a`, not session-a's `start`"
     );
 }
+
+// Verifies: gh #394 AC4 - the committed guest's hooks increment a per-session
+// turn counter in its state bag, record it in checkpoints, and the command
+// `to-turn N` restores the pre-turn bytes through the same sandboxed store.
+#[test]
+fn the_wasm_revert_guest_records_turns_and_restores_before_a_turn() {
+    let sb = sandbox("to-turn");
+    sb.ws("a.txt", "one\n");
+    let handle = sb.load(MANIFEST);
+    let rt = runtime();
+    pre_turn(&handle, &rt);
+    sb.ws("a.txt", "two\n");
+    post_turn(&handle, &rt);
+    pre_turn(&handle, &rt);
+    sb.ws("a.txt", "three\n");
+    post_turn(&handle, &rt);
+
+    let state = sb
+        .root
+        .join("data")
+        .join("state")
+        .join("revert")
+        .join("turn.session-a");
+    assert_eq!(
+        std::fs::read_to_string(&state).expect("the turn counter landed in the state bag"),
+        "2",
+        "one increment per pre-turn"
+    );
+
+    let out = command_text(&handle, "to-turn 2");
+    assert!(
+        out.contains("reverted 1 file(s)") && out.contains("the state before turn 2"),
+        "{out}"
+    );
+    assert_eq!(sb.ws_text("a.txt").as_deref(), Some("two\n"));
+    let out = command_text(&handle, "to-turn 1");
+    assert!(out.contains("reverted 1 file(s)"), "{out}");
+    assert_eq!(sb.ws_text("a.txt").as_deref(), Some("one\n"));
+    let refused = command_text(&handle, "to-turn");
+    assert!(refused.contains("usage:"), "{refused}");
+}

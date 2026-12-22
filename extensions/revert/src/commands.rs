@@ -238,6 +238,57 @@ pub fn revert_latest(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<Stri
     Ok(describe(&summary, "the state before the latest turn"))
 }
 
+/// Revert the workspace to the code state before turn `turn`: the turn's `pre`
+/// snapshot when that turn recorded a checkpoint, else the nearest earlier
+/// checkpoint's `end`, else the session-start baseline.
+///
+/// # Errors
+///
+/// A missing baseline/checkpoint, a malformed store file, or a refused
+/// path/blob.
+pub fn revert_to_turn(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    turn: u32,
+) -> Result<String, String> {
+    if turn == 0 {
+        return Err("turn numbers start at 1; nothing restored".to_string());
+    }
+    let checkpoints = store::checkpoints(fs, session_id)?;
+    let before = checkpoints
+        .iter()
+        .find(|checkpoint| checkpoint.turn_number() == turn)
+        .map(|checkpoint| checkpoint.pre.as_str())
+        .or_else(|| {
+            checkpoints
+                .iter()
+                .filter(|checkpoint| checkpoint.turn_number() < turn)
+                .max_by_key(|checkpoint| checkpoint.turn_number())
+                .map(|checkpoint| checkpoint.end.as_str())
+        });
+    let snapshot = match before {
+        Some(hash) => store::read_snapshot(fs, session_id, hash)?,
+        None => match store::start_snapshot(fs, session_id)? {
+            Some((_, baseline)) => baseline,
+            None => {
+                return Err(format!(
+                    "no baseline or recorded turn checkpoint to restore to before turn {turn}"
+                ));
+            }
+        },
+    };
+    let current = store::scan_workspace(fs)?;
+    let changed = store::changed_paths(&snapshot, &current.manifest);
+    if changed.is_empty() {
+        return Ok(format!(
+            "nothing to revert to turn {turn}: the workspace already matches the code state before that turn"
+        ));
+    }
+    let actions = store::plan_restore(fs, session_id, &snapshot, &changed)?;
+    let summary = store::apply_plan(fs, &actions)?;
+    Ok(describe(&summary, &format!("the state before turn {turn}")))
+}
+
 /// Revert every tracked change since the session-start baseline.
 ///
 /// # Errors
@@ -333,8 +384,9 @@ fn interactive(
 /// Run the extension's one command leaf.
 ///
 /// Arguments: empty opens the selection modal; `diff` shows the unified diff;
-/// `latest` and `start` perform the two non-interactive restores (usable from
-/// the CLI verb and from tests). Anything else is refused with the usage.
+/// `latest` and `start` perform the two non-interactive restores; `to-turn N`
+/// restores the state before turn N (usable from the CLI verb and from tests).
+/// Anything else is refused with the usage.
 ///
 /// # Errors
 ///
@@ -352,8 +404,26 @@ pub fn run_command(
         "" => interactive(fs, dialogs, session_id),
         "latest" if words.next().is_none() => revert_latest(fs, session_id),
         "start" if words.next().is_none() => revert_since_start(fs, session_id),
+        "to-turn" => {
+            let Some(raw) = words.next() else {
+                return Err(
+                    "usage: /revert [latest | start | to-turn <N>] (no argument opens the selection modal)"
+                        .to_string(),
+                );
+            };
+            if words.next().is_some() {
+                return Err(
+                    "usage: /revert [latest | start | to-turn <N>] (no argument opens the selection modal)"
+                        .to_string(),
+                );
+            }
+            let turn: u32 = raw
+                .parse()
+                .map_err(|_| format!("`{raw}` is not a turn number; usage: /revert to-turn <N>"))?;
+            revert_to_turn(fs, session_id, turn)
+        }
         other => Err(format!(
-            "unknown argument `{other}`; usage: /revert [latest | start] (no argument opens the selection modal)"
+            "unknown argument `{other}`; usage: /revert [latest | start | to-turn <N>] (no argument opens the selection modal)"
         )),
     }
 }

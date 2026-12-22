@@ -579,3 +579,181 @@ fn explicit_arguments_select_the_mode_without_a_dialog() {
     let error = commands::run_command(&fs, &mut dialogs, Some("s1"), "bogus").unwrap_err();
     assert!(error.contains("usage:"), "{error}");
 }
+
+/// In-memory extension `state` bag for the turn-counter rows.
+#[derive(Default)]
+struct MemBag {
+    values: Mutex<BTreeMap<String, Vec<u8>>>,
+}
+
+impl store::StateBag for MemBag {
+    fn read_state(&self, key: &str) -> Option<Vec<u8>> {
+        self.values
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(key)
+            .cloned()
+    }
+
+    fn write_state(&self, key: &str, value: &[u8]) -> Result<(), String> {
+        self.values
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.to_string(), value.to_vec());
+        Ok(())
+    }
+}
+
+// Start one turn through the state-bag counter and the explicit-turn pre hook.
+fn start_turn(fs: &MemFs, state: &MemBag, session: &str) -> u32 {
+    let turn = store::begin_turn(fs, state, Some(session));
+    store::take_pre_turn_with_turn(fs, Some(session), turn).unwrap();
+    turn
+}
+
+// Verifies: gh #394 AC4 - `to-turn K` restores the code state before turn K:
+// the turn's pre snapshot when it changed files (modified bytes back, files
+// added by the turn removed), the nearest earlier checkpoint's end when turn
+// K recorded no checkpoint, or the session-start baseline when nothing earlier
+/// exists; a store with no baseline or checkpoint refuses by name.
+#[test]
+fn revert_to_turn_restores_the_code_state_before_that_turn_and_refuses_by_name_without_a_baseline()
+{
+    let fs = MemFs::new();
+    let state = MemBag::default();
+    fs.ws("a.txt", "v0\n");
+    fs.ws("keep.txt", "keep\n");
+
+    // Turn 1: baseline v0 -> adds one.txt, changes a to v1.
+    assert_eq!(start_turn(&fs, &state, "s1"), 1);
+    fs.ws("a.txt", "v1\n");
+    fs.ws("one.txt", "added in turn 1\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+
+    // Turn 2: pre is v1/one; changes a to v2 and adds two.txt.
+    assert_eq!(start_turn(&fs, &state, "s1"), 2);
+    fs.ws("a.txt", "v2\n");
+    fs.ws("two.txt", "added in turn 2\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+
+    // Restore before turn 2: exact pre-turn bytes, turn-2 addition removed,
+    // unrelated and turn-1 files untouched.
+    let out = commands::revert_to_turn(&fs, Some("s1"), 2).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v1\n"));
+    assert_eq!(fs.ws_text("one.txt").as_deref(), Some("added in turn 1\n"));
+    assert!(!fs.ws_exists("two.txt"), "turn 2's addition removed");
+    assert_eq!(fs.ws_text("keep.txt").as_deref(), Some("keep\n"));
+    assert!(
+        out.contains("reverted 2 file(s)") && out.contains("the state before turn 2"),
+        "{out}"
+    );
+    let again = commands::revert_to_turn(&fs, Some("s1"), 2).unwrap();
+    assert!(again.contains("nothing to revert to turn 2"), "{again}");
+
+    // Restore before turn 1: the session-start baseline, turn-1 addition gone.
+    let out = commands::revert_to_turn(&fs, Some("s1"), 1).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v0\n"));
+    assert!(!fs.ws_exists("one.txt"), "turn 1's addition removed");
+    assert!(out.contains("the state before turn 1"), "{out}");
+
+    // A fresh store with no snapshot/baseline refuses by name.
+    let empty = MemFs::new();
+    let error = commands::revert_to_turn(&empty, Some("missing"), 1).unwrap_err();
+    assert!(
+        error.contains("no baseline") && error.contains("turn 1"),
+        "{error}"
+    );
+    let error = commands::run_command(
+        &empty,
+        &mut ScriptDialogs::default(),
+        Some("missing"),
+        "to-turn 1",
+    )
+    .unwrap_err();
+    assert!(error.contains("no baseline"), "{error}");
+}
+
+// Verifies: gh #394 AC4 - checkpoints record the turn number from the state
+// bag (gaps for turns that changed nothing), a turn with no checkpoint falls
+// back to the nearest earlier checkpoint's end or the session-start baseline,
+// and a pre-existing checkpoint JSON without `turn` still reads by `seq`.
+#[test]
+fn checkpoints_record_their_turn_number_and_older_checkpoints_still_read() {
+    let fs = MemFs::new();
+    let state = MemBag::default();
+    fs.ws("a.txt", "v0\n");
+    assert_eq!(start_turn(&fs, &state, "s1"), 1);
+    fs.ws("a.txt", "v1\n");
+    assert!(matches!(
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap(),
+        store::PostTurn::Recorded { seq: 1 }
+    ));
+    let first = store::checkpoints(&fs, Some("s1")).unwrap();
+    assert_eq!(first[0].turn, Some(1), "checkpoint records turn 1");
+    let raw = fs
+        .read("private", "revert/v1/sessions/s1/ckpt/0001.json")
+        .unwrap()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(json["turn"], 1, "the on-disk checkpoint names its turn");
+
+    // Turn 2 changes nothing: the counter advances but no checkpoint lands.
+    assert_eq!(start_turn(&fs, &state, "s1"), 2);
+    assert_eq!(
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap(),
+        store::PostTurn::Unchanged
+    );
+    assert_eq!(store::checkpoints(&fs, Some("s1")).unwrap().len(), 1);
+
+    // Turn 3 changes a: its checkpoint records turn 3, not seq 2.
+    assert_eq!(start_turn(&fs, &state, "s1"), 3);
+    fs.ws("a.txt", "v2\n");
+    assert!(matches!(
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap(),
+        store::PostTurn::Recorded { seq: 2 }
+    ));
+    let both = store::checkpoints(&fs, Some("s1")).unwrap();
+    assert_eq!(both[1].seq, 2);
+    assert_eq!(both[1].turn, Some(3), "the second checkpoint names turn 3");
+
+    // to-turn 3 (turn 3 changed): its own pre snapshot is v1.
+    let out = commands::revert_to_turn(&fs, Some("s1"), 3).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v1\n"), "{out}");
+    // Restore work before testing the no-checkpoint fallback below.
+
+    // Rewind state by leaving v1 and executing another changed turn 4.
+    assert_eq!(start_turn(&fs, &state, "s1"), 4);
+    fs.ws("a.txt", "v3\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+
+    // Turn 2 recorded no checkpoint (changed nothing): nearest earlier
+    // checkpoint is turn 1, whose end is v1 - the state before turn 2.
+    let out = commands::revert_to_turn(&fs, Some("s1"), 2).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v1\n"), "{out}");
+
+    // Pre-existing store: a checkpoint JSON written before the `turn` field
+    // existed is read at its seq order, and a fresh state counter continues
+    // after it instead of restarting.
+    let old = MemFs::new();
+    let old_state = MemBag::default();
+    old.ws("a.txt", "old0\n");
+    store::take_pre_turn(&old, Some("s1")).unwrap();
+    old.ws("a.txt", "old1\n");
+    store::take_post_turn(&old, Some("s1"), "ok").unwrap();
+    let old_path = "revert/v1/sessions/s1/ckpt/0001.json";
+    let bytes = old.read("private", old_path).unwrap().unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    value.as_object_mut().unwrap().remove("turn");
+    old.write("private", old_path, &serde_json::to_vec(&value).unwrap())
+        .unwrap();
+    let read = store::checkpoints(&old, Some("s1")).unwrap();
+    assert_eq!(read[0].turn, None, "the old checkpoint has no turn field");
+    assert_eq!(read[0].turn_number(), 1, "seq is the old ordering");
+    let out = commands::revert_to_turn(&old, Some("s1"), 1).unwrap();
+    assert_eq!(old.ws_text("a.txt").as_deref(), Some("old0\n"), "{out}");
+    assert_eq!(
+        store::begin_turn(&old, &old_state, Some("s1")),
+        2,
+        "a fresh state counter seeds from the old checkpoint's seq"
+    );
+}
