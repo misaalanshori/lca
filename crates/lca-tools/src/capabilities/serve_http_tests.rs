@@ -180,6 +180,61 @@ fn the_gateway_strips_only_its_own_token_cookie_before_the_guest() {
             "lca_webcontrol_session=guest-token".to_string()
         )]
     );
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    struct Capturing {
+        seen: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    }
+    impl lca_protocol::http::ServeHttpNamespace for Capturing {
+        fn extension(&self) -> &str {
+            "probe"
+        }
+        fn session(&self) -> &str {
+            "sess-1"
+        }
+        fn answer(
+            &self,
+            _base_url: &str,
+            request: lca_protocol::http::HttpRequest,
+        ) -> Result<lca_protocol::http::HttpResponse, lca_protocol::CapabilityError> {
+            *self.seen.lock().expect("seen lock") = request.headers;
+            Ok(lca_protocol::http::HttpResponse::text(200, "ok"))
+        }
+        fn record_refusal(&self, _parameter: &str, _reason: &str) {}
+    }
+    let mount = std::sync::Arc::new(Capturing { seen: seen.clone() });
+    let source = super::serve_http::StaticMounts::new(vec![mount]);
+    let request = super::serve_http::IncomingRequest {
+        method: "GET".to_string(),
+        path: "/sess-1/probe/".to_string(),
+        query: String::new(),
+        headers: vec![
+            ("host".to_string(), "127.0.0.1:8080".to_string()),
+            (
+                "cookie".to_string(),
+                "lca_token=host-secret; lca_webcontrol_session=guest-token".to_string(),
+            ),
+        ],
+        body: Vec::new(),
+    };
+    let response = super::serve_http::route_and_answer(
+        request,
+        &super::serve_http::SessionToken::from_known("host-secret"),
+        &source,
+        "127.0.0.1:8080",
+    );
+    assert_eq!(response.status, 200);
+    let guest_headers = seen.lock().expect("seen lock").clone();
+    assert!(
+        guest_headers
+            .iter()
+            .all(|(name, value)| name != "cookie" || !value.contains("lca_token")),
+        "the guest must never see the host token: {guest_headers:?}"
+    );
+    assert!(
+        guest_headers.iter().any(|(name, value)| name == "cookie"
+            && value.contains("lca_webcontrol_session=guest-token")),
+        "the guest session cookie must be forwarded: {guest_headers:?}"
+    );
 
     let mut only_host = vec![("cookie".to_string(), "lca_token=host-secret".to_string())];
     super::serve_http::strip_host_token_cookie(&mut only_host);

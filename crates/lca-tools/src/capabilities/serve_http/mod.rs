@@ -770,7 +770,7 @@ fn parse_request(
 }
 
 /// The auth and routing gate, then the extension's own answer.
-fn route_and_answer(
+pub(super) fn route_and_answer(
     mut request: IncomingRequest,
     token: &SessionToken,
     source: &dyn MountSource,
