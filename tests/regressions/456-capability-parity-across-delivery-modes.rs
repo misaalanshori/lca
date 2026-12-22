@@ -81,6 +81,9 @@ reason = "Declares every capability, so the parity row cannot pass by both sides
 [capabilities.session-control]
 reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
 
+[capabilities.screen]
+reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
+
 [capabilities."autocomplete.trigger"]
 reason = "Declares every capability, so the parity row cannot pass by both sides being empty."
 
@@ -194,6 +197,7 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
         serve_http,
         cli,
         session_control,
+        screen,
         autocomplete_trigger,
         stream_guard,
         process_programs: _,
@@ -213,6 +217,10 @@ fn the_native_and_wasm_paths_assemble_the_same_grants() {
     assert_eq!(
         session_control, manifest.session_control,
         "session-control - the gh #135 session-control grant"
+    );
+    assert_eq!(
+        screen, manifest.screen,
+        "screen - the gh #168 rendered-screen and key-injection grant"
     );
     assert_eq!(
         autocomplete_trigger, manifest.autocomplete_trigger,
@@ -342,6 +350,7 @@ fn a_bare_manifest_grants_nothing() {
     assert!(!native.tools, "no tools");
     assert!(native.serve_http.is_none(), "no serve-http");
     assert!(!native.session_control, "no session-control");
+    assert!(!native.screen, "no screen");
     assert!(!native.autocomplete_trigger, "no autocomplete.trigger");
 }
 
@@ -404,6 +413,7 @@ fn the_constructor_is_the_single_mapping() {
         "serve_http:",
         "cli:",
         "session_control:",
+        "screen:",
         "autocomplete_trigger:",
     ] {
         assert!(

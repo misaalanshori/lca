@@ -45,11 +45,16 @@ mod process_io;
 mod proxy;
 #[cfg(test)]
 mod query_tests;
+mod screen;
 /// The inbound HTTP listener (gh #363, ADR-0049). Public because the host
 /// builds the namespace list and the session lifecycle owns the `Listener`.
 pub mod serve_http;
 #[cfg(test)]
 mod serve_http_tests;
+pub use screen::{
+    MAX_KEY_BYTES, MAX_SCREEN_LINE_BYTES, MAX_SCREEN_ROWS, MAX_SCREEN_TOTAL_BYTES, ScreenSnapshot,
+    ScreenSource, SharedScreen,
+};
 mod store;
 mod tls;
 mod traits;
@@ -396,6 +401,9 @@ pub struct Capabilities {
     /// The session-control seam (gh #135): installed by the interface host
     /// over its live session, read by the session-control import.
     session_control: Arc<Mutex<Option<Arc<dyn SessionControlSource>>>>,
+    /// The rendered-screen and key-injection seam (gh #168): installed by the
+    /// interface host over the live loop, read by the `screen` import.
+    screen: Arc<Mutex<Option<Arc<dyn ScreenSource>>>>,
     /// The session's file-freshness record (gh #628). A bare engine starts with
     /// its **own** tracker and the gate off (what an extension write did before
     /// the gate existed, gh #436); the host injects the session's instance with
@@ -469,6 +477,7 @@ impl Capabilities {
             turns: Arc::new(Mutex::new(None)),
             ui_state: Arc::new(Mutex::new(None)),
             session_control: Arc::new(Mutex::new(None)),
+            screen: Arc::new(Mutex::new(None)),
             freshness: Arc::new(crate::freshness::FileFreshnessTracker::new(false)),
         }
     }

@@ -1185,10 +1185,45 @@ Loopback is not private, and the consent line says so. Any program on the machin
 The `extensions/webkanban` guest is a worked multi-world example: it pairs
 `serve-http` with `tool`, embeds its HTML/CSS/JS as inline constants, and
 serves a small JSON API over the same `.lca/kanban/board.json` the tool edits
-(the page polls because the world cannot stream). Note that the `serve-http`
-world itself imports only `log`; a combined component's handler can reuse the
+(the page polls because the world cannot stream). The `serve-http` world itself
+imports `log` and (additively, since gh #168) `screen`; the screen import is
+host-satisfied only when the manifest grants `[capabilities.screen]`, so a
+guest that never calls it keeps loading and an ungranted call is a recorded
+`not-granted` refusal. A combined component's handler can also reuse the
 capability imports another declared world (here `tool`'s `fs`) brings into the
 component under the same manifest grant.
+
+**Rendered screen and raw keys (`screen`, gh #168).** A `serve-http` guest
+that wants to mirror the live interface declares the flag capability and maps
+the import in its bindgen block:
+
+```toml
+[capabilities.screen]
+reason = "Mirrors the session screen in a browser."
+```
+
+```rust
+// in the serve-http world's wit_bindgen::generate! block:
+// "lca:host/screen@0.7.0": generate,
+
+let frame = lca::host::screen::snapshot()?; // Ok(None) without a live interface
+if let Some(frame) = frame {
+    // frame.cols, frame.rows, frame.lines (ANSI SGR kept: the rows as painted)
+}
+lca::host::screen::send_keys("\x03")?; // queues raw input; returns at once
+```
+
+`snapshot()` returns the last painted visible frame (padded to the terminal
+rows, ANSI SGR preserved, bounded to 512 rows / 16 KiB per line / 512 KiB
+total). `send-keys(data)` validates a non-empty, at-most-16 KiB string and
+queues it into the same input ladder physical keystrokes take; the error
+variant is `not-granted` (no `[capabilities.screen]`), `invalid` (empty or over
+the bound) or `io` (no live interface or a full queue). The host installs the
+same bridge at startup and `/reload`; a headless host has no source, so
+`snapshot()` is `ok(none)` and `send-keys` is `io`, never a panic. Raw keys
+reach prompts and modals (including permission and trust answers), which is why
+the consent line names the power; a browser UI should offer its own view-only
+toggle. The reference guest is `extensions/webcontrol`.
 
 ## Resources and state
 

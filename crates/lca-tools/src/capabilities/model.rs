@@ -102,6 +102,9 @@ pub struct CapabilityGrants {
     /// active session through `lca:host/session-control`. The world is opt-in
     /// too; the loader refuses the world without this grant at link time.
     pub session_control: bool,
+    /// The `screen` capability, when declared (gh #168): read the rendered
+    /// screen and send raw keys through `lca:host/screen`.
+    pub screen: bool,
     /// The `autocomplete.trigger` capability, when declared (gh #408): own
     /// trigger prefixes in the prompt editor and answer completion queries
     /// through the `autocomplete-trigger` world. The world is opt-in too; the

@@ -1,0 +1,38 @@
+package lca:host@0.7.0;
+
+/// The `screen` capability (gh #168): a guest that holds the `screen` grant
+/// may read the rows the live interface is painting and send raw terminal
+/// keys into its input path.
+///
+/// Reading the screen exposes the active transcript and every overlay on it
+/// (permission dialogs included); sending keys reaches the same input ladder a
+/// physical keystroke does, so the grant covers both and the caller is told
+/// so. Both calls are gated by the grant and a refusal is recorded; a host
+/// with no live interface answers `none`/`io` by name, never a panic.
+interface screen {
+  /// One rendered frame: the terminal dimensions and the rows exactly as the
+  /// renderer draws them (ANSI SGR kept, unbounded values clamped host-side).
+  record frame {
+    cols: u16,
+    rows: u16,
+    lines: list<string>,
+  }
+
+  variant error {
+    /// The manifest does not grant `screen` (NFR-13).
+    not-granted(string),
+    /// The request is malformed or exceeds the host's bound.
+    invalid(string),
+    /// No live interface is attached, or the key queue could not accept it.
+    io(string),
+  }
+
+  /// The currently rendered screen, or `none` when no live interface is
+  /// attached (headless, a host without a screen source).
+  snapshot: func() -> result<option<frame>, error>;
+
+  /// Inject raw key bytes into the live interface's input path. The host
+  /// queues them like any other host-to-loop push and returns once queued,
+  /// never blocking on the interface loop.
+  send-keys: func(data: string) -> result<_, error>;
+}

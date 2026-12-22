@@ -23,7 +23,7 @@ records a hash over it, not over the manifest text. Authority is the set of
 atomic facts the manifest declares: one per `fs` scope and mode, per `net` /
 `net-local` pattern, per `env` key, per `resources` kind, per `worlds` entry,
 plus the flag capabilities themselves (`process`, `pty`, `ui`, `tools`,
-`completion`, `cli`, `session-control`, `editor-component`,
+`completion`, `cli`, `session-control`, `screen`, `editor-component`,
 `autocomplete.trigger`, `serve-http`, `stream-guard`).
 
 Prose is not authority. Fixing a `reason` sentence, adding a comment, or
@@ -635,6 +635,28 @@ The `reason` field is required. Consent text uses it directly: the reason string
 On denial: the link gate refuses a declared world without the grant; a guest that calls the import without the grant at runtime (for example a command-world guest whose manifest never declared the world) gets a recorded `not-granted` refusal rather than a trap, and a host with no session source answers a named `io` error on the actions.
 
 Scope: this slice is a flag capability. Scoped sub-grants (`["submit","abort","inspect","navigate"]`) are deliberately not part of it, nor is a separate `steer`/`fork` call, a guest-side session-event subscription, or SDK (non-WIT) bindings.
+
+### screen
+
+Grants the right to read the rendered session screen and send raw keys into the active interface (gh #168). The import lives on `lca:host/screen` and is imported by the `serve-http` world (additive: the host satisfies the import whether or not a guest calls it); the capability itself is a flag requiring a `reason`.
+
+```toml
+[capabilities.screen]
+reason = "Mirrors the session screen in a browser."
+```
+
+Import interface: `lca:host/screen`. Two calls:
+
+- `snapshot() -> result<option<frame>, error>` - the last painted frame: `{ cols, rows, lines }`, with the rows exactly as the renderer drew them (ANSI SGR kept so colour survives). Returns `ok(none)` when no live interface is attached (headless), never stale data. The host clamps rows, line length and total bytes (512 rows, 16 KiB per line, 512 KiB total) so a guest cannot pull an unbounded document.
+- `send-keys(data: string) -> result<_, error>` - queue raw terminal key bytes into the live interface's input path, the same path physical keystrokes take. Returns once queued, never blocking on the interface loop; a full queue is refused with `io`, and empty/oversized data (16 KiB cap) with `invalid`.
+
+The error variant is `not-granted`, `invalid`, or `io`.
+
+Consent line: the author's reason, followed by "This lets it read the rendered session screen and send keys to the active session, including answers to permission and trust prompts."
+
+On denial: the grant is checked on every call; an ungranted `snapshot` or `send-keys` is refused with `not-granted` and recorded in the extension's denial journal, and no screen data or key reaches the host source. A guest declaring the `serve-http` world keeps loading whether or not it maps the additive `screen` import; a rebuilt guest maps `"lca:host/screen@0.7.0": generate` in its `wit_bindgen::generate!` block.
+
+Scope: this slice is a flag capability (no view-only or separate read/inject sub-grants). The host snapshot is the visible frame the interface paints, not the raw scrollback log; the extension-facing browser mirror built on it (`extensions/webcontrol`) still uses polling because `serve-http` answers one request per response.
 
 ### completion
 

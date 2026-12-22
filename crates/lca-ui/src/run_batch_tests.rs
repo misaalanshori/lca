@@ -387,3 +387,38 @@ fn the_bound_never_splits_a_realistic_burst() {
     let _ = test_waker(); // the loop's waker exists; these rows never block on it
     let _ = options(); // and `tests::options` is still the shared fixture
 }
+
+// Verifies: gh #168 - an injected key from the host screen bridge enters the
+// same input path a terminal key takes (the `append_injected` seam the loop
+// calls after draining terminal input) and reaches the composer in order.
+#[test]
+fn injected_keys_enter_the_same_input_handler_as_terminal_keys() {
+    let mut driver = Driver::new();
+    let queued = std::sync::Arc::new(std::sync::Mutex::new(vec![
+        "a".to_string(),
+        "b".to_string(),
+    ]));
+    let hook: crate::state::KeyInjector = {
+        let queued = queued.clone();
+        std::sync::Arc::new(move || std::mem::take(&mut *queued.lock().unwrap()))
+    };
+    let mut input = Vec::new();
+    crate::screen_frame::append_injected(&mut input, Some(&hook));
+    assert_eq!(input, vec!["a", "b"]);
+    let (input_tx, _input_rx) = std::sync::mpsc::channel();
+    let (resize_tx, _resize_rx) = std::sync::mpsc::channel();
+    for data in &input {
+        let _ = handle_input(
+            data,
+            &mut driver.chat,
+            &mut driver.screen,
+            &mut driver.term,
+            &input_tx,
+            &resize_tx,
+            None,
+            &None,
+            &mut false,
+        );
+    }
+    assert_eq!(driver.composer(), "ab");
+}

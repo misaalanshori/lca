@@ -122,6 +122,9 @@
         "serve-http": {
           "$ref": "#/$defs/serveHttpCapability"
         },
+        "screen": {
+          "$ref": "#/$defs/screenCapability"
+        },
         "tool-renderer": {
           "$ref": "#/$defs/toolRendererCapability"
         },
@@ -568,6 +571,22 @@
           "type": "boolean",
           "description": "Whether the extension asked to receive WebSocket upgrades. Declaring it is honest about intent even though this ABI line refuses upgrades cleanly rather than bridging them (ADR-0049 names the deferral); a later phase turns the declaration on without changing this key's meaning.",
           "default": false
+        }
+      }
+    },
+    "screenCapability": {
+      "type": "object",
+      "description": "The right to read the rendered session screen and send raw keys into the active interface (gh #168). The screen import exposes the rows the live renderer paints, ANSI SGR kept so colour survives; send-keys injects raw terminal key bytes into the same input path physical keystrokes take. Both calls are gated by this grant and recorded on refusal; a host with no live interface answers none/io by name, never a panic.",
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Shown verbatim at install time, leading the consent line. A bare capability name gives the user nothing to evaluate.",
+          "minLength": 10,
+          "maxLength": 200
         }
       }
     }

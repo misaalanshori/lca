@@ -29,15 +29,16 @@ pub use crate::state_hooks::{
     CancelBugSummary, ClipboardFilesReader, ClipboardReader, ClipboardWriter, CloneSession,
     CommandInvoker, CompactPoll, CurrentSessionId, DeleteSession, DisplayTuningHook,
     DoubleEscapeAction, EditorComponentRenderer, ExternalEditor, ForkAt, ForkAtRecord, GrantList,
-    GrantRevoke, InteractiveShell, ListLabels, LoadAttachment, LoginCancel, LoginComplete,
-    LoginConfirm, LoginPick, LoginPoll, LoginRequest, McpAction, McpPoll, ModelCycle, ModelList,
-    ModelSave, NewSession, OpenUrl, PlanModePersist, PollBugSummaryState, ProjectSettingPersist,
-    PromptTemplates, RecordTurn, RegionInteractor, RegionRenderer, Reload, RenameSession,
-    ResumeElsewhere, ResumePlanMode, SaveScopedModels, ScopedModels, ScreenModePersist,
-    SessionControlAction, SessionControlPoll, SessionControlView, SessionIndexStart, SessionList,
-    SessionStreamPoll, SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner,
-    StageBug, StartBugSummary, SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave,
-    ThinkingSetter, ToolCardRenderer, TrustApply, TrustNeeded,
+    GrantRevoke, InteractiveShell, KeyInjector, ListLabels, LoadAttachment, LoginCancel,
+    LoginComplete, LoginConfirm, LoginPick, LoginPoll, LoginRequest, McpAction, McpPoll,
+    ModelCycle, ModelList, ModelSave, NewSession, OpenUrl, PlanModePersist, PollBugSummaryState,
+    ProjectSettingPersist, PromptTemplates, RecordTurn, RegionInteractor, RegionRenderer, Reload,
+    RenameSession, ResumeElsewhere, ResumePlanMode, SaveScopedModels, ScopedModels, ScreenFrame,
+    ScreenModePersist, ScreenPublisher, SessionControlAction, SessionControlPoll,
+    SessionControlView, SessionIndexStart, SessionList, SessionStreamPoll, SessionStreamStart,
+    SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug, StartBugSummary, SwitchConfirm,
+    SwitchSession, ThinkingOffered, ThinkingSave, ThinkingSetter, ToolCardRenderer, TrustApply,
+    TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -714,6 +715,10 @@ pub struct UiHooks {
     /// (gh #135). The host's source queues actions and reads the snapshot; the
     /// loop calls this once per iteration and applies what comes back.
     pub session_control: Option<SessionControlPoll>,
+    /// Publish each painted frame to the host's screen bridge (gh #168).
+    pub screen_publisher: Option<ScreenPublisher>,
+    /// Drain raw keys queued for the interface input path (gh #168).
+    pub key_injector: Option<KeyInjector>,
 
     /// Resolve an attachment hash to media type and bytes, so a replayed
     /// message shows its image (FR-UI-13).

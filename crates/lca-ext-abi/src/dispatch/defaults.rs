@@ -43,6 +43,11 @@ macro_rules! extension_dispatch_defaults {
         ) {
         }
 
+        /// Install the screen/keys source (gh #168), type-free like
+        /// [`set_turn_source`](Self::set_turn_source): the host wraps it in
+        /// `lca_tools::SharedScreen` and a capable handle downcasts it back.
+        fn set_screen_source(&self, _source: &std::sync::Arc<dyn std::any::Any + Send + Sync>) {}
+
         /// Start-of-turn bookkeeping on the host side: clear the
         /// cancellation `interrupt` left behind, so the next turn's first
         /// call is not pre-cancelled by the previous turn's cancel

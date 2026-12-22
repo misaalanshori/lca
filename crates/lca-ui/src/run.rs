@@ -994,6 +994,15 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
                     .map(|geometry| (geometry.column, geometry.rows)),
             );
             let viewport = chat.viewport(width, height, screen.scroll());
+            // Gh #168: snapshot the visible rows this frame paints for the host's
+            // screen bridge (None when no consumer is installed: no clone cost).
+            let frame = chat
+                .world
+                .options
+                .hooks
+                .screen_publisher
+                .as_ref()
+                .map(|_| crate::screen_frame::capture_frame(width, height, &viewport));
             // Gh #374 gap 1: the alt screen also receives the **document** -
             // everything above the `height`-row window - so its exit hands back the
             // whole session, not the visible slice. It rides out of the `viewport`
@@ -1001,6 +1010,11 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
             // ignores it (its append contract already wrote every row).
             let document = chat.take_document();
             screen.render(&mut terminal, viewport, document, width, height);
+            if let Some(publish) = chat.world.options.hooks.screen_publisher.as_ref()
+                && let Some(frame) = frame
+            {
+                publish(frame);
+            }
             chat.note_debug_frame(screen.debug_metrics());
             // gh #209: mirror the live scroll for per-tab restores.
             chat.last_scroll = screen.scroll();
@@ -1035,6 +1049,10 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
             Some(early) => input_helpers::drain_input(&mut || early.try_recv()),
             None => input_helpers::drain_input(&mut || input_rx.try_recv().ok()),
         };
+        crate::screen_frame::append_injected(
+            &mut input,
+            chat.world.options.hooks.key_injector.as_ref(),
+        );
         let woke = if input.is_empty() {
             // Gh #370 flaw 3: a queued tier-1 frame waits at most its remaining budget, so
             // a stream holds ~60 FPS instead of dropping to the tick's 20. With nothing

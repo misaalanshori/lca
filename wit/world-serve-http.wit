@@ -10,12 +10,14 @@ package lca:ext@0.7.0;
 /// connection — which is what keeps the sandbox promise (ADR-0007) while
 /// still letting an extension serve a browser UI.
 ///
-/// There is deliberately **no new import**. The request and response are
-/// plain records crossing an export, so an extension holding this grant
-/// calls nothing the host must gate: the grant *is* the permission to be
-/// asked. `log` is imported because every world carries it.
+/// The request and response are **plain records** crossing an export, so an
+/// extension holding this grant calls nothing the host must gate for an
+/// ordinary request. `log` is imported because every world carries it; the
+/// optional `screen` import is host-satisfied (gated by its own grant) and is
+/// additive for components built against the previous line.
 world serve-http {
   import lca:host/log@0.7.0;
+  import lca:host/screen@0.7.0;
   export handler;
 }
 

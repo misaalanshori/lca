@@ -28,6 +28,39 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
+### gh #168: the `lca:host/screen` import and the `screen` capability
+
+A new host-import interface, `lca:host/screen` (`wit/deps/lca-host/screen.wit`),
+exposes `snapshot() -> result<option<frame>, error>` and
+`send-keys(data: string) -> result<_, error>`. `frame` is `{ cols: u16, rows:
+u16, lines: list<string> }`; rows arrive as the renderer painted them (ANSI
+SGR kept) and `none` means no live interface is attached. `send-keys` queues
+raw terminal input into the active interface's input path and returns once
+queued, never blocking on the interface loop.
+
+```wit
+interface screen {
+  record frame { cols: u16, rows: u16, lines: list<string> }
+  variant error { not-granted(string), invalid(string), io(string) }
+  snapshot: func() -> result<option<frame>, error>;
+  send-keys: func(data: string) -> result<_, error>;
+}
+```
+
+The existing `serve-http` world gains `import lca:host/screen@0.7.0`. Both the
+interface and the world import are **additive for old artifacts**: the host
+satisfies an import whether or not a guest calls it, so every component built
+against `@0.7.0` keeps loading; a guest that wants the screen rebuilds and maps
+`"lca:host/screen@0.7.0": generate` in its `serve-http` bindgen block. The
+host links the import unconditionally in a denied state. The manifest schema
+gains the flag capability `[capabilities.screen]` with a required `reason` and a
+consent line naming both reading the screen and sending keys; a guest calling
+the import without the grant gets a recorded `not-granted` refusal (`snapshot`
+also answers `none` without a source, `send-keys` `io`). The line stays 0.7, so
+`lca 0.7.x` keeps shipping `abi 0.7`. `docs/capabilities.md` and
+`docs/extension-authoring.md` carry the contract; the first consumer is
+`extensions/webcontrol`.
+
 ### gh #171 slice 6: the optional `command-argv` export and the `command-argv-verb` companion world
 
 `wit/world-command.wit` gains an optional export interface,

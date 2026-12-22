@@ -63,6 +63,7 @@ mod reload;
 // Gh #397 slice 3: `/config`'s host inventory and rule writer.
 mod resources;
 mod runner;
+mod screen;
 mod session_control;
 mod session_hooks;
 pub mod startup;
@@ -179,6 +180,8 @@ pub(crate) struct Ui {
     grants: Arc<Mutex<GrantStore>>,
     /// The session-control mailbox shared with every loaded handle (gh #135).
     session_control: Arc<session_control::SessionControlBridge>,
+    /// The screen/keys bridge shared with every loaded handle (gh #168).
+    screen: Arc<screen::ScreenBridge>,
     /// The session the interface is showing; swappable (`/tree`, `/resume`).
     current_session: Arc<Mutex<Session>>,
     /// Every session id this run opened (gh #209): tabs, switches,
@@ -624,6 +627,9 @@ impl Ui {
         // the interface loop; the loop publishes the live snapshot and drains
         // queued actions each iteration.
         let session_control = Arc::new(session_control::SessionControlBridge::default());
+        // Gh #168: the screen/keys mailbox every loaded handle shares with
+        // the interface loop (the loop publishes frames and drains keys).
+        let screen = Arc::new(screen::ScreenBridge::default());
 
         // Gh #160: this session's temp dir resolves here, from this
         // session - creation failures fail startup, never silently.
@@ -644,6 +650,7 @@ impl Ui {
             flags,
             Some(tools_freshness),
             &session_control,
+            &screen,
         );
         // gh #53: MCP load warnings ride the startup head with the
         // rest (invalid entries never block the valid ones).
@@ -863,6 +870,7 @@ impl Ui {
             config: Mutex::new(config),
             grants,
             session_control,
+            screen,
             current_session: Arc::clone(&current_session),
             opened_sessions: Arc::new(Mutex::new(vec![
                 current_session

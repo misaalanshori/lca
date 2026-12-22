@@ -439,6 +439,7 @@ pub(super) fn load_registry(
     flags: &crate::CliFlags,
     freshness: Option<Arc<lca_tools::FileFreshnessTracker>>,
     session_control: &Arc<super::session_control::SessionControlBridge>,
+    screen: &Arc<super::screen::ScreenBridge>,
 ) -> (
     ExtensionRegistry,
     Arc<lca_mcp::manager::McpManager>,
@@ -488,9 +489,15 @@ pub(super) fn load_registry(
             session_cell.clone(),
         ))),
     );
+    // Gh #168: the screen/keys source, installed at registry build AND at
+    // `/reload` over the shared bridge the loop publishes to and drains from.
+    let screen_source: Arc<dyn std::any::Any + Send + Sync> = Arc::new(lca_tools::SharedScreen(
+        Arc::new(super::screen::CliScreenSource::new(screen.clone())),
+    ));
     for handle in registry.handles() {
         handle.set_ui_state_source(&ui_state);
         handle.set_session_control_source(&session_control_source);
+        handle.set_screen_source(&screen_source);
     }
     (registry, manager, warnings)
 }

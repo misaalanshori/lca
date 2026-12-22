@@ -98,6 +98,10 @@ pub struct Manifest {
     /// `lca:host/session-control`. The world is opt-in too; a manifest that
     /// declares the world without this grant is refused at link time.
     pub session_control: bool,
+    /// The `screen` capability was declared (`capabilities.screen`, gh #168):
+    /// the extension may read the rendered screen and send raw keys to the
+    /// live interface through `lca:host/screen`.
+    pub screen: bool,
     /// The `autocomplete.trigger` capability was declared
     /// (`capabilities."autocomplete.trigger"`, gh #408): the extension's
     /// `autocomplete-trigger` world may answer completion queries when the user
@@ -255,6 +259,7 @@ impl Manifest {
             tools: self.tools,
             cli: self.cli,
             session_control: self.session_control,
+            screen: self.screen,
             autocomplete_trigger: self.autocomplete_trigger,
             stream_guard: self.stream_guard,
             serve_http: self.serve_http.clone(),
@@ -327,6 +332,7 @@ impl Manifest {
         let mut parsed_editor_component = false;
         let mut cli = false;
         let mut session_control = false;
+        let mut screen = false;
         let mut autocomplete_trigger = false;
         let mut stream_guard = false;
         if let Some(capabilities) = value.get("capabilities") {
@@ -336,8 +342,8 @@ impl Manifest {
             for key in table.keys() {
                 match key.as_str() {
                     "fs" | "process" | "pty" | "net" | "net-local" | "oauth" | "credentials"
-                    | "completion" | "ui" | "tools" | "env" | "serve-http" | "tool-renderer"
-                    | "editor-component" | "cli" | "session-control" => {}
+                    | "completion" | "ui" | "tools" | "env" | "serve-http" | "screen"
+                    | "tool-renderer" | "editor-component" | "cli" | "session-control" => {}
                     "autocomplete.trigger" | "stream-guard" => {}
                     other => {
                         return Err(LoadError::InvalidManifest(format!(
@@ -670,6 +676,14 @@ impl Manifest {
                 reason_of(cap, "capabilities.session-control")?;
                 session_control = true;
             }
+            // Gh #168: the screen capability. A flag with a required reason
+            // like `session-control`: reading the rendered screen and sending
+            // raw keys are both consent-gated acts, so the consent line leads
+            // with the author's reason.
+            if let Some(cap) = table.get("screen") {
+                reason_of(cap, "capabilities.screen")?;
+                screen = true;
+            }
             // Gh #408: the autocomplete.trigger capability. A flag with a
             // required reason like `cli`: the guest sees the token typed after
             // its trigger prefix and can complete it, so the consent line leads
@@ -732,6 +746,7 @@ impl Manifest {
             editor_component: parsed_editor_component,
             cli,
             session_control,
+            screen,
             autocomplete_trigger,
             stream_guard,
             limits: parsed_limits,

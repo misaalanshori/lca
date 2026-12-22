@@ -591,6 +591,9 @@ impl Ui {
             // Gh #135: publish the live session snapshot and drain queued
             // session-control actions each loop iteration.
             session_control: Some(self.session_control_poll()),
+            // Gh #168: publish each painted frame and drain queued raw keys.
+            screen_publisher: Some(self.screen_publisher()),
+            key_injector: Some(self.key_injector()),
             // Gh #635: the turn's write target, distinct from the display
             // switch above - see `BindSession`'s doc comment.
             bind_session: Some(self.bind_session()),

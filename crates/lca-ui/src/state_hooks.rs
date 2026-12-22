@@ -23,6 +23,29 @@ use crate::state::{
     ShellEvent, TrustChoice,
 };
 
+/// One rendered screen frame for the host's `screen` seam (gh #168): terminal
+/// dimensions plus the visible rows exactly as the renderer draws them, ANSI
+/// SGR kept so colour survives. Produced by the interface loop on every paint.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScreenFrame {
+    /// Terminal columns.
+    pub cols: u16,
+    /// Terminal rows.
+    pub rows: u16,
+    /// Visible rows, top to bottom.
+    pub lines: Vec<String>,
+}
+
+/// Publish the rendered frame to the host's `screen` bridge (gh #168). Called
+/// once per painted frame; absent means no screen consumer is installed, so
+/// the loop allocates nothing.
+pub type ScreenPublisher = Arc<dyn Fn(ScreenFrame) + Send + Sync>;
+
+/// Drain raw keys the host's `screen` bridge queued for the live interface
+/// (gh #168). Called once per loop iteration; returned strings enter the same
+/// input path physical terminal input takes, in arrival order.
+pub type KeyInjector = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// How the input editor invokes a registered slash command.
 ///
 /// A **list** since gh #123: an extension command returns an ordered plan, and the

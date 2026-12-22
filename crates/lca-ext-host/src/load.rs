@@ -229,6 +229,15 @@ impl ExtHost {
             |state| state,
         )
         .map_err(|err| LoadError::Link(format!("session-control imports: {err}")))?;
+        // Gh #168: the screen/keys import. Linked unconditionally in a denied
+        // state until the manifest grants `screen` (FR-PERM-3), so a guest
+        // that imports it links and an ungranted call returns a recorded
+        // `not-granted` error.
+        lca_ext_abi::host::serve_http::lca::host::screen::add_to_linker::<_, HasSelf<_>>(
+            &mut linker,
+            |state| state,
+        )
+        .map_err(|err| LoadError::Link(format!("screen imports: {err}")))?;
         // The provider world's remaining imports link unconditionally, in a
         // denied state until the manifest declares them - the same rule the
         // compaction world's `completion` follows (FR-PERM-3). A component

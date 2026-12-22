@@ -362,3 +362,49 @@ fn an_empty_fs_table_and_an_adhoc_path_grant_have_honest_consent_lines() {
         "an unknown mode is refused"
     );
 }
+
+/// Gh #168: the screen capability is in the normative schema, has its own
+/// `$defs` shape with a required reason, emits one authority fact, and its
+/// consent line names both reading the rendered screen and sending keys.
+#[test]
+fn the_screen_capability_is_in_the_schema_and_has_a_consent_line() {
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../schemas/extension-manifest.schema.json"),
+        )
+        .expect("read schema"),
+    )
+    .expect("schema parses");
+    assert!(
+        schema["properties"]["capabilities"]["properties"]
+            .get("screen")
+            .is_some(),
+        "screen is a capability property in the manifest schema"
+    );
+    assert!(
+        schema["$defs"].get("screenCapability").is_some(),
+        "and has its own $defs shape"
+    );
+    let manifest = "name = \"p\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"serve-http\"]\ndescription = \"x\"\n\n[capabilities.screen]\nreason = \"Mirrors the session screen in a browser.\"\n";
+    let lines = lca_registry::consent_lines(manifest).expect("screen has a consent line");
+    let line = lines
+        .iter()
+        .find(|line| line.contains("rendered session screen"))
+        .unwrap_or_else(|| panic!("screen has a consent line: {lines:?}"));
+    assert!(
+        line.starts_with("Mirrors the session screen in a browser."),
+        "the author's reason leads: {line}"
+    );
+    assert!(
+        line.contains("read the rendered session screen")
+            && line.contains("send keys")
+            && line.contains("permission"),
+        "the line states both powers and the prompt risk: {line}"
+    );
+    let facts = lca_registry::authority(manifest).expect("authority");
+    assert!(
+        facts.contains("capability:screen"),
+        "the screen grant is one authority fact: {facts:?}"
+    );
+}

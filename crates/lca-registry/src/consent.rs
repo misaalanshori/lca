@@ -144,6 +144,7 @@ pub fn authority(manifest: &str) -> Result<BTreeSet<String>, Error> {
                 | "completion"
                 | "cli"
                 | "session-control"
+                | "screen"
                 | "autocomplete.trigger"
                 | "stream-guard" => {
                     facts.insert(format!("capability:{name}"));
@@ -407,6 +408,10 @@ pub fn consent_lines(manifest: &str) -> Result<Vec<String>, Error> {
             )),
             "session-control" => lines.push(format!(
                 "{} This lets it submit prompts into your session, abort the running turn, switch sessions, and read the session's model and context usage.",
+                reason(value, "reason")
+            )),
+            "screen" => lines.push(format!(
+                "{} This lets it read the rendered session screen and send keys to the active session, including answers to permission and trust prompts.",
                 reason(value, "reason")
             )),
             "autocomplete.trigger" => lines.push(format!(

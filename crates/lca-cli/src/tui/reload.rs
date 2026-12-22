@@ -56,6 +56,7 @@ impl Ui {
             // freshly loaded engines share the table the tools already use.
             Some(crate::lock(&self.tools).freshness()),
             &self.session_control,
+            &self.screen,
         );
         // Gh #53: `/reload` re-reads `mcp.json` too (files stay
         // hand-editable); its warnings join the report.
