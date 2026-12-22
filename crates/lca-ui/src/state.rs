@@ -19,8 +19,9 @@ use lca_protocol::{TurnEvent, TurnOutcome};
 // below still resolves through this re-export, exactly as `setting_row.rs`'"'"'s
 // types do (gh #30).
 pub use crate::state_modals::{
-    BugDescription, BugInspection, BugReview, BugStep, CommandConfirm, DialogExchange, DialogModal,
-    GrantPrompt, LoginHistoryEntry, PermissionModal, PickerPrompt, SecretPrompt, SwitchPrompt,
+    BranchChoice, BugDescription, BugInspection, BugReview, BugStep, CommandConfirm,
+    DialogExchange, DialogModal, GrantPrompt, LoginHistoryEntry, PermissionModal, PickerPrompt,
+    SecretPrompt, SwitchPrompt,
 };
 
 pub use crate::state_hooks::{
@@ -31,12 +32,12 @@ pub use crate::state_hooks::{
     GrantRevoke, InteractiveShell, ListLabels, LoadAttachment, LoginCancel, LoginComplete,
     LoginConfirm, LoginPick, LoginPoll, LoginRequest, McpAction, McpPoll, ModelCycle, ModelList,
     ModelSave, NewSession, OpenUrl, PlanModePersist, PollBugSummaryState, ProjectSettingPersist,
-    PromptTemplates, RegionInteractor, RegionRenderer, Reload, RenameSession, ResumeElsewhere,
-    ResumePlanMode, SaveScopedModels, ScopedModels, ScreenModePersist, SessionControlAction,
-    SessionControlPoll, SessionControlView, SessionIndexStart, SessionList, SessionStreamPoll,
-    SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner, StageBug,
-    StartBugSummary, SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave, ThinkingSetter,
-    ToolCardRenderer, TrustApply, TrustNeeded,
+    PromptTemplates, RecordTurn, RegionInteractor, RegionRenderer, Reload, RenameSession,
+    ResumeElsewhere, ResumePlanMode, SaveScopedModels, ScopedModels, ScreenModePersist,
+    SessionControlAction, SessionControlPoll, SessionControlView, SessionIndexStart, SessionList,
+    SessionStreamPoll, SessionStreamStart, SetLabel, SettingPersist, ShellHandle, ShellRunner,
+    StageBug, StartBugSummary, SwitchConfirm, SwitchSession, ThinkingOffered, ThinkingSave,
+    ThinkingSetter, ToolCardRenderer, TrustApply, TrustNeeded,
 };
 
 /// A one-line description of the running turn (NFR-28: state also has a
@@ -666,6 +667,10 @@ pub struct UiHooks {
     pub label_record: Option<LabelRecord>,
     /// Branch at a tree row in place (gh #37, FR-UI-16).
     pub branch_here: Option<BranchHere>,
+    /// The 1-based turn number a record belongs to (gh #394 AC4): `/tree`
+    /// needs it to ask `revert.revert to-turn N` before branching back. Absent
+    /// falls back to the tree's own user-row path count.
+    pub record_turn: Option<RecordTurn>,
     /// Rename a session by id (gh #37, gh #395 slice 4): `/rename` passes the
     /// live tab's id, `/resume`'s `Ctrl+R` passes the highlighted row's.
     pub rename_session: Option<RenameSession>,

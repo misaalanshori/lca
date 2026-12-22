@@ -94,6 +94,11 @@ fn handoff_builds_its_snapshot_from_the_live_branch() {
     session.wait_for("Message branches", std::time::Duration::from_secs(20));
     session.send(&["up", "up", "up", "up"]);
     session.send(&["Enter"]);
+    session.wait_for(
+        "Restore code to that turn's checkpoint",
+        std::time::Duration::from_secs(20),
+    );
+    session.send(&["Down", "Enter"]); // keep files, then branch
     session.wait_for("branched at", std::time::Duration::from_secs(20));
     session.send(&["gamma question", "Enter"]);
     session.wait_for("answer three", std::time::Duration::from_secs(30));

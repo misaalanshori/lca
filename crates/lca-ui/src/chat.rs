@@ -961,6 +961,9 @@ mod theme_watch;
 mod chat_turn_test_seams;
 
 #[cfg(test)]
+#[path = "chat_branch_restore_tests.rs"]
+mod branch_restore_tests;
+#[cfg(test)]
 #[path = "chat_offset_tests.rs"]
 mod chat_offset_tests;
 #[cfg(test)]

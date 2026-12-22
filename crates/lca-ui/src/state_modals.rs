@@ -166,6 +166,18 @@ impl BugReview {
     }
 }
 
+/// The `/tree` branch-back code choice (gh #394 AC4): when selecting an older
+/// row would move the conversation back, ask whether files should be restored
+/// to the state before that turn or kept as they are.
+pub struct BranchChoice {
+    /// The record the branch lands on (also used to check `branch_here`).
+    pub record_id: String,
+    /// The 1-based turn number of that record; `to-turn <N>` restores before it.
+    pub turn: u32,
+    /// The highlighted option (0 = restore code, 1 = keep files).
+    pub selected: usize,
+}
+
 /// A yes/no confirm for switching to a freshly signed-in provider.
 pub struct SwitchPrompt {
     /// The provider just signed in to.

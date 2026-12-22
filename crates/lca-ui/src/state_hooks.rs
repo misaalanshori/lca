@@ -304,6 +304,11 @@ pub type TrustNeeded = Arc<dyn Fn() -> bool + Send + Sync>;
 /// cannot land.
 pub type BranchHere = Arc<dyn Fn(&str) -> Option<Vec<lca_protocol::Record>> + Send + Sync>;
 
+/// The 1-based turn number a record belongs to (gh #394 AC4): the host scans
+/// its own log so branches after earlier rewinds still name the turn the
+/// revert extension recorded; absent falls back to the tree's path count.
+pub type RecordTurn = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
+
 /// Renames a session **by id**, returning the notice (gh #37, gh #395 slice 4).
 ///
 /// The id, not "the live session": `Ctrl+R` in `/resume` renames any row, and a

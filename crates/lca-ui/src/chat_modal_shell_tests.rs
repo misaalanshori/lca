@@ -19,8 +19,8 @@ use crate::chat::tests_support::{chat, strip};
 use crate::overlays::{ExtensionModal, OVERLAYS, OverlayKind};
 use crate::render::{DialogShell, overlay_box_shell};
 use crate::state::{
-    BugReview, CommandConfirm, DialogExchange, DialogModal, GrantPrompt, PermissionModal,
-    SecretPrompt, SwitchPrompt,
+    BranchChoice, BugReview, CommandConfirm, DialogExchange, DialogModal, GrantPrompt,
+    PermissionModal, SecretPrompt, SwitchPrompt,
 };
 
 /// One dialog the shell must be checked over.
@@ -182,6 +182,14 @@ fn bug_review(chat: &mut Chat) {
             destination: "/tmp/bundle".into(),
             resolve: std::sync::Arc::new(|_| "staged".to_string()),
         }));
+}
+
+fn branch_choice(chat: &mut Chat) {
+    chat.world.overlays.set(BranchChoice {
+        record_id: "r1".into(),
+        turn: 2,
+        selected: 0,
+    });
 }
 
 fn command_confirm(chat: &mut Chat) {
@@ -511,6 +519,13 @@ const SAMPLES: &[Sample] = &[
         title: "ad hoc grant",
         caption: None,
         legend: "allow",
+    },
+    Sample {
+        kind: OverlayKind::BranchChoice,
+        open: branch_choice,
+        title: "restore code?",
+        caption: Some("turn 2"),
+        legend: "enter choose",
     },
     Sample {
         kind: OverlayKind::BugReview,

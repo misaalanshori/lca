@@ -604,6 +604,7 @@ impl Ui {
             tree_filter_mode: Some(self.tree_filter_mode()),
             label_record: Some(self.label_record()),
             branch_here: Some(self.branch_here()),
+            record_turn: Some(self.record_turn()),
             rename_session: Some(self.rename_session()),
             fork_at: Some(self.fork_at()),
             fork_record: Some(self.fork_record()),

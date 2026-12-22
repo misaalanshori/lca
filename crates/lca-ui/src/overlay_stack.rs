@@ -47,8 +47,8 @@ use crate::chat_tree::TreePicker;
 use crate::overlays::OverlayKind;
 use crate::resume::ResumePicker;
 use crate::state::{
-    BugReview, CommandConfirm, DialogModal, GrantPrompt, PermissionModal, PickerPrompt,
-    SecretPrompt, SwitchPrompt,
+    BranchChoice, BugReview, CommandConfirm, DialogModal, GrantPrompt, PermissionModal,
+    PickerPrompt, SecretPrompt, SwitchPrompt,
 };
 
 /// The payload of one surface.
@@ -132,6 +132,8 @@ pub enum Overlay {
     ExtensionModal(ExtensionModal),
     /// A login step is running (R4): the label names it.
     LoginWaiting(String),
+    /// The `/tree` branch-back code-restore choice (gh #394 AC4).
+    BranchChoice(BranchChoice),
     /// The login ad hoc-grant confirm.
     Grant(GrantPrompt),
     /// The `/bug` bundle review (gh #411 gap 2).
@@ -180,6 +182,7 @@ impl Overlay {
             Overlay::Dialog(_) => OverlayKind::Dialog,
             Overlay::ExtensionModal(_) => OverlayKind::ExtensionModal,
             Overlay::LoginWaiting(_) => OverlayKind::LoginWaiting,
+            Overlay::BranchChoice(_) => OverlayKind::BranchChoice,
             Overlay::Grant(_) => OverlayKind::Grant,
             Overlay::BugReview(_) => OverlayKind::BugReview,
             Overlay::CommandConfirm(_) => OverlayKind::CommandConfirm,
@@ -249,6 +252,7 @@ payloads! {
     DialogModal => Dialog, OverlayKind::Dialog;
     ExtensionModal => ExtensionModal, OverlayKind::ExtensionModal;
     String => LoginWaiting, OverlayKind::LoginWaiting;
+    BranchChoice => BranchChoice, OverlayKind::BranchChoice;
     GrantPrompt => Grant, OverlayKind::Grant;
     BugReview => BugReview, OverlayKind::BugReview;
     CommandConfirm => CommandConfirm, OverlayKind::CommandConfirm;

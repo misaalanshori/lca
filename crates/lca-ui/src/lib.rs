@@ -92,6 +92,8 @@ mod chat_search;
 mod chat_session_commands;
 // Gh #601: the branch-summary verb's interface half (start + poll).
 mod chat_branch_summary;
+// Gh #394 AC4: the `/tree` branch-back code-restore choice.
+mod chat_branch_restore;
 // Gh #411: the interactive `/bug` flow (description, summary choice, inspection).
 mod chat_bug;
 mod chat_setting_cycle;
@@ -192,15 +194,16 @@ pub use run::run;
 pub use separator::{CompactionReason, Separator, SeparatorState};
 pub use startup::{Deferred, StartupGate};
 pub use state::{
-    Action, CacheMissNotice, ClipboardWriter, CommandInvoker, CredentialStatus, DialogExchange,
-    DialogModal, EditorComponentRenderer, LabelRecord, LoginCancel, LoginComplete, LoginConfirm,
-    LoginNext, LoginPick, LoginPoll, LoginRequest, McpAction, McpBeginSignIn, McpCancelSignIn,
-    McpDetail, McpList, McpPoll, McpServerDetail, McpServerRow, McpSnapshot, McpSubmitRedirect,
-    McpToolRow, ModelRow, PickerOption, ProjectOverride, ProjectSettingPersist, PromptRequest,
-    RegionInteractor, RegionRenderer, SessionControlAction, SessionControlPoll, SessionControlView,
-    SettingRow, SettingsRows, ShellEvent, ShellHandle, ShellRunner, SwitchConfirm,
-    ToolCardRenderer, TreeFilterMode, TreeRow, TreeRowKind, TurnChannels, TurnRunner, UiHooks,
-    UiOptions, UiState, display_path, sanitize_block, sanitize_text,
+    Action, BranchChoice, CacheMissNotice, ClipboardWriter, CommandInvoker, CredentialStatus,
+    DialogExchange, DialogModal, EditorComponentRenderer, LabelRecord, LoginCancel, LoginComplete,
+    LoginConfirm, LoginNext, LoginPick, LoginPoll, LoginRequest, McpAction, McpBeginSignIn,
+    McpCancelSignIn, McpDetail, McpList, McpPoll, McpServerDetail, McpServerRow, McpSnapshot,
+    McpSubmitRedirect, McpToolRow, ModelRow, PickerOption, ProjectOverride, ProjectSettingPersist,
+    PromptRequest, RecordTurn, RegionInteractor, RegionRenderer, SessionControlAction,
+    SessionControlPoll, SessionControlView, SettingRow, SettingsRows, ShellEvent, ShellHandle,
+    ShellRunner, SwitchConfirm, ToolCardRenderer, TreeFilterMode, TreeRow, TreeRowKind,
+    TurnChannels, TurnRunner, UiHooks, UiOptions, UiState, display_path, sanitize_block,
+    sanitize_text,
 };
 pub use state::{
     BranchSummaryPoll, BranchSummaryStart, BranchSummaryState, BugDescription, BugInspection,

@@ -168,6 +168,11 @@ fn a_forked_session_shows_its_fork_and_folds_in_a_real_pane() {
         std::time::Duration::from_secs(20),
     );
     session.send(&["Enter"]);
+    session.wait_for(
+        "Restore code to that turn's checkpoint",
+        std::time::Duration::from_secs(20),
+    );
+    session.send(&["Down", "Enter"]); // keep files, then branch
     session.wait_for("branched at", std::time::Duration::from_secs(20));
     session.send(&["gamma question", "Enter"]);
     session.wait_for("answer three", std::time::Duration::from_secs(25));

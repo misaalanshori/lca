@@ -551,20 +551,28 @@ impl Chat {
     /// Branch at a tree row and replay the new chain in place (gh #37,
     /// FR-UI-16): the log keeps one file, the transcript shows the
     /// branch. Refused while a turn runs, like a session switch.
-    pub(crate) fn branch_and_replay(&mut self, record_id: &str) {
+    /// Returns whether the branch landed.
+    pub(crate) fn branch_and_replay(&mut self, record_id: &str) -> bool {
         if self.turn_running {
             self.say("a turn is running; finish or cancel it before switching".to_string());
-            return;
+            return false;
         }
         match self.world.options.hooks.branch_here.as_ref() {
             Some(branch) => match branch(record_id) {
                 Some(records) => {
                     self.replay_records(&records);
                     self.say(format!("branched at {record_id}; type to continue"));
+                    true
                 }
-                None => self.say(format!("cannot branch at {record_id}")),
+                None => {
+                    self.say(format!("cannot branch at {record_id}"));
+                    false
+                }
             },
-            None => self.say("branching is not available in this host".to_string()),
+            None => {
+                self.say("branching is not available in this host".to_string());
+                false
+            }
         }
     }
 }

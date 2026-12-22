@@ -93,12 +93,15 @@ slow-timeout = { period = "330s", terminate-after = 1 }
 # and their worst measured cost under load is ~125 s (two compiles at ~62 s), while
 # `fixture_current`'s canonical-call row loads the committed components one after another
 # (63 s solo; a 2026-12-20 scoped `-j 4` run over the touched crates killed it at the
-# old 240 s ceiling while sibling lca-ext-host rows compiled concurrently). 360 s keeps
-# a hang bound without turning the fixture walk into the binding constraint; a genuine
-# hang - a deadlock, an endless guest loop, a test waiting on a channel nothing sends -
-# still dies in six minutes. The filter is the crate's whole binary set rather than four
-# row names: `ExtHost::load` is what costs this, and a new compile-bearing row should
-# inherit the ceiling rather than be re-discovered by a red run.
+# old 240 s ceiling while sibling lca-ext-host rows compiled concurrently). A full
+# 2026-12-22 workspace `-j 4` run still hit the 360 s ceiling on that row while three
+# sibling lca-ext-host test processes loaded components at the same time (90.6 s solo
+# afterwards), so 600 s keeps the hang bound without making the fixture walk the binding
+# constraint; a genuine hang - a deadlock, an endless guest loop, a test waiting on a
+# channel nothing sends - still dies in ten minutes. The filter is the crate's whole
+# binary set rather than four row names: `ExtHost::load` is what costs this, and a new
+# compile-bearing row should inherit the ceiling rather than be re-discovered by a red
+# run.
 [[profile.default.overrides]]
 filter = 'binary_id(/^lca-ext-host/)'
-slow-timeout = { period = "360s", terminate-after = 1 }
+slow-timeout = { period = "600s", terminate-after = 1 }

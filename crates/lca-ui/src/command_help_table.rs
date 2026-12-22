@@ -59,7 +59,7 @@ pub(crate) fn command_help(command: &str) -> &'static str {
             "ingest Claude Code plugin catalogs: add/list/install/remove (skills + MCP servers)"
         }
         "/revert" => {
-            "restore workspace changes from a snapshot (latest turn, session start, or picked files)"
+            "restore workspace changes from a snapshot (latest turn, session start, before turn N, or picked files)"
         }
         _ => "",
     }

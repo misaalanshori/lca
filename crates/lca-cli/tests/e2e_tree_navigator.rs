@@ -135,6 +135,8 @@ fn tree_navigator_folds_filters_and_selects_in_a_real_terminal() {
     // the first row, so Enter branches at the root like before.
     // (A missing Home fails loudly at the fork asserts below.)
     session.send(&["Home", "Enter"]);
+    session.wait_for("Restore code to that turn's checkpoint", pace.budget(15));
+    session.send(&["Down", "Enter"]); // keep files, then branch
     session.wait_for("branched at", pace.budget(20));
     session.send(&["gamma question", "Enter"]);
     session.wait_for("answer three", pace.budget(25));
@@ -230,6 +232,8 @@ fn tree_navigator_folds_filters_and_selects_in_a_real_terminal() {
     session.wait_for("Message branches", pace.budget(15));
     // Home first, as above: Down from the live leaf would clamp.
     session.send(&["Home", "Down", "Enter"]);
+    session.wait_for("Restore code to that turn's checkpoint", pace.budget(15));
+    session.send(&["Down", "Enter"]); // keep files, then branch
     session.wait_for("branched at", pace.budget(20));
     session.send(&["/exit", "Enter"]);
     wait_for_session_end(&sandbox.state_dir(), pace.budget(15));

@@ -13,7 +13,7 @@ use super::render::side_panel;
 use crate::overlays::ExtensionModal;
 use crate::render::{DialogShell, overlay_box, overlay_box_shell};
 use crate::state::GrantPrompt;
-use crate::state::{BugReview, BugStep, CommandConfirm, SwitchPrompt};
+use crate::state::{BranchChoice, BugReview, BugStep, CommandConfirm, SwitchPrompt};
 use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 
 /// The permission question's action compass: the four answers, always in this
@@ -429,6 +429,8 @@ impl Chat {
                     );
                 }
             }
+        } else if let Some(choice) = self.world.overlays.get::<BranchChoice>() {
+            self.compose_branch_choice(viewport, width, height, choice);
         } else if let Some(gate) = self.world.overlays.get::<CommandConfirm>() {
             // Gh #123: a command's question, answered like every other yes/no.
             let body = vec![gate.prompt.clone()];

@@ -132,6 +132,35 @@ impl Ui {
         })
     }
 
+    /// The turn number a record belongs to for `/tree`'s branch-back choice
+    /// (gh #394 AC4): count turn-starting user records in the session's own log
+    /// (a steered message injected mid-turn stays in its current turn). Records
+    /// inherited from a parent fork are absent here; the tree's path fallback
+    /// handles those.
+    pub(super) fn record_turn(&self) -> lca_ui::state::RecordTurn {
+        let store = self.store.clone();
+        let session_cell = self.current_session.clone();
+        Arc::new(move |record_id: &str| -> Option<u32> {
+            let session = session_cell
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
+            let outcome = store.read(&session).ok()?;
+            let mut turn = 0u32;
+            for record in &outcome.records {
+                if let Record::User { queue, .. } = record
+                    && queue.as_deref() != Some("steer")
+                {
+                    turn = turn.saturating_add(1);
+                }
+                if record.id() == Some(record_id) {
+                    return (turn > 0).then_some(turn);
+                }
+            }
+            None
+        })
+    }
+
     /// Bookmark a tree row by record id (gh #231, FR-SESS-10): an
     /// empty name clears the bookmark. Errors name the record, never
     /// the store's vocabulary.

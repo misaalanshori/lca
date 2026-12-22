@@ -80,8 +80,8 @@ pub use crate::overlay_stack::{
 };
 pub use crate::resume::ResumePicker;
 pub use crate::state::{
-    BugReview, CommandConfirm, DialogModal, GrantPrompt, PermissionModal, PickerPrompt,
-    SecretPrompt, SwitchPrompt,
+    BranchChoice, BugReview, CommandConfirm, DialogModal, GrantPrompt, PermissionModal,
+    PickerPrompt, SecretPrompt, SwitchPrompt,
 };
 
 /// One overlay surface that can sit above the transcript.
@@ -143,6 +143,8 @@ pub enum OverlayKind {
     Panel,
     /// A login step is running (R4).
     LoginWaiting,
+    /// The `/tree` branch-back code-restore choice (gh #394 AC4).
+    BranchChoice,
     /// The login ad hoc-grant confirm.
     Grant,
     /// The `/bug` bundle review (gh #411 gap 2).
@@ -199,6 +201,7 @@ impl OverlayKind {
             OverlayKind::Dialog
             | OverlayKind::ExtensionModal
             | OverlayKind::LoginWaiting
+            | OverlayKind::BranchChoice
             | OverlayKind::Grant
             | OverlayKind::BugReview
             | OverlayKind::CommandConfirm
@@ -258,6 +261,7 @@ pub const OVERLAYS: &[OverlayKind] = &[
     OverlayKind::Dialog,
     OverlayKind::ExtensionModal,
     OverlayKind::LoginWaiting,
+    OverlayKind::BranchChoice,
     OverlayKind::Grant,
     OverlayKind::BugReview,
     OverlayKind::CommandConfirm,
@@ -299,6 +303,7 @@ pub(crate) fn raises(chat: &Chat, kind: OverlayKind) -> bool {
         OverlayKind::Dialog => chat.world.overlays.has::<DialogModal>(),
         OverlayKind::ExtensionModal => chat.world.overlays.has::<ExtensionModal>(),
         OverlayKind::LoginWaiting => chat.world.overlays.has::<String>(),
+        OverlayKind::BranchChoice => chat.world.overlays.has::<BranchChoice>(),
         OverlayKind::Grant => chat.world.overlays.has::<GrantPrompt>(),
         OverlayKind::BugReview => chat.world.overlays.has::<BugReview>(),
         OverlayKind::CommandConfirm => chat.world.overlays.has::<CommandConfirm>(),
@@ -488,6 +493,9 @@ pub(crate) fn finish(chat: &mut Chat, kind: OverlayKind, why: Finish) -> bool {
         }
         OverlayKind::CommandConfirm => {
             chat.world.overlays.clear::<CommandConfirm>();
+        }
+        OverlayKind::BranchChoice => {
+            chat.world.overlays.clear::<BranchChoice>();
         }
         OverlayKind::Search => chat.close_search(),
         OverlayKind::Panel => chat.world.panel_open = false,

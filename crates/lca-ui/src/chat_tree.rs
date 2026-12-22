@@ -135,6 +135,73 @@ impl TreePicker {
             .map(|shown| self.rows[shown.index].id.clone())
     }
 
+    /// The live leaf's record id (the display tip), when the host marked one.
+    pub fn live_leaf_id(&self) -> Option<String> {
+        self.rows
+            .iter()
+            .find(|row| row.live_leaf)
+            .map(|row| row.id.clone())
+    }
+
+    /// The 1-based turn a record belongs to, counted from the row tree's user
+    /// rows: the host can supply the exact log turn, and this is the fallback a
+    /// host without one (and every unit fixture) uses.
+    pub fn turn_of(&self, id: &str) -> Option<u32> {
+        let index = self.rows.iter().position(|row| row.id == id)?;
+        self.row_turns().get(index).copied().flatten()
+    }
+
+    /// Turn numbers for every row: a flat (all-depth-0) fixture counts user
+    /// rows in order; a real tree counts user rows on each row's ancestry.
+    fn row_turns(&self) -> Vec<Option<u32>> {
+        use crate::state::TreeRowKind;
+        let mut turns = vec![None; self.rows.len()];
+        if self.rows.iter().all(|row| row.depth == 0) {
+            let mut current = 0u32;
+            for (index, row) in self.rows.iter().enumerate() {
+                if row.kind == TreeRowKind::User {
+                    current = current.saturating_add(1);
+                }
+                turns[index] = (current > 0).then_some(current);
+            }
+            return turns;
+        }
+        for index in 0..self.rows.len() {
+            let parent = self.parent[index]
+                .and_then(|up| turns.get(up).copied().flatten())
+                .unwrap_or(0);
+            let turn = if self.rows[index].kind == TreeRowKind::User {
+                parent.saturating_add(1)
+            } else {
+                parent
+            };
+            turns[index] = (turn > 0).then_some(turn);
+        }
+        turns
+    }
+
+    /// Whether `ancestor` is strictly above `descendant` in the row tree.
+    pub fn is_ancestor(&self, ancestor: &str, descendant: &str) -> bool {
+        let Some(ancestor_index) = self.rows.iter().position(|row| row.id == ancestor) else {
+            return false;
+        };
+        let Some(mut index) = self.rows.iter().position(|row| row.id == descendant) else {
+            return false;
+        };
+        let mut hops = 0usize;
+        while let Some(parent) = self.parent.get(index).copied().flatten() {
+            hops += 1;
+            if hops > self.rows.len() + 1 {
+                return false;
+            }
+            if parent == ancestor_index {
+                return true;
+            }
+            index = parent;
+        }
+        false
+    }
+
     /// Switch filters (pi clears folds here). The selection rides its
     /// record id and, when the filter hides that record, lands on its
     /// nearest visible ancestor (gh #394 fix 3) - never on whatever row

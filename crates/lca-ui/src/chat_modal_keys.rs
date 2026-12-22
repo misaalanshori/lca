@@ -167,9 +167,18 @@ impl Chat {
                 Some("enter") => {
                     // gh #37: tree rows are records now, so Enter
                     // branches in place (session switches live on
-                    // `/resume`).
+                    // `/resume`). Gh #394 AC4: an older row asks whether
+                    // to restore code before branching.
                     if let Some(id) = picker.selected_id() {
-                        self.branch_and_replay(&id);
+                        if let Some(turn) = self.tree_branch_back_turn(&picker, &id) {
+                            self.world.overlays.set(crate::state::BranchChoice {
+                                record_id: id,
+                                turn,
+                                selected: 0,
+                            });
+                        } else {
+                            self.branch_and_replay(&id);
+                        }
                     } else {
                         self.world.overlays.set(picker);
                     }
