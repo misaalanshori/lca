@@ -156,6 +156,14 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | `capabilities.serve-http` host half (the dependency) | done | `crates/lca-ext-host/src/serve_http.rs`, `wit/world-serve-http.wit`, gh #363 | — |
 | The `webkanban` extension: `kanban` tool, `.lca/kanban/board.json`, web UI, real-time sync | done | `the_kanban_tool_creates_lists_searches_updates_and_moves_cards`, `a_kanban_mutation_persists_to_the_workspace_board_json`, `the_web_board_serves_the_embedded_page_and_the_current_board_state`, `a_human_edit_through_the_web_api_is_visible_to_the_next_agent_list`, `a_corrupt_or_unreadable_board_is_refused_by_name_and_not_overwritten`, `a_board_path_escape_is_refused_by_name`, `the_wasm_webkanban_guest_uses_only_granted_capabilities`, `the_wasm_webkanban_mount_serves_over_the_host_listener`; `extensions/webkanban` | — (real-time sync is a 2 s poll plus refresh after own writes; SSE/WebSocket not expressible in the one-response serve-http world, named deferral in ADR-0049) |
 
+## #394 — `/tree` layout and branch-back code-restore choice (AC 1–4)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Flat single-child chains, active-trunk ordering, ancestor-anchored filtering, fold glyphs/pan/dual keys | done | `tests/regressions/394-tree-layout-math.rs`, `crates/lca-cli/tests/e2e_tree_layout.rs`, `crates/lca-ui/src/chat_tree_tests.rs` | — |
+| Older-row branch-back offers Restore code to that turn's checkpoint vs Keep the files as they are; choice/outcome announced; cancel cancels branch; missing revert refuses Restore by name while Keep works | done | `branching_back_to_an_older_turn_offers_restore_code_or_keep_files`, `choosing_restore_code_runs_the_revert_extension_for_that_turn_and_announces_the_outcome`, `choosing_keep_files_announces_the_choice_and_leaves_the_workspace_untouched`, `restoring_without_the_revert_extension_is_refused_by_name_and_keep_files_still_works` (`lca-ui`), `a_real_tree_branch_back_restores_through_the_revert_extension`, `a_real_branch_back_without_revert_refuses_restore_and_keeps_working` (`e2e_revert_394`) | cross-session restore, host-owned checkpoints, automatic restore without asking |
+| Revert extension `to-turn <N>`: per-session turn counter in `state`, checkpoint `turn` (old checkpoints read by `seq`), restore the state before turn N via the existing plan/caps machinery, named refusal without baseline/checkpoint, fixture rebuilt | done | `revert_to_turn_restores_the_code_state_before_that_turn_and_refuses_by_name_without_a_baseline`, `checkpoints_record_their_turn_number_and_older_checkpoints_still_read` (`revert`), `the_wasm_revert_guest_records_turns_and_restores_before_a_turn` (`revert_delivery`) | — |
+
 ## #224 — the `revert` extension (shadow git snapshots, `/diff`, `/revert`)
 
 | behaviour | state | evidence | what is left |

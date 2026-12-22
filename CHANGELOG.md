@@ -7,6 +7,29 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`/tree` branch-back code-restore choice and `revert to-turn N`** (gh #394
+  AC4). The revert extension now keeps a per-session 1-based turn counter in
+  its `state` bag (incremented on `pre-turn`), records that `turn` in each
+  checkpoint JSON, and reads pre-existing checkpoints without the field by
+  their `seq` order. Its command gains `to-turn <N>` (also `lca revert.revert
+  to-turn N`): it restores the code state before turn N from the turn's `pre`
+  snapshot, the nearest earlier checkpoint's end when that turn recorded no
+  checkpoint, or the session-start baseline, and refuses by name when there is
+  no baseline/checkpoint. Selecting an older row in `/tree` now opens a
+  two-option choice before branching: Restore code to that turn's checkpoint
+  dispatches `revert.revert to-turn N` through the normal command path and
+  announces the outcome; Keep the files as they are announces the choice and
+  branches untouched; cancelling cancels the whole branch-back. Without the
+  revert extension installed, Restore refuses by name and Keep still works.
+  The committed `revert` fixture is rebuilt (`fixture_current` pin unchanged).
+  Pinned by `revert_to_turn_restores_the_code_state_before_that_turn_and_refuses_by_name_without_a_baseline`,
+  `checkpoints_record_their_turn_number_and_older_checkpoints_still_read`,
+  `branching_back_to_an_older_turn_offers_restore_code_or_keep_files`,
+  `choosing_restore_code_runs_the_revert_extension_for_that_turn_and_announces_the_outcome`,
+  `choosing_keep_files_announces_the_choice_and_leaves_the_workspace_untouched`,
+  `restoring_without_the_revert_extension_is_refused_by_name_and_keep_files_still_works`,
+  and the real-terminal `e2e_revert_394` rows. No WIT/ABI change; docs:
+  `docs/usage.md`, `docs/extension-authoring.md`, `docs/backlog-state.md`.
 - **Real argv for command-world extensions** (gh #171 slice 6, the last
   item of #171). `wit/world-command.wit` gains the optional
   `lca:ext/command-argv` export (`invoke-argv(args: list<string>) ->
