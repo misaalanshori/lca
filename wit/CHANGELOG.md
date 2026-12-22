@@ -2,7 +2,8 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #171 slice 6 (below) adds
+The interface changes on this line, newest first: gh #168 slice 2 (below) adds
+`state`, `credentials` and `clock` imports to the `serve-http` world, gh #171 slice 6 (below) adds
 the optional `command-argv` companion export (`command-argv-verb` world) so a
 command guest can receive real argv, gh #193 (below) adds the
 `net` import to the `command` world, gh #5 (below) adds and then
@@ -27,6 +28,30 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #168 slice 2: `serve-http` gains `state`, `credentials` and `clock`
+`wit/world-serve-http.wit` adds three additive imports:
+```wit
+world serve-http {
+  import lca:host/clock@0.7.0;
+  import lca:host/credentials@0.7.0;
+  import lca:host/log@0.7.0;
+  import lca:host/screen@0.7.0;
+  import lca:host/state@0.7.0;
+  export handler;
+}
+```
+`state` and `clock` are always granted; `credentials` is host-satisfied only
+when the manifest declares `[capabilities.credentials]` with `namespace` equal
+to the extension name, and an ungranted call is a recorded `not-granted`
+refusal. All three are imports, so every component built against `@0.7.0` keeps
+loading whether or not it maps them; an in-tree `serve-http` guest that maps
+the world's `wit_bindgen` block adds the three keys and rebuilds (`webcontrol`,
+`webkanban`, `conformance`). The host gateway also forwards non-`lca_token`
+cookie pairs to guests (the gateway token itself is still stripped), which is
+host behaviour with no WIT change. The line stays 0.7, so `lca 0.7.x` keeps
+shipping `abi 0.7`. `docs/capabilities.md`, `docs/extension-authoring.md`,
+`docs/usage.md`, `docs/abi-versioning.md` and ADR-0049 carry the contract.
 
 ### gh #168: the `lca:host/screen` import and the `screen` capability
 

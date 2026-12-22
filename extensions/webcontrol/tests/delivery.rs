@@ -143,13 +143,30 @@ fn raw_http(
     path: &str,
     body: &str,
 ) -> String {
+    raw_http_with_headers(addr, session, Some(token), method, path, &[], body)
+}
+
+fn raw_http_with_headers(
+    addr: std::net::SocketAddr,
+    session: &str,
+    token: Option<&str>,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> String {
     let mut stream = TcpStream::connect(addr).expect("connect");
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(10)))
         .expect("timeout");
+    let query = token.map_or(String::new(), |token| format!("?token={token}"));
+    let mut extra = String::new();
+    for (name, value) in headers {
+        extra.push_str(&format!("{name}: {value}\r\n"));
+    }
     write!(
         stream,
-        "{method} /{session}/webcontrol{path}?token={token} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} /{session}/webcontrol{path}{query} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}\r\n{body}",
         addr.port(),
         body.len()
     )
@@ -157,6 +174,43 @@ fn raw_http(
     let mut response = String::new();
     stream.read_to_string(&mut response).expect("read response");
     response
+}
+
+fn response_status(response: &str) -> u16 {
+    response
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse().ok())
+        .unwrap_or_else(|| panic!("no status line: {response}"))
+}
+
+fn response_header<'a>(response: &'a str, name: &str) -> Option<&'a str> {
+    let (head, _) = response.split_once("\r\n\r\n")?;
+    let prefix = format!("{}:", name.to_ascii_lowercase());
+    head.lines().find_map(|line| {
+        let lowered = line.to_ascii_lowercase();
+        lowered
+            .starts_with(&prefix)
+            .then(|| line.split_once(':').map(|(_, value)| value.trim()))
+            .flatten()
+    })
+}
+
+fn response_set_cookies(response: &str) -> Vec<String> {
+    let (head, _) = response.split_once("\r\n\r\n").unwrap_or((response, ""));
+    head.lines()
+        .filter_map(|line| {
+            let lowered = line.to_ascii_lowercase();
+            lowered
+                .starts_with("set-cookie:")
+                .then(|| {
+                    line.split_once(':')
+                        .map(|(_, value)| value.trim().to_string())
+                })
+                .flatten()
+        })
+        .collect()
 }
 
 fn response_json(response: &str) -> serde_json::Value {
@@ -412,4 +466,237 @@ fn the_native_webcontrol_handle_serves_the_same_page_and_frame() {
         .expect("native answers");
     assert_eq!(key.status, 200);
     assert_eq!(seeded.keys(), vec!["x"]);
+}
+
+// Verifies: gh #168 slice 2 - real host gateway round trip in WASM mode:
+// settings persist in the state bag across a fresh guest load, server-side
+// view-only refuses `/key`, and password auth logs in with a guest session
+// cookie that survives the host gateway's cookie stripping/forwarding.
+#[test]
+fn the_gateway_round_trip_persists_settings_refuses_view_only_keys_and_passes_the_login_cookie() {
+    let sb = sandbox("roundtrip");
+    let seeded = SeededScreen::with(ScreenSnapshot {
+        cols: 80,
+        rows: 1,
+        lines: vec!["ready".to_string()],
+    });
+    let handle = sb.load(MANIFEST);
+    let source: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(SharedScreen(seeded.clone() as Arc<dyn ScreenSource>));
+    handle.set_screen_source(&source);
+    let mount = handle.serve_http_mount("sess-roundtrip").expect("mounted");
+    let mut listener = lca_tools::serve_http::bind(
+        Arc::new(lca_tools::serve_http::StaticMounts::new(vec![mount])),
+        lca_tools::serve_http::SessionToken::from_known("mirror-token"),
+    )
+    .expect("listener binds");
+    let addr = listener.bound().addr;
+
+    // Settings persist through the state bag.
+    let set = raw_http(
+        addr,
+        "sess-roundtrip",
+        "mirror-token",
+        "POST",
+        "/settings",
+        r#"{"view_only":true}"#,
+    );
+    assert_eq!(response_status(&set), 200, "{set}");
+    let state_file = sb.roots.state_dir.join("state/webcontrol/settings");
+    let state_text = std::fs::read_to_string(&state_file).expect("settings state file");
+    assert!(state_text.contains("\"view_only\":true"), "{state_text}");
+    let got = raw_http(
+        addr,
+        "sess-roundtrip",
+        "mirror-token",
+        "GET",
+        "/settings",
+        "",
+    );
+    assert_eq!(response_status(&got), 200, "{got}");
+    assert_eq!(response_json(&got)["view_only"], true);
+
+    // Server-side view-only refuses key injection by name.
+    let key = raw_http(
+        addr,
+        "sess-roundtrip",
+        "mirror-token",
+        "POST",
+        "/key",
+        r#"{"data":"x"}"#,
+    );
+    assert_eq!(response_status(&key), 403, "{key}");
+    let key_json = response_json(&key);
+    assert_eq!(key_json["ok"], false);
+    assert!(
+        key_json["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("view_only"),
+        "{key}"
+    );
+    assert!(seeded.keys().is_empty(), "no key reached the screen seam");
+    listener.stop();
+
+    // A fresh guest instance reads the same persisted setting.
+    let handle2 = sb.load(MANIFEST);
+    let seeded2 = SeededScreen::with(ScreenSnapshot {
+        cols: 80,
+        rows: 1,
+        lines: vec!["ready".to_string()],
+    });
+    let source2: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(SharedScreen(seeded2.clone() as Arc<dyn ScreenSource>));
+    handle2.set_screen_source(&source2);
+    let mount2 = handle2
+        .serve_http_mount("sess-roundtrip2")
+        .expect("mounted");
+    let mut listener = lca_tools::serve_http::bind(
+        Arc::new(lca_tools::serve_http::StaticMounts::new(vec![mount2])),
+        lca_tools::serve_http::SessionToken::from_known("mirror-token"),
+    )
+    .expect("listener binds");
+    let addr = listener.bound().addr;
+    let reloaded = raw_http(
+        addr,
+        "sess-roundtrip2",
+        "mirror-token",
+        "GET",
+        "/settings",
+        "",
+    );
+    assert_eq!(response_status(&reloaded), 200, "{reloaded}");
+    assert_eq!(response_json(&reloaded)["view_only"], true);
+
+    // Enable auth with a password; the password stays out of state and responses.
+    let password = "correct horse battery staple";
+    let configure = raw_http(
+        addr,
+        "sess-roundtrip2",
+        "mirror-token",
+        "POST",
+        "/settings",
+        &format!(r#"{{"username":"alice","password":"{password}","auth_enabled":true}}"#),
+    );
+    assert_eq!(response_status(&configure), 200, "{configure}");
+    assert!(!configure.contains(password));
+    let state_text = std::fs::read_to_string(&state_file).expect("settings state file");
+    assert!(
+        !state_text.contains(password),
+        "plaintext in state: {state_text}"
+    );
+    let creds_file = sb.roots.state_dir.join("credentials/webcontrol.json");
+    let creds_text = std::fs::read_to_string(&creds_file).expect("credentials file");
+    assert!(
+        !creds_text.contains(password),
+        "plaintext in credentials: {creds_text}"
+    );
+    assert!(
+        creds_text.contains("sha256$"),
+        "salted hash stored: {creds_text}"
+    );
+
+    // Every mirror route is gated until sign-in.
+    let root = raw_http(addr, "sess-roundtrip2", "mirror-token", "GET", "/", "");
+    assert_eq!(response_status(&root), 302, "{root}");
+    assert_eq!(response_header(&root, "location"), Some("login"));
+    for (method, path) in [("GET", "/frame"), ("GET", "/settings"), ("POST", "/key")] {
+        let gated = raw_http(
+            addr,
+            "sess-roundtrip2",
+            "mirror-token",
+            method,
+            path,
+            if method == "POST" {
+                r#"{"data":"x"}"#
+            } else {
+                ""
+            },
+        );
+        assert_eq!(response_status(&gated), 401, "{method} {path}: {gated}");
+    }
+
+    let wrong = raw_http_with_headers(
+        addr,
+        "sess-roundtrip2",
+        Some("mirror-token"),
+        "POST",
+        "/login",
+        &[],
+        r#"{"username":"alice","password":"wrong"}"#,
+    );
+    assert_eq!(response_status(&wrong), 401, "{wrong}");
+    assert!(
+        !wrong.contains("lca_webcontrol_session="),
+        "failed login sets no guest cookie: {wrong}"
+    );
+
+    let login = raw_http_with_headers(
+        addr,
+        "sess-roundtrip2",
+        Some("mirror-token"),
+        "POST",
+        "/login",
+        &[],
+        &format!(r#"{{"username":"alice","password":"{password}"}}"#),
+    );
+    assert_eq!(response_status(&login), 200, "{login}");
+    assert!(!login.contains(password));
+    let cookies = response_set_cookies(&login);
+    assert!(
+        cookies
+            .iter()
+            .any(|cookie| cookie.starts_with("lca_token=")),
+        "host token cookie still set: {cookies:?}"
+    );
+    let guest_cookie = cookies
+        .iter()
+        .find(|cookie| cookie.starts_with("lca_webcontrol_session="))
+        .expect("guest session cookie set")
+        .clone();
+    assert!(guest_cookie.contains("HttpOnly"), "{guest_cookie}");
+    assert!(guest_cookie.contains("SameSite=Strict"), "{guest_cookie}");
+    let guest_pair = guest_cookie
+        .split(';')
+        .next()
+        .expect("cookie name=value")
+        .to_string();
+    let browser_cookie = format!("lca_token=mirror-token; {guest_pair}");
+
+    // Browser-like request: no query token, both cookies in one header. The
+    // host strips lca_token and forwards the guest cookie, so auth succeeds.
+    let frame = raw_http_with_headers(
+        addr,
+        "sess-roundtrip2",
+        None,
+        "GET",
+        "/frame",
+        &[("cookie", &browser_cookie)],
+        "",
+    );
+    assert_eq!(response_status(&frame), 200, "{frame}");
+    assert_eq!(response_json(&frame)["lines"], serde_json::json!(["ready"]));
+
+    let off = raw_http_with_headers(
+        addr,
+        "sess-roundtrip2",
+        None,
+        "POST",
+        "/settings",
+        &[("cookie", &browser_cookie)],
+        r#"{"view_only":false}"#,
+    );
+    assert_eq!(response_status(&off), 200, "{off}");
+    let key = raw_http_with_headers(
+        addr,
+        "sess-roundtrip2",
+        None,
+        "POST",
+        "/key",
+        &[("cookie", &browser_cookie)],
+        r#"{"data":"x"}"#,
+    );
+    assert_eq!(response_status(&key), 200, "{key}");
+    assert_eq!(seeded2.keys(), vec!["x"]);
+    listener.stop();
 }

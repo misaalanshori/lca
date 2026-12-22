@@ -6,7 +6,7 @@ use std::sync::Arc;
 use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
 use lca_protocol::{CapabilityError, DispatchError, ToolCall, ToolResult, ToolSpec};
 
-use crate::http::{Frame, ScreenAccess, ScreenError, handle_http};
+use crate::http::{Backend, Frame, ScreenAccess, ScreenError, handle_http};
 
 fn map_error(err: CapabilityError) -> ScreenError {
     match err {
@@ -35,6 +35,35 @@ impl ScreenAccess for lca_tools::Capabilities {
 
     fn send_keys(&self, data: &str) -> Result<(), ScreenError> {
         self.screen_send_keys(data).map_err(map_error)
+    }
+}
+
+impl Backend for lca_tools::Capabilities {
+    fn state_read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        lca_tools::Capabilities::state_read(self, key).map_err(|err| err.to_string())
+    }
+
+    fn state_write(&self, key: &str, value: &[u8]) -> Result<(), String> {
+        lca_tools::Capabilities::state_write(self, key, value).map_err(|err| err.to_string())
+    }
+
+    fn credential_get(&self, key: &str) -> Option<String> {
+        lca_tools::Capabilities::credentials_get(self, key).unwrap_or(None)
+    }
+
+    fn credential_set(&self, key: &str, value: &str) -> Result<(), String> {
+        lca_tools::Capabilities::credentials_set(self, key, value).map_err(|err| err.to_string())
+    }
+
+    fn credential_delete(&self, key: &str) -> Result<(), String> {
+        lca_tools::Capabilities::credentials_delete(self, key).map_err(|err| err.to_string())
+    }
+
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or(0)
     }
 }
 
@@ -121,13 +150,15 @@ impl lca_protocol::http::ServeHttpNamespace for NativeServeHttpMount {
 
     fn answer(
         &self,
-        _base_url: &str,
+        base_url: &str,
         request: lca_protocol::http::HttpRequest,
     ) -> Result<lca_protocol::http::HttpResponse, CapabilityError> {
         let response = handle_http(
             self.cap.as_ref(),
+            base_url,
             &request.method,
             &request.path,
+            &request.headers,
             &request.body,
         );
         Ok(lca_protocol::http::HttpResponse {

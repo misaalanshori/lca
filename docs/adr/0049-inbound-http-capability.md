@@ -281,3 +281,30 @@ cannot be served acceptably by polling moves WebSocket bridging up. Evidence tha
 the `Origin`/cookie story is needed for the dashboard before the dashboard exists
 would mean the token was not sufficient in practice, which would be a reason to
 revisit decision 2 rather than to add the dashboard early.
+
+## Addendum (2026-12-22, gh #168 slice 2)
+
+Two narrow extensions landed for `webcontrol`'s settings/auth slice, both inside
+the existing Mode A contract and with no new capability or WIT version line:
+
+- **Guest cookies behind the gateway token.** The gateway still requires
+  `lca_token` (query, bearer, or cookie) and still refuses a foreign `Host`, but
+  it now strips only the `lca_token` pair from the `Cookie` header before calling
+  the guest instead of dropping the whole header. An extension may therefore set
+  and read its own `HttpOnly; SameSite=Strict` session cookie (distinct name:
+  `lca_webcontrol_session`) as a second lock over the gateway lock, without ever
+  seeing `lca_token`. The host owns the host token; the extension owns only the
+  guest cookie it set. This does not change decision 2's threat model: loopback
+  is still not private, the gateway token is still the gate, and the guest auth
+  is a second lock, not a replacement.
+- **Additive `serve-http` imports.** `wit/world-serve-http.wit` imports
+  `lca:host/state`, `lca:host/credentials` and `lca:host/clock` in addition to
+  `log` and `screen`. They are host-satisfied whether or not a guest maps them;
+  `state`/`clock` are always granted and `credentials` remains gated by the
+  existing manifest namespace rule, so the capability story of this ADR is
+  unchanged. `extensions/webcontrol` uses them for persisted settings, a salted
+  password hash, and session material derived from the host clock. Port and
+  bind settings remain host-owned (decision 5 and the deferred Mode B list).
+- **Still deferred, unchanged:** WebSocket bridging, wterm bundling, TLS/remote
+  exposure, the in-TUI `/webcontrol.settings` modal (`ui` + `command` worlds),
+  and a root dashboard.

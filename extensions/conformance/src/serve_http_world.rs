@@ -21,8 +21,11 @@ wit_bindgen::generate!({
     world: "serve-http",
     export_macro_name: "export_serve_http",
     with: {
+        "lca:host/clock@0.7.0": generate,
+        "lca:host/credentials@0.7.0": generate,
         "lca:host/log@0.7.0": generate,
         "lca:host/screen@0.7.0": generate,
+        "lca:host/state@0.7.0": generate,
     },
 });
 

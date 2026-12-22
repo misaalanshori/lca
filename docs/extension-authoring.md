@@ -1182,16 +1182,21 @@ The one thing to get right: **the path you receive is already stripped.** A requ
 Two rules on the response. The host owns `content-length`, `connection`, and any header value containing a newline, so setting them does nothing; return your body and let the host frame it. And a refusal is an ordinary response: return a `4xx`/`5xx` status rather than the WIT `error` variant, which is reserved for "the grant is gone" and "the handler itself failed" and produces a host-written error page.
 
 Loopback is not private, and the consent line says so. Any program on the machine can reach the port, and a web page the user has open can `POST` to it. The token is what makes the drive-by case fail, and the host keeps it out of your sight: it is consumed before the request reaches you, so it is not in `headers` and you cannot log or forward it. Treat every request you receive as having been authenticated to the agent, not to the individual user — if your routes do something consequential, that decision is yours, not the listener's. See [ADR-0049](adr/0049-inbound-http-capability.md) for what is deferred (WebSocket bridging, a dedicated-port mode, a root dashboard).
+The cookie the host sets for gateway auth (`lca_token`) is removed before the
+guest sees the request; every other cookie pair is forwarded, so a `serve-http`
+extension can run its own session cookie with its own name and attributes.
 The `extensions/webkanban` guest is a worked multi-world example: it pairs
 `serve-http` with `tool`, embeds its HTML/CSS/JS as inline constants, and
 serves a small JSON API over the same `.lca/kanban/board.json` the tool edits
 (the page polls because the world cannot stream). The `serve-http` world itself
-imports `log` and (additively, since gh #168) `screen`; the screen import is
-host-satisfied only when the manifest grants `[capabilities.screen]`, so a
-guest that never calls it keeps loading and an ungranted call is a recorded
-`not-granted` refusal. A combined component's handler can also reuse the
-capability imports another declared world (here `tool`'s `fs`) brings into the
-component under the same manifest grant.
+imports `log`, `state`, `clock` and (additively, since gh #168) `screen` and
+`credentials`; `state` and `clock` are always granted, while `screen` is
+host-satisfied only when the manifest grants `[capabilities.screen]` and
+`credentials` only when `[capabilities.credentials]` with `namespace` equal to
+the extension name is declared, so a guest that never calls them keeps loading
+and an ungranted call is a recorded `not-granted` refusal. A combined
+component's handler can also reuse the capability imports another declared world
+(here `tool`'s `fs`) brings into the component under the same manifest grant.
 
 **Rendered screen and raw keys (`screen`, gh #168).** A `serve-http` guest
 that wants to mirror the live interface declares the flag capability and maps
@@ -1222,8 +1227,10 @@ the bound) or `io` (no live interface or a full queue). The host installs the
 same bridge at startup and `/reload`; a headless host has no source, so
 `snapshot()` is `ok(none)` and `send-keys` is `io`, never a panic. Raw keys
 reach prompts and modals (including permission and trust answers), which is why
-the consent line names the power; a browser UI should offer its own view-only
-toggle. The reference guest is `extensions/webcontrol`.
+the consent line names the power; a browser UI should enforce its own view-only
+mode server-side (the reference `extensions/webcontrol` persists a `view_only`
+setting and refuses key POSTs with `403`). The reference guest is
+`extensions/webcontrol`.
 
 ## Resources and state
 
@@ -1264,7 +1271,7 @@ interface clock {
 }
 ```
 
-The reading is wall time, not monotonic: it may jump backwards when the machine's clock is corrected. Subtract two readings for a duration and clamp a negative difference to zero; never use a reading as a cross-process ordering token. Three worlds import it, each with the imports its hook bodies need to keep elapsed state across separate world instances: `hooks-message` (`log`, `clock`, `state`, `session-turns`), `hooks-tool-result` (`log`, `state`, `clock`, `session-turns`) and `hooks` (`ui-dialogs`, `log`, `fs`, `session-turns`, `clock`, `state`). Map those keys in every `wit_bindgen::generate!` block for those worlds - the `with:` block must match the world's import list exactly.
+The reading is wall time, not monotonic: it may jump backwards when the machine's clock is corrected. Subtract two readings for a duration and clamp a negative difference to zero; never use a reading as a cross-process ordering token. Three hook worlds import it, each with the imports its hook bodies need to keep elapsed state across separate world instances: `hooks-message` (`log`, `clock`, `state`, `session-turns`), `hooks-tool-result` (`log`, `state`, `clock`, `session-turns`) and `hooks` (`ui-dialogs`, `log`, `fs`, `session-turns`, `clock`, `state`), and `serve-http` also imports it (with `state` and `credentials`) so a server extension can mix the host clock into session material. Map those keys in every `wit_bindgen::generate!` block for those worlds - the `with:` block must match the world's import list exactly.
 
 The worked example is the experimental `time-aware` extension (`extensions/time-aware`):
 

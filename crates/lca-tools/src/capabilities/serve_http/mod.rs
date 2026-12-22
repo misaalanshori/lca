@@ -862,11 +862,10 @@ fn route_and_answer(
         routed.extension
     );
     request.path = routed.rest;
-    // The guest must never see the token (it guards the guest's own port), and
-    // the cookie header can only carry this listener's token in this phase.
-    request
-        .headers
-        .retain(|(name, _)| name.as_str() != "cookie");
+    // The guest must never see the host token (it guards the guest's own port).
+    // Preserve every other cookie pair so an extension (webcontrol auth) can
+    // run its own session cookie behind the gateway's `lca_token` cookie.
+    strip_host_token_cookie(&mut request.headers);
     let response = match namespace.answer(&base_url, request) {
         Ok(response) => response,
         // `NotFound` is the mount saying it is gone (an unloaded extension, or a
@@ -889,6 +888,30 @@ fn route_and_answer(
         }
     };
     with_token_cookie(response, token)
+}
+
+/// Remove the gateway's token cookie from every `Cookie` header, preserving
+/// guest cookie pairs (gh #168 slice 2). A header with no pairs left is dropped.
+pub(super) fn strip_host_token_cookie(headers: &mut Vec<(String, String)>) {
+    headers.retain_mut(|(name, value)| {
+        if name.as_str() != "cookie" {
+            return true;
+        }
+        let kept: Vec<&str> = value
+            .split(';')
+            .map(str::trim)
+            .filter(|pair| !pair.is_empty())
+            .filter(|pair| {
+                pair.split_once('=')
+                    .is_none_or(|(key, _)| key.trim() != TOKEN_COOKIE)
+            })
+            .collect();
+        if kept.is_empty() {
+            return false;
+        }
+        *value = kept.join("; ");
+        true
+    });
 }
 
 /// The tokens a `Cookie` header carries under [`TOKEN_COOKIE`].

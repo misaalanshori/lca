@@ -69,6 +69,12 @@ header label.view-only {
   cursor: pointer;
 }
 header input[type="checkbox"] { accent-color: var(--accent); }
+header .toolbar-controls { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+header .toolbar-controls a, header .toolbar-controls button {
+  color: var(--ink); background: var(--key); border: 1px solid var(--line);
+  border-radius: 5px; padding: 3px 8px; font: inherit; cursor: pointer; text-decoration: none;
+}
+header .toolbar-controls a:hover, header .toolbar-controls button:hover { border-color: var(--accent); }
 main {
   flex: 1;
   min-height: 0;
@@ -131,14 +137,15 @@ nav.keybar .gap { width: 6px; }
 </style>
 </head>
 <body>
-<header>
+<header id="toolbar" class="toolbar" role="toolbar" aria-label="Session settings">
   <h1>LCA session mirror</h1>
   <span id="status" class="status" aria-live="polite">connecting…</span>
   <span class="spacer"></span>
-  <label class="view-only" title="Stop all key POSTs from this page">
+  <label class="view-only" title="Ask the server to stop all key input (view-only mode)">
     <input id="view-only" type="checkbox">
     View only
   </label>
+  <span id="auth-controls" class="toolbar-controls"></span>
 </header>
 <main>
   <div id="screen" tabindex="0" aria-label="Rendered session screen"></div>
@@ -167,20 +174,81 @@ nav.keybar .gap { width: 6px; }
   var STATUS = document.getElementById("status");
   var SCREEN = document.getElementById("screen");
   var VIEW_ONLY = document.getElementById("view-only");
+  var AUTH_CONTROLS = document.getElementById("auth-controls");
   var CTRL_BUTTON = document.getElementById("latch-ctrl");
   var ALT_BUTTON = document.getElementById("latch-alt");
   var latchedCtrl = false;
   var latchedAlt = false;
   var lastStatus = "";
   var noScreenYet = true;
+  var settingsState = { view_only: false, auth_enabled: false, username: "" };
 
-  var params = new URLSearchParams(window.location.search);
-  var viewOnlyParam = params.get("view_only");
-  if (viewOnlyParam !== null) {
-    VIEW_ONLY.checked = viewOnlyParam === "" || viewOnlyParam === "1" ||
-      viewOnlyParam === "true" || viewOnlyParam === "yes" || viewOnlyParam === "on";
+  function renderAuthControls() {
+    AUTH_CONTROLS.replaceChildren();
+    if (!settingsState.auth_enabled) {
+      return;
+    }
+    var who = document.createElement("span");
+    who.textContent = settingsState.username ? "user: " + settingsState.username : "signed out";
+    var signIn = document.createElement("a");
+    signIn.href = "login";
+    signIn.textContent = "Sign in";
+    var signOut = document.createElement("button");
+    signOut.type = "button";
+    signOut.textContent = "Sign out";
+    signOut.addEventListener("click", function () {
+      fetch("logout", { method: "POST" }).then(function (response) {
+        if (response.ok) {
+          window.location = "login";
+        } else {
+          setStatus("sign out failed: HTTP " + response.status);
+        }
+      }).catch(function (error) {
+        setStatus("sign out failed: " + error.message);
+      });
+    });
+    AUTH_CONTROLS.appendChild(who);
+    AUTH_CONTROLS.appendChild(signIn);
+    AUTH_CONTROLS.appendChild(signOut);
   }
-  VIEW_ONLY.addEventListener("change", renderStatus);
+
+  function applySettings(data) {
+    settingsState = data;
+    VIEW_ONLY.checked = !!data.view_only;
+    renderAuthControls();
+    renderStatus();
+  }
+
+  function postSettings(changes) {
+    fetch("settings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(changes)
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        if (!response.ok) {
+          throw new Error(body.error || ("HTTP " + response.status));
+        }
+        return body;
+      });
+    }).then(function () {
+      return fetch("settings", { cache: "no-store" });
+    }).then(function (response) {
+      if (!response.ok) {
+        throw new Error("HTTP " + response.status);
+      }
+      return response.json();
+    }).then(function (data) {
+      applySettings(data);
+    }).catch(function (error) {
+      VIEW_ONLY.checked = !VIEW_ONLY.checked;
+      setStatus("settings change failed: " + error.message);
+    });
+  }
+
+  VIEW_ONLY.addEventListener("change", function () {
+    postSettings({ view_only: VIEW_ONLY.checked });
+  });
 
   function setStatus(text) {
     lastStatus = text;
@@ -410,6 +478,10 @@ nav.keybar .gap { width: 6px; }
 
   function poll() {
     fetch("frame", { cache: "no-store" }).then(function (response) {
+      if (response.status === 401) {
+        window.location = "login";
+        return null;
+      }
       return response.json().then(function (body) {
         if (!response.ok) {
           throw new Error(body.error || ("HTTP " + response.status));
@@ -417,6 +489,7 @@ nav.keybar .gap { width: 6px; }
         return body;
       });
     }).then(function (frame) {
+      if (!frame) { return; }
       renderFrame(frame);
       if (!noScreenYet) {
         setStatus("live · " + frame.cols + "×" + frame.rows);
@@ -426,6 +499,25 @@ nav.keybar .gap { width: 6px; }
     }).catch(function (error) {
       setStatus("frame failed: " + error.message);
       window.setTimeout(poll, POLL_MS * 2);
+    });
+  }
+
+  function loadSettings() {
+    fetch("settings", { cache: "no-store" }).then(function (response) {
+      if (response.status === 401) {
+        window.location = "login";
+        return null;
+      }
+      if (!response.ok) {
+        throw new Error("HTTP " + response.status);
+      }
+      return response.json();
+    }).then(function (data) {
+      if (data) { applySettings(data); }
+      poll();
+    }).catch(function (error) {
+      setStatus("settings failed: " + error.message);
+      poll();
     });
   }
 
@@ -558,7 +650,122 @@ nav.keybar .gap { width: 6px; }
 
   updateLatches();
   renderStatus();
-  poll();
+  loadSettings();
+})();
+</script>
+</body>
+</html>
+"####;
+
+/// The sign-in page served at `GET /login`; self-contained, relative fetch.
+pub const LOGIN_HTML: &str = r####"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LCA session mirror sign in</title>
+<style>
+:root {
+  --bg: #101216;
+  --panel: #171a20;
+  --ink: #e6e8ec;
+  --muted: #8b93a1;
+  --line: #2a303b;
+  --accent: #63b3ed;
+  --danger: #f28b82;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --ink: #1d2127;
+    --muted: #5f6875;
+    --line: #d4d9e1;
+    --accent: #1f6fb2;
+    --danger: #b3261e;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  color: var(--ink);
+  font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main {
+  width: min(340px, calc(100vw - 32px));
+  padding: 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+h1 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 12px; }
+input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+button {
+  margin-top: 14px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+button:hover { background: var(--line); }
+p.status { min-height: 1.4em; margin: 10px 0 0; color: var(--danger); font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sign in to the LCA session mirror</h1>
+  <form id="login-form" method="post" action="login">
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+  </form>
+  <p id="login-status" class="status" aria-live="polite"></p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var FORM = document.getElementById("login-form");
+  var STATUS = document.getElementById("login-status");
+  FORM.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var username = document.getElementById("username").value;
+    var password = document.getElementById("password").value;
+    fetch("login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: username, password: password })
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        if (!response.ok) {
+          throw new Error(body.error || ("HTTP " + response.status));
+        }
+        return body;
+      });
+    }).then(function () {
+      window.location = "./";
+    }).catch(function (error) {
+      STATUS.textContent = error.message;
+    });
+  });
 })();
 </script>
 </body>

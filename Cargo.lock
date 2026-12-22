@@ -4049,6 +4049,7 @@ dependencies = [
  "lca-tools",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "wit-bindgen 0.41.0",
 ]

@@ -165,3 +165,36 @@ fn a_text_response_carries_a_content_type_a_browser_can_use() {
     );
     assert_eq!(response.body, b"nope");
 }
+
+#[test]
+fn the_gateway_strips_only_its_own_token_cookie_before_the_guest() {
+    let mut headers = vec![(
+        "cookie".to_string(),
+        "lca_token=host-secret; lca_webcontrol_session=guest-token".to_string(),
+    )];
+    super::serve_http::strip_host_token_cookie(&mut headers);
+    assert_eq!(
+        headers,
+        vec![(
+            "cookie".to_string(),
+            "lca_webcontrol_session=guest-token".to_string()
+        )]
+    );
+
+    let mut only_host = vec![("cookie".to_string(), "lca_token=host-secret".to_string())];
+    super::serve_http::strip_host_token_cookie(&mut only_host);
+    assert!(only_host.is_empty(), "an empty cookie header is dropped");
+
+    let mut unrelated = vec![
+        ("cookie".to_string(), "other=1".to_string()),
+        ("x-test".to_string(), "y".to_string()),
+    ];
+    super::serve_http::strip_host_token_cookie(&mut unrelated);
+    assert_eq!(
+        unrelated,
+        vec![
+            ("cookie".to_string(), "other=1".to_string()),
+            ("x-test".to_string(), "y".to_string())
+        ]
+    );
+}

@@ -15,6 +15,7 @@ crate-type = ["rlib", "cdylib"]
 lca-protocol = { path = "../../crates/lca-protocol" }
 serde = { workspace = true }
 serde_json.workspace = true
+sha2.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 lca-ext-abi = { path = "../../crates/lca-ext-abi" }

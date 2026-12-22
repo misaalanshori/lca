@@ -67,7 +67,7 @@ Always granted. Never declared in a manifest and never shown at install time, li
 
 Import interface: `lca:host/clock`. One function, `now-ms() -> u64`: milliseconds since the Unix epoch (1970-01-01T00:00:00Z), read from the host's system clock.
 
-The reading is wall time, not monotonic: it may move backwards when the machine's clock is corrected. Subtract two readings for an elapsed duration and clamp a negative difference to zero; do not use it as a cross-process ordering token. Imported by `hooks`, `hooks-message` and `hooks-tool-result`. There is no grant, no denial record, and no rate limit.
+The reading is wall time, not monotonic: it may move backwards when the machine's clock is corrected. Subtract two readings for an elapsed duration and clamp a negative difference to zero; do not use it as a cross-process ordering token. Imported by `hooks`, `hooks-message`, `hooks-tool-result` and (since gh #168 slice 2, additively) `serve-http`. There is no grant, no denial record, and no rate limit.
 
 ### net
 
@@ -273,12 +273,16 @@ connection.
 reason = "Serves the browser mirror of this session."
 ```
 
-Import interface: none. This is the one capability whose grant is on an
-**export**: `lca:host` already has `log`, and the direction of initiation is
-inverted — the host calls the extension, so there is nothing for the extension to
-call and nothing for the sandbox to gate at the import boundary. That is a
-consequence of the shape rather than a shortcut: every other capability is an
-import the host satisfies, and this one is a route the host offers.
+Import interface: no capability of its own; the grant is on the **export**
+`lca:ext/handler`. The direction of initiation is inverted — the host calls the
+extension, so the socket and framing are not imports. The world itself imports
+the always-granted `log`, `state` and `clock` interfaces plus `screen` (gated by
+`[capabilities.screen]`) and `credentials` (gated by `[capabilities.credentials]`),
+all linked unconditionally in a denied state so an ungranted call is a recorded
+`not-granted` refusal. The `state` and `clock` imports arrived with gh #168 slice
+2 so a server extension can persist its own settings and mix its own host clock
+into a session token; `credentials` lets it keep its own password hash and
+session token in its identity-scoped credential namespace.
 
 The host binds a single listener per process on `127.0.0.1` (port `8080`, then
 `8081`…`8089`), and mounts each granted extension under
@@ -317,8 +321,12 @@ must never hold the token. So every authenticated response sets `lca_token`
 (`HttpOnly`, so a page's script cannot read it; `SameSite=Strict`, so no other
 site's page can make the browser send it; `Path=/`, so it reaches the
 namespaces), and the gate accepts it beside `?token=` and the bearer header. The
-`cookie` header is stripped before a guest sees the request — a guest that could
-read it would hold the secret that guards its own port.
+gateway's own `lca_token` cookie pair is stripped from the `cookie` header
+before a guest sees the request — a guest that could read it would hold the
+secret that guards its own port. Every other cookie pair is forwarded, so an
+extension can run its own session cookie (as `webcontrol` does) behind the
+gateway's lock: a guest never receives `lca_token`, and a guest cookie is never
+mistaken for it.
 
 Two bounds keep a hostile local client from pinning threads: the request line
 plus headers are capped at 16 KiB, a connection is capped at 30 s of wall clock
@@ -372,7 +380,7 @@ Grants read and write access to one namespace in the credential store. The names
 namespace = "example-provider"
 ```
 
-Import interface: `lca:host/credentials`. Get, set, and delete functions taking a key within the namespace.
+Import interface: `lca:host/credentials`. Get, set, and delete functions taking a key within the namespace. Imported by the `provider` world and (additively, since gh #168 slice 2) the `serve-http` world; the manifest grant is what opens it in either world.
 
 The store prefers the platform keychain where one exists and falls back to a file with owner-only permissions. The extension cannot tell which backend is in use and cannot choose.
 
@@ -656,7 +664,7 @@ Consent line: the author's reason, followed by "This lets it read the rendered s
 
 On denial: the grant is checked on every call; an ungranted `snapshot` or `send-keys` is refused with `not-granted` and recorded in the extension's denial journal, and no screen data or key reaches the host source. A guest declaring the `serve-http` world keeps loading whether or not it maps the additive `screen` import; a rebuilt guest maps `"lca:host/screen@0.7.0": generate` in its `wit_bindgen::generate!` block.
 
-Scope: this slice is a flag capability (no view-only or separate read/inject sub-grants). The host snapshot is the visible frame the interface paints, not the raw scrollback log; the extension-facing browser mirror built on it (`extensions/webcontrol`) still uses polling because `serve-http` answers one request per response.
+Scope: this slice is a flag capability (no view-only or separate read/inject sub-grants); a guest's own view-only setting is enforced by the guest (as `extensions/webcontrol` does server-side on `POST /key`). The host snapshot is the visible frame the interface paints, not the raw scrollback log; the extension-facing browser mirror built on it (`extensions/webcontrol`) still uses polling because `serve-http` answers one request per response.
 
 ### completion
 

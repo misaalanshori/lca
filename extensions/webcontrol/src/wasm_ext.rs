@@ -1,5 +1,6 @@
 //! WASM delivery mode: one component exporting the `serve-http` world and
-//! reading the rendered screen through the additive `lca:host/screen` import.
+//! reading the rendered screen plus its own state/credentials/clock through
+//! the additive `lca:host` imports.
 
 #[allow(unsafe_code)] // generated wit-bindgen export shims (see crate docs)
 mod serve_http_world {
@@ -8,17 +9,20 @@ mod serve_http_world {
         world: "serve-http",
         export_macro_name: "export_webcontrol_http",
         with: {
+            "lca:host/clock@0.7.0": generate,
+            "lca:host/credentials@0.7.0": generate,
             "lca:host/log@0.7.0": generate,
             "lca:host/screen@0.7.0": generate,
+            "lca:host/state@0.7.0": generate,
         },
     });
 
     use exports::lca::ext::handler::{
         Error as WasmError, Guest as HandlerGuest, Request, Response,
     };
-    use lca::host::screen;
+    use lca::host::{clock, credentials, screen, state};
 
-    use crate::http::{Frame, ScreenAccess, ScreenError};
+    use crate::http::{Backend, Frame, ScreenAccess, ScreenError};
 
     fn map_error(err: screen::Error) -> ScreenError {
         match err {
@@ -28,9 +32,26 @@ mod serve_http_world {
         }
     }
 
-    struct WasmScreen;
+    fn state_error(err: state::Error) -> String {
+        match err {
+            state::Error::Invalid(detail) => format!("state invalid: {detail}"),
+            state::Error::Permission(detail) => format!("state permission: {detail}"),
+            state::Error::Io(detail) => format!("state io: {detail}"),
+        }
+    }
 
-    impl ScreenAccess for WasmScreen {
+    fn credentials_error(err: credentials::Error) -> String {
+        match err {
+            credentials::Error::Permission(detail) => format!("credentials permission: {detail}"),
+            credentials::Error::NotGranted(detail) => format!("credentials not granted: {detail}"),
+            credentials::Error::Io(detail) => format!("credentials io: {detail}"),
+            credentials::Error::Invalid(detail) => format!("credentials invalid: {detail}"),
+        }
+    }
+
+    struct WasmHost;
+
+    impl ScreenAccess for WasmHost {
         fn snapshot(&self) -> Result<Option<Frame>, ScreenError> {
             match screen::snapshot() {
                 Ok(Some(frame)) => Ok(Some(Frame {
@@ -48,15 +69,43 @@ mod serve_http_world {
         }
     }
 
+    impl Backend for WasmHost {
+        fn state_read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+            Ok(state::read(key))
+        }
+
+        fn state_write(&self, key: &str, value: &[u8]) -> Result<(), String> {
+            state::write(key, value).map_err(state_error)
+        }
+
+        fn credential_get(&self, key: &str) -> Option<String> {
+            credentials::get(key)
+        }
+
+        fn credential_set(&self, key: &str, value: &str) -> Result<(), String> {
+            credentials::set(key, value).map_err(credentials_error)
+        }
+
+        fn credential_delete(&self, key: &str) -> Result<(), String> {
+            credentials::delete(key).map_err(credentials_error)
+        }
+
+        fn now_ms(&self) -> u64 {
+            clock::now_ms()
+        }
+    }
+
     /// The serve-http export implementation.
     pub struct WebcontrolHttp;
 
     impl HandlerGuest for WebcontrolHttp {
-        fn handle(_base_url: String, request: Request) -> Result<Response, WasmError> {
+        fn handle(base_url: String, request: Request) -> Result<Response, WasmError> {
             let response = crate::http::handle_http(
-                &WasmScreen,
+                &WasmHost,
+                &base_url,
                 &request.method,
                 &request.path,
+                &request.headers,
                 &request.body,
             );
             Ok(Response {

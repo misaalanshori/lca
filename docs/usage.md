@@ -1045,15 +1045,17 @@ so it is git-trackable and shared by every session in that folder.
 Install the `webcontrol` extension (`lca ext install webcontrol`, or a
 project-local `.lca/extensions/webcontrol/`) to mirror the live session screen
 in a browser tab and drive it through a Termux-style extra-keys bar. The
-manifest declares only `serve-http` and `screen` - no `fs`, `net`, `process`,
-`pty` or credentials.
+manifest declares `serve-http`, `screen` and `credentials` (its own `webcontrol`
+namespace); no `fs`, `net`, `process` or `pty`. Non-secret settings live in the
+extension's `state` bag under one `settings` JSON key; the phone-side password
+is stored only as a salted SHA-256 record in its credentials namespace.
 
 - **Open the mounted URL.** When the extension is enabled in an interactive
   session, the session notice prints the gateway URL, for example
   `http://127.0.0.1:8080/<session-id>/webcontrol/?token=…`. Open it in a browser
-  on the same machine. The host owns the loopback listener, token and cookie
-  (see [capabilities](capabilities.md#serve-http)); the extension binds no
-  socket and never sees the token.
+  on the same machine. The host owns the loopback listener, token and
+  `lca_token` cookie (see [capabilities](capabilities.md#serve-http)); the
+  extension binds no socket and never sees the host token.
 - **What the page shows.** It polls `GET frame` every 200 ms and paints the
   rows the interface last rendered, keeping ANSI SGR colours through a small
   inline renderer (bold, dim, italic, underline, reverse, 16-colour, 256-colour
@@ -1061,6 +1063,13 @@ manifest declares only `serve-http` and `screen` - no `fs`, `net`, `process`,
   (`cols`, `rows`, `lines`), padded to the terminal height; an empty frame
   means no live interface is attached. Nothing is streamed - `serve-http`
   answers one request per response and still refuses WebSocket upgrades (`501`).
+- **The toolbar.** The page header shows the view-only toggle and, when
+  `auth_enabled` is on, the configured username with sign-in/sign-out controls.
+  `GET settings` returns `{view_only, auth_enabled, username}` (never the
+  password or hash); the toggle and the settings form persist through
+  `POST settings` (`{view_only}` plus optional `username`, `password`,
+  `auth_enabled`, `view_only_requires_password`), so the choice survives a
+  `/reload` or restart.
 - **The key bar.** `ESC`, `TAB`, latching `CTRL`, latching `ALT`, the four
   arrows, and `| / ~ -` sit at the bottom. Pressing a key composes any latched
   modifier the way a terminal sends it (`Ctrl+C` = `0x03`, Alt = ESC prefix),
@@ -1068,15 +1077,45 @@ manifest declares only `serve-http` and `screen` - no `fs`, `net`, `process`,
   same input path physical keys take. Typing on the page's keyboard works too.
   Keys reach permission and trust prompts, so the screen capability consent
   names both reading the screen and sending keys.
-- **View only.** The page-level checkbox (or opening the URL with
-  `?view_only=1`) stops every key POST; this slice persists the toggle nowhere.
+- **Server-side view only.** Turning view-only on makes `POST key` answer
+  `403` JSON with an error naming `view_only`; the page checkbox merely asks the
+  server to flip the persisted setting, so a stale tab or crafted POST cannot
+  inject keys. `GET frame` keeps working while view-only is on.
+- **Optional password auth.** With `auth_enabled` off (the default) the mirror
+  is loopback-only behind the gateway token, like the rest of the local surface.
+  Turning it on requires a non-empty `username` and a stored password (a named
+  `400` refusal otherwise). Then `GET /` redirects to the login page
+  (`GET login`, form `POST login`), and every other route (`frame`, `key`,
+  `settings`, `logout`) requires a signed-in session: wrong credentials answer
+  `401` with no cookie, a good login sets `lca_webcontrol_session` with
+  `HttpOnly; SameSite=Strict` beside the gateway's own cookie, and signing out
+  (`POST logout`) clears it. `POST settings {view_only}` is auth-gated while
+  auth is on; turning auth off or changing the password requires being signed
+  in and invalidates the current session token. When `view_only` is on and
+  `view_only_requires_password` is false (default true), an unauthenticated
+  viewer may read the page/frame/settings but still cannot inject keys or
+  change settings.
+- **Password and session-token limits (threat model).** The password is stored
+  as `sha256$<salt>$<sha256(salt:password)>` using the existing pure-Rust
+  `sha2` dependency; the salt and a 256-bit-looking session token are derived
+  from the host clock, a persisted state counter, the credential hash and the
+  mount URL because the sandbox has no RNG import. SHA-256 is deliberately not
+  a memory-hard KDF, and the salt/token entropy is not CSPRNG-grade. This is a
+  second lock for a browser on a loopback listener that is already behind the
+  gateway's per-process CSPRNG token, `Host` check, and `SameSite` cookie - it
+  is not claimed to resist an offline attacker who copies the owner-only
+  credential file, and there is still no TLS or remote exposure. The hash and
+  token never enter the state bag, session logs, exports or response bodies;
+  plaintext passwords are never stored or echoed.
 - **Honest states.** `GET /frame` answers `{cols, rows, lines}` (empty when no
   interface is attached); `POST /key` answers 403/400/503 for a missing grant,
-  bad key data or no live interface, never silently. Unknown routes are `404`
-  and wrong methods on known routes are `405`.
-- **Not this slice.** WebSocket/SSE streaming, bundling wterm, the extension's
-  own settings/auth page (`/webcontrol.settings`, username/password, port/bind)
-  and any remote/TLS exposure: the host gateway stays loopback-only.
+  view-only, bad key data or no live interface, never silently; auth refusals
+  are 401 (or 302 to `login` for `/`). Unknown routes are `404` and wrong
+  methods on known routes are `405`.
+- **Not this slice.** WebSocket/SSE streaming, bundling wterm, port/bind
+  settings (the host gateway owns loopback and the 8080-8089 fallback), the
+  in-TUI `/webcontrol.settings` modal (needs the `ui` + `command` worlds and a
+  modal region/native bindings), TUI output tee and remote/TLS exposure.
 
 ## Ingest Claude Code plugins
 

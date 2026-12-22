@@ -2,7 +2,7 @@ name = "webcontrol"
 version = "0.1.0"
 abi = "0.7"
 worlds = ["serve-http"]
-description = "Browser mirror of the session screen with a Termux-style key bar and a view-only toggle."
+description = "Browser mirror of the session screen with a Termux-style key bar, persisted settings, server-side view-only and optional password auth."
 license = "Apache-2.0"
 
 [capabilities.serve-http]
@@ -10,3 +10,6 @@ reason = "Serves the browser mirror page, frame API and key API on the host's lo
 
 [capabilities.screen]
 reason = "Mirrors the rendered session screen in a browser and sends keys from the key bar."
+
+[capabilities.credentials]
+namespace = "webcontrol"

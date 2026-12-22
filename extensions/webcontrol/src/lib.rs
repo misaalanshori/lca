@@ -1,18 +1,21 @@
 //! Browser mirror of the session screen over `serve-http` (gh #168).
 //!
-//! One extension serves one world plus two host imports:
+//! One extension serves one world plus four host imports:
 //!
 //! - `serve-http`: the host listener calls in for the embedded page, the
 //!   polled frame JSON, and the key POST endpoint.
 //! - `screen`: the host capability import the page's frame and keys read and
 //!   write through; the extension itself binds no socket and holds no frame
 //!   state, so a session switch or reload lands on the next poll.
+//! - `state`/`credentials`/`clock`: persisted settings JSON, the salted
+//!   password hash and session token, and the clock mixed into session tokens.
 //!
 //! The page polls because the serve-http world answers one request with one
 //! response and refuses WebSocket upgrades (ADR-0049); the frame rows carry
 //! their ANSI SGR so the inline renderer keeps the interface's colours. The
-//! page is fully self-contained and the Termux-style key bar has a view-only
-//! toggle that stops every key POST.
+//! page is fully self-contained; the toolbar reads/writes persisted settings
+//! and server-side view-only refuses key POSTs; optional password auth gates
+//! the mirror routes with an HttpOnly SameSite=Strict session cookie.
 //!
 //! # Unsafe-code exemption
 //!
@@ -23,10 +26,11 @@
 
 pub mod assets;
 pub mod http;
+pub mod settings;
 
 pub use http::{
-    FRAME_PATH, Frame, HttpResponse, KEY_PATH, MAX_KEY_BODY_BYTES, POLL_MS, ScreenAccess,
-    ScreenError, handle_http,
+    Backend, FRAME_PATH, Frame, HttpResponse, KEY_PATH, LOGIN_PATH, LOGOUT_PATH,
+    MAX_KEY_BODY_BYTES, POLL_MS, SETTINGS_PATH, ScreenAccess, ScreenError, handle_http,
 };
 
 /// The manifest this form ships with (a test keeps it in step).
@@ -44,6 +48,7 @@ pub fn manifest_grants() -> lca_tools::CapabilityGrants {
                 .expect("the manifest's own serve-http settings parse"),
         ),
         screen: true,
+        credentials: true,
         ..Default::default()
     }
 }

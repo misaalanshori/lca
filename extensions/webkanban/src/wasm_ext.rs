@@ -1,7 +1,8 @@
 //! WASM delivery mode: one component exporting both the `tool` world and the
 //! `serve-http` handler.
 //!
-//! The `serve-http` world itself only imports `log`; the component's `tool`
+//! The `serve-http` world now imports the always-granted `log`/`state`/`clock`
+//! and the optional `screen`/`credentials` interfaces; the component's `tool`
 //! world imports `lca:host/fs`, and the HTTP handler reuses that same generated
 //! capability import through [`tool_world::WasmFs`]. The host links `fs` from
 //! the same manifest grant, so both worlds cross one capability boundary.
@@ -109,8 +110,11 @@ mod serve_http_world {
         world: "serve-http",
         export_macro_name: "export_webkanban_http",
         with: {
+            "lca:host/clock@0.7.0": generate,
+            "lca:host/credentials@0.7.0": generate,
             "lca:host/log@0.7.0": generate,
             "lca:host/screen@0.7.0": generate,
+            "lca:host/state@0.7.0": generate,
         },
     });
 

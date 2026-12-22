@@ -7,6 +7,43 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Webcontrol settings, toolbar, server-side view-only and optional password
+  auth** (gh #168 slice 2). The `serve-http` world gains the additive
+  `lca:host/state`, `lca:host/credentials` and `lca:host/clock` imports (all
+  linked unconditionally; `state`/`clock` always granted, `credentials` gated by
+  the existing `[capabilities.credentials]` manifest rule), and the host gateway
+  now strips only its own `lca_token` cookie pair before calling a guest,
+  forwarding every other cookie so an extension can run its own session cookie.
+  `extensions/webcontrol` now declares its own credentials namespace, persists
+  `{view_only, auth_enabled, username, view_only_requires_password}` as JSON in
+  its state bag, and stores only a salted SHA-256 password record plus the
+  active session token in credentials (plaintext never in state or responses).
+  The page gains a toolbar with the view-only toggle and sign-in/sign-out
+  controls; `GET /settings` returns `{view_only, auth_enabled, username}` and
+  `POST /settings` persists settings (auth-gated when auth is on, requiring a
+  stored username and password to enable auth). View-only is enforced
+  server-side: `POST /key` answers `403` JSON naming `view_only`. Optional
+  password auth gates `/`, `/frame`, `/key`, `/settings` and `/logout` behind a
+  login page and an `HttpOnly; SameSite=Strict` `lca_webcontrol_session` cookie
+  (password hash/session token derived from host clock + state counter +
+  credential hash; documented as a second lock behind the loopback gateway
+  token, not a KDF/remote-exposure claim). The committed `webcontrol`,
+  `webkanban` and `conformance` fixtures are rebuilt; `fixture_current`'s
+  canonical `webcontrol` probe stays within its pin band. Pinned by
+  `the_web_toolbar_settings_persist_view_only_in_the_state_bag_and_survive_a_reload`,
+  `view_only_refuses_key_posts_server_side_by_name`,
+  `auth_enabled_requires_sign_in_for_every_route_and_a_good_login_sets_the_session_cookie`,
+  `auth_cannot_be_enabled_without_a_stored_username_and_password`,
+  `the_password_lives_in_credentials_not_state_and_is_not_echoed`,
+  `the_page_script_has_no_external_urls_and_shows_the_toolbar`,
+  `the_gateway_round_trip_persists_settings_refuses_view_only_keys_and_passes_the_login_cookie`,
+  `view_only_without_password_requirement_serves_read_only_routes_only` and
+  `the_gateway_strips_only_its_own_token_cookie_before_the_guest`; docs:
+  `docs/capabilities.md`, `docs/extension-authoring.md`, `docs/usage.md`,
+  `docs/backlog-state.md`, `docs/abi-versioning.md`, ADR-0049 addendum.
+  Named not this slice: WebSocket/SSE streaming, wterm bundling, port/bind
+  settings (host gateway owns them), in-TUI `/webcontrol.settings` modal, TUI
+  output tee, remote/TLS exposure.
 - **Slash-command popup descriptions** (manual pi side-by-side, 2026-12-22).
   Built-in `/` completion rows now carry the same one-line description
   `/help` prints plus the documented argument hints (`<id>` for `/model`,
