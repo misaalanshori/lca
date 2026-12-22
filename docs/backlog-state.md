@@ -203,7 +203,7 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| Loopback HTTP/WebSocket server, ANSI stream mirror, touch key bar | absent | no `extensions/webcontrol`; depends on #135 (the session-control seam landed) | a new extension |
+| Slice 1: polled browser mirror of the rendered screen + Termux-style key bar, behind the host `lca:host/screen` seam (`snapshot`, `send-keys`, `capabilities.screen`) | done | `an_ungranted_screen_capability_cannot_snapshot_or_send_keys`, `the_webcontrol_page_serves_the_mirror_page_a_frame_api_and_a_key_api`, `the_frame_reflects_the_hosts_rendered_screen`, `a_key_post_reaches_the_host_input_path_and_is_queued_not_blocking`, `the_wasm_webcontrol_guest_serves_through_the_host_gateway`, `the_screen_capability_is_in_the_schema_and_has_a_consent_line`; `extensions/webcontrol`; `crates/lca-tools/src/capabilities/screen.rs`; `crates/lca-cli/src/tui/screen.rs`; `crates/lca-ui/src/screen_frame.rs` | WebSocket/SSE streaming (serve-http refuses upgrades), bundling wterm (slice uses an inline ANSI SGR renderer), `/webcontrol.settings` + auth/username/password + port/bind (host gateway owns them), TUI output tee, host TLS/remote exposure (loopback only) |
 
 ## #135 — capability-gated session control
 

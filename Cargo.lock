@@ -4038,6 +4038,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "webcontrol"
+version = "0.7.0"
+dependencies = [
+ "lca-ext-abi",
+ "lca-ext-host",
+ "lca-permissions",
+ "lca-protocol",
+ "lca-testkit",
+ "lca-tools",
+ "serde",
+ "serde_json",
+ "tokio",
+ "wit-bindgen 0.41.0",
+]
+
+[[package]]
 name = "webfetch"
 version = "0.7.0"
 dependencies = [

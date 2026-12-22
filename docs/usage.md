@@ -1040,6 +1040,44 @@ so it is git-trackable and shared by every session in that folder.
   document. Multiple boards, streaming updates (SSE/WebSocket), and auth beyond
   the host gateway are not in this slice.
 
+## Mirror the session in a browser
+
+Install the `webcontrol` extension (`lca ext install webcontrol`, or a
+project-local `.lca/extensions/webcontrol/`) to mirror the live session screen
+in a browser tab and drive it through a Termux-style extra-keys bar. The
+manifest declares only `serve-http` and `screen` - no `fs`, `net`, `process`,
+`pty` or credentials.
+
+- **Open the mounted URL.** When the extension is enabled in an interactive
+  session, the session notice prints the gateway URL, for example
+  `http://127.0.0.1:8080/<session-id>/webcontrol/?token=…`. Open it in a browser
+  on the same machine. The host owns the loopback listener, token and cookie
+  (see [capabilities](capabilities.md#serve-http)); the extension binds no
+  socket and never sees the token.
+- **What the page shows.** It polls `GET frame` every 200 ms and paints the
+  rows the interface last rendered, keeping ANSI SGR colours through a small
+  inline renderer (bold, dim, italic, underline, reverse, 16-colour, 256-colour
+  and 24-bit foreground/background). The frame is the visible terminal window
+  (`cols`, `rows`, `lines`), padded to the terminal height; an empty frame
+  means no live interface is attached. Nothing is streamed - `serve-http`
+  answers one request per response and still refuses WebSocket upgrades (`501`).
+- **The key bar.** `ESC`, `TAB`, latching `CTRL`, latching `ALT`, the four
+  arrows, and `| / ~ -` sit at the bottom. Pressing a key composes any latched
+  modifier the way a terminal sends it (`Ctrl+C` = `0x03`, Alt = ESC prefix),
+  and posts `{"data": "..."}` to `POST key`; the host queues the bytes into the
+  same input path physical keys take. Typing on the page's keyboard works too.
+  Keys reach permission and trust prompts, so the screen capability consent
+  names both reading the screen and sending keys.
+- **View only.** The page-level checkbox (or opening the URL with
+  `?view_only=1`) stops every key POST; this slice persists the toggle nowhere.
+- **Honest states.** `GET /frame` answers `{cols, rows, lines}` (empty when no
+  interface is attached); `POST /key` answers 403/400/503 for a missing grant,
+  bad key data or no live interface, never silently. Unknown routes are `404`
+  and wrong methods on known routes are `405`.
+- **Not this slice.** WebSocket/SSE streaming, bundling wterm, the extension's
+  own settings/auth page (`/webcontrol.settings`, username/password, port/bind)
+  and any remote/TLS exposure: the host gateway stays loopback-only.
+
 ## Ingest Claude Code plugins
 
 Install the `claude-plugins` extension (`lca ext install claude-plugins`, or a

@@ -7,6 +7,39 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Browser session mirror and Termux-style key bar** (gh #168 slice 1).
+  A new host-import interface, `lca:host/screen` (`snapshot() ->
+  result<option<frame>, error>`, `send-keys(data) -> result<_, error>`),
+  carries the currently rendered screen frame (`cols`, `rows`, `lines`, ANSI
+  SGR kept) and queues raw terminal key bytes into the live interface's input
+  path. It is imported by the `serve-http` world (additively; old guests keep
+  loading), linked unconditionally in a denied state, and gated by the new
+  flag capability `[capabilities.screen]` with a required `reason` and a
+  consent line naming both reading the screen and sending keys. The CLI
+  installs a shared screen/keys bridge on every handle at startup and
+  `/reload`; the `lca-ui` loop publishes each painted visible frame (bounded,
+  cursor marker stripped) and drains queued keys into the same input ladder
+  terminal keys take. The new `extensions/webcontrol` extension serves an
+  embedded self-contained page (inline ANSI SGR to styled spans, polled every
+  200 ms), `GET /frame`, `POST /key`, `GET /favicon.ico`, and a latching
+  CTRL/ALT extra-keys bar with a page-level view-only toggle that stops key
+  POSTs; refusals are honest statuses (403/400/503) and unknown routes or
+  wrong methods stay 404/405. Named deviations from the issue sketch: the
+  mirror polls because `serve-http` is one-response and still refuses
+  WebSocket upgrades, and the page uses a small inline SGR renderer instead
+  of bundling wterm. The committed `webcontrol` fixture, catalog row, CI
+  test-split package and publish/unstable workflow lists are wired; no
+  settings page, auth, TUI output tee, TLS or remote exposure in this slice.
+  Pinned by `an_ungranted_screen_capability_cannot_snapshot_or_send_keys`,
+  `the_screen_capability_is_in_the_schema_and_has_a_consent_line`,
+  `the_webcontrol_page_serves_the_mirror_page_a_frame_api_and_a_key_api`,
+  `the_frame_reflects_the_hosts_rendered_screen`,
+  `a_key_post_reaches_the_host_input_path_and_is_queued_not_blocking`,
+  `the_wasm_webcontrol_guest_serves_through_the_host_gateway`, and
+  `the_native_webcontrol_handle_serves_the_same_page_and_frame`;
+  `wit/CHANGELOG.md`, `docs/abi-versioning.md`, `docs/capabilities.md`,
+  `docs/extension-authoring.md`, `docs/usage.md` and `docs/backlog-state.md`
+  carry the contract.
 - **`/tree` branch-back code-restore choice and `revert to-turn N`** (gh #394
   AC4). The revert extension now keeps a per-session 1-based turn counter in
   its `state` bag (incremented on `pre-turn`), records that `turn` in each

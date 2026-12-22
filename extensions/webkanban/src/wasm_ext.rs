@@ -110,6 +110,7 @@ mod serve_http_world {
         export_macro_name: "export_webkanban_http",
         with: {
             "lca:host/log@0.7.0": generate,
+            "lca:host/screen@0.7.0": generate,
         },
     });
 

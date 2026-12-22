@@ -1,0 +1,415 @@
+//! Gh #168: the `webcontrol` extension through the real host gateway in both
+//! delivery modes.
+//!
+//! The committed component is loaded through `ExtHost`, mounted on the host's
+//! loopback listener, and driven with raw HTTP to prove the page, the seeded
+//! screen frame, the key queue and the capability gate all cross the real
+//! boundary. The native twin runs the same page and frame path.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
+
+use lca_ext_abi::ExtensionDispatch as _;
+use lca_ext_host::{ExtHost, ExtensionLimits, HostEnvironment};
+use lca_permissions::{Decision, GrantStore, PermissionPrompt, ProposalDiff, ScopeRoots};
+use lca_protocol::CapabilityError;
+use lca_protocol::http::HttpRequest;
+use lca_tools::{CapabilityGrants, ScreenSnapshot, ScreenSource, SharedScreen};
+
+const MANIFEST: &str = include_str!("../extension.toml");
+const COMPONENT: &[u8] = include_bytes!("../fixtures/component.wasm");
+
+struct Always;
+impl PermissionPrompt for Always {
+    fn ask(&mut self, _action: &lca_permissions::Action) -> Decision {
+        Decision::Always
+    }
+    fn review_proposals(&mut self, _diff: &ProposalDiff) -> bool {
+        false
+    }
+}
+
+#[derive(Default)]
+struct SeededScreen {
+    frame: Mutex<Option<ScreenSnapshot>>,
+    keys: Mutex<Vec<String>>,
+}
+
+impl SeededScreen {
+    fn with(frame: ScreenSnapshot) -> Arc<SeededScreen> {
+        Arc::new(SeededScreen {
+            frame: Mutex::new(Some(frame)),
+            keys: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn keys(&self) -> Vec<String> {
+        self.keys.lock().unwrap().clone()
+    }
+}
+
+impl ScreenSource for SeededScreen {
+    fn snapshot(&self) -> Option<ScreenSnapshot> {
+        self.frame.lock().unwrap().clone()
+    }
+
+    fn send_keys(&self, data: &str) -> Result<(), CapabilityError> {
+        self.keys.lock().unwrap().push(data.to_string());
+        Ok(())
+    }
+}
+
+struct Sandbox {
+    workspace: std::path::PathBuf,
+    roots: ScopeRoots,
+    store: Arc<Mutex<GrantStore>>,
+}
+
+fn sandbox(tag: &str) -> Sandbox {
+    let root = lca_testkit::scratch_path(&format!("lca-webcontrol-168-{tag}"));
+    let _ = std::fs::remove_dir_all(&root);
+    let workspace = root.join("workspace");
+    for dir in [
+        &workspace,
+        &root.join("private"),
+        &root.join("config"),
+        &root.join("data"),
+        &root.join("tmp"),
+    ] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    let roots = ScopeRoots {
+        workspace: workspace.clone(),
+        private: root.join("private"),
+        home_config: root.join("config"),
+        temp: root.join("tmp"),
+        state_dir: root.join("data"),
+    };
+    let store = Arc::new(Mutex::new(
+        GrantStore::open(&root.join("grants.json")).expect("grant store"),
+    ));
+    Sandbox {
+        workspace,
+        roots,
+        store,
+    }
+}
+
+impl Sandbox {
+    fn env(&self) -> Arc<HostEnvironment> {
+        Arc::new(HostEnvironment {
+            roots: self.roots.clone(),
+            prompt: Arc::new(Mutex::new(Always)),
+            grant_store: self.store.clone(),
+            project: self.workspace.clone(),
+            proposals: None,
+            dialogs: lca_permissions::SharedDialogs::default(),
+        })
+    }
+
+    fn cap(&self, grants: CapabilityGrants) -> Arc<lca_tools::Capabilities> {
+        Arc::new(lca_tools::Capabilities::new(
+            "webcontrol",
+            grants,
+            self.roots.clone(),
+            Arc::new(Mutex::new(Always)),
+            self.store.clone(),
+            self.workspace.clone(),
+            None,
+        ))
+    }
+
+    fn load(&self, manifest: &str) -> lca_ext_host::WasmExtension {
+        let mut host = ExtHost::new(
+            ExtensionLimits {
+                memory_bytes: 64 * 1024 * 1024,
+                fuel_per_call: 50_000_000,
+                log_limit_bytes: 8192,
+            },
+            self.env(),
+        );
+        host.load(COMPONENT, manifest).expect("component loads")
+    }
+}
+
+fn raw_http(
+    addr: std::net::SocketAddr,
+    session: &str,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> String {
+    let mut stream = TcpStream::connect(addr).expect("connect");
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .expect("timeout");
+    write!(
+        stream,
+        "{method} /{session}/webcontrol{path}?token={token} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        addr.port(),
+        body.len()
+    )
+    .expect("write request");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("read response");
+    response
+}
+
+fn response_json(response: &str) -> serde_json::Value {
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .expect("response has header/body separator");
+    serde_json::from_str(body).unwrap_or_else(|err| panic!("JSON body ({err}): {response}"))
+}
+
+fn manifest_without_section(section: &str) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in MANIFEST.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            skipping = trimmed.starts_with(section);
+        }
+        if !skipping {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+// Verifies: gh #168 - the seeded host screen's rows arrive through the WASM
+// gateway's `/frame` JSON with their ANSI SGR and alignment kept; a host with
+// no live interface source answers the stable empty frame shape.
+#[test]
+fn the_frame_reflects_the_hosts_rendered_screen() {
+    let sb = sandbox("frame");
+    let handle = sb.load(MANIFEST);
+    let seeded = SeededScreen::with(ScreenSnapshot {
+        cols: 40,
+        rows: 2,
+        lines: vec![
+            "\u{1b}[31mred\u{1b}[39m | ok".to_string(),
+            format!("{:>40}", "aligned"),
+        ],
+    });
+    let source: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(SharedScreen(seeded.clone() as Arc<dyn ScreenSource>));
+    handle.set_screen_source(&source);
+    let mount = handle.serve_http_mount("sess-frame").expect("mounted");
+    let mut listener = lca_tools::serve_http::bind(
+        Arc::new(lca_tools::serve_http::StaticMounts::new(vec![mount])),
+        lca_tools::serve_http::SessionToken::from_known("mirror-token"),
+    )
+    .expect("listener binds");
+    let addr = listener.bound().addr;
+    let response = raw_http(addr, "sess-frame", "mirror-token", "GET", "/frame", "");
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let value = response_json(&response);
+    assert_eq!(value["cols"], 40);
+    assert_eq!(value["rows"], 2);
+    assert_eq!(
+        value["lines"],
+        serde_json::json!(["\u{1b}[31mred\u{1b}[39m | ok", format!("{:>40}", "aligned")])
+    );
+    listener.stop();
+
+    let headless = sb.load(MANIFEST);
+    let mount = headless.serve_http_mount("sess-headless").expect("mounted");
+    let response = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-headless/webcontrol/",
+            HttpRequest {
+                method: "GET".to_string(),
+                path: "/frame".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+        )
+        .expect("handler answers");
+    assert_eq!(response.status, 200);
+    let value: serde_json::Value =
+        serde_json::from_slice(&response.body).expect("frame JSON parses");
+    assert_eq!(
+        value,
+        serde_json::json!({ "cols": 0, "rows": 0, "lines": [] })
+    );
+}
+
+// Verifies: gh #168 - the committed component serves the mirror page, frame
+// and key endpoint through the host listener, its page has no external URL,
+// and a key POST reaches the installed screen source. Without the `screen`
+// grant the world still links but both calls are refused and recorded.
+#[test]
+fn the_wasm_webcontrol_guest_serves_through_the_host_gateway() {
+    let sb = sandbox("gateway");
+    let handle = sb.load(MANIFEST);
+    let seeded = SeededScreen::with(ScreenSnapshot {
+        cols: 80,
+        rows: 1,
+        lines: vec!["ready".to_string()],
+    });
+    let source: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(SharedScreen(seeded.clone() as Arc<dyn ScreenSource>));
+    handle.set_screen_source(&source);
+    let mount = handle.serve_http_mount("sess-mirror").expect("mounted");
+    let mut listener = lca_tools::serve_http::bind(
+        Arc::new(lca_tools::serve_http::StaticMounts::new(vec![mount])),
+        lca_tools::serve_http::SessionToken::from_known("mirror-token"),
+    )
+    .expect("listener binds");
+    let addr = listener.bound().addr;
+
+    let page = raw_http(addr, "sess-mirror", "mirror-token", "GET", "/", "");
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("id=\"screen\""), "{page}");
+    assert!(
+        !page.contains("http://") && !page.contains("https://"),
+        "page carries no external URL: {page}"
+    );
+
+    let frame = raw_http(addr, "sess-mirror", "mirror-token", "GET", "/frame", "");
+    assert!(frame.starts_with("HTTP/1.1 200"), "{frame}");
+    assert_eq!(response_json(&frame)["lines"], serde_json::json!(["ready"]));
+
+    let key = raw_http(
+        addr,
+        "sess-mirror",
+        "mirror-token",
+        "POST",
+        "/key",
+        r#"{"data":"\u0003"}"#,
+    );
+    assert!(key.starts_with("HTTP/1.1 200"), "{key}");
+    assert_eq!(response_json(&key), serde_json::json!({ "ok": true }));
+    assert_eq!(seeded.keys(), vec!["\u{3}"]);
+    assert!(
+        raw_http(addr, "sess-mirror", "mirror-token", "GET", "/nope", "")
+            .starts_with("HTTP/1.1 404")
+    );
+    listener.stop();
+
+    let ungranted = sandbox("ungranted");
+    let denied = ungranted.load(&manifest_without_section("[capabilities.screen]"));
+    let seeded = SeededScreen::with(ScreenSnapshot {
+        cols: 80,
+        rows: 1,
+        lines: vec!["must not leak".to_string()],
+    });
+    let source: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(SharedScreen(seeded.clone() as Arc<dyn ScreenSource>));
+    denied.set_screen_source(&source);
+    let mount = denied.serve_http_mount("sess-deny").expect("mounted");
+    let frame = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-deny/webcontrol/",
+            HttpRequest {
+                method: "GET".to_string(),
+                path: "/frame".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+        )
+        .expect("handler answers");
+    assert_eq!(frame.status, 403);
+    let text = String::from_utf8_lossy(&frame.body);
+    assert!(
+        text.contains("screen") && !text.contains("must not leak"),
+        "ungranted frame refusal names the capability without leaking: {text}"
+    );
+    let key = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-deny/webcontrol/",
+            HttpRequest {
+                method: "POST".to_string(),
+                path: "/key".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: br#"{"data":"x"}"#.to_vec(),
+            },
+        )
+        .expect("handler answers");
+    assert_eq!(key.status, 403);
+    assert!(
+        seeded.keys().is_empty(),
+        "no key reaches an ungranted source"
+    );
+    assert!(denied.denial_count() >= 2, "both denials were recorded");
+}
+
+// Verifies: gh #168 - the native twin serves the same page and frame path and
+// forwards keys through the same capability engine, so the two delivery modes
+// cannot diverge on the HTTP contract.
+#[test]
+fn the_native_webcontrol_handle_serves_the_same_page_and_frame() {
+    let sb = sandbox("native");
+    let cap = sb.cap(webcontrol::manifest_grants());
+    let seeded = SeededScreen::with(ScreenSnapshot {
+        cols: 80,
+        rows: 1,
+        lines: vec!["native \u{1b}[32mgreen\u{1b}[39m".to_string()],
+    });
+    cap.set_screen_source(seeded.clone() as Arc<dyn ScreenSource>);
+    let native = webcontrol::Webcontrol::new(cap);
+    let mount = native
+        .serve_http_mount("sess-native")
+        .expect("native mounts");
+
+    let page = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-native/webcontrol/",
+            HttpRequest {
+                method: "GET".to_string(),
+                path: "/".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+        )
+        .expect("native answers");
+    assert_eq!(page.status, 200);
+    let html = String::from_utf8_lossy(&page.body);
+    assert!(html.contains("id=\"screen\""), "{html}");
+    assert!(!html.contains("http://") && !html.contains("https://"));
+
+    let frame = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-native/webcontrol/",
+            HttpRequest {
+                method: "GET".to_string(),
+                path: "/frame".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+        )
+        .expect("native answers");
+    assert_eq!(frame.status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&frame.body).expect("frame JSON parses");
+    assert_eq!(
+        value["lines"],
+        serde_json::json!(["native \u{1b}[32mgreen\u{1b}[39m"])
+    );
+
+    let key = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-native/webcontrol/",
+            HttpRequest {
+                method: "POST".to_string(),
+                path: "/key".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: br#"{"data":"x"}"#.to_vec(),
+            },
+        )
+        .expect("native answers");
+    assert_eq!(key.status, 200);
+    assert_eq!(seeded.keys(), vec!["x"]);
+}

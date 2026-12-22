@@ -146,6 +146,15 @@ oci_ref = "ghcr.io/misaalanshori/lca/webkanban:abi-0.7"
 capabilities = ["fs", "serve-http"]
 
 [[extension]]
+name = "webcontrol"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Browser mirror of the session screen with a Termux-style key bar and a view-only toggle."
+oci_ref = "ghcr.io/misaalanshori/lca/webcontrol:abi-0.7"
+capabilities = ["serve-http", "screen"]
+
+[[extension]]
 name = "time-aware"
 version = "0.1.0"
 abi = "0.7"

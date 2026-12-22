@@ -413,6 +413,19 @@ const PROBES: &[Probe] = &[
         fuel: 9361,
     },
     Probe {
+        // Gh #168: the webcontrol serve-http component's canonical call - the
+        // frame endpoint with no live screen source installed answers the
+        // stable empty frame shape deterministically offline.
+        extension: "webcontrol",
+        fixture: "component.wasm",
+        world: "serve-http",
+        call: "GET /frame with no live screen source installed",
+        settings: &[],
+        // Measured 2026-12-22 on this 4-core x86_64 box, first pin.
+        digest: "818566bbe51c43a03676308fd534194d928f572a04c42439db407620a213b194",
+        fuel: 8504,
+    },
+    Probe {
         // Gh #224: the revert extension's command world, with no session
         // attached and no snapshot yet - the deterministic first answer.
         extension: "revert",
@@ -893,6 +906,35 @@ fn call_once(
                 .run_cli(&argv)
                 .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));
             format!("exit={code}")
+        }
+        "serve-http" => {
+            let mount = handle.serve_http_mount("probe").unwrap_or_else(|| {
+                panic!("{}: the handle mounts no serve-http route", probe.extension)
+            });
+            let response = mount
+                .answer(
+                    "http://127.0.0.1:8080/probe/webcontrol/",
+                    lca_protocol::http::HttpRequest {
+                        method: "GET".to_string(),
+                        path: "/frame".to_string(),
+                        query: String::new(),
+                        headers: Vec::new(),
+                        body: Vec::new(),
+                    },
+                )
+                .unwrap_or_else(|err| panic!("{}: {}: {err}", probe.extension, probe.call));
+            let headers = response
+                .headers
+                .iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "{}|{}|{}",
+                response.status,
+                headers,
+                String::from_utf8_lossy(&response.body)
+            )
         }
         "command" => {
             // A command probe's argument is its canonical call: `handoff` answers

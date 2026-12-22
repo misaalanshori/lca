@@ -76,7 +76,7 @@ jobs:
         run: |
           cargo build --release --target wasm32-wasip2 \
             -p antigravity -p anthropic -p batch -p claude-plugins -p openrouter -p github-copilot \
-            -p meta -p kimi-coding -p llama -p patch -p revert -p session-query -p webkanban -p time-aware
+            -p meta -p kimi-coding -p llama -p patch -p revert -p session-query -p webkanban -p webcontrol -p time-aware
       - name: Publish the OCI artifacts (abi line tag + version tag)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,6 +106,7 @@ jobs:
           publish patch target/wasm32-wasip2/release/patch.wasm extensions/patch/extension.toml
           publish revert target/wasm32-wasip2/release/revert.wasm extensions/revert/extension.toml
           publish webkanban target/wasm32-wasip2/release/webkanban.wasm extensions/webkanban/extension.toml
+          publish webcontrol target/wasm32-wasip2/release/webcontrol.wasm extensions/webcontrol/extension.toml
           publish time-aware target/wasm32-wasip2/release/time_aware.wasm extensions/time-aware/extension.toml
           publish session-query target/wasm32-wasip2/release/session_query.wasm extensions/session-query/extension.toml
           publish claude-plugins target/wasm32-wasip2/release/claude_plugins.wasm extensions/claude-plugins/extension.toml
@@ -116,6 +117,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for image in antigravity anthropic batch claude-plugins openrouter github-copilot meta kimi-coding llama patch revert session-query webkanban time-aware; do
+          for image in antigravity anthropic batch claude-plugins openrouter github-copilot meta kimi-coding llama patch revert session-query webkanban webcontrol time-aware; do
             gh api --method PATCH "/user/packages/container/lca%2F${image}" -f visibility=public || true
           done
