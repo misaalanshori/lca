@@ -113,3 +113,62 @@ fn an_empty_candidate_list_is_legal_and_completes_nothing() {
     assert_eq!(suggestions(&chat, "/probe "), None);
     assert_eq!(suggestions(&chat, "/probe x"), None);
 }
+
+// Verifies: gh #168 manual side-by-side - built-in slash rows carry their
+// documented description and argument hint (like pi's popup) instead of bare
+// names, while an unknown/dynamic command stays description-less.
+#[test]
+fn builtin_slash_rows_carry_their_documented_description_and_hint() {
+    let mut opts = options();
+    opts.slash_commands = vec![
+        "/model".into(),
+        "/thinking".into(),
+        "/settings".into(),
+        "/rename".into(),
+        "/quit".into(),
+        "/skill:demo".into(),
+        "/probe".into(),
+    ];
+    let chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    let provider = crate::autocomplete_provider::provider_for(&chat.world.options);
+    let items: BTreeMap<String, Option<String>> = provider
+        .get_suggestions("/", false)
+        .expect("the slash menu opens")
+        .items
+        .into_iter()
+        .map(|item| (item.label, item.description))
+        .collect();
+    assert_eq!(
+        items.get("/model").cloned().flatten().as_deref(),
+        Some("<id> — list or switch the session's model")
+    );
+    assert_eq!(
+        items.get("/thinking").cloned().flatten().as_deref(),
+        Some("<level> — set the reasoning level")
+    );
+    assert_eq!(
+        items.get("/settings").cloned().flatten().as_deref(),
+        Some("show the merged configuration and where each value came from")
+    );
+    assert!(
+        items
+            .get("/rename")
+            .cloned()
+            .flatten()
+            .is_some_and(|d| d.contains("rename this session")),
+        "usage stays in the description"
+    );
+    assert_eq!(
+        items.get("/quit").cloned().flatten().as_deref(),
+        Some("leave the interface (alias for /exit)")
+    );
+    assert_eq!(
+        items.get("/skill:demo").cloned().flatten().as_deref(),
+        Some("load this skill")
+    );
+    assert_eq!(
+        items.get("/probe").cloned().flatten(),
+        None,
+        "a dynamic command with no documented description stays bare"
+    );
+}

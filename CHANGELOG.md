@@ -7,6 +7,13 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Slash-command popup descriptions** (manual pi side-by-side, 2026-12-22).
+  Built-in `/` completion rows now carry the same one-line description
+  `/help` prints plus the documented argument hints (`<id>` for `/model`,
+  `<level>` for `/thinking`, `<provider>` for `/login`), rendered through the
+  existing two-column popup; `/skill`, `/quit` and `/marketplace` gained help
+  lines so aliases are self-describing too. Dynamic commands with no help
+  entry stay bare, and template rows keep their own description/hint.
 - **Browser session mirror and Termux-style key bar** (gh #168 slice 1).
   A new host-import interface, `lca:host/screen` (`snapshot() ->
   result<option<frame>, error>`, `send-keys(data) -> result<_, error>`),

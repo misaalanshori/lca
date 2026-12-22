@@ -61,6 +61,9 @@ pub(crate) fn command_help(command: &str) -> &'static str {
         "/revert" => {
             "restore workspace changes from a snapshot (latest turn, session start, before turn N, or picked files)"
         }
+        "/skill" => "list installed skills, or load one by name (/skill:name [args])",
+        "/quit" => "leave the interface (alias for /exit)",
+        "/marketplace" => "browse and install extensions (alias for /extensions)",
         _ => "",
     }
 }

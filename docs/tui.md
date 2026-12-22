@@ -834,6 +834,14 @@ submit, never a dead key. `Escape` with the popup open dismisses only the popup
 (`EditorEvent::Dismissed`), including during a streaming turn, so the turn is
 not interrupted.
 
+**Slash rows are self-describing.** A built-in command row carries the same
+one-line description `/help` prints (`command_help_table`) and its documented
+argument hint (`<id>` for `/model`, `<level>` for `/thinking`, `<provider>` for
+`/login`); the popup renders them in the shared description column, so `/`
+reads like pi's menu rather than a list of bare names. A dynamic command with
+no help entry (an extension command without a known description) stays bare,
+and templates keep their own description and argument hint.
+
 ## Extension autocomplete triggers (gh #408)
 
 **One seam, one popup.** A trigger provider declares prefixes, answers an async query, and renders rows through the same popup, origin-tag column, window cap (`ui.autocomplete_max_visible`, 3..=20), column truncation and commit/dismiss choreography as `/` and `@`. The first-party `#` issue provider is an in-process instance of the seam; a granted extension can own the same prefixes through the `autocomplete-trigger` world. Built-in `/` at line start, `@` at a word boundary and plain path completion keep priority by construction; `/`, `@`, whitespace and the empty prefix are refused at registration by name, and the extension's registration can replace the built-in `#` (registered later, duplicate-prefix rule) but never `/` or `@`.

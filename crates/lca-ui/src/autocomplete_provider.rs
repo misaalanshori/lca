@@ -82,6 +82,29 @@ pub fn origin_for_command(name: &str) -> Origin {
     Origin::Builtin
 }
 
+/// The documented one-line description for a built-in slash command (the same
+/// `/help` table the help screen reads), so the `/` popup carries descriptions
+/// like pi instead of bare names. Dynamic extension commands have no entry and
+/// stay description-less unless their own spec supplies one.
+fn builtin_popup_description(name: &str) -> Option<String> {
+    if name.starts_with("skill:") {
+        return Some("load this skill".to_string());
+    }
+    let help = crate::command_help_table::command_help(&format!("/{name}"));
+    (!help.is_empty()).then(|| help.to_string())
+}
+
+/// The argument hint for the handful of built-ins that document one (`<id>`,
+/// `<level>`, `<provider>`), matching the hint column pi's popup shows.
+fn builtin_argument_hint(name: &str) -> Option<String> {
+    match name {
+        "model" => Some("<id>".to_string()),
+        "thinking" => Some("<level>".to_string()),
+        "login" => Some("<provider>".to_string()),
+        _ => None,
+    }
+}
+
 /// The built-in provider: command names, their arguments, and file paths.
 fn inner_provider_for(options: &UiOptions) -> CombinedAutocompleteProvider {
     let models = options.models.clone();
@@ -184,11 +207,13 @@ fn inner_provider_for(options: &UiOptions) -> CombinedAutocompleteProvider {
                     _ => None,
                 },
             };
+            let description = builtin_popup_description(&name);
+            let argument_hint = builtin_argument_hint(&name);
             SlashCommand {
                 origin: origin_for_command(&name),
                 name,
-                description: None,
-                argument_hint: None,
+                description,
+                argument_hint,
                 argument_completions,
             }
         })
