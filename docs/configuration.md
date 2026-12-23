@@ -274,8 +274,11 @@ The four fields:
   alone.
 - **thinking** - a level from the `thinking` vocabulary, or `""` for the provider
   default. Omitted leaves the level alone.
-- **tools** - a list of tool names to keep. `[]` means **no tools**, which is a
-  real persona. Omitted leaves the loadout alone.
+- **tools** - an exact tool allowlist applied through the same active-set gate as
+  `--tools` (built-ins and extension tools filtered individually; aliases resolve
+  to canonical names). `[]` means **no tools**, which is a real persona. Extension
+  enablement and non-tool worlds stay untouched, `/reload` keeps the loadout, and
+  omitted leaves the loadout alone.
 - **instructions** - a prologue injected as a **conversational** message,
   attributed to the persona. Never a `System` message: a trailing `System` message
   mutates the root prompt and busts the prompt cache (gh #299). They land **once, at

@@ -7,6 +7,30 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **Persona tool loadouts through the real ActiveSet gate and inherited
+  delegate policy** (gh #662, gh #663). `/persona` tool loadouts now call the
+  same selection rule as `--tools` (`select_tool_allowlist` /
+  `apply_tool_selection_to_registry`): built-in tools are gated through
+  `set_builtin_active` and extension tools through `set_active_tools`,
+  pi-name aliases resolve to canonical names, `tools = []` leaves nothing
+  callable, and extension enablement/non-tool worlds are never toggled.
+  The live agent config is rebuilt so the next turn's system prompt names only
+  the active tools, and `/reload` reapplies the persona loadout instead of
+  resurrecting the full tool set. Delegated workers now inherit the parent's
+  effective run-scoped policy (`--yolo`, `-a`/`--no-approve`, `--offline`,
+  `--no-mcp`, extension/skill/theme paths and switches, `-n`, `--allow-host`,
+  prompt/model flags, config-level yolo) through one shared `delegate_policy`
+  builder and the testable `child_command` argv/env builder; role presets still
+  narrow workers under a yolo parent, `--no-session` refuses delegation by name
+  without persisting a worker session, and no secrets ride argv. Pinned by
+  `a_persona_tool_loadout_gates_builtin_tools_and_extension_tools_without_disabling_extensions`,
+  `a_persona_tool_loadout_applies_the_active_set_without_disabling_extensions`,
+  `a_delegated_worker_inherits_the_parents_run_scoped_policy`,
+  `a_role_preset_still_wins_under_a_yolo_parent`,
+  `a_no_session_parent_refuses_delegation_before_spawning_a_worker` (plus the
+  real-tmux `e2e_persona_loadout_662` and real-process
+  `e2e_delegate_policy_663` rows); docs: `docs/usage.md`,
+  `docs/configuration.md`, `docs/backlog-state.md`.
 - **Plan-mode tab restore, live `/rename` tab titles, and honest
   `--no-session` exit/export/import** (gh #666, #671, #675, #680). Entering a
   tab now runs the same audit-view plan restore as startup `--resume` and

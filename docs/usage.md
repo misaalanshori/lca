@@ -244,6 +244,18 @@ decisions as the parent. The parent receives a compact, bounded summary per
 worker (with turns/tokens/cost and its session id), so the workers' bulk stays
 out of the main context window.
 
+A worker also inherits the parent's effective **run-scoped policy** as explicit
+child flags: `--yolo`, `-a`/`--approve` or `--no-approve`, `--offline`,
+`--no-mcp`, `--no-extensions`, repeated `-e`/`--extension`, repeated `--skill`,
+`--no-skills`, repeated `--theme`, `--no-themes`, `-n`/`--no-context-files`,
+repeated `--allow-host`, `--system-prompt`/`--append-system-prompt`, `--models`,
+and the config's effective `permissions.mode`. Only identifiers and paths cross;
+no secrets go into argv. Role presets still win: a `scout`/`planner` worker
+cannot write under a `--yolo` parent, and a `reviewer`'s shell still refuses
+non-read-only commands. Under `--no-session`, `delegate` refuses by name and
+says to run without `--no-session`: a worker's resumable session cannot survive
+a volatile parent, so no worker is spawned and nothing is persisted.
+
 The tool accepts exactly one of three modes:
 
 - **Single** — `task` (plus optional `name` and `role`): one worker, the
@@ -872,6 +884,15 @@ bundle is checked against the running session first — if any field does not fi
 (the model is not offered, that model does not take that thinking level, a tool is
 not registered) **nothing is applied**, because a half-applied persona is a persona
 you are not in. See [Personas](configuration.md#personas) for the fields.
+
+The persona's `tools` loadout is an exact allowlist through the same active-tool
+gate `--tools` uses: built-ins are filtered individually (pi-name aliases such
+as `ls`/`bash`/`find` resolve to their canonical names), an extension's tools are
+filtered per tool without disabling the extension or its command/hook/provider
+worlds, `[]` leaves **no** tool callable, and `/reload` keeps the loadout. The
+next turn's system prompt is rebuilt from the same active set, so the declaration
+and the prompt cannot drift; a refused persona leaves the previous active set
+untouched.
 
 `/bug`'s bundle contains the transcript — or, with `summarize instead`, a
 model-generated summary in its place. It is written next to your project, not
