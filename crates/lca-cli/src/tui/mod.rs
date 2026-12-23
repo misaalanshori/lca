@@ -55,6 +55,8 @@ mod open;
 mod pending_step;
 use pending_step::PendingStep;
 mod persona;
+#[doc(hidden)]
+pub use persona::apply_tool_loadout_for_tests;
 // Gh #543: the CLI's own prompt surfaces (`SessionPrompt`, `SessionDialogs`).
 mod prompt_dialogs;
 // `pub(in crate::tui)`, matching the items' own reach: a re-export may not
@@ -172,6 +174,10 @@ pub(crate) struct Ui {
     /// whenever the `/settings` selector asks for rows, so a flag-set
     /// value keeps its `flag` source after a write.
     flags: crate::CliFlags,
+    /// Exact tool loadout last applied by `/persona` (gh #662): re-applied
+    /// after `/reload` rebuilds the registry, so the persona gate survives the
+    /// fresh ActiveSet without persisting an enablement change.
+    tool_loadout: Mutex<Option<Vec<String>>>,
     /// The session store.
     store: Arc<SessionStore>,
     /// The merged configuration, swappable at runtime (gh #204's
@@ -882,6 +888,7 @@ impl Ui {
             data,
             temp,
             flags: flags.clone(),
+            tool_loadout: Mutex::new(None),
             store,
             config: Mutex::new(config),
             grants,

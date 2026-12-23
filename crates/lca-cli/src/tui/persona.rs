@@ -61,13 +61,22 @@ impl super::Ui {
         }
         if let Some(tools) = &bundle.tools {
             let registry = self.registry();
+            // Candidate set: every built-in (aliases included) plus every
+            // enabled extension tool (gh #662) — disabled extensions and
+            // tools withheld by the *current* selection still can be named
+            // by the persona that replaces it.
+            let registered: std::collections::BTreeSet<String> = registry
+                .tool_specs()
+                .into_iter()
+                .map(|spec| spec.name)
+                .collect();
             let unknown: Vec<&str> = tools
                 .iter()
                 .map(String::as_str)
                 .filter(|tool| {
                     !lca_core::BUILTIN_TOOLS.contains(tool)
                         && !lca_core::BUILTIN_TOOL_ALIASES.contains(tool)
-                        && registry.tool_owner(tool).is_none()
+                        && !registered.contains(*tool)
                 })
                 .collect();
             if !unknown.is_empty() {
@@ -132,33 +141,43 @@ impl super::Ui {
         }
         if let Some(tools) = &bundle.tools {
             self.apply_tool_loadout(tools);
+            // Gh #662: the next turn's system prompt must name only the active
+            // tools; rebuild the live agent config from the same effective set
+            // the request declaration reads.
+            if let Err(err) = self.refresh_live_agent_config() {
+                return format!(
+                    "persona `{}`: tools applied, but the live prompt could not refresh: {err}",
+                    bundle.name
+                );
+            }
         }
         super::display::persona_notice(bundle)
     }
 
-    /// Enable the extensions that serve `tools`, and disable the ones that serve
-    /// nothing the loadout keeps.
-    ///
-    /// A loadout names **tools**; enablement is per **extension**. Built-in tools
-    /// (`read`, `edit`, `shell`, ...) are always available and toggle nothing, so a
-    /// loadout of built-ins alone leaves the registry alone. An extension keeps its
-    /// place when at least one of its tools survives.
-    fn apply_tool_loadout(self: &Arc<Self>, tools: &[String]) {
+    /// Apply an exact tool loadout through the same ActiveSet gate `--tools`
+    /// uses (gh #662): built-ins through the built-in set, extension tools
+    /// through the active-tool set, `tool_search` pinned by the allowlist. It
+    /// never toggles extension enablement, so non-tool worlds (commands,
+    /// hooks, providers) stay untouched and `/ext` keeps its state.
+    fn apply_tool_loadout(&self, tools: &[String]) {
         let registry = self.registry();
-        let wanted: std::collections::BTreeSet<&str> = tools.iter().map(String::as_str).collect();
-        let mut per_extension: std::collections::BTreeMap<String, bool> =
-            std::collections::BTreeMap::new();
-        for (tool, owner) in registry.callable_names() {
-            let keeps = wanted.contains(tool.as_str());
-            per_extension
-                .entry(owner)
-                .and_modify(|current| *current |= keeps)
-                .or_insert(keeps);
-        }
-        for (name, enabled) in per_extension {
-            registry.set_enabled(&name, enabled);
-        }
+        let (selection, _unknown) = crate::invoke::select_tool_allowlist(&registry, tools);
+        crate::invoke::apply_tool_selection_to_registry(&registry, &selection);
+        *crate::lock(&self.tool_loadout) = Some(tools.to_vec());
     }
+}
+
+/// Apply a persona tool loadout to a registry (gh #662's test seam): the same
+/// helper `/persona` drives, so the regression row exercises the production
+/// gate without constructing a whole `Ui`.
+#[doc(hidden)]
+pub fn apply_tool_loadout_for_tests(
+    registry: &lca_core::ExtensionRegistry,
+    tools: &[String],
+) -> Vec<String> {
+    let (selection, unknown) = crate::invoke::select_tool_allowlist(registry, tools);
+    crate::invoke::apply_tool_selection_to_registry(registry, &selection);
+    unknown
 }
 
 /// Every tool name this session could call, for a refusal that tells the user what
@@ -168,12 +187,7 @@ fn registered_tools(registry: &lca_core::ExtensionRegistry) -> Vec<String> {
         .iter()
         .map(|tool| (*tool).to_string())
         .collect();
-    names.extend(
-        registry
-            .callable_names()
-            .into_iter()
-            .map(|(tool, _owner)| tool),
-    );
+    names.extend(registry.tool_specs().into_iter().map(|spec| spec.name));
     names.sort();
     names.dedup();
     names

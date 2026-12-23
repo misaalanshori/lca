@@ -419,3 +419,8 @@ mod no_session_exit_hint_675;
 // volatile fork/clone/jump notices say the new session is run-only.
 #[path = "680-no-session-export-import.rs"]
 mod no_session_export_import_680;
+
+// Gh #662: a persona tool loadout gates built-ins and extension tools through
+// the shared ActiveSet selection path, never extension enablement.
+#[path = "662-persona-tool-loadout.rs"]
+mod persona_tool_loadout_662;

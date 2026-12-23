@@ -39,6 +39,78 @@ fn tool_entry_matches(entry: &str, name: &str) -> bool {
     }
 }
 
+/// The built-in names as strings, the canonical set the selection rule
+/// partitions (gh #67).
+fn builtin_names() -> Vec<String> {
+    lca_core::BUILTIN_TOOLS
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
+/// The single selection rule (gh #67, gh #662): split the chosen names into
+/// the extension active-tool list and the built-in set, sort, and pin
+/// `tool_search`. Startup flags and `/persona` both end here.
+fn selection_from_names(
+    selected: Vec<String>,
+    builtin: &[String],
+    tool_search: Option<bool>,
+) -> ToolSelection {
+    let builtin_set: std::collections::HashSet<String> = selected
+        .iter()
+        .filter(|name| builtin.contains(name))
+        .cloned()
+        .collect();
+    let mut extension: Vec<String> = selected
+        .into_iter()
+        .filter(|name| name != "tool_search")
+        .collect();
+    extension.sort();
+    ToolSelection {
+        extension,
+        builtin: Some(builtin_set),
+        tool_search,
+        touched: true,
+    }
+}
+
+/// Resolve allowlist entries against the registered extension tools and the
+/// built-ins (gh #67, gh #662). Exact names and globs match; pi-name aliases
+/// (`find`/`ls`/`bash`) resolve to their canonical built-in; `tool_search` is
+/// selectable by name. Returns the chosen names and unknown entries.
+fn select_allowlist_entries(
+    registered: &[String],
+    builtin: &[String],
+    entries: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let mut selected = Vec::new();
+    let mut unknown = Vec::new();
+    for raw in entries {
+        let entry = raw.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if entry == "tool_search" {
+            if !selected.iter().any(|name| name == "tool_search") {
+                selected.push("tool_search".to_string());
+            }
+            continue;
+        }
+        let canonical = lca_core::canonical_builtin(entry).unwrap_or(entry);
+        let mut hit = false;
+        for name in registered.iter().chain(builtin.iter()) {
+            if tool_entry_matches(canonical, name) && !selected.contains(name) {
+                selected.push(name.clone());
+                hit = true;
+            }
+        }
+        if !hit {
+            unknown.push(entry.to_string());
+        }
+    }
+    (selected, unknown)
+}
+
 /// Resolve the tool flags against the registered and built-in names
 /// (gh #67). Returns the selection plus unknown entries for the
 /// warning (a typo warns, it does not fail the run).
@@ -78,44 +150,29 @@ pub fn select_tools(
             let mut selected = default_active.to_vec();
             for entry in entries {
                 if let Some(add) = entry.strip_prefix('+') {
-                    if registered.contains(&add.to_string())
-                        || builtin.contains(&add.to_string())
+                    let add = lca_core::canonical_builtin(add).unwrap_or(add);
+                    if registered.iter().any(|name| name == add)
+                        || builtin.iter().any(|name| name == add)
                         || add == "tool_search"
                     {
-                        if !selected.contains(&add.to_string()) {
+                        if !selected.iter().any(|name| name == add) {
                             selected.push(add.to_string());
                         }
                     } else {
                         unknown.push(add.to_string());
                     }
                 } else if let Some(remove) = entry.strip_prefix('-') {
+                    let remove = lca_core::canonical_builtin(remove).unwrap_or(remove);
                     selected.retain(|name| name != remove);
                 }
             }
             selected
         } else {
-            // An allowlist replaces the default; patterns glob.
-            let mut selected = Vec::new();
-            for entry in entries {
-                let mut hit = false;
-                for name in registered.iter().chain(builtin.iter()) {
-                    if tool_entry_matches(entry, name) {
-                        if !selected.contains(name) {
-                            selected.push(name.clone());
-                        }
-                        hit = true;
-                    }
-                }
-                if entry == "tool_search" {
-                    hit = true;
-                    if !selected.contains(&"tool_search".to_string()) {
-                        selected.push("tool_search".to_string());
-                    }
-                }
-                if !hit {
-                    unknown.push(entry.to_string());
-                }
-            }
+            // An allowlist replaces the default; patterns glob, aliases
+            // canonicalize (gh #662).
+            let (selected, unknown_entries) =
+                select_allowlist_entries(registered, builtin, &entries);
+            unknown.extend(unknown_entries);
             selected
         }
     } else {
@@ -132,11 +189,6 @@ pub fn select_tools(
             .collect();
         selected.retain(|name| !entries.iter().any(|entry| tool_entry_matches(entry, name)));
     }
-    let builtin_set: std::collections::HashSet<String> = selected
-        .iter()
-        .filter(|name| builtin.contains(name))
-        .cloned()
-        .collect();
     let tool_search = if no_tools {
         Some(false)
     } else if tools.is_some_and(|list| {
@@ -151,23 +203,45 @@ pub fn select_tools(
     } else {
         None
     };
-    let mut extension: Vec<String> = selected
-        .iter()
-        .filter(|name| *name != "tool_search")
-        .cloned()
-        .collect();
-    extension.sort();
     unknown.sort();
     unknown.dedup();
-    (
-        ToolSelection {
-            extension,
-            builtin: Some(builtin_set),
-            tool_search,
-            touched: true,
-        },
-        unknown,
-    )
+    let selection = selection_from_names(selected, builtin, tool_search);
+    (selection, unknown)
+}
+
+/// Select an exact tool allowlist from the live registry (gh #662): the
+/// `/persona` path and `--tools` share one rule. Aliases resolve to canonical
+/// built-ins, globs match, `tool_search` is selectable by name.
+pub(crate) fn select_tool_allowlist(
+    registry: &lca_core::ExtensionRegistry,
+    tools: &[String],
+) -> (ToolSelection, Vec<String>) {
+    let registered: Vec<String> = registry
+        .tool_specs()
+        .into_iter()
+        .map(|spec| spec.name)
+        .collect();
+    let builtin = builtin_names();
+    let entries: Vec<&str> = tools.iter().map(String::as_str).collect();
+    let (selected, unknown) = select_allowlist_entries(&registered, &builtin, &entries);
+    let tool_search = Some(selected.iter().any(|name| name == "tool_search"));
+    let selection = selection_from_names(selected, &builtin, tool_search);
+    (selection, unknown)
+}
+
+/// Apply a computed selection to a registry (gh #67, gh #662): one writer for
+/// startup flags, `/reload` and `/persona`. Never touches extension enablement
+/// or non-tool worlds.
+pub(crate) fn apply_tool_selection_to_registry(
+    registry: &lca_core::ExtensionRegistry,
+    selection: &ToolSelection,
+) {
+    if !selection.touched {
+        return;
+    }
+    let _ = registry.set_active_tools(&selection.extension);
+    registry.set_builtin_active(selection.builtin.clone());
+    registry.set_tool_search(selection.tool_search);
 }
 
 /// Read stdin, split `@path` tokens, and expand them (gh #71): the
@@ -396,10 +470,7 @@ pub fn apply_tool_selection(
         .map(|spec| spec.name.clone())
         .collect();
     let default_active = registry.active_tools();
-    let builtin: Vec<String> = lca_core::BUILTIN_TOOLS
-        .iter()
-        .map(|name| name.to_string())
-        .collect();
+    let builtin = builtin_names();
     let (selection, unknown) = select_tools(
         &registered,
         &default_active,
@@ -416,9 +487,7 @@ pub fn apply_tool_selection(
     for name in &unknown {
         warnings.push(format!("warning: --tools: unknown tool `{name}`"));
     }
-    let _ = registry.set_active_tools(&selection.extension);
-    registry.set_builtin_active(selection.builtin);
-    registry.set_tool_search(selection.tool_search);
+    apply_tool_selection_to_registry(registry, &selection);
     warnings
 }
 

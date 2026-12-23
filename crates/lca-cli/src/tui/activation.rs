@@ -163,6 +163,13 @@ impl Ui {
         );
         let mut warnings = mcp_warnings;
         warnings.extend(crate::invoke::apply_tool_selection(&fresh, &self.flags));
+        // Gh #662: a persona loadout lives in the ActiveSet, not in persisted
+        // extension enablement; a fresh registry must reapply it or `/reload`
+        // would resurrect the run's full tool set.
+        if let Some(tools) = crate::lock(&self.tool_loadout).clone() {
+            let (selection, _unknown) = crate::invoke::select_tool_allowlist(&fresh, &tools);
+            crate::invoke::apply_tool_selection_to_registry(&fresh, &selection);
+        }
         // Enablement was already swept by `assemble`; `register_compaction`
         // gates its own late handle through `register_gated` (gh #266).
         let (provider_name, provider, provider_found) =
