@@ -36,6 +36,12 @@ impl Ui {
         if lca_tui::engine::signals::requested() {
             return None;
         }
+        // Gh #675: a volatile (`--no-session`) store is deleted when `Ui`
+        // drops `_volatile`, so no resume command could work. Gate it before
+        // any session lookup or path check - the hint must stay honest.
+        if self._volatile.is_some() {
+            return None;
+        }
         let ended = self
             .current_session
             .lock()
@@ -52,7 +58,7 @@ impl Ui {
             .iter()
             .rev()
             .filter_map(|id| self.store.session(&self.cwd, id).ok());
-        let session = exit_session(ended, opened)?;
+        let session = exit_session(ended, opened, self._volatile.is_some())?;
         let id = session.id().to_string();
         let dir = session.dir().to_path_buf();
         // A session under the default data home needs only `--resume <id>`;
@@ -119,7 +125,11 @@ impl Ui {
 fn exit_session(
     ended: lca_session::Session,
     opened_newest_first: impl Iterator<Item = lca_session::Session>,
+    volatile: bool,
 ) -> Option<lca_session::Session> {
+    if volatile {
+        return None;
+    }
     std::iter::once(ended)
         .chain(opened_newest_first)
         .find(|session| session.log_path().is_file())
@@ -182,7 +192,7 @@ mod tests {
         let (store, project) = store(&root);
         let ended = session(&store, &project, "ended", true);
         let older = session(&store, &project, "older", true);
-        let chosen = exit_session(ended, std::iter::once(older)).expect("a session");
+        let chosen = exit_session(ended, std::iter::once(older), false).expect("a session");
         assert_eq!(chosen.id(), "ended");
     }
 
@@ -198,8 +208,23 @@ mod tests {
         let ended = session(&store, &project, "fresh-tab", false);
         let newest = session(&store, &project, "newest-written", true);
         let oldest = session(&store, &project, "oldest-written", true);
-        let chosen = exit_session(ended, [newest, oldest].into_iter()).expect("a session");
+        let chosen = exit_session(ended, [newest, oldest].into_iter(), false).expect("a session");
         assert_eq!(chosen.id(), "newest-written", "the newest written tab");
+    }
+
+    // Verifies: gh #675 - a volatile store has no durable session to name, so
+    // the hint is silent even when a written log exists under a non-data-home
+    // temp path.
+    #[test]
+    fn a_volatile_run_names_no_session_for_the_exit_hint() {
+        let root = lca_testkit::scratch_path("lca-exit-session-volatile");
+        let _ = std::fs::remove_dir_all(&root);
+        let (store, project) = store(&root);
+        let ended = session(&store, &project, "temp", true);
+        assert!(
+            exit_session(ended, std::iter::empty(), true).is_none(),
+            "a --no-session run never advertises its deleted temp session"
+        );
     }
 
     // Verifies: gh #403 gap 2's gate 2 - nothing written anywhere means nothing to
@@ -212,7 +237,7 @@ mod tests {
         let ended = session(&store, &project, "ended", false);
         let opened = session(&store, &project, "opened", false);
         assert!(
-            exit_session(ended, std::iter::once(opened)).is_none(),
+            exit_session(ended, std::iter::once(opened), false).is_none(),
             "a launch-and-quit run advertises nothing"
         );
     }

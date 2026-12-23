@@ -623,6 +623,10 @@ pub struct UiHooks {
     /// Read a resumed session's mode from its log. Absent means the records
     /// the switch already replayed are the only source.
     pub resume_plan_mode: Option<ResumePlanMode>,
+    /// This run's session store is volatile (`--no-session`, gh #675): the
+    /// interface must not print a resume hint, because the store root is
+    /// deleted when the run exits.
+    pub volatile: bool,
     /// Start a streaming `/resume` listing (gh #395 slice 3). Absent means the
     /// host can only answer `session_list` synchronously, and the picker opens
     /// with the whole list.

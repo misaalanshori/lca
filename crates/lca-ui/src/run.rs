@@ -208,9 +208,16 @@ impl Screen {
 }
 
 /// The fullscreen-exit notice (gh #82): the resume hint names the
-/// live session; anything else (or no id) stays quiet. Pure for the
-/// row that pins it.
-fn exit_hint(tuning: &crate::state::DisplayTuning, session_id: &str) -> Option<String> {
+/// live session; anything else (or no id, or a volatile `--no-session` run,
+/// gh #675) stays quiet. Pure for the row that pins it.
+fn exit_hint(
+    tuning: &crate::state::DisplayTuning,
+    session_id: &str,
+    volatile: bool,
+) -> Option<String> {
+    if volatile {
+        return None;
+    }
     if tuning.fullscreen_exit_output.as_str() == "resume-hint" && !session_id.is_empty() {
         Some(format!(
             "session continues in scrollback - resume with: {}",
@@ -918,7 +925,8 @@ pub fn run(mut options: UiOptions, runner: TurnRunner) -> i32 {
                     .as_ref()
                     .map(|session| session())
                     .unwrap_or_default();
-                if let Some(hint) = exit_hint(&tuning, &id) {
+                let volatile = chat.world.options.hooks.volatile;
+                if let Some(hint) = exit_hint(&tuning, &id, volatile) {
                     chat.say(hint);
                 }
             }

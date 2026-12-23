@@ -601,6 +601,9 @@ impl Ui {
             plan_mode: self.plan_mode.clone(),
             persist_plan_mode: Some(self.persist_plan_mode()),
             resume_plan_mode: Some(self.resume_plan_mode()),
+            // Gh #675: a --no-session run owns a temp store dropped at exit,
+            // so the interface's own resume hints must stay silent.
+            volatile: self._volatile.is_some(),
             // Gh #635: the teardown flag, shared with this host's blocking
             // seams (the prompt and dialog installers above).
             shutdown: self.shutdown.clone(),

@@ -409,3 +409,8 @@ mod tab_switch_plan_mode_666;
 // listing immediately, sharing the inline-rename path.
 #[path = "671-rename-tab-title.rs"]
 mod rename_tab_title_671;
+
+// Gh #675: a --no-session exit prints no resume hint; the volatile owner gates
+// both the CLI exit hint and the fullscreen hint before any path is built.
+#[path = "675-no-session-exit-hint.rs"]
+mod no_session_exit_hint_675;

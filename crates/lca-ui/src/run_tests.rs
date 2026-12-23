@@ -530,15 +530,26 @@ fn exit_hint_names_the_session_only_for_resume_hint() {
         ..crate::state::DisplayTuning::default()
     };
     assert_eq!(
-        super::exit_hint(&tuning, "abc123"),
+        super::exit_hint(&tuning, "abc123", false),
         Some("session continues in scrollback - resume with: lca --resume abc123".to_string())
     );
-    assert_eq!(super::exit_hint(&tuning, ""), None, "no id, no hint");
+    assert_eq!(super::exit_hint(&tuning, "", false), None, "no id, no hint");
     let tuning = crate::state::DisplayTuning::default();
     assert_eq!(
-        super::exit_hint(&tuning, "abc123"),
+        super::exit_hint(&tuning, "abc123", false),
         None,
         "transcript exits quietly"
+    );
+    // Gh #675: a --no-session run is volatile, so even resume-hint mode stays
+    // quiet: its temp session is gone once the run exits.
+    let tuning = crate::state::DisplayTuning {
+        fullscreen_exit_output: "resume-hint".to_string(),
+        ..crate::state::DisplayTuning::default()
+    };
+    assert_eq!(
+        super::exit_hint(&tuning, "abc123", true),
+        None,
+        "a volatile session prints no resume hint"
     );
 }
 
@@ -1078,7 +1089,7 @@ fn both_hints_share_the_same_command_string() {
         fullscreen_exit_output: "resume-hint".to_string(),
         ..crate::state::DisplayTuning::default()
     };
-    let fullscreen = super::exit_hint(&tuning, "abc123").expect("the gh #82 hint");
+    let fullscreen = super::exit_hint(&tuning, "abc123", false).expect("the gh #82 hint");
     let on_exit =
         crate::resume_command::exit_resume_hint("abc123", None, true).expect("the gh #403 hint");
     assert!(
