@@ -80,3 +80,24 @@ pub(crate) fn switch_screen(
         chat.say("selection cleared (screen mode changed)".to_string());
     }
 }
+
+/// The fullscreen-exit notice (gh #82): the resume hint names the
+/// live session; anything else (or no id, or a volatile `--no-session` run,
+/// gh #675) stays quiet. Pure for the row that pins it.
+pub(crate) fn exit_hint(
+    tuning: &crate::state::DisplayTuning,
+    session_id: &str,
+    volatile: bool,
+) -> Option<String> {
+    if volatile {
+        return None;
+    }
+    if tuning.fullscreen_exit_output.as_str() == "resume-hint" && !session_id.is_empty() {
+        Some(format!(
+            "session continues in scrollback - resume with: {}",
+            crate::resume_command::resume_command(session_id, None)
+        ))
+    } else {
+        None
+    }
+}

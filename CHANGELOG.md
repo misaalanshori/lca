@@ -7,6 +7,31 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **Plan-mode tab restore, live `/rename` tab titles, and honest
+  `--no-session` exit/export/import** (gh #666, #671, #675, #680). Entering a
+  tab now runs the same audit-view plan restore as startup `--resume` and
+  `/resume` (`Chat::restore_session_plan`), so a compacted planning session
+  keeps its badge, HUD rows, phase and execute-choice across tab switches and
+  close-tab landings without appending a `plan-mode` record; uncompacted and
+  branch-jump sessions keep their display-derived snapshot. `/rename` and
+  `/name` refresh every matching tab's title immediately through the shared
+  `Chat::refresh_tab_title` path used by `/resume`'s `Ctrl+R`, tab entry and
+  turn end, while invalid/empty/untitled renames keep the existing title. A
+  volatile `--no-session` run now supplies no resume hint on `/exit`, the
+  `Ctrl+C` chord, `Ctrl+D` or leaving fullscreen (the temp store is deleted at
+  exit), while persistent runs keep their hint; its `/export` and `/export html`
+  write durable `export.json`/`export.html` in the working directory and name
+  those real paths (via `SessionStore::export_to`/`export_html_to`), `/import`
+  refuses by name creating nothing, and `/fork`/`/clone`/`/jump` notices say the
+  new session is run-only (`/bug` already writes to the project directory).
+  Pinned by `a_compacted_plan_mode_session_keeps_its_plan_state_across_a_tab_switch`,
+  `renaming_the_active_session_updates_the_tab_bar_title_immediately`,
+  `a_no_session_exit_prints_no_resume_hint`,
+  `a_no_session_export_writes_a_durable_file_and_names_its_real_path`,
+  `a_no_session_import_is_honest_about_what_survives_exit` (plus the real-tmux
+  `e2e_plan_tab_switch_666`, `e2e_rename_tab_671`, `e2e_no_session_exit_675`
+  and `e2e_export_import_680` suites); docs: `docs/usage.md`,
+  `docs/backlog-state.md`.
 - **Per-tab session ownership for background turns, navigation and delegate
   fleets** (gh #661, #670, #672, #674, #678). Turns now carry their owning
   session explicitly to the worker and pin it in a per-call thread-local

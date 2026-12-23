@@ -144,7 +144,7 @@ fn the_run_loop_resets_at_one_seam_not_at_call_sites() {
 // and the new exit hint must come from the same function; two `format!`s drift.
 #[test]
 fn the_resume_hint_has_exactly_one_formatter() {
-    let ui_run = read("crates/lca-ui/src/run.rs");
+    let ui_run = read("crates/lca-ui/src/run_screen.rs");
 
     // The formatter lives in the interface (its own module, split for the file
     // ceiling), which both crates can reach.
@@ -166,7 +166,7 @@ fn the_resume_hint_has_exactly_one_formatter() {
     // Neither call site builds the line itself.
     let cli_close = read("crates/lca-cli/src/tui/close.rs");
     for (name, source) in [
-        ("lca-ui/src/run.rs", &ui_run),
+        ("lca-ui/src/run_screen.rs", &ui_run),
         ("lca-cli/src/tui/close.rs", &cli_close),
     ] {
         assert!(

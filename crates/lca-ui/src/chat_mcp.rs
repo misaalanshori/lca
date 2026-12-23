@@ -430,3 +430,18 @@ pub fn exposure_options(detail: &McpServerDetail) -> Vec<(String, bool)> {
         .map(|level| ((*level).to_string(), detail.effective_exposure == *level))
         .collect()
 }
+
+/// Poll a background `/mcp login` (gh #53): a finished sign-in posts its notice
+/// once, like the login poll. The loop calls it every frame.
+pub(crate) fn poll_mcp(chat: &mut Chat) -> bool {
+    let Some(poll) = chat.world.options.hooks.poll_mcp.clone() else {
+        return false;
+    };
+    match poll() {
+        Some(notice) => {
+            chat.say(notice);
+            true
+        }
+        None => false,
+    }
+}

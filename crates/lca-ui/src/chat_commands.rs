@@ -1192,19 +1192,3 @@ impl Chat {
         self.transcript.apply_display(&tuning);
     }
 }
-
-/// Poll a background `/mcp login` (gh #53): a finished sign-in posts
-/// its notice once, like the login poll. Split from `run.rs` (the
-/// 1,200-line ceiling); the loop calls it every frame.
-pub(crate) fn poll_mcp(chat: &mut Chat) -> bool {
-    let Some(poll) = chat.world.options.hooks.poll_mcp.clone() else {
-        return false;
-    };
-    match poll() {
-        Some(notice) => {
-            chat.say(notice);
-            true
-        }
-        None => false,
-    }
-}

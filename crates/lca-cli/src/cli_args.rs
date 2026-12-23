@@ -220,7 +220,8 @@ pub struct Cli {
     // gh #69 (pi's `--no-session`): a volatile run that persists
     // nothing - sessions live in a temp dir dropped at exit. Grant
     // decisions still persist (trust is not session state).
-    /// Run without persisting any session.
+    /// Run without persisting any session (volatile temp store; /export
+    /// writes to the working directory, /import is refused).
     #[arg(long = "no-session")]
     pub no_session: bool,
     // gh #69 (pi's `-n/--name`): `-n` already skips context files, so

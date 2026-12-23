@@ -333,7 +333,9 @@ row counts the same steps as `[plan: n/m]`; before a plan it reads `⏸ plan`.
 stripped from the transcript you read — the HUD and badge are what you see
 instead. An out-of-range marker is said out loud, not ignored, and the plan is
 part of the session log, so resuming the session brings the HUD back where it
-was.
+was. The same restore follows a tab switch or a close-tab landing on a compacted
+session: the badge, HUD rows, phase and execute-choice are re-read from the
+session's audit view, with no new record written.
 
 When a planning turn ends with a plan on screen, LCA asks what next. The four
 answers do different things:
@@ -560,6 +562,10 @@ a permission question — so the tab you arrive at shows its own transcript
 rather than the previous tab's dialog floating over it. Your draft and your
 scroll position come back when you return; the dialog does not, because it was
 answered by leaving. `/reload` is not a switch and closes nothing.
+
+Renaming the active session with `/rename` or `/name` refreshes that tab's
+title on the next frame (the other tabs keep their own titles), the same source
+`/resume`'s inline `Ctrl+R` rename uses.
 
 **A tab switch does not stop a running turn.** Start a long
 `cargo test`, switch to another tab, and keep working: the first tab
@@ -848,6 +854,16 @@ bundle in one step for scripts, with no questions or review gate:
 /export                  # write this session out (/export html for the page)
 /import <file.jsonl>     # import JSONL lines as a new session
 ```
+
+In a `--no-session` run, `/export` and `/export html` write `export.json` /
+`export.html` into the current working directory instead of the volatile session
+directory, and the notice names those durable paths; the files survive the run.
+`/import` is refused there by name (a `--no-session` run keeps no session after
+exit) and creates nothing — run without `--no-session` to import. Session copies
+(`/fork`, `/clone`, `/jump`) still work on the volatile session, and their
+notices say the new copy is run-only; `/bug` already writes to the project
+directory. Persistent runs keep exporting beside the session log and importing
+into the session store exactly as before.
 
 `/persona <name>` applies a bundle defined under `[personas.<name>]` in your
 config: a model, a reasoning level, a tool loadout, and optional instructions, in
@@ -1325,7 +1341,10 @@ session kept outside `~/.lca` is named by path (`lca --session <dir>`) and
 shell-quoted, so the line pastes cleanly. When the run ended in a tab you had not
 typed into yet (`Ctrl+T` mints a session only on its first record), the hint names
 the newest tab that *was* written, because naming nothing while your work sits on
-disk would be the same lie in the other direction.
+disk would be the same lie in the other direction. A volatile `--no-session` run
+prints no hint at all — neither this exit line nor the fullscreen `resume-hint`
+notice — because its temporary session store is deleted when the run exits, so
+there is nothing to resume.
 
 ## Run an extension command from the shell
 

@@ -21,6 +21,15 @@ tree instead of the issue. For each row:
 Issue file:line references were not trusted; every one checked this week had
 moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
+## #666 / #671 / #675 / #680 — tab restore, rename title, volatile honesty (2026-12-23)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| A compacted plan-mode session keeps its badge, HUD rows, phase and execute-choice across tab switches and close-tab landings, restored from the audit view with no new record (#666) | done | `a_compacted_plan_mode_session_keeps_its_plan_state_across_a_tab_switch` (`lca-ui`/`regressions`, real tmux `e2e_plan_tab_switch_666`), `an_uncompacted_tab_switch_keeps_its_display_derived_plan`; shared `Chat::restore_session_plan` used by startup, `/resume` and tab entry | — |
+| `/rename` and `/name` refresh the active tab title immediately while other tabs keep theirs, sharing the `/resume` `Ctrl+R` refresh rule (#671) | done | `renaming_the_active_session_updates_the_tab_bar_title_immediately` (`lca-ui`/`regressions`, real tmux `e2e_rename_tab_671`), `a_refused_or_untitled_rename_keeps_the_existing_tab_title`; shared `Chat::refresh_tab_title` | — |
+| A `--no-session` run prints no resume hint on `/exit`, `Ctrl+C`, `Ctrl+D` or the fullscreen exit, and deletes its volatile temp root; persistent runs still print the hint (#675) | done | `a_no_session_exit_prints_no_resume_hint`, `a_no_session_ctrl_c_exit_prints_no_resume_hint`, `a_no_session_ctrl_d_exit_prints_no_resume_hint`, `a_no_session_fullscreen_exit_prints_no_resume_hint` (`lca-cli` e2e), `a_no_session_exit_prints_no_resume_hint` (`regressions`), `a_volatile_run_names_no_session_for_the_exit_hint` (`lca-cli`) | — |
+| In a `--no-session` run `/export` writes durable `export.json`/`export.html` in the working directory and names those paths, `/import` refuses by name creating nothing, and `/fork`/`/clone`/`/jump` notices say run-only; `/bug` already writes cwd (#680) | done | `a_no_session_export_writes_a_durable_file_and_names_its_real_path`, `a_no_session_import_is_honest_about_what_survives_exit` (`lca-cli` e2e + `regressions`), `a_no_session_fork_clone_and_jump_notices_say_run_only` (`regressions`), `SessionStore::export_to`/`export_html_to`; persistent export/import rows stay unchanged | JSON exports of image-bearing volatile sessions still reference the session sidecar paths (same `--output` caveat), named as a documented limit rather than copied |
+
 ## #661 / #672 / #678 / #674 / #670 — per-tab session ownership (2026-12-23)
 
 | behaviour | state | evidence | what is left |

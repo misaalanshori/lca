@@ -51,7 +51,7 @@ fn a_no_session_exit_prints_no_resume_hint() {
         "the volatile gate must precede every session lookup and path decision: {hint}"
     );
 
-    let run = read("crates/lca-ui/src/run.rs");
+    let run = read("crates/lca-ui/src/run_screen.rs");
     let at = run
         .find("fn exit_hint(")
         .expect("the fullscreen hint exists");
