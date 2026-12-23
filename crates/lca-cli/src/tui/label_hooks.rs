@@ -133,10 +133,11 @@ impl Ui {
     }
 
     /// The turn number a record belongs to for `/tree`'s branch-back choice
-    /// (gh #394 AC4): count turn-starting user records in the session's own log
-    /// (a steered message injected mid-turn stays in its current turn). Records
-    /// inherited from a parent fork are absent here; the tree's path fallback
-    /// handles those.
+    /// (gh #394 AC4, gh #667): the shared active-branch resolver counts
+    /// non-steer user records along the branch (abandoned records never
+    /// count; a steered message stays in its current turn). The same helper
+    /// backs `session-turns.turn-at`/`turn-of-record`, so `/tree` and
+    /// `revert` cannot disagree about which turn a row names.
     pub(super) fn record_turn(&self) -> lca_ui::state::RecordTurn {
         let store = self.store.clone();
         let session_cell = self.current_session.clone();
@@ -145,19 +146,8 @@ impl Ui {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .clone();
-            let outcome = store.read(&session).ok()?;
-            let mut turn = 0u32;
-            for record in &outcome.records {
-                if let Record::User { queue, .. } = record
-                    && queue.as_deref() != Some("steer")
-                {
-                    turn = turn.saturating_add(1);
-                }
-                if record.id() == Some(record_id) {
-                    return (turn > 0).then_some(turn);
-                }
-            }
-            None
+            let records = store.branch_records(&session).ok()?;
+            lca_core::turn_identity_of_record(&records, record_id).map(|identity| identity.number)
         })
     }
 

@@ -15,6 +15,13 @@
 interface session-turns {
   use types.{message};
 
+  /// One active-branch turn: its 1-based branch-local number and the record id
+  /// of the user record that starts it (gh #667).
+  record turn-identity {
+    number: u32,
+    record-id: string,
+  }
+
   /// The most recent display turns, newest last, at most `max-turns` of them.
   ///
   /// Resolved through the **display view** the transcript itself reads: the
@@ -47,4 +54,21 @@ interface session-turns {
   /// host with no session installed (a bare test host, an early startup), and
   /// a guest treats that as one default store.
   session-id: func() -> option<string>;
+
+  /// The current turn on the active branch (gh #667): the last non-steer user
+  /// record along the active branch, for a hook that must stamp a checkpoint
+  /// with the turn's stable record identity. `none` before any turn or on a
+  /// host with no turn source installed.
+  current-turn: func() -> option<turn-identity>;
+
+  /// The 1-based branch-local turn `number` on the active branch, or `none`
+  /// when the branch has fewer turns. The same resolver `/tree` numbers rows
+  /// with (gh #394, gh #667): abandoned-branch user records never count.
+  turn-at: func(number: u32) -> option<turn-identity>;
+
+  /// The turn containing `record-id` on the active branch (gh #667): for a
+  /// user record the turn it starts, for an assistant/tool row the turn whose
+  /// user message precedes it. `none` when the record is not on the active
+  /// branch (for example an abandoned branch's row).
+  turn-of-record: func(record-id: string) -> option<turn-identity>;
 }

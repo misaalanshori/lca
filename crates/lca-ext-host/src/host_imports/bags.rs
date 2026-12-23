@@ -192,6 +192,38 @@ impl lca_ext_abi::host::command::lca::host::session_turns::Host for HostState {
             .map(to_host_turn)
             .collect()
     }
+
+    fn current_turn(
+        &mut self,
+    ) -> Option<lca_ext_abi::host::command::lca::host::session_turns::TurnIdentity> {
+        self.cap.current_turn_identity().map(to_host_turn_identity)
+    }
+
+    fn turn_at(
+        &mut self,
+        number: u32,
+    ) -> Option<lca_ext_abi::host::command::lca::host::session_turns::TurnIdentity> {
+        self.cap.turn_identity_at(number).map(to_host_turn_identity)
+    }
+
+    fn turn_of_record(
+        &mut self,
+        record_id: String,
+    ) -> Option<lca_ext_abi::host::command::lca::host::session_turns::TurnIdentity> {
+        self.cap
+            .turn_identity_of_record(&record_id)
+            .map(to_host_turn_identity)
+    }
+}
+
+/// One active-branch turn identity -> the ABI record (gh #667).
+fn to_host_turn_identity(
+    identity: lca_tools::TurnIdentity,
+) -> lca_ext_abi::host::command::lca::host::session_turns::TurnIdentity {
+    lca_ext_abi::host::command::lca::host::session_turns::TurnIdentity {
+        number: identity.number,
+        record_id: identity.record_id,
+    }
 }
 
 /// One feed message -> the ABI's `lca:host/types.message` (ADR-0052's crossing).

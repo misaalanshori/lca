@@ -188,6 +188,7 @@ fn branch_choice(chat: &mut Chat) {
     chat.world.overlays.set(BranchChoice {
         record_id: "r1".into(),
         turn: 2,
+        restore_unavailable: None,
         selected: 0,
     });
 }

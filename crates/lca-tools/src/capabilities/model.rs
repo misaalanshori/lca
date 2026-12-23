@@ -209,6 +209,32 @@ pub trait TurnSource: Send + Sync {
     /// off, in a document whose whole purpose is to be read by someone who was
     /// not there.
     fn recent_turns(&self, max_turns: usize) -> Vec<Vec<TurnMessage>>;
+
+    /// The current turn on the active branch (gh #667); default `None` for a
+    /// source that only answers the display feed (old test doubles).
+    fn current_turn(&self) -> Option<TurnIdentity> {
+        None
+    }
+
+    /// The branch-local turn at `number` on the active branch (gh #667).
+    fn turn_at(&self, _number: u32) -> Option<TurnIdentity> {
+        None
+    }
+
+    /// The active-branch turn containing `record_id` (gh #667).
+    fn turn_of_record(&self, _record_id: &str) -> Option<TurnIdentity> {
+        None
+    }
+}
+
+/// One active-branch turn identity (gh #394, gh #667): its 1-based
+/// branch-local number and the session-log record id of its user message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnIdentity {
+    /// 1-based branch-local turn number (abandoned records never count).
+    pub number: u32,
+    /// Session-log record id of the turn's non-steer user record.
+    pub record_id: String,
 }
 
 /// The session's branch-scoped **UI state** (gh #407 §4.7): what an extension's

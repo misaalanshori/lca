@@ -143,21 +143,23 @@ fn the_command_world_declares_the_feed_and_the_capabilities_it_needs() {
     }
 }
 
-/// Verifies: gh #354 - the host installs the feed at the **one** seam every guest
-/// command passes, and fans it out to every handle. A second install site would be
-/// a second place to forget; a missing fan-out would leave one extension blind
-/// while another worked.
+/// Verifies: gh #354, gh #667 - the host installs the feed at the **one**
+/// registry-build seam (startup and `/reload`), and fans it out to every handle.
+/// The source lives over the live session cell, so hooks (`current-turn`) and
+/// commands (`turn-at`/`turn-of-record`) resolve through the same active-branch
+/// read. A second install site would be a second place to forget; a missing
+/// fan-out would leave one extension blind while another worked.
 #[test]
 fn the_feed_is_installed_once_and_fanned_out_to_every_handle() {
-    let dispatch = std::fs::read_to_string(root().join("crates/lca-cli/src/tui/commands.rs"))
-        .expect("the command seam");
+    let dispatch = std::fs::read_to_string(root().join("crates/lca-cli/src/tui/startup.rs"))
+        .expect("the registry-build seam");
     assert!(
         dispatch.contains("SharedTurns(Arc::new(lca_core::StoreTurns::new("),
         "the seam builds the source over the live session:\n{dispatch}"
     );
     assert!(
-        dispatch.contains("for handle in self.registry().handles()")
-            && dispatch.contains("handle.set_turn_source(&turns)"),
+        dispatch.contains("for handle in registry.handles()")
+            && dispatch.contains("handle.set_turn_source(&turn_source)"),
         "and installs it on every handle, not just the one being invoked"
     );
     // One install site in the whole CLI: a second would be a second place to

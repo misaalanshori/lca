@@ -139,10 +139,27 @@ mod wasm_mode {
         impl PreTurnGuest for RevertHooks {
             fn on_pre_turn(_prompt: String) -> Option<String> {
                 let session = session_turns::session_id();
-                let turn = super::super::store::begin_turn(&WasmFs, &WasmState, session.as_deref());
-                if let Err(err) =
-                    super::super::store::take_pre_turn_with_turn(&WasmFs, session.as_deref(), turn)
-                {
+                let identity = session_turns::current_turn().map(|identity| {
+                    super::super::store::TurnIdentity {
+                        number: identity.number,
+                        record_id: identity.record_id,
+                    }
+                });
+                let turn = match &identity {
+                    Some(identity) => identity.number,
+                    None => {
+                        super::super::store::begin_turn(&WasmFs, &WasmState, session.as_deref())
+                    }
+                };
+                let record_id = identity
+                    .as_ref()
+                    .map(|identity| identity.record_id.as_str());
+                if let Err(err) = super::super::store::take_pre_turn_for_turn(
+                    &WasmFs,
+                    session.as_deref(),
+                    turn,
+                    record_id,
+                ) {
                     log::warn(&format!("revert: pre-turn snapshot refused: {err}"));
                 }
                 None
@@ -211,6 +228,38 @@ mod wasm_mode {
         use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};
         use lca::ext::types::ExtraPair;
         use lca::host::{fs, session_turns, ui_dialogs};
+
+        /// Host active-branch turn resolver (gh #667) over `session-turns`.
+        struct WasmTurns;
+
+        impl super::super::store::TurnLookup for WasmTurns {
+            fn available(&self) -> bool {
+                true
+            }
+
+            fn current(&self) -> Option<super::super::store::TurnIdentity> {
+                session_turns::current_turn().map(|identity| super::super::store::TurnIdentity {
+                    number: identity.number,
+                    record_id: identity.record_id,
+                })
+            }
+
+            fn at(&self, number: u32) -> Option<super::super::store::TurnIdentity> {
+                session_turns::turn_at(number).map(|identity| super::super::store::TurnIdentity {
+                    number: identity.number,
+                    record_id: identity.record_id,
+                })
+            }
+
+            fn of_record(&self, record_id: &str) -> Option<super::super::store::TurnIdentity> {
+                session_turns::turn_of_record(record_id).map(|identity| {
+                    super::super::store::TurnIdentity {
+                        number: identity.number,
+                        record_id: identity.record_id,
+                    }
+                })
+            }
+        }
 
         fn fs_error(err: fs::Error) -> String {
             match err {
@@ -319,7 +368,7 @@ mod wasm_mode {
             fn get_spec() -> Spec {
                 Spec {
                     name: "revert".to_string(),
-                    hint: "[latest|start|to-turn <N>]".to_string(),
+                    hint: "[latest|start|to-turn <N>|to-turn-record <ID>]".to_string(),
                     completion: Completion::None,
                     // Gh #224: the command may call ui-dialogs; the interface
                     // runs it off its own thread so the modal can be answered.
@@ -335,11 +384,12 @@ mod wasm_mode {
             fn run(argument: String) -> Vec<Effect> {
                 let session = session_turns::session_id();
                 let mut dialogs = WasmDialogs;
-                let text = match super::super::commands::run_command(
+                let text = match super::super::commands::run_command_with_turns(
                     &WasmFs,
                     &mut dialogs,
                     session.as_deref(),
                     &argument,
+                    &WasmTurns,
                 ) {
                     Ok(text) => text,
                     Err(reason) => format!("revert: {reason}"),

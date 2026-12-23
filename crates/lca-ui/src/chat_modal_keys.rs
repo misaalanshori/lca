@@ -171,11 +171,8 @@ impl Chat {
                     // to restore code before branching.
                     if let Some(id) = picker.selected_id() {
                         if let Some(turn) = self.tree_branch_back_turn(&picker, &id) {
-                            self.world.overlays.set(crate::state::BranchChoice {
-                                record_id: id,
-                                turn,
-                                selected: 0,
-                            });
+                            let choice = self.branch_choice_for(&id, turn);
+                            self.world.overlays.set(choice);
                         } else {
                             self.branch_and_replay(&id);
                         }

@@ -8,6 +8,8 @@
 //! revert/v1/sessions/<key>/start              session-start snapshot hash
 //! revert/v1/sessions/<key>/pre                the current turn's pre-turn hash
 //! revert/v1/sessions/<key>/pre_turn           the current turn's 1-based turn number
+//! revert/v1/sessions/<key>/pre_turn_record    the current turn's user record id (gh #667)
+//! revert/v1/sessions/<key>/retention.json     fixed-size pruning count (gh #676)
 //! revert/v1/sessions/<key>/snap/<hash>.json   one manifest per distinct tree
 //! revert/v1/sessions/<key>/blob/<hash>        file bytes, content-addressed
 //! revert/v1/sessions/<key>/ckpt/<seq>.json    recorded end-of-turn checkpoints
@@ -15,7 +17,12 @@
 //!
 //! Checkpoints written before gh #394 AC4 carry no `turn` field. Such a
 //! checkpoint is read at its sequence number (`seq`), the old store's only
-//! ordering, so an existing store keeps working for `to-turn`.
+//! ordering, so an existing store keeps working for `to-turn`. Since gh #667 a
+//! new checkpoint also carries `turn_record_id`, the record id of the non-steer
+//! user record that started the turn; old checkpoints without it stay valid and
+//! read exactly as before. `retention.json` holds only one fixed-size counter
+//! (`pruned_count`) so an absent checkpoint can be told from an evicted one
+//! (gh #676) without keeping old snapshots or per-checkpoint tombstones.
 //!
 //! The turn counter itself lives in the extension's `state` bag, keyed by
 //! session id, because the `hooks` and `command` worlds are separate guest
@@ -67,6 +74,48 @@ pub trait StateBag {
     /// Write one key into this extension's own state bag.
     fn write_state(&self, key: &str, value: &[u8]) -> Result<(), String>;
 }
+
+/// One active-branch turn identity (gh #667): sees the same branch-local
+/// numbering the host `/tree` uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnIdentity {
+    /// 1-based branch-local turn number.
+    pub number: u32,
+    /// Session-log record id of the turn's non-steer user record.
+    pub record_id: String,
+}
+
+/// The host's active-branch turn resolver (gh #667): the WASM adapter maps it
+/// onto `lca:host/session-turns`; unit rows script it directly. The default
+/// implementation is the legacy no-source host: everything is `None` and
+/// `available` is false, so old linear checkpoint files keep the old
+/// `seq`/`turn` behaviour.
+pub trait TurnLookup {
+    /// Whether the host installed an active-branch resolver at all. False in
+    /// legacy unit rows and a host with no turn source.
+    fn available(&self) -> bool {
+        false
+    }
+    /// The current turn on the active branch.
+    fn current(&self) -> Option<TurnIdentity> {
+        None
+    }
+    /// The branch-local turn `number`.
+    fn at(&self, _number: u32) -> Option<TurnIdentity> {
+        None
+    }
+    /// The active-branch turn containing `record_id`.
+    fn of_record(&self, _record_id: &str) -> Option<TurnIdentity> {
+        None
+    }
+}
+
+/// The legacy no-source resolver: old linear `to-turn N` keeps matching
+/// checkpoint `turn`/`seq` ordinals as it did before gh #667.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LegacyTurns;
+
+impl TurnLookup for LegacyTurns {}
 
 /// The filesystem surface the store needs; the WASM adapter and the tests'
 /// in-memory filesystem both implement it, so the logic runs identically in
@@ -131,6 +180,10 @@ pub struct Checkpoint {
     /// written before gh #394 AC4, which are read at their `seq` order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<u32>,
+    /// Record id of the non-steer user record that started this turn (gh #667);
+    /// absent on legacy checkpoints written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_record_id: Option<String>,
 }
 
 impl Checkpoint {
@@ -140,6 +193,18 @@ impl Checkpoint {
     pub fn turn_number(&self) -> u32 {
         self.turn.unwrap_or(self.seq)
     }
+}
+
+/// Fixed-size retention metadata (gh #676): how many checkpoints have ever been
+/// pruned for this session. One scalar keeps the metadata bounded while still
+/// distinguishing "no checkpoint ever existed" from "the checkpoint was
+/// evicted"; the FIFO pruning order proves any surviving earlier checkpoint is
+/// not separated from a later target by an evicted one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Retention {
+    /// Total checkpoints removed by retention for this session.
+    #[serde(default)]
+    pub pruned_count: u64,
 }
 
 /// A scanned workspace: its manifest, its hash, and the bytes of every tracked
@@ -605,6 +670,28 @@ fn pre_turn_marker(base: &str) -> String {
     format!("{base}/pre_turn")
 }
 
+fn pre_turn_record_marker(base: &str) -> String {
+    format!("{base}/pre_turn_record")
+}
+
+fn retention_file(base: &str) -> String {
+    format!("{base}/retention.json")
+}
+
+/// The session's retention metadata; absence is a fresh/unpruned store.
+///
+/// # Errors
+///
+/// A malformed retention file.
+pub fn retention(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<Retention, String> {
+    let base = session_base(session_id);
+    let Some(text) = read_text(fs, &retention_file(&base))? else {
+        return Ok(Retention::default());
+    };
+    serde_json::from_str(&text)
+        .map_err(|err| format!("revert retention metadata is unreadable: {err}"))
+}
+
 /// The highest turn recorded in the private store, from the pending pre-turn
 /// marker and every checkpoint (whose missing `turn` reads as `seq`). Used to
 /// seed the state-bag counter when an older store is upgraded.
@@ -666,7 +753,7 @@ pub fn take_pre_turn(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<(), 
 }
 
 /// Persist a pre-turn snapshot for a known turn number and point the turn's
-/// `pre` and `pre_turn` markers at it.
+/// `pre` and `pre_turn` markers at it (legacy entry point without a record id).
 ///
 /// # Errors
 ///
@@ -676,11 +763,33 @@ pub fn take_pre_turn_with_turn(
     session_id: Option<&str>,
     turn: u32,
 ) -> Result<(), String> {
+    take_pre_turn_for_turn(fs, session_id, turn, None)
+}
+
+/// Persist a pre-turn snapshot for a known turn number and optional stable
+/// turn record id (gh #667). A stale `pre_turn_record` marker from an older
+/// turn is deleted when the new turn has no record id, so no turn inherits a
+/// previous identity.
+///
+/// # Errors
+///
+/// A named refusal from the scan or the store write.
+pub fn take_pre_turn_for_turn(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    turn: u32,
+    turn_record_id: Option<&str>,
+) -> Result<(), String> {
     let base = session_base(session_id);
     let scanned = scan_workspace(fs)?;
     persist_scanned(fs, &base, &scanned)?;
     write_text(fs, &format!("{base}/pre"), &scanned.hash)?;
     write_text(fs, &pre_turn_marker(&base), &turn.to_string())?;
+    let record_marker = pre_turn_record_marker(&base);
+    match turn_record_id.filter(|id| !id.is_empty()) {
+        Some(record_id) => write_text(fs, &record_marker, record_id)?,
+        None => fs.delete("private", &record_marker)?,
+    }
     if read_text(fs, &format!("{base}/start"))?.is_none() {
         write_text(fs, &format!("{base}/start"), &scanned.hash)?;
     }
@@ -726,12 +835,16 @@ pub fn take_post_turn(
     let turn = read_text(fs, &pre_turn_marker(&base))?
         .and_then(|text| text.trim().parse::<u32>().ok())
         .filter(|turn| *turn > 0);
+    let turn_record_id = read_text(fs, &pre_turn_record_marker(&base))?
+        .map(|text| text.trim().to_string())
+        .filter(|id| !id.is_empty());
     let checkpoint = Checkpoint {
         seq,
         pre,
         end: scanned.hash,
         status: status.to_string(),
         turn,
+        turn_record_id,
     };
     let bytes = serde_json::to_vec(&checkpoint)
         .map_err(|err| format!("cannot serialize checkpoint: {err}"))?;
@@ -745,10 +858,24 @@ pub fn take_post_turn(
 /// snapshot references.
 fn prune_and_gc(fs: &dyn RevertFs, base: &str) -> Result<(), String> {
     let seqs = checkpoint_seqs(fs, base)?;
+    let mut pruned = 0u64;
     if seqs.len() > MAX_CHECKPOINTS {
         for seq in seqs.iter().take(seqs.len() - MAX_CHECKPOINTS) {
             fs.delete("private", &checkpoint_path(base, *seq))?;
+            pruned = pruned.saturating_add(1);
         }
+    }
+    if pruned > 0 {
+        let path = retention_file(base);
+        let mut current = match read_text(fs, &path)? {
+            Some(text) => serde_json::from_str::<Retention>(&text)
+                .map_err(|err| format!("revert retention metadata is unreadable: {err}"))?,
+            None => Retention::default(),
+        };
+        current.pruned_count = current.pruned_count.saturating_add(pruned);
+        let bytes = serde_json::to_vec(&current)
+            .map_err(|err| format!("cannot serialize retention metadata: {err}"))?;
+        fs.write("private", &path, &bytes)?;
     }
     let surviving = checkpoint_seqs(fs, base)?;
     let mut referenced: BTreeSet<String> = BTreeSet::new();

@@ -174,6 +174,9 @@ pub struct BranchChoice {
     pub record_id: String,
     /// The 1-based turn number of that record; `to-turn <N>` restores before it.
     pub turn: u32,
+    /// Why restore code is unavailable for this row (gh #676), when the
+    /// extension's retention check named it; `None` means restore is offered.
+    pub restore_unavailable: Option<String>,
     /// The highlighted option (0 = restore code, 1 = keep files).
     pub selected: usize,
 }

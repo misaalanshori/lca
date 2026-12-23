@@ -38,6 +38,16 @@ type Commands = Arc<Mutex<Vec<(String, String)>>>;
 
 /// A chat whose tree has two turns and whose branch hook records its calls.
 fn branch_chat(slash: Vec<&str>, dialog: Vec<&str>) -> (Chat, Branched, Commands) {
+    branch_chat_with_status(slash, dialog, false)
+}
+
+/// [`branch_chat`] with the revert extension's `checkpoint-status` query
+/// answering available or retained-unavailable (gh #676).
+fn branch_chat_with_status(
+    slash: Vec<&str>,
+    dialog: Vec<&str>,
+    unavailable: bool,
+) -> (Chat, Branched, Commands) {
     let mut opts: UiOptions = options();
     opts.slash_commands = slash.into_iter().map(str::to_string).collect();
     opts.dialog_commands = dialog.into_iter().map(str::to_string).collect();
@@ -53,6 +63,14 @@ fn branch_chat(slash: Vec<&str>, dialog: Vec<&str>) -> (Chat, Branched, Commands
     let commands = Arc::new(Mutex::new(Vec::new()));
     let recorded = commands.clone();
     opts.invoke_command = Arc::new(move |name: &str, argument: &str| {
+        if argument.starts_with("checkpoint-status ") {
+            let text = if unavailable {
+                "checkpoint unavailable: checkpoint for turn 1 is no longer retained (keeps the last 8 turns); nothing restored"
+            } else {
+                "checkpoint available for turn 1"
+            };
+            return vec![CommandEffect::ShowWidget(text.to_string())];
+        }
         recorded
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -187,8 +205,8 @@ fn choosing_restore_code_runs_the_revert_extension_for_that_turn_and_announces_t
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .as_slice(),
-        [("revert".to_string(), "to-turn 1".to_string())],
-        "the revert extension was asked for the target turn"
+        [("revert".to_string(), "to-turn-record u1".to_string())],
+        "the revert extension was asked for the selected row's record id"
     );
 }
 
@@ -276,6 +294,105 @@ fn restoring_without_the_revert_extension_is_refused_by_name_and_keep_files_stil
             .as_deref()
             .is_some_and(|notice| notice.contains("kept the files as they are")),
         "{:?}",
+        chat.last_notice()
+    );
+}
+
+// Verifies: gh #676 - the restore dialog asks the revert extension for the
+// selected row's checkpoint status and marks an evicted/unavailable target by
+// name (retention limit), defaults to Keep files, and Escape cancels cleanly
+// with no branch and no command; choosing the unavailable restore also refuses
+// without branching.
+#[test]
+fn the_tree_restore_dialog_marks_an_unavailable_turn_and_escape_cancels_untouched() {
+    let (mut chat, branched, commands) =
+        branch_chat_with_status(vec!["/revert"], vec!["revert"], true);
+    open_and_select_first(&mut chat);
+    chat.handle_key("\r"); // open choice
+    let choice = chat
+        .world
+        .overlays
+        .get::<BranchChoice>()
+        .expect("the branch-back choice opened");
+    assert_eq!(choice.turn, 1);
+    assert!(
+        choice.restore_unavailable.is_some(),
+        "the status query marked restore unavailable"
+    );
+    assert_eq!(
+        choice.selected, 1,
+        "Keep files is the default when restore is unavailable"
+    );
+    let frame = strip(&chat.viewport(120, 30, 0)).join("\n");
+    assert!(
+        frame.contains("unavailable")
+            && frame.contains("no longer retained")
+            && frame.contains("keeps the last 8 turns"),
+        "the dialog names the unavailable/retained state:\n{frame}"
+    );
+    assert!(
+        branched
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty(),
+        "no branch before a choice"
+    );
+    assert!(
+        commands
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty(),
+        "the read-only status query is not a restore command"
+    );
+
+    // Escape cancels the whole branch-back, untouched.
+    chat.handle_key("\x1b");
+    assert!(!chat.world.overlays.has::<BranchChoice>());
+    assert!(
+        branched
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty()
+    );
+    assert!(
+        commands
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty()
+    );
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("branch cancelled")),
+        "{:?}",
+        chat.last_notice()
+    );
+
+    // Re-open, move to the unavailable Restore row and choose it: it refuses
+    // by name and still does not branch or dispatch a restore.
+    open_and_select_first(&mut chat);
+    chat.handle_key("\r");
+    chat.handle_key("k"); // move from Keep (1) back to Restore (0)
+    chat.handle_key("\r");
+    assert!(
+        branched
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty(),
+        "an unavailable restore never branches"
+    );
+    assert!(
+        commands
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty(),
+        "no restore command was dispatched"
+    );
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("no longer retained")),
+        "the refusal names retention: {:?}",
         chat.last_notice()
     );
 }

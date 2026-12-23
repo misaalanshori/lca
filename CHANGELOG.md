@@ -6,6 +6,41 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Fixed
+- **Branch-local turn identity for `/tree` restore and `revert to-turn <N>`**
+  (gh #667). The `lca:host/session-turns` import gains one additive
+  `turn-identity` record and three functions (`current-turn`, `turn-at`,
+  `turn-of-record`) backed by the same active-branch resolver `/tree`'s row
+  numbering reads; `revert` checkpoints now record `turn_record_id` (the
+  non-steer user record id of the turn) and `/tree`'s restore choice dispatches
+  `revert.revert to-turn-record <selected-row-id>`. `to-turn N` resolves
+  branch-locally through that resolver, abandoned-branch checkpoints never
+  match, and legacy checkpoints without record ids keep reading by
+  `seq`/`turn`. The shared `StoreTurns` source is installed on every handle at
+  startup and `/reload`, and `/tree` no longer counts abandoned-branch records.
+  The committed `revert` fixture is rebuilt. Pinned by
+  `a_branch_local_turn_restore_uses_that_branchs_pre_state_not_an_abandoned_checkpoint`,
+  `a_branch_switch_round_trip_restores_each_turns_own_pre_state`,
+  `legacy_checkpoints_without_a_turn_record_id_restore_by_seq_and_turn`,
+  `a_real_branch_then_continue_then_branch_back_restores_the_branch_local_pre_state`,
+  and `turn_identity_and_retention::a_branch_local_turn_restore_uses_that_branchs_pre_state_not_an_abandoned_checkpoint`.
+- **Retention refusal by name for evicted checkpoints** (gh #676). Revert's
+  pruning now writes one fixed-size `retention.json` counter per session, so
+  an absent checkpoint can be told from an evicted one. A restore to a turn
+  whose checkpoint was pruned refuses by name (`checkpoint for turn N is no
+  longer retained (keeps the last 8 turns); nothing restored`) and leaves the
+  workspace byte-identical; a no-change turn after the oldest retained
+  checkpoint still uses the nearest earlier same-branch checkpoint's `end`;
+  turn 1 keeps the session-start baseline; legacy linear stores keep their old
+  behavior. `/tree`'s restore dialog queries `checkpoint-status` before
+  branching, marks an unavailable turn by name (retention limit shown) with
+  Keep files as the default, and Escape cancels untouched. Pinned by
+  `an_evicted_checkpoint_restore_refuses_by_name_naming_retention_and_leaves_the_workspace_untouched`,
+  `a_no_change_turn_after_the_oldest_retained_checkpoint_still_uses_the_nearest_earlier_end`,
+  `a_first_turn_restore_still_uses_the_session_start_baseline`,
+  `the_tree_restore_dialog_marks_an_unavailable_turn_and_escape_cancels_untouched`,
+  and `turn_identity_and_retention::an_evicted_checkpoint_restore_refuses_by_name_naming_retention_and_leaves_the_workspace_untouched`.
+
 ### Added
 - **Webcontrol settings, toolbar, server-side view-only and optional password
   auth** (gh #168 slice 2). The `serve-http` world gains the additive

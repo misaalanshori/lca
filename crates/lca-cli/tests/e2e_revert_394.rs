@@ -184,3 +184,138 @@ fn a_real_branch_back_without_revert_refuses_restore_and_keeps_working() {
     session.send(&["/exit", "Enter"]);
     wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
 }
+
+// Verifies: gh #667 + gh #676 on a real terminal - after branching back to turn
+// 2 and continuing as turn 3', selecting 3' in `/tree` (user-only filter) and
+// choosing Restore restores the exact pre-3' workspace bytes (v3), not the
+// abandoned turn 3's pre-state (v2), and the notice names branch-local turn 3.
+#[cfg(unix)]
+#[test]
+fn a_real_branch_then_continue_then_branch_back_restores_the_branch_local_pre_state() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_tool_call(
+            "write",
+            r#"{"path":"a.txt","content":"v1\n"}"#,
+        )),
+        Reply::Sse(sse_text_with_usage("answer one", 20, 0)),
+        Reply::Sse(sse_tool_call(
+            "write",
+            r#"{"path":"a.txt","content":"v2\n"}"#,
+        )),
+        Reply::Sse(sse_text_with_usage("answer two", 20, 0)),
+        Reply::Sse(sse_tool_call(
+            "write",
+            r#"{"path":"a.txt","content":"v3\n"}"#,
+        )),
+        Reply::Sse(sse_text_with_usage("answer three", 20, 0)),
+        Reply::Sse(sse_tool_call(
+            "write",
+            r#"{"path":"a.txt","content":"v3b\n"}"#,
+        )),
+        Reply::Sse(sse_text_with_usage("answer three prime", 20, 0)),
+    ]));
+    let sandbox = sandbox("revert-667-branch");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    install_revert(&sandbox);
+    let project = sandbox.project();
+    std::fs::write(project.join("a.txt"), "v0\n").expect("a.txt");
+
+    let session = Tmux::new("revert-667-branch");
+    session.spawn(&sandbox, Some(&mock), true, &[], &["--yolo"]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(30),
+    );
+    session.wait_for_input_ready(std::time::Duration::from_secs(20));
+
+    session.send(&["turn one", "Enter"]);
+    session.wait_for("answer one", std::time::Duration::from_secs(60));
+    session.wait_for("done", std::time::Duration::from_secs(30));
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "v1\n"
+    );
+
+    session.send(&["turn two", "Enter"]);
+    session.wait_for("answer two", std::time::Duration::from_secs(60));
+    session.wait_for("done", std::time::Duration::from_secs(30));
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "v2\n"
+    );
+
+    session.send(&["turn three", "Enter"]);
+    session.wait_for("answer three", std::time::Duration::from_secs(60));
+    session.wait_for("done", std::time::Duration::from_secs(30));
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "v3\n"
+    );
+
+    // Branch back to turn 2 keeping files: the workspace stays at v3.
+    session.send(&["/tree", "Enter"]);
+    session.wait_for("Message branches", std::time::Duration::from_secs(20));
+    session.send(&["f"]);
+    session.wait_for("(no-tools)", std::time::Duration::from_secs(10));
+    session.send(&["f"]);
+    session.wait_for("(user-only)", std::time::Duration::from_secs(10));
+    session.send(&["Home", "Down", "Enter"]);
+    session.wait_for(
+        "Restore code to that turn's checkpoint",
+        std::time::Duration::from_secs(20),
+    );
+    session.send(&["Down", "Enter"]);
+    session.wait_for(
+        "kept the files as they are",
+        std::time::Duration::from_secs(20),
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "v3\n",
+        "branching to turn 2 kept the files"
+    );
+
+    // Continue as 3': its pre-turn snapshot is v3, then it writes v3b.
+    session.send(&["turn three prime", "Enter"]);
+    session.wait_for("answer three prime", std::time::Duration::from_secs(60));
+    session.wait_for("done", std::time::Duration::from_secs(30));
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "v3b\n"
+    );
+
+    // User-only tree now has u1, u2, 3': Home + Down + Down selects 3'.
+    session.send(&["/tree", "Enter"]);
+    session.wait_for("Message branches", std::time::Duration::from_secs(20));
+    session.send(&["f"]);
+    session.wait_for("(no-tools)", std::time::Duration::from_secs(10));
+    session.send(&["f"]);
+    session.wait_for("(user-only)", std::time::Duration::from_secs(10));
+    session.send(&["Home", "Down", "Down", "Enter"]);
+    session.wait_for(
+        "Restore code to that turn's checkpoint",
+        std::time::Duration::from_secs(20),
+    );
+    session.send(&["Enter"]);
+    let pane = session.wait_for(
+        "the state before turn 3",
+        std::time::Duration::from_secs(30),
+    );
+    assert!(
+        pane.contains("reverted 1 file(s)"),
+        "the branch-local restore announced its result:\n{pane}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "v3\n",
+        "3' restores its exact pre-state v3, not abandoned turn 3's v2"
+    );
+
+    session.send(&["/exit", "Enter"]);
+    wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
+}

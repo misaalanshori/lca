@@ -164,6 +164,18 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | Older-row branch-back offers Restore code to that turn's checkpoint vs Keep the files as they are; choice/outcome announced; cancel cancels branch; missing revert refuses Restore by name while Keep works | done | `branching_back_to_an_older_turn_offers_restore_code_or_keep_files`, `choosing_restore_code_runs_the_revert_extension_for_that_turn_and_announces_the_outcome`, `choosing_keep_files_announces_the_choice_and_leaves_the_workspace_untouched`, `restoring_without_the_revert_extension_is_refused_by_name_and_keep_files_still_works` (`lca-ui`), `a_real_tree_branch_back_restores_through_the_revert_extension`, `a_real_branch_back_without_revert_refuses_restore_and_keeps_working` (`e2e_revert_394`) | cross-session restore, host-owned checkpoints, automatic restore without asking |
 | Revert extension `to-turn <N>`: per-session turn counter in `state`, checkpoint `turn` (old checkpoints read by `seq`), restore the state before turn N via the existing plan/caps machinery, named refusal without baseline/checkpoint, fixture rebuilt | done | `revert_to_turn_restores_the_code_state_before_that_turn_and_refuses_by_name_without_a_baseline`, `checkpoints_record_their_turn_number_and_older_checkpoints_still_read` (`revert`), `the_wasm_revert_guest_records_turns_and_restores_before_a_turn` (`revert_delivery`) | — |
 
+## #667 — one stable branch-local turn identity for `/tree` restore and `revert to-turn`
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `session-turns` gains `turn-identity` + `current-turn`/`turn-at`/`turn-of-record` from the shared active-branch resolver; checkpoints record `turn_record_id`; `/tree` dispatches `to-turn-record <row id>`; `to-turn N` resolves branch-locally and legacy checkpoints keep `seq`/`turn` | done | `a_branch_local_turn_restore_uses_that_branchs_pre_state_not_an_abandoned_checkpoint`, `a_branch_switch_round_trip_restores_each_turns_own_pre_state`, `legacy_checkpoints_without_a_turn_record_id_restore_by_seq_and_turn` (`revert`), `turn_identity_and_retention::a_branch_local_turn_restore_uses_that_branchs_pre_state_not_an_abandoned_checkpoint` (`lca-regressions`), `a_real_branch_then_continue_then_branch_back_restores_the_branch_local_pre_state` (`e2e_revert_394`) | — |
+
+## #676 — retention refusal by name for evicted checkpoints
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Fixed-size `retention.json` counts pruning; evicted turn restores refuse naming turn + `keeps the last 8 turns` and leave workspace byte-identical; no-change turn after oldest retained uses nearest earlier end; turn 1 keeps baseline; `/tree` dialog marks unavailable/retained and Escape cancels untouched | done | `an_evicted_checkpoint_restore_refuses_by_name_naming_retention_and_leaves_the_workspace_untouched`, `a_no_change_turn_after_the_oldest_retained_checkpoint_still_uses_the_nearest_earlier_end`, `a_first_turn_restore_still_uses_the_session_start_baseline`, `retention_keeps_the_last_checkpoints_and_prunes_the_rest` (`revert`), `the_tree_restore_dialog_marks_an_unavailable_turn_and_escape_cancels_untouched` (`lca-ui`), `turn_identity_and_retention::an_evicted_checkpoint_restore_refuses_by_name_naming_retention_and_leaves_the_workspace_untouched` (`lca-regressions`) | wire the same retention-aware dialog check into a real-terminal retention row if the suite grows one |
+
 ## #224 — the `revert` extension (shadow git snapshots, `/diff`, `/revert`)
 
 | behaviour | state | evidence | what is left |

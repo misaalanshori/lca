@@ -683,7 +683,7 @@ their own `/`-commands to the same menu.
 | `/reload` | re-run discovery without restarting |
 | `/rename <name>` | rename this session (`/name` is pi's spelling) |
 | `/resume` | search and reopen a session |
-| `/revert [latest\|start\|to-turn <N>]` | restore workspace changes from a snapshot; `to-turn N` restores the code state before turn N; no argument opens the selection modal (revert extension) |
+| `/revert [latest\|start\|to-turn <N>\|to-turn-record <ID>]` | restore workspace changes from a snapshot; `to-turn N` restores the code state before branch-local turn N (and `to-turn-record <ID>` takes a session-log record id); no argument opens the selection modal (revert extension) |
 | `/scoped-models` | choose the quick-cycle rotation (`Ctrl+P`) |
 | `/session` | show this session's tokens, cache, and cost |
 | `/settings` | show the merged configuration and where each value came from |
@@ -948,15 +948,20 @@ boundary, so it captures changes from built-in `edit`/`write`, `hash-edit`,
 or refs.
 
 - **Lifecycle.** The first pre-turn of a session records the session-start
-  baseline. Every pre-turn increments that session's turn counter in the
-  extension's own `state` bag and records the pre-turn snapshot;
-  `post-turn-end` compares the physical tree and records a checkpoint **only
-  when the tree changed**, so a turn that changed nothing records nothing.
-  Each checkpoint JSON carries its 1-based `turn` number (a pre-existing
-  checkpoint written before the field existed is read at its `seq` order).
-  Each session's store is keyed by session id; the last 8 checkpoints and the
-  session-start baseline are kept, and unreferenced snapshots/blobs are pruned
-  on every checkpoint.
+  baseline. Every pre-turn records the pre-turn snapshot and stamps the turn's
+  stable identity: the session-log record id of the turn's non-steer user
+  record (`turn_record_id`, from the shared active-branch `session-turns`
+  resolver) and its branch-local `turn` number; a legacy/no-source host keeps
+  the old state-bag counter and `seq`/`turn` behavior. `post-turn-end` compares
+  the physical tree and records a checkpoint **only when the tree changed**, so
+  a turn that changed nothing records nothing. Each checkpoint JSON carries
+  `turn_record_id` and `turn` (a pre-existing checkpoint with neither reads at
+  `seq` order and remains valid). Each session's store is keyed by session id;
+  the last 8 checkpoints and the session-start baseline are kept, and
+  unreferenced snapshots/blobs are pruned on every checkpoint. Pruning writes
+  one fixed-size `retention.json` counter (`pruned_count`) so retention has a
+  bounded record of eviction without keeping old snapshots or bloating the
+  store.
 - **`/diff`.** Compare the current workspace against the **session-start**
   baseline: per-file `--- a/path` / `+++ b/path` headers, `@@` hunks with three
   lines of context, `+`/`-` lines, added and deleted files against `/dev/null`,
@@ -969,21 +974,39 @@ or refs.
   session start`, or `Select specific files…` (a multi-select questionnaire
   restoring the picked files to the session-start snapshot). Only the selected
   files are touched; unrelated user edits stay. `/revert latest`,
-  `/revert start`, and `/revert to-turn <N>` (and the registered CLI verb
-  `lca revert.revert to-turn N`) run the same restores without a dialog.
-  `to-turn N` restores the workspace to the code state **before turn N**: the
-  turn's own `pre` snapshot when it recorded a checkpoint, else the nearest
-  earlier checkpoint's end when that turn changed nothing, else the
-  session-start baseline; a store with no baseline or checkpoint refuses by
-  name. The extensions' one `command`-world leaf is `revert.revert`; the
-  interface offers `/diff` and `/revert` as aliases for it.
+  `/revert start`, `/revert to-turn <N>`, and `/revert to-turn-record <ID>`
+  (and the registered CLI verb `lca revert.revert ...`) run the same restores
+  without a dialog. `to-turn N` resolves `N` through the **active-branch**
+  turn resolver `/tree` uses (the N-th non-steer user record along the current
+  branch, never an abandoned branch's count); `to-turn-record <ID>` names the
+  selected row's record id directly (the same active-branch resolver maps an
+  assistant/tool row to the turn containing it). The turn identity on the
+  checkpoint (`turn_record_id`) is matched exactly; when the target turn
+  recorded no checkpoint, the nearest earlier **same-branch** surviving
+  checkpoint's end is used, and the session-start baseline is used only when
+  the target is the branch's first turn or the store proves no changes
+  occurred before it. Retention keeps the last **8** checkpoints: once a
+  checkpoint has been pruned, a target with no exact/earlier surviving
+  checkpoint refuses by name (`checkpoint for turn N is no longer retained
+  (keeps the last 8 turns)`) and leaves the workspace untouched, rather than
+  falling back to session start. A store with no baseline or checkpoint still
+  refuses by name. The extensions' one `command`-world leaf is
+  `revert.revert`; the interface offers `/diff` and `/revert` as aliases for
+  it.
 - **Branching back in `/tree`.** Selecting an older row (anything older than
   the live leaf) opens a two-option choice before the branch happens:
-  `Restore code to that turn's checkpoint` sends `revert.revert to-turn N`
-  through the normal command dispatch and announces the outcome, while
-  `Keep the files as they are` leaves the workspace untouched and announces
-  that choice. Browsing a row without the revert extension installed still
-  offers Keep files; choosing Restore refuses by name (`no checkpoint
+  `Restore code to that turn's checkpoint` sends
+  `revert.revert to-turn-record <selected-row-id>` through the normal command
+  dispatch and announces the outcome, while `Keep the files as they are`
+  leaves the workspace untouched and announces that choice. Before opening the
+  dialog the interface asks the revert extension's read-only
+  `checkpoint-status to-turn-record <id>` query (never reading its private
+  store): when retention has evicted the target, the Restore row is marked
+  **unavailable** with the retention reason (`keeps the last 8 turns`) and
+  Keep files is the default highlight; choosing the unavailable Restore
+  refuses by name without branching, and Escape cancels the whole branch-back
+  with disk untouched. Browsing a row without the revert extension installed
+  still offers Keep files; choosing Restore refuses by name (`no checkpoint
   extension installed — install revert to restore code`) and does not branch.
   Cancelling the choice cancels the whole branch-back.
 - **Limits, stated honestly.** `.git/`, `target/` and `node_modules/` are

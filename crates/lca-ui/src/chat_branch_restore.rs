@@ -3,8 +3,11 @@
 //! Selecting an older row in `/tree` rewinds the conversation without touching
 //! the working tree. This module owns the one dialog that asks whether to
 //! restore the code state before that turn or keep the files as they are, and
-//! the dispatch that sends `to-turn <N>` to the revert extension through the
-//! normal extension-command path (never reading its private store).
+//! the dispatch that sends the selected row's record id (`to-turn-record <id>`)
+//! to the revert extension through the normal extension-command path (never
+//! reading its private store). The dialog asks the extension's
+//! `checkpoint-status` query first so an evicted/retained target is named
+//! unavailable before anything branches (gh #667, gh #676).
 
 use super::chat::Chat;
 use crate::chat_tree::TreePicker;
@@ -48,6 +51,43 @@ impl Chat {
             .as_ref()
             .and_then(|read| read(id))
             .or_else(|| picker.turn_of(id))
+    }
+
+    /// Ask the revert extension whether the selected row's restore point is
+    /// available (gh #676). The query is read-only; an unavailable answer is
+    /// shown on the dialog and selecting it refuses without branching. A host
+    /// with no extension or no status answer leaves the ordinary dialog.
+    fn checkpoint_restore_status(&self, record_id: &str) -> Option<String> {
+        let argument = format!("checkpoint-status to-turn-record {record_id}");
+        let effects =
+            lca_tools::without_dialogs(|| (self.world.options.invoke_command)("revert", &argument));
+        effects.into_iter().find_map(|effect| match effect {
+            lca_protocol::CommandEffect::ShowWidget(text) => {
+                let trimmed = text.trim();
+                trimmed
+                    .starts_with("checkpoint unavailable")
+                    .then(|| trimmed.to_string())
+            }
+            _ => None,
+        })
+    }
+
+    /// Build the branch-back choice for `record_id`, computing restore
+    /// availability through the revert extension first (gh #676). When restore
+    /// is unavailable, Keep files is the default highlight so Enter cannot
+    /// accidentally branch into a refused restore.
+    pub(crate) fn branch_choice_for(&self, record_id: &str, turn: u32) -> BranchChoice {
+        let restore_unavailable = if self.revert_extension_available() {
+            self.checkpoint_restore_status(record_id)
+        } else {
+            None
+        };
+        BranchChoice {
+            record_id: record_id.to_string(),
+            turn,
+            restore_unavailable: restore_unavailable.clone(),
+            selected: if restore_unavailable.is_some() { 1 } else { 0 },
+        }
     }
 
     /// Handle one key of the branch-back choice while it is on top.
@@ -98,8 +138,12 @@ impl Chat {
                 self.say(MISSING_EXTENSION.to_string());
                 return;
             }
+            if let Some(reason) = &choice.restore_unavailable {
+                self.say(reason.clone());
+                return;
+            }
             if self.branch_and_replay(&choice.record_id) {
-                let argument = format!("to-turn {}", choice.turn);
+                let argument = format!("to-turn-record {}", choice.record_id);
                 let _ = self.dispatch_extension_command("revert", &argument);
             }
         } else if self.branch_and_replay(&choice.record_id) {
@@ -117,7 +161,12 @@ impl Chat {
         choice: &BranchChoice,
     ) {
         let caption = format!("turn {}", choice.turn);
-        let body: Vec<String> = [RESTORE_OPTION, KEEP_OPTION]
+        let restore_label = match &choice.restore_unavailable {
+            Some(reason) => format!("{RESTORE_OPTION} — {reason}"),
+            None => RESTORE_OPTION.to_string(),
+        };
+        let options = [restore_label, KEEP_OPTION.to_string()];
+        let body: Vec<String> = options
             .iter()
             .enumerate()
             .map(|(index, option)| {

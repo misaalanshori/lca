@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 use lca_protocol::{ChatMessage, ContentBlock, MessageRole, Record};
 use lca_session::{Session, SessionStore, ViewMode};
-use lca_tools::{TurnMessage, TurnSource};
+use lca_tools::{TurnIdentity, TurnMessage, TurnSource};
 
 /// The turn source over the session the interface already holds (gh #354).
 ///
@@ -60,6 +60,24 @@ impl StoreTurns {
     /// Build a source over the store and the live session cell.
     pub fn new(store: Arc<SessionStore>, session: Arc<std::sync::Mutex<Session>>) -> StoreTurns {
         StoreTurns { store, session }
+    }
+}
+
+impl StoreTurns {
+    /// The active branch's records, or a logged failure mapped to `None`
+    /// (the ABI has no error channel for these queries).
+    fn active_records(&self) -> Option<Vec<Record>> {
+        let session = crate::lock(&self.session).clone();
+        match self.store.branch_records(&session) {
+            Ok(records) => Some(records),
+            Err(err) => {
+                lca_debug::core::event(
+                    "session-turns",
+                    &format!("cannot read the active branch for turn identity: {err}"),
+                );
+                None
+            }
+        }
     }
 }
 
@@ -81,6 +99,82 @@ impl TurnSource for StoreTurns {
             }
         }
     }
+
+    fn current_turn(&self) -> Option<TurnIdentity> {
+        let records = self.active_records()?;
+        turn_identities(&records).pop()
+    }
+
+    fn turn_at(&self, number: u32) -> Option<TurnIdentity> {
+        if number == 0 {
+            return None;
+        }
+        let records = self.active_records()?;
+        turn_identities(&records)
+            .into_iter()
+            .find(|identity| identity.number == number)
+    }
+
+    fn turn_of_record(&self, record_id: &str) -> Option<TurnIdentity> {
+        let records = self.active_records()?;
+        turn_identity_of_record(&records, record_id)
+    }
+}
+
+/// Every turn on an active-branch record list, oldest first (gh #667): one
+/// non-steer `User` record per turn, with its branch-local 1-based number and
+/// stable record id. Steering messages injected mid-turn stay in their turn.
+#[must_use]
+pub fn turn_identities(records: &[Record]) -> Vec<TurnIdentity> {
+    let mut out = Vec::new();
+    for record in records {
+        if let Record::User { id, queue, .. } = record
+            && queue.as_deref() != Some("steer")
+        {
+            let number = u32::try_from(out.len() + 1).unwrap_or(u32::MAX);
+            out.push(TurnIdentity {
+                number,
+                record_id: id.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// The active-branch turn at 1-based `number` (gh #667).
+#[must_use]
+pub fn turn_identity_at(records: &[Record], number: u32) -> Option<TurnIdentity> {
+    if number == 0 {
+        return None;
+    }
+    turn_identities(records)
+        .into_iter()
+        .find(|identity| identity.number == number)
+}
+
+/// The active-branch turn containing `record_id` (gh #667): a user record
+/// names the turn it starts; an assistant/tool/custom record names the latest
+/// preceding non-steer user turn. `None` before the first user record or when
+/// the record is not on this branch.
+#[must_use]
+pub fn turn_identity_of_record(records: &[Record], record_id: &str) -> Option<TurnIdentity> {
+    let mut current: Option<TurnIdentity> = None;
+    let mut number = 0u32;
+    for record in records {
+        if let Record::User { id, queue, .. } = record
+            && queue.as_deref() != Some("steer")
+        {
+            number = number.saturating_add(1);
+            current = Some(TurnIdentity {
+                number,
+                record_id: id.clone(),
+            });
+        }
+        if record.id() == Some(record_id) {
+            return current;
+        }
+    }
+    None
 }
 
 /// `records` grouped into display turns, oldest first: a turn starts at a user

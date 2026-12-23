@@ -385,3 +385,7 @@ fn collect_sources(root: &std::path::Path, rel: &str, out: &mut Vec<(String, Str
 // logins in one process never join each other's outcome.
 #[path = "650-single-flight-key-is-the-credential.rs"]
 mod single_flight_key_is_the_credential;
+// Gh #667 + gh #676: one stable branch-local turn identity for checkpoints and
+// restore, and retention refusal by name instead of the session-start baseline.
+#[path = "667-676-turn-identity-and-retention.rs"]
+mod turn_identity_and_retention;

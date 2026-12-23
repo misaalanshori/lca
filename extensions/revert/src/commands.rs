@@ -10,7 +10,10 @@
 //! restored to the session-start baseline.
 
 use crate::diff;
-use crate::store::{self, Manifest, ManifestIndex, PathState, RevertFs, Summary};
+use crate::store::{
+    self, LegacyTurns, Manifest, ManifestIndex, PathState, RevertFs, Summary, TurnIdentity,
+    TurnLookup,
+};
 
 /// Option label: revert the most recent recorded turn checkpoint.
 pub const MODE_LATEST: &str = "Revert the latest turn";
@@ -238,19 +241,60 @@ pub fn revert_latest(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<Stri
     Ok(describe(&summary, "the state before the latest turn"))
 }
 
-/// Revert the workspace to the code state before turn `turn`: the turn's `pre`
-/// snapshot when that turn recorded a checkpoint, else the nearest earlier
-/// checkpoint's `end`, else the session-start baseline.
-///
-/// # Errors
-///
-/// A missing baseline/checkpoint, a malformed store file, or a refused
-/// path/blob.
-pub fn revert_to_turn(
+/// What the user asked to restore before: a branch-local ordinal (the
+/// compatibility spelling) or a session-log record id (what `/tree` passes).
+enum RestoreTarget<'a> {
+    Ordinal(u32),
+    Record(&'a str),
+}
+
+/// A resolved restore point: the snapshot to bring the workspace to, and the
+/// branch-local turn number the notice names.
+struct Resolution {
+    snapshot: Manifest,
+    turn: u32,
+}
+
+fn retention_refusal(turn: u32) -> String {
+    format!(
+        "checkpoint for turn {turn} is no longer retained (keeps the last {} turns); nothing restored",
+        store::MAX_CHECKPOINTS
+    )
+}
+
+fn resolution_from_hash(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    hash: &str,
+    turn: u32,
+) -> Result<Resolution, String> {
+    Ok(Resolution {
+        snapshot: store::read_snapshot(fs, session_id, hash)?,
+        turn,
+    })
+}
+
+fn baseline_resolution(
     fs: &dyn RevertFs,
     session_id: Option<&str>,
     turn: u32,
-) -> Result<String, String> {
+) -> Result<Resolution, String> {
+    match store::start_snapshot(fs, session_id)? {
+        Some((_, snapshot)) => Ok(Resolution { snapshot, turn }),
+        None => Err(format!(
+            "no baseline or recorded turn checkpoint to restore to before turn {turn}"
+        )),
+    }
+}
+
+/// The old linear-store resolver: exact `turn`/`seq` checkpoint, else the
+/// nearest earlier checkpoint's end, else the session-start baseline only when
+/// retention has never pruned a checkpoint (gh #676).
+fn choose_legacy_snapshot(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    turn: u32,
+) -> Result<Resolution, String> {
     if turn == 0 {
         return Err("turn numbers start at 1; nothing restored".to_string());
     }
@@ -266,27 +310,259 @@ pub fn revert_to_turn(
                 .max_by_key(|checkpoint| checkpoint.turn_number())
                 .map(|checkpoint| checkpoint.end.as_str())
         });
-    let snapshot = match before {
-        Some(hash) => store::read_snapshot(fs, session_id, hash)?,
-        None => match store::start_snapshot(fs, session_id)? {
-            Some((_, baseline)) => baseline,
-            None => {
-                return Err(format!(
-                    "no baseline or recorded turn checkpoint to restore to before turn {turn}"
-                ));
+    if let Some(hash) = before {
+        return resolution_from_hash(fs, session_id, hash, turn);
+    }
+    if turn > 1 && store::retention(fs, session_id)?.pruned_count > 0 {
+        return Err(retention_refusal(turn));
+    }
+    baseline_resolution(fs, session_id, turn)
+}
+
+/// Resolve a stable `turn_record_id` against the active branch (gh #667).
+/// Checkpoints from abandoned branches are filtered through the same host
+/// resolver `/tree` uses, and an evicted target refuses by name (gh #676)
+/// rather than falling back to the session-start baseline.
+fn choose_identity_snapshot(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    identity: &TurnIdentity,
+    turns: &dyn TurnLookup,
+) -> Result<Resolution, String> {
+    if identity.number == 0 {
+        return Err("turn numbers start at 1; nothing restored".to_string());
+    }
+    let checkpoints = store::checkpoints(fs, session_id)?;
+    if !checkpoints
+        .iter()
+        .any(|checkpoint| checkpoint.turn_record_id.is_some())
+    {
+        // A pure legacy store (all checkpoint files predate gh #667): keep
+        // the old linear `seq`/`turn` resolution, now with the retention
+        // refusal guard above.
+        return choose_legacy_snapshot(fs, session_id, identity.number);
+    }
+    if let Some(checkpoint) = checkpoints
+        .iter()
+        .filter(|checkpoint| {
+            checkpoint.turn_record_id.as_deref() == Some(identity.record_id.as_str())
+        })
+        .max_by_key(|checkpoint| checkpoint.seq)
+    {
+        return resolution_from_hash(fs, session_id, &checkpoint.pre, identity.number);
+    }
+    // No exact checkpoint: find the nearest earlier surviving checkpoint on
+    // the same active branch. `turns.of_record` rejects every abandoned
+    // branch's record id, and the shared resolver is the same one `/tree`'s
+    // row numbering reads.
+    let mut earlier: Option<(u32, &store::Checkpoint)> = None;
+    for checkpoint in &checkpoints {
+        let Some(record_id) = checkpoint.turn_record_id.as_deref() else {
+            continue;
+        };
+        let Some(active) = turns.of_record(record_id) else {
+            continue;
+        };
+        if active.record_id != record_id || active.number >= identity.number {
+            continue;
+        }
+        if earlier.is_none_or(|(number, _)| active.number > number) {
+            earlier = Some((active.number, checkpoint));
+        }
+    }
+    if let Some((_, checkpoint)) = earlier {
+        // Pruning removes the oldest sequences (FIFO). Since this earlier
+        // checkpoint survived, every checkpoint written after it survived
+        // too, so no evicted checkpoint can lie between it and the target:
+        // the missing exact checkpoint means the target turn changed nothing.
+        return resolution_from_hash(fs, session_id, &checkpoint.end, identity.number);
+    }
+    if identity.number <= 1 {
+        return baseline_resolution(fs, session_id, identity.number);
+    }
+    if store::retention(fs, session_id)?.pruned_count == 0 {
+        // No checkpoint was ever pruned and no earlier active-branch turn
+        // recorded one: the store proves nothing changed before the target,
+        // so the session-start baseline is the honest pre-state.
+        return baseline_resolution(fs, session_id, identity.number);
+    }
+    Err(retention_refusal(identity.number))
+}
+
+fn resolve_snapshot(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    target: RestoreTarget<'_>,
+    turns: &dyn TurnLookup,
+) -> Result<Resolution, String> {
+    match target {
+        RestoreTarget::Ordinal(turn) => {
+            if turn == 0 {
+                return Err("turn numbers start at 1; nothing restored".to_string());
             }
-        },
-    };
+            if turns.available() {
+                match turns.at(turn) {
+                    Some(identity) => choose_identity_snapshot(fs, session_id, &identity, turns),
+                    None => {
+                        // A host without an active-branch source (or an older
+                        // pure-legacy checkpoint store) still answers the old
+                        // ordinal spelling. Once any checkpoint carries a
+                        // record id, a missing branch turn is refused rather
+                        // than falling back across branches.
+                        let all_legacy = store::checkpoints(fs, session_id)?
+                            .iter()
+                            .all(|checkpoint| checkpoint.turn_record_id.is_none());
+                        if all_legacy {
+                            choose_legacy_snapshot(fs, session_id, turn)
+                        } else {
+                            Err(format!(
+                                "turn {turn} is not on the active branch; nothing restored"
+                            ))
+                        }
+                    }
+                }
+            } else {
+                choose_legacy_snapshot(fs, session_id, turn)
+            }
+        }
+        RestoreTarget::Record(record_id) => {
+            if record_id.trim().is_empty() {
+                return Err("a turn record id must not be empty; nothing restored".to_string());
+            }
+            if turns.available() {
+                let Some(identity) = turns.of_record(record_id) else {
+                    return Err(format!(
+                        "no turn on the active branch contains record `{record_id}`; nothing restored"
+                    ));
+                };
+                choose_identity_snapshot(fs, session_id, &identity, turns)
+            } else {
+                let checkpoints = store::checkpoints(fs, session_id)?;
+                let Some(checkpoint) = checkpoints
+                    .iter()
+                    .find(|checkpoint| checkpoint.turn_record_id.as_deref() == Some(record_id))
+                else {
+                    return Err(format!(
+                        "no recorded checkpoint for turn record `{record_id}`; nothing restored"
+                    ));
+                };
+                resolution_from_hash(fs, session_id, &checkpoint.pre, checkpoint.turn_number())
+            }
+        }
+    }
+}
+
+fn restore_resolved(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    resolution: Resolution,
+) -> Result<String, String> {
     let current = store::scan_workspace(fs)?;
-    let changed = store::changed_paths(&snapshot, &current.manifest);
+    let changed = store::changed_paths(&resolution.snapshot, &current.manifest);
     if changed.is_empty() {
         return Ok(format!(
-            "nothing to revert to turn {turn}: the workspace already matches the code state before that turn"
+            "nothing to revert to turn {}: the workspace already matches the code state before that turn",
+            resolution.turn
         ));
     }
-    let actions = store::plan_restore(fs, session_id, &snapshot, &changed)?;
+    let actions = store::plan_restore(fs, session_id, &resolution.snapshot, &changed)?;
     let summary = store::apply_plan(fs, &actions)?;
-    Ok(describe(&summary, &format!("the state before turn {turn}")))
+    Ok(describe(
+        &summary,
+        &format!("the state before turn {}", resolution.turn),
+    ))
+}
+
+/// Revert to the code state before `turn`, resolving through the active-branch
+/// turn source when the host installed one (gh #667).
+///
+/// # Errors
+///
+/// A missing baseline/checkpoint, a retention refusal naming the turn, a
+/// malformed store file, or a refused path/blob.
+pub fn revert_to_turn_with(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    turn: u32,
+    turns: &dyn TurnLookup,
+) -> Result<String, String> {
+    let resolution = resolve_snapshot(fs, session_id, RestoreTarget::Ordinal(turn), turns)?;
+    restore_resolved(fs, session_id, resolution)
+}
+
+/// Compatibility spelling: `to-turn N` on a legacy/no-source host keeps the
+/// old linear checkpoints-by-ordinal resolution.
+///
+/// # Errors
+///
+/// A missing baseline/checkpoint, a retention refusal, or a refused path/blob.
+pub fn revert_to_turn(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    turn: u32,
+) -> Result<String, String> {
+    revert_to_turn_with(fs, session_id, turn, &LegacyTurns)
+}
+
+/// Revert to the code state before the turn containing `record_id` on the
+/// active branch (`/tree`'s stable identity path, gh #667).
+///
+/// # Errors
+///
+/// A record not on the active branch, a missing/evicted checkpoint (named), a
+/// malformed store file, or a refused path/blob.
+pub fn revert_to_record_with(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    record_id: &str,
+    turns: &dyn TurnLookup,
+) -> Result<String, String> {
+    let resolution = resolve_snapshot(fs, session_id, RestoreTarget::Record(record_id), turns)?;
+    restore_resolved(fs, session_id, resolution)
+}
+
+/// Whether a restore target is available right now, for `/tree`'s dialog copy
+/// (gh #676). Returns an `available`/`unavailable` sentence; never mutates the
+/// workspace.
+///
+/// # Errors
+///
+/// Only malformed `checkpoint-status` arguments (never a store refusal, which
+/// is reported as `unavailable`).
+pub fn checkpoint_status(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    argument: &str,
+    turns: &dyn TurnLookup,
+) -> Result<String, String> {
+    let mut words = argument.split_whitespace();
+    let kind = words.next().unwrap_or("");
+    let raw = words.next().unwrap_or("");
+    if raw.is_empty() || words.next().is_some() {
+        return Err(
+            "usage: /revert checkpoint-status to-turn <N> | to-turn-record <ID>".to_string(),
+        );
+    }
+    let target = match kind {
+        "to-turn" => {
+            let turn: u32 = raw.parse().map_err(|_| {
+                format!(
+                    "`{raw}` is not a turn number; usage: /revert checkpoint-status to-turn <N>"
+                )
+            })?;
+            RestoreTarget::Ordinal(turn)
+        }
+        "to-turn-record" => RestoreTarget::Record(raw),
+        _ => {
+            return Err(
+                "usage: /revert checkpoint-status to-turn <N> | to-turn-record <ID>".to_string(),
+            );
+        }
+    };
+    match resolve_snapshot(fs, session_id, target, turns) {
+        Ok(resolution) => Ok(format!("checkpoint available for turn {}", resolution.turn)),
+        Err(reason) => Ok(format!("checkpoint unavailable: {reason}")),
+    }
 }
 
 /// Revert every tracked change since the session-start baseline.
@@ -381,12 +657,59 @@ fn interactive(
     }
 }
 
-/// Run the extension's one command leaf.
+/// Run the extension's one command leaf with a host active-branch resolver
+/// (gh #667). `to-turn N` resolves `N` through the same branch-local numbering
+/// `/tree` shows; `to-turn-record <ID>` takes a row's record id directly.
 ///
-/// Arguments: empty opens the selection modal; `diff` shows the unified diff;
-/// `latest` and `start` perform the two non-interactive restores; `to-turn N`
-/// restores the state before turn N (usable from the CLI verb and from tests).
-/// Anything else is refused with the usage.
+/// # Errors
+///
+/// A named refusal from a store operation, a dialog, or the arguments.
+pub fn run_command_with_turns(
+    fs: &dyn RevertFs,
+    dialogs: &mut dyn RevertDialogs,
+    session_id: Option<&str>,
+    argument: &str,
+    turns: &dyn TurnLookup,
+) -> Result<String, String> {
+    let mut words = argument.split_whitespace();
+    let head = words.next().unwrap_or("");
+    let usage = "usage: /revert [latest | start | to-turn <N> | to-turn-record <ID>] (no argument opens the selection modal)";
+    match head {
+        "diff" => diff_output(fs, session_id),
+        "" => interactive(fs, dialogs, session_id),
+        "latest" if words.next().is_none() => revert_latest(fs, session_id),
+        "start" if words.next().is_none() => revert_since_start(fs, session_id),
+        "to-turn" => {
+            let Some(raw) = words.next() else {
+                return Err(usage.to_string());
+            };
+            if words.next().is_some() {
+                return Err(usage.to_string());
+            }
+            let turn: u32 = raw
+                .parse()
+                .map_err(|_| format!("`{raw}` is not a turn number; usage: /revert to-turn <N>"))?;
+            revert_to_turn_with(fs, session_id, turn, turns)
+        }
+        "to-turn-record" => {
+            let Some(record_id) = words.next() else {
+                return Err(usage.to_string());
+            };
+            if words.next().is_some() {
+                return Err(usage.to_string());
+            }
+            revert_to_record_with(fs, session_id, record_id, turns)
+        }
+        "checkpoint-status" => {
+            let rest: Vec<&str> = words.collect();
+            checkpoint_status(fs, session_id, &rest.join(" "), turns)
+        }
+        other => Err(format!("unknown argument `{other}`; {usage}")),
+    }
+}
+
+/// Run the extension's one command leaf on a legacy/no-source host (the old
+/// linear `seq`/`turn` behaviour for unit rows and older callers).
 ///
 /// # Errors
 ///
@@ -397,33 +720,5 @@ pub fn run_command(
     session_id: Option<&str>,
     argument: &str,
 ) -> Result<String, String> {
-    let mut words = argument.split_whitespace();
-    let head = words.next().unwrap_or("");
-    match head {
-        "diff" => diff_output(fs, session_id),
-        "" => interactive(fs, dialogs, session_id),
-        "latest" if words.next().is_none() => revert_latest(fs, session_id),
-        "start" if words.next().is_none() => revert_since_start(fs, session_id),
-        "to-turn" => {
-            let Some(raw) = words.next() else {
-                return Err(
-                    "usage: /revert [latest | start | to-turn <N>] (no argument opens the selection modal)"
-                        .to_string(),
-                );
-            };
-            if words.next().is_some() {
-                return Err(
-                    "usage: /revert [latest | start | to-turn <N>] (no argument opens the selection modal)"
-                        .to_string(),
-                );
-            }
-            let turn: u32 = raw
-                .parse()
-                .map_err(|_| format!("`{raw}` is not a turn number; usage: /revert to-turn <N>"))?;
-            revert_to_turn(fs, session_id, turn)
-        }
-        other => Err(format!(
-            "unknown argument `{other}`; usage: /revert [latest | start | to-turn <N>] (no argument opens the selection modal)"
-        )),
-    }
+    run_command_with_turns(fs, dialogs, session_id, argument, &LegacyTurns)
 }

@@ -43,7 +43,9 @@ pub use registry::{
     OPT_IN_BUILTINS, accept_pre_turn_override, canonical_builtin,
 };
 pub use turn::{catalog_context_window, effective_context_window};
-pub use turns::{StoreTurns, recent_turns};
+pub use turns::{
+    StoreTurns, recent_turns, turn_identities, turn_identity_at, turn_identity_of_record,
+};
 pub use ui_state::StoreUiState;
 // The turn types live in the protocol layer so the interface and the
 // embedding SDK can render them without depending on this crate.

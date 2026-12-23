@@ -520,6 +520,20 @@ fn retention_keeps_the_last_checkpoints_and_prunes_the_rest() {
         snaps.len() <= store::MAX_CHECKPOINTS * 2 + 2,
         "old snapshots were pruned: {snaps:?}"
     );
+    let retention_files: Vec<String> = fs
+        .private_files()
+        .into_iter()
+        .filter(|path| path.ends_with("/retention.json"))
+        .collect();
+    assert_eq!(retention_files.len(), 1, "{retention_files:?}");
+    let retention_bytes = fs.read("private", &retention_files[0]).unwrap().unwrap();
+    assert!(
+        retention_bytes.len() < 64,
+        "retention metadata is one fixed-size scalar: {} bytes",
+        retention_bytes.len()
+    );
+    let retention = store::retention(&fs, Some("s1")).unwrap();
+    assert_eq!(retention.pruned_count, 3);
 }
 
 // Verifies: gh #224 - text edge cases: unterminated final lines keep their
@@ -755,5 +769,354 @@ fn checkpoints_record_their_turn_number_and_older_checkpoints_still_read() {
         store::begin_turn(&old, &old_state, Some("s1")),
         2,
         "a fresh state counter seeds from the old checkpoint's seq"
+    );
+}
+
+/// Scripted active-branch resolver for the gh #667/#676 rows.
+struct TestTurns {
+    turns: Vec<store::TurnIdentity>,
+    aliases: BTreeMap<String, usize>,
+}
+
+impl TestTurns {
+    fn new(entries: &[(&str, u32)]) -> Self {
+        TestTurns {
+            turns: entries
+                .iter()
+                .map(|(id, number)| store::TurnIdentity {
+                    number: *number,
+                    record_id: (*id).to_string(),
+                })
+                .collect(),
+            aliases: BTreeMap::new(),
+        }
+    }
+
+    fn alias(mut self, record_id: &str, turn_record_id: &str) -> Self {
+        if let Some(index) = self
+            .turns
+            .iter()
+            .position(|identity| identity.record_id == turn_record_id)
+        {
+            self.aliases.insert(record_id.to_string(), index);
+        }
+        self
+    }
+}
+
+impl store::TurnLookup for TestTurns {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn current(&self) -> Option<store::TurnIdentity> {
+        self.turns.last().cloned()
+    }
+
+    fn at(&self, number: u32) -> Option<store::TurnIdentity> {
+        self.turns
+            .iter()
+            .find(|identity| identity.number == number)
+            .cloned()
+    }
+
+    fn of_record(&self, record_id: &str) -> Option<store::TurnIdentity> {
+        if let Some(index) = self.aliases.get(record_id) {
+            return self.turns.get(*index).cloned();
+        }
+        self.turns
+            .iter()
+            .find(|identity| identity.record_id == record_id)
+            .cloned()
+    }
+}
+
+/// Start one named turn through the record-id pre-turn marker.
+fn start_named_turn(fs: &MemFs, session: &str, record_id: &str, number: u32) {
+    store::take_pre_turn_for_turn(fs, Some(session), number, Some(record_id)).unwrap();
+}
+
+// Verifies: gh #667 - after branching at turn 2 and continuing as 3', restoring
+// turn 3' uses 3''s own pre-state (not the abandoned turn 3's pre-state or its
+// old turn 2 end), the notice names the branch-local turn, and an abandoned
+// record id is refused by name on the active branch.
+#[test]
+fn a_branch_local_turn_restore_uses_that_branchs_pre_state_not_an_abandoned_checkpoint() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "v0\n");
+    fs.ws("keep.txt", "keep\n");
+    start_named_turn(&fs, "s1", "r1", 1);
+    fs.ws("a.txt", "v1\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    start_named_turn(&fs, "s1", "r2", 2);
+    fs.ws("a.txt", "v2\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    start_named_turn(&fs, "s1", "r3", 3);
+    fs.ws("a.txt", "v3\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+
+    // Branch back at turn 2 keeping the files (workspace stays at v3), then
+    // continue with turn 3' (branch-local number 3, new record id r3b).
+    let turns = TestTurns::new(&[("r1", 1), ("r2", 2), ("r3b", 3)]).alias("assistant-3b", "r3b");
+    start_named_turn(&fs, "s1", "r3b", 3);
+    fs.ws("a.txt", "v3b\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    let checkpoint = store::checkpoints(&fs, Some("s1"))
+        .unwrap()
+        .into_iter()
+        .find(|checkpoint| checkpoint.seq == 4)
+        .expect("turn 3' checkpoint");
+    assert_eq!(checkpoint.turn_record_id.as_deref(), Some("r3b"));
+    assert_eq!(checkpoint.turn, Some(3), "branch-local turn number");
+
+    let out = commands::revert_to_turn_with(&fs, Some("s1"), 3, &turns).unwrap();
+    assert_eq!(
+        fs.ws_text("a.txt").as_deref(),
+        Some("v3\n"),
+        "3' pre-state is v3, not abandoned turn 3's pre v2"
+    );
+    assert_eq!(fs.ws_text("keep.txt").as_deref(), Some("keep\n"));
+    assert!(
+        out.contains("the state before turn 3") && out.contains("reverted 1 file(s)"),
+        "the notice names branch-local turn 3: {out}"
+    );
+
+    // The selected row can be a non-user row: its record id resolves to the
+    // containing user turn on the active branch.
+    fs.ws("a.txt", "v3b\n");
+    let out = commands::revert_to_record_with(&fs, Some("s1"), "assistant-3b", &turns).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v3\n"), "{out}");
+    assert!(out.contains("the state before turn 3"), "{out}");
+
+    // An abandoned branch's record id is not on the active branch and is
+    // refused without touching the workspace.
+    fs.ws("a.txt", "current\n");
+    let error = commands::revert_to_record_with(&fs, Some("s1"), "r3", &turns).unwrap_err();
+    assert!(
+        error.contains("active branch") && error.contains("r3"),
+        "abandoned record is refused by name: {error}"
+    );
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("current\n"));
+
+    // A missing turn number refuses by name with the number the user asked
+    // for, never a panic or a stock "no baseline".
+    let error = commands::revert_to_turn_with(&fs, Some("s1"), 99, &turns).unwrap_err();
+    assert!(
+        error.contains("turn 99") && error.contains("active branch"),
+        "{error}"
+    );
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("current\n"));
+}
+
+// Verifies: gh #667 - switching A -> B -> A restores each turn's own pre-state,
+// and continuing on A (branch-local turn 4) does not perturb B's turn 3.
+#[test]
+fn a_branch_switch_round_trip_restores_each_turns_own_pre_state() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "v0\n");
+    for (id, number, value) in [("r1", 1, "v1\n"), ("r2", 2, "v2\n"), ("r3", 3, "v3\n")] {
+        start_named_turn(&fs, "s1", id, number);
+        fs.ws("a.txt", value);
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    }
+    // Branch A -> B at turn 2 (keep files v3), then B's turn 3' changes a.
+    let turns_b = TestTurns::new(&[("r1", 1), ("r2", 2), ("r3b", 3)]);
+    start_named_turn(&fs, "s1", "r3b", 3);
+    fs.ws("a.txt", "v3b\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    // Branch B -> A at turn 3 (keep files v3b), then continue A's turn 4.
+    let turns_a = TestTurns::new(&[("r1", 1), ("r2", 2), ("r3", 3), ("r4", 4)]);
+    start_named_turn(&fs, "s1", "r4", 4);
+    fs.ws("a.txt", "v4\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+
+    // Restore A's turn 3 -> v2, B's turn 3' -> v3, A's turn 4 -> v3b.
+    let out = commands::revert_to_turn_with(&fs, Some("s1"), 3, &turns_a).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v2\n"), "{out}");
+    let out = commands::revert_to_turn_with(&fs, Some("s1"), 3, &turns_b).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v3\n"), "{out}");
+    let out = commands::revert_to_turn_with(&fs, Some("s1"), 4, &turns_a).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v3b\n"), "{out}");
+}
+
+// Verifies: gh #676 - with >8 file-changing turns, turn 1 still restores the
+// session-start baseline while an evicted later turn refuses by name naming
+// retention (the last 8 turns) and leaves the workspace byte-identical.
+#[test]
+fn an_evicted_checkpoint_restore_refuses_by_name_naming_retention_and_leaves_the_workspace_untouched()
+ {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "v0\n");
+    let total = store::MAX_CHECKPOINTS + 3;
+    let mut entries: Vec<(String, u32)> = Vec::new();
+    for step in 1..=total {
+        let record_id = format!("r{step}");
+        entries.push((record_id.clone(), step as u32));
+        start_named_turn(&fs, "s1", &record_id, step as u32);
+        fs.ws("a.txt", &format!("v{step}\n"));
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    }
+    let turns_pairs: Vec<(&str, u32)> = entries
+        .iter()
+        .map(|(id, number)| (id.as_str(), *number))
+        .collect();
+    let turns = TestTurns::new(&turns_pairs);
+    assert_eq!(store::retention(&fs, Some("s1")).unwrap().pruned_count, 3);
+
+    // Turn 1 is still the session-start baseline even after its checkpoint was
+    // evicted.
+    let out = commands::revert_to_turn_with(&fs, Some("s1"), 1, &turns).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v0\n"), "{out}");
+    assert!(out.contains("the state before turn 1"), "{out}");
+
+    // An evicted later turn refuses by name and leaves bytes untouched.
+    fs.ws("a.txt", "keep-me\n");
+    let before = fs.ws_text("a.txt");
+    for target in [2u32, 3] {
+        let error = commands::revert_to_turn_with(&fs, Some("s1"), target, &turns).unwrap_err();
+        assert!(
+            error.contains(&format!("turn {target}"))
+                && error.contains("no longer retained")
+                && error.contains("keeps the last 8 turns"),
+            "retention refusal names the turn and limit: {error}"
+        );
+        assert_eq!(fs.ws_text("a.txt"), before, "workspace unchanged");
+        assert!(
+            !error.contains("the state before"),
+            "no success copy: {error}"
+        );
+    }
+    let error = commands::run_command_with_turns(
+        &fs,
+        &mut ScriptDialogs::default(),
+        Some("s1"),
+        "to-turn 2",
+        &turns,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("turn 2") && error.contains("keeps the last 8 turns"),
+        "{error}"
+    );
+    assert_eq!(fs.ws_text("a.txt"), before);
+}
+
+// Verifies: gh #676 - a no-change turn after the oldest retained checkpoint
+// uses the nearest earlier retained checkpoint's end.
+#[test]
+fn a_no_change_turn_after_the_oldest_retained_checkpoint_still_uses_the_nearest_earlier_end() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "v0\n");
+    for step in 1..=9u32 {
+        let record_id = format!("r{step}");
+        start_named_turn(&fs, "s1", &record_id, step);
+        fs.ws("a.txt", &format!("v{step}\n"));
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    }
+    assert_eq!(store::retention(&fs, Some("s1")).unwrap().pruned_count, 1);
+    // Turn 10 changes nothing: no checkpoint is recorded.
+    start_named_turn(&fs, "s1", "r10", 10);
+    assert_eq!(
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap(),
+        store::PostTurn::Unchanged
+    );
+    // A later user edit is not part of turn 10's pre-state; restoring before
+    // turn 10 must land on turn 9's end (v9), not v0 or the dirty edit.
+    fs.ws("a.txt", "dirty later edit\n");
+    let turns = TestTurns::new(&[
+        ("r1", 1),
+        ("r2", 2),
+        ("r3", 3),
+        ("r4", 4),
+        ("r5", 5),
+        ("r6", 6),
+        ("r7", 7),
+        ("r8", 8),
+        ("r9", 9),
+        ("r10", 10),
+    ]);
+    let out = commands::revert_to_turn_with(&fs, Some("s1"), 10, &turns).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("v9\n"), "{out}");
+    assert!(out.contains("the state before turn 10"), "{out}");
+}
+
+// Verifies: gh #676 - restoring turn 1 always uses the session-start baseline,
+// including after retention has evicted its checkpoint.
+#[test]
+fn a_first_turn_restore_still_uses_the_session_start_baseline() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "start\n");
+    let total = store::MAX_CHECKPOINTS + 2;
+    let mut entries: Vec<(String, u32)> = Vec::new();
+    for step in 1..=total {
+        let record_id = format!("r{step}");
+        entries.push((record_id.clone(), step as u32));
+        start_named_turn(&fs, "s1", &record_id, step as u32);
+        fs.ws("a.txt", &format!("step-{step}\n"));
+        store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    }
+    let pairs: Vec<(&str, u32)> = entries
+        .iter()
+        .map(|(id, number)| (id.as_str(), *number))
+        .collect();
+    let turns = TestTurns::new(&pairs);
+    let out = commands::revert_to_turn_with(&fs, Some("s1"), 1, &turns).unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("start\n"), "{out}");
+    assert!(out.contains("the state before turn 1"), "{out}");
+}
+
+// Verifies: gh #667/#676 - legacy checkpoints without a turn record id still
+// read and restore by seq/turn, old checkpoint files remain valid, and reading
+// or restoring leaves no orphaned checkpoint files behind.
+#[test]
+fn legacy_checkpoints_without_a_turn_record_id_restore_by_seq_and_turn() {
+    let fs = MemFs::new();
+    fs.ws("a.txt", "old0\n");
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws("a.txt", "old1\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+    store::take_pre_turn(&fs, Some("s1")).unwrap();
+    fs.ws("a.txt", "old2\n");
+    store::take_post_turn(&fs, Some("s1"), "ok").unwrap();
+
+    let before: Vec<String> = fs
+        .private_files()
+        .into_iter()
+        .filter(|path| path.contains("/ckpt/"))
+        .collect();
+    assert_eq!(before.len(), 2);
+    let first_path = before
+        .iter()
+        .find(|path| path.ends_with("0001.json"))
+        .expect("first checkpoint file");
+    let raw = fs.read("private", first_path).unwrap().unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    value.as_object_mut().unwrap().remove("turn_record_id");
+    value.as_object_mut().unwrap().remove("turn");
+    let stripped = serde_json::to_vec(&value).unwrap();
+    fs.write("private", first_path, &stripped).unwrap();
+    let parsed = store::checkpoints(&fs, Some("s1")).unwrap();
+    assert_eq!(parsed[0].turn_record_id, None);
+    assert_eq!(parsed[0].turn, None);
+    assert_eq!(parsed[0].turn_number(), 1, "legacy seq fallback");
+
+    let out =
+        commands::run_command(&fs, &mut ScriptDialogs::default(), Some("s1"), "to-turn 1").unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("old0\n"), "{out}");
+    assert!(out.contains("the state before turn 1"), "{out}");
+
+    let out =
+        commands::run_command(&fs, &mut ScriptDialogs::default(), Some("s1"), "to-turn 2").unwrap();
+    assert_eq!(fs.ws_text("a.txt").as_deref(), Some("old1\n"), "{out}");
+    assert!(out.contains("the state before turn 2"), "{out}");
+
+    let after: Vec<String> = fs
+        .private_files()
+        .into_iter()
+        .filter(|path| path.contains("/ckpt/"))
+        .collect();
+    assert_eq!(
+        before, after,
+        "legacy checkpoint files remain, none orphaned"
     );
 }

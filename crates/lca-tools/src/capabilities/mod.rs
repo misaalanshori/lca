@@ -92,7 +92,7 @@ pub use model::{
     MAX_TURN_TEXT, MAX_TURNS, RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES,
     RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES,
     SessionControlSource, SessionInfo, SharedSessionControl, SharedTurns, SharedUiState,
-    TurnMessage, TurnSource, UiStateSource, default_user_agent,
+    TurnIdentity, TurnMessage, TurnSource, UiStateSource, default_user_agent,
 };
 pub(crate) use model::{
     clamp_turn_text, collect_resources, lock, resolve_addrs, resource_relative, resource_under,
@@ -778,6 +778,28 @@ impl Capabilities {
         source
             .write(&self.name, key, value)
             .map_err(CapabilityError::Io)
+    }
+
+    /// The current active-branch turn identity (gh #667). No grant check:
+    /// like the session id, naming the turn one is already inside needs no
+    /// consent. A host with no turn source answers `None`.
+    pub fn current_turn_identity(&self) -> Option<TurnIdentity> {
+        let source = lock(&self.turns).clone()?;
+        source.current_turn()
+    }
+
+    /// The 1-based active-branch turn `turn` (gh #667), resolved by the same
+    /// source `/tree` reads; `None` for an unknown turn or no source.
+    pub fn turn_identity_at(&self, turn: u32) -> Option<TurnIdentity> {
+        let source = lock(&self.turns).clone()?;
+        source.turn_at(turn)
+    }
+
+    /// The active-branch turn containing `record_id` (gh #667); `None` when
+    /// the record is on an abandoned branch or no source is installed.
+    pub fn turn_identity_of_record(&self, record_id: &str) -> Option<TurnIdentity> {
+        let source = lock(&self.turns).clone()?;
+        source.turn_of_record(record_id)
     }
 
     /// The session's most recent display turns (gh #354, ADR-0052), clamped to

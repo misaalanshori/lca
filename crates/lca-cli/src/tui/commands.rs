@@ -300,22 +300,6 @@ impl Ui {
         name: &str,
         argument: &str,
     ) -> Vec<CommandEffect> {
-        // Gh #354 (ADR-0052): the session-turn feed a command guest may read
-        // through `lca:host/session-turns`. Installed here - the one seam every
-        // slash command passes - because the feed is a property of the
-        // *session*, not of the turn: a command runs between turns, where the
-        // loop's per-turn installs (`tools_view`, the nested backend) have
-        // already been cleared. The source reads the live session cell, so
-        // `/resume`, `/tabs` and a fork all feed from wherever the reader is
-        // without reinstalling anything.
-        let turns: Arc<dyn std::any::Any + Send + Sync> =
-            Arc::new(lca_tools::SharedTurns(Arc::new(lca_core::StoreTurns::new(
-                self.store.clone(),
-                self.current_session.clone(),
-            ))));
-        for handle in self.registry().handles() {
-            handle.set_turn_source(&turns);
-        }
         // Gh #224 / gh #193: host aliases onto an extension's one command leaf.
         if let Some((full, argument)) = alias_target(name, argument) {
             let argv = lca_tools::prompts::split_args(&argument);

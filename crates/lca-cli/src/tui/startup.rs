@@ -494,10 +494,20 @@ pub(super) fn load_registry(
     let screen_source: Arc<dyn std::any::Any + Send + Sync> = Arc::new(lca_tools::SharedScreen(
         Arc::new(super::screen::CliScreenSource::new(screen.clone())),
     ));
+    // Gh #667: the active-branch turn source. Installed at registry build AND
+    // at `/reload`, so hooks see `current-turn` when they stamp a checkpoint
+    // and commands resolve `turn-at`/`turn-of-record` through the same branch
+    // read `/tree` uses.
+    let turn_source: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(lca_tools::SharedTurns(Arc::new(lca_core::StoreTurns::new(
+            store.clone(),
+            session_cell.clone(),
+        ))));
     for handle in registry.handles() {
         handle.set_ui_state_source(&ui_state);
         handle.set_session_control_source(&session_control_source);
         handle.set_screen_source(&screen_source);
+        handle.set_turn_source(&turn_source);
     }
     (registry, manager, warnings)
 }

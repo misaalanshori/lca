@@ -2,7 +2,9 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #168 slice 2 (below) adds
+The interface changes on this line, newest first: gh #667 (below) adds the
+`turn-identity` record and `current-turn`/`turn-at`/`turn-of-record` to
+`lca:host/session-turns`, gh #168 slice 2 (below) adds
 `state`, `credentials` and `clock` imports to the `serve-http` world, gh #171 slice 6 (below) adds
 the optional `command-argv` companion export (`command-argv-verb` world) so a
 command guest can receive real argv, gh #193 (below) adds the
@@ -28,6 +30,27 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #667: active-branch turn identity on `lca:host/session-turns`
+
+`wit/deps/lca-host/session.wit` adds an additive record and three functions to
+the always-granted `session-turns` interface (imported by `command` and `hooks`):
+
+```wit
+record turn-identity { number: u32, record-id: string }
+current-turn: func() -> option<turn-identity>;
+turn-at: func(number: u32) -> option<turn-identity>;
+turn-of-record: func(record-id: string) -> option<turn-identity>;
+```
+
+`number` is the 1-based branch-local turn and `record-id` the session-log id of
+its non-steer user record, resolved over the active branch only (an abandoned
+branch's record is `none`). The functions are additive host-import additions, so
+every component built against `@0.7.0` keeps loading whether or not it calls
+them; a guest that wants stable turn identities rebuilds (`revert`; the
+`revert` fixture is refreshed). The line stays 0.7, so `lca 0.7.x` keeps
+shipping `abi 0.7`. `docs/capabilities.md`, `docs/extension-authoring.md`,
+`docs/usage.md` and `docs/abi-versioning.md` carry the contract.
 
 ### gh #168 slice 2: `serve-http` gains `state`, `credentials` and `clock`
 `wit/world-serve-http.wit` adds three additive imports:

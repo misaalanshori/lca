@@ -62,7 +62,8 @@ pub use capabilities::{
 /// The session-turn feed a command guest reads (gh #354, ADR-0052).
 pub use capabilities::{
     MAX_FEED_TEXT, MAX_TURN_TEXT, MAX_TURNS, SessionControlSource, SessionInfo, SharedScreen,
-    SharedSessionControl, SharedTurns, SharedUiState, TurnMessage, TurnSource, UiStateSource,
+    SharedSessionControl, SharedTurns, SharedUiState, TurnIdentity, TurnMessage, TurnSource,
+    UiStateSource,
 };
 pub use capabilities::{
     MAX_KEY_BYTES, MAX_SCREEN_LINE_BYTES, MAX_SCREEN_ROWS, MAX_SCREEN_TOTAL_BYTES, ScreenSnapshot,
