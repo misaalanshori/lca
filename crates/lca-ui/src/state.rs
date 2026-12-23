@@ -796,6 +796,10 @@ pub struct UiHooks {
     /// file (gh #397 slice 3). Absent means the manager refuses toggles rather
     /// than pretending one landed.
     pub persist_resource_rule: Option<crate::chat_config::PersistResourceRule>,
+    /// Session ids open in tabs right now (gh #665): the host's inbound HTTP
+    /// mount table reads this set, and Chat keeps it in step with the tab list
+    /// so every open tab's namespace stays routable across switches.
+    pub open_sessions: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
     /// Pre-parse markdown transforms in registration order (gh #12),
     /// collected by the host from native extensions. Empty by default -
     /// no consumer, no rewriting.

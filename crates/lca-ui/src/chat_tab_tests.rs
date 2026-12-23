@@ -51,6 +51,48 @@ fn tabbed_options() -> crate::state::UiOptions {
     opts
 }
 
+// Verifies: gh #665 - Chat keeps the shared open-session set in step with
+// the tab list: seed, open, switch, close and in-place adopt all move it.
+#[test]
+fn tabs_sync_the_shared_open_session_set() {
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    let mut chat = Chat::new(tabbed_options(), Arc::new(KeybindingsManager::new()));
+    let open = chat.world.options.hooks.open_sessions.clone();
+    let ids = |open: &Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>| {
+        open.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&open), vec!["s1".to_string()], "startup seed");
+    chat.open_tab();
+    assert_eq!(
+        ids(&open),
+        vec!["s1".to_string(), "s3".to_string()],
+        "opening a tab adds its session"
+    );
+    chat.select_tab(0);
+    assert_eq!(
+        ids(&open),
+        vec!["s1".to_string(), "s3".to_string()],
+        "switching tabs keeps every open tab mounted"
+    );
+    chat.select_tab(1);
+    chat.switch_or_announce("s9");
+    assert_eq!(
+        ids(&open),
+        vec!["s1".to_string(), "s9".to_string()],
+        "in-place switch replaces this tab's id"
+    );
+    chat.close_tab();
+    assert_eq!(
+        ids(&open),
+        vec!["s1".to_string()],
+        "closing the tab retires its session"
+    );
+}
+
 // Verifies: gh #209 - Ctrl+T mints a tab through the host: two tabs,
 // the bar shows, the new tab is active with a fresh composer.
 #[test]

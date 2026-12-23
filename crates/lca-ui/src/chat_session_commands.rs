@@ -495,6 +495,7 @@ impl Chat {
                             tab.title = title;
                         }
                     }
+                    self.sync_open_sessions();
                     self.say(format!("switched to session {id}"));
                 }
                 None => {

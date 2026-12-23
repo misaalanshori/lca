@@ -188,6 +188,9 @@ pub(crate) struct Ui {
     /// and resumes all land here, so `close` ends each one cleanly
     /// instead of leaving background tabs crash-shaped.
     opened_sessions: Arc<Mutex<Vec<String>>>,
+    /// The session ids open in tabs right now (gh #665): Chat syncs this set
+    /// from its tab list and the inbound HTTP listener mounts each id.
+    open_sessions: Arc<Mutex<std::collections::BTreeSet<String>>>,
     /// Open the session picker instead of a fresh session (gh #110:
     /// bare `-r`), carried into `UiOptions` for the run loop.
     resume_picker: bool,
@@ -784,6 +787,13 @@ impl Ui {
         // superseded.
         let registry_cell: Arc<Mutex<Arc<ExtensionRegistry>>> =
             Arc::new(Mutex::new(registry.clone()));
+        // Gh #665: the open-tab session set the listener mounts. Chat syncs the
+        // same cell from its tab list; the launch session seeds it first.
+        let open_sessions = Arc::new(Mutex::new(std::collections::BTreeSet::from([crate::lock(
+            &current_session,
+        )
+        .id()
+        .to_string()])));
 
         // Gh #363 / ADR-0049: start the inbound HTTP listener. It mounts only
         // the handles that declared `serve-http`, so an ungranted extension has
@@ -791,7 +801,7 @@ impl Ui {
         // start degrades to a notice instead of costing the user their agent.
         let session_http = crate::session_http::start_for_session(
             Arc::clone(&registry_cell),
-            Arc::clone(&current_session),
+            Arc::clone(&open_sessions),
         );
         // The notice names the URL and the port actually bound, never the
         // default: a user told 8080 while the listener is on 8083 has been told
@@ -879,6 +889,7 @@ impl Ui {
                     .id()
                     .to_string(),
             ])),
+            open_sessions,
             resume_picker,
             live: Arc::new(Mutex::new(LiveTarget {
                 name: provider_name,

@@ -168,6 +168,26 @@ impl Default for TabState {
 }
 
 impl Chat {
+    /// Mirror the tab list into the shared open-session set (gh #665): the
+    /// host's HTTP mount table reads this set on every request, so an id in a
+    /// tab is routable and a closed or replaced id is not.
+    pub(crate) fn sync_open_sessions(&self) {
+        let mut open = self
+            .world
+            .options
+            .hooks
+            .open_sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        open.clear();
+        open.extend(
+            self.tabs
+                .iter()
+                .map(|tab| tab.session_id.clone())
+                .filter(|id| !id.is_empty()),
+        );
+    }
+
     /// Snapshot the active tab's composer and scroll point (gh #209).
     pub(crate) fn save_tab(&mut self) {
         let editor = self.editor.text();
@@ -234,6 +254,7 @@ impl Chat {
         self.prev_tab = self.active_tab;
         self.active_tab = self.tabs.len() - 1;
         self.live_tab = self.active_tab;
+        self.sync_open_sessions();
         self.enter_tab_session(&id);
     }
 
@@ -255,6 +276,7 @@ impl Chat {
         self.prev_tab = self.active_tab;
         self.active_tab = index;
         self.live_tab = index;
+        self.sync_open_sessions();
         // Focusing a tab clears its unread marker (gh #462).
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.unread = false;
@@ -401,6 +423,7 @@ impl Chat {
         // The tab being removed cannot keep a live stream: its turn (if any)
         // is already settled, so the stream is only a cached transcript.
         self.tabs.remove(self.active_tab);
+        self.sync_open_sessions();
         let landed = self.prev_tab.min(self.tabs.len() - 1);
         self.active_tab = landed;
         self.live_tab = landed;
@@ -721,6 +744,7 @@ impl Chat {
         self.active_tab = 0;
         self.live_tab = 0;
         self.prev_tab = 0;
+        self.sync_open_sessions();
     }
 }
 

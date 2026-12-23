@@ -18,6 +18,7 @@
 //!   renderer, and it is what the interface displays; nothing here writes the
 //!   token to a file, a session record, or a diagnostic stream.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use lca_protocol::http::ServeHttpNamespace;
@@ -33,9 +34,12 @@ use lca_tools::serve_http::{self, Listener, MountSource, SessionToken};
 #[must_use]
 pub fn start_for_session(
     registry: Arc<Mutex<Arc<lca_core::ExtensionRegistry>>>,
-    session: Arc<Mutex<lca_session::Session>>,
+    open_sessions: Arc<Mutex<BTreeSet<String>>>,
 ) -> SessionHttp {
-    SessionHttp::start(Arc::new(LiveMounts { registry, session }))
+    SessionHttp::start(Arc::new(LiveMounts {
+        registry,
+        sessions: open_sessions,
+    }))
 }
 
 /// The mounts one registry offers one session: every enabled handle that
@@ -52,27 +56,33 @@ pub fn mounts_for(
         .collect()
 }
 
-/// The listener's **live** mount table (gh #626).
+/// The listener's **live** mount table (gh #626, gh #665).
 ///
 /// The listener asks this on every request, so the table is never a snapshot:
-/// `/resume`, `/new` and `/fork` change the session cell, `/reload` swaps the
-/// registry behind the same lock, and `/ext` enable/disable flips
-/// `handles()`' own filter - all visible on the next request, with no refresh
-/// call anyone could forget to make. A disabled extension is therefore
-/// **absent**, and its route answers `404` rather than serving from a stale
-/// mount (which is what a revoked capability reachable over HTTP looked like).
+/// `/reload` swaps the registry behind the same lock, `/ext` enable/disable
+/// flips `handles()`' own filter, and the open-session set follows the tab
+/// list - all visible on the next request, with no refresh call anyone could
+/// forget to make. Every open tab's session id is mounted, so switching tabs
+/// changes which screen is visible without revoking another tab's mirror URL.
+/// A disabled extension or a closed tab is therefore **absent**, and its route
+/// answers `404` rather than serving from a stale mount (which is what a
+/// revoked capability reachable over HTTP looked like).
 pub struct LiveMounts {
     /// The interface's registry cell: `/reload` replaces its contents.
     pub registry: Arc<Mutex<Arc<lca_core::ExtensionRegistry>>>,
-    /// The interface's current-session cell: a switch replaces its contents.
-    pub session: Arc<Mutex<lca_session::Session>>,
+    /// The session ids open in tabs right now (gh #665): Chat keeps this in
+    /// step with its tab list.
+    pub sessions: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl MountSource for LiveMounts {
     fn mounts(&self) -> Vec<Arc<dyn ServeHttpNamespace>> {
         let registry = crate::lock(&self.registry).clone();
-        let session = crate::lock(&self.session).clone();
-        mounts_for(&registry, session.id())
+        let sessions = crate::lock(&self.sessions).clone();
+        sessions
+            .iter()
+            .flat_map(|session| mounts_for(&registry, session))
+            .collect()
     }
 }
 
@@ -457,11 +467,11 @@ mod live_mount_rows {
 
     /// The interface's two cells, as the listener holds them.
     type RegistryCell = Arc<Mutex<Arc<lca_core::ExtensionRegistry>>>;
-    type SessionCell = Arc<Mutex<lca_session::Session>>;
+    type OpenSessions = Arc<Mutex<BTreeSet<String>>>;
 
-    /// A registry cell, a current-session cell, and the session's id - the two
-    /// cells the interface hands the listener.
-    fn cells(handle: Arc<ServingHandle>) -> (RegistryCell, SessionCell, String) {
+    /// A registry cell, an open-session set holding the new session's id, and
+    /// the id - the two cells the interface hands the listener.
+    fn cells(handle: Arc<ServingHandle>) -> (RegistryCell, OpenSessions, String) {
         let root = lca_testkit::scratch_path("lca-626-http");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("mkdir");
@@ -470,9 +480,11 @@ mod live_mount_rows {
         let store = lca_session::SessionStore::new(root.clone());
         let session = store.new_pending(&root, "gh-626");
         let id = session.id().to_string();
+        let mut open = BTreeSet::new();
+        open.insert(id.clone());
         (
             Arc::new(Mutex::new(Arc::new(registry))),
-            Arc::new(Mutex::new(session)),
+            Arc::new(Mutex::new(open)),
             id,
         )
     }
@@ -487,8 +499,8 @@ mod live_mount_rows {
     #[test]
     fn a_disabled_extension_route_is_not_served() {
         let handle = ServingHandle::new("probe");
-        let (registry, session, session_id) = cells(handle);
-        let http = start_for_session(Arc::clone(&registry), session);
+        let (registry, open, session_id) = cells(handle);
+        let http = start_for_session(Arc::clone(&registry), open);
         let listener = http.listener().expect("the listener mounted one handle");
         let addr = listener.bound().addr;
         let token = listener.token().expose().to_string();
@@ -513,19 +525,17 @@ mod live_mount_rows {
         assert_eq!(status, 200, "and enabling it again restores the route");
     }
 
-    // Verifies: gh #626 defect 4 - **a new session's route is served without a
-    // restart.** The mount list carried one session id captured at startup, so
-    // after `/new`, `/resume`, `/fork` or `/clone` the listener answered `404`
-    // for the session the user was in. The source reads the current-session cell
-    // per request, so the new id is served immediately - and the old id stops
-    // being served, which is the ADR-0049 rule that a stale tab 404s rather than
-    // silently reaching another session's extension.
+    // Verifies: gh #665 - **every open tab's route is served, and closing one
+    // retires only that namespace.** The shipped source mounted only the single
+    // current-session cell, so switching tabs 404ed the other tab's open mirror.
+    // The open-session set now feeds `mounts_for` per id, so adding a tab serves
+    // its mount immediately and closing it is the removal that answers 404.
     #[test]
-    fn a_new_session_route_is_served_without_a_restart() {
+    fn an_open_tabs_route_is_served_without_a_restart_and_closing_retires_it() {
         let handle = ServingHandle::new("probe");
-        let (registry, session, first) = cells(handle);
+        let (registry, open, first) = cells(handle);
         let store = lca_session::SessionStore::new(lca_testkit::scratch_path("lca-626-http"));
-        let http = start_for_session(Arc::clone(&registry), Arc::clone(&session));
+        let http = start_for_session(Arc::clone(&registry), Arc::clone(&open));
         let listener = http.listener().expect("the listener mounted one handle");
         let addr = listener.bound().addr;
         let token = listener.token().expose().to_string();
@@ -533,27 +543,30 @@ mod live_mount_rows {
         let (status, body) = get(addr, &format!("/{first}/probe/"), &token);
         assert_eq!(status, 200, "the first session's route works: {body}");
 
-        // A switch, exactly as `/clone` or `/resume` performs it: the same cell,
-        // a different session in it.
         let next = store.new_pending(&lca_testkit::scratch_path("lca-626-http"), "second");
         let second = next.id().to_string();
         assert_ne!(first, second);
-        *crate::lock(&session) = next;
+        crate::lock(&open).insert(second.clone());
 
         let (status, body) = get(addr, &format!("/{second}/probe/"), &token);
         assert_eq!(
             status, 200,
-            "the new session's route is served with no restart: {body}"
+            "the new tab's route is served with no restart: {body}"
         );
         assert!(
             body.starts_with(&second),
             "and it is the new session's mount: {body}"
         );
+        let (status, _) = get(addr, &format!("/{first}/probe/"), &token);
+        assert_eq!(status, 200, "and the first tab stays mounted while open");
 
+        crate::lock(&open).remove(&first);
         let (status, _) = get(addr, &format!("/{first}/probe/"), &token);
         assert_eq!(
             status, 404,
-            "the session we left is no longer served (a stale tab must not reach it)"
+            "the closed tab's session is no longer served (a closed tab must not reach it)"
         );
+        let (status, _) = get(addr, &format!("/{second}/probe/"), &token);
+        assert_eq!(status, 200, "the open tab keeps serving");
     }
 }

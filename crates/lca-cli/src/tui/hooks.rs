@@ -756,6 +756,7 @@ impl Ui {
             },
             // gh #12: the transcript's pre-parse markdown pipeline rides
             // whatever native extensions provide, in registration order.
+            open_sessions: self.open_sessions.clone(),
             markdown_transformers: collect_markdown_transformers(&self.registry().handles()),
             // Gh #408: populated by `Ui::options` from the registry; `hooks()`
             // itself stays pure because persona and other seams call it too.
