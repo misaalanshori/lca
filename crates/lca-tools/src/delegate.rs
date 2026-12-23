@@ -644,7 +644,6 @@ async fn run_worker(
 
 /// Settle one fleet row and return the outcome the parent report uses.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn finish_worker(
     fleet: &SharedFleet,
     worker_id: &str,

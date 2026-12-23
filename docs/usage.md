@@ -567,19 +567,34 @@ keeps streaming, its item in the tab bar pulses `◌`, and when it
 settles it shows an unread `•` until you look at it again. Switching
 back finds the turn exactly where it was.
 
+**Turn-owned state follows the turn's tab, not the visible tab.** A
+background turn's extension hooks, revert checkpoints, `ui-state`
+writes and `session-control.get-session-info` stay pinned to the
+session that started the turn. Slash commands, `!` shell runs, the
+model cycle (`Ctrl+P`/`Ctrl+Shift+P`), picker commits, login switches
+and confirms act on the visible tab's session and then restore the
+background turn's binding. Each tab also owns its delegate fleet, so a
+`delegate` fleet keeps its live rows, child events and completed
+result while you look at another tab; returning shows that tab's rows
+and `Ctrl+O` report again. `/resume` or a `/tree` branch clears only
+the visible idle tab's fleet.
+
 Three things follow from that, and they are deliberate:
 
 - `Ctrl+C` cancels the turn of the tab you are **looking at**. A turn
   running in a background tab is not cancelled by a keystroke you
   cannot see the effect of — switch to that tab first, then `Ctrl+C`.
-- Closing a tab whose own turn is still running refuses and says so:
-  the stream is landing in the row about to disappear, so the work
-  would be lost. Cancel it or switch away first.
+- An **idle** visible tab stays operable while another tab's turn
+  runs: `/fork`, `/clone`, `/jump` and `/resume` create and switch only
+  that tab (created artifacts are always announced with their title/id
+  and how to reach them), `/tree` branches in place, and `Ctrl+W`
+  closes the idle tab. Closing a tab whose **own** turn is running
+  still refuses and says so: its stream is landing in the row about to
+  disappear. Cancel it with `Ctrl+C` or switch away first.
 - Opening a new tab (`Ctrl+T`) also waits for the turn to finish.
-  Creating a session makes it the host's current one, and the running
-  turn is still writing to the one it started in; switching tabs is
-  deferred for exactly that reason, but there is nothing to defer a
-  brand-new session to. Switch tabs to work elsewhere in the meantime.
+  Creating a session makes it the host's current one, and there is no
+  existing session id to defer that binding to. Switch tabs to work
+  elsewhere in the meantime.
 
 ## Change the model or settings
 

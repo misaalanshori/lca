@@ -394,3 +394,8 @@ mod turn_identity_and_retention;
 // command tables, skill loadout and the live display-config cell.
 #[path = "668-669-679-live-reload-and-settings.rs"]
 mod live_reload_and_settings;
+
+// Gh #661 + #672 + #678 + #674 + #670: per-tab session ownership: turn-scoped
+// identity for hooks/ui-state/model changes, fleet per tab, and one switch guard.
+#[path = "661-670-672-674-678-tab-ownership.rs"]
+mod tab_ownership_661;

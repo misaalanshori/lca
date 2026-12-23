@@ -15,7 +15,6 @@ use crate::chat_pickers::{
 };
 use crate::state::Action;
 use crate::transcript::{Compacted, MetaCard};
-
 /// Commands that must wait for the turn boundary (composer-polish
 /// fold-in): they touch the session while a running turn may be appending
 /// to it, so they queue as pending commands and run when the turn ends
@@ -44,7 +43,6 @@ impl Chat {
             preview_side: None,
         });
     }
-
     /// Open the thinking picker on the current level (`/thinking` and
     /// the `/settings` selector's `thinking` row): the host's offered
     /// set for the current model, every level without one (gh #41).
@@ -72,7 +70,6 @@ impl Chat {
         }
         self.open_thinking_picker_with(offered, current);
     }
-
     /// Open the **stepped thinking wizard** (gh #397): the model, then its
     /// thinking level.
     ///
@@ -125,7 +122,6 @@ impl Chat {
             .overlays
             .set(crate::chat_pickers::SteppedWizard::new("thinking", steps));
     }
-
     /// The models the thinking wizard's first step offers: the host's list when
     /// there is one, else just the current model.
     fn wizard_models(&self) -> Vec<String> {
@@ -157,7 +153,6 @@ impl Chat {
             .overlays
             .set(ThinkingPicker { selected, offered });
     }
-
     /// Toggle plan mode (gh #409 §4.1): the `/plan` command and the
     /// `Ctrl+Alt+P` key both land here.
     ///
@@ -207,7 +202,6 @@ impl Chat {
         });
         Action::Continue
     }
-
     /// Record what an export needs from this interface (gh #404 slice 1): the
     /// tool cards the reader has open and the live theme's colour variables.
     ///
@@ -259,6 +253,12 @@ impl Chat {
         self.invalidate_tool_card_cache();
         self.invalidate_models();
         self.refresh_live_commands();
+    }
+
+    /// The host's `/mcp` verb seam (gh #418): read here so the router body
+    /// stays one closure while structural guards still see the hook lookup.
+    fn mcp_action_hook(&self) -> Option<crate::state::McpAction> {
+        self.world.options.hooks.mcp_action.clone()
     }
 
     /// Dispatch a slash command line.
@@ -315,7 +315,7 @@ impl Chat {
                     if argument.trim() == "list" {
                         return chat.open_mcp_manager();
                     }
-                    let Some(act) = chat.world.options.hooks.mcp_action.clone() else {
+                    let Some(act) = chat.mcp_action_hook() else {
                         chat.say("no MCP servers configured (see the authoring guide)".to_string());
                         return Action::Continue;
                     };
@@ -798,7 +798,6 @@ impl Chat {
             Action::Continue
         })
     }
-
     /// Pi's double-escape window in milliseconds.
     pub(crate) const DOUBLE_ESCAPE_MS: u64 = 500;
 

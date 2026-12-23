@@ -7,6 +7,43 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **Per-tab session ownership for background turns, navigation and delegate
+  fleets** (gh #661, #670, #672, #674, #678). Turns now carry their owning
+  session explicitly to the worker and pin it in a per-call thread-local
+  scope that crosses the WASM driver/pool hops; `session-turns`,
+  `session-control.get-session-info`, session-targeted session-control
+  actions, `StoreUiState`, revert checkpoints and other turn-scoped host
+  imports resolve the turn's owner regardless of the visible tab. Slash
+  commands, `!` shell runs, `Ctrl+P`/`Ctrl+Shift+P` model cycles, model and
+  thinking picker commits, login/provider confirms and dialog commands bind
+  the visible tab's session for their own calls and restore the background
+  turn's binding afterwards, so visible-tab commands never redirect a
+  running turn and `Ctrl+P` writes `model-change`/`meta.model` to the visible
+  tab only. One `tab_owns_turn`/`can_switch_tab` guard now governs `/fork`,
+  `/clone`, `/jump`, `/resume`, `/tree` branch replay, tab switching and
+  `Ctrl+W`: an idle visible tab can navigate and close while another tab's
+  turn runs (with the host binding deferred to settle), while the owning tab
+  refuses before any creating hook runs; every created fork/clone/branch
+  announces its title/id and resume path instead of leaving a silent orphan,
+  and closing the idle active tab preserves/reindexes the background owner.
+  Delegate fleets are per-tab (`SessionTab::fleet`; the executor swaps to the
+  owner tab's fleet at turn start, replay no longer clears fleets, and a new
+  turn or session switch clears only that tab's own idle fleet), the footer
+  and `Ctrl+O` report read the visible tab's fleet, and delegate workers
+  accumulate turns/usage/summary/session locally so a missing display row
+  cannot turn a completed worker into `Failed`/`delegate lost its fleet row`.
+  Pinned by `a_background_turns_revert_checkpoint_lands_on_its_own_tab_after_a_tab_switch`,
+  `a_command_in_the_visible_tab_does_not_retarget_a_background_turns_hooks_or_ui_state`,
+  `cycling_the_model_in_the_visible_tab_records_the_change_in_the_visible_tabs_session_log`,
+  `switching_tabs_mid_delegate_keeps_the_fleet_and_a_completed_worker_reports_success`,
+  `a_chained_delegate_continues_across_a_tab_switch_and_reports_both_completed`,
+  `an_idle_visible_tab_can_fork_clone_jump_and_resume_while_a_background_turn_runs`,
+  `the_owning_tab_refuses_fork_clone_jump_resume_without_creating_a_hidden_session`,
+  `ctrl_w_closes_an_idle_active_tab_while_another_tab_runs_and_refuses_the_running_tabs_own_close`,
+  `an_idle_visible_tab_can_clone_and_close_while_a_background_turn_runs`,
+  `a_turn_scoped_ui_state_write_lands_in_the_pinned_session_not_the_visible_cell`,
+  `a_completed_worker_keeps_its_real_outcome_after_its_fleet_row_is_cleared`;
+  docs: `docs/usage.md`, `docs/backlog-state.md`.
 - **One live apply for `/reload`, `/config`, and `/settings`** (gh #668,
   gh #669, gh #679). `/reload` now re-applies the run's `--tools` /
   `--exclude-tools` / `--no-builtin-tools` / `--no-tools` selection and

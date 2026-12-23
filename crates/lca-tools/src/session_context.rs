@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn a_scope_is_per_thread_and_an_empty_id_clears_it() {
         with_session_scope(Some("s-main"), || {
-            let other = std::thread::spawn(|| current_session_scope());
+            let other = std::thread::spawn(current_session_scope);
             assert_eq!(other.join().expect("thread"), None);
             with_session_scope(Some(""), || assert_eq!(current_session_scope(), None));
             assert_eq!(current_session_scope().as_deref(), Some("s-main"));

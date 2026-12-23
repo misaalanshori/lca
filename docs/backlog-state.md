@@ -21,6 +21,15 @@ tree instead of the issue. For each row:
 Issue file:line references were not trusted; every one checked this week had
 moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
+## #661 / #672 / #678 / #674 / #670 — per-tab session ownership (2026-12-23)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| A background turn's owner session is explicit for extension hooks, revert checkpoints, `ui-state`, and `session-control.get-session-info`; visible-tab commands restore the owner binding and never redirect in-flight writes (#661) | done | `a_background_turns_revert_checkpoint_lands_on_its_own_tab_after_a_tab_switch` (`lca-cli` e2e real revert; `regressions`), `a_command_in_the_visible_tab_does_not_retarget_a_background_turns_hooks_or_ui_state`, `a_turn_scoped_ui_state_write_lands_in_the_pinned_session_not_the_visible_cell`, `a_scoped_hook_reports_the_pinned_session_and_queues_targeted_actions` | failed post-turn checkpoint visibility remains a log warning (the context split prevents the failure) |
+| `Ctrl+P`/`Ctrl+Shift+P` cycles the visible tab's model and records `model-change`/`meta.model` in that tab's log only (#672) | done | `cycling_the_model_in_the_visible_tab_records_the_change_in_the_visible_tabs_session_log` (`lca-cli` e2e + `lca-ui`/`regressions`) | — |
+| Delegate fleets are per-tab; switching tabs mid-delegate keeps rows/events and a completed worker reports its real Completed status, summary, turns, usage and session id; chained fleets continue (#674) | done | `switching_tabs_mid_delegate_keeps_the_fleet_and_a_completed_worker_reports_success`, `a_chained_delegate_continues_across_a_tab_switch_and_reports_both_completed` (`lca-cli` e2e), `switching_tabs_mid_delegate_keeps_the_fleet_and_a_completed_worker_reports_success` (`lca-ui`, `regressions`), `a_completed_worker_keeps_its_real_outcome_after_its_fleet_row_is_cleared` (`lca-tools`) | — |
+| One per-tab switch/ownership guard: idle visible tab can fork/clone/jump/resume/branch/close while a background turn runs; owning tab refuses before creating hooks; created artifacts always announced with title/id and reach path (#678, #670) | done | `an_idle_visible_tab_can_fork_clone_jump_and_resume_while_a_background_turn_runs`, `the_owning_tab_refuses_fork_clone_jump_resume_without_creating_a_hidden_session`, `ctrl_w_closes_an_idle_active_tab_while_another_tab_runs_and_refuses_the_running_tabs_own_close` (`lca-ui`, `regressions`), `an_idle_visible_tab_can_clone_and_close_while_a_background_turn_runs` (`lca-cli` e2e) | `/resume` selection from the owning tab still opens the picker and refuses on Enter; opening a new tab mid-turn remains refused by design |
+
 ## #668 / #669 / #679 — one live reload/settings apply (2026-12-23)
 
 | behaviour | state | evidence | what is left |
