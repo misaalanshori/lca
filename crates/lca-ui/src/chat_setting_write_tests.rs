@@ -617,3 +617,35 @@ fn a_wizards_two_steps_restore_their_own_values() {
         "and the second step is back to *its* value"
     );
 }
+
+// Verifies: gh #679 - a **display tunable** applies only after its write lands
+// (the host reloads the live config cell); a failed write says nothing changed,
+// not that the value is "in effect for this session".
+#[test]
+fn a_failed_display_tunable_write_says_nothing_changed() {
+    let (mut chat, _writes) = setting_chat(
+        vec![row("ui.output_pad", "0", "user file", &["1", "0"])],
+        Err("read-only file system".to_string()),
+    );
+    chat.handle_key("\r");
+    assert!(
+        painted_row(&mut chat, "ui.output_pad").contains("= 1"),
+        "the optimistic value paints on the choice frame"
+    );
+    chat.flush_pending_settings();
+    let notice = chat.last_notice().unwrap_or_default();
+    assert!(
+        notice.contains("could not save ui.output_pad = 1")
+            && notice.contains("read-only file system")
+            && notice.contains("nothing changed"),
+        "a failed display-tunable write tells the truth: {notice}"
+    );
+    assert!(
+        !notice.contains("in effect for this session"),
+        "nothing was applied in memory, so the live-session wording must not appear: {notice}"
+    );
+    assert!(
+        painted_row(&mut chat, "ui.output_pad").contains("= 0"),
+        "the row returns to the file's value"
+    );
+}

@@ -389,3 +389,8 @@ mod single_flight_key_is_the_credential;
 // restore, and retention refusal by name instead of the session-start baseline.
 #[path = "667-676-turn-identity-and-retention.rs"]
 mod turn_identity_and_retention;
+
+// Gh #668 + #669 + #679: live reload/settings apply recomposes tools, provider,
+// command tables, skill loadout and the live display-config cell.
+#[path = "668-669-679-live-reload-and-settings.rs"]
+mod live_reload_and_settings;

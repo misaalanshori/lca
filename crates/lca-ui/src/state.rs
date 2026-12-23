@@ -373,6 +373,8 @@ pub struct DisplayTuning {
     pub code_block_indent: String,
     /// Mermaid rendering: `off`, `final`, or `streaming`.
     pub mermaid: String,
+    /// How fenced code blocks are framed (`markdown.codeblock_border`).
+    pub codeblock_border: lca_tui::widgets::markdown::CodeBlockBorder,
     /// How much of the startup header draws (gh #399).
     ///
     /// The three rungs `ui.quiet_startup` already documents, named for what they
@@ -406,6 +408,7 @@ impl Default for DisplayTuning {
             auto_resize_images: true,
             code_block_indent: "  ".to_string(),
             mermaid: "streaming".to_string(),
+            codeblock_border: lca_tui::widgets::markdown::CodeBlockBorder::default(),
             startup_header: StartupHeaderRung::default(),
             startup_version: (String::new(), String::new()),
         }
@@ -537,6 +540,8 @@ pub struct ReloadReport {
 pub struct CommandTable {
     /// Slash commands offered by completion/dispatch.
     pub slash_commands: Vec<String>,
+    /// Commands the host invokes off the interface thread (gh #224).
+    pub dialog_commands: Vec<String>,
     /// Each extension command's typed argument completion, by full name.
     pub command_completions: std::collections::BTreeMap<String, lca_protocol::Completion>,
 }

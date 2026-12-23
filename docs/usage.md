@@ -593,8 +593,10 @@ everyday set:
 - `/resume`, `/name`, `/session` — find and title sessions.
 - `/trust`, `/grants`, `/permissions` — what the project may do (see
   [below](#permission-rules) for how a rule is written and what it matches).
-- `/reload` — re-read settings, extensions, themes, keys (restart for
-  a changed `tui.editor.*` or `tui.input.*` binding; see
+- `/reload` — re-read settings, extensions, prompts, themes, keys, and the
+  run's tool selection, and rebuild the provider/model wiring, commands and
+  skill loadout from the fresh registry/config without restarting (a shell
+  backend or markdown-transformer change still needs a restart; see
   [Configuration](configuration.md#key-bindings)).
 - `/settings`, `/config`, `/theme`, `/fullscreen` — the interface itself.
 - `/attach`, `/paste` — stage an image for the next message. `/paste` follows pi's
@@ -605,6 +607,15 @@ everyday set:
   through the tunnel). The flash is `Copied!` only when the native write verified;
   an OSC-52-only result states that the terminal may have ignored it.
 - `/mcp`, `/ext`, `/skill` — servers, extensions, and skills.
+
+`/reload` composes the same run wiring startup does: it re-applies
+`--tools`/`--exclude-tools`/`--no-builtin-tools`/`--no-tools`, resolves
+the configured provider and model against the fresh registry/config
+(reporting the zero-model state with recovery hints if the provider is
+missing or no longer offers the current model), and refreshes `/help`,
+`/` completion, dialog-capable dispatch, and the next turn's skill
+loadout. `/config` toggling a packaged skill changes the next turn
+immediately; no manual reload is needed.
 
 Skills and extensions add their own `/`-commands to the same menu. A skill is a
 `SKILL.md` directory with an optional four-field header and its instructions below
@@ -1491,7 +1502,14 @@ of a terminal modal. Stdout is protocol-only; logs stay on stderr. See
 ## Adjust the interface
 
 `/settings` edits the user-facing keys with the winning source
-shown per row. `/fullscreen` flips between the scrollback renderer
+shown per row; a display tunable (`ui.autocomplete_max_visible`,
+`ui.output_pad`, `markdown.codeblock_border`, the terminal progress/title/
+notification keys, and the rest of the live display rows) takes effect on
+the next tick without `/reload`, and a successful write updates both the
+row and the merged config the session reads. `ui.color` and `shell.tool`
+are startup-resolved and say so (next session). `/config`'s packaged
+resource toggles refresh the next turn's loadout immediately, and
+`/fullscreen` flips between the scrollback renderer
 (the default: the terminal owns scroll and selection) and the
 alt-screen renderer (the app owns them). The switch keeps the editor
 draft/history, pending queue, and live toasts, maps the scroll position

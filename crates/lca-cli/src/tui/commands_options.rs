@@ -10,6 +10,20 @@ use lca_ui::UiOptions;
 use super::Ui;
 
 impl Ui {
+    /// Commands the interface runs on a worker thread because they may open
+    /// host dialogs (gh #224): the registry's declaration plus host aliases.
+    pub(super) fn dialog_commands(&self) -> Vec<String> {
+        let registry = self.registry();
+        let listed = registry.dialog_commands();
+        let mut dialog_commands = listed.clone();
+        for full in listed {
+            if let Some(alias) = super::commands::dialog_alias(&full) {
+                dialog_commands.push(alias.to_string());
+            }
+        }
+        dialog_commands
+    }
+
     /// The interface's options (S1): the static inputs plus the closure the
     /// interface calls for every slash command.
     pub(super) fn options(self: &Arc<Self>) -> UiOptions {
@@ -33,12 +47,7 @@ impl Ui {
         // Gh #224: the commands the interface must run off its own thread
         // because they may open host dialogs. The registry records the
         // declaration; the `/revert` alias shares the revert command's leaf.
-        let mut dialog_commands = self.registry().dialog_commands();
-        for full in self.registry().dialog_commands() {
-            if let Some(alias) = super::commands::dialog_alias(&full) {
-                dialog_commands.push(alias.to_string());
-            }
-        }
+        let dialog_commands = self.dialog_commands();
         let invoke_command: lca_ui::CommandInvoker =
             // Gh #123: the invoker answers with an **ordered plan**. A guest
             // command's plan is passed through untouched (the registry's table is

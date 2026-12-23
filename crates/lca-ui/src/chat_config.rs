@@ -468,6 +468,9 @@ impl Chat {
         }
         if wrote {
             self.refresh_config_manager();
+            // Gh #669: a resource rule can change a packaged skill's `/skill:`
+            // command and the next turn's loadout, so pull the live lists back.
+            self.refresh_registry_views();
         }
         let mut lines = Vec::with_capacity(failures.len());
         for (failed, reason) in &failures {

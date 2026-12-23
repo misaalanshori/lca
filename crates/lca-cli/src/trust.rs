@@ -76,8 +76,23 @@ pub fn load_config_flags(
     yolo: bool,
     cli: &CliFlags,
 ) -> anyhow::Result<Config> {
+    let user_file = config_file();
+    let user_file = user_file.exists().then_some(user_file);
+    load_config_flags_with_user_file(cwd, grants, headless, yolo, cli, user_file.as_deref())
+}
+
+/// [`load_config_flags`] with an explicit user-file path (the testable half
+/// used by the `/settings` live-cell refresh, gh #679).
+pub(crate) fn load_config_flags_with_user_file(
+    cwd: &Path,
+    grants: &GrantStore,
+    headless: bool,
+    yolo: bool,
+    cli: &CliFlags,
+    user_file: Option<&Path>,
+) -> anyhow::Result<Config> {
     let project_file = cwd.join(".lca").join("config.toml");
-    let user_file = config_file().exists().then(config_file);
+    let user_file = user_file.map(Path::to_path_buf);
     let mut flags: BTreeMap<String, String> = cli.layer();
     if yolo {
         // The flag is the loudest layer (FR-CFG-1's precedence): it beats

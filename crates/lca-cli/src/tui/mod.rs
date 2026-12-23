@@ -540,7 +540,6 @@ impl Ui {
             trusted,
             current_session,
             session_id,
-            provider_name,
             mut initial_head,
             initial_records,
             mut initial_tail,
@@ -675,19 +674,14 @@ impl Ui {
         // user who disables the only provider still has a `/login` to bring
         // one back with. (The registry stays mutable until the two
         // completion-dependent handles are in.)
-        let missing_provider = registry.provider(&provider_name).is_none();
         // The adapter's settings cell is how the host-persisted settings
         // reach `list-models` (ADR-0035). The login flow writes what it
         // persists into this same cell, so `list-models` sees the discovered
         // model list from the one place `complete` already reads it.
         let settings_cell: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
-        let provider: Arc<dyn Provider> = match registry.provider(&provider_name) {
-            Some(handle) => Arc::new(lca_core::ExtensionProvider::new_with_settings(
-                handle.clone(),
-                settings_cell.clone(),
-            )),
-            None => Arc::new(lca_provider::NoProvider::new(provider_name.clone())),
-        };
+        let (provider_name, provider, provider_found) =
+            cells::resolve_provider(&registry, &config, &settings_cell);
+        let missing_provider = !provider_found;
         if missing_provider {
             // The first frame says what is wrong and how to leave this state;
             // the report is the same one the headless path prints. It trails

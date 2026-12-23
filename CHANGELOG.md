@@ -7,6 +7,35 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **One live apply for `/reload`, `/config`, and `/settings`** (gh #668,
+  gh #669, gh #679). `/reload` now re-applies the run's `--tools` /
+  `--exclude-tools` / `--no-builtin-tools` / `--no-tools` selection and
+  re-resolves the configured provider and model against the fresh registry and
+  config, rebuilding the live provider adapter, name, label, identity, agent
+  config and compaction backend; an absent provider or a provider that no longer
+  offers the current model reports the zero-model state with recovery hints,
+  and the reload notice names the provider/model move or its unchanged value.
+  Chat's copied command tables (`slash_commands`, `dialog_commands`,
+  `command_completions`) and autocomplete provider refresh on every registry or
+  config change, and `/config` packaged-skill toggles refresh the next turn's
+  skill roots/system prompt live without `/reload`. Every `/settings` display
+  tunable now refreshes the live merged-config cell on a successful write
+  through the same precedence loader `/reload` uses (`--yolo`/flags/env win,
+  untrusted project layers stay gated), making autocomplete rows, editor
+  padding, output margin, spinner frames, images/progress/title/notification/
+  clear-on-shrink, hardware cursor, code-block border, mermaid, and quiet
+  startup take effect on the next tick; failed display writes report
+  `nothing changed` while `ui.theme`/`thinking`/`permissions.mode`/
+  `ui.fullscreen` keep their in-memory wording. Pinned by
+  `a_reload_keeps_the_run_scoped_tool_selection_excluded_tools_stay_refused`,
+  `a_reload_rebuilds_the_provider_adapter_and_name_from_the_new_config`,
+  `a_reload_refreshes_extension_slash_commands_completions_and_skill_loadouts`,
+  `config_toggling_a_skill_changes_the_next_turns_loadout_live`,
+  `every_display_tunable_takes_effect_live_without_a_reload`,
+  `the_live_config_cell_refreshes_every_display_tunable`,
+  `a_failed_display_tunable_write_says_nothing_changed`; docs:
+  `docs/usage.md`, `docs/configuration.md`, `docs/tui.md`,
+  `docs/backlog-state.md`.
 - **Live mid-session extension activation and open-tab HTTP namespaces**
   (gh #664, gh #665). `SessionHttp` is now a live lifecycle: inert at launch
   when no `serve-http` extension is active, it starts on the first empty ->

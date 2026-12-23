@@ -1289,8 +1289,11 @@ session: a reload that materialized one would hand the reader an empty entry in
 their resume list. `a_reload_before_the_first_record_writes_no_session` is the row.
 
 `/reload` re-runs discovery without restarting (gh #130). It rebuilds the
-registry, the agent config, the compaction backend, the keybindings and the theme
-list - and the compaction backend has **one owner**,
+registry, re-applies the run's tool selection, re-resolves the configured
+provider/model (or enters the zero-model state with recovery hints), refreshes
+the Chat command/dialog/completion tables and skill loadout, the agent config,
+the compaction backend, the keybindings and the theme list - and the compaction
+backend has **one owner**,
 `lca_core::ext_provider::BackendSlot`. The engine's `completion` import reads the
 slot at call time, the turn's nested-completion backend is the same slot, and
 every consumer that moves the backend (`/model`, a provider switch, a login's

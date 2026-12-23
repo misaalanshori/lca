@@ -36,7 +36,6 @@ pub(super) struct Opened {
     pub(super) trusted: bool,
     pub(super) current_session: Arc<Mutex<Session>>,
     pub(super) session_id: String,
-    pub(super) provider_name: String,
     pub(super) initial_head: Vec<String>,
     pub(super) initial_records: Vec<lca_protocol::Record>,
     pub(super) initial_tail: Vec<String>,
@@ -91,7 +90,6 @@ pub(super) fn open(
         crate::resolve_session(&store, cwd, resume, fork, session_id, flags.name.as_deref())
             .map_err(|err| anyhow::anyhow!("{err}"))?;
     let current_session = Arc::new(Mutex::new(session.clone()));
-    let provider_name = config.provider().to_string();
     let (mut initial_head, initial_records) = initial_view(&store, &session);
     // gh #122: a fresh session replays no session-start (nothing
     // written yet), but the orientation header still shows - from
@@ -142,7 +140,6 @@ pub(super) fn open(
         trusted,
         current_session,
         session_id: session.id().to_string(),
-        provider_name,
         initial_head,
         initial_records,
         initial_tail: Vec::new(),

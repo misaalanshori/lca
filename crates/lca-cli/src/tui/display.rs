@@ -487,7 +487,7 @@ pub(super) fn settings_rows(
         // layer that won. `Chat::settings_rows` mirrors the
         // three keys whose session value can outrun the file.
         let config =
-            crate::load_config_flags(&ui.cwd, &crate::lock(&ui.grants), false, false, &ui.flags)
+            crate::load_config_flags(&ui.cwd, &crate::lock(&ui.grants), false, ui.yolo, &ui.flags)
                 .unwrap_or_else(|_| crate::lock(&ui.config).clone());
         // Gh #397 slice 4: descriptions carry live key names. Read the user
         // keybindings on every row build, the same file the interface reloads

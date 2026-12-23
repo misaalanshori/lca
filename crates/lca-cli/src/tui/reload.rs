@@ -16,7 +16,41 @@
 
 use super::Ui;
 
+/// Re-read the merged configuration into `cell` (gh #679): same precedence as
+/// `/reload`, with an injectable user-file path so the live-cell rows can use
+/// a scratch file rather than the process data directory.
+pub(super) fn refresh_config_cell_with(
+    cell: &std::sync::Mutex<lca_config::Config>,
+    cwd: &std::path::Path,
+    grants: &lca_permissions::GrantStore,
+    yolo: bool,
+    flags: &crate::CliFlags,
+    user_file: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let config =
+        crate::trust::load_config_flags_with_user_file(cwd, grants, false, yolo, flags, user_file)
+            .map_err(|err| err.to_string())?;
+    *crate::lock(cell) = config;
+    Ok(())
+}
+
 impl Ui {
+    /// Re-read the merged configuration into the live cell after a successful
+    /// `/settings` write, with the same precedence `/reload` uses (`--yolo` and
+    /// CLI flags still win, and an untrusted project layer stays gated).
+    pub(super) fn refresh_config_cell(&self) -> Result<(), String> {
+        let user_file = crate::config_file();
+        let user_file = user_file.exists().then_some(user_file);
+        refresh_config_cell_with(
+            &self.config,
+            &self.cwd,
+            &crate::lock(&self.grants),
+            self.yolo,
+            &self.flags,
+            user_file.as_deref(),
+        )
+    }
+
     pub(super) fn reload_hook(self: &std::sync::Arc<Self>) -> lca_ui::state::Reload {
         let ui = self.clone();
         std::sync::Arc::new(move || ui.reload())

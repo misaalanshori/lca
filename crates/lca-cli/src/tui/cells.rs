@@ -152,6 +152,111 @@ pub(crate) fn apply_models_scope(config: &Mutex<Config>, ids: Vec<String>) {
     crate::lock(config).set_models_enabled(ids);
 }
 
+/// Resolve `config.provider()` against `registry` and build its live adapter
+/// (or the zero-provider stand-in). Shared by startup and `/reload`.
+pub(super) fn resolve_provider(
+    registry: &ExtensionRegistry,
+    config: &Config,
+    settings_cell: &Arc<Mutex<Vec<(String, String)>>>,
+) -> (String, Arc<dyn Provider>, bool) {
+    let name = config.provider().to_string();
+    match registry.provider(&name) {
+        Some(handle) => {
+            let provider = Arc::new(lca_core::ExtensionProvider::new_with_settings(
+                handle.clone(),
+                settings_cell.clone(),
+            ));
+            (name, provider, true)
+        }
+        None => {
+            let provider = Arc::new(lca_provider::NoProvider::new(name.clone()));
+            (name, provider, false)
+        }
+    }
+}
+
+/// Re-resolve the session's model after `/reload` against the freshly resolved
+/// provider and config. Keeps the session's current model while the provider
+/// offers it, adopts a changed configured model, and enters the zero-model
+/// state with a recovery notice when the provider is absent or no longer offers
+/// the current model.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reload_model_choice(
+    old_config: &Config,
+    config: &Config,
+    old_provider: &str,
+    old_model: &str,
+    provider_name: &str,
+    provider_found: bool,
+    provider_is_ready: bool,
+    listed: &[lca_protocol::ModelInfo],
+) -> (String, Option<String>) {
+    if !provider_found {
+        let configured = config.model().unwrap_or("").trim().to_string();
+        return (
+            configured,
+            Some(format!(
+                "{}\nUse /login to sign in to a provider.",
+                crate::no_model_message(provider_name)
+            )),
+        );
+    }
+    let configured = config.model().unwrap_or("").trim();
+    let old_configured = old_config.model().unwrap_or("").trim();
+    let configured_changed = configured != old_configured;
+    let current = old_model.trim();
+    let preferred = if configured_changed && !configured.is_empty() {
+        configured.to_string()
+    } else if !current.is_empty() {
+        current.to_string()
+    } else if !configured.is_empty() {
+        configured.to_string()
+    } else if provider_is_ready {
+        crate::models::filter_enabled(listed.to_vec(), config.models_enabled())
+            .into_iter()
+            .map(|model| model.id)
+            .find(|id| !id.trim().is_empty())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let offered = |id: &str| listed.iter().any(|model| model.id == id);
+    let model_id = if preferred.is_empty() {
+        String::new()
+    } else if !provider_is_ready {
+        // An unready provider has no trustworthy list; startup keeps the
+        // configured/current model and lets the auth path answer.
+        preferred.clone()
+    } else if listed.is_empty() {
+        // Same provider with no catalog keeps the session model; a different
+        // provider that offers nothing leaves the session with no model.
+        if provider_name == old_provider {
+            preferred.clone()
+        } else {
+            String::new()
+        }
+    } else if offered(&preferred) {
+        preferred.clone()
+    } else if !configured.is_empty() && preferred != configured && offered(configured) {
+        configured.to_string()
+    } else {
+        String::new()
+    };
+    let notice = if model_id.is_empty() {
+        let reason = if !preferred.is_empty() {
+            format!("`{provider_name}` does not offer the current model `{preferred}`")
+        } else {
+            format!("no model is available for `{provider_name}`")
+        };
+        Some(format!(
+            "No model is active: {reason}. Use /login to sign in, or /model to choose one."
+        ))
+    } else {
+        None
+    };
+    (model_id, notice)
+}
+
 /// The agent config for the resolved model and registry.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn agent_config_for(

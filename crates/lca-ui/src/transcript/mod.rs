@@ -429,8 +429,8 @@ impl Transcript {
         self.thinking
     }
 
-    /// How fenced code blocks are framed (gh #32): set once from the
-    /// options when the chat is built, like the thinking visibility.
+    /// How fenced code blocks are framed (gh #32): also refreshed from the
+    /// live display tuning on every tick, so `/settings` applies without reload.
     pub fn set_codeblock_border(&mut self, border: lca_tui::widgets::markdown::CodeBlockBorder) {
         self.codeblock_border = border;
     }
@@ -451,6 +451,7 @@ impl Transcript {
         // render cache (R15), or scrolling would re-render always.
         if self.tuning != *tuning {
             self.tuning = tuning.clone();
+            self.codeblock_border = tuning.codeblock_border;
             self.invalidate();
             // Gh #599: `image_width_cells` is the box a derivative is encoded for, so
             // a tuning change makes the memo's pixels the wrong ones. The text epoch

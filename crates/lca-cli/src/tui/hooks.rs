@@ -131,6 +131,10 @@ pub(super) fn display_tuning(config: &lca_config::Config) -> lca_ui::state::Disp
         auto_resize_images: config.images_auto_resize(),
         code_block_indent: config.markdown_code_block_indent().to_string(),
         mermaid: config.markdown_mermaid().to_string(),
+        codeblock_border: config
+            .markdown_codeblock_border()
+            .parse()
+            .unwrap_or_default(),
         // Gh #399: the setting's three spellings map onto the three rungs
         // here, so `lca-ui` never learns them.
         startup_header: match config.ui_quiet_startup() {
@@ -157,6 +161,7 @@ impl Ui {
         // `/settings` shows the session value, like it does for thinking.
         let theme_cell = self.theme_cell.clone();
         let grants = self.grants.clone();
+        let ui = self.clone();
         let persist_setting: lca_ui::state::SettingPersist = Arc::new(
             move |key: &str, value: Option<String>| -> Result<(), String> {
                 if key == "ui.theme" {
@@ -183,7 +188,18 @@ impl Ui {
                 // picker showed it on the frame it was chosen and queued the
                 // write), so an `Err` says "not in the file", not "nothing
                 // happened".
-                persist_ui_setting(key, value)
+                let outcome = persist_ui_setting(key, value);
+                if outcome.is_ok() {
+                    // Gh #679: live display tunables read the merged config cell,
+                    // so a successful write reloads it through the same precedence
+                    // `/reload` uses. A failed write changes nothing in memory.
+                    if let Err(err) = ui.refresh_config_cell() {
+                        tracing::warn!(%err, key, "saved setting but could not reload the live config");
+                    } else if let Err(err) = ui.refresh_live_agent_config() {
+                        tracing::warn!(%err, key, "saved setting but could not refresh the agent config");
+                    }
+                }
+                outcome
             },
         );
         UiHooks {
@@ -675,10 +691,15 @@ impl Ui {
                 Some(Arc::new(move || ui.config_resources()) as lca_ui::ListConfig)
             },
             persist_resource_rule: {
-                let data = self.data.clone();
-                let cwd = self.cwd.clone();
+                let ui = self.clone();
                 Some(Arc::new(move |write: &lca_ui::ResourceRuleWrite| {
-                    crate::ext::persist_resource_rule(&data, &cwd, write)
+                    crate::ext::persist_resource_rule(&ui.data, &ui.cwd, write)?;
+                    // Gh #669: `/config` toggles packaged skills; rebuild the
+                    // next turn's loadout/prompt from the fresh selection files.
+                    if let Err(err) = ui.refresh_live_agent_config() {
+                        tracing::warn!(%err, package = %write.package, "resource rule saved but agent config refresh failed");
+                    }
+                    Ok(())
                 }) as lca_ui::PersistResourceRule)
             },
             // gh #3: the `/ext` manager reads local state (registry +
@@ -761,6 +782,7 @@ impl Ui {
                 let ui = self.clone();
                 Some(Arc::new(move || lca_ui::state::CommandTable {
                     slash_commands: ui.slash_commands(),
+                    dialog_commands: ui.dialog_commands(),
                     command_completions: ui.registry().command_completions(),
                 }))
             },
@@ -996,6 +1018,10 @@ impl Ui {
 #[cfg(test)]
 #[path = "ambient_settings_tests.rs"]
 mod ambient_settings_tests;
+
+#[cfg(test)]
+#[path = "settings_live_tests.rs"]
+mod settings_live_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

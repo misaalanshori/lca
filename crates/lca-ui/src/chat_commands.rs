@@ -245,6 +245,7 @@ impl Chat {
         };
         let table = hook();
         self.world.options.slash_commands = table.slash_commands;
+        self.world.options.dialog_commands = table.dialog_commands;
         self.world.options.command_completions = table.command_completions;
         self.editor
             .set_autocomplete(Arc::new(crate::autocomplete_provider::provider_for(
@@ -1121,11 +1122,16 @@ impl Chat {
             }
             other => format!("{other} = {value}"),
         };
-        // Everything that reaches here has already taken effect in the session:
-        // the two startup-resolved keys and the display tunables returned above.
+        // A display tunable takes effect when the write lands and the host
+        // reloads its config cell; if the write fails, nothing changed. These
+        // four keys have already applied to the running session above.
+        let live = matches!(
+            key,
+            "ui.thinking" | "thinking" | "ui.theme" | "permissions.mode"
+        );
         SettingChange {
             notice,
-            live: true,
+            live,
             target: SettingTarget::Config,
         }
     }
