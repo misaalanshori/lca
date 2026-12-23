@@ -986,3 +986,373 @@ fn cycling_the_model_in_the_visible_tab_records_the_change_in_the_visible_tabs_s
         "the background turn's write target is restored"
     );
 }
+
+// Verifies: gh #678 - an idle visible tab can fork, clone, jump and resume
+// while another tab's turn runs, switching the visible tab without touching
+// the background owner; every created artifact is announced with its id, and a
+// host with no switch still reports the created artifact plus the resume path.
+#[test]
+fn an_idle_visible_tab_can_fork_clone_jump_and_resume_while_a_background_turn_runs() {
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    use std::sync::Mutex;
+
+    fn options_with(
+        switches: Arc<Mutex<Vec<String>>>,
+        binds: Arc<Mutex<Vec<String>>>,
+    ) -> crate::state::UiOptions {
+        let mut opts = tabbed_options();
+        let next_switch = switches.clone();
+        let base = opts.hooks.switch_session.clone().expect("fixture switch");
+        opts.hooks.switch_session = Some(Arc::new(move |id: &str| {
+            next_switch
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(id.to_string());
+            base(id)
+        }));
+        opts.hooks.bind_session = Some(Arc::new(move |id: &str| {
+            binds
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(id.to_string());
+            true
+        }));
+        opts.hooks.fork_at = Some(Arc::new(|n: usize| crate::state::ForkReport {
+            id: Some("forked-id".to_string()),
+            notice: format!("✓ Forked from turn {n} (session: forked-id)"),
+        }));
+        opts.hooks.clone_session = Some(Arc::new(|_name: Option<String>| {
+            Ok(("clone-id".to_string(), "clone title".to_string()))
+        }));
+        opts.hooks.list_labels = Some(Arc::new(|| {
+            vec![("mark".to_string(), "record-1".to_string())]
+        }));
+        opts.hooks.fork_record = Some(Arc::new(|record_id: &str| crate::state::ForkReport {
+            id: Some("jump-id".to_string()),
+            notice: format!("✓ Forked from record {record_id} (session: jump-id)"),
+        }));
+        opts.hooks.session_list = Some(Arc::new(|_: crate::resume::ResumeScope| {
+            vec![crate::resume::SessionEntry {
+                id: "s2".to_string(),
+                title: "target s2".to_string(),
+                messages: 1,
+                age: "now".to_string(),
+                labels: Vec::new(),
+                modified_ms: 0,
+                parent: None,
+                project: None,
+            }]
+        }));
+        opts
+    }
+
+    fn background_chat(opts: crate::state::UiOptions) -> Chat {
+        let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+        chat.handle_key("\x14"); // tab 1 = s3 visible
+        chat.select_tab(0);
+        chat.begin_turn(lca_protocol::steer_queue());
+        chat.select_tab(1);
+        assert_eq!(chat.turn_tab, Some(0));
+        chat
+    }
+
+    // /fork 0 switches the idle visible tab to the fork and names it.
+    let switches: Arc<Mutex<Vec<String>>> = Default::default();
+    let binds: Arc<Mutex<Vec<String>>> = Default::default();
+    let mut chat = background_chat(options_with(switches.clone(), binds.clone()));
+    for c in "/fork 0".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    assert_eq!(
+        switches.lock().unwrap().last().map(String::as_str),
+        Some("forked-id"),
+        "the idle tab switched to the fork"
+    );
+    assert_eq!(chat.visible_session_id().as_deref(), Some("forked-id"));
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("forked-id")),
+        "the fork notice names its id: {:?}",
+        chat.last_notice()
+    );
+    assert_eq!(binds.lock().unwrap().last().map(String::as_str), Some("s1"));
+    assert_eq!(
+        chat.turn_tab,
+        Some(0),
+        "the background turn stays owned by tab 0"
+    );
+
+    // /clone creates, switches and names the title and id.
+    let switches: Arc<Mutex<Vec<String>>> = Default::default();
+    let binds: Arc<Mutex<Vec<String>>> = Default::default();
+    let mut chat = background_chat(options_with(switches.clone(), binds.clone()));
+    for c in "/clone feature".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    assert_eq!(
+        switches.lock().unwrap().last().map(String::as_str),
+        Some("clone-id"),
+        "the idle tab switched to the clone"
+    );
+    assert_eq!(chat.visible_session_id().as_deref(), Some("clone-id"));
+    let notice = chat.last_notice().unwrap_or_default();
+    assert!(
+        notice.contains("clone title") && notice.contains("clone-id"),
+        "the clone notice names the title and id: {notice}"
+    );
+    assert_eq!(binds.lock().unwrap().last().map(String::as_str), Some("s1"));
+
+    // /jump branches and announces the branch id.
+    let switches: Arc<Mutex<Vec<String>>> = Default::default();
+    let binds: Arc<Mutex<Vec<String>>> = Default::default();
+    let mut chat = background_chat(options_with(switches.clone(), binds.clone()));
+    for c in "/jump mark".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    assert_eq!(
+        switches.lock().unwrap().last().map(String::as_str),
+        Some("jump-id"),
+        "the idle tab switched to the jump branch"
+    );
+    assert_eq!(chat.visible_session_id().as_deref(), Some("jump-id"));
+    let notice = chat.last_notice().unwrap_or_default();
+    assert!(
+        notice.contains("jump-id") && notice.contains("mark"),
+        "the jump notice names the branch and session: {notice}"
+    );
+    assert_eq!(binds.lock().unwrap().last().map(String::as_str), Some("s1"));
+
+    // /resume from the idle visible tab selects and switches to the resumed id.
+    let switches: Arc<Mutex<Vec<String>>> = Default::default();
+    let binds: Arc<Mutex<Vec<String>>> = Default::default();
+    let mut chat = background_chat(options_with(switches.clone(), binds.clone()));
+    for c in "/resume".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    assert!(chat.world.overlays.has::<crate::resume::ResumePicker>());
+    chat.handle_key("\r");
+    assert_eq!(
+        switches.lock().unwrap().last().map(String::as_str),
+        Some("s2"),
+        "the idle visible tab resumed s2"
+    );
+    assert_eq!(chat.visible_session_id().as_deref(), Some("s2"));
+    assert_eq!(binds.lock().unwrap().last().map(String::as_str), Some("s1"));
+
+    // A host with no switch still names the created clone and the resume path.
+    let switches: Arc<Mutex<Vec<String>>> = Default::default();
+    let binds: Arc<Mutex<Vec<String>>> = Default::default();
+    let mut opts = options_with(switches, binds);
+    opts.hooks.switch_session = None;
+    let mut chat = background_chat(opts);
+    for c in "/clone feature".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    let frame = chat.rendered_frame();
+    assert!(
+        frame.contains("clone title") && frame.contains("clone-id"),
+        "the clone notice names title and id without a switch:\n{frame}"
+    );
+    assert!(
+        frame.contains("resume this branch with: lca --resume clone-id"),
+        "and says how to reach the created session:\n{frame}"
+    );
+}
+
+// Verifies: gh #678 - in the tab that owns the running turn, fork, clone, jump
+// and resume refuse before any creating hook runs: no hidden session is made.
+#[test]
+fn the_owning_tab_refuses_fork_clone_jump_resume_without_creating_a_hidden_session() {
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let created = Arc::new(AtomicUsize::new(0));
+    let switched = Arc::new(AtomicUsize::new(0));
+    let mut opts = tabbed_options();
+    let c = created.clone();
+    opts.hooks.fork_at = Some(Arc::new(move |n: usize| {
+        c.fetch_add(1, Ordering::SeqCst);
+        crate::state::ForkReport {
+            id: Some(format!("fork-{n}")),
+            notice: "✓ Forked".to_string(),
+        }
+    }));
+    let c = created.clone();
+    opts.hooks.clone_session = Some(Arc::new(move |name: Option<String>| {
+        c.fetch_add(1, Ordering::SeqCst);
+        Ok(("clone-id".to_string(), name.unwrap_or_default()))
+    }));
+    let c = created.clone();
+    opts.hooks.fork_record = Some(Arc::new(move |id: &str| {
+        c.fetch_add(1, Ordering::SeqCst);
+        crate::state::ForkReport {
+            id: Some(format!("jump-{id}")),
+            notice: "✓ Forked".to_string(),
+        }
+    }));
+    opts.hooks.list_labels = Some(Arc::new(|| {
+        vec![("mark".to_string(), "record-1".to_string())]
+    }));
+    let s = switched.clone();
+    opts.hooks.switch_session = Some(Arc::new(move |id: &str| {
+        s.fetch_add(1, Ordering::SeqCst);
+        Some(vec![lca_protocol::Record::User {
+            v: lca_protocol::FORMAT_VERSION,
+            ts: 1,
+            id: format!("{id}-u"),
+            parent: None,
+            content: format!("history of {id}"),
+            attachments: Vec::new(),
+            queue: None,
+        }])
+    }));
+    let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    chat.handle_key("\x14");
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue()); // tab 0 owns the turn and is visible
+    chat.transcript.push_user("branch me");
+    let switch_baseline = switched.load(Ordering::SeqCst);
+
+    for command in ["/fork 0", "/clone feature", "/jump mark"] {
+        for c in command.chars() {
+            chat.handle_key(&c.to_string());
+        }
+        chat.handle_key("\r");
+        assert!(
+            chat.last_notice()
+                .as_deref()
+                .is_some_and(|notice| notice.contains("still running")),
+            "/{command:?} refusal names the running turn: {:?}",
+            chat.last_notice()
+        );
+    }
+    assert_eq!(
+        created.load(Ordering::SeqCst),
+        0,
+        "no fork/clone/branch hook ran from the owning tab"
+    );
+    assert_eq!(
+        switched.load(Ordering::SeqCst),
+        switch_baseline,
+        "no switch ran for the refused commands"
+    );
+
+    // `/resume` may open its picker but the selection must refuse before the
+    // host switch runs.
+    let mut opts2 = tabbed_options();
+    let s2 = switched.clone();
+    opts2.hooks.session_list = Some(Arc::new(|_: crate::resume::ResumeScope| {
+        vec![crate::resume::SessionEntry {
+            id: "s2".to_string(),
+            title: "target s2".to_string(),
+            messages: 1,
+            age: "now".to_string(),
+            labels: Vec::new(),
+            modified_ms: 0,
+            parent: None,
+            project: None,
+        }]
+    }));
+    opts2.hooks.switch_session = Some(Arc::new(move |_id: &str| {
+        s2.fetch_add(1, Ordering::SeqCst);
+        Some(Vec::new())
+    }));
+    let mut chat = Chat::new(opts2, Arc::new(KeybindingsManager::new()));
+    chat.handle_key("\x14");
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    let switch_baseline = switched.load(Ordering::SeqCst);
+    for c in "/resume".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    chat.handle_key("\r");
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("turn is running")),
+        "the resume selection refused: {:?}",
+        chat.last_notice()
+    );
+    assert_eq!(
+        switched.load(Ordering::SeqCst),
+        switch_baseline,
+        "the refusing resume never called the host switch"
+    );
+    let _ = Mutex::new(());
+}
+
+// Verifies: gh #670 - Ctrl+W closes an idle active tab while a background turn
+// runs (preserving the turn and its owner), shifts the owner index when an
+// earlier idle tab closes, and still refuses closing the tab that owns the turn.
+#[test]
+fn ctrl_w_closes_an_idle_active_tab_while_another_tab_runs_and_refuses_the_running_tabs_own_close()
+{
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    let mut chat = Chat::new(tabbed_options(), Arc::new(KeybindingsManager::new()));
+    chat.handle_key("\x14"); // two tabs, active = 1
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    chat.select_tab(1); // tab 1 idle/visible, tab 0 runs
+    chat.handle_key("\x17");
+    assert_eq!(chat.tabs.len(), 1, "the idle active tab closed");
+    assert_eq!(chat.active_tab, 0);
+    assert!(chat.turn_running, "the background turn survived");
+    assert_eq!(
+        chat.turn_tab,
+        Some(0),
+        "the owner index moved with the rows"
+    );
+    assert!(
+        !chat
+            .last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("still running")),
+        "the idle close refused nothing: {:?}",
+        chat.last_notice()
+    );
+    chat.on_turn_event(lca_protocol::TurnEvent::TextDelta(
+        "still-lands".to_string(),
+    ));
+    assert!(
+        chat.rendered_frame().contains("still-lands"),
+        "turn events still land in the surviving owner tab"
+    );
+
+    // Reverse index: owner at index 1, visible idle index 0 closes and shifts
+    // the owner down to index 0.
+    let mut chat = Chat::new(tabbed_options(), Arc::new(KeybindingsManager::new()));
+    chat.handle_key("\x14"); // two tabs, active = 1
+    chat.begin_turn(lca_protocol::steer_queue()); // tab 1 owns
+    chat.select_tab(0); // tab 0 idle/visible, owner background at 1
+    chat.handle_key("\x17");
+    assert_eq!(chat.tabs.len(), 1, "the earlier idle tab closed");
+    assert_eq!(chat.turn_tab, Some(0), "owner index shifted to 0");
+    assert!(chat.turn_running);
+    chat.on_turn_event(lca_protocol::TurnEvent::TextDelta("owner-zero".to_string()));
+    assert!(
+        chat.rendered_frame().contains("owner-zero"),
+        "events for the shifted owner still land"
+    );
+
+    // Closing the tab that owns its own turn still refuses with the Ctrl+C path.
+    let mut chat = Chat::new(tabbed_options(), Arc::new(KeybindingsManager::new()));
+    chat.handle_key("\x14");
+    chat.begin_turn(lca_protocol::steer_queue()); // active tab 1 owns
+    chat.handle_key("\x17");
+    assert_eq!(chat.tabs.len(), 2, "the owning active tab stayed open");
+    assert!(
+        chat.last_notice()
+            .as_deref()
+            .is_some_and(|notice| notice.contains("still running") && notice.contains("Ctrl+C")),
+        "the owner refusal names Ctrl+C: {:?}",
+        chat.last_notice()
+    );
+}

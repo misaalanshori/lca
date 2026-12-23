@@ -577,6 +577,13 @@ impl Chat {
                 // Gh #205: duplicate the tip and switch in one step (no
                 // picker). The hook duplicates; the switch path replays.
                 "clone" => {
+                    if !chat.can_switch_tab(chat.active_tab) {
+                        chat.say(
+                            "this tab's turn is still running; Ctrl+C cancels it before cloning"
+                                .to_string(),
+                        );
+                        return Action::Continue;
+                    }
                     let Some(clone) = chat.world.options.hooks.clone_session.clone() else {
                         chat.say("cloning is not available in this host".to_string());
                         return Action::Continue;
@@ -585,14 +592,10 @@ impl Chat {
                     let name = (!name.is_empty()).then(|| name.to_string());
                     match clone(name) {
                         Ok((id, title)) => {
-                            // A running turn refuses the switch inside
-                            // `switch_or_announce` (its notice stands); the
-                            // clone itself still landed.
-                            let running = chat.turn_running;
                             chat.switch_or_announce(&id);
-                            if !running {
-                                chat.say(format!("cloned session as '{title}' ({id})"));
-                            }
+                            // Gh #678: always announce the created clone even
+                            // if the switch cannot land - never a silent orphan.
+                            chat.say(format!("cloned session as '{title}' ({id})"));
                         }
                         Err(err) => chat.say(err),
                     }
@@ -658,6 +661,13 @@ impl Chat {
                 // Gh #37: branch at a bookmark and switch (ADR-0046:
                 // navigation is fork-plus-switch until the tree phase).
                 "jump" => {
+                    if !chat.can_switch_tab(chat.active_tab) {
+                        chat.say(
+                            "this tab's turn is still running; Ctrl+C cancels it before jumping"
+                                .to_string(),
+                        );
+                        return Action::Continue;
+                    }
                     let (Some(list_labels), Some(fork_record)) = (
                         chat.world.options.hooks.list_labels.clone(),
                         chat.world.options.hooks.fork_record.clone(),
@@ -679,11 +689,9 @@ impl Chat {
                     let report = fork_record(&target);
                     match &report.id {
                         Some(id) => {
-                            let running = chat.turn_running;
                             chat.switch_or_announce(id);
-                            if !running {
-                                chat.say(format!("branched at '{name}' (session: {id})"));
-                            }
+                            // Gh #678: the branch artifact is always reported.
+                            chat.say(format!("branched at '{name}' (session: {id})"));
                         }
                         None => chat.say(report.notice),
                     }

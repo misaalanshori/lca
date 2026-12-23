@@ -55,10 +55,12 @@
 //!    it first. Silently killing work nobody is looking at is how a user
 //!    loses twenty minutes of a `cargo test`.
 //!
-//! `open_tab` is allowed mid-turn (a fresh tab replays its own empty
-//! records). `close_tab` refuses only for the *active* tab with a live turn:
+//! `open_tab` is refused while any turn runs: minting a session necessarily
+//! rewrites the host's current-session cell and there is no existing id to
+//! defer to. `close_tab` refuses only for the *active* tab with a live turn:
 //! removing the row the user's own stream is landing in would hide work in
-//! progress. A background tab closes freely.
+//! progress. An idle active tab closes even while another tab's turn runs, and
+//! a background tab closes freely unless that tab owns a running turn (gh #670).
 
 use lca_tui::engine::core::{MouseButton, MouseEvent};
 use lca_tui::widgets::tabs::{TabHit, TabItem};
@@ -412,18 +414,26 @@ impl Chat {
             self.say("only one tab open".to_string());
             return;
         }
-        let running = self.turn_running || self.tabs[self.active_tab].running;
-        if running {
+        // Gh #670: refuse only when *this* tab owns a running turn. A
+        // background turn in another tab does not block closing an idle tab.
+        if self.tab_owns_turn(self.active_tab) {
             self.say(
                 "this tab's turn is still running; Ctrl+C cancels it, or switch tabs first"
                     .to_string(),
             );
             return;
         }
-        // The tab being removed cannot keep a live stream: its turn (if any)
-        // is already settled, so the stream is only a cached transcript.
-        self.tabs.remove(self.active_tab);
+        let removed = self.active_tab;
+        let owner = self.turn_tab;
+        self.tabs.remove(removed);
         self.sync_open_sessions();
+        if let Some(owner) = owner {
+            self.turn_tab = match owner.cmp(&removed) {
+                std::cmp::Ordering::Greater => Some(owner - 1),
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Less => Some(owner),
+            };
+        }
         let landed = self.prev_tab.min(self.tabs.len() - 1);
         self.active_tab = landed;
         self.live_tab = landed;
@@ -431,6 +441,30 @@ impl Chat {
         let id = self.tabs[landed].session_id.clone();
         self.enter_tab_session(&id);
         self.live_from(landed);
+        if self.turn_running
+            && let Some(owner) = self.turn_tab
+        {
+            // The landed tab is the next write target once the background
+            // turn settles; the turn keeps its own owner until then.
+            self.deferred_host_session = Some(id);
+            self.bind_session_for(owner);
+        }
+    }
+
+    /// Whether `tab` is the tab that owns a live turn right now (gh #670).
+    ///
+    /// A shared ownership predicate for tab close, switch, fork/clone/jump,
+    /// `/resume` and `/tree` branch replay: the interface-wide `turn_running`
+    /// flag says *some* tab is busy, not that this one is.
+    pub(crate) fn tab_owns_turn(&self, tab: usize) -> bool {
+        self.tabs.get(tab).is_some_and(|row| row.running)
+            || (self.turn_running && self.turn_tab.is_none_or(|owner| owner == tab))
+    }
+
+    /// Whether `tab` may navigate away from its current session now: every tab
+    /// except one that owns the running turn (gh #670, gh #678).
+    pub(crate) fn can_switch_tab(&self, tab: usize) -> bool {
+        !self.tab_owns_turn(tab)
     }
 
     /// Enter a tab's session: replay the host's records, restore the

@@ -401,6 +401,16 @@ impl Chat {
     /// counts the same nth user record); the text is read before the
     /// switch replays the fork over the transcript.
     pub(crate) fn fork_and_switch(&mut self, index: usize) {
+        if !self.can_switch_tab(self.active_tab) {
+            self.say(
+                "this tab's turn is still running; Ctrl+C cancels it before forking".to_string(),
+            );
+            return;
+        }
+        self.with_live_session(|chat| chat.fork_and_switch_scoped(index));
+    }
+
+    fn fork_and_switch_scoped(&mut self, index: usize) {
         let Some(fork_at) = self.world.options.hooks.fork_at.clone() else {
             self.say("forking is not available in this host".to_string());
             return;
@@ -417,14 +427,15 @@ impl Chat {
         let report = fork_at(index);
         match (&report.id, text) {
             (Some(id), Some(text)) => {
-                let running = self.turn_running;
-                self.switch_or_announce(id);
-                if !running {
+                let switched = self.switch_or_announce(id);
+                if switched {
                     // The host's notice names the fork; the editor
                     // carries the message for immediate re-prompting.
                     self.editor.set_text(&text);
-                    self.say(report.notice);
                 }
+                // Gh #678: a created fork is always announced with its id even
+                // when the switch could not land; no silent orphan.
+                self.say(report.notice);
             }
             _ => self.say(report.notice),
         }
@@ -459,11 +470,18 @@ impl Chat {
     /// Switch to a session in place when the host supports it (R3), else
     /// print the resume command. Refused while a turn runs: the agent and
     /// its stream must not be swapped mid-flight.
-    pub(crate) fn switch_or_announce(&mut self, id: &str) {
-        if self.turn_running {
+    pub(crate) fn switch_or_announce(&mut self, id: &str) -> bool {
+        // Gh #678 + #670: an idle visible tab may navigate while another tab's
+        // turn runs; only the tab that owns the turn is refused.
+        if !self.can_switch_tab(self.active_tab) {
             self.say("a turn is running; finish or cancel it before switching".to_string());
-            return;
+            return false;
         }
+        let background_owner = if self.turn_running {
+            self.turn_tab
+        } else {
+            None
+        };
         // gh #233: a switch can change provider readiness.
         self.invalidate_models();
         match self.world.options.hooks.switch_session.as_ref() {
@@ -496,7 +514,15 @@ impl Chat {
                         }
                     }
                     self.sync_open_sessions();
+                    if let Some(owner) = background_owner {
+                        // The switch ran against the host cell; put the running
+                        // turn's owner back and let the settle land on this tab
+                        // (the same deferred binding `select_tab` uses).
+                        self.deferred_host_session = Some(id.to_string());
+                        self.bind_session_for(owner);
+                    }
                     self.say(format!("switched to session {id}"));
+                    true
                 }
                 None => {
                     // Gh #395 slice 4: a row from another project cannot be
@@ -515,10 +541,12 @@ impl Chat {
                         Some(line) => self.say(line),
                         None => self.say(format!("cannot open session {id}")),
                     }
+                    false
                 }
             },
             None => {
                 self.say(format!("resume this branch with: lca --resume {id}"));
+                false
             }
         }
     }
@@ -554,10 +582,14 @@ impl Chat {
     /// branch. Refused while a turn runs, like a session switch.
     /// Returns whether the branch landed.
     pub(crate) fn branch_and_replay(&mut self, record_id: &str) -> bool {
-        if self.turn_running {
+        if !self.can_switch_tab(self.active_tab) {
             self.say("a turn is running; finish or cancel it before switching".to_string());
             return false;
         }
+        self.with_live_session(|chat| chat.branch_and_replay_scoped(record_id))
+    }
+
+    fn branch_and_replay_scoped(&mut self, record_id: &str) -> bool {
         match self.world.options.hooks.branch_here.as_ref() {
             Some(branch) => match branch(record_id) {
                 Some(records) => {
