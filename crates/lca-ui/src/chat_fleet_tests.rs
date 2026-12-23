@@ -546,3 +546,112 @@ fn the_fleet_row_and_report_name_the_role() {
         "the Ctrl+O reports name each worker's role:\n{expanded}"
     );
 }
+
+// Verifies: gh #674 - switching tabs mid-delegate keeps the running tab's
+// fleet rows in its parked state (load_records does not clear them), the
+// visible tab shows only its own fleet, `Ctrl+O` on return reports the same
+// workers, and a new turn clears only its owner tab's fleet.
+#[test]
+fn switching_tabs_mid_delegate_keeps_the_fleet_and_a_completed_worker_reports_success() {
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    let shared: SharedFleet = Arc::new(Mutex::new(Fleet::new()));
+    let mut opts = options();
+    opts.plain = true;
+    opts.fleet = Some(shared.clone());
+    // Host fixtures for a second tab and session switching.
+    opts.hooks.new_session = Some(Arc::new(|| Some("s2".to_string())));
+    opts.hooks.switch_session = Some(Arc::new(|id: &str| {
+        Some(vec![lca_protocol::Record::User {
+            v: lca_protocol::FORMAT_VERSION,
+            ts: 1,
+            id: format!("{id}-u"),
+            parent: None,
+            content: format!("history of {id}"),
+            attachments: Vec::new(),
+            queue: None,
+        }])
+    }));
+    opts.hooks.current_session_id = Some(Arc::new(|| "s1".to_string()));
+    let mut chat = Chat::new(opts, Arc::new(KeybindingsManager::new()));
+    chat.handle_key("\x14"); // second tab (s2), active 1
+    chat.select_tab(0); // tab 0 visible
+    {
+        let mut fleet = lca_protocol::fleet::lock(&shared);
+        fleet.start_worker(worker(
+            "c1",
+            "scout",
+            "inspect the auth path",
+            FleetStatus::Running,
+            120,
+            30,
+            0.01,
+            "",
+            &[("t1", "read", "src/auth.rs", "ok")],
+        ));
+    }
+    assert!(
+        chat.fleet_lines(120)
+            .iter()
+            .any(|line| line.contains("scout"))
+    );
+    // Mid-delegate switch away: tab 0's rows stay in its parked fleet and do
+    // not appear in tab 1's footer.
+    chat.select_tab(1);
+    assert!(
+        !chat
+            .fleet_lines(120)
+            .iter()
+            .any(|line| line.contains("scout")),
+        "the incoming tab does not inherit the running tab's fleet"
+    );
+    assert_eq!(
+        lca_protocol::fleet::lock(&shared).workers().len(),
+        1,
+        "the tab switch/replay did not clear the running fleet"
+    );
+    // Switch back: the same row and expanded report are visible.
+    chat.select_tab(0);
+    let row = strip(&chat.fleet_lines(120)).join("\n");
+    assert!(
+        row.contains("scout") && row.contains("inspect the auth path"),
+        "{row}"
+    );
+    assert_eq!(chat.handle_key("\x0f"), crate::state::Action::Continue);
+    let report = strip(&chat.viewport(160, 80, 0)).join("\n");
+    assert!(
+        report.contains("Fleet reports (1 worker)") && report.contains("src/auth.rs"),
+        "Ctrl+O report survives the tab round trip:\n{report}"
+    );
+    assert_eq!(chat.handle_key("\x0f"), crate::state::Action::Continue);
+
+    // A new turn in tab 0 clears tab 0's fleet; tab 1's own fleet is untouched.
+    chat.select_tab(1);
+    {
+        let tab1_fleet = chat.live_fleet().expect("tab 1 fleet");
+        let mut fleet = lca_protocol::fleet::lock(&tab1_fleet);
+        fleet.start_worker(worker(
+            "other",
+            "reviewer",
+            "check tests",
+            FleetStatus::Completed,
+            10,
+            5,
+            0.0,
+            "done",
+            &[],
+        ));
+    }
+    chat.select_tab(0);
+    chat.on_turn_event(lca_protocol::TurnEvent::TurnStarted);
+    assert!(
+        chat.live_fleet()
+            .is_some_and(|f| lca_protocol::fleet::lock(&f).is_empty())
+    );
+    chat.select_tab(1);
+    assert_eq!(
+        chat.live_fleet()
+            .map(|f| lca_protocol::fleet::lock(&f).workers().len()),
+        Some(1),
+        "tab 1's fleet survives tab 0's new turn"
+    );
+}

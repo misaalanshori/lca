@@ -43,8 +43,8 @@ impl Chat {
                 // Gh #409 §4.2: a new turn starts a fresh fleet; the previous
                 // turn's rows leave the footer with it. A fleet-owned caption
                 // ends with the fleet too (gh #409 §4.4).
-                if let Some(fleet) = &self.world.options.fleet {
-                    lca_protocol::fleet::lock(fleet).clear();
+                if let Some(fleet) = self.live_fleet() {
+                    lca_protocol::fleet::lock(&fleet).clear();
                 }
                 self.separator.clear_caption_for(CaptionOwner::Fleet);
             }
@@ -132,8 +132,8 @@ impl Chat {
                 // Gh #409 §4.4: a fleet-owned caption ends when the fleet's
                 // delegate call finishes - the worker ids carry its call id
                 // (`call_id` for a single worker, `call_id-N` for a fleet).
-                let fleet_caption_ends = self.world.options.fleet.as_ref().is_some_and(|fleet| {
-                    let fleet = lca_protocol::fleet::lock(fleet);
+                let fleet_caption_ends = self.live_fleet().is_some_and(|fleet| {
+                    let fleet = lca_protocol::fleet::lock(&fleet);
                     if fleet.is_empty() {
                         // A refused delegate call never landed a row; its own
                         // ToolFinished still ends the caption it installed.

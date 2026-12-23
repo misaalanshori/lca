@@ -1074,6 +1074,8 @@ pub struct TurnChannels {
     /// to the worker so a visible-tab command cannot redirect its hooks,
     /// checkpoints or UI-state writes.
     pub session_id: String,
+    /// The owning tab's delegate fleet cell (gh #674).
+    pub fleet: lca_protocol::fleet::SharedFleet,
 }
 
 /// A worker asking for permission (FR-UI-4: `action` is the exact command

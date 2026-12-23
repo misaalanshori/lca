@@ -96,6 +96,10 @@ pub struct SessionTab {
     /// is writing into it - an inactive tab with no turn in flight holds
     /// its records on disk, not a second copy in memory.
     pub(crate) state: Option<TabState>,
+    /// This tab's own delegate fleet (gh #674): switching tabs parks and
+    /// restores it with the transcript instead of one shared cell being
+    /// cleared by the incoming tab's replay.
+    pub(crate) fleet: lca_protocol::fleet::SharedFleet,
 }
 
 /// The live state **one tab** owns (gh #462, gh #635 slice 2): what a turn
@@ -252,12 +256,14 @@ impl Chat {
             running: false,
             unread: false,
             state: None,
+            fleet: new_fleet(),
         });
         self.prev_tab = self.active_tab;
         self.active_tab = self.tabs.len() - 1;
         self.live_tab = self.active_tab;
         self.sync_open_sessions();
         self.enter_tab_session(&id);
+        self.sync_live_fleet();
     }
 
     /// Switch to tab `index` (gh #209): save, replay the host's records,
@@ -301,6 +307,7 @@ impl Chat {
             }
         }
         self.live_from(index);
+        self.sync_live_fleet();
     }
 
     /// Park the visible tab's live state on its `SessionTab` (gh #462, gh #635
@@ -383,10 +390,13 @@ impl Chat {
         // parameter to forget to pass.
         let visible = self.live_tab;
         self.live_tab = index;
+        self.sync_live_fleet();
         let out = f(self);
         self.live_tab = visible;
+        self.sync_live_fleet();
         self.live_into(index);
         self.live_from(self.active_tab);
+        self.sync_live_fleet();
         out
     }
 
@@ -441,6 +451,7 @@ impl Chat {
         let id = self.tabs[landed].session_id.clone();
         self.enter_tab_session(&id);
         self.live_from(landed);
+        self.sync_live_fleet();
         if self.turn_running
             && let Some(owner) = self.turn_tab
         {
@@ -774,12 +785,42 @@ impl Chat {
             running: false,
             unread: false,
             state: None,
+            fleet: self.world.options.fleet.clone().unwrap_or_else(new_fleet),
         }];
         self.active_tab = 0;
         self.live_tab = 0;
         self.prev_tab = 0;
         self.sync_open_sessions();
+        self.sync_live_fleet();
     }
+
+    /// This tab's delegate fleet (gh #674).
+    pub(crate) fn live_fleet(&self) -> Option<lca_protocol::fleet::SharedFleet> {
+        self.tabs.get(self.live_tab).map(|tab| tab.fleet.clone())
+    }
+
+    /// Keep the live transcript's `Ctrl+O` fleet report on the same cell the
+    /// footer and the active turn read.
+    pub(crate) fn sync_live_fleet(&mut self) {
+        let fleet = self.live_fleet();
+        if let Some(shared) = &fleet {
+            self.world.options.fleet = Some(shared.clone());
+        }
+        self.transcript.set_fleet(fleet);
+    }
+
+    /// Clear only the visible idle tab's fleet (session switch / branch jump),
+    /// never a background owner's rows (gh #674).
+    pub(crate) fn clear_active_fleet(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            lca_protocol::fleet::lock(&tab.fleet).clear();
+        }
+    }
+}
+
+/// A fresh per-tab delegate fleet cell (gh #674).
+pub(crate) fn new_fleet() -> lca_protocol::fleet::SharedFleet {
+    std::sync::Arc::new(std::sync::Mutex::new(lca_protocol::fleet::Fleet::new()))
 }
 
 impl Chat {

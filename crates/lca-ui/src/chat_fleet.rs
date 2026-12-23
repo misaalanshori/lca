@@ -30,10 +30,13 @@ impl Chat {
     /// The fleet HUD's rows, already styled and width-cut, host-priority after
     /// the plan HUD and before extension `footer` rows.
     pub(crate) fn fleet_lines(&self, width: u16) -> Vec<String> {
-        let Some(shared) = &self.world.options.fleet else {
+        let Some(shared) = self
+            .live_fleet()
+            .or_else(|| self.world.options.fleet.clone())
+        else {
             return Vec::new();
         };
-        let fleet = lock_fleet(shared);
+        let fleet = lock_fleet(&shared);
         if fleet.is_empty() {
             return Vec::new();
         }

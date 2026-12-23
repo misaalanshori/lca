@@ -202,6 +202,7 @@ fn deleting_the_live_session_is_refused_and_names_why() {
         running: false,
         unread: false,
         state: None,
+        fleet: crate::chat_tabs::new_fleet(),
     });
 
     // "a" is the active tab's session: refused.

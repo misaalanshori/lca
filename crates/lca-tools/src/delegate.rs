@@ -41,12 +41,30 @@ const STDERR_MAX_BYTES: usize = 4096;
 static DELEGATE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// One child's parsed progress, kept beside the fleet row while it runs.
+///
+/// Gh #674: the child's own outcome is accumulated here independently of the
+/// display row, so a cleared/retired fleet row can never turn a completed
+/// worker into a reported failure.
 #[derive(Default)]
 struct RunState {
+    task: String,
     final_text: String,
     last_error: Option<String>,
     turn_ok: Option<bool>,
     current_call: Option<String>,
+    session_id: Option<String>,
+    turns: u32,
+    usage: Usage,
+    tool_count: usize,
+}
+
+impl RunState {
+    fn for_task(task: String) -> RunState {
+        RunState {
+            task,
+            ..Default::default()
+        }
+    }
 }
 
 impl ToolExecutor {
@@ -54,6 +72,13 @@ impl ToolExecutor {
     /// interface's footer reads.
     pub fn fleet(&self) -> SharedFleet {
         self.fleet.clone()
+    }
+
+    /// Point the executor at the fleet owned by the tab whose turn is starting
+    /// (gh #674). One turn runs at a time, so the executor swaps to that tab's
+    /// cell at turn start and the interface reads the same cell for the footer.
+    pub fn set_fleet(&mut self, fleet: SharedFleet) {
+        self.fleet = fleet;
     }
 
     /// Override the child program (tests and embedders). `None` uses this
@@ -88,6 +113,7 @@ impl ToolExecutor {
                 let worker_id = call.call_id.clone();
                 let session_id = fresh_session_id();
                 let role = task.role;
+                let task_text = task.task.clone();
                 {
                     let mut fleet = lock_fleet(&fleet);
                     fleet.start_worker(
@@ -105,7 +131,8 @@ impl ToolExecutor {
                     index: 0,
                     worker_id,
                     name: task.name,
-                    prompt: role.prompt(&task.task),
+                    task: task_text.clone(),
+                    prompt: role.prompt(&task_text),
                     role,
                     session_id,
                 };
@@ -128,6 +155,7 @@ struct WorkerLaunch {
     index: usize,
     worker_id: String,
     name: String,
+    task: String,
     prompt: String,
     role: DelegateRole,
     session_id: String,
@@ -163,6 +191,7 @@ async fn parallel_delegate(
             index,
             worker_id,
             name: task.name,
+            task: task.task.clone(),
             prompt: role.prompt(&task.task),
             role,
             session_id,
@@ -214,6 +243,7 @@ async fn parallel_delegate(
                         Some(format!("the worker task did not finish: {err}")),
                         None,
                         String::new(),
+                        None,
                     ));
                 }
             }
@@ -265,6 +295,7 @@ async fn chain_delegate(
             index,
             worker_id,
             name: task.name.clone(),
+            task: task.task.clone(),
             prompt,
             role,
             session_id,
@@ -323,6 +354,7 @@ async fn run_worker(
             Some("aborted by the user".to_string()),
             None,
             String::new(),
+            None,
         );
     }
     let mut command = tokio::process::Command::new(&program);
@@ -389,6 +421,7 @@ async fn run_worker(
                 Some(reason),
                 None,
                 String::new(),
+                None,
             );
         }
     };
@@ -413,6 +446,7 @@ async fn run_worker(
                     Some(reason),
                     None,
                     String::new(),
+                    None,
                 );
             }
         },
@@ -430,6 +464,7 @@ async fn run_worker(
                 Some(reason),
                 None,
                 String::new(),
+                None,
             );
         }
     };
@@ -450,6 +485,7 @@ async fn run_worker(
                 Some(reason),
                 None,
                 String::new(),
+                None,
             );
         }
     };
@@ -479,13 +515,14 @@ async fn run_worker(
             Some(reason),
             None,
             String::new(),
+            None,
         );
     };
 
     let mut out_lines = BufReader::new(stdout).lines();
     let mut err_pipe = stderr;
     let mut stderr_tail: Vec<u8> = Vec::new();
-    let mut state = RunState::default();
+    let mut state = RunState::for_task(launch.task.clone());
     let mut aborted = cancel.is_cancelled();
     if !aborted {
         let mut out_done = false;
@@ -564,6 +601,7 @@ async fn run_worker(
             Some("aborted by the user".to_string()),
             exit_code,
             summary,
+            Some(&state),
         );
     }
     let ok = exit_code == Some(0) && state.turn_ok != Some(false);
@@ -578,10 +616,12 @@ async fn run_worker(
             None,
             exit_code,
             summary,
+            Some(&state),
         )
     } else {
         let reason = state
             .last_error
+            .clone()
             .or_else(|| (!stderr_text.is_empty()).then_some(stderr_text))
             .unwrap_or_else(|| match exit_code {
                 Some(code) => format!("worker exited with code {code}"),
@@ -597,11 +637,13 @@ async fn run_worker(
             Some(reason),
             exit_code,
             summary,
+            Some(&state),
         )
     }
 }
 
 /// Settle one fleet row and return the outcome the parent report uses.
+#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn finish_worker(
     fleet: &SharedFleet,
@@ -613,38 +655,49 @@ fn finish_worker(
     error: Option<String>,
     exit_code: Option<i32>,
     summary: String,
+    progress: Option<&RunState>,
 ) -> WorkerOutcome {
     let (recorded_session, turns, usage, task) = {
         let mut fleet = lock_fleet(fleet);
-        let Some(worker) = fleet.worker_mut(worker_id) else {
-            return WorkerOutcome {
-                index,
-                name: name.to_string(),
-                task: String::new(),
-                session_id: session_id.to_string(),
-                status: FleetStatus::Failed,
-                error: Some("delegate lost its fleet row; nothing to report".to_string()),
-                exit_code: None,
-                turns: 0,
-                usage: Usage::default(),
-                summary: String::new(),
-            };
-        };
-        worker.status = status;
-        worker.error = error.clone();
-        worker.current_tool = None;
-        worker.summary = Some(summary.clone());
-        let recorded = worker
-            .session_id
-            .clone()
+        if let Some(worker) = fleet.worker_mut(worker_id) {
+            worker.status = status;
+            worker.error = error.clone();
+            worker.current_tool = None;
+            worker.summary = Some(summary.clone());
+        }
+        let from_worker = fleet.worker(worker_id).cloned();
+        let recorded_session = progress
+            .and_then(|state| state.session_id.clone())
+            .or_else(|| {
+                from_worker
+                    .as_ref()
+                    .and_then(|worker| worker.session_id.clone())
+            })
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| session_id.to_string());
-        (
-            recorded,
-            worker.turns,
-            worker.usage.clone(),
-            worker.task.clone(),
-        )
+        let turns = progress.map_or_else(
+            || from_worker.as_ref().map_or(0, |worker| worker.turns),
+            |state| state.turns,
+        );
+        let usage = progress.map_or_else(
+            || {
+                from_worker
+                    .as_ref()
+                    .map(|worker| worker.usage.clone())
+                    .unwrap_or_default()
+            },
+            |state| state.usage.clone(),
+        );
+        let task = progress.map_or_else(
+            || {
+                from_worker
+                    .as_ref()
+                    .map(|worker| worker.task.clone())
+                    .unwrap_or_default()
+            },
+            |state| state.task.clone(),
+        );
+        (recorded_session, turns, usage, task)
     };
     WorkerOutcome {
         index,
@@ -687,15 +740,36 @@ async fn stop_child(
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
 }
 
+fn accumulate_usage(target: &mut Usage, add: &Usage) {
+    target.input = target.input.saturating_add(add.input);
+    target.output = target.output.saturating_add(add.output);
+    target.cache_read = target.cache_read.saturating_add(add.cache_read);
+    target.cache_write = target.cache_write.saturating_add(add.cache_write);
+    target.cache_write_1h = target.cache_write_1h.saturating_add(add.cache_write_1h);
+    if add.cost.is_finite() {
+        target.cost += add.cost;
+    }
+    if add.cost_input.is_finite() {
+        target.cost_input += add.cost_input;
+    }
+    if add.cost_cache_read.is_finite() {
+        target.cost_cache_read += add.cost_cache_read;
+    }
+    if add.cost_cache_write.is_finite() {
+        target.cost_cache_write += add.cost_cache_write;
+    }
+    for (key, value) in &add.extras {
+        target.extras.insert(key.clone(), value.clone());
+    }
+}
+
 fn apply_event(fleet: &SharedFleet, worker_id: &str, line: &str, state: &mut RunState) {
     let Ok(value) = serde_json::from_str::<Value>(line) else {
         return;
     };
     let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
     let mut fleet = lock_fleet(fleet);
-    let Some(worker) = fleet.worker_mut(worker_id) else {
-        return;
-    };
+    let worker = fleet.worker_mut(worker_id);
     match kind {
         "session-start" => {
             if let Some(id) = value
@@ -703,11 +777,17 @@ fn apply_event(fleet: &SharedFleet, worker_id: &str, line: &str, state: &mut Run
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
             {
-                worker.session_id = Some(id.to_string());
+                state.session_id = Some(id.to_string());
+                if let Some(worker) = worker {
+                    worker.session_id = Some(id.to_string());
+                }
             }
         }
         "turn-start" => {
-            worker.turns = worker.turns.saturating_add(1);
+            state.turns = state.turns.saturating_add(1);
+            if let Some(worker) = worker {
+                worker.turns = state.turns;
+            }
         }
         "tool-call" => {
             if value
@@ -717,17 +797,21 @@ fn apply_event(fleet: &SharedFleet, worker_id: &str, line: &str, state: &mut Run
             {
                 let name = value.get("name").and_then(Value::as_str).unwrap_or("");
                 let arguments = value.get("arguments").and_then(Value::as_str).unwrap_or("");
+                state.tool_count = state.tool_count.saturating_add(1);
+                let fallback = format!("call-{}", state.tool_count);
                 let call_id = value
                     .get("call_id")
                     .or_else(|| value.get("id"))
                     .and_then(Value::as_str)
                     .filter(|id| !id.is_empty())
                     .map(str::to_string)
-                    .unwrap_or_else(|| format!("call-{}", worker.tool_history.len() + 1));
+                    .unwrap_or(fallback);
                 state.current_call = Some(call_id.clone());
-                let peek = tool_peek(name, arguments);
-                worker.current_tool = Some(tool_call_summary(name, arguments));
-                worker.note_tool_call(call_id, single_line(name), peek);
+                if let Some(worker) = worker {
+                    let peek = tool_peek(name, arguments);
+                    worker.current_tool = Some(tool_call_summary(name, arguments));
+                    worker.note_tool_call(call_id, single_line(name), peek);
+                }
             }
         }
         "tool-result" => {
@@ -741,17 +825,22 @@ fn apply_event(fleet: &SharedFleet, worker_id: &str, line: &str, state: &mut Run
                     .get("status")
                     .and_then(Value::as_str)
                     .unwrap_or("done");
-                worker.note_tool_result(id, status);
-                if state.current_call.as_deref() == Some(id) {
+                let current = state.current_call.as_deref() == Some(id);
+                if current {
                     state.current_call = None;
-                    worker.current_tool = None;
+                }
+                if let Some(worker) = worker {
+                    worker.note_tool_result(id, status);
+                    if current {
+                        worker.current_tool = None;
+                    }
                 }
             }
         }
         "usage" => {
             let number = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
             let float = |key: &str| value.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-            worker.add_usage(&Usage {
+            let usage = Usage {
                 input: number("input"),
                 output: number("output"),
                 cache_read: number("cache_read"),
@@ -762,12 +851,18 @@ fn apply_event(fleet: &SharedFleet, worker_id: &str, line: &str, state: &mut Run
                 cost_cache_read: float("cost_cache_read"),
                 cost_cache_write: float("cost_cache_write"),
                 extras: Default::default(),
-            });
+            };
+            accumulate_usage(&mut state.usage, &usage);
+            if let Some(worker) = worker {
+                worker.add_usage(&usage);
+            }
         }
         "text" => {
             if let Some(content) = value.get("content").and_then(Value::as_str) {
                 state.final_text = content.to_string();
-                worker.summary = Some(truncate_summary(content));
+                if let Some(worker) = worker {
+                    worker.summary = Some(truncate_summary(content));
+                }
             }
         }
         "error" => {
@@ -845,4 +940,70 @@ fn fresh_session_id() -> String {
         .unwrap_or(0);
     let seq = DELEGATE_SEQ.fetch_add(1, Ordering::Relaxed);
     format!("delegate-{}-{millis}-{seq}", std::process::id())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+
+    // Verifies: gh #674 - a worker whose display row was cleared mid-run still
+    // reports its real Completed status, turns, usage, summary and session id
+    // from the worker's own accumulated state.
+    #[test]
+    fn a_completed_worker_keeps_its_real_outcome_after_its_fleet_row_is_cleared() {
+        let fleet: SharedFleet =
+            std::sync::Arc::new(std::sync::Mutex::new(lca_protocol::fleet::Fleet::new()));
+        {
+            let mut guard = lock_fleet(&fleet);
+            guard.start_worker(FleetWorker::new(
+                "w1",
+                "scout",
+                "inspect auth",
+                Some("delegate-session".to_string()),
+                Some(1),
+            ));
+        }
+        let mut state = RunState::for_task("inspect auth".to_string());
+        for line in [
+            r#"{"type":"session-start","id":"delegate-observed"}"#,
+            r#"{"type":"turn-start"}"#,
+            r#"{"type":"usage","input":120,"output":30,"cost":0.01}"#,
+            r#"{"type":"text","content":"found the auth path"}"#,
+            r#"{"type":"turn-end","status":"ok"}"#,
+        ] {
+            apply_event(&fleet, "w1", line, &mut state);
+        }
+        // The tab switch/replay bug cleared the display row while the child
+        // kept running; every later event still reaches local state.
+        lock_fleet(&fleet).clear();
+        apply_event(
+            &fleet,
+            "w1",
+            r#"{"type":"usage","input":10,"output":5,"cost":0.02}"#,
+            &mut state,
+        );
+        let outcome = finish_worker(
+            &fleet,
+            "w1",
+            "scout",
+            0,
+            "delegate-launch",
+            FleetStatus::Completed,
+            None,
+            Some(0),
+            truncate_summary(&state.final_text),
+            Some(&state),
+        );
+        assert_eq!(outcome.status, FleetStatus::Completed);
+        assert_eq!(outcome.session_id, "delegate-observed");
+        assert_eq!(outcome.turns, 1);
+        assert_eq!(outcome.usage.input, 130);
+        assert_eq!(outcome.usage.output, 35);
+        assert!((outcome.usage.cost - 0.03).abs() < 1e-9);
+        assert_eq!(outcome.task, "inspect auth");
+        assert_eq!(outcome.summary, "found the auth path");
+        assert!(outcome.error.is_none());
+    }
 }

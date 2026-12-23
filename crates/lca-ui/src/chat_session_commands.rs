@@ -514,6 +514,10 @@ impl Chat {
                         }
                     }
                     self.sync_open_sessions();
+                    // Gh #674: an in-place switch changes the visible tab's
+                    // session, so its idle fleet rows belong to the session
+                    // it just left.
+                    self.clear_active_fleet();
                     if let Some(owner) = background_owner {
                         // The switch ran against the host cell; put the running
                         // turn's owner back and let the settle land on this tab
@@ -593,6 +597,9 @@ impl Chat {
         match self.world.options.hooks.branch_here.as_ref() {
             Some(branch) => match branch(record_id) {
                 Some(records) => {
+                    // Gh #674: a branch jump clears only the visible idle
+                    // tab's fleet, never a background turn's.
+                    self.clear_active_fleet();
                     self.replay_records(&records);
                     self.say(format!("branched at {record_id}; type to continue"));
                     true

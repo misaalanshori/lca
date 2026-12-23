@@ -48,6 +48,7 @@ fn turn_worker(
         }
     };
     let _session_scope = lca_tools::SessionScopeGuard::enter(Some(&session_id));
+    let fleet = channels.fleet.clone();
     // ADR-0038's marker rides the channels: a prompt that was queued while
     // an earlier turn ran still records as queued when it becomes a turn.
     let queue = channels.queue;
@@ -86,6 +87,7 @@ fn turn_worker(
         }
     };
     let mut tools = ui.tools.lock().unwrap_or_else(|p| p.into_inner());
+    tools.set_fleet(fleet);
     runtime.block_on(async {
         // The session's model is whatever /model last set: the status line
         // and the compaction backend follow the same cell, so every consumer
