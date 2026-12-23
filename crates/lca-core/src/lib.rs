@@ -163,6 +163,9 @@ pub struct AgentConfig {
     /// The data home (`~/.lca`): the agent hands it to the tool
     /// executor as `LCA_DATA_DIR` (gh #129).
     pub data_dir: std::path::PathBuf,
+    /// The parent's run-scoped policy crossing into delegated workers
+    /// (gh #663); carried into the executor's `SessionEnv`.
+    pub delegate_policy: lca_tools::DelegatePolicy,
     /// The turn's thinking token budget (gh #41): resolved by the host
     /// from the effective level and `thinking.budgets` once per turn.
     /// `None` budgets nothing (level unset, `off`, or unknown).
@@ -298,6 +301,7 @@ impl Default for AgentConfig {
             edit_requires_read: false,
             auto_resize_images: true,
             data_dir: std::path::PathBuf::new(),
+            delegate_policy: lca_tools::DelegatePolicy::default(),
             thinking_budget: None,
             thinking_budget_for: None,
             steer: lca_protocol::steer_queue(),
@@ -431,6 +435,7 @@ impl<'a> Agent<'a> {
         // gh #129: shell children see the session context as `LCA_*`
         // (identifiers and names only, never secrets).
         tools.set_session_env(Some(lca_tools::SessionEnv {
+            policy: config.delegate_policy.clone(),
             session_id: session.id().to_string(),
             session_dir: session.dir().to_path_buf(),
             provider: config.provider.clone(),

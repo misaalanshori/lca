@@ -671,6 +671,7 @@ pub(crate) async fn setup(
         eprintln!("{}", crate::net_consent::denied_message(&host));
         return Err(exit::PERMISSION);
     }
+    let delegate_policy = crate::run_policy::delegate_policy(flags, yolo, &config, allow_host);
     let (agent_config, provider) = match wire(
         cwd,
         &config,
@@ -683,6 +684,7 @@ pub(crate) async fn setup(
         flags,
         registry,
         &temp_dir,
+        delegate_policy,
     ) {
         Ok(wired) => wired,
         Err(code) => return Err(code),
@@ -918,6 +920,7 @@ fn wire(
     flags: &crate::CliFlags,
     mut registry: lca_core::ExtensionRegistry,
     temp: &Path,
+    delegate_policy: lca_tools::DelegatePolicy,
 ) -> Result<(AgentConfig, std::sync::Arc<dyn lca_provider::Provider>), i32> {
     // Without the compaction strategy neither the prompt nor the session
     // feeds anything downstream; the bindings stay for the default build.
@@ -1093,6 +1096,7 @@ fn wire(
         edit_requires_read: config.tool_edit_requires_read(),
         auto_resize_images: config.images_auto_resize(),
         data_dir: crate::data_dir(),
+        delegate_policy,
         // `--thinking` and the `thinking` key reach headless mode too: a
         // flag that works in one front end only is a flag that lies. A
         // `--model` suffix is explicit (gh #8 phase 4); otherwise the

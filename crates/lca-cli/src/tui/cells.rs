@@ -270,6 +270,7 @@ pub(super) fn agent_config_for(
     cwd: &Path,
     flags: &crate::CliFlags,
     trusted: bool,
+    delegate_policy: lca_tools::DelegatePolicy,
 ) -> Result<AgentConfig, String> {
     // gh #271: advertise what the run offers, from the same resolution the
     // request's declaration uses (never a second filter).
@@ -305,6 +306,7 @@ pub(super) fn agent_config_for(
             })
                 as std::sync::Arc<dyn Fn(&str) -> Option<u64> + Send + Sync>)
         },
+        delegate_policy,
         skills_roots: crate::skills_roots(cwd, flags, trusted),
         // Gh #217: the startup prompt sources, re-scanned every turn
         // for unified-diff updates (empty with `-nc`; the trust rule

@@ -96,6 +96,22 @@ impl ToolExecutor {
         args: &Value,
         cancel: &CancelFlag,
     ) -> ToolResult {
+        // Gh #663: a volatile parent keeps no sessions after exit, and a
+        // delegated worker's value includes its resumable session id. Refuse
+        // honestly instead of spawning a worker whose session will vanish.
+        if self
+            .session_env
+            .as_ref()
+            .is_some_and(|env| env.policy.no_session)
+        {
+            return ToolResult::error(
+                call.call_id.clone(),
+                "delegation is unavailable under --no-session: a delegated worker needs a \
+                 resumable session, and this run keeps no sessions after exit - run without \
+                 --no-session to delegate"
+                    .to_string(),
+            );
+        }
         let mode = match parse_delegate_mode(args) {
             Ok(mode) => mode,
             Err(reason) => return ToolResult::error(call.call_id.clone(), reason),
@@ -147,6 +163,154 @@ impl ToolExecutor {
                 chain_delegate(call, steps, program, cwd, session_env, fleet, cancel).await
             }
         }
+    }
+}
+
+/// The exact argv/env a delegated worker launches with (gh #663). Built
+/// separately from spawning so tests can pin policy translation without a real
+/// model, and so one builder owns what the child receives.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChildCommand {
+    /// Arguments after the child program name.
+    pub args: Vec<String>,
+    /// Environment variables to set, in order.
+    pub env: Vec<(String, String)>,
+    /// Environment variables to remove.
+    pub env_remove: Vec<String>,
+}
+
+/// Build the exact child argv/env for one worker launch (gh #663): role
+/// allowlist/guard plus the parent's run-scoped policy. `role` is one of
+/// `scout`, `planner`, `reviewer`, `worker`.
+///
+/// # Errors
+/// Returns the unknown-role refusal when `role` is not one of the four presets.
+pub fn child_command(
+    role: &str,
+    session_id: &str,
+    prompt: &str,
+    session_env: Option<&SessionEnv>,
+) -> Result<ChildCommand, String> {
+    let role = DelegateRole::parse(Some(role))?;
+    Ok(launch_command(role, session_id, prompt, session_env))
+}
+
+/// The policy flags in the order the child parses them (gh #663). Kept one
+/// builder so a flag added to the policy cannot be silently omitted here.
+fn policy_args(policy: &crate::DelegatePolicy) -> Vec<String> {
+    let mut args = Vec::new();
+    if policy.yolo {
+        args.push("--yolo".to_string());
+    }
+    if policy.approve {
+        args.push("--approve".to_string());
+    }
+    if policy.no_approve {
+        args.push("--no-approve".to_string());
+    }
+    if policy.offline {
+        args.push("--offline".to_string());
+    }
+    if policy.no_mcp {
+        args.push("--no-mcp".to_string());
+    }
+    if policy.no_extensions {
+        args.push("--no-extensions".to_string());
+    }
+    for path in &policy.extensions {
+        args.push("--extension".to_string());
+        args.push(path.display().to_string());
+    }
+    for path in &policy.skills {
+        args.push("--skill".to_string());
+        args.push(path.display().to_string());
+    }
+    if policy.no_skills {
+        args.push("--no-skills".to_string());
+    }
+    for path in &policy.themes {
+        args.push("--theme".to_string());
+        args.push(path.display().to_string());
+    }
+    if policy.no_themes {
+        args.push("--no-themes".to_string());
+    }
+    if policy.no_context_files {
+        args.push("--no-context-files".to_string());
+    }
+    if let Some(models) = &policy.models {
+        args.push("--models".to_string());
+        args.push(models.clone());
+    }
+    if let Some(path) = &policy.system_prompt {
+        args.push("--system-prompt".to_string());
+        args.push(path.display().to_string());
+    }
+    if let Some(path) = &policy.append_system_prompt {
+        args.push("--append-system-prompt".to_string());
+        args.push(path.display().to_string());
+    }
+    for host in &policy.allow_host {
+        args.push("--allow-host".to_string());
+        args.push(host.clone());
+    }
+    args
+}
+
+fn launch_command(
+    role: DelegateRole,
+    session_id: &str,
+    prompt: &str,
+    session_env: Option<&SessionEnv>,
+) -> ChildCommand {
+    let policy = session_env
+        .map(|env| env.policy.clone())
+        .unwrap_or_default();
+    let mut args = vec!["--mode".to_string(), "json".to_string()];
+    // `--no-session` and `--session-id` contradict in the CLI (gh #69): a
+    // volatile worker drops the id selector; the delegate itself refuses
+    // volatile parents before launch (gh #663), so this is the honest shape
+    // for the builder and any future volatile child.
+    if policy.no_session {
+        args.push("--no-session".to_string());
+    } else {
+        args.push("--session-id".to_string());
+        args.push(session_id.to_string());
+    }
+    args.extend(policy_args(&policy));
+    args.push("--print".to_string());
+    args.push(prompt.to_string());
+    for arg in role.child_args() {
+        args.push((*arg).to_string());
+    }
+    let mut env = Vec::new();
+    let mut env_remove = Vec::new();
+    match role.child_env() {
+        Some((key, value)) => env.push((key.to_string(), value.to_string())),
+        None => env_remove.push(crate::READ_ONLY_SHELL_ENV.to_string()),
+    }
+    if let Some(session) = session_env {
+        if !session.provider.is_empty() {
+            env.push(("LCA_PROVIDER".to_string(), session.provider.clone()));
+        }
+        if !session.model.is_empty() {
+            env.push(("LCA_MODEL".to_string(), session.model.clone()));
+        }
+        if let Some(thinking) = &session.thinking {
+            env.push(("LCA_THINKING".to_string(), thinking.clone()));
+        }
+        if !session.data_dir.as_os_str().is_empty() {
+            env.push((
+                "LCA_DATA_DIR".to_string(),
+                session.data_dir.display().to_string(),
+            ));
+        }
+        env.push(("LCA_SESSION_ID".to_string(), session_id.to_string()));
+    }
+    ChildCommand {
+        args,
+        env,
+        env_remove,
     }
 }
 
@@ -357,50 +521,28 @@ async fn run_worker(
             None,
         );
     }
+    // Gh #663: one builder owns the exact child argv/env — role contract plus
+    // the parent's run-scoped policy and session identifiers. The child sees
+    // identifiers and paths, never secrets.
+    let planned = launch_command(
+        launch.role,
+        &launch.session_id,
+        &launch.prompt,
+        session_env.as_ref(),
+    );
     let mut command = tokio::process::Command::new(&program);
     command
-        .arg("--mode")
-        .arg("json")
-        .arg("--session-id")
-        .arg(&launch.session_id)
-        .arg("--print")
-        .arg(&launch.prompt)
+        .args(&planned.args)
         .current_dir(&cwd)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    // Gh #409 §4.2: the role's contract is enforced in the child through its
-    // own tool-selection predicate (`--tools ...`), and a read-only shell role
-    // narrows `shell` with the child-side env guard. Non-shell roles explicitly
-    // remove the guard so an ambient variable cannot restrict a worker.
-    for arg in launch.role.child_args() {
-        command.arg(arg);
+    for (key, value) in &planned.env {
+        command.env(key, value);
     }
-    match launch.role.child_env() {
-        Some((key, value)) => {
-            command.env(key, value);
-        }
-        None => {
-            command.env_remove(crate::READ_ONLY_SHELL_ENV);
-        }
-    }
-    // The child sees the parent's session context (provider/model/thinking
-    // identifiers, not secrets), so it runs the model the parent is on.
-    if let Some(env) = &session_env {
-        if !env.provider.is_empty() {
-            command.env("LCA_PROVIDER", &env.provider);
-        }
-        if !env.model.is_empty() {
-            command.env("LCA_MODEL", &env.model);
-        }
-        if let Some(thinking) = &env.thinking {
-            command.env("LCA_THINKING", thinking);
-        }
-        if !env.data_dir.as_os_str().is_empty() {
-            command.env("LCA_DATA_DIR", &env.data_dir);
-        }
-        command.env("LCA_SESSION_ID", &launch.session_id);
+    for key in &planned.env_remove {
+        command.env_remove(key);
     }
     #[cfg(unix)]
     {

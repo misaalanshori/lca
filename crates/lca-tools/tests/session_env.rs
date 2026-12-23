@@ -51,6 +51,7 @@ async fn shell_children_see_the_session_environment() {
         return;
     };
     exec.set_session_env(Some(lca_tools::SessionEnv {
+        policy: lca_tools::DelegatePolicy::default(),
         session_id: "sess-123".to_string(),
         session_dir: ws.join("sessions").join("sess-123"),
         provider: "zen".to_string(),

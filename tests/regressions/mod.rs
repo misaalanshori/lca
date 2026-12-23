@@ -424,3 +424,8 @@ mod no_session_export_import_680;
 // the shared ActiveSet selection path, never extension enablement.
 #[path = "662-persona-tool-loadout.rs"]
 mod persona_tool_loadout_662;
+
+// Gh #663: delegated workers inherit the parent's run-scoped policy across the
+// process boundary; role presets still win and a volatile parent refuses.
+#[path = "663-delegate-policy.rs"]
+mod delegate_policy_663;

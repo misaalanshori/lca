@@ -100,12 +100,59 @@ use std::future::Future;
 pub type ExecFuture<'a> =
     Pin<Box<dyn Future<Output = std::io::Result<(ExecOutcome, Vec<u8>)>> + Send + 'a>>;
 
+/// The parent's effective run-scoped policy, carried across the delegate
+/// process boundary (gh #663). Only flags that change tool, resource, trust or
+/// network behavior belong here; identifiers (provider/model/thinking) ride
+/// `SessionEnv` and secrets never ride argv.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DelegatePolicy {
+    /// `--yolo`: auto-approve permission prompts for this run.
+    pub yolo: bool,
+    /// `-a`/`--approve`: trust the project folder for this run only.
+    pub approve: bool,
+    /// `--no-approve`: force the child untrusted even when a stored trust
+    /// decision exists.
+    pub no_approve: bool,
+    /// `--offline`: no automatic network activity in the child.
+    pub offline: bool,
+    /// `--no-mcp`: connect no MCP servers in the child.
+    pub no_mcp: bool,
+    /// `--no-extensions`: skip installed and bundled extensions.
+    pub no_extensions: bool,
+    /// Repeated `-e`/`--extension` paths.
+    pub extensions: Vec<PathBuf>,
+    /// Repeated `--skill` paths.
+    pub skills: Vec<PathBuf>,
+    /// `--no-skills`: disable skill discovery.
+    pub no_skills: bool,
+    /// Repeated `--theme` paths.
+    pub themes: Vec<PathBuf>,
+    /// `--no-themes`: disable theme discovery.
+    pub no_themes: bool,
+    /// `-n`/`--no-context-files`: skip context-file discovery.
+    pub no_context_files: bool,
+    /// Repeated `--allow-host` patterns for this run only.
+    pub allow_host: Vec<String>,
+    /// `--no-session`: the parent keeps nothing; delegation refuses rather
+    /// than persist a worker session in the normal store.
+    pub no_session: bool,
+    /// `--system-prompt` replacement path.
+    pub system_prompt: Option<PathBuf>,
+    /// `--append-system-prompt` path.
+    pub append_system_prompt: Option<PathBuf>,
+    /// `--models` scope.
+    pub models: Option<String>,
+}
+
 /// The session context a shell child sees in its environment (gh #129,
 /// pi's `PI_SESSION_ID`/`PI_PROVIDER`/`PI_MODEL` row under `LCA_*` names).
 /// Identifiers and directory paths only: nothing here is a secret, so
 /// echoing it into scrollback or logs is safe by construction.
 #[derive(Debug, Clone, Default)]
 pub struct SessionEnv {
+    /// The parent's run-scoped policy for delegated workers (gh #663). Not an
+    /// environment variable: only the delegate builder reads it.
+    pub policy: DelegatePolicy,
     /// The session id (`echo $LCA_SESSION_ID` prints it, the literal
     /// acceptance).
     pub session_id: String,

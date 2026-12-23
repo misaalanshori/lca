@@ -299,6 +299,8 @@ fn open_session(
     let reasoning_effort =
         config.switch_thinking(config.thinking().map(str::to_string).as_deref(), &model);
     let thinking_budget = config.budget_for_level(reasoning_effort.as_deref());
+    let delegate_policy =
+        crate::run_policy::delegate_policy(&options.flags, yolo, &config, &options.allow_host);
     let max_iterations = config.tool_max_iterations() as u32;
     let retry_limit = config.provider_retry_limit() as u32;
     let retry_base_delay = Duration::from_millis(config.provider_retry_base_delay_ms());
@@ -342,6 +344,7 @@ fn open_session(
             cfg.edit_requires_read = edit_requires_read;
             cfg.auto_resize_images = auto_resize_images;
             cfg.data_dir = data;
+            cfg.delegate_policy = delegate_policy;
             cfg.reasoning_effort = reasoning_effort;
             cfg.thinking_budget = thinking_budget;
             cfg.steering_mode = steering_mode;

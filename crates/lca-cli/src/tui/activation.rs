@@ -90,6 +90,7 @@ impl Ui {
             .current()
             .map(|_| Arc::new(self.backend.clone()) as Arc<dyn lca_tools::CompletionBackend>);
         let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
+        let delegate_policy = self.delegate_policy(&config);
         let agent_config = super::agent_config_for(
             &config,
             &live_name,
@@ -101,6 +102,7 @@ impl Ui {
             &self.cwd,
             &self.flags,
             trusted,
+            delegate_policy,
         )?;
         crate::lock(&self.live).agent_config = agent_config;
         Ok(())
@@ -228,6 +230,7 @@ impl Ui {
             .current()
             .map(|_| Arc::new(self.backend.clone()) as Arc<dyn lca_tools::CompletionBackend>);
         let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
+        let delegate_policy = self.delegate_policy(&config);
         let agent_config = match super::agent_config_for(
             &config,
             &provider_name,
@@ -239,6 +242,7 @@ impl Ui {
             &self.cwd,
             &self.flags,
             trusted,
+            delegate_policy,
         ) {
             Ok(agent_config) => agent_config,
             Err(err) => {

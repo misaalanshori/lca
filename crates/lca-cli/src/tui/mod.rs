@@ -300,6 +300,9 @@ pub(crate) struct Ui {
     plan_mode: Arc<lca_protocol::plan::PlanMode>,
     /// The CLI `--yolo` flag, re-applied when settings reload.
     yolo: bool,
+    /// `--allow-host` patterns for this run only (gh #663), carried into every
+    /// delegated worker's child command.
+    allow_host: Vec<String>,
     /// The interface's session-lifetime prompt sender: published into
     /// `UiOptions` for `run` to fill, read by [`SessionPrompt`] so the
     /// host's own consent can ask outside a turn (gh #31 review).
@@ -478,6 +481,11 @@ struct LiveTarget {
 }
 
 impl Ui {
+    /// The parent's effective run-scoped policy for delegated workers (gh #663).
+    pub(super) fn delegate_policy(&self, config: &Config) -> lca_tools::DelegatePolicy {
+        crate::run_policy::delegate_policy(&self.flags, self.yolo, config, &self.allow_host)
+    }
+
     /// The active provider extension name.
     fn live_name(&self) -> String {
         crate::lock(&self.live).name.clone()
@@ -832,6 +840,7 @@ impl Ui {
         // #39: the resolved model's image behavior reaches the tools.
         let image_policy = crate::models::image_policy_for(&provider.list_models(), &model_id);
         let trusted = crate::lock(&grants).is_trusted(cwd);
+        let delegate_policy = crate::run_policy::delegate_policy(flags, yolo, &config, allow_host);
         let agent_config = agent_config_for(
             &config,
             &provider_name,
@@ -843,6 +852,7 @@ impl Ui {
             cwd,
             flags,
             trusted,
+            delegate_policy,
         )
         .map_err(|err| anyhow::anyhow!("{err}"))?;
 
@@ -945,6 +955,7 @@ impl Ui {
             shared_ui,
             plan_mode,
             yolo,
+            allow_host: allow_host.to_vec(),
             prompt_slot,
             dialog_slot,
             pending_models: Arc::new(Mutex::new(None)),

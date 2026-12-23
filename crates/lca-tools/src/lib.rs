@@ -70,10 +70,13 @@ pub use capabilities::{
     MAX_KEY_BYTES, MAX_SCREEN_LINE_BYTES, MAX_SCREEN_ROWS, MAX_SCREEN_TOTAL_BYTES, ScreenSnapshot,
     ScreenSource,
 };
+pub use delegate::{ChildCommand, child_command};
 pub use dialogs::{LOOP_THREAD_DENIAL, dialog_gate, dialogs_forbidden, without_dialogs};
 pub use freshness::{FileFreshnessTracker, StaleRead, stale_read_refusal};
 pub use open::{UrlLauncher, open_url, url_launchers, windows_url_launcher};
-pub use ops::{Entry, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat, ToolOps};
+pub use ops::{
+    DelegatePolicy, Entry, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat, ToolOps,
+};
 pub use paths::{
     ScreenshotLookup, ScreenshotMiss, is_inside, resolve_target, screenshot_candidates, sha256_hex,
 };
