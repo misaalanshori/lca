@@ -455,13 +455,15 @@ impl Chat {
                     } else {
                         picker.offered.get(picker.selected - 1).cloned()
                     };
-                    match &self.world.options.hooks.set_thinking {
+                    let set_thinking = self.world.options.hooks.set_thinking.clone();
+                    match set_thinking {
                         // gh #8 phase 4: the host clamps the pick to the
                         // current model's allowed set, stores what landed,
                         // and says so - a level this model refuses becomes
                         // its default, never a request that ignores it.
                         Some(set) => {
-                            self.say(crate::state::sanitize_block(&set(level.as_deref())));
+                            let notice = self.with_live_session(|_| set(level.as_deref()));
+                            self.say(crate::state::sanitize_block(&notice));
                         }
                         // A host without the seam behaves as it always did.
                         None => {
@@ -1108,7 +1110,10 @@ impl Chat {
                         // Gh #123: the invoker answers with a plan now, so the
                         // picker runs it through the same executor every command
                         // goes through instead of reading one effect out of it.
-                        let effects = (self.world.options.invoke_command)("model", &id);
+                        // Gh #672: the model record belongs to the visible tab.
+                        let effects = self.with_live_session(|chat| {
+                            (chat.world.options.invoke_command)("model", &id)
+                        });
                         // A silent plan still needs a receipt here: confirming a
                         // picker row must name what it chose (gh #386 gap 2's row),
                         // and a command that says nothing is normal everywhere else.

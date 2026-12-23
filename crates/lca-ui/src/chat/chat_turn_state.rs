@@ -233,6 +233,37 @@ impl Chat {
         self.bind_session_for(live);
     }
 
+    /// Run a visible-tab, session-scoped host action with the live tab pinned,
+    /// then restore the background turn owner's binding (gh #661).
+    ///
+    /// Every slash command, model cycle, picker commit and host hook that can
+    /// touch a session log goes through here: the ambient cell names the
+    /// action's target for the call, the thread-local scope names it for
+    /// extension imports, and a running background turn gets its write target
+    /// back before the next poll.
+    pub(crate) fn with_live_session<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let live_id = self
+            .tabs
+            .get(self.live_tab)
+            .map(|tab| tab.session_id.clone())
+            .filter(|id| !id.is_empty())
+            .or_else(|| self.visible_session_id());
+        let owner = if self.turn_running {
+            self.turn_tab
+        } else {
+            None
+        };
+        self.bind_live_session();
+        let result = lca_tools::with_session_scope(live_id.as_deref(), || f(self));
+        if let Some(owner) = owner
+            && self.turn_running
+            && self.turn_tab == Some(owner)
+        {
+            self.bind_session_for(owner);
+        }
+        result
+    }
+
     /// Take the submitted prompt the loop should run, if any, with its owner.
     pub(crate) fn take_submitted(&mut self) -> Option<Submitted> {
         self.submitted.take()

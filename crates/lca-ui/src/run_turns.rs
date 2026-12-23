@@ -229,6 +229,11 @@ impl TurnState {
         // without this line a follow-up drained for a background tab would write
         // its records into the visible tab's log.
         let owner = submitted.tab.min(chat.tabs_len().saturating_sub(1));
+        let session_id = chat
+            .tabs
+            .get(owner)
+            .map(|tab| tab.session_id.clone())
+            .unwrap_or_default();
         if !chat.bind_session_for(owner) {
             chat.say(format!(
                 "cannot open the session for that tab; the prompt stays queued ({text})"
@@ -248,6 +253,7 @@ impl TurnState {
             prompt: prompt_tx,
             steer: steer.clone(),
             queue,
+            session_id,
         };
         // Gh #635: the turn's live state is the **owner's**, so a background
         // tab's turn paints its own separator and transcript.

@@ -331,12 +331,19 @@ fn a_command_rebinds_the_host_to_the_visible_tabs_session() {
         Some("s1"),
         "the running turn's binding is untouched by the switch"
     );
-    // Any command now names the visible tab.
+    // Gh #661: the command names the visible tab while its own host calls
+    // run, then restores the background turn's write target. The old contract
+    // left the cell on s3 after the command, which is the defect #661 fixes.
     chat.dispatch_command("/help");
+    let log = binds.lock().unwrap().clone();
+    assert!(
+        log.windows(2).any(|pair| pair == ["s3", "s1"]),
+        "the command bound the visible tab then restored the owner: {log:?}"
+    );
     assert_eq!(
-        binds.lock().unwrap().last().map(String::as_str),
-        Some("s3"),
-        "the command targets the conversation the reader is in"
+        log.last().map(String::as_str),
+        Some("s1"),
+        "the running turn's write target is the last binding after the command"
     );
 }
 

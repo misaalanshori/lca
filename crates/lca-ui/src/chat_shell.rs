@@ -10,6 +10,10 @@ impl Chat {
     /// The command runs on a worker thread (R4); output streams into the
     /// card and Escape cancels it.
     pub(crate) fn run_shell_mode(&mut self, line: &str) -> Action {
+        self.with_live_session(|chat| chat.run_shell_mode_scoped(line))
+    }
+
+    fn run_shell_mode_scoped(&mut self, line: &str) -> Action {
         let excluded = line.starts_with("!!");
         // Gh #407: `!i <cmd>` forces the interactive path. The marker is read
         // from the **original** line and removed here, so there is exactly one
@@ -61,8 +65,8 @@ impl Chat {
         };
         // Gh #635: `!` appends its record to the session of the tab it was typed
         // in. The host writes through its current-session cell, which a
-        // background turn may have pointed elsewhere.
-        self.bind_live_session();
+        // background turn may have pointed elsewhere (`with_live_session`
+        // pinned it for this call and restores the turn owner afterwards).
         // The command card is visible either way; the host records the
         // command for the model's context only when it is not `!!`.
         // The editor's own run, so the card takes pi's `bashMode` title

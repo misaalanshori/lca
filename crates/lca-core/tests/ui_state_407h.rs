@@ -111,3 +111,57 @@ fn a_widget_with_no_record_starts_empty_not_failed() {
     store.append(&session, user("r1", "hello")).expect("r1");
     assert_eq!(source.read("todo", "todos"), None, "still nothing stored");
 }
+
+// Verifies: gh #661 - a scoped UI-state call resolves its pinned session, not
+// the visible session cell: a background turn's write lands in its own log and
+// its read sees that log, while the visible session stays untouched.
+#[test]
+fn a_turn_scoped_ui_state_write_lands_in_the_pinned_session_not_the_visible_cell() {
+    let root = lca_testkit::scratch_path("ui-state-scoped");
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    let store = Arc::new(SessionStore::new(root.join("data")));
+    let visible = store.create_session(&project, "visible").expect("visible");
+    let owner = store.create_session(&project, "owner").expect("owner");
+    store
+        .append(&visible, user("v1", "visible prompt"))
+        .expect("visible record");
+    store
+        .append(&owner, user("o1", "owner prompt"))
+        .expect("owner record");
+    let source = lca_core::StoreUiState::new(store.clone(), Arc::new(Mutex::new(visible.clone())));
+
+    lca_tools::with_session_scope(Some(owner.id()), || {
+        source
+            .write("ext", "draft", Some("owner-only"))
+            .expect("scoped write");
+        assert_eq!(
+            source.read("ext", "draft").as_deref(),
+            Some("owner-only"),
+            "the scoped read answers from the owner session"
+        );
+    });
+
+    let visible_records = store.branch_records(&visible).expect("visible records");
+    let owner_records = store.branch_records(&owner).expect("owner records");
+    assert!(
+        !visible_records.iter().any(|record| matches!(
+            record,
+            Record::Custom { custom_type, .. } if custom_type == lca_protocol::ui_state::UI_STATE_RECORD
+        )),
+        "the visible session received no ui-state write"
+    );
+    assert!(
+        owner_records.iter().any(|record| matches!(
+            record,
+            Record::Custom { custom_type, .. } if custom_type == lca_protocol::ui_state::UI_STATE_RECORD
+        )),
+        "the pinned owner session received the ui-state write"
+    );
+    assert_eq!(
+        source.read("ext", "draft"),
+        None,
+        "unscoped read follows the visible cell"
+    );
+}

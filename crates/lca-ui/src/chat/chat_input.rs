@@ -154,12 +154,12 @@ impl Chat {
             || self.keybindings.matches(data, "app.model.cycleBackward")
         {
             let forward = self.keybindings.matches(data, "app.model.cycleForward");
-            self.say(crate::state::sanitize_block(
-                &match &self.world.options.hooks.cycle_model {
+            let notice =
+                self.with_live_session(|chat| match &chat.world.options.hooks.cycle_model {
                     Some(cycle) => cycle(forward),
                     None => "model cycling is not available in this host".to_string(),
-                },
-            ));
+                });
+            self.say(crate::state::sanitize_block(&notice));
             return Action::Continue;
         }
         // Ctrl+X Ctrl+E opens the external editor (FR-UI-15).

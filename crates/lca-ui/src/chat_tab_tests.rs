@@ -848,3 +848,141 @@ fn resuming_a_session_moves_the_tab_and_its_write_target() {
         "the next turn writes into the session the reader resumed"
     );
 }
+
+// Verifies: gh #661 - a slash command in the visible tab targets that tab's
+// session for its own host calls and restores the background turn's owner
+// binding afterwards. The shared cell and the thread-local scope both name the
+// visible tab during the command, then both name the owner again.
+#[test]
+fn a_command_in_the_visible_tab_does_not_retarget_a_background_turns_hooks_or_ui_state() {
+    use std::sync::Mutex;
+    let cell: Arc<Mutex<String>> = Arc::new(Mutex::new("s1".to_string()));
+    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Default::default();
+    let mut opts = tabbed_options();
+    let read_cell = cell.clone();
+    opts.hooks.current_session_id = Some(Arc::new(move || {
+        read_cell
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }));
+    let write_cell = cell.clone();
+    opts.hooks.bind_session = Some(Arc::new(move |id: &str| {
+        *write_cell
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = id.to_string();
+        true
+    }));
+    let seen_cell = cell.clone();
+    let seen_scope = seen.clone();
+    opts.hooks.set_label = Some(Arc::new(move |_index: usize, _name: &str| {
+        seen_scope
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((
+                seen_cell
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone(),
+                lca_tools::current_session_scope(),
+            ));
+        Ok("rec-1".to_string())
+    }));
+    let mut chat = Chat::new(
+        opts,
+        Arc::new(lca_tui::engine::keybindings::KeybindingsManager::new()),
+    );
+    chat.handle_key("\x14"); // tab 1 = s3
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    chat.select_tab(1);
+    assert_eq!(
+        cell.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_str(),
+        "s1",
+        "the background turn's owner is bound after the switch"
+    );
+    for c in "/label note".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    let observed = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert_eq!(
+        observed.as_slice(),
+        &[("s3".to_string(), Some("s3".to_string()))],
+        "the command's host call saw the visible tab in both channels"
+    );
+    drop(observed);
+    assert_eq!(
+        cell.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_str(),
+        "s1",
+        "the background turn's write target is restored after the command"
+    );
+    assert_eq!(lca_tools::current_session_scope(), None);
+}
+
+// Verifies: gh #672 - Ctrl+P in the visible tab pins that tab's session while
+// the model cycle runs and restores the background owner binding afterwards.
+#[test]
+fn cycling_the_model_in_the_visible_tab_records_the_change_in_the_visible_tabs_session_log() {
+    use std::sync::Mutex;
+    let cell: Arc<Mutex<String>> = Arc::new(Mutex::new("s1".to_string()));
+    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Default::default();
+    let mut opts = tabbed_options();
+    let read_cell = cell.clone();
+    opts.hooks.current_session_id = Some(Arc::new(move || {
+        read_cell
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }));
+    let write_cell = cell.clone();
+    opts.hooks.bind_session = Some(Arc::new(move |id: &str| {
+        *write_cell
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = id.to_string();
+        true
+    }));
+    let seen_cell = cell.clone();
+    let seen_ref = seen.clone();
+    opts.hooks.cycle_model = Some(Arc::new(move |_forward: bool| {
+        seen_ref
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((
+                seen_cell
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone(),
+                lca_tools::current_session_scope(),
+            ));
+        "model for this session: p/second".to_string()
+    }));
+    let mut chat = Chat::new(
+        opts,
+        Arc::new(lca_tui::engine::keybindings::KeybindingsManager::new()),
+    );
+    chat.handle_key("\x14");
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    chat.select_tab(1);
+    let action = chat.handle_key("\x10"); // Ctrl+P
+    assert_eq!(action, crate::state::Action::Continue);
+    assert_eq!(
+        seen.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_slice(),
+        &[("s3".to_string(), Some("s3".to_string()))],
+        "the cycle saw the visible tab's session"
+    );
+    assert_eq!(
+        cell.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_str(),
+        "s1",
+        "the background turn's write target is restored"
+    );
+}

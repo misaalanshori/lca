@@ -758,8 +758,15 @@ async fn pool_call<T: Send + 'static>(
     inner: Arc<Inner>,
     work: impl FnOnce(&Inner) -> Result<T, CallError> + Send + 'static,
 ) -> Result<T, CallError> {
+    // Gh #661: the session scope belongs to the call, not the thread that
+    // happens to run the guest; capture it before the blocking hop.
+    let session = lca_tools::current_session_scope();
     let inner2 = inner.clone();
-    match tokio::task::spawn_blocking(move || work(&inner2)).await {
+    let work = move || {
+        let _scope = lca_tools::SessionScopeGuard::enter(session.as_deref());
+        work(&inner2)
+    };
+    match tokio::task::spawn_blocking(work).await {
         Ok(result) => result,
         Err(_) => {
             inner.disable();

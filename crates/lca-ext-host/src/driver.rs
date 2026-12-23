@@ -133,11 +133,17 @@ impl Driver {
         T: Send + 'static,
         F: FnOnce(&Inner) -> Result<T, CallError> + Send + 'static,
     {
+        // Gh #661: carry the caller's session scope across the driver hop so
+        // a background turn's hook and a visible-tab command cannot swap
+        // identities when they share this extension's driver thread.
+        let session = lca_tools::current_session_scope();
         let Some(sender) = self.sender(inner) else {
+            let _scope = lca_tools::SessionScopeGuard::enter(session.as_deref());
             return work(inner);
         };
         let (reply_tx, reply_rx) = mpsc::channel::<Result<T, CallError>>();
         let job: Job = Box::new(move |inner: &Inner| {
+            let _scope = lca_tools::SessionScopeGuard::enter(session.as_deref());
             // A send error means the caller gave up; the work already ran, so
             // there is nothing left to do but drop the result.
             let _ = reply_tx.send(work(inner));

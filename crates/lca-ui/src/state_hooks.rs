@@ -469,6 +469,19 @@ pub enum SessionControlAction {
     AbortTurn,
     /// Switch the active session to an existing id.
     SwitchSession(String),
+    /// Queue a user prompt for the named session (gh #661): a hook running in
+    /// a background turn submits to its own owner, never the visible tab.
+    SubmitPromptFor {
+        /// Target session id pinned by the calling turn or command.
+        session_id: String,
+        /// The prompt text.
+        text: String,
+    },
+    /// Cancel the turn only when the named session owns it (gh #661).
+    AbortTurnFor {
+        /// Session id pinned by the calling turn or command.
+        session_id: String,
+    },
 }
 
 /// The interface-side facts the host's session-control source needs on each

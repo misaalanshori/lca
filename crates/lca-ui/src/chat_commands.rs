@@ -263,530 +263,532 @@ impl Chat {
 
     /// Dispatch a slash command line.
     pub(crate) fn dispatch_command(&mut self, line: &str) -> Action {
-        // Gh #635: every command acts on the conversation the reader is in.
-        // `/compact`, `/attach`, and an extension command all reach the host
-        // through its current-session cell, which a background turn may have
-        // pointed elsewhere; re-asserting here is the one place that cannot be
-        // forgotten by a new command.
-        self.bind_live_session();
-        let command_line = line.strip_prefix('/').unwrap_or(line);
-        let mut parts = command_line.splitn(2, ' ');
-        let name = parts.next().unwrap_or("").to_string();
-        let argument = parts.next().unwrap_or("").to_string();
-        // Gh #404 slice 1: `/export` is answered by the host, and what the page
-        // must carry (open cards, live colours) only this side knows. Snapshot
-        // it here, at the one moment the reader asked, rather than keeping a
-        // cell in sync on every toggle.
-        if name == "export" {
-            self.refresh_export_view();
-        }
-        // gh #43: pi's `/skill:name` colon form routes like the space
-        // form (`/skill name`), so both reach the host's `skill` command.
-        // Only the `skill` head splits: other commands keep their colons.
-        let (name, argument) = match name.split_once(':') {
-            Some(("skill", rest)) => {
-                let argument = if argument.is_empty() {
-                    rest.to_string()
-                } else {
-                    format!("{rest} {argument}")
-                };
-                ("skill".to_string(), argument)
+        // Gh #635 + #661: a command acts on the visible conversation while its
+        // own host calls run, and a background turn keeps its owner binding.
+        self.with_live_session(|chat| {
+            let command_line = line.strip_prefix('/').unwrap_or(line);
+            let mut parts = command_line.splitn(2, ' ');
+            let name = parts.next().unwrap_or("").to_string();
+            let argument = parts.next().unwrap_or("").to_string();
+            // Gh #404 slice 1: `/export` is answered by the host, and what the page
+            // must carry (open cards, live colours) only this side knows. Snapshot
+            // it here, at the one moment the reader asked, rather than keeping a
+            // cell in sync on every toggle.
+            if name == "export" {
+                chat.refresh_export_view();
             }
-            _ => (name, argument),
-        };
-        match name.as_str() {
-            // gh #53: the MCP manager - verbs, no picker. The status
-            // block lists the verbs; each answer lands as a notice.
-            // Shell management waits for #171 (0.7); files stay
-            // hand-editable, and `/reload` re-reads them.
-            // Gh #418 Phase G: bare `/mcp` (and `/mcp list`) opens the manager
-            // modal; every other verb keeps its direct route. The modal is an
-            // addition, not a replacement - `/mcp login echo` and friends are
-            // the scriptable form and must keep answering with a notice, which
-            // is what `mcp_verbs_route_through_the_hooks` still pins.
-            //
-            // No match guard on the arm: the `/help` guard reads arms textually,
-            // and a guard's own string literal would be read as a command name.
-            // `/mcp list` is handled inside the verb arm below.
-            "mcp" if argument.trim().is_empty() => {
-                return self.open_mcp_manager();
-            }
-            "mcp" => {
-                // `/mcp list` is the same screen as bare `/mcp`: a user who
-                // reached for a verb name gets the manager rather than an
-                // "unknown verb" refusal, and the direct verbs keep their route.
-                if argument.trim() == "list" {
-                    return self.open_mcp_manager();
-                }
-                let Some(act) = self.world.options.hooks.mcp_action.clone() else {
-                    self.say("no MCP servers configured (see the authoring guide)".to_string());
-                    return Action::Continue;
-                };
-                let mut words = argument.splitn(2, ' ');
-                let verb = words.next().unwrap_or("").to_string();
-                let target = words.next().unwrap_or("").trim().to_string();
-                self.say(act(&verb, &target));
-                return Action::Continue;
-            }
-            "help" => {
-                // Gh #58: template commands list with their descriptions.
-                let mut commands = self.world.options.slash_commands.clone();
-                if let Some(templates) = self.world.options.hooks.prompt_templates.as_ref() {
-                    for template in templates() {
-                        commands.push(format!("/{}", template.name));
-                    }
-                }
-                self.push_output(help_notice(&commands));
-                return Action::Continue;
-            }
-            // Gh #411: `/bug` asks what happened and what was expected, offers
-            // the transcript or a model summary, stages a **scrubbed copy**, and
-            // shows the inspection screen before writing. Escape at any step
-            // aborts cleanly and leaves nothing on disk. A host with `stage_bug`
-            // owns staging and the zip; this side owns the questions, the choice
-            // and the confirm/cancel keys. A host without it falls through to the
-            // registry below, which keeps the one-shot `lca bug` spelling.
-            "bug" if self.world.options.hooks.stage_bug.is_some() => {
-                self.world.overlays.set(crate::state::BugReview::describe());
-                return Action::Continue;
-            }
-            // Gh #412: `/persona` is the bundle, not a new interaction. With no
-            // argument it lists what each persona carries; with a name it validates
-            // the **whole** bundle against this session and applies only if every
-            // field is reachable. A half-applied persona is worse than a refusal,
-            // because the user believes they are in a persona they are not in.
-            "persona" => {
-                self.dispatch_persona(&argument);
-                return Action::Continue;
-            }
-            "hotkeys" => {
-                self.push_output(crate::chat_notices::hotkeys_notice(&self.keybindings));
-                return Action::Continue;
-            }
-            // Gh #374: copy the last (or last N) assistant turn(s), emitting
-            // both the native clipboard write and OSC 52. The loop owns the
-            // terminal and the host hooks, so this returns the text for it.
-            "copy" => {
-                let arg = argument.trim();
-                let count = if arg.is_empty() {
-                    1usize
-                } else {
-                    match arg.parse::<usize>() {
-                        Ok(n) if n >= 1 => n,
-                        _ => {
-                            self.say("usage: /copy [N] - N is a positive turn count".to_string());
-                            return Action::Continue;
-                        }
-                    }
-                };
-                let turns = self.transcript.last_assistant_texts(count);
-                if turns.is_empty() {
-                    self.say("No agent messages to copy yet.".to_string());
-                    return Action::Continue;
-                }
-                let text = turns
-                    .into_iter()
-                    .map(lca_tui::engine::text::strip_terminal_sequences)
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                return Action::CopyText(text);
-            }
-            "fullscreen" => {
-                self.screen_mode = !self.screen_mode;
-                if let Some(persist) = &self.world.options.hooks.persist_screen_mode
-                    && let Err(reason) = persist(self.screen_mode)
-                {
-                    // Gh #397 §4.3: the mode is in force for this session, and the
-                    // reader is told the file did not take it.
-                    self.say(format!(
-                        "could not save the screen mode ({reason}) - it lasts for this session"
-                    ));
-                }
-                self.say(format!(
-                    "screen mode: {}",
-                    if self.screen_mode {
-                        "app-owned screen (fullscreen)"
+            // gh #43: pi's `/skill:name` colon form routes like the space
+            // form (`/skill name`), so both reach the host's `skill` command.
+            // Only the `skill` head splits: other commands keep their colons.
+            let (name, argument) = match name.split_once(':') {
+                Some(("skill", rest)) => {
+                    let argument = if argument.is_empty() {
+                        rest.to_string()
                     } else {
-                        "terminal scrollback"
+                        format!("{rest} {argument}")
+                    };
+                    ("skill".to_string(), argument)
+                }
+                _ => (name, argument),
+            };
+            match name.as_str() {
+                // gh #53: the MCP manager - verbs, no picker. The status
+                // block lists the verbs; each answer lands as a notice.
+                // Shell management waits for #171 (0.7); files stay
+                // hand-editable, and `/reload` re-reads them.
+                // Gh #418 Phase G: bare `/mcp` (and `/mcp list`) opens the manager
+                // modal; every other verb keeps its direct route. The modal is an
+                // addition, not a replacement - `/mcp login echo` and friends are
+                // the scriptable form and must keep answering with a notice, which
+                // is what `mcp_verbs_route_through_the_hooks` still pins.
+                //
+                // No match guard on the arm: the `/help` guard reads arms textually,
+                // and a guard's own string literal would be read as a command name.
+                // `/mcp list` is handled inside the verb arm below.
+                "mcp" if argument.trim().is_empty() => {
+                    return chat.open_mcp_manager();
+                }
+                "mcp" => {
+                    // `/mcp list` is the same screen as bare `/mcp`: a user who
+                    // reached for a verb name gets the manager rather than an
+                    // "unknown verb" refusal, and the direct verbs keep their route.
+                    if argument.trim() == "list" {
+                        return chat.open_mcp_manager();
                     }
-                ));
-                return Action::Continue;
-            }
-            // Gh #409 §4.1: the same toggle the key runs, so `/plan` works in
-            // a host with no key binding and every script/notice agrees.
-            "plan" => {
-                return self.toggle_plan_mode();
-            }
-            "theme" => {
-                self.open_theme_picker();
-                return Action::Continue;
-            }
-            "thinking" => {
-                self.open_thinking_picker();
-                return Action::Continue;
-            }
-            "trust" => {
-                self.world.overlays.set(TrustPicker { selected: 0 });
-                return Action::Continue;
-            }
-            // gh #30 (EFG-030): the interactive selector, pi's shape on
-            // our picker chrome. The guard keeps the host's read-only
-            // dump reachable for a host that ships no rows (FR-CFG-2's
-            // command half).
-            "settings" if self.world.options.hooks.settings_rows.is_some() => {
-                let rows = self.settings_rows();
-                self.world.overlays.set(SettingsPicker {
-                    prior_selection: None,
-                    rows,
-                    selected: crate::chat_pickers::RawIdx(0),
-                    editing: None,
-                    query: String::new(),
-                    remembered: std::collections::BTreeMap::new(),
-                });
-                return Action::Continue;
-            }
-            // gh #233: the catalog enumerates lazily here only (every
-            // other command dispatches without touching providers), and
-            // the snapshot behind it invalidates on login, switch,
-            // grant, reload, and scope events. An empty list falls
-            // through to the extension `model` command below, which
-            // runs endpoint consent (gh #31) instead of reporting
-            // nothing - short-circuiting here would amputate that.
-            "model" if argument.trim().is_empty() => {
-                // gh #232: instant open, never a blocking enumerate -
-                // the snapshot answers or a loader shows while the
-                // background thread runs. An empty discovery closes the
-                // loader and falls through to consent below.
-                self.open_model_picker();
-                if self.world.overlays.has::<ModelPicker>() {
+                    let Some(act) = chat.world.options.hooks.mcp_action.clone() else {
+                        chat.say("no MCP servers configured (see the authoring guide)".to_string());
+                        return Action::Continue;
+                    };
+                    let mut words = argument.splitn(2, ' ');
+                    let verb = words.next().unwrap_or("").to_string();
+                    let target = words.next().unwrap_or("").trim().to_string();
+                    chat.say(act(&verb, &target));
                     return Action::Continue;
                 }
-            }
-            "tree" => {
-                self.open_tree_picker();
-                return Action::Continue;
-            }
-            // #227: the Extension Hub opens like the model picker -
-            // host rows through hooks, never a blocking fetch here.
-            "extensions" | "marketplace" => {
-                self.dispatch_extensions();
-                return Action::Continue;
-            }
-            // gh #3: the extension manager (enable/disable plus the
-            // compaction-strategy picker) - the Hub discovers.
-            "ext" => {
-                self.dispatch_ext();
-                return Action::Continue;
-            }
-            // Gh #397 slice 3: the `/config` resource manager.
-            "config" => {
-                self.dispatch_config();
-                return Action::Continue;
-            }
-            "resume" => {
-                self.open_resume_picker();
-                return Action::Continue;
-            }
-            "grants" => {
-                let Some(list) = self.world.options.hooks.grants.as_ref() else {
-                    self.say("grants are not available in this host".to_string());
-                    return Action::Continue;
-                };
-                let entries = list();
-                if entries.is_empty() {
-                    self.say(crate::empty_states::empty_state(
-                        crate::empty_states::EmptySurface::GrantsEmpty,
-                    ));
-                } else {
-                    self.world.overlays.set(crate::chat_pickers::GrantPicker {
-                        entries,
-                        selected: 0,
-                    });
-                }
-                return Action::Continue;
-            }
-            // Gh #130: re-run discovery without restarting. Refused
-            // mid-turn like a session switch: a reload must not land
-            // between a turn's declare and its dispatch.
-            "reload" => {
-                if self.turn_running {
-                    self.say("a turn is running; finish or cancel it before reloading".to_string());
-                    return Action::Continue;
-                }
-                let Some(reload) = self.world.options.hooks.reload.clone() else {
-                    self.say("reloading is not available in this host".to_string());
-                    return Action::Continue;
-                };
-                let report = reload();
-                // Gh #407 §4.7: `/reload` replaces the registry, so every lease
-                // an old extension instance held is revoked with it - a poll or
-                // watcher from the replaced handle must not keep painting, and a
-                // delivery it stamped is dropped by the same bump.
-                self.world.options.ui_host.begin_session();
-                // Gh #407 §4.4: a `/reload` replaces the handles behind the
-                // tool-card renderer, so the cached cards must re-ask the new
-                // registry (and a removed renderer must fall back to generic).
-                self.invalidate_tool_card_cache();
-                // gh #233: a rebuilt registry offers a new catalog.
-                self.invalidate_models();
-                // Gh #664: a rebuilt registry may add/remove commands.
-                self.refresh_live_commands();
-                // Interface-owned state refreshes here; the host did
-                // the files, the registry, and the agent config.
-                self.world.options.themes = report.themes;
-                // Gh #387 gap 5: re-apply the **active** theme, not just refresh
-                // the picker's list. The host hook re-reads the theme directory
-                // and reports the names it found; the palette on screen is
-                // interface state, so an edited `<name>.toml` only took effect on
-                // restart while this notice claimed "themes" had been reloaded.
-                // Found by this batch's live verification: set one parent role,
-                // edit it, `/reload`, and nothing on screen changed.
-                let setting = self.theme_setting().to_string();
-                if !setting.is_empty() && !self.theme_follows_detection() {
-                    self.set_theme(&setting);
-                }
-                // Gh #410: a rebind has to reach the labels, not just the key
-                // handler. `set_keybindings` keeps the transcript's hint manager
-                // in step; assigning the field alone left every rendered hint on
-                // the manager it was built with, so `/reload` changed which keys
-                // *worked* while the hints kept naming the old ones. Found by
-                // driving a real pane: the tool card still said `ctrl+o` after
-                // reloading a `ctrl+e` binding.
-                self.set_keybindings(Arc::new(KeybindingsManager::with_user_bindings(
-                    report.key_bindings,
-                )));
-                self.world.options.keybinding_error = report.keybinding_error;
-                self.say(report.notice);
-                return Action::Continue;
-            }
-            // Gh #203: bare `/fork` opens the user-message picker;
-            // `/fork <n>` forks directly. Both switch in-process with
-            // the message text restored into the editor.
-            "fork" => {
-                if argument.trim().is_empty() {
-                    self.open_fork_picker();
-                } else {
-                    match argument.trim().parse::<usize>() {
-                        Ok(index) => self.fork_and_switch(index),
-                        Err(_) => self.say("usage: /fork <message-index>".to_string()),
-                    }
-                }
-                return Action::Continue;
-            }
-            // Gh #205: duplicate the tip and switch in one step (no
-            // picker). The hook duplicates; the switch path replays.
-            "clone" => {
-                let Some(clone) = self.world.options.hooks.clone_session.clone() else {
-                    self.say("cloning is not available in this host".to_string());
-                    return Action::Continue;
-                };
-                let name = argument.trim();
-                let name = (!name.is_empty()).then(|| name.to_string());
-                match clone(name) {
-                    Ok((id, title)) => {
-                        // A running turn refuses the switch inside
-                        // `switch_or_announce` (its notice stands); the
-                        // clone itself still landed.
-                        let running = self.turn_running;
-                        self.switch_or_announce(&id);
-                        if !running {
-                            self.say(format!("cloned session as '{title}' ({id})"));
+                "help" => {
+                    // Gh #58: template commands list with their descriptions.
+                    let mut commands = chat.world.options.slash_commands.clone();
+                    if let Some(templates) = chat.world.options.hooks.prompt_templates.as_ref() {
+                        for template in templates() {
+                            commands.push(format!("/{}", template.name));
                         }
                     }
-                    Err(err) => self.say(err),
-                }
-                return Action::Continue;
-            }
-            // Gh #37: bookmark the nth user message (`/label <n>
-            // <name>), defaulting to the latest (`/label <name>`).
-            "label" => {
-                let Some(set_label) = self.world.options.hooks.set_label.clone() else {
-                    self.say("labeling is not available in this host".to_string());
-                    return Action::Continue;
-                };
-                let users = self
-                    .transcript
-                    .entries()
-                    .iter()
-                    .filter(|entry| matches!(entry, crate::transcript::Entry::User(_)))
-                    .count();
-                // An explicit index plus a name, or just a name for the
-                // latest message: the host counts the same nth user
-                // record as `/fork` (FR-SESS-10).
-                let (index, name) = match argument.trim().split_once(char::is_whitespace) {
-                    Some((head, tail)) => match head.parse::<usize>() {
-                        Ok(index) => (index, tail.trim().to_string()),
-                        Err(_) => (users.saturating_sub(1), argument.trim().to_string()),
-                    },
-                    None => (users.saturating_sub(1), argument.trim().to_string()),
-                };
-                if users == 0 || name.is_empty() {
-                    self.say("usage: /label [message-index] <name>".to_string());
+                    chat.push_output(help_notice(&commands));
                     return Action::Continue;
                 }
-                match set_label(index, &name) {
-                    Ok(target) => {
-                        self.say(format!("bookmarked '{name}' at {target}"));
-                    }
-                    Err(err) => self.say(err),
+                // Gh #411: `/bug` asks what happened and what was expected, offers
+                // the transcript or a model summary, stages a **scrubbed copy**, and
+                // shows the inspection screen before writing. Escape at any step
+                // aborts cleanly and leaves nothing on disk. A host with `stage_bug`
+                // owns staging and the zip; this side owns the questions, the choice
+                // and the confirm/cancel keys. A host without it falls through to the
+                // registry below, which keeps the one-shot `lca bug` spelling.
+                "bug" if chat.world.options.hooks.stage_bug.is_some() => {
+                    chat.world.overlays.set(crate::state::BugReview::describe());
+                    return Action::Continue;
                 }
-                return Action::Continue;
-            }
-            // Gh #37: list every live bookmark, oldest name first.
-            "labels" => {
-                let Some(list_labels) = self.world.options.hooks.list_labels.clone() else {
-                    self.say("labeling is not available in this host".to_string());
+                // Gh #412: `/persona` is the bundle, not a new interaction. With no
+                // argument it lists what each persona carries; with a name it validates
+                // the **whole** bundle against this session and applies only if every
+                // field is reachable. A half-applied persona is worse than a refusal,
+                // because the user believes they are in a persona they are not in.
+                "persona" => {
+                    chat.dispatch_persona(&argument);
                     return Action::Continue;
-                };
-                let marks = list_labels();
-                if marks.is_empty() {
-                    self.say(
-                        "no bookmarks yet; /label <name> marks the latest message".to_string(),
-                    );
-                } else {
-                    self.push_output(
-                        marks
-                            .iter()
-                            .map(|(name, target)| format!("{name} -> {target}"))
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                    );
                 }
-                return Action::Continue;
-            }
-            // Gh #37: branch at a bookmark and switch (ADR-0046:
-            // navigation is fork-plus-switch until the tree phase).
-            "jump" => {
-                let (Some(list_labels), Some(fork_record)) = (
-                    self.world.options.hooks.list_labels.clone(),
-                    self.world.options.hooks.fork_record.clone(),
-                ) else {
-                    self.say("labeling is not available in this host".to_string());
+                "hotkeys" => {
+                    chat.push_output(crate::chat_notices::hotkeys_notice(&chat.keybindings));
                     return Action::Continue;
-                };
-                let name = argument.trim();
-                // First match on the name-sorted listing: deterministic.
-                // True latest-wins lives in `store.resolve_label`; two
-                // live targets sharing a name is pathological.
-                let target = list_labels()
-                    .into_iter()
-                    .find_map(|(mark, target)| (mark == name).then_some(target));
-                let Some(target) = target else {
-                    self.say(format!("no bookmark named '{name}'"));
-                    return Action::Continue;
-                };
-                let report = fork_record(&target);
-                match &report.id {
-                    Some(id) => {
-                        let running = self.turn_running;
-                        self.switch_or_announce(id);
-                        if !running {
-                            self.say(format!("branched at '{name}' (session: {id})"));
+                }
+                // Gh #374: copy the last (or last N) assistant turn(s), emitting
+                // both the native clipboard write and OSC 52. The loop owns the
+                // terminal and the host hooks, so this returns the text for it.
+                "copy" => {
+                    let arg = argument.trim();
+                    let count = if arg.is_empty() {
+                        1usize
+                    } else {
+                        match arg.parse::<usize>() {
+                            Ok(n) if n >= 1 => n,
+                            _ => {
+                                chat.say(
+                                    "usage: /copy [N] - N is a positive turn count".to_string(),
+                                );
+                                return Action::Continue;
+                            }
                         }
-                    }
-                    None => self.say(report.notice),
-                }
-                return Action::Continue;
-            }
-            // Gh #37: rename the live session (the entry trails in the
-            // log as `session-info`; `/resume` keeps showing the title).
-            // Gh #75: pi's `/name` is the same verb under its own name.
-            //
-            // Gh #395 slice 4: the hook names the **session** now, not "the
-            // host's current cell", because `/resume`'s `Ctrl+R` renames any row
-            // through it. One rule for the name itself (`resume::session_name`)
-            // so this verb and the inline input cannot disagree about empty,
-            // trimmed, or too long.
-            "rename" | "name" => {
-                let Some(rename) = self.world.options.hooks.rename_session.clone() else {
-                    self.say("renaming is not available in this host".to_string());
-                    return Action::Continue;
-                };
-                let name = match crate::resume::session_name(&argument) {
-                    Ok(name) => name,
-                    Err(line) => {
-                        self.say(line);
+                    };
+                    let turns = chat.transcript.last_assistant_texts(count);
+                    if turns.is_empty() {
+                        chat.say("No agent messages to copy yet.".to_string());
                         return Action::Continue;
                     }
-                };
-                let Some(id) = self.visible_session_id() else {
-                    self.say("renaming is not available in this host".to_string());
-                    return Action::Continue;
-                };
-                match rename(&id, &name) {
-                    Ok(notice) => self.say(notice),
-                    Err(err) => self.say(err),
+                    let text = turns
+                        .into_iter()
+                        .map(lca_tui::engine::text::strip_terminal_sequences)
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    return Action::CopyText(text);
                 }
-                return Action::Continue;
-            }
-            // Gh #204: the quick-cycle checklist - toggles flip rows,
-            // enter saves (persists `models.enabled` + live rotation),
-            // escape discards.
-            "scoped-models" => {
-                let Some(list) = self.world.options.hooks.scoped_models.clone() else {
-                    self.say("scoped models are not available in this host".to_string());
-                    return Action::Continue;
-                };
-                let rows = list();
-                if rows.is_empty() {
-                    self.say(crate::empty_states::empty_state(
-                        crate::empty_states::EmptySurface::ScopedModelsEmpty,
+                "fullscreen" => {
+                    chat.screen_mode = !chat.screen_mode;
+                    if let Some(persist) = &chat.world.options.hooks.persist_screen_mode
+                        && let Err(reason) = persist(chat.screen_mode)
+                    {
+                        // Gh #397 §4.3: the mode is in force for this session, and the
+                        // reader is told the file did not take it.
+                        chat.say(format!(
+                            "could not save the screen mode ({reason}) - it lasts for this session"
+                        ));
+                    }
+                    chat.say(format!(
+                        "screen mode: {}",
+                        if chat.screen_mode {
+                            "app-owned screen (fullscreen)"
+                        } else {
+                            "terminal scrollback"
+                        }
                     ));
-                } else {
-                    self.world
-                        .overlays
-                        .set(crate::chat_pickers::ScopedModelsPicker::new(rows));
+                    return Action::Continue;
                 }
+                // Gh #409 §4.1: the same toggle the key runs, so `/plan` works in
+                // a host with no key binding and every script/notice agrees.
+                "plan" => {
+                    return chat.toggle_plan_mode();
+                }
+                "theme" => {
+                    chat.open_theme_picker();
+                    return Action::Continue;
+                }
+                "thinking" => {
+                    chat.open_thinking_picker();
+                    return Action::Continue;
+                }
+                "trust" => {
+                    chat.world.overlays.set(TrustPicker { selected: 0 });
+                    return Action::Continue;
+                }
+                // gh #30 (EFG-030): the interactive selector, pi's shape on
+                // our picker chrome. The guard keeps the host's read-only
+                // dump reachable for a host that ships no rows (FR-CFG-2's
+                // command half).
+                "settings" if chat.world.options.hooks.settings_rows.is_some() => {
+                    let rows = chat.settings_rows();
+                    chat.world.overlays.set(SettingsPicker {
+                        prior_selection: None,
+                        rows,
+                        selected: crate::chat_pickers::RawIdx(0),
+                        editing: None,
+                        query: String::new(),
+                        remembered: std::collections::BTreeMap::new(),
+                    });
+                    return Action::Continue;
+                }
+                // gh #233: the catalog enumerates lazily here only (every
+                // other command dispatches without touching providers), and
+                // the snapshot behind it invalidates on login, switch,
+                // grant, reload, and scope events. An empty list falls
+                // through to the extension `model` command below, which
+                // runs endpoint consent (gh #31) instead of reporting
+                // nothing - short-circuiting here would amputate that.
+                "model" if argument.trim().is_empty() => {
+                    // gh #232: instant open, never a blocking enumerate -
+                    // the snapshot answers or a loader shows while the
+                    // background thread runs. An empty discovery closes the
+                    // loader and falls through to consent below.
+                    chat.open_model_picker();
+                    if chat.world.overlays.has::<ModelPicker>() {
+                        return Action::Continue;
+                    }
+                }
+                "tree" => {
+                    chat.open_tree_picker();
+                    return Action::Continue;
+                }
+                // #227: the Extension Hub opens like the model picker -
+                // host rows through hooks, never a blocking fetch here.
+                "extensions" | "marketplace" => {
+                    chat.dispatch_extensions();
+                    return Action::Continue;
+                }
+                // gh #3: the extension manager (enable/disable plus the
+                // compaction-strategy picker) - the Hub discovers.
+                "ext" => {
+                    chat.dispatch_ext();
+                    return Action::Continue;
+                }
+                // Gh #397 slice 3: the `/config` resource manager.
+                "config" => {
+                    chat.dispatch_config();
+                    return Action::Continue;
+                }
+                "resume" => {
+                    chat.open_resume_picker();
+                    return Action::Continue;
+                }
+                "grants" => {
+                    let Some(list) = chat.world.options.hooks.grants.as_ref() else {
+                        chat.say("grants are not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    let entries = list();
+                    if entries.is_empty() {
+                        chat.say(crate::empty_states::empty_state(
+                            crate::empty_states::EmptySurface::GrantsEmpty,
+                        ));
+                    } else {
+                        chat.world.overlays.set(crate::chat_pickers::GrantPicker {
+                            entries,
+                            selected: 0,
+                        });
+                    }
+                    return Action::Continue;
+                }
+                // Gh #130: re-run discovery without restarting. Refused
+                // mid-turn like a session switch: a reload must not land
+                // between a turn's declare and its dispatch.
+                "reload" => {
+                    if chat.turn_running {
+                        chat.say(
+                            "a turn is running; finish or cancel it before reloading".to_string(),
+                        );
+                        return Action::Continue;
+                    }
+                    let Some(reload) = chat.world.options.hooks.reload.clone() else {
+                        chat.say("reloading is not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    let report = reload();
+                    // Gh #407 §4.7: `/reload` replaces the registry, so every lease
+                    // an old extension instance held is revoked with it - a poll or
+                    // watcher from the replaced handle must not keep painting, and a
+                    // delivery it stamped is dropped by the same bump.
+                    chat.world.options.ui_host.begin_session();
+                    // Gh #407 §4.4: a `/reload` replaces the handles behind the
+                    // tool-card renderer, so the cached cards must re-ask the new
+                    // registry (and a removed renderer must fall back to generic).
+                    chat.invalidate_tool_card_cache();
+                    // gh #233: a rebuilt registry offers a new catalog.
+                    chat.invalidate_models();
+                    // Gh #664: a rebuilt registry may add/remove commands.
+                    chat.refresh_live_commands();
+                    // Interface-owned state refreshes here; the host did
+                    // the files, the registry, and the agent config.
+                    chat.world.options.themes = report.themes;
+                    // Gh #387 gap 5: re-apply the **active** theme, not just refresh
+                    // the picker's list. The host hook re-reads the theme directory
+                    // and reports the names it found; the palette on screen is
+                    // interface state, so an edited `<name>.toml` only took effect on
+                    // restart while this notice claimed "themes" had been reloaded.
+                    // Found by this batch's live verification: set one parent role,
+                    // edit it, `/reload`, and nothing on screen changed.
+                    let setting = chat.theme_setting().to_string();
+                    if !setting.is_empty() && !chat.theme_follows_detection() {
+                        chat.set_theme(&setting);
+                    }
+                    // Gh #410: a rebind has to reach the labels, not just the key
+                    // handler. `set_keybindings` keeps the transcript's hint manager
+                    // in step; assigning the field alone left every rendered hint on
+                    // the manager it was built with, so `/reload` changed which keys
+                    // *worked* while the hints kept naming the old ones. Found by
+                    // driving a real pane: the tool card still said `ctrl+o` after
+                    // reloading a `ctrl+e` binding.
+                    chat.set_keybindings(Arc::new(KeybindingsManager::with_user_bindings(
+                        report.key_bindings,
+                    )));
+                    chat.world.options.keybinding_error = report.keybinding_error;
+                    chat.say(report.notice);
+                    return Action::Continue;
+                }
+                // Gh #203: bare `/fork` opens the user-message picker;
+                // `/fork <n>` forks directly. Both switch in-process with
+                // the message text restored into the editor.
+                "fork" => {
+                    if argument.trim().is_empty() {
+                        chat.open_fork_picker();
+                    } else {
+                        match argument.trim().parse::<usize>() {
+                            Ok(index) => chat.fork_and_switch(index),
+                            Err(_) => chat.say("usage: /fork <message-index>".to_string()),
+                        }
+                    }
+                    return Action::Continue;
+                }
+                // Gh #205: duplicate the tip and switch in one step (no
+                // picker). The hook duplicates; the switch path replays.
+                "clone" => {
+                    let Some(clone) = chat.world.options.hooks.clone_session.clone() else {
+                        chat.say("cloning is not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    let name = argument.trim();
+                    let name = (!name.is_empty()).then(|| name.to_string());
+                    match clone(name) {
+                        Ok((id, title)) => {
+                            // A running turn refuses the switch inside
+                            // `switch_or_announce` (its notice stands); the
+                            // clone itself still landed.
+                            let running = chat.turn_running;
+                            chat.switch_or_announce(&id);
+                            if !running {
+                                chat.say(format!("cloned session as '{title}' ({id})"));
+                            }
+                        }
+                        Err(err) => chat.say(err),
+                    }
+                    return Action::Continue;
+                }
+                // Gh #37: bookmark the nth user message (`/label <n>
+                // <name>), defaulting to the latest (`/label <name>`).
+                "label" => {
+                    let Some(set_label) = chat.world.options.hooks.set_label.clone() else {
+                        chat.say("labeling is not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    let users = chat
+                        .transcript
+                        .entries()
+                        .iter()
+                        .filter(|entry| matches!(entry, crate::transcript::Entry::User(_)))
+                        .count();
+                    // An explicit index plus a name, or just a name for the
+                    // latest message: the host counts the same nth user
+                    // record as `/fork` (FR-SESS-10).
+                    let (index, name) = match argument.trim().split_once(char::is_whitespace) {
+                        Some((head, tail)) => match head.parse::<usize>() {
+                            Ok(index) => (index, tail.trim().to_string()),
+                            Err(_) => (users.saturating_sub(1), argument.trim().to_string()),
+                        },
+                        None => (users.saturating_sub(1), argument.trim().to_string()),
+                    };
+                    if users == 0 || name.is_empty() {
+                        chat.say("usage: /label [message-index] <name>".to_string());
+                        return Action::Continue;
+                    }
+                    match set_label(index, &name) {
+                        Ok(target) => {
+                            chat.say(format!("bookmarked '{name}' at {target}"));
+                        }
+                        Err(err) => chat.say(err),
+                    }
+                    return Action::Continue;
+                }
+                // Gh #37: list every live bookmark, oldest name first.
+                "labels" => {
+                    let Some(list_labels) = chat.world.options.hooks.list_labels.clone() else {
+                        chat.say("labeling is not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    let marks = list_labels();
+                    if marks.is_empty() {
+                        chat.say(
+                            "no bookmarks yet; /label <name> marks the latest message".to_string(),
+                        );
+                    } else {
+                        chat.push_output(
+                            marks
+                                .iter()
+                                .map(|(name, target)| format!("{name} -> {target}"))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        );
+                    }
+                    return Action::Continue;
+                }
+                // Gh #37: branch at a bookmark and switch (ADR-0046:
+                // navigation is fork-plus-switch until the tree phase).
+                "jump" => {
+                    let (Some(list_labels), Some(fork_record)) = (
+                        chat.world.options.hooks.list_labels.clone(),
+                        chat.world.options.hooks.fork_record.clone(),
+                    ) else {
+                        chat.say("labeling is not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    let name = argument.trim();
+                    // First match on the name-sorted listing: deterministic.
+                    // True latest-wins lives in `store.resolve_label`; two
+                    // live targets sharing a name is pathological.
+                    let target = list_labels()
+                        .into_iter()
+                        .find_map(|(mark, target)| (mark == name).then_some(target));
+                    let Some(target) = target else {
+                        chat.say(format!("no bookmark named '{name}'"));
+                        return Action::Continue;
+                    };
+                    let report = fork_record(&target);
+                    match &report.id {
+                        Some(id) => {
+                            let running = chat.turn_running;
+                            chat.switch_or_announce(id);
+                            if !running {
+                                chat.say(format!("branched at '{name}' (session: {id})"));
+                            }
+                        }
+                        None => chat.say(report.notice),
+                    }
+                    return Action::Continue;
+                }
+                // Gh #37: rename the live session (the entry trails in the
+                // log as `session-info`; `/resume` keeps showing the title).
+                // Gh #75: pi's `/name` is the same verb under its own name.
+                //
+                // Gh #395 slice 4: the hook names the **session** now, not "the
+                // host's current cell", because `/resume`'s `Ctrl+R` renames any row
+                // through it. One rule for the name itself (`resume::session_name`)
+                // so this verb and the inline input cannot disagree about empty,
+                // trimmed, or too long.
+                "rename" | "name" => {
+                    let Some(rename) = chat.world.options.hooks.rename_session.clone() else {
+                        chat.say("renaming is not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    let name = match crate::resume::session_name(&argument) {
+                        Ok(name) => name,
+                        Err(line) => {
+                            chat.say(line);
+                            return Action::Continue;
+                        }
+                    };
+                    let Some(id) = chat.visible_session_id() else {
+                        chat.say("renaming is not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    match rename(&id, &name) {
+                        Ok(notice) => chat.say(notice),
+                        Err(err) => chat.say(err),
+                    }
+                    return Action::Continue;
+                }
+                // Gh #204: the quick-cycle checklist - toggles flip rows,
+                // enter saves (persists `models.enabled` + live rotation),
+                // escape discards.
+                "scoped-models" => {
+                    let Some(list) = chat.world.options.hooks.scoped_models.clone() else {
+                        chat.say("scoped models are not available in this host".to_string());
+                        return Action::Continue;
+                    };
+                    let rows = list();
+                    if rows.is_empty() {
+                        chat.say(crate::empty_states::empty_state(
+                            crate::empty_states::EmptySurface::ScopedModelsEmpty,
+                        ));
+                    } else {
+                        chat.world
+                            .overlays
+                            .set(crate::chat_pickers::ScopedModelsPicker::new(rows));
+                    }
+                    return Action::Continue;
+                }
+                // Gh #131: the embedded changelog's latest released section.
+                "changelog" => {
+                    let section = crate::chat_notices::latest_changelog_section();
+                    if section.is_empty() {
+                        chat.say("no released changes yet".to_string());
+                    } else {
+                        chat.push_output(section);
+                    }
+                    return Action::Continue;
+                }
+                "quit" | "exit" => return Action::Exit,
+                _ => {}
+            }
+
+            // gh #25: only the bare `/login` belongs to the options seam. A
+            // namespaced `<provider>.login` is that provider's identity `login`
+            // export (FR-PROV-10), which the host's command dispatch below owns -
+            // intercepting it here sent every provider through the preset picker,
+            // including the ones that have no presets to show.
+            if name == "login"
+                && let Some(login) = chat.world.options.login.clone()
+            {
+                let next = login(argument.as_str());
+                chat.apply_login_next(next);
                 return Action::Continue;
             }
-            // Gh #131: the embedded changelog's latest released section.
-            "changelog" => {
-                let section = crate::chat_notices::latest_changelog_section();
-                if section.is_empty() {
-                    self.say("no released changes yet".to_string());
-                } else {
-                    self.push_output(section);
-                }
+
+            let full = format!("/{name}");
+            if chat
+                .world
+                .options
+                .slash_commands
+                .iter()
+                .any(|command| command == &full)
+            {
+                return chat.dispatch_extension_command(&name, &argument);
+            }
+            // Gh #58: prompt templates fill the editor (reviewable, never
+            // auto-submitted). Extensions keep precedence: their names
+            // resolve through invoke_command above.
+            if let Some(expanded) = chat.expand_template(&name, &argument) {
+                chat.editor.insert_str(&expanded);
                 return Action::Continue;
             }
-            "quit" | "exit" => return Action::Exit,
-            _ => {}
-        }
-
-        // gh #25: only the bare `/login` belongs to the options seam. A
-        // namespaced `<provider>.login` is that provider's identity `login`
-        // export (FR-PROV-10), which the host's command dispatch below owns -
-        // intercepting it here sent every provider through the preset picker,
-        // including the ones that have no presets to show.
-        if name == "login"
-            && let Some(login) = self.world.options.login.clone()
-        {
-            let next = login(argument.as_str());
-            self.apply_login_next(next);
-            return Action::Continue;
-        }
-
-        let full = format!("/{name}");
-        if self
-            .world
-            .options
-            .slash_commands
-            .iter()
-            .any(|command| command == &full)
-        {
-            return self.dispatch_extension_command(&name, &argument);
-        }
-        // Gh #58: prompt templates fill the editor (reviewable, never
-        // auto-submitted). Extensions keep precedence: their names
-        // resolve through invoke_command above.
-        if let Some(expanded) = self.expand_template(&name, &argument) {
-            self.editor.insert_str(&expanded);
-            return Action::Continue;
-        }
-        self.say(crate::state::sanitize_text(&format!(
-            "unknown command /{name}"
-        )));
-        Action::Continue
+            chat.say(crate::state::sanitize_text(&format!(
+                "unknown command /{name}"
+            )));
+            Action::Continue
+        })
     }
 
     /// Pi's double-escape window in milliseconds.

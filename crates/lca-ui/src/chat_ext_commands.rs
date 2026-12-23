@@ -43,6 +43,10 @@ impl Chat {
     /// ([`Self::poll_dialog_command`]). Every other command stays synchronous
     /// under the loop-thread gate, exactly as before.
     pub(crate) fn dispatch_extension_command(&mut self, name: &str, argument: &str) -> Action {
+        self.with_live_session(|chat| chat.dispatch_extension_command_scoped(name, argument))
+    }
+
+    fn dispatch_extension_command_scoped(&mut self, name: &str, argument: &str) -> Action {
         if self
             .world
             .options
@@ -59,9 +63,11 @@ impl Chat {
             let routed = name.to_string();
             let argument = argument.to_string();
             let (tx, rx) = std::sync::mpsc::channel();
+            let session = lca_tools::current_session_scope();
             let spawned = std::thread::Builder::new()
                 .name("lca-dialog-command".to_string())
                 .spawn(move || {
+                    let _scope = lca_tools::SessionScopeGuard::enter(session.as_deref());
                     let effects = invoke(&routed, &argument);
                     let _ = tx.send(effects);
                     if let Some(waker) = waker {

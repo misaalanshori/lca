@@ -76,6 +76,10 @@ impl CliSessionControl {
     }
 
     fn current_session_id(&self) -> String {
+        // Gh #661: a turn-scoped hook resolves its own owner, not the visible cell.
+        if let Some(id) = lca_tools::current_session_scope() {
+            return id;
+        }
         crate::lock(&self.current_session).id().to_string()
     }
 }
@@ -92,8 +96,14 @@ impl SessionControlSource for CliSessionControl {
                 "no active session is attached to this host".to_string(),
             ));
         }
-        self.bridge
-            .push(SessionControlAction::SubmitPrompt(text.to_string()));
+        let action = match lca_tools::current_session_scope() {
+            Some(session_id) => SessionControlAction::SubmitPromptFor {
+                session_id,
+                text: text.to_string(),
+            },
+            None => SessionControlAction::SubmitPrompt(text.to_string()),
+        };
+        self.bridge.push(action);
         Ok(())
     }
 
@@ -101,12 +111,20 @@ impl SessionControlSource for CliSessionControl {
         if !self.bridge.info().turn_running {
             return Err(CapabilityError::Invalid("no turn is running".to_string()));
         }
-        self.bridge.push(SessionControlAction::AbortTurn);
+        let action = match lca_tools::current_session_scope() {
+            Some(session_id) => SessionControlAction::AbortTurnFor { session_id },
+            None => SessionControlAction::AbortTurn,
+        };
+        self.bridge.push(action);
         Ok(())
     }
 
     fn session_info(&self) -> SessionInfo {
         let mut info = self.bridge.info();
+        if let Some(id) = lca_tools::current_session_scope() {
+            info.session_id = Some(id);
+            return info;
+        }
         if info.session_id.is_none() {
             let id = self.current_session_id();
             if !id.is_empty() {
@@ -235,6 +253,61 @@ mod tests {
                 SessionControlAction::SwitchSession(second_id),
             ],
             "every action reached the mailbox in order"
+        );
+    }
+}
+
+#[cfg(test)]
+mod scoped_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+
+    // Verifies: gh #661 - a hook running under a pinned session scope reports
+    // that session's identity through session-control and queues targeted
+    // submit/abort actions instead of the visible cell's generic actions.
+    #[test]
+    fn a_scoped_hook_reports_the_pinned_session_and_queues_targeted_actions() {
+        let root = lca_testkit::scratch_path("lca-cli-scoped-session-control");
+        let _ = std::fs::remove_dir_all(&root);
+        let cwd = root.join("workspace");
+        std::fs::create_dir_all(&cwd).expect("mkdir");
+        let store = Arc::new(SessionStore::new(root.join("data")));
+        let visible = store.create_session(&cwd, "visible").expect("visible");
+        let owner = store.create_session(&cwd, "owner").expect("owner");
+        let bridge = Arc::new(SessionControlBridge::default());
+        bridge.publish(SessionInfo {
+            session_id: Some(visible.id().to_string()),
+            turn_running: true,
+            ..SessionInfo::default()
+        });
+        let source = CliSessionControl::new(
+            bridge.clone(),
+            store.clone(),
+            cwd.clone(),
+            Arc::new(Mutex::new(visible)),
+        );
+        lca_tools::with_session_scope(Some(owner.id()), || {
+            assert_eq!(
+                source.session_info().session_id.as_deref(),
+                Some(owner.id()),
+                "session info resolves the pinned owner"
+            );
+            source.submit_prompt("from owner hook").expect("submit");
+            source.abort_turn().expect("abort");
+        });
+        assert_eq!(
+            bridge.drain(),
+            vec![
+                SessionControlAction::SubmitPromptFor {
+                    session_id: owner.id().to_string(),
+                    text: "from owner hook".to_string(),
+                },
+                SessionControlAction::AbortTurnFor {
+                    session_id: owner.id().to_string(),
+                },
+            ],
+            "targeted actions carry the pinned owner session"
         );
     }
 }

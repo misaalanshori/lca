@@ -710,6 +710,11 @@ impl Capabilities {
     /// not a consent-gated act. No grant check and no denial record; a host
     /// with no source answers `None`.
     pub fn current_session_id(&self) -> Option<String> {
+        // Gh #661: a turn pins its owning session for this call; the source's
+        // ambient snapshot names whichever tab the reader last looked at.
+        if let Some(id) = crate::current_session_scope() {
+            return Some(id);
+        }
         self.session_control_source()
             .and_then(|source| source.session_info().session_id)
     }
@@ -726,9 +731,14 @@ impl Capabilities {
             );
             return SessionInfo::default();
         }
-        self.session_control_source()
+        let mut info = self
+            .session_control_source()
             .map(|source| source.session_info())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(id) = crate::current_session_scope() {
+            info.session_id = Some(id);
+        }
+        info
     }
 
     /// The active branch's UI state for `(self.name(), key)` (gh #407 §4.7).

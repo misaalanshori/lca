@@ -1070,6 +1070,10 @@ pub struct TurnChannels {
     /// How the submitted prompt was queued (`None` for an ordinary
     /// submit): the ADR-0038 marker the turn's user record carries.
     pub queue: Option<lca_protocol::SubmitMode>,
+    /// The session that owns this turn (gh #661): explicit identity carried
+    /// to the worker so a visible-tab command cannot redirect its hooks,
+    /// checkpoints or UI-state writes.
+    pub session_id: String,
 }
 
 /// A worker asking for permission (FR-UI-4: `action` is the exact command

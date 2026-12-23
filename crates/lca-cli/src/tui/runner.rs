@@ -32,6 +32,22 @@ fn turn_worker(
     channels: TurnChannels,
     cancel: lca_tools::CancelFlag,
 ) -> TurnOutcome {
+    // Gh #661: the turn's owning session rides the channels explicitly, so
+    // the worker neither reads nor depends on the ambient visible-tab cell.
+    let session_id = channels.session_id.clone();
+    let session = match ui.store.open_or_pending(&ui.cwd, &session_id) {
+        Ok(session) => session,
+        Err(err) => {
+            return TurnOutcome {
+                status: TurnStatus::Error,
+                stop_reason: lca_core::StopReason::Error,
+                usage: Default::default(),
+                error: Some(format!("cannot open the turn's session: {err}")),
+                error_class: Some("internal".to_string()),
+            };
+        }
+    };
+    let _session_scope = lca_tools::SessionScopeGuard::enter(Some(&session_id));
     // ADR-0038's marker rides the channels: a prompt that was queued while
     // an earlier turn ran still records as queued when it becomes a turn.
     let queue = channels.queue;
@@ -103,13 +119,6 @@ fn turn_worker(
         turn_config.thinking_budget =
             crate::lock(&ui.config).budget_for_level(turn_config.reasoning_effort.as_deref());
         turn_config.steer = steer;
-        // R3: read the session the interface is showing *now*, so a `/tree`
-        // or `/resume` switch takes effect on the next turn.
-        let session = ui
-            .current_session
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
         // Gh #635: drain the attachments staged for **this** session, now that
         // the session is known. A turn collects only what was attached in the
         // conversation it is about to run in; before this, a flat queue handed

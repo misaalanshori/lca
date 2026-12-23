@@ -34,6 +34,7 @@ mod paths;
 mod process;
 pub mod prompts;
 mod pty;
+mod session_context;
 pub mod shell;
 pub mod skills;
 mod specs;
@@ -81,6 +82,7 @@ pub use process::{
     write_all,
 };
 pub use pty::{DrainDiagnostic, PtyChild};
+pub use session_context::{SessionScopeGuard, current_session_scope, with_session_scope};
 pub use shell::{Kind as ShellKind, Os as ShellOs, Probe as ShellProbe, Shell, Transport};
 
 use std::path::{Path, PathBuf};

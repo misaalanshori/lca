@@ -62,10 +62,12 @@ impl Chat {
         let prompt = self.world.overlays.take::<SwitchPrompt>()?;
         match key {
             Some("y" | "Y" | "enter") => {
-                let message = self.world.options.confirm_switch.as_ref().map_or_else(
-                    || "nothing was changed".to_string(),
-                    |confirm| confirm(&prompt.provider),
-                );
+                let message = self.with_live_session(|chat| {
+                    chat.world.options.confirm_switch.as_ref().map_or_else(
+                        || "nothing was changed".to_string(),
+                        |confirm| confirm(&prompt.provider),
+                    )
+                });
                 self.say(crate::state::sanitize_block(&message));
             }
             Some("n" | "N" | "escape") => {
