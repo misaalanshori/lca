@@ -853,3 +853,36 @@ fn installing_a_non_serve_extension_mid_session_makes_its_tools_live_and_flips_t
 
     exit_session(&session, &sandbox);
 }
+
+// Verifies: gh #664 - `/reload` rebuilds the registry from disk and starts an
+// inert listener when a `serve-http` extension appears on disk mid-session.
+#[cfg(unix)]
+#[test]
+fn reload_picks_up_a_newly_installed_serve_http_extension_and_starts_the_listener() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed");
+        return;
+    }
+    let sandbox = sandbox("http-664-reload-start");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    let session = Tmux::new("http-664-reload-start");
+    session.spawn(&sandbox, None, false, &[], &[]);
+    session.wait_for("no model", Duration::from_secs(90));
+    session.wait_for_input_ready(Duration::from_secs(20));
+    assert!(!session.capture().contains("Web interface on"));
+
+    // A package lands in the install tree while the session is running (the
+    // CLI path another process would take); `/reload` must pick it up live.
+    sandbox.install_component("webcontrol", WEB_MANIFEST, WEB_COMPONENT);
+    session.send(&["/reload", "Enter"]);
+    let pane = session.wait_for(
+        "Web interface on http://127.0.0.1:",
+        Duration::from_secs(30),
+    );
+    let (port, token) = endpoint(&pane);
+    let sid = wait_for_sessions(&session, port, &token, 1, Duration::from_secs(20)).remove(0);
+    let (status, body) = http(port, "GET", &format!("/{sid}/webcontrol/"), &token, "");
+    assert_eq!(status, 200, "the reloaded extension's page answers: {body}");
+    assert!(body.contains("id=\"screen\""), "{body}");
+    exit_session(&session, &sandbox);
+}

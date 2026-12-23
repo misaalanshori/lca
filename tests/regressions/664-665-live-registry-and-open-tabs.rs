@@ -224,6 +224,11 @@ fn a_closed_tabs_namespace_returns_404_and_an_open_tabs_keeps_working() {
     let token = listener.token().expose().to_string();
     assert_eq!(get(addr, "/tab-a/webcontrol/", &token).0, 200);
     assert_eq!(get(addr, "/tab-b/webcontrol/", &token).0, 200);
+    assert_eq!(
+        get(addr, "/never-opened/webcontrol/", &token).0,
+        404,
+        "a session id no tab opened is not routable"
+    );
 
     sessions
         .lock()
