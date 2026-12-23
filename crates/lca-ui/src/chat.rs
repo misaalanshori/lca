@@ -235,6 +235,11 @@ pub struct Chat {
     pub(crate) compaction_marked: bool,
     /// The ui-world adapter (options + modals).
     pub world: UiState,
+    /// Hub installs approved and waiting for their worker result (gh #664):
+    /// `(name, version)` pairs so the open hub row can flip to installed once
+    /// the completion notice arrives. A `Vec` so two rapid approvals cannot
+    /// silently overwrite each other.
+    pub(crate) pending_installs: Vec<(String, String)>,
     /// Messages parked while a compaction runs (gh #401, pi's
     /// `compactionQueuedMessages`): a compaction is a model round-trip that
     /// owns the session, so a submit during it cannot start a turn - but
@@ -640,6 +645,7 @@ impl Chat {
             branch_summary_target: None,
             compaction_marked: false,
             world,
+            pending_installs: Vec::new(),
             compaction_queued: Vec::new(),
             follow_up_mode: world_follow_up_mode,
             current_steer: None,

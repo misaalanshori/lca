@@ -231,9 +231,33 @@ impl Chat {
     /// renderer closure reads the live registry cell, so installing the same
     /// view is enough; dropping the transcript cache is what makes the next
     /// frame actually call through it.
-    fn invalidate_tool_card_cache(&mut self) {
+    pub(crate) fn invalidate_tool_card_cache(&mut self) {
         let renderer = self.world.options.tool_cards.clone();
         self.transcript.set_tool_card_renderer(renderer);
+    }
+
+    /// Re-read the live slash-command table and rebuild the editor's
+    /// autocomplete chain (gh #664): a newly installed command dispatches and
+    /// completes without a restart.
+    pub(crate) fn refresh_live_commands(&mut self) {
+        let Some(hook) = self.world.options.hooks.live_commands.clone() else {
+            return;
+        };
+        let table = hook();
+        self.world.options.slash_commands = table.slash_commands;
+        self.world.options.command_completions = table.command_completions;
+        self.editor
+            .set_autocomplete(Arc::new(crate::autocomplete_provider::provider_for(
+                &self.world.options,
+            )));
+    }
+
+    /// Refresh every interface-side view of the extension registry after a
+    /// live change (gh #664): model cache, tool-card renderer and command table.
+    pub(crate) fn refresh_registry_views(&mut self) {
+        self.invalidate_tool_card_cache();
+        self.invalidate_models();
+        self.refresh_live_commands();
     }
 
     /// Dispatch a slash command line.
@@ -504,6 +528,8 @@ impl Chat {
                 self.invalidate_tool_card_cache();
                 // gh #233: a rebuilt registry offers a new catalog.
                 self.invalidate_models();
+                // Gh #664: a rebuilt registry may add/remove commands.
+                self.refresh_live_commands();
                 // Interface-owned state refreshes here; the host did
                 // the files, the registry, and the agent config.
                 self.world.options.themes = report.themes;

@@ -24,6 +24,8 @@ mod attach;
 mod autocomplete_triggers;
 // Gh #543: the live cells and the model/agent-config resolution.
 mod cells;
+// Gh #664: the one live registry-change/activation path.
+mod activation;
 // Gh #601: the `/tree` `s` key's host side (start + poll).
 mod branch_summary;
 // Gh #411: the `/bug` summary alternative's host worker.
@@ -265,6 +267,10 @@ pub(crate) struct Ui {
     preset_overrides: String,
     /// The tool executor (shared with the runner).
     tools: Arc<Mutex<ToolExecutor>>,
+    /// The session's file-freshness table (gh #628, gh #664): kept beside the
+    /// executor so a live registry rebuild on any thread shares the same table
+    /// without locking the turn-held executor.
+    freshness: Arc<lca_tools::FileFreshnessTracker>,
     /// The shell the executor resolved at startup, mirrored so `/settings`
     /// never locks `tools` (the runner holds that lock for a whole turn -
     /// #20 / V1).
@@ -651,9 +657,7 @@ impl Ui {
             &current_session,
             &temp_dir,
             flags,
-            Some(tools_freshness),
-            &session_control,
-            &screen,
+            Some(tools_freshness.clone()),
         );
         // gh #53: MCP load warnings ride the startup head with the
         // rest (invalid entries never block the valid ones).
@@ -779,6 +783,14 @@ impl Ui {
         crate::apply_enablement(&mut registry, |name| {
             lock(&grants).extension_enabled(cwd, name) == Some(false)
         });
+        startup::install_handle_sources(
+            &registry,
+            &store,
+            cwd,
+            &current_session,
+            &session_control,
+            &screen,
+        );
         let registry = Arc::new(registry);
         // Gh #626: the listener's mount source holds **this** cell, and `LiveMounts`
         // reads it per request - so a `/reload` swap, an `/ext` disable and a
@@ -923,6 +935,7 @@ impl Ui {
             login_answer: Arc::new(Mutex::new(None)),
             preset_overrides,
             tools,
+            freshness: tools_freshness,
             resolved_shell,
             resolved_shell_error,
             proposals,

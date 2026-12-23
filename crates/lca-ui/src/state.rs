@@ -531,6 +531,19 @@ pub struct ReloadReport {
     /// A key file problem, when the file failed (defaults hold).
     pub keybinding_error: Option<String>,
 }
+/// The live slash-command table after a registry change (gh #664): names the
+/// router accepts and their typed argument completions.
+#[derive(Debug, Clone, Default)]
+pub struct CommandTable {
+    /// Slash commands offered by completion/dispatch.
+    pub slash_commands: Vec<String>,
+    /// Each extension command's typed argument completion, by full name.
+    pub command_completions: std::collections::BTreeMap<String, lca_protocol::Completion>,
+}
+
+/// Re-read the live slash-command table after a registry change (gh #664).
+pub type LiveCommands = Arc<dyn Fn() -> CommandTable + Send + Sync>;
+
 /// Optional host hooks the interface calls (P6): an external editor, the
 /// `!`/`!!` shell path, and screen-mode persistence. Default: all absent,
 /// so a host that wires none still gets the in-app behavior.
@@ -800,6 +813,11 @@ pub struct UiHooks {
     /// mount table reads this set, and Chat keeps it in step with the tab list
     /// so every open tab's namespace stays routable across switches.
     pub open_sessions: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    /// The live slash-command table after a registry change (gh #664):
+    /// `/reload`, `/ext` toggles and hub installs call this so a new command
+    /// dispatches and completes without a restart. Absent keeps the startup
+    /// options table unchanged.
+    pub live_commands: Option<LiveCommands>,
     /// Pre-parse markdown transforms in registration order (gh #12),
     /// collected by the host from native extensions. Empty by default -
     /// no consumer, no rewriting.

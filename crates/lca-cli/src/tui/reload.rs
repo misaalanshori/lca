@@ -41,90 +41,25 @@ impl Ui {
             Err(err) => return fail(err.to_string()),
         };
         let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
-        let (mut fresh, mcp_manager, mcp_warnings) = super::startup::load_registry(
-            &self.cwd,
-            &config,
-            self.shared_prompt.clone(),
-            self.shared_dialogs.clone(),
-            self.shared_ui.clone(),
-            &self.grants,
-            &self.store,
-            &self.current_session,
-            &self.temp_dir(),
-            &self.flags,
-            // Gh #628: a reload keeps the session's freshness record, so the
-            // freshly loaded engines share the table the tools already use.
-            Some(crate::lock(&self.tools).freshness()),
-            &self.session_control,
-            &self.screen,
-        );
-        // Gh #53: `/reload` re-reads `mcp.json` too (files stay
-        // hand-editable); its warnings join the report.
-        *crate::lock(&self.mcp) = mcp_manager;
-        let live = crate::lock(&self.live);
-        let model_id = crate::lock(&self.model_cell).id.clone();
-        let window = super::model_context_window(live.provider.as_ref(), &model_id);
-        let image_policy = crate::models::image_policy_for(&live.provider.list_models(), &model_id);
-        let session_id = crate::lock(&self.current_session).id().to_string();
-        // Gh #637: `/reload` installs the freshly built backend into the one
-        // owner every consumer reads (the engine's `completion` import is the
-        // same slot), instead of wiring the new one into the extension and
-        // leaving the interface holding the startup `Arc` forever.
-        crate::registry::register_compaction(
-            &mut fresh,
-            &self.backend,
-            &live.provider,
-            &model_id,
-            &session_id,
-            &self.cwd,
-            self.shared_prompt.clone(),
-            &self.grants,
-            &self.temp_dir(),
-        );
-        let fresh = std::sync::Arc::new(fresh);
-        // Gh #594: `/reload` rebuilds the backend, so it re-derives the budget
-        // for the model that is live now (the config it re-read may have moved
-        // the threshold or the reserve too).
-        let backend = self.backend.current();
-        if let Some(backend) = &backend {
-            let max_output = super::model_max_output(live.provider.as_ref(), &model_id);
-            super::apply_summarization_budget(backend, &config, window, max_output);
+        let report = self.apply_registry_change(super::activation::RegistryChange::Reloaded {
+            config: Box::new(config),
+        });
+        if let Some(err) = report.error {
+            return fail(err);
         }
-        let agent_config = match super::agent_config_for(
-            &config,
-            &live.name,
-            &model_id,
-            window,
-            image_policy,
-            &fresh,
-            // #49: the nested-completion backend is the same owner, so a
-            // `/model` after this reload moves it too.
-            backend.map(|_| {
-                std::sync::Arc::new(self.backend.clone())
-                    as std::sync::Arc<dyn lca_tools::CompletionBackend>
-            }),
-            &self.cwd,
-            &self.flags,
-            trusted,
-        ) {
-            Ok(agent_config) => agent_config,
-            Err(err) => return fail(err),
-        };
-        let extensions = fresh.registered_names().len();
-        drop(live);
-        let mut live = crate::lock(&self.live);
-        live.agent_config = agent_config;
-        *crate::lock(&self.registry) = fresh;
-        // Gh #204: the re-read settings take effect live too, so a
-        // hand-edited `models.enabled` applies without a restart.
-        *crate::lock(&self.config) = config;
-        let (bindings, bindings_error) = crate::load_user_keybindings(&self.data);
-        let mut notice =
-            format!("reloaded: {extensions} extensions, settings, prompts, themes, keybindings");
-        for warning in mcp_warnings {
+        let mut notice = format!(
+            "reloaded: {} extensions, settings, prompts, themes, keybindings",
+            report.extensions
+        );
+        for warning in report.warnings {
             notice.push_str("\nwarning: ");
             notice.push_str(&warning);
         }
+        for line in report.notices {
+            notice.push('\n');
+            notice.push_str(&line);
+        }
+        let (bindings, bindings_error) = crate::load_user_keybindings(&self.data);
         ReloadReport {
             notice,
             themes: lca_ui::theme::theme_names_all(&crate::invoke::theme_extra_dirs(

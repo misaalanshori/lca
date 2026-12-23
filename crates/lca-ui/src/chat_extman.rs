@@ -129,18 +129,18 @@ impl Chat {
     ) -> Option<Action> {
         let mut manager = self.world.overlays.take::<ExtensionManager>()?;
         match key {
-            Some("escape") => None,
+            Some("escape") => Some(Action::Continue),
             Some("up") => {
                 manager.selected = manager.selected.saturating_sub(1);
                 self.world.overlays.set(manager);
-                None
+                Some(Action::Continue)
             }
             Some("down") => {
                 if !manager.rows.is_empty() {
                     manager.selected = (manager.selected + 1).min(manager.rows.len() - 1);
                 }
                 self.world.overlays.set(manager);
-                None
+                Some(Action::Continue)
             }
             Some("enter") => {
                 let row = manager.rows.get(manager.selected).cloned();
@@ -154,11 +154,11 @@ impl Chat {
                     }
                     None => {}
                 }
-                None
+                Some(Action::Continue)
             }
             _ => {
                 self.world.overlays.set(manager);
-                None
+                Some(Action::Continue)
             }
         }
     }
@@ -170,6 +170,7 @@ impl Chat {
             return;
         };
         self.say(toggle(name.to_string(), enabled));
+        self.refresh_registry_views();
         self.refresh_extension_manager();
     }
 

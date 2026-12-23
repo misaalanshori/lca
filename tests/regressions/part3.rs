@@ -925,3 +925,8 @@ mod no_dead_manager_opt;
 // stay gone while their surviving seams remain.
 #[path = "654-659-dead-pub-api-removals.rs"]
 mod dead_pub_api_removals;
+
+// Gh #664 / #665: the serve-http listener is a live state and mounts follow
+// every open tab session (regression guards for the listener/registry seam).
+#[path = "664-665-live-registry-and-open-tabs.rs"]
+mod live_registry_and_open_tabs;

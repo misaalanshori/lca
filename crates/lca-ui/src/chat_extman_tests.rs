@@ -92,3 +92,23 @@ fn strategy_pick_calls_hook() {
         vec![Some("compacter".to_string())]
     );
 }
+
+// Verifies: gh #664 / the TUI key-ladder contract - the `/ext` manager consumes
+// navigation, text and Enter instead of letting them leak to the composer.
+#[test]
+fn the_ext_manager_consumes_its_keys_and_never_leaks_to_the_composer() {
+    let (mut chat, toggles, _) = managed_chat();
+    chat.open_extension_manager();
+    let action = chat.handle_key("x");
+    assert_eq!(action, crate::state::Action::Continue);
+    assert_eq!(chat.editor.text(), "", "manager swallowed the text key");
+    assert!(chat.ext_manager_open(), "manager stays open");
+
+    let action = chat.handle_key("\r");
+    assert_eq!(action, crate::state::Action::Continue);
+    assert!(
+        toggles.lock().expect("toggles").is_empty(),
+        "Enter picked the selected strategy row, not an extension"
+    );
+    assert_eq!(chat.editor.text(), "", "Enter never leaked");
+}

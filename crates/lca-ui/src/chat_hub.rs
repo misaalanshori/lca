@@ -230,18 +230,18 @@ impl Chat {
     ) -> Option<Action> {
         let mut hub = self.world.overlays.take::<ExtensionHub>()?;
         match key {
-            Some("escape") => None,
+            Some("escape") => Some(Action::Continue),
             Some("up") => {
                 hub.selected = hub.selected.saturating_sub(1);
                 self.world.overlays.set(hub);
-                None
+                Some(Action::Continue)
             }
             Some("down") => {
                 if !hub.matches.is_empty() {
                     hub.selected = (hub.selected + 1).min(hub.matches.len() - 1);
                 }
                 self.world.overlays.set(hub);
-                None
+                Some(Action::Continue)
             }
             Some("enter") => {
                 let next = hub.selected_row().cloned();
@@ -260,7 +260,7 @@ impl Chat {
                         open.0, open.1
                     ));
                     self.world.overlays.set(hub);
-                    return None;
+                    return Some(Action::Continue);
                 }
                 self.world.overlays.set(hub);
                 match next {
@@ -272,13 +272,13 @@ impl Chat {
                     }
                     None => {}
                 }
-                None
+                Some(Action::Continue)
             }
             Some("backspace") => {
                 hub.query.pop();
                 hub.refilter();
                 self.world.overlays.set(hub);
-                None
+                Some(Action::Continue)
             }
             _ => {
                 // Gh #329: **text the input layer has already decided is text**, via
@@ -299,7 +299,7 @@ impl Chat {
                     hub.refilter();
                 }
                 self.world.overlays.set(hub);
-                None
+                Some(Action::Continue)
             }
         }
     }
@@ -318,6 +318,8 @@ impl Chat {
             self.say("installing is not available in this host".to_string());
             return;
         };
+        self.pending_installs
+            .push((consent.name.clone(), consent.version.clone()));
         self.say(format!("installing {}…", consent.name));
         confirm(consent);
     }
@@ -363,9 +365,33 @@ impl Chat {
                 // the card edge, and a success vanished before a user who had
                 // looked away could learn the digest (gh #615).
                 let installed = notice.starts_with("installed ");
+                if installed {
+                    let pending = (!self.pending_installs.is_empty())
+                        .then(|| self.pending_installs.remove(0));
+                    if let Some((name, version)) = pending
+                        && let Some(hub) = self.world.overlays.get_mut::<ExtensionHub>()
+                    {
+                        for row in &mut hub.rows {
+                            if row.name == name {
+                                row.installed = true;
+                                row.version = version.clone();
+                            }
+                        }
+                        // Installed rows lead the list; keep that order after the
+                        // in-place flip (stable sort preserves catalog order inside
+                        // each group).
+                        hub.rows.sort_by_key(|row| std::cmp::Reverse(row.installed));
+                        hub.refilter();
+                    }
+                    self.refresh_registry_views();
+                } else if !self.pending_installs.is_empty() {
+                    self.pending_installs.remove(0);
+                }
                 self.say(notice.clone());
                 if installed {
-                    self.toast(notice);
+                    // The toast flashes the install line only; activation notices
+                    // (URL/reload) stay in the transcript where they can be read.
+                    self.toast(notice.lines().next().unwrap_or(&notice).to_string());
                 }
                 true
             }

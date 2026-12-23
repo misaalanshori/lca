@@ -32,6 +32,7 @@ const PENDING_RS: &str = include_str!("../../crates/lca-cli/src/tui/pending_step
 const TUI_MOD_RS: &str = include_str!("../../crates/lca-cli/src/tui/mod.rs");
 const MODEL_SELECT_RS: &str = include_str!("../../crates/lca-cli/src/tui/model_select.rs");
 const RELOAD_RS: &str = include_str!("../../crates/lca-cli/src/tui/reload.rs");
+const ACTIVATION_RS: &str = include_str!("../../crates/lca-cli/src/tui/activation.rs");
 
 /// How many times `needle` occurs in `haystack`.
 fn count(haystack: &str, needle: &str) -> usize {
@@ -155,6 +156,7 @@ fn the_compaction_backend_has_one_owner() {
         ("tui/login.rs", LOGIN_RS),
         ("tui/model_select.rs", MODEL_SELECT_RS),
         ("tui/reload.rs", RELOAD_RS),
+        ("tui/activation.rs", ACTIVATION_RS),
     ] {
         assert!(
             !source.contains("provider_backend"),
@@ -175,8 +177,12 @@ fn the_compaction_backend_has_one_owner() {
         );
     }
     assert!(
-        RELOAD_RS.contains("&self.backend"),
-        "/reload installs the fresh backend into the same owner"
+        ACTIVATION_RS.contains("&self.backend"),
+        "/reload and live registry changes install the fresh backend into the same owner"
+    );
+    assert!(
+        RELOAD_RS.contains("apply_registry_change("),
+        "`/reload` reaches the activation owner"
     );
     // The engine's completion import is the slot, not the `Arc` it was born
     // with: the registration hands over the owner.

@@ -34,18 +34,29 @@ impl Ui {
         assemble_rows(registry.managed_entries(), registry.preferred_compaction())
     }
 
-    /// Toggle one extension: persist per project, apply live, report.
+    /// Toggle one extension: persist per project, apply live through the one
+    /// activation path (registry, caches, HTTP reconcile), report.
     pub(super) fn toggle_managed(&self, name: String, enabled: bool) -> String {
         match crate::ext::set_extension_enabled(&crate::data_dir(), &self.cwd, &name, enabled) {
             Ok(notice) => {
-                self.registry().set_enabled(&name, enabled);
-                // Gh #240: enabling/disabling flips enumeration
-                // membership under the memo's feet — clear it.
-                self.offered_cache
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .clear();
-                notice
+                let plain = name
+                    .strip_prefix("builtin:")
+                    .unwrap_or(name.as_str())
+                    .to_string();
+                let report =
+                    self.apply_registry_change(super::activation::RegistryChange::Toggled {
+                        name: plain,
+                        enabled,
+                    });
+                let mut lines = vec![notice];
+                if let Some(err) = report.error {
+                    lines.push(format!("could not apply {name} live: {err}"));
+                }
+                for warning in report.warnings {
+                    lines.push(format!("warning: {warning}"));
+                }
+                lines.extend(report.notices);
+                lines.join("\n")
             }
             Err(err) => format!("could not toggle {name}: {err}"),
         }

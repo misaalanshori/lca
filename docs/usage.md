@@ -1038,15 +1038,27 @@ so it is git-trackable and shared by every session in that folder.
   An unknown id or an empty title refuses by name. Missing board files start
   empty and are created on the first mutation; a corrupt or unreadable board
   is refused by name and never overwritten.
-- **The web board.** When the extension is enabled in an interactive session,
-  the session notice prints the gateway URL, for example
+- **The web board.** When the extension is enabled in an interactive session
+  (including installing it from `/extensions` or enabling it through `/ext`
+  mid-session, with no restart or manual `/reload`), the session notice prints
+  the gateway URL, for example
   `http://127.0.0.1:8080/<session-id>/webkanban/?token=…`. Open it in a browser
   on the same machine. The page renders the columns and cards, supports
   drag-and-drop between columns, and opens a card detail view with its
   Markdown description, tags, and priority; create, edit, move, and delete all
   POST to the same board file the tool uses. The host strips the
   `/<session-id>/webkanban` prefix before the extension sees the request, so
-  the page uses relative paths and works under any mount.
+  the page uses relative paths and works under any mount. The namespace follows
+  the session of an **open tab**: every open tab's session is mounted at once,
+  so switching tabs keeps existing mirror URLs routable (their frame follows the
+  visible screen), and closing a tab retires only its namespace (`404`); a
+  `/resume` or in-place `/fork` replaces the tab's session and therefore its
+  route. The host keeps one loopback listener per session: it starts when the
+  first `serve-http` extension becomes active, keeps its port and token across
+  later enable/disable/install changes, and stops when the session closes.
+  Disabling every `serve-http` extension leaves the listener bound but inert
+  (every route `404`) and re-enabling restores the routes without a new URL or
+  token; a bind failure prints an unavailable notice and no stale URL.
 - **Synchronisation is polling, not push.** The serve-http world answers one
   request with one response and refuses WebSocket upgrades (`501`), so the page
   polls `GET api/board` every 2 seconds (and immediately after its own writes).
@@ -1074,18 +1086,29 @@ extension's `state` bag under one `settings` JSON key; the phone-side password
 is stored only as a salted SHA-256 record in its credentials namespace.
 
 - **Open the mounted URL.** When the extension is enabled in an interactive
-  session, the session notice prints the gateway URL, for example
-  `http://127.0.0.1:8080/<session-id>/webcontrol/?token=…`. Open it in a browser
-  on the same machine. The host owns the loopback listener, token and
-  `lca_token` cookie (see [capabilities](capabilities.md#serve-http)); the
-  extension binds no socket and never sees the host token.
+  session - at launch, by `/ext` enable, or by installing it from the
+  `/extensions` hub mid-session - the session notice prints the gateway URL,
+  for example `http://127.0.0.1:8080/<session-id>/webcontrol/?token=…`. Open it
+  in a browser on the same machine. The host owns the loopback listener, token
+  and `lca_token` cookie (see [capabilities](capabilities.md#serve-http)); the
+  extension binds no socket and never sees the host token. Installing or
+  enabling it mid-session makes it live immediately: the listener binds on the
+  first free port (or joins the running one without a second port/token), the
+  URL notice prints once, and the `/extensions` hub row flips to installed. The
+  namespace belongs to the open tab's session rather than to whichever tab is
+  currently visible, so every open tab stays mounted across a switch and a
+  closed tab's URL returns `404`.
 - **What the page shows.** It polls `GET frame` every 200 ms and paints the
   rows the interface last rendered, keeping ANSI SGR colours through a small
   inline renderer (bold, dim, italic, underline, reverse, 16-colour, 256-colour
   and 24-bit foreground/background). The frame is the visible terminal window
   (`cols`, `rows`, `lines`), padded to the terminal height; an empty frame
-  means no live interface is attached. Nothing is streamed - `serve-http`
-  answers one request per response and still refuses WebSocket upgrades (`501`).
+  means no live interface is attached. The screen and key endpoints are
+  session-agnostic: switching to another tab keeps an open page on the previous
+  tab's URL answering `200`, its frame shows the newly visible tab's rows, and
+  keys posted to any open tab's page reach the live input path. Nothing is
+  streamed - `serve-http` answers one request per response and still refuses
+  WebSocket upgrades (`501`).
 - **The toolbar.** The page header shows the view-only toggle and, when
   `auth_enabled` is on, the configured username with sign-in/sign-out controls.
   `GET settings` returns `{view_only, auth_enabled, username}` (never the

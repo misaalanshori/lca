@@ -105,7 +105,15 @@ pub enum Unavailable {
 }
 
 /// The running listener and the notice that tells the user how to reach it.
+///
+/// Lifecycle (gh #664): the listener is a live state, not a launch-time
+/// one-shot. `reconcile` starts it when the mount set moves from empty to
+/// non-empty, and while it is running it stays bound across registry changes
+/// so adding or enabling a `serve-http` extension reuses the same port/token
+/// and disabling every extension leaves the port inert (all routes 404) until
+/// the session closes. Closing is the one hard stop.
 pub struct SessionHttp {
+    source: Arc<dyn MountSource>,
     listener: Option<Listener>,
     unavailable: Option<Unavailable>,
 }
@@ -137,30 +145,72 @@ impl SessionHttp {
         // The one decision taken from the source's *current* answer: a session
         // with nothing mounted binds no port at all. Everything after this is
         // read live, so the listener never serves a stale table (gh #626).
-        if source.mounts().is_empty() {
-            return SessionHttp {
-                listener: None,
-                unavailable: Some(Unavailable::NothingToServe),
-            };
+        let mut http = SessionHttp {
+            source,
+            listener: None,
+            unavailable: None,
+        };
+        if http.source.mounts().is_empty() {
+            http.unavailable = Some(Unavailable::NothingToServe);
+            return http;
         }
+        http.try_start();
+        http
+    }
+
+    /// Attempt to mint a token and bind the listener once. Never panics: a
+    /// missing random source or a full port range is recorded in `unavailable`
+    /// for [`SessionHttp::reconcile`]/[`SessionHttp::notice`] to report.
+    fn try_start(&mut self) {
         let token = match SessionToken::generate() {
             Ok(token) => token,
             Err(err) => {
-                return SessionHttp {
-                    listener: None,
-                    unavailable: Some(Unavailable::NoToken(err.to_string())),
-                };
+                self.listener = None;
+                self.unavailable = Some(Unavailable::NoToken(err.to_string()));
+                return;
             }
         };
-        match serve_http::bind(source, token) {
-            Ok(listener) => SessionHttp {
-                listener: Some(listener),
-                unavailable: None,
-            },
-            Err(err) => SessionHttp {
-                listener: None,
-                unavailable: Some(Unavailable::NoPort(err.to_string())),
-            },
+        match serve_http::bind(self.source.clone(), token) {
+            Ok(listener) => {
+                self.listener = Some(listener);
+                self.unavailable = None;
+            }
+            Err(err) => {
+                self.listener = None;
+                self.unavailable = Some(Unavailable::NoPort(err.to_string()));
+            }
+        }
+    }
+
+    /// Reconcile the listener with the live mount set after a registry change
+    /// (gh #664): `/reload`, an `/ext` toggle, or a hub install.
+    ///
+    /// Returns the notice for a new state transition, **once**:
+    /// * empty -> non-empty while never started: binds the first free port and
+    ///   returns the URL notice (or the degradation notice if binding fails);
+    /// * while running: keeps the same listener and token even if the mount set
+    ///   becomes empty (the port goes inert until a mount returns, and its
+    ///   namespace answers 404 in the meantime), so re-enabling needs no second
+    ///   listener/token and prints no second URL;
+    /// * after a prior degradation, a non-empty mount set retries binding and
+    ///   reports only a change of state.
+    pub fn reconcile(&mut self) -> Option<String> {
+        if self.listener.is_some() {
+            return None;
+        }
+        if self.source.mounts().is_empty() {
+            // Silent normal state: no extension declared serve-http.
+            if !matches!(self.unavailable, Some(Unavailable::NothingToServe)) {
+                self.unavailable = Some(Unavailable::NothingToServe);
+            }
+            return None;
+        }
+        let previous = self.unavailable.clone();
+        self.try_start();
+        if self.listener.is_some() || self.unavailable != previous {
+            self.notice()
+        } else {
+            None
         }
     }
 
@@ -218,6 +268,7 @@ impl SessionHttp {
             listener.stop();
         }
         self.listener = None;
+        self.unavailable = Some(Unavailable::NothingToServe);
     }
 }
 
@@ -225,6 +276,12 @@ impl Drop for SessionHttp {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_port_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]
@@ -268,6 +325,7 @@ mod tests {
 
     #[test]
     fn a_started_listener_renders_one_notice_naming_the_token_and_the_port() {
+        let _port = super::test_port_lock();
         let http = start_static(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
         let listener = http.listener().expect("the listener started");
         let notice = http.notice().expect("a running listener has a notice");
@@ -286,6 +344,7 @@ mod tests {
 
     #[test]
     fn the_notice_never_leaks_into_a_debug_rendering() {
+        let _port = super::test_port_lock();
         let http = start_static(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
         let token = http
             .listener()
@@ -302,6 +361,7 @@ mod tests {
 
     #[test]
     fn stopping_is_idempotent_and_frees_the_port() {
+        let _port = super::test_port_lock();
         let mut http = start_static(vec![Arc::new(Echo) as Arc<dyn ServeHttpNamespace>]);
         let port = http.listener().expect("started").bound().addr.port();
         http.stop();
@@ -498,6 +558,7 @@ mod live_mount_rows {
     // mount that never worked.
     #[test]
     fn a_disabled_extension_route_is_not_served() {
+        let _port = super::test_port_lock();
         let handle = ServingHandle::new("probe");
         let (registry, open, session_id) = cells(handle);
         let http = start_for_session(Arc::clone(&registry), open);
@@ -532,6 +593,7 @@ mod live_mount_rows {
     // its mount immediately and closing it is the removal that answers 404.
     #[test]
     fn an_open_tabs_route_is_served_without_a_restart_and_closing_retires_it() {
+        let _port = super::test_port_lock();
         let handle = ServingHandle::new("probe");
         let (registry, open, first) = cells(handle);
         let store = lca_session::SessionStore::new(lca_testkit::scratch_path("lca-626-http"));
@@ -568,5 +630,200 @@ mod live_mount_rows {
         );
         let (status, _) = get(addr, &format!("/{second}/probe/"), &token);
         assert_eq!(status, 200, "the open tab keeps serving");
+    }
+
+    // -----------------------------------------------------------------------
+    // Gh #664: the listener is a live state. These rows use a mutable mount
+    // source so empty -> non-empty, running -> more mounts, mount removal and
+    // bind failure are all exercised directly against a real socket.
+    // -----------------------------------------------------------------------
+
+    /// A mount source the test can mutate under a running listener.
+    struct MutableTable(Mutex<Vec<Arc<dyn ServeHttpNamespace>>>);
+
+    impl MutableTable {
+        fn new() -> Arc<MutableTable> {
+            Arc::new(MutableTable(Mutex::new(Vec::new())))
+        }
+        fn add(&self, mount: Arc<dyn ServeHttpNamespace>) {
+            self.0.lock().unwrap_or_else(|p| p.into_inner()).push(mount);
+        }
+        fn remove(&self, extension: &str) {
+            self.0
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .retain(|mount| mount.extension() != extension);
+        }
+    }
+
+    impl MountSource for MutableTable {
+        fn mounts(&self) -> Vec<Arc<dyn ServeHttpNamespace>> {
+            self.0.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        }
+    }
+
+    fn mount(extension: &str, session: &str) -> Arc<dyn ServeHttpNamespace> {
+        Arc::new(Served {
+            extension: extension.to_string(),
+            session: session.to_string(),
+        })
+    }
+
+    // Verifies: gh #664 - an inert launch starts on the first mount, keeps the
+    // same listener/token across later changes, and removal retires only the
+    // route (the bound port goes inert until the session closes).
+    #[test]
+    fn reconcile_starts_the_listener_once_and_keeps_its_token_across_mount_changes() {
+        let _port = super::test_port_lock();
+        let source = MutableTable::new();
+        let mut http = SessionHttp::start(source.clone());
+        assert!(http.listener().is_none(), "no mounts binds nothing");
+        assert_eq!(http.unavailable(), Some(&Unavailable::NothingToServe));
+        assert!(http.notice().is_none(), "nothing to serve is silent");
+
+        source.add(mount("webcontrol", "s1"));
+        let notice = http.reconcile().expect("reconcile starts the listener");
+        assert!(notice.contains("http://127.0.0.1:"), "URL notice: {notice}");
+        let listener = http.listener().expect("started");
+        let addr = listener.bound().addr;
+        let token = listener.token().expose().to_string();
+        assert!(
+            notice.contains(&token),
+            "the notice carries the token: {notice}"
+        );
+        assert!(http.reconcile().is_none(), "already running is silent");
+        assert_eq!(
+            get(addr, "/s1/webcontrol/x", &token).0,
+            200,
+            "the route answers"
+        );
+
+        // Add a second mount on the same running listener: no second port/token.
+        source.add(mount("webkanban", "s1"));
+        assert!(http.reconcile().is_none(), "adding a mount is silent");
+        let listener = http.listener().expect("still started");
+        assert_eq!(listener.bound().addr, addr, "same bound address");
+        assert_eq!(listener.token().expose(), token, "same token");
+        assert_eq!(get(addr, "/s1/webcontrol/x", &token).0, 200);
+        assert_eq!(get(addr, "/s1/webkanban/x", &token).0, 200);
+
+        // Removing a mount makes its route 404; the listener stays inert-bound.
+        source.remove("webcontrol");
+        assert!(http.reconcile().is_none(), "removal is silent");
+        assert_eq!(get(addr, "/s1/webcontrol/x", &token).0, 404);
+        assert_eq!(get(addr, "/s1/webkanban/x", &token).0, 200);
+        assert!(http.listener().is_some(), "the listener stays bound inert");
+    }
+
+    // Verifies: gh #664 - a mid-session bind failure is a degradation notice,
+    // never a panic or a stale URL, and the session can start the listener once
+    // the port range frees up.
+    #[test]
+    fn reconcile_bind_failure_degrades_once_then_recovers() {
+        let _port = super::test_port_lock();
+        use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
+        // Acquire every port in the fallback range; retry briefly because
+        // sibling rows may be binding/releasing their own listeners.
+        let mut squatters: Vec<TcpListener> = Vec::new();
+        for _ in 0..100 {
+            squatters.clear();
+            for offset in 0..serve_http::PORT_ATTEMPTS {
+                let port = serve_http::DEFAULT_PORT + offset;
+                let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+                if let Ok(listener) = TcpListener::bind(addr) {
+                    squatters.push(listener);
+                }
+            }
+            if squatters.len() == serve_http::PORT_ATTEMPTS as usize {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            squatters.len(),
+            serve_http::PORT_ATTEMPTS as usize,
+            "could not occupy the whole port range for the bind-failure row"
+        );
+
+        let source = MutableTable::new();
+        let mut http = SessionHttp::start(source.clone());
+        assert!(http.listener().is_none());
+        source.add(mount("webcontrol", "s1"));
+        let notice = http
+            .reconcile()
+            .expect("a failed mid-session start reports the degradation");
+        assert!(
+            notice.contains("Web interface unavailable")
+                && notice.contains("no free loopback port"),
+            "the notice names the unavailability: {notice}"
+        );
+        assert!(
+            !notice.contains("Web interface on http://") && !notice.contains("?token="),
+            "no stale URL may be printed: {notice}"
+        );
+        assert!(http.listener().is_none());
+        assert!(matches!(http.unavailable(), Some(Unavailable::NoPort(_))));
+        // A repeated reconcile while still failed does not spam a second notice.
+        assert!(http.reconcile().is_none(), "same failure is reported once");
+
+        drop(squatters);
+        let notice = http
+            .reconcile()
+            .expect("once a port is free the listener starts and says the URL");
+        assert!(notice.contains("http://127.0.0.1:"), "{notice}");
+        assert!(http.listener().is_some());
+    }
+
+    // Verifies: gh #664 - enabling a second serve-http extension joins the
+    // running listener on the same port/token instead of binding a second one.
+    #[test]
+    fn an_enabled_second_handle_joins_the_live_table_without_a_rebind() {
+        let _port = super::test_port_lock();
+        let root = lca_testkit::scratch_path("lca-664-second-mount");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let first = ServingHandle::new("webkanban");
+        let second = ServingHandle::new("webcontrol");
+        let mut registry = lca_core::ExtensionRegistry::new();
+        registry.register(first as Arc<dyn lca_ext_abi::ExtensionDispatch>);
+        registry.register(second as Arc<dyn lca_ext_abi::ExtensionDispatch>);
+        registry.set_enabled("webcontrol", false);
+        let registry = Arc::new(Mutex::new(Arc::new(registry)));
+        let store = lca_session::SessionStore::new(root.clone());
+        let session = store.new_pending(&root, "gh-664");
+        let session_id = session.id().to_string();
+        let open = Arc::new(Mutex::new(BTreeSet::from([session_id.clone()])));
+
+        let mut http = start_for_session(Arc::clone(&registry), open);
+        let listener = http.listener().expect("first handle started listener");
+        let addr = listener.bound().addr;
+        let token = listener.token().expose().to_string();
+        assert_eq!(
+            get(addr, &format!("/{session_id}/webkanban/"), &token).0,
+            200
+        );
+        assert_eq!(
+            get(addr, &format!("/{session_id}/webcontrol/"), &token).0,
+            404,
+            "disabled second handle has no route yet"
+        );
+
+        crate::lock(&registry).set_enabled("webcontrol", true);
+        assert!(
+            http.reconcile().is_none(),
+            "already running stays silent; no second port/token"
+        );
+        assert_eq!(
+            get(addr, &format!("/{session_id}/webcontrol/"), &token).0,
+            200,
+            "enabling joins the same listener"
+        );
+        assert_eq!(
+            get(addr, &format!("/{session_id}/webkanban/"), &token).0,
+            200
+        );
+        let listener = http.listener().expect("still running");
+        assert_eq!(listener.bound().addr, addr, "same bound address");
+        assert_eq!(listener.token().expose(), token, "same token");
     }
 }

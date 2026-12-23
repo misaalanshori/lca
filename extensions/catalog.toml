@@ -152,7 +152,7 @@ abi = "0.7"
 category = "tool"
 description = "Browser mirror of the session screen with a Termux-style key bar and a view-only toggle."
 oci_ref = "ghcr.io/misaalanshori/lca/webcontrol:abi-0.7"
-capabilities = ["serve-http", "screen"]
+capabilities = ["serve-http", "screen", "credentials"]
 
 [[extension]]
 name = "time-aware"

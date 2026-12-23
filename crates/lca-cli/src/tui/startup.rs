@@ -438,8 +438,6 @@ pub(super) fn load_registry(
     temp: &Path,
     flags: &crate::CliFlags,
     freshness: Option<Arc<lca_tools::FileFreshnessTracker>>,
-    session_control: &Arc<super::session_control::SessionControlBridge>,
-    screen: &Arc<super::screen::ScreenBridge>,
 ) -> (
     ExtensionRegistry,
     Arc<lca_mcp::manager::McpManager>,
@@ -468,6 +466,24 @@ pub(super) fn load_registry(
         flags,
         freshness,
     );
+    (registry, manager, warnings)
+}
+
+/// Install the session's live per-handle sources on every registry handle
+/// (gh #135, gh #168, gh #407 §4.7, gh #667, gh #664).
+///
+/// Called after every registry assembly/swaps: at startup, on `/reload`, and
+/// after a hub install or `/ext` toggle that rebuilds the registry. The
+/// sources read the live session cell/stores, so a session switch or branch
+/// jump needs no reinstall; a swapped registry needs every handle wired.
+pub(super) fn install_handle_sources(
+    registry: &lca_core::ExtensionRegistry,
+    store: &Arc<lca_session::SessionStore>,
+    cwd: &Path,
+    session_cell: &Arc<Mutex<lca_session::Session>>,
+    session_control: &Arc<super::session_control::SessionControlBridge>,
+    screen: &Arc<super::screen::ScreenBridge>,
+) {
     // Gh #407 §4.7: the branch-scoped UI-state source a `ui` render or
     // interaction reads and writes through `lca:host/ui.read-state` /
     // `write-state`. Installed here - at registry build AND at `/reload`,
@@ -509,7 +525,6 @@ pub(super) fn load_registry(
         handle.set_screen_source(&screen_source);
         handle.set_turn_source(&turn_source);
     }
-    (registry, manager, warnings)
 }
 
 #[cfg(test)]

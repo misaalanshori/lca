@@ -173,9 +173,16 @@ pub struct InstallSlot {
     pub finished: Option<String>,
 }
 
+/// Extra lines the host appends after a successful hub install's own notice
+/// (gh #664): activation notices, warnings, or a reload hint.
+pub type InstalledActivation = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
+
 /// Install one consented row on a worker thread (#227): resolve,
 /// re-verify against the row, write through the same path the CLI
 /// uses. Consent already happened in the modal; `yes` is implied.
+///
+/// On success the worker runs `activate` before posting the final line
+/// (gh #664), so the newly installed extension is live in the running session.
 pub fn spawn_install(
     data_dir: std::path::PathBuf,
     oci_ref: String,
@@ -183,6 +190,7 @@ pub fn spawn_install(
     row_version: String,
     row_capabilities: Vec<String>,
     slot: Arc<Mutex<InstallSlot>>,
+    activate: InstalledActivation,
 ) {
     std::thread::spawn(move || {
         let registry = lca_registry::InstallTree::new(data_dir.join("extensions"));
@@ -193,8 +201,12 @@ pub fn spawn_install(
             &row_version,
             &row_capabilities,
         );
+        let mut lines = vec![notice.clone()];
+        if notice.starts_with("installed ") {
+            lines.extend(activate(&row_name));
+        }
         *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = InstallSlot {
-            finished: Some(notice),
+            finished: Some(lines.join("\n")),
         };
     });
 }
@@ -333,9 +345,26 @@ impl super::Ui {
 
     /// Confirm an install the consent modal approved: spawn the
     /// worker now, report through the poll slot.
-    pub(super) fn hub_confirm(&self, consent: lca_ui::InstallConsent) {
+    pub(super) fn hub_confirm(self: &Arc<Self>, consent: lca_ui::InstallConsent) {
         let data = crate::data_dir();
         let slot = self.hub_install.clone();
+        let ui = self.clone();
+        let activate: InstalledActivation = Arc::new(move |name: &str| {
+            let report = ui.apply_registry_change(super::activation::RegistryChange::Installed {
+                name: name.to_string(),
+            });
+            let mut lines = Vec::new();
+            for warning in report.warnings {
+                lines.push(format!("warning: {warning}"));
+            }
+            if let Some(err) = report.error {
+                lines.push(format!(
+                    "could not make {name} live: {err}; run /reload to load it"
+                ));
+            }
+            lines.extend(report.notices);
+            lines
+        });
         spawn_install(
             data,
             consent.artifact_ref,
@@ -343,6 +372,7 @@ impl super::Ui {
             consent.version,
             consent.capabilities,
             slot,
+            activate,
         );
     }
 

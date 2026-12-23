@@ -744,3 +744,37 @@ fn an_install_by_id_still_passes_the_consent_gate() {
         "the one constructor has the one call site, in the hub's Enter arm"
     );
 }
+
+// Verifies: gh #664 / the TUI key-ladder contract - the hub consumes the keys
+// it handles (typing filters, Enter opens consent) instead of letting them
+// fall through to the composer, where the filter text would become a prompt.
+#[test]
+fn the_hub_consumes_its_keys_and_never_leaks_text_to_the_composer() {
+    let (mut chat, _) = hub_chat();
+    chat.dispatch_extensions();
+    chat.world
+        .overlays
+        .get_mut::<ExtensionHub>()
+        .expect("hub")
+        .drain_hub();
+    let action = chat.handle_key("a");
+    assert_eq!(action, crate::state::Action::Continue);
+    assert_eq!(chat.editor.text(), "", "the hub consumed the filter key");
+    let hub = chat.world.overlays.get::<ExtensionHub>().expect("hub");
+    assert_eq!(hub.query, "a", "and it filtered the hub");
+    // Narrow to an available row so Enter opens consent, not "already installed".
+    let action = chat.handle_key("c");
+    assert_eq!(action, crate::state::Action::Continue);
+
+    let action = chat.handle_key("\r");
+    assert_eq!(action, crate::state::Action::Continue);
+    assert!(
+        chat.world.overlays.has::<InstallConsent>(),
+        "Enter reached the hub row and opened consent"
+    );
+    assert_eq!(
+        chat.editor.text(),
+        "",
+        "Enter did not fall through to submit the composer"
+    );
+}

@@ -195,15 +195,20 @@ fn the_reload_path_registers_without_a_sweep_of_its_own() {
     // this row's subject is *this* file's absence of a sweep, and the module
     // contains `hooks.rs` (whose `hooks()` legitimately never sweeps either,
     // but a future sweep in a third sibling must not be able to hide here).
-    let hooks = read("crates/lca-cli/src/tui/reload.rs");
+    let activation = read("crates/lca-cli/src/tui/activation.rs");
+    let reload = read("crates/lca-cli/src/tui/reload.rs");
     assert!(
-        hooks.contains("register_compaction("),
-        "`/reload` registers the compaction handle into a live registry"
+        activation.contains("register_compaction("),
+        "`/reload` and live registry changes register the compaction handle into a live registry"
     );
     assert!(
-        !hooks.contains("apply_enablement("),
-        "and has no sweep of its own - so `register_gated` is what keeps the \
+        !activation.contains("apply_enablement("),
+        "and have no sweep of their own - so `register_gated` is what keeps the \
          registered handle honest (gh #266)"
+    );
+    assert!(
+        reload.contains("apply_registry_change("),
+        "`/reload` reaches that one activation path"
     );
 }
 

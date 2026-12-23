@@ -243,9 +243,9 @@ fn every_path_that_lands_a_new_model_rederives_the_budget() {
             "`Ui::new`'s assembly, for the model the session started on",
         ),
         (
-            "crates/lca-cli/src/tui/reload.rs",
+            "crates/lca-cli/src/tui/activation.rs",
             1,
-            "`/reload`, which rebuilds the backend and re-reads the settings",
+            "the one live registry-change rebuild path (`/reload` and hub-install refresh)",
         ),
         (
             "crates/lca-cli/src/tui/model_select.rs",

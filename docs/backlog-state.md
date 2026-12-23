@@ -21,6 +21,13 @@ tree instead of the issue. For each row:
 Issue file:line references were not trusted; every one checked this week had
 moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
+## #664 / #665 — serve-http live activation and open-tab namespaces (2026-12-23)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Mid-session install/enable of a `serve-http` extension binds the listener (or joins the running one), prints the URL notice once, and makes the extension's tools/commands live without `/reload` | done | `enabling_or_installing_a_serve_http_extension_mid_session_starts_the_listener_and_prints_the_url_once`, `disabling_a_serve_http_extension_404s_every_route_and_reenabling_restores_them`, `installing_a_non_serve_extension_mid_session_makes_its_tools_live_and_flips_the_hub_row` (`lca-cli` e2e); `reconcile_starts_the_listener_once_and_keeps_its_token_across_mount_changes`, `reconcile_bind_failure_degrades_once_then_recovers`, `an_enabled_second_handle_joins_the_live_table_without_a_rebind` (`lca-cli`); `a_second_serve_http_extension_joins_the_running_listener_without_a_second_port`, `a_bind_failure_mid_session_names_unavailability_and_prints_no_stale_url` (`regressions`) | provider-world extensions still hint `run /reload` because the live provider adapter is bound at login; listener stays bound inert (all routes 404) when every `serve-http` mount is disabled; TUI `/webcontrol.settings` modal remains #168 |
+| Every open tab's session id is mounted; switching tabs keeps the mirror route alive and the frame follows the visible screen; closing a tab retires only its namespace | done | `a_mirror_route_for_an_open_tab_survives_a_tab_switch_and_shows_the_visible_screen`, `a_closed_tabs_namespace_returns_404_and_an_open_tabs_keeps_working` (`lca-cli` e2e), `a_mirror_route_for_an_open_tab_survives_a_tab_switch_and_shows_the_visible_screen`, `a_closed_tabs_namespace_returns_404_and_an_open_tabs_keeps_working`, `disabling_a_serve_http_extension_404s_every_route_and_reenabling_restores_them` (`regressions`), `tabs_sync_the_shared_open_session_set` (`lca-ui`) | — (the hub and `/ext` manager key handlers also consume their keys instead of leaking text/Enter to the composer) |
+
 ## #369 — OSC 9;4 progress keepalive, unified working/blocked status, ExternalEditor restore, opt-in ambient signals
 
 | behaviour | state | evidence | what is left |

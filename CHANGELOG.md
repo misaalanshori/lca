@@ -7,6 +7,42 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **Live mid-session extension activation and open-tab HTTP namespaces**
+  (gh #664, gh #665). `SessionHttp` is now a live lifecycle: inert at launch
+  when no `serve-http` extension is active, it starts on the first empty ->
+  non-empty transition after `/reload`, `/ext` enable or a hub install, keeps
+  the same listener port/token across later changes (disabling every serving
+  extension leaves it bound inert so routes `404` and re-enabling restores them
+  without a second URL/token), reports a bind failure as an unavailability
+  notice with no stale URL, and stops on session close. One
+  `Ui::apply_registry_change` path rebuilds/swaps the registry, installs the
+  per-handle sources (ui-state, session-control, screen, turns), refreshes the
+  agent config/tool list and model/command caches, and reconciles the listener;
+  `/reload`, `/ext` toggles and the `/extensions` hub install worker all use it
+  (the worker activates before posting its final line, and the open hub row
+  flips to installed/version so Enter does not reopen consent). Provider-world
+  installs still print `run /reload to use <name>` because the provider adapter
+  is bound to login. The listener's live mount table now follows an explicit
+  open-session set synced from `Chat`'s tabs instead of the single
+  `current_session` cell, so switching tabs keeps every open tab's namespace
+  routable, its mirror frame follows the visible screen, anchored keys reach
+  the live input path, and closing a tab (or `/resume`/in-place `/fork`
+  replacing its session) retires only that namespace. The `/extensions` hub and
+  `/ext` manager key handlers now consume their keys (typing filters and Enter
+  no longer leaks into the composer), and the official catalog's `webcontrol`
+  row lists its `credentials` capability so hub consent verification accepts
+  the manifest. Pinned by `a_mirror_route_for_an_open_tab_survives_a_tab_switch_and_shows_the_visible_screen`,
+  `a_closed_tabs_namespace_returns_404_and_an_open_tabs_keeps_working`,
+  `disabling_a_serve_http_extension_404s_every_route_and_reenabling_restores_them`,
+  `enabling_or_installing_a_serve_http_extension_mid_session_starts_the_listener_and_prints_the_url_once`,
+  `a_second_serve_http_extension_joins_the_running_listener_without_a_second_port`,
+  `installing_a_non_serve_extension_mid_session_makes_its_tools_live_and_flips_the_hub_row`,
+  `a_bind_failure_mid_session_names_unavailability_and_prints_no_stale_url`,
+  `reconcile_starts_the_listener_once_and_keeps_its_token_across_mount_changes`,
+  `tabs_sync_the_shared_open_session_set`,
+  `the_hub_consumes_its_keys_and_never_leaks_text_to_the_composer`,
+  `the_ext_manager_consumes_its_keys_and_never_leaks_to_the_composer`; docs:
+  `docs/usage.md`, `docs/extension-authoring.md`, `docs/backlog-state.md`.
 - **Branch-local turn identity for `/tree` restore and `revert to-turn <N>`**
   (gh #667). The `lca:host/session-turns` import gains one additive
   `turn-identity` record and three functions (`current-turn`, `turn-at`,
