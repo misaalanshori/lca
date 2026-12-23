@@ -296,6 +296,11 @@ pub(super) fn error_code(err: &lca_registry::Error) -> i32 {
     }
 }
 
+/// The refusal when offline mode is asked to reach the network for an
+/// extension (gh #71, gh #673): one copy for the CLI and the TUI hub.
+pub(crate) const OFFLINE_REMOTE_REFUSAL: &str =
+    "--offline refuses remote extension installs and updates; run without --offline";
+
 /// Dispatch one `lca ext ...` invocation; returns the exit code.
 pub async fn run(cmd: ExtCmd, offline: bool) -> i32 {
     // gh #71: `--offline` refuses installs and updates that need the
@@ -307,7 +312,7 @@ pub async fn run(cmd: ExtCmd, offline: bool) -> i32 {
             _ => false,
         };
         if remote {
-            eprintln!("error: --offline refuses remote extension installs and updates");
+            eprintln!("error: {OFFLINE_REMOTE_REFUSAL}");
             return crate::exit::USAGE;
         }
     }

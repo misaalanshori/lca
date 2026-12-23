@@ -263,11 +263,15 @@ fn install_row(
 /// Fetch hub rows: installed plus catalogs (official + configured
 /// customs), merged with provenance, ABI-filtered. Slow first
 /// fetches run on the chat-spawned worker, never the interface
-/// thread; failures degrade to installed-only with an offline note.
+/// thread; failures degrade to installed-only with a notice.
+///
+/// Gh #673: in offline mode the cache is the only catalog source - no
+/// `fetch_catalog` call, no HTTP - and the notice says the rows are stale.
 pub fn fetch_all(
     data_dir: &std::path::Path,
     customs: &[lca_config::CustomCatalog],
     installed: &[(String, String)],
+    offline: bool,
 ) -> lca_ui::HubData {
     let mut sources = vec![official_source()];
     sources.extend(customs.iter().map(|custom| lca_registry::CatalogSource {
@@ -284,19 +288,27 @@ pub fn fetch_all(
         let cache = match lca_registry::cache_path(data_dir, &source.id) {
             Ok(cache) => cache,
             Err(_) => {
-                failed.push(source.name.clone());
+                if !offline {
+                    failed.push(source.name.clone());
+                }
                 continue;
             }
         };
-        let entries = match lca_core::drive_blocking({
-            let source = source.clone();
-            let cache = cache.clone();
-            async move { lca_registry::fetch_catalog(&source, &cache, false).await }
-        }) {
-            Ok(entries) => entries,
-            Err(_) => {
-                failed.push(source.name.clone());
-                Vec::new()
+        let entries = if offline {
+            lca_registry::read_cache(&cache)
+                .map(|(entries, _)| entries)
+                .unwrap_or_default()
+        } else {
+            match lca_core::drive_blocking({
+                let source = source.clone();
+                let cache = cache.clone();
+                async move { lca_registry::fetch_catalog(&source, &cache, false).await }
+            }) {
+                Ok(entries) => entries,
+                Err(_) => {
+                    failed.push(source.name.clone());
+                    Vec::new()
+                }
             }
         };
         // Gh #256: merge through the shared helper — officialness is
@@ -309,7 +321,13 @@ pub fn fetch_all(
         merged.extend(lca_registry::merge_catalogs(&[(source.clone(), entries)]));
     }
     let rows = assemble_rows(installed, &merged);
-    let notice = if merged.is_empty() && !failed.is_empty() {
+    let notice = if offline {
+        Some(if merged.is_empty() {
+            "offline - catalogs were not refreshed; showing installed only".to_string()
+        } else {
+            "offline - catalogs were not refreshed; cached rows may be stale".to_string()
+        })
+    } else if merged.is_empty() && !failed.is_empty() {
         Some(format!(
             "extension catalogs are unreachable ({}) - showing installed only",
             failed.join(", ")
@@ -340,12 +358,25 @@ impl super::Ui {
             .map(|(name, entry)| (name, entry.version))
             .collect::<Vec<_>>();
         let customs = crate::lock(&self.config).extensions_catalogs().to_vec();
-        fetch_all(&data, &customs, &installed)
+        fetch_all(&data, &customs, &installed, self.flags.offline)
     }
 
     /// Confirm an install the consent modal approved: spawn the
     /// worker now, report through the poll slot.
     pub(super) fn hub_confirm(self: &Arc<Self>, consent: lca_ui::InstallConsent) {
+        // Gh #673: refuse before spawning the worker - offline mode never
+        // resolves an OCI ref or touches the install tree/grants.
+        if self.flags.offline {
+            let notice = format!(
+                "could not install {}: {} - nothing was changed",
+                consent.name,
+                crate::ext::OFFLINE_REMOTE_REFUSAL
+            );
+            *crate::lock(&self.hub_install) = InstallSlot {
+                finished: Some(notice),
+            };
+            return;
+        }
         let data = crate::data_dir();
         let slot = self.hub_install.clone();
         let ui = self.clone();
@@ -405,6 +436,174 @@ impl super::Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-request loopback catalog spy: counts connections and answers a
+    /// valid catalog naming `spy-ext`. Dropping it stops the accept loop.
+    struct CatalogSpy {
+        url: String,
+        hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for CatalogSpy {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn catalog_spy(name: &str) -> CatalogSpy {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind spy");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let addr = listener.local_addr().expect("addr");
+        let body = format!(
+            "[version]\nformat = 1\n\n[[extension]]\nname = \"{name}\"\nversion = \"1.0.0\"\nabi = \"0.7\"\ncategory = \"tool\"\ndescription = \"spy row\"\noci_ref = \"ghcr.io/example/{name}:abi-0.7\"\ncapabilities = []\n"
+        );
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let hits_thread = hits.clone();
+        let stop_thread = stop.clone();
+        let thread = std::thread::spawn(move || {
+            while !stop_thread.load(std::sync::atomic::Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        hits_thread.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes());
+                        let _ = stream.write_all(body.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        CatalogSpy {
+            url: format!("http://{addr}/catalog.toml"),
+            hits,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    fn scratch_hub(tag: &str) -> std::path::PathBuf {
+        let dir = lca_testkit::scratch_path(&format!("lca-hub-673-{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        dir
+    }
+
+    fn cached_catalog(name: &str) -> String {
+        format!(
+            "[version]\nformat = 1\n\n[[extension]]\nname = \"{name}\"\nversion = \"1.0.0\"\nabi = \"0.7\"\ncategory = \"tool\"\ndescription = \"cached row\"\noci_ref = \"ghcr.io/example/{name}:abi-0.7\"\ncapabilities = []\n"
+        )
+    }
+
+    // Verifies: gh #673 - cold offline fetch reads only the cache (zero
+    // connections to the configured sentinel), shows installed rows, and
+    // carries the honest offline notice rather than the unreachable error.
+    #[test]
+    fn offline_fetch_is_cache_only_with_a_cold_cache() {
+        let spy = catalog_spy("spy-ext");
+        let data = scratch_hub("cold");
+        let customs = vec![lca_config::CustomCatalog::new(
+            "spy",
+            "Spy catalog",
+            spy.url.clone(),
+        )];
+        let data = fetch_all(
+            &data,
+            &customs,
+            &[("demo".to_string(), "2.0.0".to_string())],
+            true,
+        );
+        assert_eq!(
+            spy.hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "offline fetch must never dial the catalog URL"
+        );
+        assert_eq!(data.installed.len(), 1, "installed rows stay visible");
+        assert_eq!(data.installed[0].name, "demo");
+        assert!(data.available.is_empty(), "no cache means no catalog rows");
+        let notice = data.notice.expect("offline notice");
+        assert!(
+            notice.contains("offline") && notice.contains("not refreshed"),
+            "cold offline notice is honest: {notice}"
+        );
+        assert!(
+            !notice.contains("unreachable"),
+            "offline is not a network failure: {notice}"
+        );
+    }
+
+    // Verifies: gh #673 - a warm cache serves cached rows offline, marks
+    // them stale in the notice, and still never dials the network.
+    #[test]
+    fn offline_fetch_serves_cached_rows_marked_stale() {
+        let spy = catalog_spy("spy-ext");
+        let data = scratch_hub("warm");
+        let cache = lca_registry::cache_path(&data, "spy").expect("cache path");
+        std::fs::create_dir_all(cache.parent().expect("cache dir")).expect("mkdir");
+        std::fs::write(&cache, cached_catalog("cached-ext")).expect("write cache");
+        let customs = vec![lca_config::CustomCatalog::new(
+            "spy",
+            "Spy catalog",
+            spy.url.clone(),
+        )];
+        let fetched = fetch_all(&data, &customs, &[], true);
+        assert_eq!(
+            spy.hits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "offline fetch must never dial the catalog URL"
+        );
+        assert!(
+            fetched.available.iter().any(|row| row.name == "cached-ext"),
+            "cached catalog row is listed offline"
+        );
+        let notice = fetched.notice.expect("offline notice");
+        assert!(
+            notice.contains("offline") && notice.contains("stale"),
+            "warm offline notice marks cached rows stale: {notice}"
+        );
+    }
+
+    // Verifies: gh #673 - without offline, the same sentinel is fetched and
+    // the online path still lists its catalog rows with no notice.
+    #[test]
+    fn online_fetch_still_uses_the_catalog_url() {
+        let spy = catalog_spy("spy-ext");
+        let data = scratch_hub("online");
+        // Fresh official cache keeps the test off the hardcoded official URL.
+        let official = lca_registry::cache_path(&data, "official").expect("official path");
+        std::fs::create_dir_all(official.parent().expect("dir")).expect("mkdir");
+        std::fs::write(&official, cached_catalog("official-ext")).expect("write official cache");
+        let customs = vec![lca_config::CustomCatalog::new(
+            "spy",
+            "Spy catalog",
+            spy.url.clone(),
+        )];
+        let fetched = fetch_all(&data, &customs, &[], false);
+        assert!(
+            spy.hits.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            "online fetch asks the catalog URL"
+        );
+        assert!(
+            fetched.available.iter().any(|row| row.name == "spy-ext"),
+            "online hub lists the fetched row"
+        );
+        assert!(fetched.notice.is_none(), "online success carries no notice");
+    }
 
     fn merged(name: &str, source: &str, official: bool, caps: &[&str]) -> MergedEntry {
         MergedEntry {

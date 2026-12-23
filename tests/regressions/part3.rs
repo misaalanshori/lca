@@ -930,3 +930,8 @@ mod dead_pub_api_removals;
 // every open tab session (regression guards for the listener/registry seam).
 #[path = "664-665-live-registry-and-open-tabs.rs"]
 mod live_registry_and_open_tabs;
+
+// Gh #673: `--offline`/`LCA_OFFLINE` reaches `lca update` and the TUI hub
+// fetch/install path (cache-only reads, refusal before network).
+#[path = "673-offline-hub-and-update.rs"]
+mod offline_hub_and_update;

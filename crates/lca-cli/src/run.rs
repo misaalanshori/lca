@@ -192,9 +192,10 @@ pub async fn run(cli: Cli) -> i32 {
             force,
             changelog,
         } => {
-            crate::update::run(crate::update::plan(
-                check, extensions, models, all, force, changelog,
-            ))
+            crate::update::run(
+                crate::update::plan(check, extensions, models, all, force, changelog),
+                flags.offline,
+            )
             .await
         }
     }

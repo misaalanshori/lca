@@ -216,7 +216,17 @@ pub fn condense_notes(body: &str) -> String {
 /// install step shells out to the installer (verification stays the
 /// installer's verify-then-move path); every other job reuses the
 /// in-process paths (`ext update --all`, catalog refetch).
-pub async fn run(plan: UpdatePlan) -> i32 {
+///
+/// Gh #673: every update job needs the network, so `--offline` refuses the
+/// whole invocation before any request - the same posture `lca ext` already
+/// enforces for remote installs and updates.
+pub async fn run(plan: UpdatePlan, offline: bool) -> i32 {
+    if offline {
+        eprintln!(
+            "error: --offline refuses update checks, catalog refreshes, and remote installs; run without --offline"
+        );
+        return crate::exit::USAGE;
+    }
     let mut code = crate::exit::OK;
     if plan.this_binary
         && let Err(failure) = run_self(plan).await
@@ -391,5 +401,23 @@ mod tests {
         assert_eq!(condense_notes(body), "# 0.7.0\n- one\n- two");
         assert!(condense_notes("").is_empty());
         assert!(condense_notes(&"x\n".repeat(2000)).len() <= 1500);
+    }
+
+    // Verifies: gh #673 - `--offline update` (and every scoped/all form)
+    // refuses before any request with the CLI's actionable copy.
+    #[tokio::test]
+    async fn offline_update_refuses_every_plan_before_any_request() {
+        for plan in [
+            plan(true, false, false, false, false, false),
+            plan(false, true, false, false, false, false),
+            plan(false, false, true, false, false, false),
+            plan(false, false, false, true, false, false),
+        ] {
+            assert_eq!(
+                run(plan, true).await,
+                crate::exit::USAGE,
+                "offline refuses the update plan"
+            );
+        }
     }
 }
