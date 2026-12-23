@@ -761,8 +761,14 @@ fn enabling_or_installing_a_serve_http_extension_mid_session_starts_the_listener
         "the open hub row flipped to installed"
     );
     session.send(&["Enter"]);
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(250));
     session.send(&["Escape"]);
+    wait_until(
+        &session,
+        "the hub to close",
+        Duration::from_secs(15),
+        |pane| !pane.contains("filter:"),
+    );
     wait_until(
         &session,
         "the already-installed notice",
@@ -815,8 +821,14 @@ fn installing_a_non_serve_extension_mid_session_makes_its_tools_live_and_flips_t
 
     // The open hub row flipped: Enter on it says already installed, not consent.
     session.send(&["Enter"]);
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(250));
     session.send(&["Escape"]);
+    wait_until(
+        &session,
+        "the hub to close",
+        Duration::from_secs(15),
+        |pane| !pane.contains("filter:"),
+    );
     wait_until(
         &session,
         "the already-installed notice",
@@ -827,6 +839,7 @@ fn installing_a_non_serve_extension_mid_session_makes_its_tools_live_and_flips_t
 
     // The hub is closed; send the prompt that needs the freshly installed tool.
     session.send(&["C-u"]);
+    std::thread::sleep(Duration::from_millis(100));
     session.send(&["add b.txt", "Enter"]);
     session.wait_for("patched live", Duration::from_secs(45));
     session.wait_settled_for("done", Duration::from_secs(20));
