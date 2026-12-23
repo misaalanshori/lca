@@ -206,15 +206,10 @@ impl Chat {
                 picker.rename_committed(&name);
                 self.world.overlays.set(picker);
                 self.sync_composed_focus();
-                // The tab bar carries the same title (gh #209), so the visible
-                // tab follows a rename of its own session instead of keeping the
-                // name it was opened with.
-                if self.visible_session_id().as_deref() == Some(edit.id.as_str())
-                    && let Some(title) = self.resolve_tab_title(&edit.id)
-                    && let Some(tab) = self.tabs.get_mut(self.active_tab)
-                {
-                    tab.title = title;
-                }
+                // The tab bar carries the same title (gh #209); one shared
+                // refresh updates every open tab for the session (gh #671),
+                // active or background.
+                self.refresh_tab_title(&edit.id);
                 self.say(notice);
                 self.refresh_resume_list();
             }
@@ -519,13 +514,10 @@ impl Chat {
                     // "resume and continue" true; it also puts the session under the
                     // live-tab guard, so a resumed session can no longer be deleted
                     // with `Ctrl+D` while it is the one being continued.
-                    let title = self.resolve_tab_title(id);
                     if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                         tab.session_id = id.to_string();
-                        if let Some(title) = title {
-                            tab.title = title;
-                        }
                     }
+                    self.refresh_tab_title(id);
                     self.sync_open_sessions();
                     // Gh #674: an in-place switch changes the visible tab's
                     // session, so its idle fleet rows belong to the session

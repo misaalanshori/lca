@@ -319,12 +319,10 @@ impl Chat {
                     self.transcript.push_error(TRUNCATED_NOTICE);
                 }
                 // The tab's title resolves from its own session, which is the
-                // tab the turn ran in (gh #209/#462).
-                if let Some(id) = self.tabs.get(owner).map(|tab| tab.session_id.clone())
-                    && let Some(title) = self.resolve_tab_title(&id)
-                    && let Some(tab) = self.tabs.get_mut(owner)
-                {
-                    title.clone_into(&mut tab.title);
+                // tab the turn ran in (gh #209/#462); one shared refresh rule
+                // (gh #671).
+                if let Some(id) = self.tabs.get(owner).map(|tab| tab.session_id.clone()) {
+                    self.refresh_tab_title(&id);
                 }
                 // pi clears the indicator on stop; the transcript's error
                 // line and the footer's status carry a stop that was not

@@ -404,3 +404,8 @@ mod tab_ownership_661;
 // switches and close-tab landings via the shared audit-view hydration seam.
 #[path = "666-tab-switch-plan-mode.rs"]
 mod tab_switch_plan_mode_666;
+
+// Gh #671: `/rename` and `/name` refresh the active tab title from the host
+// listing immediately, sharing the inline-rename path.
+#[path = "671-rename-tab-title.rs"]
+mod rename_tab_title_671;

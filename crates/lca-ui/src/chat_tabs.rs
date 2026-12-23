@@ -219,6 +219,18 @@ impl Chat {
         (!entry.title.trim().is_empty()).then(|| entry.title.clone())
     }
 
+    /// Refresh every tab showing session `id` from the host listing (gh #671).
+    /// One rule for `/rename`, `/name`, `/resume`'s inline rename, tab entry
+    /// and turn end. `None` keeps each tab's current title, matching
+    /// [`Self::resolve_tab_title`]'s contract.
+    pub(crate) fn refresh_tab_title(&mut self, id: &str) {
+        if let Some(title) = self.resolve_tab_title(id) {
+            for tab in self.tabs.iter_mut().filter(|tab| tab.session_id == id) {
+                title.clone_into(&mut tab.title);
+            }
+        }
+    }
+
     /// Open a fresh-session tab (gh #209: Ctrl+T / `[+]`).
     ///
     /// Allowed mid-turn (gh #462): opening replays the new session's own
@@ -507,11 +519,7 @@ impl Chat {
                 return;
             }
         }
-        if let Some(title) = self.resolve_tab_title(id)
-            && let Some(tab) = self.tabs.get_mut(self.active_tab)
-        {
-            title.clone_into(&mut tab.title);
-        }
+        self.refresh_tab_title(id);
         let title = self
             .tabs
             .get(self.active_tab)

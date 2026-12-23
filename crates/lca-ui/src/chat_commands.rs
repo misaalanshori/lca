@@ -723,7 +723,13 @@ impl Chat {
                         return Action::Continue;
                     };
                     match rename(&id, &name) {
-                        Ok(notice) => chat.say(notice),
+                        Ok(notice) => {
+                            // Gh #671: the tab bar paints a cached title, so a
+                            // slash rename refreshes it at once from the same
+                            // listing `/resume` Ctrl+R reads.
+                            chat.refresh_tab_title(&id);
+                            chat.say(notice);
+                        }
                         Err(err) => chat.say(err),
                     }
                     return Action::Continue;
