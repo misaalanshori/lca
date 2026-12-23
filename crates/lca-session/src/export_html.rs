@@ -967,8 +967,22 @@ impl SessionStore {
     /// Export the resolved record list with metadata
     /// (`docs/session-log-format.md`); `permission`, `extension-event`,
     /// `usage`, and `custom` records are stripped unless `audit` is set
-    /// (FR-SESS-7).
+    /// (FR-SESS-7). Writes beside the session log.
     pub fn export(&self, session: &Session, options: ExportOptions) -> Result<PathBuf> {
+        self.export_to(session, options, session.dir())
+    }
+
+    /// Export the resolved record list as [`Self::export`] does, but into
+    /// `dir` (gh #680): a volatile `--no-session` run writes its explicit
+    /// export to the durable working directory instead of the temp session dir
+    /// that disappears at exit. The file name stays `export.json` /
+    /// `export-audit.json`.
+    pub fn export_to(
+        &self,
+        session: &Session,
+        options: ExportOptions,
+        dir: &Path,
+    ) -> Result<PathBuf> {
         // Gh #625 §3: the exporter writes the view the importer builds from. A
         // user export is the **transcript** (Display: forks followed, compaction
         // resolved); `--audit` keeps the raw walk. It used to write Audit for
@@ -992,7 +1006,7 @@ impl SessionStore {
             "records": records,
             "attachments": attachments,
         });
-        let out = session.dir().join(if options.audit {
+        let out = dir.join(if options.audit {
             "export-audit.json"
         } else {
             "export.json"
@@ -1015,6 +1029,18 @@ impl SessionStore {
         session: &Session,
         options: ExportOptions,
         view: &HtmlView,
+    ) -> Result<PathBuf> {
+        self.export_html_to(session, options, view, session.dir())
+    }
+
+    /// Write the self-contained HTML transcript as [`Self::export_html`] does,
+    /// but into `dir` instead of beside the session log (gh #680).
+    pub fn export_html_to(
+        &self,
+        session: &Session,
+        options: ExportOptions,
+        view: &HtmlView,
+        dir: &Path,
     ) -> Result<PathBuf> {
         let mode = if options.audit {
             ViewMode::Audit
@@ -1055,7 +1081,7 @@ impl SessionStore {
             .map(|meta| meta.title)
             .unwrap_or_else(|_| session.id().to_string());
         let html = render_html(&title, &records, &images, view);
-        let out = session.dir().join("export.html");
+        let out = dir.join("export.html");
         write_atomic(&out, html.as_bytes())?;
         Ok(out)
     }

@@ -736,19 +736,29 @@ impl Ui {
     /// `/export [html]`: write the current session out (gh #57).
     /// Plain `/export` writes the JSON; `/export html` adds the
     /// self-contained transcript. The notice names the files.
+    ///
+    /// Gh #680: a volatile `--no-session` run deletes its temp store at exit,
+    /// so an explicit export lands in the working directory instead.
     fn command_export(&self, argument: &str) -> CommandEffect {
         let session = self.session();
         let store = self.store.clone();
         let audit = false;
-        let json = match store.export(&session, lca_session::ExportOptions { audit }) {
+        let output_dir = if self._volatile.is_some() {
+            self.cwd.as_path()
+        } else {
+            session.dir()
+        };
+        let json = match store.export_to(&session, lca_session::ExportOptions { audit }, output_dir)
+        {
             Ok(path) => path,
             Err(err) => return CommandEffect::ShowWidget(format!("export failed: {err}")),
         };
         if argument.trim() == "html" {
-            match store.export_html(
+            match store.export_html_to(
                 &session,
                 lca_session::ExportOptions { audit },
                 &self.html_view(),
+                output_dir,
             ) {
                 Ok(html) => CommandEffect::ShowWidget(format!(
                     "exported {}\n{}",
@@ -764,7 +774,17 @@ impl Ui {
 
     /// `/import <file>`: JSONL lines become a new session (gh #57).
     /// The notice names the id; resuming it is one `/resume` away.
+    ///
+    /// Gh #680: a volatile `--no-session` run refuses instead of importing a
+    /// session that disappears at exit and advertising it as resumable.
     fn command_import(&self, argument: &str) -> CommandEffect {
+        if self._volatile.is_some() {
+            return CommandEffect::ShowWidget(
+                "cannot import under --no-session: this run keeps no sessions after exit - run \
+                 without --no-session to import a session; nothing was created"
+                    .to_string(),
+            );
+        }
         let path = std::path::Path::new(argument.trim());
         if argument.trim().is_empty() {
             return CommandEffect::ShowWidget("usage: /import <file.jsonl>".to_string());

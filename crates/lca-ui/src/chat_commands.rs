@@ -595,7 +595,9 @@ impl Chat {
                             chat.switch_or_announce(&id);
                             // Gh #678: always announce the created clone even
                             // if the switch cannot land - never a silent orphan.
-                            chat.say(format!("cloned session as '{title}' ({id})"));
+                            // Gh #680: in a volatile run the clone is run-only.
+                            let note = chat.volatile_session_note();
+                            chat.say(format!("cloned session as '{title}' ({id}){note}"));
                         }
                         Err(err) => chat.say(err),
                     }
@@ -691,7 +693,9 @@ impl Chat {
                         Some(id) => {
                             chat.switch_or_announce(id);
                             // Gh #678: the branch artifact is always reported.
-                            chat.say(format!("branched at '{name}' (session: {id})"));
+                            // Gh #680: in a volatile run it is run-only.
+                            let note = chat.volatile_session_note();
+                            chat.say(format!("branched at '{name}' (session: {id}){note}"));
                         }
                         None => chat.say(report.notice),
                     }

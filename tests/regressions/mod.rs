@@ -414,3 +414,8 @@ mod rename_tab_title_671;
 // both the CLI exit hint and the fullscreen hint before any path is built.
 #[path = "675-no-session-exit-hint.rs"]
 mod no_session_exit_hint_675;
+
+// Gh #680: `--no-session` export writes to cwd, import refuses by name, and
+// volatile fork/clone/jump notices say the new session is run-only.
+#[path = "680-no-session-export-import.rs"]
+mod no_session_export_import_680;

@@ -430,7 +430,15 @@ impl Chat {
                 }
                 // Gh #678: a created fork is always announced with its id even
                 // when the switch could not land; no silent orphan.
-                self.say(report.notice);
+                // Gh #680: in a volatile run say the fork is run-only.
+                let note = self.volatile_session_note();
+                self.say(format!("{}{note}", report.notice));
+            }
+            (Some(_), None) => {
+                // The fork exists even when no matching text was replayed into
+                // the editor; keep the volatile qualifier on its notice.
+                let note = self.volatile_session_note();
+                self.say(format!("{}{note}", report.notice));
             }
             _ => self.say(report.notice),
         }
@@ -460,6 +468,17 @@ impl Chat {
                     .map(|current| current())
                     .filter(|id| !id.is_empty())
             })
+    }
+
+    /// Suffix for a session-creating notice in a volatile (`--no-session`
+    /// run, gh #680): the new session lives in the temp store and disappears
+    /// when the run exits. Empty in a persistent run.
+    pub(crate) fn volatile_session_note(&self) -> &'static str {
+        if self.world.options.hooks.volatile {
+            " (run-only: --no-session deletes it at exit)"
+        } else {
+            ""
+        }
     }
 
     /// Restore the plan mode, plan and execute-choice for a session from the
