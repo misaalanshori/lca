@@ -399,3 +399,8 @@ mod live_reload_and_settings;
 // identity for hooks/ui-state/model changes, fleet per tab, and one switch guard.
 #[path = "661-670-672-674-678-tab-ownership.rs"]
 mod tab_ownership_661;
+
+// Gh #666: a compacted plan-mode session keeps its badge/HUD/choice across tab
+// switches and close-tab landings via the shared audit-view hydration seam.
+#[path = "666-tab-switch-plan-mode.rs"]
+mod tab_switch_plan_mode_666;

@@ -734,16 +734,19 @@ impl Chat {
         // FR-UI-7: a resumed transcript renders like the live one - user
         // band, markdown, tool cards - instead of `user:`/`assistant:` lines.
         chat.load_records(&initial_records, attachment_loader.as_ref());
-        // Gh #409 §4.1b: the startup `--resume` path has the same compacted
-        // problem `/resume` has - the display records a compaction replaced no
-        // longer carry the plan. The host's audit read corrects the snapshot.
-        if let (Some(id), Some(resume)) = (
-            chat.world.options.hooks.current_session_id.as_ref(),
-            chat.world.options.hooks.resume_plan_mode.as_ref(),
-        ) {
-            let id = id();
-            let snapshot = resume(&id);
-            chat.world.options.hooks.plan_mode.restore(snapshot);
+        // Gh #409 §4.1b + gh #666: the startup `--resume` path has the same
+        // compacted problem `/resume` and tab entry have - the display records a
+        // compaction replaced no longer carry the plan. One shared audit restore,
+        // so every entry path cannot drift apart again.
+        if let Some(id) = chat
+            .world
+            .options
+            .hooks
+            .current_session_id
+            .as_ref()
+            .map(|id| id())
+        {
+            chat.restore_session_plan(&id);
         }
         for line in &initial_tail {
             chat.transcript.push_raw(line.clone());

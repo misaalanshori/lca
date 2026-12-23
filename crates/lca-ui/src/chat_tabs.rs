@@ -493,6 +493,9 @@ impl Chat {
             Some(switch) => match switch(id) {
                 Some(records) => {
                     self.replay_records(&records);
+                    // Gh #666: entering a tab takes the same audit-view plan
+                    // restore as startup and `/resume`; a compacted plan stays on.
+                    self.restore_session_plan(id);
                 }
                 None => {
                     self.say(format!("cannot open session {id}"));

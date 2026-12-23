@@ -467,6 +467,22 @@ impl Chat {
             })
     }
 
+    /// Restore the plan mode, plan and execute-choice for a session from the
+    /// host's **audit** view (gh #409 §4.1, gh #666).
+    ///
+    /// The display records a compacted session replays can omit the
+    /// `plan-mode` entry and the assistant `Plan:` block, so every path that
+    /// enters a session (startup `--resume`, `/resume`, a tab switch, a
+    /// close-tab landing) corrects the display-derived snapshot here. A host
+    /// without the hook keeps the display-derived snapshot from `load_records`.
+    /// Nothing is written, and restoring the same snapshot twice is idempotent.
+    pub(crate) fn restore_session_plan(&self, id: &str) {
+        if let Some(resume) = &self.world.options.hooks.resume_plan_mode {
+            let snapshot = resume(id);
+            self.world.options.hooks.plan_mode.restore(snapshot);
+        }
+    }
+
     /// Switch to a session in place when the host supports it (R3), else
     /// print the resume command. Refused while a turn runs: the agent and
     /// its stream must not be swapped mid-flight.
@@ -488,13 +504,10 @@ impl Chat {
             Some(switch) => match switch(id) {
                 Some(records) => {
                     self.replay_records(&records);
-                    // Gh #409 §4.1: the display view can have lost the mode's
-                    // record to a compaction; the host reads the audit view so a
-                    // resumed session's mode is not silently off.
-                    if let Some(resume) = &self.world.options.hooks.resume_plan_mode {
-                        let snapshot = resume(id);
-                        self.world.options.hooks.plan_mode.restore(snapshot);
-                    }
+                    // Gh #409 §4.1 + gh #666: the display view can have lost the
+                    // plan records to a compaction; the shared audit restore is
+                    // the same seam startup and tab entry use.
+                    self.restore_session_plan(id);
                     // The visible tab now **shows** this session, so it must own it
                     // too. Until this, an in-place switch moved only the host's
                     // current-session cell, and gh #635's per-turn binding then put
