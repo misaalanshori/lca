@@ -56,7 +56,7 @@ mod wasm_mode {
         use exports::lca::ext::hook_pre_tool_use::{Action, Guest as PreToolGuest};
         use exports::lca::ext::hook_pre_turn::Guest as PreTurnGuest;
         use exports::lca::ext::hook_session_close::Guest as CloseGuest;
-        use lca::host::{fs, log, session_turns, state};
+        use lca::host::{fs, log, session_turns, state, ui_dialogs};
 
         fn state_error(err: state::Error) -> String {
             match err {
@@ -190,7 +190,16 @@ mod wasm_mode {
                 match super::super::store::take_post_turn(&WasmFs, session.as_deref(), label) {
                     Ok(_) => {}
                     Err(err) => {
-                        log::warn(&format!("revert: end-of-turn checkpoint refused: {err}"))
+                        log::warn(&format!("revert: end-of-turn checkpoint refused: {err}"));
+                        // Gh #661: a refused checkpoint must be visible to the
+                        // user, not only in the extension diagnostic log.
+                        ui_dialogs::notify(
+                            &format!(
+                                "revert: could not save this turn's checkpoint: {err}; \
+                                 /revert latest will not include this turn"
+                            ),
+                            "error",
+                        );
                     }
                 }
             }

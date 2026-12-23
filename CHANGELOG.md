@@ -43,6 +43,8 @@ Dates are UTC.
   `an_idle_visible_tab_can_clone_and_close_while_a_background_turn_runs`,
   `a_turn_scoped_ui_state_write_lands_in_the_pinned_session_not_the_visible_cell`,
   `a_completed_worker_keeps_its_real_outcome_after_its_fleet_row_is_cleared`;
+  a refused post-turn revert checkpoint now also sends a user-visible
+  `ui-dialogs.notify` error instead of only `log::warn`;
   docs: `docs/usage.md`, `docs/backlog-state.md`.
 - **One live apply for `/reload`, `/config`, and `/settings`** (gh #668,
   gh #669, gh #679). `/reload` now re-applies the run's `--tools` /
