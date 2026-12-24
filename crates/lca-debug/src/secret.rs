@@ -231,6 +231,7 @@ const SUFFIXES: &[&str] = &[
 /// `zip_code`-style names mask too, because their normalized form ends in a
 /// sensitive suffix.
 #[must_use]
+#[inline(never)]
 pub fn is_sensitive_key(key: &str) -> bool {
     let normalized: String = key
         .chars()
@@ -246,6 +247,7 @@ pub fn is_sensitive_key(key: &str) -> bool {
 /// Mask a secret for debug lines, keeping an identifying prefix: 8 chars for
 /// keys of 16+ chars, the first half below that, nothing for a 0-1 char value.
 #[must_use]
+#[inline(never)]
 pub fn mask_secret(secret: &str) -> String {
     let len = secret.chars().count();
     if len <= 1 {
@@ -263,12 +265,14 @@ const LABELLED_RUN_MIN: usize = 16;
 /// what was scrubbed. This is the one entry point for text: both modes, the
 /// shared budget, and the same mask form.
 #[must_use]
+#[inline(never)]
 pub fn redact(text: &str) -> (String, Scrubbed) {
     redact_with(text, Mode::Both)
 }
 
 /// [`redact`] with an explicit [`Mode`].
 #[must_use]
+#[inline(never)]
 pub fn redact_with(text: &str, mode: Mode) -> (String, Scrubbed) {
     redact_bounded(text, mode, REDACTION_BUDGET_BYTES)
 }
@@ -276,6 +280,7 @@ pub fn redact_with(text: &str, mode: Mode) -> (String, Scrubbed) {
 /// [`redact_with`] under an explicit byte budget (tests probe the cap through
 /// this seam; production uses [`REDACTION_BUDGET_BYTES`]).
 #[must_use]
+#[inline(never)]
 pub fn redact_bounded(text: &str, mode: Mode, budget: usize) -> (String, Scrubbed) {
     if text.len() <= budget {
         return redact_core(text, mode, false);
@@ -295,6 +300,7 @@ pub fn redact_bounded(text: &str, mode: Mode, budget: usize) -> (String, Scrubbe
 /// The linear scanner over one bounded slice. `truncated` tells the matchers
 /// the slice ended at the budget boundary, so a credential cut in half at the
 /// edge is still consumed rather than leaking its prefix.
+#[inline(never)]
 fn redact_core(text: &str, mode: Mode, truncated: bool) -> (String, Scrubbed) {
     let mut scrubbed = Scrubbed::default();
     let mut out = String::with_capacity(text.len());
@@ -334,6 +340,7 @@ fn redact_core(text: &str, mode: Mode, truncated: bool) -> (String, Scrubbed) {
 }
 
 /// If a PEM private-key block starts at `index`, its end byte.
+#[inline(never)]
 fn pem_match(text: &str, index: usize) -> Option<usize> {
     if text.as_bytes().get(index) != Some(&b'-') || !text[index..].starts_with("-----BEGIN ") {
         return None;
@@ -365,6 +372,7 @@ struct Assignment {
 }
 
 /// If a credential-named assignment starts at `index`, its value span.
+#[inline(never)]
 fn assignment_match(text: &str, index: usize, truncated: bool) -> Option<Assignment> {
     // A key only starts at a word boundary, so `mytokens` is not `token` and
     // `task` does not reach `sk-`; an underscore/hyphen continues a key.
@@ -474,6 +482,7 @@ fn assignment_match(text: &str, index: usize, truncated: bool) -> Option<Assignm
 
 /// If a known provider-token prefix starts at `index`, the end of the run to
 /// replace.
+#[inline(never)]
 fn prefix_match(
     text: &str,
     bytes: &[u8],
@@ -510,6 +519,7 @@ fn prefix_match(
 /// Redact one tool-result text under the shared engine (the write/export
 /// boundary's one call into the pattern table).
 #[must_use]
+#[inline(never)]
 pub fn redact_text(text: &str) -> String {
     redact(text).0
 }
