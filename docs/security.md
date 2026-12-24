@@ -193,9 +193,34 @@ was changed.
 API keys and tokens live in the extension credential store — the
 masked `/login` field writes them there, and the provider reads
 them back at request time. They never go in configuration files
-and never in the session log. If a key appears in a transcript
-(pasted by you, echoed by a tool), rotate it: the log is
-append-only and redaction is not retroactive.
+and never in the session log.
+
+**Tool-result payloads are redacted at write time** (gh #159,
+FR-SESS-7). Before a `tool-result` record is persisted — and before
+its live event reaches the transcript — the shared pattern engine
+replaces recognised credential values with **`<redacted>`** while
+keeping key names, separators, JSON/TOML structure, and surrounding
+text. It covers key-name assignments (`OPENAI_API_KEY=...`,
+`Authorization: Bearer ...`, JSON/TOML `"api_key": "..."`), PEM
+private-key blocks, and the same provider-prefix/bearer/JWT/OAuth
+families the `/bug` scrubber uses. The pass is idempotent and capped
+at 1 MiB per payload; an oversized payload keeps a redacted head and
+a marker naming the budget, never the unscanned tail. The full-output
+spill sidecar of a truncated result is redacted too. The persisted
+record, replay, and the in-flight model view carry the same masked
+text; user/assistant messages, reasoning, tool-call arguments, and
+other record kinds are outside this boundary.
+
+Redaction is **not retroactive**. Logs written by older builds are
+not rewritten (the log is append-only), and a key you paste into a
+user message or that a model echoes in assistant text/reasoning is
+not rewritten either. If a credential was echoed by a tool before
+this build, pasted by you, or has no recognisable pattern/label,
+treat it as leaked and **rotate it**. Exports reapply the same
+tool-result redaction defensively — a no-op on already-redacted logs
+and a catch for old raw `tool-result` records — but they do not
+redact user/assistant text, so review a shared export and rotate
+anything sensitive you find there.
 
 ## A session id is a path segment (gh #625)
 
@@ -214,10 +239,13 @@ store.
 ## Sessions and exports
 
 The session log holds your prompts, tool arguments, command output,
-and file contents. `/export` strips audit-only records by default
-(permission answers, extension internals, usage accounting), but a
-default export still contains the conversation — review it before
-sharing, and treat a debug log the same way.
+and file contents; tool-result payloads are masked at write time as
+above, and exports apply the same pass defensively to older logs.
+`/export` strips audit-only records by default (permission answers,
+extension internals, usage accounting), but a default export still
+contains the conversation, user/assistant text, and tool-call
+arguments — review it before sharing, and treat a debug log the same
+way.
 
 ## Diagnostic bundles (`/bug`)
 
@@ -232,12 +260,14 @@ and contains no transcript record rows.
 Secret-shaped strings in the staged copy — API keys, GitHub/Slack/AWS/Google
 tokens, bearer tokens, JWTs, OAuth code/access/refresh/id tokens, JSON token
 fields, and long opaque values beside credential labels — are replaced with
-`<redacted>`. The description answers and summary are scrubbed by the same pass.
-The bundle, inspection screen and metadata report **counts and kinds** of
-redactions, never values. The session log itself is never modified: redaction
-applies only to the staged copy, and the staging directory is owner-only and
-removed on discard, write, or drop. `Escape` at any step of the interactive flow
-leaves nothing on disk.
+`<redacted>` by the **same shared pattern engine** the session write/export
+path uses (gh #159). The description answers and summary are scrubbed by the
+same pass. The bundle, inspection screen and metadata report **counts and kinds**
+of redactions, never values. `/bug` never modifies the session log; it only
+redacts its staged copy (new `tool-result` records are already masked at write
+time, while older logs and user/assistant messages keep what they held). The
+staging directory is owner-only and removed on discard, write, or drop.
+`Escape` at any step of the interactive flow leaves nothing on disk.
 
 `summarize instead` sends the session transcript to the active model provider
 through the session's own completion backend and bundles only the resulting

@@ -21,6 +21,14 @@ tree instead of the issue. For each row:
 Issue file:line references were not trusted; every one checked this week had
 moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
+## #159 — tool-result credential redaction and one shared pattern engine (2026-12-24)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| A tool result carrying a credential persists masked in `log.jsonl` (`OPENAI_API_KEY=sk-proj-...` → `OPENAI_API_KEY=<redacted>`, surrounding text/keys intact), and the live event, persistence, and replay all read one redacted truth; only `tool-result` payloads are rewritten, user/assistant/other records are outside the boundary; spill sidecars are masked too | done | `a_tool_result_carrying_a_key_persists_masked_in_the_session_log` (`lca-core`/`regressions`), `a_turn_persists_a_redacted_tool_result_and_replays_it_masked`, `user_and_assistant_messages_are_outside_the_tool_result_redaction_boundary` (`lca-core`), `spilled_full_output_is_redacted_before_it_is_written` (`lca-tools`) | Named not this slice: redacting user/assistant messages, retroactive rewrite of old logs, a new capability/extension hook |
+| JSON and HTML exports apply the same redaction to raw old logs and are idempotent on already-redacted logs; audit-only records are still stripped by default and audit exports still mask tool results | done | `the_export_redacts_tool_results_and_matches_the_log` (`lca-session`/`regressions`), `exports_redact_tool_results_and_strip_audit_records_idempotently`, `direct_html_rendering_redacts_tool_result_text` (`lca-session`) | — |
+| One shared pattern engine in `lca-debug::secret` owns both modes (key-name assignments/PEM and the `/bug` families) with a 1 MiB bound, idempotence, and linear scanning; `/bug`, debug redaction, and session write/export all call it | done | `redaction_is_idempotent_and_bounded`, `non_credential_hashes_and_counters_are_not_masked`, `the_shared_pattern_engine_is_the_one_source_for_bug_debug_and_session_redaction` (`lca-debug`/`regressions`), `every_credential_family_is_scrubbed` (gh #411), `#343` debug rows | — |
+
 ## #673 / #677 — offline propagation and untrusted `.lca` readers (2026-12-24)
 
 | behaviour | state | evidence | what is left |

@@ -1027,8 +1027,10 @@ Three honest limits:
 - It **errs toward scrubbing.** A long opaque value beside `token` is replaced
   even if it was an innocent hash. A false redaction costs a maintainer one
   round-trip; a missed one leaks a credential.
-- **Your own session log is never touched.** The bundle is a copy, so the
-  transcript you resume from still has everything.
+- **`/bug` never rewrites your session log.** The bundle is a copy. New
+  `tool-result` records are masked at write time (gh #159), while older logs and
+  your own user/assistant text keep what they held — rotate anything sensitive
+  echoed there.
 
 ## Inspect and revert workspace changes
 
