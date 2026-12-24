@@ -297,7 +297,7 @@ jobs:
           # One at a time: these five measure microseconds, and the
           # epoch test's spinner thread alone can push the hook
           # overhead test past its millisecond (it did, right here).
-          timeout -k 30s 20m cargo nextest run --release -p lca-ext-host \
+          timeout -k 30s 25m cargo nextest run --release -p lca-ext-host \
             --test-threads=1 --failure-output immediate \
             -E 'test(/nfr|instantiation|hook|epoch/)' \
             2>&1 | tee nfr-gates-output.log
