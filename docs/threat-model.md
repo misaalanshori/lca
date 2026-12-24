@@ -296,6 +296,14 @@ Not covered by this gate: `skills` reads `.lca/skills/` from the workspace throu
 the same `fs` scope and injects skill bodies, and it is still ungated. It is a
 separate slice; the same seam (`project-trusted`) is what it would use.
 
+**The host's own project readers obey the same boundary** (gh #677): an
+untrusted project's `.lca/extensions.toml` selection rules are never opened
+(only global `~/.lca/extensions.toml` rules apply, so a clone cannot hide the
+user's packaged skills; `/config` Project writes refuse with `/trust`), and its
+`.lca/prompts/*.md` templates are never read (`/` completion, `/help` and
+expansion show only user templates). `lca ext config` still edits the project
+file explicitly, and the file stays inert until the project is trusted.
+
 ### Prompt injection exfiltrates data through a tool
 
 Injected text tells the model to read a secret and include it in a request to an attacker's host, perhaps through a web fetch tool or a command with a URL.
@@ -316,7 +324,7 @@ An attacker adds permission proposals to a repository, and a user pulls the bran
 
 Stopped by the split permission store. A project file holds proposals with no force. Only the user grant store is consulted at enforcement time. Approving a proposal copies it into the user store behind a prompt, and the user store records a hash of the approved proposal set, so a later edit re-prompts with the difference.
 
-Also stopped earlier by project trust. An untrusted project has its configuration ignored entirely.
+Also stopped earlier by project trust. An untrusted project has its configuration ignored entirely, including its `.lca/extensions.toml` resource-selection rules and `.lca/prompts` templates (gh #677); only the global selection and user prompts apply until `/trust`.
 
 See ADR-0006 for why both layers exist.
 

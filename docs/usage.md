@@ -40,6 +40,25 @@ here? Install first ([installation](installation.md)), then come back.
    so you can read the full command or diff before deciding; `Esc`
    still dismisses the modal.
 
+## Offline mode
+
+`--offline` (or `LCA_OFFLINE=1`) silences automatic network activity for the
+run; model traffic still flows. It reaches every surface that would otherwise
+fetch on its own:
+
+- `lca update` (including `--check`, `--extensions`, `--models`, and `--all`)
+  refuses before any request with exit code 2 and says to run it without
+  `--offline`. `lca ext install <local-path>` still works because it needs no
+  network; remote extension installs and updates keep their existing refusal.
+- The `/extensions` hub reads only cached catalog documents. With no cache it
+  shows the installed rows and an honest `offline - ... showing installed only`
+  notice; with a warm cache it shows the cached available rows and marks them
+  stale. Approving a remote install is refused before any resolve, naming the
+  offline mode and how to proceed, and leaves the install tree and grants
+  untouched.
+- The daily update check, automatic catalog refreshes, and remote installs are
+  skipped; explicit model requests are not.
+
 ## Send a prompt
 
 The editor holds one message. `Enter` sends it; `Shift+Enter` inserts
@@ -649,6 +668,17 @@ missing or no longer offers the current model), and refreshes `/help`,
 `/` completion, dialog-capable dispatch, and the next turn's skill
 loadout. `/config` toggling a packaged skill changes the next turn
 immediately; no manual reload is needed.
+
+**An untrusted project's `.lca` readers stay unread** (gh #677). `/config`'s
+Project scope shows the untrusted banner, ignores `.lca/extensions.toml`
+overrides (the global `~/.lca/extensions.toml` rules still apply), and refuses
+Project-scope toggles with a `/trust` hint; Global-scope toggles keep working.
+`.lca/prompts` templates are not read either, so `/` completion and `/help`
+show only `~/.lca/prompts` until the folder is trusted. A `/trust` answer
+(remembered or session) takes effect on the next turn, and revoking it reverts
+to the global selection and user templates. `lca ext config <name>` still
+edits the project file explicitly, and that file applies only while the project
+is trusted.
 
 Skills and extensions add their own `/`-commands to the same menu. A skill is a
 `SKILL.md` directory with an optional four-field header and its instructions below

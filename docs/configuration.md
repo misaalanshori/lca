@@ -35,7 +35,14 @@ vocabulary. A package's selected resources are the array `resources` under
 `[extensions."<name>"]` in a scope's `extensions.toml`: global
 `~/.lca/extensions.toml` or project `<project>/.lca/extensions.toml`. The project
 file overrides the global file for any package it names; a package it does not
-name inherits the global selection.
+name inherits the global selection. **The project file is read only while the
+project is trusted** (FR-PERM-9): an untrusted project's
+`.lca/extensions.toml` is never opened, only the global rules apply, and
+`/config`'s Project scope shows the untrusted banner and refuses Project-scope
+toggles with a `/trust` hint (Global toggles still work). `lca ext config
+<name>` explicitly shows or replaces the project file's rule list; its help
+notes that the project file applies only after the folder is trusted, so the
+CLI edit is intentional and inert until `/trust`.
 
 Rules name paths relative to the package's `resources/` bag (`skills/demo/SKILL.md`):
 
@@ -46,8 +53,10 @@ Rules name paths relative to the package's `resources/` bag (`skills/demo/SKILL.
 With no `+` rules everything loads unless a `-` or `!` rule hits; with `+` rules a
 path must sit under one, and exclusions still win. The loader checks these rules
 for packaged skill files (`.lca/extensions/<name>/resources/skills/<name>/SKILL.md`);
-the selection never exposes a path the package does not ship. `lca ext config
-<name>` shows or replaces the project file's rule list.
+the selection never exposes a path the package does not ship. The global
+`~/.lca/extensions.toml` rules apply in both trusted and untrusted folders; the
+project file's rules take effect after `/trust` and stop applying when trust is
+revoked.
 
 `/config` lists project `.lca/themes` rows beside the user's; the loader reads a
 trusted project's `.lca/themes` (project beats the user's themes dir; `--theme`
@@ -503,7 +512,11 @@ at most once per session.
 
 Markdown files become `/` commands (gh #58, pi's prompt templates):
 `~/.lca/prompts/<name>.md` and `.lca/prompts/<name>.md` load direct
-`.md` children only, project winning ties. Frontmatter carries
+`.md` children only, project winning ties. **The project directory is read only
+while the project is trusted** (gh #677, FR-PERM-9): an untrusted repository's
+`.lca/prompts` is never opened, so `/` completion, `/help` and template
+expansion see only `~/.lca/prompts`; after `/trust` (and `/reload` if needed)
+project templates appear and override user templates. Frontmatter carries
 `description` (else the first non-empty line) and `argument-hint`;
 both show in completion. The body substitutes `$1..$9`,
 `$@`/`$ARGUMENTS`, `${1:-default}`, `${@:-default}`, `${@:N}`,

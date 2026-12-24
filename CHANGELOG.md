@@ -7,6 +7,27 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Fixed
+- **Offline mode reaches `lca update` and the `/extensions` hub, and
+  untrusted project `.lca` readers are gated by trust** (gh #673, gh #677).
+  `--offline` and `LCA_OFFLINE=1` now refuse `lca update` (and `--check`/
+  `--extensions`/`--models`/`--all`) before any request with an actionable
+  message; the TUI hub reads only cached catalog documents in offline mode
+  (installed-only notice on a cold cache, cached rows marked stale on a warm
+  one), refuses a remote install before resolve and leaves tree/grants
+  untouched, and keeps the online path and local-path installs unchanged.
+  An untrusted project's `.lca/extensions.toml` selection is never opened or
+  applied to packaged skills (global `~/.lca/extensions.toml` rules still
+  apply), `/config` ignores project overrides and refuses Project writes
+  naming `/trust` while Global writes work, and `.lca/prompts` templates stay
+  unread until `/trust` (then beat user templates) and revert when trust is
+  revoked. `lca ext config` still edits the project file explicitly with help
+  noting the trust requirement. Pinned by
+  `offline_update_and_hub_perform_no_network_and_refuse_remote_installs`,
+  `an_untrusted_project_extensions_toml_is_never_read_and_its_rules_do_not_apply`,
+  `the_config_manager_ignores_untrusted_project_rules_and_refuses_project_writes`,
+  `an_untrusted_project_prompts_directory_is_not_read_and_appears_after_trust`
+  (`regressions`), the `e2e_673_offline`/`e2e_677_untrusted_readers` real-pane
+  and headless suites, and the `lca-tools`/`lca-cli` unit rows.
 - **Persona tool loadouts through the real ActiveSet gate and inherited
   delegate policy** (gh #662, gh #663). `/persona` tool loadouts now call the
   same selection rule as `--tools` (`select_tool_allowlist` /

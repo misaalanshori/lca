@@ -21,6 +21,14 @@ tree instead of the issue. For each row:
 Issue file:line references were not trusted; every one checked this week had
 moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
+## #673 / #677 — offline propagation and untrusted `.lca` readers (2026-12-24)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `--offline`/`LCA_OFFLINE=1` reaches `lca update` (refuses before any request with exit 2 and actionable copy) and the TUI `/extensions` hub (cache-only fetch, warm rows marked stale, cold installed-only notice, remote install refused before resolve/grants/tree; online unchanged; local-path `ext install` allowed) | done | `offline_update_and_hub_perform_no_network_and_refuse_remote_installs` (`lca-cli` e2e + `regressions`), `offline_update_refuses_every_plan_before_any_request`, `offline_fetch_is_cache_only_with_a_cold_cache`, `offline_fetch_serves_cached_rows_marked_stale`, `online_fetch_still_uses_the_catalog_url` (`lca-cli`); `e2e_673_offline` real-tmux hub receipt | — |
+| An untrusted project's `.lca/extensions.toml` is never opened or applied to packaged skills (global rules apply in both states); `/config` Project scope ignores project overrides, refuses Project writes naming `/trust`, and Global toggles still work; mid-session `/trust` applies and revocation reverts | done | `an_untrusted_project_extensions_toml_is_never_read_and_its_rules_do_not_apply`, `the_config_manager_ignores_untrusted_project_rules_and_refuses_project_writes` (`lca-cli`/`regressions`); `an_untrusted_project_extensions_toml_never_hides_a_packaged_skill`, `the_config_manager_ignores_untrusted_project_rules_and_refuses_project_toggles`, `a_mid_session_trust_toggles_the_project_selection_rule_and_revocation_reverts_it` (`lca-cli` e2e) | — |
+| An untrusted project's `.lca/prompts` is never read (`/` completion, `/help`, expansion omit it; global templates work) and appears after `/trust` overriding user templates | done | `an_untrusted_project_prompts_directory_is_not_read_and_appears_after_trust` (`lca-tools`/`regressions`), `an_untrusted_project_prompt_template_is_ignored_until_trusted` (`lca-tools`), `an_untrusted_project_prompt_template_appears_only_after_trust` (`lca-cli` e2e) | — |
+
 ## #666 / #671 / #675 / #680 — tab restore, rename title, volatile honesty (2026-12-23)
 
 | behaviour | state | evidence | what is left |
