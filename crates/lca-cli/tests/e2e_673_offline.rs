@@ -14,9 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[cfg(unix)]
 use std::io::{Read as _, Write as _};
-#[cfg(unix)]
 use std::net::TcpListener;
 
 /// A loopback HTTP sentinel: counts every accepted connection. With a body it
@@ -84,6 +82,7 @@ impl Sentinel {
     }
 }
 
+#[cfg(unix)]
 fn offline_catalog(name: &str) -> String {
     format!(
         "[version]\nformat = 1\n\n[[extension]]\nname = \"{name}\"\nversion = \"1.0.0\"\nabi = \"0.7\"\ncategory = \"tool\"\ndescription = \"sentinel row\"\noci_ref = \"ghcr.io/example/{name}:abi-0.7\"\ncapabilities = []\n"
