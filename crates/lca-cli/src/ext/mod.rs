@@ -80,6 +80,8 @@ pub enum ExtCmd {
     /// Show or set an installed extension's per-project resource
     /// selection (gh #59): `+path` includes, `-path` excludes,
     /// `!glob` excludes matches. No filters prints the current set.
+    /// Writes the project `.lca/extensions.toml`, which applies only
+    /// after the folder is trusted (`/trust` in the interface).
     Config {
         /// The installed extension to configure.
         name: String,

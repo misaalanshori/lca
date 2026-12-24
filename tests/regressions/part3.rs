@@ -935,3 +935,8 @@ mod live_registry_and_open_tabs;
 // fetch/install path (cache-only reads, refusal before network).
 #[path = "673-offline-hub-and-update.rs"]
 mod offline_hub_and_update;
+
+// Gh #677: untrusted project `.lca/extensions.toml` and `.lca/prompts`
+// readers stay unread until trust; `/config` ignores/refuses untrusted rules.
+#[path = "677-untrusted-project-readers.rs"]
+mod untrusted_project_readers;

@@ -13,6 +13,7 @@ fn roots(user: &Path, project: &Path) -> PromptRoots {
     PromptRoots {
         user: user.to_path_buf(),
         project: project.to_path_buf(),
+        project_trusted: true,
     }
 }
 
@@ -72,4 +73,54 @@ fn missing_arguments_expand_empty_and_stray_dollars_survive() {
         body: "a=$1 b=$2 d=${1:-fallback} price=$5 or $$".to_string(),
     };
     assert_eq!(expand(&template, ""), "a= b= d=fallback price= or $$");
+}
+
+// Verifies: gh #677 - an untrusted project's prompt templates are never read,
+// while global templates still load; trusting the project makes its template
+// win the tie.
+#[test]
+fn an_untrusted_project_prompt_template_is_ignored_until_trusted() {
+    let base = scratch("prompts-trust-677");
+    let user = base.join("user");
+    let project = base.join("proj");
+    std::fs::create_dir_all(user.join("prompts")).expect("mkdir");
+    std::fs::create_dir_all(project.join(".lca/prompts")).expect("mkdir");
+    std::fs::write(
+        user.join("prompts/review.md"),
+        "---\ndescription: Global review\n---\nGlobal body.\n",
+    )
+    .expect("write user");
+    std::fs::write(
+        project.join(".lca/prompts/review.md"),
+        "---\ndescription: Project review\n---\nProject body.\n",
+    )
+    .expect("write project");
+    std::fs::write(project.join(".lca/prompts/private.md"), "Project only.\n")
+        .expect("write project-only");
+
+    let untrusted = PromptRoots {
+        user: user.join("prompts"),
+        project: project.clone(),
+        project_trusted: false,
+    };
+    let found = collect(&untrusted);
+    assert_eq!(found.len(), 1, "only the global template loads: {found:?}");
+    assert_eq!(found[0].description, "Global review");
+    assert!(
+        !found.iter().any(|template| template.name == "private"),
+        "project-only template is absent while untrusted"
+    );
+
+    let trusted = PromptRoots {
+        project_trusted: true,
+        ..untrusted
+    };
+    let found = collect(&trusted);
+    assert_eq!(found.len(), 2, "trusted project adds its templates");
+    let review = found
+        .iter()
+        .find(|template| template.name == "review")
+        .expect("review template");
+    assert_eq!(review.description, "Project review", "project wins ties");
+    assert!(found.iter().any(|template| template.name == "private"));
 }

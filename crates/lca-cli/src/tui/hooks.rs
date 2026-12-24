@@ -378,9 +378,9 @@ impl Ui {
                 }))
             },
             prompt_templates: {
-                let cwd = self.cwd.clone();
+                let ui = self.clone();
                 Some(Arc::new(move || {
-                    lca_tools::prompts::collect(&crate::prompt_roots(&cwd))
+                    lca_tools::prompts::collect(&crate::prompt_roots(&ui.cwd, ui.is_trusted()))
                 }))
             },
             double_escape_action: {
@@ -557,33 +557,43 @@ impl Ui {
             trust_apply: {
                 let grants = self.grants.clone();
                 let cwd = self.cwd.clone();
+                let ui = self.clone();
                 Some(Arc::new(move |choice: lca_ui::state::TrustChoice| {
-                    let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
-                    match choice {
-                        lca_ui::state::TrustChoice::Persist(trusted) => {
-                            if let Err(err) = store.set_trusted(&cwd, trusted) {
-                                return format!("could not save trust: {err}");
+                    let notice = {
+                        let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
+                        match choice {
+                            lca_ui::state::TrustChoice::Persist(trusted) => {
+                                if let Err(err) = store.set_trusted(&cwd, trusted) {
+                                    return format!("could not save trust: {err}");
+                                }
+                                if trusted {
+                                    store.set_force_untrusted(false);
+                                }
+                                if trusted {
+                                    format!("trusted {} (remembered)", cwd.display())
+                                } else {
+                                    format!("{} marked untrusted", cwd.display())
+                                }
                             }
-                            if trusted {
-                                store.set_force_untrusted(false);
-                            }
-                            if trusted {
-                                format!("trusted {} (remembered)", cwd.display())
-                            } else {
-                                format!("{} marked untrusted", cwd.display())
+                            lca_ui::state::TrustChoice::Session(trusted) => {
+                                if trusted {
+                                    store.set_force_untrusted(false);
+                                    store.trust_for_session(&cwd);
+                                    format!("trusted {} for this session", cwd.display())
+                                } else {
+                                    store.distrust_for_session(&cwd);
+                                    format!("{} stays untrusted for this session", cwd.display())
+                                }
                             }
                         }
-                        lca_ui::state::TrustChoice::Session(trusted) => {
-                            if trusted {
-                                store.set_force_untrusted(false);
-                                store.trust_for_session(&cwd);
-                                format!("trusted {} for this session", cwd.display())
-                            } else {
-                                store.distrust_for_session(&cwd);
-                                format!("{} stays untrusted for this session", cwd.display())
-                            }
-                        }
+                    };
+                    // Gh #677: project selection rules and prompt templates
+                    // follow the live trust answer; rebuild the next turn's
+                    // roots now so `/trust` and revoking it take effect.
+                    if let Err(err) = ui.refresh_live_agent_config() {
+                        tracing::warn!(%err, "trust changed but agent config refresh failed");
                     }
+                    notice
                 }))
             },
             session_list: Some(self.session_list()),
@@ -696,7 +706,7 @@ impl Ui {
             persist_resource_rule: {
                 let ui = self.clone();
                 Some(Arc::new(move |write: &lca_ui::ResourceRuleWrite| {
-                    crate::ext::persist_resource_rule(&ui.data, &ui.cwd, write)?;
+                    crate::ext::persist_resource_rule(&ui.data, &ui.cwd, ui.is_trusted(), write)?;
                     // Gh #669: `/config` toggles packaged skills; rebuild the
                     // next turn's loadout/prompt from the fresh selection files.
                     if let Err(err) = ui.refresh_live_agent_config() {

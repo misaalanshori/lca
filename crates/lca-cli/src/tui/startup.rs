@@ -281,7 +281,7 @@ pub fn launch_header(
     let context = crate::prompt::context_sources(data, cwd, trusted, flags.no_context_files);
     let extension_count = registry.registered_names().len();
     let skill_count = lca_tools::skills::collect(&crate::skills_roots(cwd, flags, trusted)).len();
-    let template_count = lca_tools::prompts::collect(&crate::prompt_roots(cwd)).len();
+    let template_count = lca_tools::prompts::collect(&crate::prompt_roots(cwd, trusted)).len();
     let compact = startup_header_with(
         env!("PRODUCT_VERSION"),
         lca_session::ABI_VERSION,

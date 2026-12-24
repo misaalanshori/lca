@@ -86,23 +86,29 @@ fn read_all_selections_at(
 /// Every package's effective rule strings for a project (gh #397): the
 /// global file first, then the project file overrides any package it names.
 /// This is the map the skill roots builder parses into selections.
+///
+/// Gh #677: the project file is read only while the project is trusted. An
+/// untrusted project's `.lca/extensions.toml` is never opened - only the
+/// user's global rules apply (FR-PERM-9).
 pub(crate) fn read_all_selections_scoped(
     data: &std::path::Path,
     project: &std::path::Path,
+    trusted: bool,
 ) -> std::collections::BTreeMap<String, Vec<String>> {
-    scope_selections(lca_ui::ResourceScope::Project, data, project)
+    scope_selections(lca_ui::ResourceScope::Project, data, project, trusted)
 }
 
 /// The effective per-package rule map one `/config` scope sees (gh #397): the
-/// global file alone in global scope, or the project file layered over it per
-/// package in project scope.
+/// global file alone in global scope or in an untrusted project scope, or
+/// the project file layered over it per package in a trusted project scope.
 pub(crate) fn scope_selections(
     scope: lca_ui::ResourceScope,
     data: &std::path::Path,
     project: &std::path::Path,
+    trusted: bool,
 ) -> std::collections::BTreeMap<String, Vec<String>> {
     let mut selections = read_all_selections_at(&user_selection_path(data));
-    if scope == lca_ui::ResourceScope::Project {
+    if scope == lca_ui::ResourceScope::Project && trusted {
         selections.extend(read_all_selections_at(&selection_path(project)));
     }
     selections
@@ -180,11 +186,22 @@ fn set_rule_at(path: &std::path::Path, name: &str, target: &str, rule: &str) -> 
 /// #397): synthesize `-<path>` (or `+<path>` when enabling) using the existing
 /// `+`/`-`/`!` rule vocabulary, replacing a rule for the same target rather
 /// than accumulating duplicates. The UI hands over the scope and target.
+///
+/// Gh #677: a Project-scope write into an untrusted folder is refused before
+/// any file path is chosen; the user is told to trust the folder first. Global
+/// writes stay available in every trust state.
 pub(crate) fn persist_resource_rule(
     data: &std::path::Path,
     project: &std::path::Path,
+    trusted: bool,
     write: &lca_ui::ResourceRuleWrite,
 ) -> Result<(), String> {
+    if write.scope == lca_ui::ResourceScope::Project && !trusted {
+        return Err(
+            "project resource rules are not loaded because this folder is not trusted - run /trust first"
+                .to_string(),
+        );
+    }
     let path = match write.scope {
         lca_ui::ResourceScope::Global => user_selection_path(data),
         lca_ui::ResourceScope::Project => selection_path(project),

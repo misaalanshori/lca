@@ -332,7 +332,7 @@ pub(crate) fn skills_roots(
     // dirs load. Unparseable rules fall back to unfiltered (the
     // `ext config` seam validates on write; hand edits that break
     // parsing must not break discovery).
-    let resource_selection = crate::ext::read_all_selections_scoped(&data_dir(), cwd)
+    let resource_selection = crate::ext::read_all_selections_scoped(&data_dir(), cwd, trusted)
         .into_iter()
         .filter_map(|(name, rules)| {
             lca_tools::skills::parse_resource_selection(&rules)
@@ -365,11 +365,14 @@ pub(crate) fn skills_roots(
 
 /// The host-side prompt template sources (gh #58): the workspace's
 /// `.lca/prompts` and the user prompts dir. Packages and explicit
-/// paths stay out (user/project covers the workflow).
-pub(crate) fn prompt_roots(cwd: &Path) -> lca_tools::prompts::PromptRoots {
+/// paths stay out (user/project covers the workflow). Gh #677: `trusted` gates
+/// the project directory's templates (FR-PERM-9), while user templates always
+/// load.
+pub(crate) fn prompt_roots(cwd: &Path, trusted: bool) -> lca_tools::prompts::PromptRoots {
     lca_tools::prompts::PromptRoots {
         user: data_dir().join("prompts"),
         project: cwd.to_path_buf(),
+        project_trusted: trusted,
     }
 }
 

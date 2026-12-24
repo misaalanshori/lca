@@ -17,6 +17,9 @@ pub struct PromptRoots {
     pub user: PathBuf,
     /// The workspace root; `.lca/prompts` inside it is the project source.
     pub project: PathBuf,
+    /// Whether the project folder is trusted (FR-PERM-9). An untrusted
+    /// project's `.lca/prompts` is never read; its global templates still are.
+    pub project_trusted: bool,
 }
 
 /// One template: the command name is the filename stem.
@@ -34,12 +37,15 @@ pub struct PromptTemplate {
 }
 
 /// Collect both sources with precedence (project > user), first name
-/// wins, sorted by name for determinism.
+/// wins, sorted by name for determinism. Gh #677: the project source is read
+/// only when `project_trusted` is true, so an untrusted repository's prompt
+/// templates never appear.
 pub fn collect(roots: &PromptRoots) -> Vec<PromptTemplate> {
     let mut found = Vec::new();
     let mut seen = HashSet::new();
-    // Empty roots stay out: joining onto one reads the process cwd.
-    if !roots.project.as_os_str().is_empty() {
+    // Empty roots stay out: joining onto one reads the process cwd. The
+    // trust gate runs before any project path is built or opened.
+    if roots.project_trusted && !roots.project.as_os_str().is_empty() {
         for template in templates_in(&roots.project.join(".lca/prompts")) {
             if seen.insert(template.name.clone()) {
                 found.push(template);

@@ -46,7 +46,7 @@ fn scan_scope(
     trusted: bool,
     disabled: &BTreeSet<String>,
 ) -> ScopeResources {
-    let selections = selection_map(scope, data, cwd);
+    let selections = selection_map(scope, data, cwd, trusted);
     let mut rows = Vec::new();
     let mut banner = None;
     match scope {
@@ -77,9 +77,14 @@ fn scan_scope(
 }
 
 /// The effective rule map for one scope: global alone, or project layered over
-/// global per package.
-fn selection_map(scope: ResourceScope, data: &Path, cwd: &Path) -> BTreeMap<String, Vec<String>> {
-    crate::ext::scope_selections(scope, data, cwd)
+/// global per package when the project is trusted (gh #677).
+fn selection_map(
+    scope: ResourceScope,
+    data: &Path,
+    cwd: &Path,
+    trusted: bool,
+) -> BTreeMap<String, Vec<String>> {
+    crate::ext::scope_selections(scope, data, cwd, trusted)
 }
 
 /// First-party built-in resources (the set that ships in the binary).
@@ -410,6 +415,7 @@ mod tests {
         crate::ext::persist_resource_rule(
             &data,
             &project,
+            true,
             &ResourceRuleWrite {
                 scope: ResourceScope::Project,
                 package: row.owner.clone(),
@@ -442,6 +448,7 @@ mod tests {
         crate::ext::persist_resource_rule(
             &data,
             &project,
+            true,
             &ResourceRuleWrite {
                 scope: ResourceScope::Project,
                 package: hidden.owner.clone(),
@@ -489,6 +496,7 @@ mod tests {
         crate::ext::persist_resource_rule(
             &data,
             &project,
+            true,
             &ResourceRuleWrite {
                 scope: ResourceScope::Global,
                 package: row.owner,
@@ -505,6 +513,103 @@ mod tests {
         assert!(
             !project.join(".lca/extensions.toml").exists(),
             "the project file stays untouched"
+        );
+    }
+
+    // Verifies: gh #677 - an untrusted project's `.lca/extensions.toml` rule
+    // is not shown or applied in `/config` (the banner stays), a Project-scope
+    // toggle is refused naming `/trust` and writes nothing, while a Global
+    // toggle still works and applies in both trust states.
+    #[test]
+    fn the_config_manager_ignores_untrusted_project_rules_and_refuses_project_writes() {
+        let dir = root("untrusted");
+        let data = dir.join("data");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&data).expect("mkdir data");
+        std::fs::create_dir_all(project.join(".lca")).expect("mkdir .lca");
+        plant_package(&data);
+        let file = project.join(".lca/extensions.toml");
+        let planted = "[extensions.\"demo-pack\"]\nresources = [\"-skills/demo/SKILL.md\"]\n";
+        std::fs::write(&file, planted).expect("project selection file");
+
+        let untrusted = config_data(&data, &project, false, &BTreeSet::new());
+        assert!(
+            untrusted
+                .project
+                .banner
+                .as_deref()
+                .is_some_and(|banner| banner.contains("not trusted")),
+            "the untrusted banner stays"
+        );
+        let row = untrusted
+            .project
+            .rows
+            .iter()
+            .find(|row| row.owner == "demo-pack")
+            .expect("package row listed");
+        assert!(
+            row.enabled && row.pattern.is_none(),
+            "the untrusted project override must not paint as an active rule"
+        );
+
+        let trusted = config_data(&data, &project, true, &BTreeSet::new());
+        let row = trusted
+            .project
+            .rows
+            .iter()
+            .find(|row| row.owner == "demo-pack")
+            .expect("package row listed");
+        assert!(
+            !row.enabled && row.pattern.as_deref() == Some("-skills/demo/SKILL.md"),
+            "after trust the project rule applies"
+        );
+
+        let refused = crate::ext::persist_resource_rule(
+            &data,
+            &project,
+            false,
+            &ResourceRuleWrite {
+                scope: ResourceScope::Project,
+                package: "demo-pack".to_string(),
+                path: "skills/demo/SKILL.md".to_string(),
+                rule: "-skills/demo/SKILL.md".to_string(),
+            },
+        )
+        .expect_err("untrusted project write refuses");
+        assert!(
+            refused.contains("/trust"),
+            "the refusal names the remedy: {refused}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("project file"),
+            planted,
+            "the refused write left the project file untouched"
+        );
+
+        crate::ext::persist_resource_rule(
+            &data,
+            &project,
+            false,
+            &ResourceRuleWrite {
+                scope: ResourceScope::Global,
+                package: "demo-pack".to_string(),
+                path: "skills/demo/SKILL.md".to_string(),
+                rule: "-skills/demo/SKILL.md".to_string(),
+            },
+        )
+        .expect("global write works while untrusted");
+        let global = std::fs::read_to_string(data.join("extensions.toml")).expect("global file");
+        assert!(global.contains("-skills/demo/SKILL.md"), "{global}");
+        let untrusted = config_data(&data, &project, false, &BTreeSet::new());
+        let row = untrusted
+            .project
+            .rows
+            .iter()
+            .find(|row| row.owner == "demo-pack")
+            .expect("package row listed");
+        assert!(
+            !row.enabled && row.pattern.as_deref() == Some("-skills/demo/SKILL.md"),
+            "global rule applies in an untrusted project scope too"
         );
     }
 }
