@@ -320,7 +320,10 @@ impl Agent<'_> {
             parent_call_id: Some(parent_call_id.clone()),
         };
         let result = match Box::pin(self.run_call_full(&call, depth, sink, cancel, server)).await {
-            TurnStep::Continue((_, result)) => result,
+            TurnStep::Continue((_, mut result)) => {
+                lca_session::redact_tool_result_payload(&mut result);
+                result
+            }
             TurnStep::End(end) => {
                 // The turn itself failed (the store, not the tool). The child's
                 // start is paired through the sink before the turn ends, the
@@ -443,6 +446,9 @@ impl Agent<'_> {
                 duration_ms: summary.duration_ms,
             })
             .collect();
+        // Gh #159: the persisted tool-result and the live/model view are one
+        // redacted truth; this runs before record construction and ToolFinished.
+        lca_session::redact_tool_result_payload(&mut result);
         // Gh #113: the tool's image bytes persist content-addressed
         // (hashes on the record, bytes in the attachment store), so
         // assembly and resume resolve them like user attachments. A

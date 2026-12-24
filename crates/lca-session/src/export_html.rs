@@ -240,7 +240,9 @@ fn tool_card(
         _ => (None, None, false, None, None, &[][..]),
     };
     let state = status.map_or("running", lca_protocol::ToolResultStatus::as_str);
-    let text = content.unwrap_or("[no output]");
+    // Gh #159: the HTML renderer is itself an export surface, so direct
+    // callers get the same redaction as the session log.
+    let text = crate::redact::redact_text(content.unwrap_or("[no output]"));
     let mut meta: Vec<String> = vec![state.to_string()];
     if let Some(code) = exit_code {
         meta.push(format!("exit {code}"));
@@ -276,7 +278,7 @@ fn tool_card(
         let collapsed = if status.is_some() {
             format!(
                 "<div class=\"view view-collapsed\"><p>{}</p></div>",
-                escape(&head(text))
+                escape(&head(&text))
             )
         } else {
             "<div class=\"view view-collapsed\"><p>running - no result was written</p></div>"
@@ -292,7 +294,7 @@ fn tool_card(
         let expanded = format!(
             "<div class=\"view view-expanded\">{args_block}\
              <pre class=\"tool-output\">{}</pre>{}{}</div>",
-            escape(text),
+            escape(&text),
             images_html,
             meta_line
         );
@@ -994,11 +996,15 @@ impl SessionStore {
             ViewMode::Display
         };
         let resolved = self.read_with(session, mode)?;
-        let records = if options.audit {
+        let mut records = if options.audit {
             resolved.records
         } else {
             strip_for_export(resolved.records)
         };
+        // Gh #159 / FR-SESS-7: exports redact tool-result payloads even for
+        // older logs written before the write-path gate; already-redacted text
+        // is a no-op.
+        crate::redact::redact_records(&mut records);
         let meta = self.meta(session)?;
         let attachments = self.attachment_map(session, &records);
         let document = serde_json::json!({
@@ -1048,11 +1054,12 @@ impl SessionStore {
             ViewMode::Display
         };
         let resolved = self.read_with(session, mode)?;
-        let records = if options.audit {
+        let mut records = if options.audit {
             resolved.records
         } else {
             strip_for_export(resolved.records)
         };
+        crate::redact::redact_records(&mut records);
         let mut images = std::collections::BTreeMap::new();
         // gh #311: the same walker as gc and the JSON export map. A
         // tool-result text spill also lands here now, which is harmless: the

@@ -19,6 +19,7 @@ pub mod logfiles;
 pub mod net;
 pub mod permissions;
 pub mod redact;
+pub mod secret;
 pub mod session;
 pub mod ui;
 pub mod wasm;

@@ -940,3 +940,8 @@ mod offline_hub_and_update;
 // readers stay unread until trust; `/config` ignores/refuses untrusted rules.
 #[path = "677-untrusted-project-readers.rs"]
 mod untrusted_project_readers;
+
+// Gh #159: tool-result credential redaction at the one write boundary, export
+// parity, and the shared pattern engine for `/bug`, debug, and session logs.
+#[path = "159-credential-redaction.rs"]
+mod credential_redaction;

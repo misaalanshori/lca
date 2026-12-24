@@ -347,12 +347,17 @@ impl ToolExecutor {
         &self,
         call_id: &str,
         full: &str,
-        mut content: String,
+        content: String,
         truncated: bool,
         status: ToolResultStatus,
         exit_code: Option<i32>,
     ) -> ToolResult {
-        let attachment = truncated.then(|| self.spill(full)).flatten();
+        // Gh #159: the full-output sidecar and the model-visible text both
+        // pass through the one engine, so a spill cannot leak what the record
+        // masks. The operation is idempotent when the core redacts again.
+        let full = lca_debug::secret::redact(full).0;
+        let mut content = lca_debug::secret::redact(&content).0;
+        let attachment = truncated.then(|| self.spill(&full)).flatten();
         if let Some(hash) = &attachment {
             content.push_str(&format!(
                 "\n[full output: {} bytes, attachment {hash}]",

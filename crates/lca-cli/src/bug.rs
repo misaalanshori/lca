@@ -535,15 +535,6 @@ fn stage_bodies(
     })
 }
 
-impl Scrubbed {
-    /// Merge another pass's counts into this one.
-    fn merge(&mut self, other: Scrubbed) {
-        for (kind, count) in other.families() {
-            self.add(kind, *count);
-        }
-    }
-}
-
 /// Zip the staged files to the plan's destination and remove the staging
 /// directory.
 pub fn write(plan: &Plan) -> Result<Written, String> {

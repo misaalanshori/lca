@@ -3,78 +3,18 @@
 //! crossing into a trace passes through here first: header names,
 //! schemes, and an identifying key prefix survive so developers can
 //! tell *which* credential is active without exposing it.
+//!
+//! The shared pattern vocabulary lives in [`crate::secret`]: this module
+//! keeps the debug-facing formatting rules (header/URL/cookie/JSON) and
+//! delegates key-name matching and secret masking to that one engine.
 
-/// Whether a key/parameter/cookie name carries a credential (gh #343).
-///
-/// Matched on a normalized name (lowercase, `_`/`-` stripped) so
-/// `access_token`, `accessToken`, and `Access-Token` all match. Exact
-/// names cover the short forms (`code`, `auth`, `session`); the suffix
-/// rule covers the `*_token`/`*_key`/`*_secret`/`*_code`/`*_auth`
-/// family.
-///
-/// Deliberately does NOT match plural usage counters (`max_tokens`,
-/// `input_tokens`, `prompt_tokens`, `completion_tokens`) or `token_type` —
-/// those are not credentials and keep wire logs readable.
-///
-/// Accepted over-mask (the direction is right: a false mask costs one
-/// debug line, a false pass leaks a credential): `monkey`, `hotkey`, and
-/// `zip_code`-style names mask too, because their normalized form ends in
-/// a sensitive suffix.
-fn is_sensitive_key(key: &str) -> bool {
-    // One allocation, not two (gh #550): the filter and the lowercase used to
-    // be separate passes over a `String`.
-    let normalized: String = key
-        .chars()
-        .filter(|c| *c != '_' && *c != '-')
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    if normalized.is_empty() {
-        return false;
-    }
-    EXACT.contains(&normalized.as_str()) || SUFFIXES.iter().any(|s| normalized.ends_with(s))
-}
+use crate::secret::{is_sensitive_key, mask_secret};
 
-/// Normalized key names that are a credential in themselves (gh #343).
-const EXACT: &[&str] = &[
-    "key",
-    "token",
-    "code",
-    "secret",
-    "password",
-    "authorization",
-    "auth",
-    "credentials",
-    "session",
-    "cookie",
-    // The short session-cookie forms the suffix rule cannot reach.
-    "sid",
-    "sessid",
-    "sessionid",
-    "apikey",
-    // A bare JWT is a credential by shape (gh #343 fix-up).
-    "jwt",
-];
-const SUFFIXES: &[&str] = &[
-    "token",
-    "key",
-    "secret",
-    "password",
-    "code",
-    "auth",
-    "session",
-    "credentials",
-];
 /// Mask a secret, keeping an identifying prefix: 8 chars for keys of
 /// 16+ chars, the first half below that, nothing for a 0-1 char value.
 #[must_use]
 pub fn redact_secret(secret: &str) -> String {
-    let len = secret.chars().count();
-    if len <= 1 {
-        return "[REDACTED]".to_string();
-    }
-    let visible = if len >= 16 { 8 } else { len / 2 };
-    let prefix: String = secret.chars().take(visible).collect();
-    format!("{prefix}...[REDACTED]")
+    mask_secret(secret)
 }
 
 /// Render one HTTP header line with its value masked: the name always
@@ -167,8 +107,9 @@ pub fn redact_json(text: &str) -> String {
 /// When `within_sensitive` is true (we are inside — or at — a sensitive
 /// key), EVERY scalar leaf masks; keys and structure stay visible, so the
 /// schema contract holds while no leaf under a sensitive container can
-/// leak (gh #343 fix-up: a container's innocuous child names like `value`,
-/// `id`, or `bearer` used to pass through).
+/// leak (gh #343 fix-up). The key predicate is the shared
+/// [`crate::secret::is_sensitive_key`], so debug and session redaction
+/// cannot disagree about what counts as a credential name.
 fn mask_json_at(value: &mut serde_json::Value, within_sensitive: bool) {
     match value {
         serde_json::Value::Object(map) => {
