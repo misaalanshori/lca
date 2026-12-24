@@ -269,6 +269,27 @@ through the real `ExtHost`, answers its canonical `js_probe` call
 closure measured 746,225 B / 2,695,863 fuel), and imports no `lca:host/*`
 interface. The design's owner questions remain open; P1-P3 are still unbuilt.
 
+*Addendum (2026-12-24, gh #192 P1):* **P1 landed.** `extensions/js-host` now
+runs one fresh QuickJS runtime/context per script as the body of an async
+function, with `text()`/`console.*`/`exit()`/top-level `return`, pi-style
+`Script completed|failed` + wall-time framing, deterministic syntax/throw/
+rejection/non-serialisable/stalled errors, and no new grant or WIT change.
+The timeout clock uses `std::time::Instant` (the WASI preview2 monotonic-clock
+import already linked in P0), so the P0 interface row still sees no
+`lca:host/*` import. Measured on this box: a `while (true) {}` loop burns
+~570k host fuel per QuickJS interrupt poll (50 ms = 352 polls / 203M fuel;
+100 ms = 544 polls / 311M; 200 ms = 1,376 polls / 777M), so a wall timeout
+alone cannot protect the manifest's 1e9 fuel cap. The interrupt handler
+therefore enforces the requested `timeout_ms` **and** a deterministic
+**1,000-poll (~570M fuel) CPU budget** before the host's fuel trap (~1,750
+polls); hitting the budget returns the same structured timed-out error result
+and leaves `js-host` loaded. The 256 MiB QuickJS heap limit fails an
+allocation-heavy script (`'x'.repeat(300 MiB)`) inside the script as
+`InternalError: out of memory`, not a guest trap. The committed fixture is
+848,593 bytes, imports no `lca:host/*` interface, and its P0 canonical
+`js_probe` call still returns `quickjs result 42` at 2,668,313 fuel. P2-P3
+remain unbuilt.
+
 ## Revisit conditions
 
 This design fails and must be revisited if: P0 cannot make the rquickjs/WASI

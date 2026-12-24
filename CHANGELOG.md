@@ -7,6 +7,22 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Pure JS VM surface in `js-host`** (gh #192 P1, ADR-0060). `js_probe`
+  accepts `{"code": "..."}` and runs it as an async function body in one fresh
+  sandboxed QuickJS VM (no `lca:host/*` grant): top-level `await`/`return`,
+  `text()`, `console.*`, `exit()`, `Script completed|failed` + wall-time
+  framing, deterministic syntax/throw/rejection/non-serialisable/stalled
+  errors, in-VM timeouts with a measured 1,000-poll CPU budget below the host
+  fuel trap, 256 MiB QuickJS heap inside manifest 512 MiB, 16 Mi-char/100k-item
+  output cap, `max_output_tokens` head+tail truncation (default 10,000,
+  4 chars/token), 256 KiB source cap and first-line `// @options` bounds.
+  Pinned by the P1 rows (`a_codemode_script_runs_an_async_body_and_frames_its_output`,
+  `an_infinite_loop_is_interrupted_and_leaves_js_host_loaded`,
+  `the_vm_memory_limit_fails_inside_the_script_as_an_error`,
+  `the_output_and_source_caps_refuse_by_name`,
+  `a_script_error_returns_a_structured_error_and_never_unloads_the_extension`);
+  rebuilt 848,593-byte fixture + `fixture_current` pin. Still absent: `codemode`
+  tool, `[capabilities.tools]`, `tools.*`, `image()`, `store`/`load`.
 - **Pinned QuickJS engine fixture for `js-host`** (gh #192 P0, ADR-0060).
   `extensions/js-host` embeds QuickJS-NG through pinned
   `rquickjs = "=0.15.0"`, builds to `wasm32-wasip2` against pinned WASI SDK

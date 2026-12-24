@@ -1,6 +1,6 @@
 [package]
 name = "js-host"
-description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): P0 pinned QuickJS engine fixture."
+description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): pinned QuickJS VM and engine fixture."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,9 @@ crate-type = ["rlib", "cdylib"]
 # The engine is only compiled into the wasm32-wasip2 component: the host binary
 # never links QuickJS or the C toolchain, and a native build of this crate
 # stays a thin manifest/constants library.
+[dependencies]
+serde_json.workspace = true
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 wit-bindgen = "0.41"

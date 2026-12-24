@@ -150,7 +150,11 @@ fn the_js_host_fixture_answers_its_canonical_call() {
         .expect("the committed js-host fixture loads");
     let spec = handle.schema().expect("tool schema");
     assert_eq!(spec.name, TOOL_NAME);
-    assert_eq!(spec.parameters.to_string(), r#"{"type":"object"}"#);
+    assert!(
+        spec.parameters.to_string().contains("\"code\""),
+        "P1 adds the optional code property to the probe schema: {}",
+        spec.parameters
+    );
 
     let call = ToolCall {
         call_id: "probe".to_string(),

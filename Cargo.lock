@@ -1546,6 +1546,7 @@ dependencies = [
  "lca-protocol",
  "lca-testkit",
  "rquickjs",
+ "serde_json",
  "tokio",
  "wasmparser 0.261.0",
  "wit-bindgen 0.41.0",

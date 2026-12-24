@@ -105,3 +105,10 @@ slow-timeout = { period = "330s", terminate-after = 1 }
 [[profile.default.overrides]]
 filter = 'binary_id(/^lca-ext-host/)'
 slow-timeout = { period = "600s", terminate-after = 1 }
+
+# Gh #192 P1: the five VM rows in `extensions/js-host` each load the quickjs-bearing
+# fixture (`Component::new` in test profile, ~18-20 s solo, ~67 s each with all five
+# running on four cores), so the default 60s/2 ceiling is too tight under load.
+[[profile.default.overrides]]
+filter = 'binary_id(/^js-host/)'
+slow-timeout = { period = "600s", terminate-after = 1 }

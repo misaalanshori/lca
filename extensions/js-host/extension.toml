@@ -4,3 +4,7 @@ abi = "0.7"
 worlds = ["tool"]
 description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): P0 QuickJS engine fixture."
 license = "Apache-2.0"
+
+[limits]
+memory_mb = 512
+fuel_per_call = 1000000000
