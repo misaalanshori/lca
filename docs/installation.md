@@ -187,8 +187,16 @@ For anyone who would rather not pipe a script into a shell (this is a legitimate
 
 `LCA_BASE_URL` / `-BaseUrl` exists for three callers: a mirror behind a proxy, an air-gapped host with a local release mirror, and the test suite, which points it at a fixture directory and never touches the network (FR-INSTALL-6). The tests also stub `uname` through a `PATH` prefix, so all four sh platform mappings are exercised on one machine (`tests/install/test_install_sh.sh`).
 
+## Containers and other channels
+
+LCA is a single static Rust binary with no runtime dependency, so a container
+image is just the binary (plus any tooling you choose to include). The image
+recipe, volume and secret guidance, headless/TUI notes, and the explicit npm
+and Nix positions are in [`docs/containerization.md`](containerization.md).
+
 ## Related documents
 
+- `docs/containerization.md` — container images from the static binary, volumes, secrets, npm/Nix positions.
 - `docs/adr/0040-install-and-update.md` — why this shape and not a package manager.
 - `docs/release-policy.md` — the artifact matrix, the gate list (gate 10 is this installer's), attestations.
 - `docs/platform-notes.md` — the per-platform PATH and quarantine details.

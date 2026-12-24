@@ -124,7 +124,9 @@ Windows) and prints the `source` line to run — skip that with `--no-path`.
   path, the flags, the exit codes, and the security stance (binaries are
   unsigned in 0.7.x; checksums and attestations are the trust chain; the
   macOS quarantine strip is deliberate and explained) are in
-  [`docs/installation.md`](docs/installation.md). The decision record is
+  [`docs/installation.md`](docs/installation.md). Container images built from
+  the same static binary, volumes, secrets and the npm/Nix positions are in
+  [`docs/containerization.md`](docs/containerization.md). The decision record is
   [ADR-0040](docs/adr/0040-install-and-update.md).
 
 ---
@@ -405,6 +407,7 @@ document and the index for everything else. From there:
 | [`docs/extension-authoring.md`](docs/extension-authoring.md) | writing and publishing an extension |
 | [`docs/mcp.md`](docs/mcp.md) | MCP servers: `mcp.json`, stdio and HTTP transports, OAuth, tool exposures, the `/mcp` manager |
 | [`docs/installation.md`](docs/installation.md) | the installers, manual install, security stance |
+| [`docs/containerization.md`](docs/containerization.md) | container images from the static binary, volumes, secrets, npm/Nix positions |
 | [`docs/testing-plan.md`](docs/testing-plan.md) | how this is built test-first, and how CI runs it |
 | [`docs/platform-notes.md`](docs/platform-notes.md) | the easy-to-get-wrong behavior per OS |
 | [`docs/configuration.md`](docs/configuration.md), [`docs/headless.md`](docs/headless.md) | configuration keys; the scripting contract |

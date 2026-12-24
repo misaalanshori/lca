@@ -1,3 +1,7 @@
+// Gh #85: the containerization guide and the explicit npm/Nix positions.
+#[path = "85-containerization-guide.rs"]
+mod containerization_guide;
+
 #[path = "part0.rs"]
 mod part0;
 
