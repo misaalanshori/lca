@@ -1,0 +1,31 @@
+[package]
+name = "js-host"
+description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): P0 pinned QuickJS engine fixture."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+# The engine is only compiled into the wasm32-wasip2 component: the host binary
+# never links QuickJS or the C toolchain, and a native build of this crate
+# stays a thin manifest/constants library.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
+wit-bindgen = "0.41"
+
+[dev-dependencies]
+lca-ext-abi = { path = "../../crates/lca-ext-abi" }
+lca-ext-host = { path = "../../crates/lca-ext-host" }
+lca-permissions = { path = "../../crates/lca-permissions" }
+lca-protocol = { path = "../../crates/lca-protocol" }
+lca-testkit = { path = "../../crates/lca-testkit" }
+tokio.workspace = true
+wasmparser = { version = "=0.261.0", default-features = false, features = ["component-model", "std"] }
+
+[lints]
+workspace = true

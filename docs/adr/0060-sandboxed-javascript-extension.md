@@ -251,6 +251,24 @@ inflate the single binary (NFR-1) instead of an installable extension.
   the trust gate; there is no per-file capability widening and no Node/npm
   import surface.
 
+*Addendum (2026-12-24, gh #192 P0):* **P0 landed.** `extensions/js-host` embeds
+pinned `rquickjs = "=0.15.0"` and compiles QuickJS-NG C in the guest build; the
+WASI SDK prerequisite is settled as a repo script, `scripts/wasi-sdk.sh`, which
+downloads the pinned wasi-sdk-24.0 tarball per host platform, verifies its
+recorded SHA-256 (all five upstream assets, Apache-2.0 recorded beside the
+hashes), extracts to the gitignored `.cache/wasi-sdk-24/<platform>`, and accepts
+an external `WASI_SDK`. `scripts/wasm-check.sh` and every workflow that runs a
+`wasm32-wasip2` cargo build resolve and export `WASI_SDK` before building, and
+cache that directory in CI; an offline rebuild from the cache was verified with
+`CARGO_NET_OFFLINE=true` and dead proxies, with `rquickjs-sys` compiling against
+the cached SDK and no curl. The Debian `wasi-libc` + clang shim was not adopted:
+CI hosts do not all ship that layout, and the pinned tarball is the same
+toolchain on every OS. The committed P0 fixture is **733,948 bytes**, loads
+through the real `ExtHost`, answers its canonical `js_probe` call
+(`quickjs result 42`, fuel **2,665,396** on this 4-core x86_64 box; the probe's
+closure measured 746,225 B / 2,695,863 fuel), and imports no `lca:host/*`
+interface. The design's owner questions remain open; P1-P3 are still unbuilt.
+
 ## Revisit conditions
 
 This design fails and must be revisited if: P0 cannot make the rquickjs/WASI

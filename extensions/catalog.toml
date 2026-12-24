@@ -128,6 +128,15 @@ oci_ref = "ghcr.io/misaalanshori/lca/batch:abi-0.7"
 capabilities = ["tools"]
 
 [[extension]]
+name = "js-host"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): P0 QuickJS engine fixture."
+oci_ref = "ghcr.io/misaalanshori/lca/js-host:abi-0.7"
+capabilities = []
+
+[[extension]]
 name = "revert"
 version = "0.1.0"
 abi = "0.7"

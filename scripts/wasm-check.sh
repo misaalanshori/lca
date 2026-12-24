@@ -49,6 +49,14 @@ if [ -z "$packages" ]; then
     exit 1
 fi
 
+# gh #192 / ADR-0060: the js-host guest embeds QuickJS via rquickjs-sys, whose
+# build script curls wasi-sdk-24 into OUT_DIR when WASI_SDK is unset. Resolve
+# the pinned SDK before any component build so the build never touches the
+# network for a toolchain.
+WASI_SDK="$(bash scripts/wasi-sdk.sh)"
+export WASI_SDK
+echo "wasm-check: using WASI SDK at $WASI_SDK"
+
 echo "wasm-check: building $packages for $target"
 # shellcheck disable=SC2086
 cargo build --release --target "$target" --quiet $(for p in $packages; do echo "-p $p"; done)

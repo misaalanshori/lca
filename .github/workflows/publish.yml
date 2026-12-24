@@ -66,8 +66,17 @@ jobs:
         run: |
           rustup set profile minimal
           rustup target add wasm32-wasip2
+      # Gh #192: every wasm32-wasip2 build resolves the pinned WASI SDK first,
+      # even when the selected packages do not use it, so no build path can
+      # fall into rquickjs-sys's curl fallback.
+      - name: Cache the pinned WASI SDK
+        uses: actions/cache@v4
+        with:
+          path: .cache/wasi-sdk-24
+          key: wasi-sdk-24-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/wasi-sdk.sh') }}
       - name: Build the first-party components
         run: |
+          export WASI_SDK="$(bash scripts/wasi-sdk.sh)"
           cargo build --release --target wasm32-wasip2 \
             -p openai-compatible -p skills -p compaction-default -p antigravity \
             -p codex -p grok

@@ -400,6 +400,21 @@ const PROBES: &[Probe] = &[
         fuel: 31117,
     },
     Probe {
+        // Gh #192 P0 (ADR-0060): the committed js-host engine fixture. The
+        // canonical call evaluates the fixed QuickJS probe expression (6 * 7)
+        // with no host capability linked.
+        extension: "js-host",
+        fixture: "component.wasm",
+        world: "tool",
+        call: "execute js_probe (evaluates 6 * 7 through the embedded QuickJS engine)",
+        settings: &[],
+        // Measured 2026-12-24 on this 4-core x86_64 box, first pin: the ADR's
+        // probe read 746,225 B / 1,693 ms load / 4 ms call / 2,695,863 fuel;
+        // this committed fixture is 733,948 B and 2,665,396 fuel.
+        digest: "054b0e3bd5123ea3c06fb808632960c69b9882360d8a7241c6b11e685450f0e5",
+        fuel: 2665396,
+    },
+    Probe {
         // Gh #364: the webkanban extension's tool world. A missing board
         // answers the same compact `no items` table on every run; the HTTP
         // world is exercised by the extension's own delivery rows.
@@ -848,6 +863,8 @@ fn call_once(
                 .to_string()
             } else if probe.extension == "batch" {
                 r#"{"calls":[{"tool":"read","arguments":{"path":"probe.txt"}}]}"#.to_string()
+            } else if probe.extension == "js-host" {
+                r#"{}"#.to_string()
             } else if probe.extension == "webkanban" || probe.extension == "session-query" {
                 r#"{"action":"list"}"#.to_string()
             } else {

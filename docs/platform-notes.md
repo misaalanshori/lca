@@ -795,6 +795,28 @@ The kind is declared at the **call site**, not derived from the world: the
 holds for the `tool` world (`execute` is a turn call; `schema`/`specs` are
 registration) and for `command` (a slash command is out-of-turn).
 
+### Building `js-host`: the pinned WASI SDK (gh #192, ADR-0060 P0)
+
+`extensions/js-host` is the one extension component that compiles C (QuickJS-NG)
+inside its `wasm32-wasip2` guest build. `rquickjs-sys` falls back to a `curl`
+download of wasi-sdk-24 into `OUT_DIR` when `WASI_SDK` is unset, so the repo
+never lets that path run: `scripts/wasi-sdk.sh` pins wasi-sdk **24.0** with a
+recorded SHA-256 for each upstream host asset (x86_64/arm64 Linux, x86_64/arm64
+macOS, x86_64 Windows; Apache-2.0, see the script header for the hashes), unpacks
+to `.cache/wasi-sdk-24/<platform>` and prints the path. `scripts/wasm-check.sh`
+exports it before every component build; `build.rs` compiles QuickJS against
+that SDK and touches no network once the cache is warm. CI caches
+`.cache/wasi-sdk-24` keyed on the script hash in the `extension components
+build` job and in the `publish`, `publish-extensions` and `unstable` wasm build
+steps. That wasm job runs on **ubuntu**; the macOS and Windows test/clippy jobs
+build the workspace natively only, and because `rquickjs` is a
+`cfg(target_arch = "wasm32")` dependency they need no C toolchain or SDK. An
+external `WASI_SDK` is accepted (validated for `bin/clang`, `bin/ar` and
+`share/wasi-sysroot`); Windows arm64 has no upstream wasi-sdk 24.0 archive, so
+that host needs an external SDK. Debian's system `wasi-libc` plus clang was
+tried as a shim and rejected: the pinned tarball is the same toolchain on every
+OS and is what CI can cache reproducibly. A cache-cold local rebuild with `WASI_SDK` set from the cache, `CARGO_NET_OFFLINE=true` and dead proxies proved the offline path (no download line; `rquickjs-sys` reports the cached `CC`/`CFLAGS`/`AR`).
+
 ## Cross-cutting: what "works everywhere" actually means here
 
 A requirement stated as applying to all platforms, in the requirements and design document, means the behavior is identical from the perspective of the agent's own logic and the extension ABI; it does not mean the underlying mechanism is identical. The `fs` scope-escape check is one function with one contract everywhere and two different, platform-specific canonicalization implementations underneath it. The cancellation flow is one behavior, kill everything a turn started, with a process-group kill on POSIX and a Job Object kill on Windows underneath it. Extension authors and first-party contributors alike should write to the contract, not to a mechanism, and platform-specific tests, not just platform-specific code, are what keeps the two from drifting apart silently; the Windows CI job being non-optional, per the testing plan, is the concrete enforcement of that principle rather than a formality.

@@ -382,6 +382,15 @@ opt-level = "z"
 # Revisit with a measurement if the UI cold-start/render numbers move.
 [profile.release.package.lca-ui]
 opt-level = "z"
+# Gh #192 / ADR-0060: the js-host guest embeds QuickJS; size-optimizing the
+# engine crates matches the ADR's measured ~0.75 MB component (the host binary
+# never links them, so NFR-1 is untouched).
+[profile.release.package.rquickjs]
+opt-level = "z"
+[profile.release.package.rquickjs-core]
+opt-level = "z"
+[profile.release.package.rquickjs-sys]
+opt-level = "z"
 # Size-lever ruling: Cranelift itself compiles for size (adopted). The
 # guest-JIT compiler's own code shrinks while the guests it emits are
 # unaffected; first-load time is the watch metric (see the commit

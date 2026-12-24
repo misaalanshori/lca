@@ -7,6 +7,18 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Pinned QuickJS engine fixture for `js-host`** (gh #192 P0, ADR-0060).
+  `extensions/js-host` embeds QuickJS-NG through pinned
+  `rquickjs = "=0.15.0"`, builds to `wasm32-wasip2` against pinned WASI SDK
+  24.0 resolved by `scripts/wasi-sdk.sh` (recorded SHA-256 per host platform,
+  `.cache/wasi-sdk-24`, no build-script curl), and registers one
+  capability-free `js_probe` tool (`6 * 7` -> `quickjs result 42`) with a
+  committed 733,948-byte fixture and `fixture_current` pin, plus catalog,
+  CI test-split and publish/unstable wiring. Pinned by
+  `the_js_host_component_builds_for_wasm32_wasip2_and_links_the_tool_world`,
+  `the_wasm_build_uses_the_pinned_wasi_sdk_and_never_downloads`, and
+  `the_js_host_fixture_answers_its_canonical_call`. No script API, `codemode`
+  tool, host capability grant or dynamic loader yet (P1-P3).
 - **Containerization guide and explicit npm/Nix positions** (gh #85). New
   `docs/containerization.md` explains LCA's single static Rust binary, shows a
   minimal multi-stage Dockerfile that runs `install.sh` and its mandatory

@@ -255,7 +255,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
 | Design: engine choice, double-sandbox boundary, script->tool ABI, dynamic loader surface, risk register and phased plan | design | `docs/adr/0060-sandboxed-javascript-extension.md` (proposed); measured `/tmp` probes: QuickJS via rquickjs 0.15 builds wasm32-wasip2 cleanly (746,225 B with WIT closure, load 1693 ms/call 4 ms/fuel 2,695,863), Boa 0.22 builds cleanly (4,096,610 B, load 3899 ms/call 7 ms/fuel 3,201,145); both closure-call `lca:host/state` under ExtHost | owner sign-off on pinned WASI SDK 24 (or Boa fallback), global script path, consent copy and image ABI; implementation is a later brief |
-| Implementation: P0 pinned-engine fixture, P1 pure VM, P2 codemode tool + nested dispatch/budget, P3 dynamic loader + trust + commands/hooks, P4 optional parity | absent | no `extensions/js-host`, no QuickJS/rquickjs dependency, no ABI changes | P0-P3 as sequenced in ADR-0060 (each phase carries its guard rows); P4 only if the owner asks |
+| P0 pinned-engine fixture: `extensions/js-host` embeds pinned `rquickjs 0.15` (QuickJS-NG C), builds `wasm32-wasip2` against the pinned WASI SDK 24.0 via `scripts/wasi-sdk.sh` (per-platform SHA-256, `.cache/wasi-sdk-24`, no build-script curl), registers the capability-free `js_probe` tool (`6 * 7` -> `quickjs result 42`), committed 733,948-byte component + probe pin (fuel 2,665,396) + catalog/CI/publish wiring | done | `the_js_host_component_builds_for_wasm32_wasip2_and_links_the_tool_world`, `the_wasm_build_uses_the_pinned_wasi_sdk_and_never_downloads`, `the_js_host_fixture_answers_its_canonical_call` (`js-host`); `every_committed_component_answers_its_canonical_call_the_same_way`, `the_probe_table_covers_every_committed_component` (`lca-ext-host`); `scripts/wasi-sdk.sh`, `extensions/js-host/fixtures/component.wasm`, `extensions/catalog.toml`, `ci.yml`, `publish-extensions.yml`, `unstable.yml` | P1 includes the pure VM surface; no `codemode` tool, host capability grant, script API or dynamic loader yet |
+| Implementation remainder: P1 pure VM, P2 codemode tool + nested dispatch/budget, P3 dynamic loader + trust + commands/hooks, P4 optional parity | absent | no `codemode` tool, no `[capabilities.tools]`, no script API or dynamic loader; the P0 fixture imports no `lca:host/*` interface | P1-P3 as sequenced in ADR-0060 (each phase carries its guard rows); P4 only if the owner asks |
 
 ## #171 — dynamic CLI subcommand delegation
 
@@ -379,7 +380,7 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   anchor, budget, trash), #397's wizard/settings half (wizards, cycles, tri-state,
   navigation memory, optimistic render), #407's dialog half (questionnaire,
   modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
-- **Design-only**: #192 has ADR-0060 (proposed) and measured engine probes; no script engine or `extensions/js-host` is built yet (#54's deterministic `batch` slice landed as option (b), and its JS runtime remains option (a) / #192), #168/#364 (the two
+- **Design-only / in progress**: #192 has ADR-0060 (proposed) and its **P0** pinned QuickJS engine fixture landed in `extensions/js-host` (capability-free `js_probe`; P1-P3 script runtime remain unbuilt - #54's deterministic `batch` slice is still option (b)), #168/#364 (the two
   browser extensions), #395's hinge panel. #171 is
   closed: CLI delegation slices 1-6 landed - `lca <extension>.<command>`
   resolves through the registry's command table, a `cli`-world extension runs
@@ -456,9 +457,9 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
    done (two documented partial seams remain: host-owned plan badge/HUD and
    multi-fetch result relay) and #407 has no rows left.
 
-Deliberately **not** next: the fleet capsules (#409) and the script engine
-(#192; #54 slice 1, the deterministic `batch` tool, shipped; ADR-0060 is the
-proposed design, and implementation is a later brief). Both need an owner
-decision and a new subsystem, not a slice of an existing one; starting either
-before the two above would repeat the pattern this cycle exists to stop — a
-brief aimed at text rather than at the tree.
+Deliberately **not** next: the fleet capsules (#409) and the remaining script
+engine phases (#192 P1-P3; P0's pinned QuickJS fixture landed, #54 slice 1's
+deterministic `batch` tool shipped, and ADR-0060 carries the phase plan). Both
+need an owner decision and a new subsystem, not a slice of an existing one;
+starting either before the two above would repeat the pattern this cycle exists
+to stop — a brief aimed at text rather than at the tree.

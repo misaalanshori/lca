@@ -32,6 +32,8 @@ Out of scope for the first stable release:
 
 LCA does not ship a hosted registry, a web dashboard, a cloud account system, or a paid service. It does not implement a plugin marketplace with ratings and reviews. It does not bundle a language server, a debugger, or an editor. It does not run extensions written in JavaScript through an embedded JS engine. It does not provide multi-user collaboration or shared sessions. It does not do automatic model routing across providers.
 
+*Annotation (2026-12-24, gh #192, ADR-0060):* a JavaScript runtime is planned as an ordinary installable extension (`js-host`), not a core feature; P0 ships only its pinned QuickJS engine fixture and capability-free probe tool, so the product still exposes no script-execution surface until P1/P2.
+
 Deliberately excluded from the core, because extensions cover them:
 
 Sub-agent orchestration, to-do tracking, plan mode, background task supervision, git workflow automation, notification delivery, skills handling, and project-specific prompt libraries. The core provides the hooks and worlds that make these possible. It does not implement them.
@@ -721,6 +723,7 @@ The dependency list stays short on purpose. Each entry below states what it does
 | Crate or tool | Purpose | Fallback |
 |---|---|---|
 | wasmtime | Extension runtime, Component Model, Pulley interpreter | wasmi for an interpreter-only build |
+| rquickjs (`rquickjs` 0.15) | Embedded JavaScript engine inside the sandboxed `js-host` WASM extension (gh #192, ADR-0060 P0) | Writing a JS engine; Boa 0.22 (pure Rust, ~4.1 MB) is the measured fallback if the pinned WASI SDK C build is ever rejected |
 | wit-bindgen | Guest bindings for extension authors | Hand-written canonical ABI glue |
 | wasm-pkg-client | OCI reference resolution and artifact fetch | Direct OCI Distribution API calls over the existing HTTP client |
 | tokio | Async runtime | None. This is a structural commitment. |
@@ -746,6 +749,7 @@ The dependency list stays short on purpose. Each entry below states what it does
 | globset | `*`-stays-in-segment glob matching for the `glob` tool (#119) | The hand-rolled matcher knew no character classes; aho-corasick/bstr footprint |
 | criterion | Benchmark harness for the NFR-1 through NFR-7 and NFR-29 performance gates, and the cache-hit-ratio benchmark | Custom timing harness over `std::time` |
 | cargo-deny | License and advisory checks | `cargo audit` |
+| wasi-sdk 24.0 | Pinned C toolchain/sysroot for `rquickjs-sys`'s QuickJS-NG build inside `extensions/js-host` (gh #192); resolved by `scripts/wasi-sdk.sh` with recorded SHA-256, Apache-2.0, cached under `.cache/wasi-sdk-24` | Per-host layout shims (Debian `wasi-libc`/clang differs across hosts and CI OSes) |
 | html2md | HTML-to-Markdown conversion for the webfetch tool (gh #222) | A correct converter needs a real HTML parser (tag soup, entities, nested lists/tables); hand-rolling is a correctness trap. Footprint: html5ever, markup5ever_rcdom, percent-encoding (regex already in tree). Proven wasm32-wasip2-clean; script/style/chrome stripping stays a hand-rolled pre-pass (html2md does not strip). |
 | similar | Unified diffs for mid-session instruction updates (gh #217) | A correct line diff needs Myers/LCS over line interning; hand-rolling is a correctness trap. Footprint: none (dependency-free). |
 | flate2 (rust backend) | Inflates the embedded `models.dev` model catalog at first lookup (gh #260) | Hand-writing a DEFLATE decoder is not worth writing. Already in the graph through `zip`; pinned to `rust_backend` (miniz_oxide + crc32fast) so the build needs no C toolchain and no second crypto provider. Footprint: none new |

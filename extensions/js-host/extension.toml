@@ -1,0 +1,6 @@
+name = "js-host"
+version = "0.1.0"
+abi = "0.7"
+worlds = ["tool"]
+description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): P0 QuickJS engine fixture."
+license = "Apache-2.0"

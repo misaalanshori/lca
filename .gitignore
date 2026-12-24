@@ -11,3 +11,6 @@ crash-*
 # `cargo mutants` by hand rather than through scripts/mutants.sh (which writes
 # under target/). A report is read, never committed.
 mutants.out*/
+
+# gh #192: pinned WASI SDK cache for the js-host QuickJS build.
+/.cache
