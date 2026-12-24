@@ -294,7 +294,16 @@ pub(super) fn execute_work(
         status,
         content: guest_result.content.unwrap_or_default(),
         truncated: guest_result.truncated,
-        images: Vec::new(),
+        // Gh #192 P2: guest-returned images cross the result boundary with the
+        // same media-type/bytes shape the built-in tools use.
+        images: guest_result
+            .images
+            .into_iter()
+            .map(|image| lca_protocol::ImageContent {
+                media_type: image.media_type,
+                bytes: image.bytes,
+            })
+            .collect(),
         // #49: structured side data rides through verbatim; the
         // model reads `content`, programs read `extras`.
         extras,
@@ -541,6 +550,7 @@ pub(super) fn observe_work(
 ) -> Result<(), CallError> {
     let (mut store, instance) = inner.checkout_hooks(CallKind::Turn)?;
     if let Some(observation) = observation {
+        use lca_ext_abi::host::hooks::lca::ext::types as wit;
         instance
             .lca_ext_hook_post_tool_use()
             .call_on_post_tool_use(
@@ -557,6 +567,15 @@ pub(super) fn observe_work(
                     status: to_wit_status(observation.result.status),
                     content: Some(observation.result.content.clone()),
                     truncated: observation.result.truncated,
+                    images: observation
+                        .result
+                        .images
+                        .iter()
+                        .map(|image| wit::ImageContent {
+                            media_type: image.media_type.clone(),
+                            bytes: image.bytes.clone(),
+                        })
+                        .collect(),
                     extras: Vec::new(),
                 },
             )
@@ -697,7 +716,14 @@ fn map_guest_result(
         status: from_catalog_status(guest_result.status),
         content: guest_result.content.unwrap_or_default(),
         truncated: guest_result.truncated,
-        images: Vec::new(),
+        images: guest_result
+            .images
+            .into_iter()
+            .map(|image| lca_protocol::ImageContent {
+                media_type: image.media_type,
+                bytes: image.bytes,
+            })
+            .collect(),
         // #49: like the single-tool world, structured side data rides
         // through verbatim.
         extras: guest_result
@@ -780,6 +806,14 @@ pub(super) fn tool_result_work(
         status: to_hooks_tool_result_status(result.status),
         content: Some(result.content.clone()),
         truncated: result.truncated,
+        images: result
+            .images
+            .iter()
+            .map(|image| wit::ImageContent {
+                media_type: image.media_type.clone(),
+                bytes: image.bytes.clone(),
+            })
+            .collect(),
         extras: Vec::new(),
     };
     let out = instance

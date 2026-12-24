@@ -173,6 +173,7 @@ impl RunGuest for McpServer {
                 },
                 content: Some(answer.text),
                 truncated: false,
+                images: Vec::new(),
                 extras: answer
                     .structured
                     .map(|value| {
@@ -188,6 +189,7 @@ impl RunGuest for McpServer {
                 status: ToolStatus::Error,
                 content: Some(format!("mcp-server: {error}")),
                 truncated: false,
+                images: Vec::new(),
                 extras: Vec::new(),
             },
         }

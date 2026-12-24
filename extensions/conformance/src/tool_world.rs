@@ -3,6 +3,8 @@ wit_bindgen::generate!({
     world: "tool",
     export_macro_name: "export_tool",
     with: {
+        "lca:host/session-turns@0.7.0": generate,
+        "lca:host/types@0.7.0": generate,
         "lca:host/log@0.7.0": generate,
         "lca:host/fs@0.7.0": generate,
         "lca:host/process@0.7.0": generate,
@@ -346,6 +348,7 @@ impl ExecuteTrait for ToolComponent {
             },
             content: Some(outcome.text),
             truncated: false,
+            images: Vec::new(),
             extras: outcome
                 .extras
                 .into_iter()

@@ -820,6 +820,8 @@ mod wasm_mode {
         world: "tool",
         export_macro_name: "export_patch",
         with: {
+            "lca:host/session-turns@0.7.0": generate,
+            "lca:host/types@0.7.0": generate,
             "lca:host/log@0.7.0": generate,
             "lca:host/fs@0.7.0": generate,
             "lca:host/process@0.7.0": generate,
@@ -890,6 +892,7 @@ mod wasm_mode {
                 status: ToolStatus::Error,
                 content: Some(content),
                 truncated: false,
+                images: Vec::new(),
                 extras: Vec::new(),
             };
             let envelope = match super::parse_patch_args(&call.arguments) {
@@ -902,6 +905,7 @@ mod wasm_mode {
                     status: ToolStatus::Ok,
                     content: Some(report),
                     truncated: false,
+                    images: Vec::new(),
                     extras: Vec::new(),
                 },
                 Err(reason) => fail(reason),

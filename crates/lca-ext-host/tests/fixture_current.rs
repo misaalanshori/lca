@@ -493,13 +493,17 @@ const PROBES: &[Probe] = &[
         fuel: 6395,
     },
     Probe {
+        // Rebuilt with gh #192 P2's additive `lca:ext/types` record change
+        // (`tool-result.images`, 2026-12-24): digest unchanged, fuel re-measured
+        // 7,770 -> 17,975 for the larger shared types package; the answer is
+        // identical.
         extension: "skills",
         fixture: "component.wasm",
         world: "context-transform",
         call: "transform a fixed conversation that names one workspace skill; the store is untrusted, so the canonical answer is the input unchanged (the gh #634 gate)",
         settings: &[],
         digest: "22ea909d2232d4487ca94c23b4ff2ad40bc075bce14cb1ae7c6ca71cfd0569e7",
-        fuel: 7770,
+        fuel: 17975,
     },
     Probe {
         // Gh #4: the time-aware extension's `hooks` world. The canonical call

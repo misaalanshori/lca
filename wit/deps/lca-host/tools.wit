@@ -21,6 +21,20 @@ interface tools {
   /// instead of recursing.
   execute-tool: func(name: string, arguments: string) -> nested-result;
 
+  /// Run another tool now, like `execute-tool`, and also return its
+  /// structured payload and images (gh #192 P2). Callable tools only and
+  /// the same `isError`/refusal contract as `execute-tool`; `structured-content`
+  /// is populated only when the tool declares an output schema and returned a
+  /// `structured_content` payload, and `images` carries the returned image
+  /// bytes.
+  execute-tool-rich: func(name: string, arguments: string) -> nested-rich-result;
+
+  /// Describe one callable tool (gh #192 P2): its description, JSON Schema
+  /// parameters, optional JSON Schema output declaration, and grouping
+  /// namespace. Returns `none` for unknown, hidden, model-only, disabled, or
+  /// inactive tools — the callable set `list-tools` exposes.
+  describe-tool: func(name: string) -> option<tool-description>;
+
   /// The callable tools, for orchestrators deciding what to call.
   list-tools: func() -> list<tool-name>;
 
@@ -55,5 +69,39 @@ interface tools {
     call-id: string,
     is-error: bool,
     content: string,
+  }
+
+  /// One image a tool returned, mirrored from `lca:ext/types.image-content`
+  /// (the host package mirrors lca:ext's records case for case; WIT cannot
+  /// `use` across the two packages).
+  record image-content {
+    media-type: string,
+    bytes: list<u8>,
+  }
+
+  /// One namespace's grouping metadata, mirrored from `tool-namespace`.
+  record tool-namespace {
+    name: string,
+    description: string,
+    instructions: option<string>,
+  }
+
+  /// One callable tool's declaration (gh #192 P2), for script discovery.
+  record tool-description {
+    name: string,
+    description: string,
+    parameters: string,
+    output-schema: option<string>,
+    namespace: option<tool-namespace>,
+  }
+
+  /// The rich nested call's outcome (gh #192 P2): text plus the structured
+  /// payload and images a tool returned, never a host error.
+  record nested-rich-result {
+    call-id: string,
+    is-error: bool,
+    content: string,
+    structured-content: option<string>,
+    images: list<image-content>,
   }
 }

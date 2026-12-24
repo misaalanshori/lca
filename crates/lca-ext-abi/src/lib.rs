@@ -166,6 +166,13 @@ pub trait ToolsRegistryView: Send + Sync {
     fn active_tools(&self) -> Vec<String>;
     /// Replace the active set; returns `(applied, ignored)`.
     fn set_active_tools(&self, names: &[String]) -> (Vec<String>, Vec<String>);
+    /// One callable tool's declaration (gh #192 P2), for the `tools` import's
+    /// `describe-tool` read. The default answers `None` so test doubles that
+    /// only script calls keep compiling; a live turn view narrows to the same
+    /// callable set as `callable_names`.
+    fn describe_tool(&self, _name: &str) -> Option<lca_protocol::ToolSpec> {
+        None
+    }
     // Gh #622: `install_nested`/`clear_nested` are gone. The endpoint belongs to
     // the turn, so it is the view's constructor and its `close`, never a slot on
     // a registry shared across sessions.

@@ -81,6 +81,15 @@ impl ToolsRegistryView for TurnToolsView {
         self.registry.set_active_tools(names)
     }
 
+    fn describe_tool(&self, name: &str) -> Option<lca_protocol::ToolSpec> {
+        // The same callable set `list-tools` exposes: hidden, model-only,
+        // disabled, and inactive direct tools are not described (gh #192 P2).
+        if !self.is_callable(name) {
+            return None;
+        }
+        self.registry.tool_schema(name)
+    }
+
     fn nested_slot(&self) -> Option<tokio::sync::mpsc::UnboundedSender<NestedCall>> {
         self.nested
             .lock()

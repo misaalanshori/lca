@@ -8,6 +8,8 @@ wit_bindgen::generate!({
     world: "tool",
     export_macro_name: "export_batch",
     with: {
+        "lca:host/session-turns@0.7.0": generate,
+        "lca:host/types@0.7.0": generate,
         "lca:host/log@0.7.0": generate,
         "lca:host/resources@0.7.0": generate,
         "lca:host/state@0.7.0": generate,
@@ -60,6 +62,7 @@ impl ExecuteTrait for BatchWasm {
                 status: ToolStatus::Ok,
                 content: Some(content),
                 truncated: false,
+                images: Vec::new(),
                 extras: Vec::new(),
             },
             Err(reason) => WasmResult {
@@ -67,6 +70,7 @@ impl ExecuteTrait for BatchWasm {
                 status: ToolStatus::Error,
                 content: Some(reason),
                 truncated: false,
+                images: Vec::new(),
                 extras: Vec::new(),
             },
         }

@@ -1033,6 +1033,8 @@ mod wasm_mode {
         world: "tool",
         export_macro_name: "export_session_query",
         with: {
+            "lca:host/session-turns@0.7.0": generate,
+            "lca:host/types@0.7.0": generate,
             "lca:host/log@0.7.0": generate,
             "lca:host/resources@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
@@ -1102,6 +1104,7 @@ mod wasm_mode {
                 status: ToolStatus::Error,
                 content: Some(content),
                 truncated: false,
+                images: Vec::new(),
                 extras: Vec::new(),
             };
             match super::run_query(&WasmFs, &call.arguments) {
@@ -1110,6 +1113,7 @@ mod wasm_mode {
                     status: ToolStatus::Ok,
                     content: Some(report),
                     truncated: false,
+                    images: Vec::new(),
                     extras: Vec::new(),
                 },
                 Err(reason) => fail(reason),

@@ -2,7 +2,9 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #168 slice 3 (below)
+The interface changes on this line, newest first: gh #192 P2 (below) adds
+rich nested results, tool descriptions, `tool-result.images`, and the tool
+world's `session-turns` import, gh #168 slice 3 (below)
 adds the `credentials` import to the `command` world, gh #667 (below) adds the
 `turn-identity` record and `current-turn`/`turn-at`/`turn-of-record` to
 `lca:host/session-turns`, gh #168 slice 2 (below) adds
@@ -31,6 +33,29 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #192 P2: rich nested results, tool descriptions, result images, and the tool world's `session-turns` import
+
+`wit/deps/lca-host/tools.wit` gains two additive host-import functions and their records:
+
+```wit
+record image-content { media-type: string, bytes: list<u8> }
+record tool-namespace { name: string, description: string, instructions: option<string> }
+record tool-description {
+  name: string, description: string, parameters: string,
+  output-schema: option<string>, namespace: option<tool-namespace>,
+}
+record nested-rich-result {
+  call-id: string, is-error: bool, content: string,
+  structured-content: option<string>, images: list<image-content>,
+}
+execute-tool-rich: func(name: string, arguments: string) -> nested-rich-result;
+describe-tool: func(name: string) -> option<tool-description>;
+```
+
+The existing `execute-tool`/`list-tools` shapes are unchanged; `describe-tool` answers over the same callable set as `list-tools` (`none` for hidden, model-only, disabled, inactive, or unknown tools). `wit/types.wit` adds `record image-content { media-type: string, bytes: list<u8> }` and the **`images: list<image-content>` field on `tool-result`**. Adding a record field is breaking (the table in `docs/abi-versioning.md`), which is why it rides the open line: no label moves, no window changes, and every tool-world guest rebuilds (`images: []` unless it returns images). `wit/world-tool.wit` also gains the additive `import lca:host/session-turns@0.7.0` (always granted) so a tool-world guest can key its own state by `session-id()`; because that interface uses `types.{message}`, tool-world guests mapping the world also map `"lca:host/types@0.7.0": generate`. Every in-tree tool-world guest and all committed component fixtures are rebuilt, and `fixture_current` re-measures the canonical pins (only `skills` fuel moved, 7,770 -> 17,975; every digest is unchanged). `docs/extension-authoring.md`, `docs/capabilities.md`, `docs/usage.md`, ADR-0060's P2 addendum and `docs/abi-versioning.md` carry the contract.
+
+**What an author must do.** Nothing to keep loading: old components link unchanged. To return images or read rich nested results, rebuild against the current `wit/`, add `images: Vec::new()` to every `tool-result` you construct, add the `"lca:host/session-turns@0.7.0"` and `"lca:host/types@0.7.0"` keys to a `tool` world's `wit_bindgen::generate!` block, and call `execute-tool-rich`/`describe-tool` as needed.
 
 ### gh #168 slice 3: `command` gains `credentials`
 

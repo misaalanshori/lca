@@ -200,16 +200,12 @@ impl ExtHost {
             |state| state,
         )
         .map_err(|err| LoadError::Link(format!("trust imports: {err}")))?;
-        // Gh #354 (ADR-0052): the `command` world's session-turn feed. It is
-        // imported by that world alone, so nothing else's `add_to_linker` would
-        // define it, and it must be defined before `instantiate_pre` validates
-        // the component. Always granted, so there is no grant to check here -
-        // the bound is the engine's (`lca_tools::MAX_TURNS`).
-        lca_ext_abi::host::command::lca::host::session_turns::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|err| LoadError::Link(format!("session-turns imports: {err}")))?;
+        // Gh #354 (ADR-0052): the `session-turns` feed is imported by the
+        // `command`, hooks, and (gh #192 P2) `tool` worlds. `Tool::add_to_linker`
+        // above already defines the one `lca:host/session-turns@0.7.0` entry for
+        // all of them, so adding the command world's copy again would register
+        // the same interface twice; the interface is always granted, and the
+        // bound is the engine's (`lca_tools::MAX_TURNS`).
         // Gh #4: the host clock, always granted like `log` (reading the clock
         // is not a consent-gated act). Imported by `hooks`, `hooks-message`
         // and `hooks-tool-result`; the hooks world's generated registration

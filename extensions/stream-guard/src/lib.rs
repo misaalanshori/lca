@@ -687,6 +687,8 @@ mod wasm_mode {
         world: "tool",
         export_macro_name: "export_guard_tool",
         with: {
+            "lca:host/session-turns@0.7.0": generate,
+            "lca:host/types@0.7.0": generate,
             "lca:host/log@0.7.0": generate,
             "lca:host/fs@0.7.0": generate,
             "lca:host/process@0.7.0": generate,
@@ -788,6 +790,7 @@ mod wasm_mode {
                 status: ToolStatus::Ok,
                 content: Some(scan_text(text)),
                 truncated: false,
+                images: Vec::new(),
                 extras: Vec::new(),
             }
         }

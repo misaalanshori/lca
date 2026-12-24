@@ -138,12 +138,19 @@ interface types {
     session-end,
   }
 
-  /// The outcome of one tool call.
+  /// One image a tool returned: its media type and raw bytes.
   ///
-  /// Images are host-side only (R5): a built-in tool (a `read` of an image
-  /// file) can return image content through the Rust `ToolResult`, but an
-  /// extension's `tool-result` here stays text. A future window could carry
-  /// image blocks.
+  /// Added on the open 0.7 line (gh #192 P2): a tool-world guest can now
+  /// return images alongside its text, and the host persists them through the
+  /// same attachment lane a built-in `read` uses.
+  record image-content {
+    /// IANA media type, e.g. `image/png`.
+    media-type: string,
+    /// The raw image bytes.
+    bytes: list<u8>,
+  }
+
+  /// The outcome of one tool call.
   record tool-result {
     /// Call this answers.
     call-id: string,
@@ -153,6 +160,9 @@ interface types {
     content: option<string>,
     /// Whether the content was truncated by the configured size limit.
     truncated: bool,
+    /// Images the tool returned, alongside `content`. Empty for text-only
+    /// results. Added on the open 0.7 line (gh #192 P2).
+    images: list<image-content>,
     /// Reserved map.
     extras: list<extra-pair>,
   }

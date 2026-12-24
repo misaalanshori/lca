@@ -91,6 +91,7 @@ impl RunGuest for CatalogComponent {
             },
             content: Some(outcome.text),
             truncated: false,
+            images: Vec::new(),
             extras: outcome
                 .extras
                 .into_iter()

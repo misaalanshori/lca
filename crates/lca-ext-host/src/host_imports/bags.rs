@@ -164,6 +164,9 @@ fn state_error(err: CapabilityError) -> lca_ext_abi::host::tool::lca::host::stat
 }
 
 impl lca_ext_abi::host::tool::lca::ext::types::Host for HostState {}
+/// The tool world's `lca:host/types` marker (gh #192 P2): `session-turns`
+/// uses the host package's message record.
+impl lca_ext_abi::host::tool::lca::host::types::Host for HostState {}
 
 /// The `session-turns` import (gh #354, ADR-0052): the conversation the command
 /// guest is running in, through the same display view the transcript reads.
@@ -213,6 +216,93 @@ impl lca_ext_abi::host::command::lca::host::session_turns::Host for HostState {
         self.cap
             .turn_identity_of_record(&record_id)
             .map(to_host_turn_identity)
+    }
+}
+
+/// The `session-turns` import for the `tool` world (gh #192 P2): added
+/// additively so `js-host` can key its `store`/`load` state by the active
+/// session id. Same always-granted contract and the same host answer as the
+/// command world's copy above; only the generated record types differ.
+impl lca_ext_abi::host::tool::lca::host::session_turns::Host for HostState {
+    fn session_id(&mut self) -> Option<String> {
+        self.cap.current_session_id()
+    }
+
+    fn get_recent_turns(
+        &mut self,
+        max_turns: u32,
+    ) -> Vec<lca_ext_abi::host::tool::lca::host::types::Message> {
+        self.cap
+            .recent_turns(max_turns)
+            .into_iter()
+            .map(to_tool_host_turn)
+            .collect()
+    }
+
+    fn current_turn(
+        &mut self,
+    ) -> Option<lca_ext_abi::host::tool::lca::host::session_turns::TurnIdentity> {
+        self.cap
+            .current_turn_identity()
+            .map(to_tool_host_turn_identity)
+    }
+
+    fn turn_at(
+        &mut self,
+        number: u32,
+    ) -> Option<lca_ext_abi::host::tool::lca::host::session_turns::TurnIdentity> {
+        self.cap
+            .turn_identity_at(number)
+            .map(to_tool_host_turn_identity)
+    }
+
+    fn turn_of_record(
+        &mut self,
+        record_id: String,
+    ) -> Option<lca_ext_abi::host::tool::lca::host::session_turns::TurnIdentity> {
+        self.cap
+            .turn_identity_of_record(&record_id)
+            .map(to_tool_host_turn_identity)
+    }
+}
+
+/// The tool world's generated turn identity (gh #192 P2).
+fn to_tool_host_turn_identity(
+    identity: lca_tools::TurnIdentity,
+) -> lca_ext_abi::host::tool::lca::host::session_turns::TurnIdentity {
+    lca_ext_abi::host::tool::lca::host::session_turns::TurnIdentity {
+        number: identity.number,
+        record_id: identity.record_id,
+    }
+}
+
+/// The tool world's generated feed message (gh #192 P2).
+fn to_tool_host_turn(
+    message: lca_tools::TurnMessage,
+) -> lca_ext_abi::host::tool::lca::host::types::Message {
+    use lca_ext_abi::host::tool::lca::host::types as host_types;
+    use lca_ext_abi::host::tool::lca::host::types::MessageRole as host_role;
+    host_types::Message {
+        role: match message.role {
+            lca_protocol::MessageRole::System => host_role::System,
+            lca_protocol::MessageRole::User => host_role::User,
+            lca_protocol::MessageRole::Assistant => host_role::Assistant,
+            lca_protocol::MessageRole::Tool => host_role::Tool,
+        },
+        content: message.text,
+        tool_calls: message
+            .tool_calls
+            .into_iter()
+            .map(|call| host_types::ToolCall {
+                call_id: call.call_id,
+                name: call.name,
+                arguments: call.arguments,
+                parent: call.parent_call_id,
+                extras: Vec::new(),
+            })
+            .collect(),
+        tool_call_id: message.tool_call_id,
+        extras: Vec::new(),
     }
 }
 

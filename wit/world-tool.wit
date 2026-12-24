@@ -13,6 +13,10 @@ world tool {
   import lca:host/process@0.7.0;
   import lca:host/pty@0.7.0;
   import lca:host/ui-dialogs@0.7.0;
+  // Gh #192 P2: the active session's id for session-keyed script state
+  // (`store`/`load` in the extension's own `state` bag). Always granted like
+  // the rest of `session-turns`; additive for old guests.
+  import lca:host/session-turns@0.7.0;
   // Added pre-freeze (gh #77): an import is satisfied by the host
   // whether the guest uses it or not, so single-tool guests built
   // before it keep linking - only the exports below are the

@@ -14,6 +14,8 @@ pub mod tool_world {
         world: "tool",
         export_macro_name: "export_webkanban_tool",
         with: {
+            "lca:host/session-turns@0.7.0": generate,
+            "lca:host/types@0.7.0": generate,
             "lca:host/log@0.7.0": generate,
             "lca:host/resources@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
@@ -81,6 +83,7 @@ pub mod tool_world {
                 status: ToolStatus::Error,
                 content: Some(content),
                 truncated: false,
+                images: Vec::new(),
                 extras: Vec::new(),
             };
             let action = match crate::board::parse_kanban_args(&call.arguments) {
@@ -93,6 +96,7 @@ pub mod tool_world {
                     status: ToolStatus::Ok,
                     content: Some(report),
                     truncated: false,
+                    images: Vec::new(),
                     extras: Vec::new(),
                 },
                 Err(reason) => fail(reason),
