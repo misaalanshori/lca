@@ -11,6 +11,7 @@ mod common;
 
 use common::*;
 use std::path::Path;
+#[cfg(unix)]
 use std::time::Duration;
 
 const SKILL_MARKER: &str = "PACKAGED-SKILL-MARKER-677";
