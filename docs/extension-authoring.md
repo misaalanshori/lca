@@ -1354,7 +1354,8 @@ directory, git-URL or object plugin sources, non-GitHub forges, user-global
 
 The `batch` extension is the worked example of a `tool`-world guest that
 orchestrates other tools through the host (option (b) of the codemode issue;
-the JS runtime remains option (a) / #192):
+the JS runtime remains option (a) / #192, designed in
+[ADR-0060](adr/0060-sandboxed-javascript-extension.md) and not yet built):
 
 ```toml
 name = "batch"

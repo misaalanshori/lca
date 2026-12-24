@@ -254,7 +254,8 @@ moved. Nothing was built in this cycle (gh #660 also forbids a mutation sweep).
 
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
-| Embedded QuickJS for codemode scripts and on-the-fly JS tools | absent | no QuickJS dependency or `extensions/js-host` | a new extension crate (a major decision, not a gap to close in passing) |
+| Design: engine choice, double-sandbox boundary, script->tool ABI, dynamic loader surface, risk register and phased plan | design | `docs/adr/0060-sandboxed-javascript-extension.md` (proposed); measured `/tmp` probes: QuickJS via rquickjs 0.15 builds wasm32-wasip2 cleanly (746,225 B with WIT closure, load 1693 ms/call 4 ms/fuel 2,695,863), Boa 0.22 builds cleanly (4,096,610 B, load 3899 ms/call 7 ms/fuel 3,201,145); both closure-call `lca:host/state` under ExtHost | owner sign-off on pinned WASI SDK 24 (or Boa fallback), global script path, consent copy and image ABI; implementation is a later brief |
+| Implementation: P0 pinned-engine fixture, P1 pure VM, P2 codemode tool + nested dispatch/budget, P3 dynamic loader + trust + commands/hooks, P4 optional parity | absent | no `extensions/js-host`, no QuickJS/rquickjs dependency, no ABI changes | P0-P3 as sequenced in ADR-0060 (each phase carries its guard rows); P4 only if the owner asks |
 
 ## #171 — dynamic CLI subcommand delegation
 
@@ -378,8 +379,7 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
   anchor, budget, trash), #397's wizard/settings half (wizards, cycles, tri-state,
   navigation memory, optimistic render), #407's dialog half (questionnaire,
   modal editor, shared shell, RPC bridge, draft rule), #409's plan mode.
-- **Genuinely untouched**: #192 (no script engine; #54's deterministic `batch`
-  slice landed as option (b), and its JS runtime remains option (a) / #192), #168/#364 (the two
+- **Design-only**: #192 has ADR-0060 (proposed) and measured engine probes; no script engine or `extensions/js-host` is built yet (#54's deterministic `batch` slice landed as option (b), and its JS runtime remains option (a) / #192), #168/#364 (the two
   browser extensions), #395's hinge panel. #171 is
   closed: CLI delegation slices 1-6 landed - `lca <extension>.<command>`
   resolves through the registry's command table, a `cli`-world extension runs
@@ -457,6 +457,8 @@ Named not this slice: local timezones (UTC only), a configurable notice format, 
    multi-fetch result relay) and #407 has no rows left.
 
 Deliberately **not** next: the fleet capsules (#409) and the script engine
-(#192; #54 slice 1, the deterministic `batch` tool, shipped). Both need a design decision and a new subsystem, not a slice of an
-existing one; starting either before the two above would repeat the pattern
-this cycle exists to stop — a brief aimed at text rather than at the tree.
+(#192; #54 slice 1, the deterministic `batch` tool, shipped; ADR-0060 is the
+proposed design, and implementation is a later brief). Both need an owner
+decision and a new subsystem, not a slice of an existing one; starting either
+before the two above would repeat the pattern this cycle exists to stop — a
+brief aimed at text rather than at the tree.
