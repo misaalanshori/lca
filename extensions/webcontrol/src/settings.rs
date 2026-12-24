@@ -70,22 +70,36 @@ impl Settings {
     }
 }
 
+/// Decode one persisted settings document; absence gives defaults.
+///
+/// A corrupt document is an error rather than a silent fallback, because
+/// falling back to `auth_enabled = false` would open an authenticated mirror.
+pub fn decode_settings(bytes: Option<&[u8]>) -> Result<Settings, String> {
+    let Some(bytes) = bytes else {
+        return Ok(Settings::default());
+    };
+    serde_json::from_slice(bytes)
+        .map_err(|err| format!("webcontrol settings in state are corrupt: {err}"))
+}
+
+/// Encode settings as the one JSON document stored in the state bag.
+pub fn encode_settings(settings: &Settings) -> Result<Vec<u8>, String> {
+    serde_json::to_vec(settings)
+        .map_err(|err| format!("could not encode webcontrol settings: {err}"))
+}
+
 /// Load settings from the extension's state bag; absence gives defaults.
 ///
 /// A corrupt document is an error rather than a silent fallback, because
 /// falling back to `auth_enabled = false` would open an authenticated mirror.
 pub fn load_settings(host: &dyn Backend) -> Result<Settings, String> {
-    let Some(bytes) = host.state_read(SETTINGS_KEY)? else {
-        return Ok(Settings::default());
-    };
-    serde_json::from_slice(&bytes)
-        .map_err(|err| format!("webcontrol settings in state are corrupt: {err}"))
+    let bytes = host.state_read(SETTINGS_KEY)?;
+    decode_settings(bytes.as_deref())
 }
 
 /// Persist settings into the extension's state bag as one JSON value.
 pub fn save_settings(host: &dyn Backend, settings: &Settings) -> Result<(), String> {
-    let bytes = serde_json::to_vec(settings)
-        .map_err(|err| format!("could not encode webcontrol settings: {err}"))?;
+    let bytes = encode_settings(settings)?;
     host.state_write(SETTINGS_KEY, &bytes)
 }
 

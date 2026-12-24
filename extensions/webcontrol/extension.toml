@@ -1,8 +1,8 @@
 name = "webcontrol"
 version = "0.1.0"
 abi = "0.7"
-worlds = ["serve-http"]
-description = "Browser mirror of the session screen with a Termux-style key bar, persisted settings, server-side view-only and optional password auth."
+worlds = ["serve-http", "command"]
+description = "Browser mirror of the session screen with a Termux-style key bar, persisted settings, server-side view-only, optional password auth and a /webcontrol.settings command."
 license = "Apache-2.0"
 
 [capabilities.serve-http]

@@ -380,7 +380,7 @@ Grants read and write access to one namespace in the credential store. The names
 namespace = "example-provider"
 ```
 
-Import interface: `lca:host/credentials`. Get, set, and delete functions taking a key within the namespace. Imported by the `provider` world and (additively, since gh #168 slice 2) the `serve-http` world; the manifest grant is what opens it in either world.
+Import interface: `lca:host/credentials`. Get, set, and delete functions taking a key within the namespace. Imported by the `provider` world, (additively, since gh #168 slice 2) the `serve-http` world, and (additively, since gh #168 slice 3) the `command` world; the manifest grant is what opens it in any world.
 
 The store prefers the platform keychain where one exists and falls back to a file with owner-only permissions. The extension cannot tell which backend is in use and cannot choose.
 

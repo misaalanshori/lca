@@ -1,9 +1,12 @@
-//! Browser mirror of the session screen over `serve-http` (gh #168).
+//! Browser mirror of the session screen over `serve-http` and the
+//! `/webcontrol.settings` command over host dialogs (gh #168).
 //!
-//! One extension serves one world plus four host imports:
+//! One extension serves two worlds plus the shared host imports:
 //!
 //! - `serve-http`: the host listener calls in for the embedded page, the
 //!   polled frame JSON, and the key POST endpoint.
+//! - `command`: `/webcontrol.settings` shows and changes the persisted
+//!   settings through host dialogs; it never asks for a password in the TUI.
 //! - `screen`: the host capability import the page's frame and keys read and
 //!   write through; the extension itself binds no socket and holds no frame
 //!   state, so a session switch or reload lands on the next poll.
@@ -25,6 +28,7 @@
 #![deny(unsafe_code)]
 
 pub mod assets;
+pub mod command;
 pub mod http;
 pub mod settings;
 

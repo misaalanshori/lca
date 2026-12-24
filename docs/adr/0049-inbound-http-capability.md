@@ -308,3 +308,19 @@ the existing Mode A contract and with no new capability or WIT version line:
 - **Still deferred, unchanged:** WebSocket bridging, wterm bundling, TLS/remote
   exposure, the in-TUI `/webcontrol.settings` modal (`ui` + `command` worlds),
   and a root dashboard.
+
+## Addendum (2026-12-24, gh #168 slice 3)
+
+The in-TUI settings path landed as a `command`-world slash command
+(`/webcontrol.settings`), not a `ui`-world modal: it needs no new region or
+native binding, and the command declares `extras["dialogs"] = "true"` so the
+interface runs it off the loop thread where `lca:host/ui-dialogs.select` is
+allowed. The `command` world gains the additive `lca:host/credentials` import
+(same namespace rule and consent as the other worlds), letting the command
+check whether a password is stored and delete the browser session token when it
+turns auth off. It never asks for a password because dialog input echoes;
+username/password setup stays on the web page. The capability list does not
+change (`serve-http`, `command`, `screen`, `credentials` on the manifest; no
+`ui` grant, no new listener authority). Still deferred, unchanged: WebSocket
+bridging, wterm bundling, TLS/remote exposure, TUI output tee, port/bind
+settings, and a root dashboard.

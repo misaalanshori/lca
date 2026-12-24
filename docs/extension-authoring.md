@@ -628,9 +628,12 @@ On the stdio transport, the reader takes the first message that carries the requ
 
 The `command` world adds a slash command. It imports the two capabilities a command
 needs to *do* something with the session - `lca:host/completion` (one-shot model calls)
-and `lca:host/fs` (scoped files) - plus `lca:host/session-turns` (see below). All three
-are imports: the host satisfies them, and the manifest's grants are what raise
-`completion`/`fs` from their denied default.
+and `lca:host/fs` (scoped files) - plus `lca:host/session-turns` (see below),
+`lca:host/state`, `lca:host/net`, `lca:host/session-control`, `lca:host/credentials`
+(additively, since gh #168 slice 3) and `lca:host/ui-dialogs`. All are imports: the
+host satisfies them, and the manifest's grants are what raise `completion`/`fs`,
+`net` and `credentials` from their denied default; `state`/`session-turns` are always
+granted and an ungranted `credentials` call is a recorded `not-granted` refusal.
 
 The spec function returns a name, an
 argument hint, and a **typed** completion - `none`, `file`, or `candidates(list<string>)`
@@ -1075,7 +1078,7 @@ One switch, one `/reload` or one exit bumps the counter, so **every** lease take
 
 Interaction arrives through the `interaction` export of the same `ui` world (it is not a world of its own): keys, submissions, and dismissals as before, plus mouse - `click-widget(id)` for a declared button, `click(col, row)` relative to the region's content origin, and `scroll(+1/-1)` for the wheel. Clicks map on the modal and panel regions; the footer and status-line regions stay display-only (their rows pack native and extension statuses together, so a cell cannot name one owner). Input of every kind goes to the first extension registered for the region.
 
-For questions, do not build a modal: call `lca:host/ui-dialogs` (`confirm`, `select`, `input`, `editor` for several lines of text, `notify`, and `questionnaire` for several questions at once) from a tool or a hook and the host asks on its native chrome. A **command** that needs a dialog declares it in its spec's extras (`extras = [("dialogs", "true")]`, read from `command-spec.spec.extras`): the interface then invokes that command on a worker thread (so the loop can answer the modal) and applies the returned plan when it lands. A command without the flag stays on the interface thread, where `ui-dialogs` is refused by design. No capability grant is needed - each question is its own consent, answered on host chrome the extension cannot forge. `render`, `interaction`, and command `invoke` run on the interface thread, so a dialog there is refused with a message instead of deadlocking; ask from tools and hooks. Headless answers the denied values (`false`/`None`, notify dropped) without asking
+For questions, do not build a modal: call `lca:host/ui-dialogs` (`confirm`, `select`, `input`, `editor` for several lines of text, `notify`, and `questionnaire` for several questions at once) from a tool or a hook and the host asks on its native chrome. A **command** that needs a dialog declares it in its spec's extras (`extras = [("dialogs", "true")]`, read from `command-spec.spec.extras`): the interface then invokes that command on a worker thread (so the loop can answer the modal) and applies the returned plan when it lands. A command without the flag stays on the interface thread, where `ui-dialogs` is refused by design. No capability grant is needed - each question is its own consent, answered on host chrome the extension cannot forge. `render`, `interaction`, and command `invoke` run on the interface thread, so a dialog there is refused with a message instead of deadlocking; ask from tools and hooks. Dialog input echoes, so a command must not ask for a password; `/webcontrol.settings` uses a plain `select` and points password changes at the web page. Headless answers the denied values (`false`/`None`, notify dropped) without asking
 - except in `--mode rpc`, where a question crosses as an `extension_ui_request`
 record and the client's answer comes back on stdin, so an editor plugin can
 answer with its own pickers (the contract is in

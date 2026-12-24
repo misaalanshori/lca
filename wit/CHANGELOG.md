@@ -2,7 +2,8 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #667 (below) adds the
+The interface changes on this line, newest first: gh #168 slice 3 (below)
+adds the `credentials` import to the `command` world, gh #667 (below) adds the
 `turn-identity` record and `current-turn`/`turn-at`/`turn-of-record` to
 `lca:host/session-turns`, gh #168 slice 2 (below) adds
 `state`, `credentials` and `clock` imports to the `serve-http` world, gh #171 slice 6 (below) adds
@@ -30,6 +31,33 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #168 slice 3: `command` gains `credentials`
+
+`wit/world-command.wit` adds one additive import:
+
+```wit
+world command {
+  import lca:host/credentials@0.7.0;
+  // ...the existing ui-dialogs, session-turns, completion, fs, state,
+  // net and session-control imports stay unchanged
+  export command-spec;
+  export invoke;
+}
+```
+
+The interface is already registered for the tool, provider and serve-http
+worlds, and the manifest's `[capabilities.credentials]` grant with `namespace`
+equal to the extension name still gates every call, so an import is
+host-satisfied whether or not an artifact names it. Every component built
+against `@0.7.0` keeps loading and nothing a guest exports moved; a guest that
+wants the import maps `"lca:host/credentials@0.7.0": generate` in its command
+world's `wit_bindgen::generate!` block and rebuilds. `webcontrol` uses it for
+`/webcontrol.settings` (checking whether a password is stored and discarding
+the browser session token when the TUI turns auth off). The line stays 0.7, so
+`lca 0.7.x` keeps shipping `abi 0.7`. `docs/abi-versioning.md`,
+`docs/capabilities.md`, `docs/extension-authoring.md` and `docs/usage.md`
+carry the contract.
 
 ### gh #667: active-branch turn identity on `lca:host/session-turns`
 

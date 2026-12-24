@@ -118,3 +118,104 @@ mod serve_http_world {
 
     export_webcontrol_http!(WebcontrolHttp);
 }
+
+/// The command world (gh #168 slice 3): `/webcontrol.settings` over host
+/// dialogs, sharing the same state/credentials path as the HTTP toolbar.
+#[allow(unsafe_code)] // generated wit-bindgen export shims (see crate docs)
+mod command_world {
+    wit_bindgen::generate!({
+        path: "../../wit",
+        world: "command",
+        export_macro_name: "export_webcontrol_command",
+        with: {
+            "lca:host/ui-dialogs@0.7.0": generate,
+            "lca:host/session-turns@0.7.0": generate,
+            "lca:host/types@0.7.0": generate,
+            "lca:host/completion@0.7.0": generate,
+            "lca:host/fs@0.7.0": generate,
+            "lca:host/state@0.7.0": generate,
+            "lca:host/session-control@0.7.0": generate,
+            "lca:host/net@0.7.0": generate,
+            "lca:host/credentials@0.7.0": generate,
+        },
+    });
+
+    use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};
+    use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};
+    use lca::ext::types::ExtraPair;
+    use lca::host::{credentials, state, ui_dialogs};
+
+    use crate::command::{CommandDialogs, CommandHost};
+
+    fn state_error(err: state::Error) -> String {
+        match err {
+            state::Error::Invalid(detail) => format!("state invalid: {detail}"),
+            state::Error::Permission(detail) => format!("state permission: {detail}"),
+            state::Error::Io(detail) => format!("state io: {detail}"),
+        }
+    }
+
+    fn credentials_error(err: credentials::Error) -> String {
+        match err {
+            credentials::Error::Permission(detail) => format!("credentials permission: {detail}"),
+            credentials::Error::NotGranted(detail) => format!("credentials not granted: {detail}"),
+            credentials::Error::Io(detail) => format!("credentials io: {detail}"),
+            credentials::Error::Invalid(detail) => format!("credentials invalid: {detail}"),
+        }
+    }
+
+    struct WasmCommandHost;
+
+    impl CommandHost for WasmCommandHost {
+        fn state_read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+            Ok(state::read(key))
+        }
+
+        fn state_write(&self, key: &str, value: &[u8]) -> Result<(), String> {
+            state::write(key, value).map_err(state_error)
+        }
+
+        fn credential_get(&self, key: &str) -> Option<String> {
+            credentials::get(key)
+        }
+
+        fn credential_delete(&self, key: &str) -> Result<(), String> {
+            credentials::delete(key).map_err(credentials_error)
+        }
+    }
+
+    struct WasmDialogs;
+
+    impl CommandDialogs for WasmDialogs {
+        fn select(&mut self, title: &str, options: &[String]) -> Result<Option<String>, String> {
+            ui_dialogs::select(title, options)
+        }
+    }
+
+    /// The command world's exports.
+    pub struct WebcontrolCommand;
+
+    impl SpecGuest for WebcontrolCommand {
+        fn get_spec() -> Spec {
+            Spec {
+                name: crate::command::COMMAND_NAME.to_string(),
+                hint: crate::command::COMMAND_HINT.to_string(),
+                completion: Completion::None,
+                extras: vec![ExtraPair {
+                    key: "dialogs".to_string(),
+                    value: "true".to_string(),
+                }],
+            }
+        }
+    }
+
+    impl InvokeGuest for WebcontrolCommand {
+        fn run(argument: String) -> Vec<Effect> {
+            let mut dialogs = WasmDialogs;
+            let text = crate::command::run(&WasmCommandHost, &mut dialogs, &argument);
+            vec![Effect::ShowWidget(text)]
+        }
+    }
+
+    export_webcontrol_command!(WebcontrolCommand);
+}

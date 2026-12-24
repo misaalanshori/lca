@@ -845,6 +845,8 @@ mod wasm_mode {
                 "lca:host/state@0.7.0": generate,
                 "lca:host/session-control@0.7.0": generate,
                 "lca:host/net@0.7.0": generate,
+                // Gh #168 slice 3: the command world's additive credentials import.
+                "lca:host/credentials@0.7.0": generate,
             },
         });
 

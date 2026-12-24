@@ -6,6 +6,41 @@ Dates are UTC.
 
 ## [Unreleased]
 
+### Added
+- **Containerization guide and explicit npm/Nix positions** (gh #85). New
+  `docs/containerization.md` explains LCA's single static Rust binary, shows a
+  minimal multi-stage Dockerfile that runs `install.sh` and its mandatory
+  `artifacts.sha256` verification before copying only the binary, documents
+  mounting the workspace and `~/.lca` data home as volumes, passing API keys by
+  environment or mounted secret files (never baked into layers), and the
+  headless/`-p`/`--mode json`/ACP vs TTY-only TUI notes. It states the owner's
+  positions explicitly: npm is declined (a Node wrapper opposes the static
+  binary design), and Nix packaging is declined upstream / community-driven
+  with no upstream support claim. Linked from `README.md` and
+  `docs/installation.md`; pinned by
+  `the_containerization_guide_documents_the_static_binary_and_the_nix_position`.
+- **In-TUI `/webcontrol.settings` command over host dialogs** (gh #168 slice
+  3). `extensions/webcontrol` now also exports the `command` world with one
+  command leaf `settings` (registered `webcontrol.settings`), declaring
+  `extras["dialogs"] = "true"` so the interface runs it on the worker thread.
+  The `command` world gains the additive `lca:host/credentials` import
+  (host-satisfied, gated by the existing manifest namespace grant). The command
+  shows a summary (view-only, auth, username, whether a password is stored),
+  toggles `view_only` through the same state path as `POST /settings` so the
+  page and the next guest instance agree and the server-side view-only gate
+  follows, and offers turning auth off for the local user (discarding the
+  browser session token). It never prompts for a password - dialog input echoes,
+  so username/password setup stays on the web page and the copy says so when no
+  password is stored. No new capability grant (`serve-http`, `screen`,
+  `credentials` stay the manifest's list). The `webcontrol` fixture and every
+  command-world fixture are rebuilt; `fixture_current` pins stay in band.
+  Pinned by
+  `the_webcontrol_settings_command_shows_and_toggles_view_only_through_host_dialogs`
+  and `the_webcontrol_settings_command_never_prompts_for_a_password`; docs:
+  `docs/usage.md`, `docs/backlog-state.md`, `docs/capabilities.md`,
+  `docs/extension-authoring.md`, `docs/abi-versioning.md`, `wit/CHANGELOG.md`,
+  ADR-0049 addendum.
+
 ### Fixed
 - **Tool-result credentials are redacted at the session write boundary and in
   exports, through one shared pattern engine** (gh #159, QA-020 / FR-SESS-7).

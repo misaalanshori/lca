@@ -1175,10 +1175,11 @@ so it is git-trackable and shared by every session in that folder.
 Install the `webcontrol` extension (`lca ext install webcontrol`, or a
 project-local `.lca/extensions/webcontrol/`) to mirror the live session screen
 in a browser tab and drive it through a Termux-style extra-keys bar. The
-manifest declares `serve-http`, `screen` and `credentials` (its own `webcontrol`
-namespace); no `fs`, `net`, `process` or `pty`. Non-secret settings live in the
-extension's `state` bag under one `settings` JSON key; the phone-side password
-is stored only as a salted SHA-256 record in its credentials namespace.
+manifest declares `serve-http`, `command`, `screen` and `credentials` (its own
+`webcontrol` namespace); no `fs`, `net`, `process` or `pty`. Non-secret settings
+live in the extension's `state` bag under one `settings` JSON key; the
+phone-side password is stored only as a salted SHA-256 record in its
+credentials namespace.
 
 - **Open the mounted URL.** When the extension is enabled in an interactive
   session - at launch, by `/ext` enable, or by installing it from the
@@ -1218,6 +1219,17 @@ is stored only as a salted SHA-256 record in its credentials namespace.
   same input path physical keys take. Typing on the page's keyboard works too.
   Keys reach permission and trust prompts, so the screen capability consent
   names both reading the screen and sending keys.
+- **In-TUI settings (`/webcontrol.settings`).** The extension also exports the
+  `command` world, so the slash command `/webcontrol.settings` opens a
+  host-dialog picker showing the current summary: view-only on/off, auth on/off, the configured username and
+  whether a password is stored. The picker toggles `view_only` through the same
+  state/credentials path as the web toolbar, so the page and the next guest
+  instance agree and the server-side view-only gate follows immediately. When
+  auth is enabled it also offers turning auth off for the local user and
+  discards the browser session token; enabling auth, changing the username or
+  setting the password stays on the web page. The TUI never asks for a password
+  because dialog input echoes; every dialog here is a plain `select` and the
+  summary says so when no password is stored.
 - **Server-side view only.** Turning view-only on makes `POST key` answer
   `403` JSON with an error naming `view_only`; the page checkbox merely asks the
   server to flip the persisted setting, so a stale tab or crafted POST cannot
@@ -1254,9 +1266,8 @@ is stored only as a salted SHA-256 record in its credentials namespace.
   are 401 (or 302 to `login` for `/`). Unknown routes are `404` and wrong
   methods on known routes are `405`.
 - **Not this slice.** WebSocket/SSE streaming, bundling wterm, port/bind
-  settings (the host gateway owns loopback and the 8080-8089 fallback), the
-  in-TUI `/webcontrol.settings` modal (needs the `ui` + `command` worlds and a
-  modal region/native bindings), TUI output tee and remote/TLS exposure.
+  settings (the host gateway owns loopback and the 8080-8089 fallback), TUI
+  output tee and remote/TLS exposure.
 
 ## Ingest Claude Code plugins
 

@@ -8,13 +8,17 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 
-use lca_ext_abi::ExtensionDispatch as _;
+use lca_ext_abi::{ExtensionDispatch as _, World};
 use lca_ext_host::{ExtHost, ExtensionLimits, HostEnvironment};
-use lca_permissions::{Decision, GrantStore, PermissionPrompt, ProposalDiff, ScopeRoots};
+use lca_permissions::{
+    Answer, Decision, DialogPrompt, GrantStore, PermissionPrompt, ProposalDiff, Question,
+    ScopeRoots, SharedDialogs,
+};
 use lca_protocol::CapabilityError;
 use lca_protocol::http::HttpRequest;
 use lca_tools::{CapabilityGrants, ScreenSnapshot, ScreenSource, SharedScreen};
@@ -62,10 +66,66 @@ impl ScreenSource for SeededScreen {
     }
 }
 
+#[derive(Debug, Default)]
+struct DialogCalls {
+    selects: Vec<(String, Vec<String>)>,
+    confirms: Vec<(String, String)>,
+    inputs: Vec<String>,
+    editors: Vec<String>,
+    questionnaires: Vec<String>,
+}
+
+struct ScriptedDialogs {
+    picks: VecDeque<Option<String>>,
+    calls: Arc<Mutex<DialogCalls>>,
+}
+
+impl DialogPrompt for ScriptedDialogs {
+    fn confirm(&mut self, title: &str, message: &str) -> bool {
+        self.calls
+            .lock()
+            .unwrap()
+            .confirms
+            .push((title.to_string(), message.to_string()));
+        false
+    }
+
+    fn select(&mut self, title: &str, options: &[String]) -> Option<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .selects
+            .push((title.to_string(), options.to_vec()));
+        self.picks.pop_front().flatten()
+    }
+
+    fn input(&mut self, label: &str, _placeholder: Option<&str>) -> Option<String> {
+        self.calls.lock().unwrap().inputs.push(label.to_string());
+        None
+    }
+
+    fn notify(&mut self, _message: &str, _level: &str) {}
+
+    fn editor(&mut self, title: &str, _prefill: Option<&str>) -> Option<String> {
+        self.calls.lock().unwrap().editors.push(title.to_string());
+        None
+    }
+
+    fn questionnaire(&mut self, title: &str, _questions: &[Question]) -> Option<Vec<Answer>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .questionnaires
+            .push(title.to_string());
+        None
+    }
+}
+
 struct Sandbox {
     workspace: std::path::PathBuf,
     roots: ScopeRoots,
     store: Arc<Mutex<GrantStore>>,
+    dialogs: SharedDialogs,
 }
 
 fn sandbox(tag: &str) -> Sandbox {
@@ -95,6 +155,7 @@ fn sandbox(tag: &str) -> Sandbox {
         workspace,
         roots,
         store,
+        dialogs: SharedDialogs::default(),
     }
 }
 
@@ -106,8 +167,17 @@ impl Sandbox {
             grant_store: self.store.clone(),
             project: self.workspace.clone(),
             proposals: None,
-            dialogs: lca_permissions::SharedDialogs::default(),
+            dialogs: self.dialogs.clone(),
         })
+    }
+
+    fn script_dialogs(&self, picks: Vec<Option<String>>) -> Arc<Mutex<DialogCalls>> {
+        let calls = Arc::new(Mutex::new(DialogCalls::default()));
+        self.dialogs.set(Arc::new(Mutex::new(ScriptedDialogs {
+            picks: picks.into(),
+            calls: calls.clone(),
+        })));
+        calls
     }
 
     fn cap(&self, grants: CapabilityGrants) -> Arc<lca_tools::Capabilities> {
@@ -219,6 +289,19 @@ fn response_json(response: &str) -> serde_json::Value {
         .map(|(_, body)| body)
         .expect("response has header/body separator");
     serde_json::from_str(body).unwrap_or_else(|err| panic!("JSON body ({err}): {response}"))
+}
+
+fn command_text(handle: &lca_ext_host::WasmExtension, argument: &str) -> String {
+    handle
+        .invoke_command("settings", argument)
+        .expect("the settings command answers")
+        .into_iter()
+        .filter_map(|effect| match effect {
+            lca_protocol::CommandEffect::ShowWidget(text) => Some(text),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn manifest_without_section(section: &str) -> String {
@@ -699,4 +782,212 @@ fn the_gateway_round_trip_persists_settings_refuses_view_only_keys_and_passes_th
     assert_eq!(response_status(&key), 200, "{key}");
     assert_eq!(seeded2.keys(), vec!["x"]);
     listener.stop();
+}
+
+// Verifies: gh #168 slice 3 - /webcontrol.settings declares the dialogs extra,
+// shows the summary, toggles view-only through a scripted host select, and
+// persists through the same state/credentials path the HTTP toolbar uses so a
+// fresh guest's GET /settings agrees and its server-side view-only gate refuses
+// key POSTs.
+#[test]
+fn the_webcontrol_settings_command_shows_and_toggles_view_only_through_host_dialogs() {
+    let sb = sandbox("settings-toggle");
+    let calls = sb.script_dialogs(vec![Some(webcontrol::command::VIEW_ONLY_ON.to_string())]);
+    let handle = sb.load(MANIFEST);
+    assert!(handle.worlds().contains(&World::Command));
+    let spec = handle.command_specs().expect("spec").remove(0);
+    assert_eq!(spec.name, "settings");
+    assert_eq!(spec.hint, "");
+    assert_eq!(spec.extras.get("dialogs").map(String::as_str), Some("true"));
+
+    let text = command_text(&handle, "");
+    assert!(text.contains("view-only: on"), "{text}");
+    assert!(text.contains("auth: off"), "{text}");
+    assert!(text.contains("username: (none)"), "{text}");
+    assert!(text.contains("password: not stored"), "{text}");
+    assert!(text.contains("view-only is now on"), "{text}");
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.selects.len(), 1, "one host picker");
+        assert_eq!(
+            calls.selects[0].0,
+            "webcontrol settings — view-only off, auth off, username (none), password not stored"
+        );
+        assert!(
+            calls.selects[0]
+                .1
+                .contains(&webcontrol::command::VIEW_ONLY_ON.to_string()),
+            "options: {:?}",
+            calls.selects[0].1
+        );
+        assert!(calls.inputs.is_empty() && calls.editors.is_empty());
+        assert!(calls.confirms.is_empty() && calls.questionnaires.is_empty());
+    }
+
+    let state_file = sb.roots.state_dir.join("state/webcontrol/settings");
+    let state_text = std::fs::read_to_string(&state_file).expect("settings state file");
+    assert!(state_text.contains("\"view_only\":true"), "{state_text}");
+
+    let fresh = sb.load(MANIFEST);
+    let seeded = SeededScreen::with(ScreenSnapshot {
+        cols: 80,
+        rows: 1,
+        lines: vec!["ready".to_string()],
+    });
+    let source: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(SharedScreen(seeded.clone() as Arc<dyn ScreenSource>));
+    fresh.set_screen_source(&source);
+    let mount = fresh.serve_http_mount("sess-settings").expect("mounted");
+    let got = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-settings/webcontrol/",
+            HttpRequest {
+                method: "GET".to_string(),
+                path: "/settings".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+        )
+        .expect("handler answers");
+    assert_eq!(got.status, 200);
+    let value: serde_json::Value = serde_json::from_slice(&got.body).expect("settings JSON");
+    assert_eq!(value["view_only"], true, "{value}");
+    let key = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-settings/webcontrol/",
+            HttpRequest {
+                method: "POST".to_string(),
+                path: "/key".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: br#"{"data":"x"}"#.to_vec(),
+            },
+        )
+        .expect("handler answers");
+    assert_eq!(key.status, 403);
+    assert!(
+        String::from_utf8_lossy(&key.body).contains("view_only"),
+        "refusal names view_only"
+    );
+    assert!(seeded.keys().is_empty(), "no key reached the screen seam");
+}
+
+// Verifies: gh #168 slice 3 - /webcontrol.settings never asks for a password
+// (scripted host dialogs see no input/editor/questionnaire/confirm), the copy
+// is honest when no password is stored, and an enabled auth can be turned off
+// from the local TUI while the stored password hash remains and the browser
+// session token is discarded.
+#[test]
+fn the_webcontrol_settings_command_never_prompts_for_a_password() {
+    let sb = sandbox("settings-no-password");
+    let calls = sb.script_dialogs(vec![None, Some(webcontrol::command::AUTH_OFF.to_string())]);
+    let handle = sb.load(MANIFEST);
+
+    let first = command_text(&handle, "");
+    assert!(first.contains("auth: off"), "{first}");
+    assert!(first.contains("password: not stored"), "{first}");
+    assert!(
+        first.contains("no password is stored yet")
+            && first.contains("web page")
+            && first.contains("never asks for a password"),
+        "honest no-password copy: {first}"
+    );
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.selects.len(), 1);
+        assert!(
+            calls.inputs.is_empty()
+                && calls.editors.is_empty()
+                && calls.confirms.is_empty()
+                && calls.questionnaires.is_empty(),
+            "only a select may be used: {calls:?}"
+        );
+    }
+
+    let seeded = SeededScreen::with(ScreenSnapshot {
+        cols: 80,
+        rows: 1,
+        lines: vec!["ready".to_string()],
+    });
+    let source: Arc<dyn std::any::Any + Send + Sync> =
+        Arc::new(SharedScreen(seeded as Arc<dyn ScreenSource>));
+    handle.set_screen_source(&source);
+    let mount = handle.serve_http_mount("sess-auth").expect("mounted");
+    let configured = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-auth/webcontrol/",
+            HttpRequest {
+                method: "POST".to_string(),
+                path: "/settings".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: br#"{"username":"alice","password":"secret","auth_enabled":true}"#.to_vec(),
+            },
+        )
+        .expect("handler answers");
+    assert_eq!(configured.status, 200);
+    let login = mount
+        .answer(
+            "http://127.0.0.1:8080/sess-auth/webcontrol/",
+            HttpRequest {
+                method: "POST".to_string(),
+                path: "/login".to_string(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: br#"{"username":"alice","password":"secret"}"#.to_vec(),
+            },
+        )
+        .expect("handler answers");
+    assert_eq!(login.status, 200);
+    let creds_file = sb.roots.state_dir.join("credentials/webcontrol.json");
+    let before = std::fs::read_to_string(&creds_file).expect("credentials file");
+    assert!(before.contains("session_token"), "{before}");
+
+    let second = command_text(&handle, "");
+    assert!(second.contains("username: alice"), "{second}");
+    assert!(second.contains("password: stored"), "{second}");
+    assert!(second.contains("authentication is now off"), "{second}");
+    assert!(second.contains("auth: off"), "{second}");
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.selects.len(), 2);
+        assert!(
+            calls.selects[1]
+                .0
+                .contains("auth on, username alice, password stored"),
+            "picker title shows the pre-change summary: {}",
+            calls.selects[1].0
+        );
+        assert!(
+            calls.selects[1]
+                .1
+                .contains(&webcontrol::command::AUTH_OFF.to_string()),
+            "second picker offers auth off: {:?}",
+            calls.selects[1].1
+        );
+        assert!(
+            calls.inputs.is_empty()
+                && calls.editors.is_empty()
+                && calls.confirms.is_empty()
+                && calls.questionnaires.is_empty(),
+            "only a select may be used: {calls:?}"
+        );
+    }
+
+    let state_file = sb.roots.state_dir.join("state/webcontrol/settings");
+    let state_text = std::fs::read_to_string(&state_file).expect("settings state file");
+    assert!(
+        state_text.contains("\"auth_enabled\":false"),
+        "{state_text}"
+    );
+    let after = std::fs::read_to_string(&creds_file).expect("credentials file");
+    assert!(
+        !after.contains("session_token"),
+        "session token gone: {after}"
+    );
+    assert!(
+        after.contains("password_hash"),
+        "password hash stays: {after}"
+    );
 }

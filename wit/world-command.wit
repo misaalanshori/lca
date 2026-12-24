@@ -40,6 +40,11 @@ world command {
   // import whether or not the guest calls it (the grant gates each call), so a
   // command component built before this line keeps linking and running.
   import lca:host/session-control@0.7.0;
+  // Gh #168 slice 3: the extension's own credentials namespace, so a command
+  // can check whether a password is stored and invalidate a web session token
+  // without a second world (the manifest's `[capabilities.credentials]` grant
+  // still gates every call). Additive for artifacts built before this line.
+  import lca:host/credentials@0.7.0;
   export command-spec;
   export invoke;
 }

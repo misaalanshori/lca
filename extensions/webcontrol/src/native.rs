@@ -1,11 +1,13 @@
 //! Native delivery mode for `webcontrol`: the same HTTP logic as the
 //! component, reached through the host capability engine without marshaling.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
 use lca_protocol::{CapabilityError, DispatchError, ToolCall, ToolResult, ToolSpec};
 
+use crate::command::{self, CommandDialogs, CommandHost};
 use crate::http::{Backend, Frame, ScreenAccess, ScreenError, handle_http};
 
 fn map_error(err: CapabilityError) -> ScreenError {
@@ -67,16 +69,56 @@ impl Backend for lca_tools::Capabilities {
     }
 }
 
+impl CommandHost for lca_tools::Capabilities {
+    fn state_read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        lca_tools::Capabilities::state_read(self, key).map_err(|err| err.to_string())
+    }
+
+    fn state_write(&self, key: &str, value: &[u8]) -> Result<(), String> {
+        lca_tools::Capabilities::state_write(self, key, value).map_err(|err| err.to_string())
+    }
+
+    fn credential_get(&self, key: &str) -> Option<String> {
+        lca_tools::Capabilities::credentials_get(self, key).unwrap_or(None)
+    }
+
+    fn credential_delete(&self, key: &str) -> Result<(), String> {
+        lca_tools::Capabilities::credentials_delete(self, key).map_err(|err| err.to_string())
+    }
+}
+
+/// The native command-world dialog adapter over the session's shared slot.
+struct NativeDialogs(lca_permissions::SharedDialogs);
+
+impl CommandDialogs for NativeDialogs {
+    fn select(&mut self, title: &str, options: &[String]) -> Result<Option<String>, String> {
+        use lca_permissions::DialogPrompt;
+        Ok(self.0.clone().select(title, options))
+    }
+}
+
 /// The native `webcontrol` handle.
 pub struct Webcontrol {
     cap: Arc<lca_tools::Capabilities>,
+    dialogs: lca_permissions::SharedDialogs,
 }
 
 impl Webcontrol {
-    /// Build from the capability engine whose manifest carries `serve-http`
-    /// plus `screen`.
+    /// Build from the capability engine whose manifest carries `serve-http`,
+    /// `command`, `screen` and its own credentials namespace.
     pub fn new(cap: Arc<lca_tools::Capabilities>) -> Webcontrol {
-        Webcontrol { cap }
+        Webcontrol {
+            cap,
+            dialogs: lca_permissions::SharedDialogs::default(),
+        }
+    }
+
+    /// Build with the session's dialog slot so the settings command can ask.
+    pub fn with_dialogs(
+        cap: Arc<lca_tools::Capabilities>,
+        dialogs: lca_permissions::SharedDialogs,
+    ) -> Webcontrol {
+        Webcontrol { cap, dialogs }
     }
 }
 
@@ -90,7 +132,7 @@ impl ExtensionDispatch for Webcontrol {
     }
 
     fn worlds(&self) -> Vec<World> {
-        vec![World::ServeHttp]
+        vec![World::ServeHttp, World::Command]
     }
 
     fn tool_specs(&self) -> Result<Vec<ToolSpec>, DispatchError> {
@@ -111,15 +153,24 @@ impl ExtensionDispatch for Webcontrol {
     }
 
     fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, DispatchError> {
-        Ok(Vec::new())
+        let mut extras = BTreeMap::new();
+        extras.insert("dialogs".to_string(), "true".to_string());
+        Ok(vec![lca_protocol::CommandSpec {
+            name: command::COMMAND_NAME.to_string(),
+            hint: command::COMMAND_HINT.to_string(),
+            completion: lca_protocol::Completion::None,
+            extras,
+        }])
     }
 
     fn invoke_command(
         &self,
         _name: &str,
-        _argument: &str,
+        argument: &str,
     ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
-        Ok(vec![lca_protocol::CommandEffect::None])
+        let mut dialogs = NativeDialogs(self.dialogs.clone());
+        let text = command::run(self.cap.as_ref(), &mut dialogs, argument);
+        Ok(vec![lca_protocol::CommandEffect::ShowWidget(text)])
     }
 
     fn serve_http_mount(
