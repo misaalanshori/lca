@@ -7,6 +7,37 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Dynamic `.js` extensions in `js-host`: trust-gated loader, JS tools/hooks/
+  commands and `ctx.ui`** (gh #192 P3, ADR-0060). `js-host` now declares the
+  `tool`, `tool-catalog`, `command` and `hooks` worlds and discovers single-file
+  factories from project `<cwd>/.lca/extensions/js-host/*.js` (loaded only while
+  live `project-trusted()` is true, never read untrusted; `/trust` loads and
+  revoking unloads via the live registry rebuild) and global
+  `~/.lca/private/js-host/*.js`. Manifest adds `[capabilities.fs] workspace =
+  "read"`, `private = "read-write"`; additive WIT imports `trust` on
+  `tool`/`tool-catalog`/`command`/`hooks` and `log` on `command` (all 24
+  fixtures rebuilt; canonical pin unchanged at 1,098,642 B). Factory API
+  `export default function (lca)` with `registerTool` (namespaced
+  `js.<file>.<name>`, collision reports), `on` (six hook points; pre-tool
+  block/replace through the real pipeline), `registerCommand` (`/js` lists and
+  `/js <file>.<command> [args]` invokes through the command world with the
+  dialogs extra and a root `/js` alias), `ctx.ui` mapped only to host
+  `ui-dialogs`, and `lca.fs`/`lca.net` inheriting the manifest grants; `import`/
+  `require`/named exports refused by name; 256 KiB source / 64-script caps and
+  per-script containment (one notice + log line; handler errors are tool errors,
+  never guest traps); no hot watcher (`/reload` re-reads). Guard rows
+  `an_untrusted_project_never_reads_or_loads_js_files`,
+  `trusting_a_project_loads_its_js_and_revoking_trust_hides_it`,
+  `one_broken_js_file_disables_only_that_script`,
+  `a_js_extension_tool_cannot_reach_fs_or_net_without_the_manifest_grant`,
+  `a_js_tool_registration_is_namespaced_and_collisions_are_reported`,
+  `a_js_slash_command_lists_and_invokes_through_the_command_world`,
+  `a_js_hook_can_block_or_replace_a_tool_call_through_the_real_pipeline`,
+  `js_ctx_ui_uses_host_dialogs_and_never_refuses_on_the_loop_thread` (`js-host`);
+  real-pane receipt
+  `a_real_pane_trusts_and_runs_a_js_extension_and_its_slash_command` (`lca-cli`).
+  P4 optional parity (first-class `/name` commands, WASM re-plan, branch-scoped
+  store, parallel nested calls, model access, snapshots) remains owner-decision.
 - **`codemode`: sandboxed JavaScript scripts with real nested tool dispatch
   in `js-host`** (gh #192 P2, ADR-0060). `js-host` now registers `codemode`
   (raw JS `{code}` body of an async function, optional first-line `// @options`

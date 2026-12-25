@@ -559,7 +559,7 @@ impl Ui {
                 let cwd = self.cwd.clone();
                 let ui = self.clone();
                 Some(Arc::new(move |choice: lca_ui::state::TrustChoice| {
-                    let notice = {
+                    let mut notice = {
                         let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
                         match choice {
                             lca_ui::state::TrustChoice::Persist(trusted) => {
@@ -592,6 +592,16 @@ impl Ui {
                     // roots now so `/trust` and revoking it take effect.
                     if let Err(err) = ui.refresh_live_agent_config() {
                         tracing::warn!(%err, "trust changed but agent config refresh failed");
+                    }
+                    // Gh #192 P3: js-host's project `.js` tools/hooks/commands
+                    // are gated on the same live trust answer, and the registry
+                    // plans tool specs once per build - rebuild the registry so
+                    // trusting loads them and revoking hides them without a
+                    // restart.
+                    let report = ui.reload();
+                    if report.notice.starts_with("reload failed") {
+                        notice.push('\n');
+                        notice.push_str(&report.notice);
                     }
                     notice
                 }))

@@ -395,11 +395,16 @@ fn the_host_aliases_resolve_to_registered_leaves_and_dialog_aliases_match() {
         alias_target("claude-plugins", "install demo"),
         Some(("claude-plugins.claude-plugins", "install demo".to_string()))
     );
+    assert_eq!(
+        alias_target("js", "demo.hello world"),
+        Some(("js-host.js", "demo.hello world".to_string()))
+    );
     assert_eq!(alias_target("other", ""), None);
     assert_eq!(dialog_alias("revert.revert"), Some("revert"));
     assert_eq!(
         dialog_alias("claude-plugins.claude-plugins"),
         Some("claude-plugins")
     );
+    assert_eq!(dialog_alias("js-host.js"), Some("js"));
     assert_eq!(dialog_alias("other"), None);
 }

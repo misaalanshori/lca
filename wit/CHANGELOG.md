@@ -2,7 +2,9 @@
 
 ## 0.7 line
 
-The interface changes on this line, newest first: gh #192 P2 (below) adds
+The interface changes on this line, newest first: gh #192 P3 (below) adds the
+always-granted `trust` import to the `tool`, `tool-catalog`, `command` and
+`hooks` worlds and the `log` import to `command`, gh #192 P2 (below) adds
 rich nested results, tool descriptions, `tool-result.images`, and the tool
 world's `session-turns` import, gh #168 slice 3 (below)
 adds the `credentials` import to the `command` world, gh #667 (below) adds the
@@ -33,6 +35,49 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 (below) adds a bounded stdout read to the `process` import, gh #407 (below)
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
+
+### gh #192 P3: `trust` on `tool`/`tool-catalog`/`command`/`hooks`, and `log` on `command`
+
+Four worlds gain the already-registered, always-granted `lca:host/trust@0.7.0`
+interface, and `command` also gains the already-registered `lca:host/log@0.7.0`:
+
+```wit
+world tool {
+  import lca:host/trust@0.7.0;
+  // ...existing imports unchanged
+}
+world tool-catalog {
+  import lca:host/trust@0.7.0;
+  // ...
+}
+world command {
+  import lca:host/log@0.7.0;
+  import lca:host/trust@0.7.0;
+  // ...
+}
+world hooks {
+  import lca:host/trust@0.7.0;
+  // ...
+}
+```
+
+Both interfaces are already implemented by the host (`trust` by the
+context-transform world since gh #634; `log` by the tool world since the 0.6
+line), so this is world lines, not new interfaces. Imports are host-satisfied
+whether or not a guest names them: every component built against `@0.7.0`
+keeps loading and no exported name moved. The `js-host` P3 dynamic loader uses
+`trust.project-trusted()` to gate project `.js` files live (and `notify-once`
+for its one-notice script errors), and `command` uses `log` for the same error
+line. In-tree guests mapping these worlds add the two keys to their
+`wit_bindgen::generate!` blocks; all committed component fixtures are rebuilt
+and the interface comparison passes. `lca 0.7.x` still ships `abi 0.7`.
+
+**What an author must do.** Nothing to keep loading: old components link
+unchanged. To call `project-trusted()`/`notify-once()` from a `tool`,
+`tool-catalog`, `command` or `hooks` guest, add
+`"lca:host/trust@0.7.0": generate` to the world's `wit_bindgen::generate!`
+mapping; a `command` guest that logs also adds
+`"lca:host/log@0.7.0": generate`.
 
 ### gh #192 P2: rich nested results, tool descriptions, result images, and the tool world's `session-turns` import
 

@@ -56,7 +56,7 @@ impl Ui {
         std::sync::Arc::new(move || ui.reload())
     }
 
-    fn reload(&self) -> lca_ui::state::ReloadReport {
+    pub(super) fn reload(&self) -> lca_ui::state::ReloadReport {
         use lca_ui::state::ReloadReport;
         let fail = |reason: String| ReloadReport {
             notice: format!("reload failed: {reason}"),

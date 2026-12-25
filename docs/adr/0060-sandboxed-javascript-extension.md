@@ -328,6 +328,58 @@ loader, trust gate, `registerTool`/`on`/`registerCommand`, `ctx.ui`) remains
 unbuilt; the owner question on first-class commands (`command-catalog`) and
 parallel nested calls stay open for P4.
 
+*Addendum (2026-12-25, gh #192 P3):* **P3 landed.** The dynamic loader is
+data under `js-host`'s own consent: project `<cwd>/.lca/extensions/js-host/*.js`
+and global `~/.lca/private/js-host/*.js` (the extension's private scope), no new
+manifest capability kind and no per-file manifest. The adopted owner defaults
+are the ADR's recommendations: global scripts live in `~/.lca/private/js-host/`
+(not the fs-refused state dir); `js-host` grants `[capabilities.fs] workspace =
+"read"` + `private = "read-write"` and keeps `[capabilities.tools]` (no net,
+process, pty, credentials or ui grant); project `.js` files are trust-only
+(inherit the install consent, no per-file dialog); and first-class commands stay
+deferred to P4 in favour of one `/js <file>.<command>` leaf. The additive WIT on
+the open 0.7 line is the always-granted `lca:host/trust@0.7.0` import on the
+`tool`, `tool-catalog`, `command` and `hooks` worlds and the always-granted
+`lca:host/log@0.7.0` import on `command` (annotated in `docs/abi-versioning.md`
+and `wit/CHANGELOG.md`); all 24 fixtures were rebuilt and the canonical
+`fixture_current` pin is unchanged (component **1,098,642 B**). `js-host` now
+declares `worlds = ["tool", "tool-catalog", "command", "hooks"]`: the `tool`
+world keeps `codemode`, the `tool-catalog` world serves `codemode` plus the
+registered JS tools, `command` serves the `/js` leaf (canonical `js-host.js`,
+root alias `/js`; `extras["dialogs"] = "true"` so it runs off-loop), and `hooks`
+serves the six frozen hook points. The factory API is `export default function
+(lca) { lca.registerTool({...}); lca.on(event, handler); lca.registerCommand(name,
+{description, handler}); }` with `ctx.ui` mapped only to host `ui-dialogs`
+(sync returns, `await`-compatible; no custom modal, no `ui` grant),
+`lca.fs`/`lca.net.get` inheriting the manifest grants (an ungranted scope or
+`net` is refused by name), and tools namespaced `js.<file>.<name>` so a project
+script cannot shadow a built-in or another extension (duplicate file stems,
+duplicate registrations and invalid names are reported by name). `import`,
+`require` and non-default `export` are refused by name. Discovery checks the live
+`project-trusted()` answer on every load: an untrusted project's `.js` files are
+never opened, a mid-session `/trust` loads them (the host rebuilds the registry
+so the catalog re-plans its tools), and revocation unloads their
+tools/hooks/commands without a restart; `/reload` re-reads files and there is no
+hot watcher. Each guest world keeps one persistent QuickJS runtime per instance
+(rebuilt when the trust answer changes) with the P1 256 MiB heap, 1,000-poll CPU
+budget/300 s timeout, 256 KiB source cap, 64-script cap and output limits; a
+parse/factory error disables only that script with one notice and one log line,
+and a handler error returns a tool error and disables only that script. P3 guard
+rows (all in `extensions/js-host/tests/p3.rs` except the real-pane receipt):
+`an_untrusted_project_never_reads_or_loads_js_files`,
+`trusting_a_project_loads_its_js_and_revoking_trust_hides_it`,
+`one_broken_js_file_disables_only_that_script`,
+`a_js_extension_tool_cannot_reach_fs_or_net_without_the_manifest_grant`,
+`a_js_tool_registration_is_namespaced_and_collisions_are_reported`,
+`a_js_slash_command_lists_and_invokes_through_the_command_world`,
+`a_js_hook_can_block_or_replace_a_tool_call_through_the_real_pipeline`,
+`js_ctx_ui_uses_host_dialogs_and_never_refuses_on_the_loop_thread`; real pane
+`a_real_pane_trusts_and_runs_a_js_extension_and_its_slash_command`
+(`crates/lca-cli/tests/e2e_192_p3_js.rs`). **P4 remains** owner-decision only:
+first-class `/name` commands (`command-catalog`), WASM runtime `registerTool`
+after load (`specs_version` re-plan), branch-scoped store, true parallel nested
+calls, model/classifier/image-model access and snapshots.
+
 ## Revisit conditions
 
 This design fails and must be revisited if: P0 cannot make the rquickjs/WASI

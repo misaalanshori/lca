@@ -58,6 +58,7 @@ pub(crate) fn command_help(command: &str) -> &'static str {
         "/claude-plugins" => {
             "ingest Claude Code plugin catalogs: add/list/install/remove (skills + MCP servers)"
         }
+        "/js" => "list JS extension commands, or run /js <file>.<command> [args]",
         "/revert" => {
             "restore workspace changes from a snapshot (latest turn, session start, before turn N, or picked files)"
         }

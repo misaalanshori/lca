@@ -132,9 +132,9 @@ name = "js-host"
 version = "0.1.0"
 abi = "0.7"
 category = "tool"
-description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): runs model-written codemode scripts over nested tool dispatch."
+description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): codemode scripts over nested tool dispatch and trust-gated dynamic .js extensions (tools, hooks, /js commands)."
 oci_ref = "ghcr.io/misaalanshori/lca/js-host:abi-0.7"
-capabilities = ["tools"]
+capabilities = ["tools", "fs"]
 
 [[extension]]
 name = "revert"

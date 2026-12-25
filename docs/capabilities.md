@@ -211,6 +211,16 @@ The manifest may also declare `[capabilities.fs]` with **no fixed scopes** (an e
 
 Consent text names the scope in plain words: "Read files in this project. Read and write its own private data directory. Read your configuration directory."
 
+`js-host` (gh #192 P3) is the dynamic-loader example of this section: it
+declares `workspace = "read"` and `private = "read-write"` so its single-file
+`.js` extensions can read project files and keep global scripts in
+`~/.lca/private/js-host/`; the dynamic loader also imports the always-granted
+`lca:host/trust` (imported by the `tool`, `tool-catalog`, `command` and `hooks`
+worlds, additive on the open 0.7 line) and asks `project-trusted()` at the
+moment it reads, so an untrusted project's `.js` directory is never opened and
+revoking trust unloads its scripts. `lca.net` stays ungranted and is refused by
+name.
+
 Scope grants are unchanged by the sensitive-read escalation (gh #215):
 that escalation lives in the model tool-call permission path, where
 credential filenames (`.env`, private keys, tokens) prompt even
@@ -745,12 +755,22 @@ it declares `[capabilities.tools]` with a reason, calls `execute-tool` for each
 entry of a JSON list (1-32, sequentially), and returns a filtered, budgeted
 summary instead of the raw nested outputs. It relies on the callable predicate
 above and refuses a nested `batch` call by name. The shipped `js-host`
-extension (gh #192 P2) is the script example: its manifest declares only
-`[capabilities.tools]` (plus the always-granted `log`, `state` and
-`session-turns` imports) and registers `codemode`, which runs a sandboxed
-QuickJS script whose `tools.<name>()` calls go through `execute-tool-rich`
-and this same callable/permission/hook path; it refuses recursive `codemode`,
-hidden/model-only/disabled/inactive tools by name, and holds a 64-call cap.
+extension (gh #192 P2/P3) is the script example: its manifest declares
+`[capabilities.tools]` and `[capabilities.fs]` (`workspace = "read"`,
+`private = "read-write"` for dynamic `.js` extensions; no `net`, `process`,
+`pty` or `ui` grant) plus the always-granted `log`, `state`, `session-turns`,
+`ui-dialogs` and live `trust` imports. It registers `codemode`, which runs a
+sandboxed QuickJS script whose `tools.<name>()` calls go through
+`execute-tool-rich` and this same callable/permission/hook path; it refuses
+recursive `codemode`, hidden/model-only/disabled/inactive tools by name, and
+holds a 64-call cap. The P3 dynamic `.js` loader reads project
+`<cwd>/.lca/extensions/js-host/*.js` only while `project-trusted()` is true and
+global `~/.lca/private/js-host/*.js` from the extension's private scope, exposes
+registered tools through `tool-catalog`, hooks through the `hooks` world, and
+one `/js <file>.<command>` leaf through `command` (with `extras["dialogs"] =
+"true"`), with `ctx.ui` mapped to `ui-dialogs`. A script's `lca.fs`/`lca.net`
+calls inherit the manifest scopes, and an ungranted scope or `net` is refused
+by name.
 
 ## A prompt is never asked on the interface's own thread
 

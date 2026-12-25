@@ -112,3 +112,13 @@ slow-timeout = { period = "600s", terminate-after = 1 }
 [[profile.default.overrides]]
 filter = 'binary_id(/^js-host/)'
 slow-timeout = { period = "600s", terminate-after = 1 }
+
+# Gh #192 P3: the real-pane trust + `/js` receipt loads the QuickJS-bearing
+# `js-host` component three times (startup, `/trust` registry rebuild, and
+# revocation rebuild) in the test profile; solo it runs ~60 s, and under a
+# concurrent `-j 4` suite three test-profile compiles push it past the default
+# 60s/2 ceiling. Same margin rule as `e2e_install`: one 300 s period, killed at
+# the first one so a real hang still fails with the row's name.
+[[profile.default.overrides]]
+filter = 'test(=a_real_pane_trusts_and_runs_a_js_extension_and_its_slash_command)'
+slow-timeout = { period = "300s", terminate-after = 1 }

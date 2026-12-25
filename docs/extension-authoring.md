@@ -1426,11 +1426,14 @@ untrusted-input parsers. The committed component carries its
 
 ## Codemode scripts: the sandboxed `js-host` extension (gh #192 P2)
 
-`js-host` is an ordinary installable `tool`-world extension whose manifest
-grants only `[capabilities.tools]` (plus the always-granted `log`, `state` and
-`session-turns` imports; no `fs`, `net`, `process`, `pty`, `ui-dialogs` or
-`ui`). It embeds QuickJS (`rquickjs 0.15`, pinned; see `docs/platform-notes.md`
-for the pinned WASI SDK build) and registers the `codemode` tool. Its argument
+`js-host` is an ordinary installable extension declaring the `tool`,
+`tool-catalog`, `command` and `hooks` worlds. Its manifest grants
+`[capabilities.tools]` and `[capabilities.fs]` with `workspace = "read"` and
+`private = "read-write"` (P3 dynamic `.js` files; no `net`, `process`, `pty`, or
+`ui` grant; `ui-dialogs`, `log`, `state`, `session-turns` and live `trust` are
+always-granted imports). It embeds QuickJS (`rquickjs 0.15`, pinned; see
+`docs/platform-notes.md` for the pinned WASI SDK build) and registers the
+`codemode` tool. Its argument
 is raw JavaScript source in `{ "code": "..." }` (omit `code` for the fixed
 engine probe `6 * 7`); the source runs as the body of an `async` function, so
 top-level `await` and `return` work, and an optional first line
@@ -1479,8 +1482,86 @@ The script API is:
   images return error results with partial output and the nested summary, never
   a guest trap.
 
-`js-host` is the P2 half of ADR-0060; dynamic `.js` files, project trust,
-`lca.registerTool`/`on`/`registerCommand` and `ctx.ui` are P3.
+## Dynamic `.js` extensions: the trust-gated factory loader (gh #192 P3)
+
+The `tool-catalog`, `command` and `hooks` worlds share one dynamic loader over
+two directories: project `<cwd>/.lca/extensions/js-host/*.js` (listed and read
+only while the live `lca:host/trust.project-trusted()` answer is true;
+re-checked on every load/`/reload`, never cached across revocation) and global
+`~/.lca/private/js-host/*.js` (the extension's `private` scope, user-owned,
+loaded regardless of folder trust). `fs` grants are the manifest's
+`workspace = "read"` and `private = "read-write"`; the additive `trust` import
+is always granted (`tool`, `tool-catalog`, `command` and `hooks` worlds) and
+the additive `log` import on `command` exists for the one-notice/one-log-line
+error path. JS files inherit `js-host`'s manifest grants; there is no per-file
+manifest and no per-file consent dialog - project files inherit the trust
+gate, global files are the user's own. No hot watcher: `/reload` re-reads.
+
+Each file is one module with a default factory and no module loader:
+
+```js
+export default function (lca) {
+  lca.registerTool({ name, description, parameters, exposure?, execute });
+  lca.registerCommand(name, { description?, handler });
+  lca.on(event, handler);
+}
+```
+
+`import`, `require` and non-default `export` are refused by name; the factory
+transform keeps line numbers and executes the body as an async function so an
+`async` factory works. Tools are namespaced `js.<file>.<declared>` (file stem
+and declared name validated: letters, digits, `_`, `-`); a declared `read` is
+exposed as `js.<file>.read`, never the built-in name. Duplicate file stems
+across project/private (project wins), duplicate tool/command names inside a
+script, unknown exposures and non-JSON parameters are refused and reported by
+name through the log/notify-once channel. `parameters` defaults to an empty
+object schema and may be an object or JSON text; `exposure` defaults to
+`direct` and accepts the four host exposures.
+
+**Tool shape.** `execute(toolCallId, params, signal, onUpdate, ctx)` receives
+the parsed argument object and a context with `ctx.ui`; it returns a string or
+a pi-style `{ content: [...] }` (text blocks are joined). A thrown error is a
+tool error result, never a guest trap.
+
+**Hook shape.** `lca.on(event, handler)` accepts the frozen hook points
+(`pre-tool-use`, `post-tool-use`, `pre-turn`, `post-turn-end`,
+`attention-required`, `session-close`) plus pi aliases (`tool_call`,
+`tool_result`, `turn_start`, `turn_end`, `session_shutdown`). Handlers receive
+`(event, ctx)`. `pre-tool-use` receives `{ event, toolName, toolCallId,
+arguments, parent, input }` and may return `{ block: true, reason }` or
+`{ replace: { name, arguments } }`; the host's pre-tool pipeline maps the first
+verdict and runs the replacement through the permission layer without
+re-hooking. The other five events observe only. A handler throw is logged and
+disables only its script.
+
+**Command shape.** `handler(args, ctx)` returns a string (shown as a widget) or
+nothing; `/js` lists the registered `<file>.<command>` entries,
+`/js <file>.<command> [args]` invokes one through the `command` world, and the
+command spec declares `extras = [("dialogs", "true")]` so the interface invokes
+it on a worker thread. The root `/js` alias is a host alias onto the
+`js-host.js` leaf alongside the canonical name.
+
+**`ctx.ui`.** Maps only to host `ui-dialogs`: `confirm`, `select`, `input`,
+`editor`, `notify` (sync returns, `await`-compatible; headless answers the
+denied values). No custom modal, and no new `ui` grant. Tools and hooks are
+off-loop; a command that asks a question relies on the dialogs extra.
+
+**Capabilities.** `lca.fs.read/write/delete/list/stat(scope, path)` and
+`lca.net.get(url, headers?)` cross the host imports; the manifest's fs scopes
+are the grant (workspace read + private read-write), `net` is linked denied and
+refused by name, and `lca.fs.write`/`delete` require a read-write scope.
+
+**Containment and limits.** Up to 64 script files; 256 KiB source cap; one
+persistent QuickJS runtime per guest world (built once at load and rebuilt when
+the trust answer changes) with the same 256 MiB heap, 1,000-poll CPU budget,
+300 s timeout and output caps as `codemode`. A parse/factory error disables only
+that script with one notice and one log line; a handler throw returns a tool
+error and disables only that script; `/reload` re-reads the files.
+
+P4 (owner decisions, not built): first-class `/name` commands via a new
+`command-catalog` world, runtime `registerTool` after load (`specs_version`
+re-plan), branch-scoped `store`, parallel nested calls, model/classifier/image
+model access and snapshots.
 
 ## Markdown transforms
 

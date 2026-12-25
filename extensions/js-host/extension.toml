@@ -1,8 +1,8 @@
 name = "js-host"
 version = "0.1.0"
 abi = "0.7"
-worlds = ["tool"]
-description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): runs model-written codemode scripts over nested tool dispatch."
+worlds = ["tool", "tool-catalog", "command", "hooks"]
+description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): codemode scripts over nested tool dispatch and trust-gated dynamic .js extensions (tools, hooks, /js commands)."
 license = "Apache-2.0"
 
 [limits]
@@ -10,4 +10,8 @@ memory_mb = 512
 fuel_per_call = 1000000000
 
 [capabilities.tools]
-reason = "Runs the script's `tools.<name>()` calls through the host's tools orchestrator."
+reason = "Runs codemode's `tools.<name>()` calls and registered JS tools through the host's tools orchestrator."
+
+[capabilities.fs]
+workspace = "read"
+private = "read-write"

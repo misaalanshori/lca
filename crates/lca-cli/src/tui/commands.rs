@@ -14,7 +14,8 @@ use super::model_select::pick_model;
 /// Resolve a host command alias to the registered extension leaf and argument.
 ///
 /// Gh #224: `/diff` and `/revert` alias the revert extension's one leaf;
-/// gh #193: `/claude-plugins` aliases the claude-plugins extension's leaf.
+/// gh #193: `/claude-plugins` aliases the claude-plugins extension's leaf;
+/// gh #192 P3: `/js` aliases js-host's `/js <file>.<command>` leaf.
 /// The canonical `<extension>.<leaf>` names keep working directly.
 pub(super) fn alias_target(name: &str, argument: &str) -> Option<(&'static str, String)> {
     match name {
@@ -28,6 +29,7 @@ pub(super) fn alias_target(name: &str, argument: &str) -> Option<(&'static str, 
         )),
         "revert" => Some(("revert.revert", argument.to_string())),
         "claude-plugins" => Some(("claude-plugins.claude-plugins", argument.to_string())),
+        "js" => Some(("js-host.js", argument.to_string())),
         _ => None,
     }
 }
@@ -37,6 +39,7 @@ pub(super) fn dialog_alias(full: &str) -> Option<&'static str> {
     match full {
         "revert.revert" => Some("revert"),
         "claude-plugins.claude-plugins" => Some("claude-plugins"),
+        "js-host.js" => Some("js"),
         _ => None,
     }
 }
@@ -44,6 +47,8 @@ pub(super) fn dialog_alias(full: &str) -> Option<&'static str> {
 fn missing_extension_notice(full: &str) -> String {
     if full == "revert.revert" {
         "the revert extension is not installed; add it with `lca ext install revert`".to_string()
+    } else if full == "js-host.js" {
+        "the js-host extension is not installed; add it with `lca ext install js-host`".to_string()
     } else {
         "the claude-plugins extension is not installed; add it with `lca ext install claude-plugins`"
             .to_string()
@@ -156,6 +161,12 @@ impl Ui {
             .any(|name| name == "claude-plugins.claude-plugins")
         {
             names.push("/claude-plugins".to_string());
+        }
+        // Gh #192 P3: js-host's one command leaf is `js-host.js`;
+        // `/js` is the documented host alias onto it, offered only while
+        // the extension is registered.
+        if command_names.iter().any(|name| name == "js-host.js") {
+            names.push("/js".to_string());
         }
         names
     }

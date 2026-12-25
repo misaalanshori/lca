@@ -30,6 +30,7 @@ pub const PROBE_EXPRESSION: &str = "6 * 7";
 /// The deterministic content the P0 probe returns for that expression.
 pub const PROBE_RESULT: &str = "quickjs result 42";
 
+pub mod factory;
 pub mod script;
 pub use script::{
     CHARS_PER_TOKEN, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_TIMEOUT_MS, MAX_NESTED_CALLS,

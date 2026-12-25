@@ -88,10 +88,12 @@ fn component_interface(bytes: &[u8]) -> (BTreeSet<String>, BTreeSet<String>) {
     (imports, exports)
 }
 
-// Verifies: gh #192 P0/P2 row - the committed component is a `wasm32-wasip2`
-// component exporting the `tool` world, and it imports only the shared types,
-// WASI preview2, the always-granted state/session-turns imports, and the
-// `tools` capability grant: never fs, process, pty, ui-dialogs, or net.
+// Verifies: gh #192 P0/P2/P3 row - the committed component is a `wasm32-wasip2`
+// component exporting the `tool`, `tool-catalog`, `command` and `hooks` worlds,
+// and it imports only the shared types, WASI preview2, the always-granted
+// state/log/session-turns/ui-dialogs/trust imports, and the fs/tools granted
+// imports (net is linked denied until a manifest grants it): never process or
+// pty.
 #[test]
 fn the_js_host_component_builds_for_wasm32_wasip2_and_links_the_tool_world() {
     let (imports, exports) = component_interface(COMPONENT);
@@ -105,55 +107,71 @@ fn the_js_host_component_builds_for_wasm32_wasip2_and_links_the_tool_world() {
         "lca:host/state@0.7.0",
         "lca:host/session-turns@0.7.0",
         "lca:host/tools@0.7.0",
+        "lca:host/log@0.7.0",
+        "lca:host/fs@0.7.0",
+        "lca:host/ui-dialogs@0.7.0",
+        "lca:host/net@0.7.0",
+        "lca:host/trust@0.7.0",
     ]
     .into_iter()
     .map(str::to_string)
     .collect();
     assert_eq!(
         lca_imports, expected,
-        "P2 imports only types, state, session-turns, and tools (gh #192 P2)"
+        "P3 imports types, state/session-turns/log/ui-dialogs/trust, and the fs/tools/net interfaces (gh #192 P3)"
     );
     for import in &imports {
         assert!(
             import.starts_with("lca:") || import.starts_with("wasi:"),
             "unexpected host import `{import}`"
         );
-        for forbidden in [
-            "lca:host/fs@",
-            "lca:host/process@",
-            "lca:host/pty@",
-            "lca:host/ui-dialogs@",
-            "lca:host/net@",
-        ] {
+        for forbidden in ["lca:host/process@", "lca:host/pty@"] {
             assert!(
                 !import.starts_with(forbidden),
-                "P2 holds no `{forbidden}` grant, but the component imports `{import}`"
+                "the manifest grants no `{forbidden}` capability, but the component imports `{import}`"
             );
         }
     }
-    for expected in ["lca:ext/tool-schema@0.7.0", "lca:ext/execute@0.7.0"] {
+    for expected in [
+        "lca:ext/tool-schema@0.7.0",
+        "lca:ext/execute@0.7.0",
+        "lca:ext/catalog@0.7.0",
+        "lca:ext/catalog-run@0.7.0",
+        "lca:ext/command-spec@0.7.0",
+        "lca:ext/invoke@0.7.0",
+        "lca:ext/hook-pre-turn@0.7.0",
+        "lca:ext/hook-pre-tool-use@0.7.0",
+        "lca:ext/hook-post-tool-use@0.7.0",
+        "lca:ext/hook-post-turn-end@0.7.0",
+        "lca:ext/hook-attention-required@0.7.0",
+        "lca:ext/hook-session-close@0.7.0",
+    ] {
         assert!(
             exports.contains(expected),
-            "the component exports the tool world's `{expected}`: {exports:?}"
+            "the component exports `{expected}`: {exports:?}"
         );
     }
 
     assert_eq!(
         MANIFEST.matches("[capabilities.").count(),
-        1,
-        "P2 declares exactly the tools grant:\n{MANIFEST}"
+        2,
+        "P3 declares exactly the tools and fs grants:\n{MANIFEST}"
     );
     assert!(
         MANIFEST.contains("[capabilities.tools]"),
-        "P2 declares the tools grant:\n{MANIFEST}"
+        "P3 declares the tools grant:\n{MANIFEST}"
     );
     assert!(
         MANIFEST.contains("reason = \""),
         "the tools grant carries its consent reason:\n{MANIFEST}"
     );
     assert!(
-        MANIFEST.contains("worlds = [\"tool\"]"),
-        "the manifest declares the tool world:\n{MANIFEST}"
+        MANIFEST.contains("workspace = \"read\"") && MANIFEST.contains("private = \"read-write\""),
+        "P3 grants workspace read and private read-write for dynamic .js files:\n{MANIFEST}"
+    );
+    assert!(
+        MANIFEST.contains("worlds = [\"tool\", \"tool-catalog\", \"command\", \"hooks\"]"),
+        "the manifest declares the four worlds:\n{MANIFEST}"
     );
 
     let mut host = host("link");
@@ -162,7 +180,14 @@ fn the_js_host_component_builds_for_wasm32_wasip2_and_links_the_tool_world() {
         .expect("the committed js-host fixture links on the current host");
     assert_eq!(handle.name(), "js-host");
     assert!(handle.is_enabled());
-    assert!(handle.worlds().contains(&World::Tool));
+    for world in [
+        World::Tool,
+        World::ToolCatalog,
+        World::Command,
+        World::Hooks,
+    ] {
+        assert!(handle.worlds().contains(&world), "missing world {world:?}");
+    }
 }
 
 // Verifies: gh #192 P0 row - the committed component runs its canonical call

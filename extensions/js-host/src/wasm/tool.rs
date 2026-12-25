@@ -1,8 +1,6 @@
-//! The `wasm32-wasip2` delivery: the `tool` world's schema and execute exports
-//! over the embedded QuickJS engine (`rquickjs 0.15`), with the P2 script API:
-//! `tools.<name>()` over `lca:host/tools`, `store`/`load` in `state`,
-//! `searchTools`/`describeTool`/`ALL_TOOLS`, `image()`, and the tool world's
-//! always-granted `session-turns` session id.
+//! The `wasm32-wasip2` `tool` world delivery: the `codemode` tool schema and
+//! execute exports over the embedded QuickJS engine (`rquickjs 0.15`), plus the
+//! shared host-import wrappers the dynamic `.js` loader calls.
 
 #![allow(unsafe_code)] // generated wit-bindgen export shims.
 
@@ -35,17 +33,7 @@ use exports::lca::ext::tool_schema::{Guest as SchemaGuest, Schema};
 use lca::ext::types::{ToolCall, ToolStatus};
 use rquickjs::{Context, Ctx, Error as JsError, Function, Promise, Runtime, Value};
 
-/// QuickJS heap limit inside the host's 512 MiB linear-memory ceiling.
-const QUICKJS_HEAP_BYTES: usize = 256 * 1024 * 1024;
-/// Stack guard so deep recursion throws a catchable RangeError before wasm traps.
-const QUICKJS_STACK_BYTES: usize = 512 * 1024;
-/// Clock checks happen every N interrupt polls (QuickJS polls every 10,000 opcodes).
-const POLLS_PER_CLOCK_CHECK: u32 = 32;
-/// Deterministic guest CPU budget in QuickJS interrupt polls (10,000 bytecodes
-/// each). Measured on the P1 fixture: ~570k host fuel per poll, so 1,000 polls
-/// (~570M fuel) interrupt an infinite loop below the manifest's 1e9 fuel cap
-/// before the host can trap and disable the extension.
-const POLL_BUDGET: u32 = 1000;
+use super::{POLL_BUDGET, POLLS_PER_CLOCK_CHECK, QUICKJS_HEAP_BYTES, QUICKJS_STACK_BYTES};
 
 const PRELUDE_TEMPLATE: &str = r##"(function () {
 "use strict";
@@ -536,10 +524,10 @@ struct RawState {
     writes: Vec<(String, Option<String>)>,
 }
 
-struct CallOutcome {
-    ok: bool,
-    content: String,
-    images: Vec<crate::ScriptImage>,
+pub(crate) struct CallOutcome {
+    pub(crate) ok: bool,
+    pub(crate) content: String,
+    pub(crate) images: Vec<crate::ScriptImage>,
 }
 
 struct JsHostWasm;
@@ -562,9 +550,16 @@ impl SchemaGuest for JsHostWasm {
     }
 }
 
+/// The `codemode` tool's description and parameter schema text, shared with
+/// the `tool-catalog` world so the suite advertises the same tool.
+pub(crate) fn codemode_schema_parts() -> (String, String) {
+    let schema = JsHostWasm::get_schema();
+    (schema.description, schema.parameters)
+}
+
 impl ExecuteTrait for JsHostWasm {
     fn run(call: ToolCall) -> WasmResult {
-        let outcome = handle_call(&call.arguments);
+        let outcome = run_codemode(&call.arguments);
         WasmResult {
             call_id: call.call_id,
             status: if outcome.ok {
@@ -587,7 +582,7 @@ impl ExecuteTrait for JsHostWasm {
     }
 }
 
-fn handle_call(arguments: &str) -> CallOutcome {
+pub(crate) fn run_codemode(arguments: &str) -> CallOutcome {
     let parsed: Result<serde_json::Value, _> = serde_json::from_str(arguments);
     let code = match parsed {
         Ok(value) => value
@@ -1051,3 +1046,6 @@ fn eval_probe() -> Result<i32, String> {
 }
 
 export_js_host!(JsHostWasm);
+
+#[path = "host_ops.rs"]
+pub(crate) mod host_ops;

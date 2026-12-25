@@ -1549,6 +1549,7 @@ dependencies = [
  "lca-testkit",
  "lca-tools",
  "rquickjs",
+ "serde",
  "serde_json",
  "tokio",
  "wasmparser 0.261.0",

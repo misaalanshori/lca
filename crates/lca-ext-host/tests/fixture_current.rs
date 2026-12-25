@@ -410,7 +410,11 @@ const PROBES: &[Probe] = &[
         settings: &[],
         // Measured 2026-12-24 (P2 rebuild): the component is 955,326 B; the
         // canonical no-code probe still reads `quickjs result 42` at 2,664,999
-        // fuel (digest unchanged).
+        // fuel (digest unchanged). Gh #192 P3 rebuild (2026-12-25): the
+        // component is 1,098,642 B with the tool-catalog/command/hooks worlds
+        // and dynamic loader; the canonical codemode call keeps the same
+        // result, digest and fuel band (the catalog branch serves codemode
+        // directly, so the loader runtime is not built for that probe).
         digest: "054b0e3bd5123ea3c06fb808632960c69b9882360d8a7241c6b11e685450f0e5",
         fuel: 2664999,
     },
@@ -874,9 +878,14 @@ fn call_once(
             } else {
                 r#"{"text":"probe"}"#.to_string()
             };
+            let call_name = if probe.extension == "js-host" {
+                "codemode".to_string()
+            } else {
+                handle.name().to_string()
+            };
             let call = lca_protocol::ToolCall {
                 call_id: "probe".to_string(),
-                name: handle.name().to_string(),
+                name: call_name,
                 arguments,
                 parent_call_id: None,
             };

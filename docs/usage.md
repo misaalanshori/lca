@@ -251,11 +251,13 @@ malformed arguments never panic.
 ## Run a JavaScript codemode script
 
 The optional `js-host` extension registers the model-visible `codemode` tool: a
-sandboxed QuickJS script (one fresh VM per call, 256 MiB heap) whose only way
-out is the host's `tools` orchestrator. Its manifest grants only
-`[capabilities.tools]` (plus the always-granted `log`, `state` and
-`session-turns` imports), and the install consent names the grant and its
-reason:
+sandboxed QuickJS script (one fresh VM per call, 256 MiB heap). Its manifest
+grants `[capabilities.tools]` for nested tool dispatch and `[capabilities.fs]`
+(`workspace = "read"`, `private = "read-write"`) for the dynamic `.js`
+extensions in the next section; `net`, `process`, `pty`, `credentials` and
+`ui` are not granted. The always-granted `log`, `state`, `session-turns`,
+`ui-dialogs` (host questions) and live `trust` imports are host-satisfied, and
+the install consent names the grants and their reasons once:
 
 ```sh
 lca ext install js-host
@@ -312,10 +314,85 @@ return read.slice(0, 500);
   VM (1,000-poll CPU budget or `timeout_ms`) with a structured timed-out error
   result, never a guest trap that disables the extension.
 
-Still absent (ADR-0060 P3): dynamic `*.js` files under project/global
-directories, project trust gating, `lca.registerTool`/`on`/`registerCommand`,
-`ctx.ui`, and first-class slash commands. `js-host` is one installable extension;
-scripts are data supplied to `codemode`, not a new capability surface.
+### Dynamic `.js` extensions (ADR-0060 P3)
+
+The same `js-host` install also loads single-file JavaScript extensions from
+two places:
+
+- **Project** scripts: `<cwd>/.lca/extensions/js-host/*.js`. They load **only
+  while the folder is trusted** - checked live on every load and `/reload`, so
+  an untrusted project's files are never opened, `/trust` loads them without a
+  restart, and revoking trust unloads their tools/hooks/commands.
+- **Global** scripts: `~/.lca/private/js-host/*.js` (the extension's own
+  `private` scope). These are user-owned and load regardless of folder trust.
+
+`/reload` re-reads the files; there is no hot watcher. Each file is one module
+with a default factory and no module loader - `import` and `require` are refused
+by name, and there are no Node or npm APIs:
+
+```js
+export default function (lca) {
+  lca.registerTool({
+    name: "greet",
+    description: "Greet someone",
+    parameters: { type: "object", properties: { who: { type: "string" } } },
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      return "hello " + (params.who || "world");
+    },
+  });
+
+  lca.registerCommand("hello", {
+    description: "say hello",
+    handler(args, ctx) { return "hello " + (args || "world"); },
+  });
+
+  lca.on("pre-tool-use", async (event, ctx) => {
+    if (event.toolName === "shell" && event.input.command.includes("rm -rf")) {
+      return { block: true, reason: "not from a JS extension" };
+    }
+  });
+}
+```
+
+- **Tools** are namespaced as `js.<file>.<name>` (the file name without `.js`)
+  and callable through the real tool pipeline (declaration, callable gate,
+  permissions, hooks). They cannot shadow a built-in or another extension;
+  invalid names and duplicate registrations/scripts are refused and reported by
+  name. `parameters` is JSON Schema (object or JSON text); `execute` returns a
+  string, or a pi-style `{ content: [...] }`. The handler error becomes a tool
+  error result, never a guest trap.
+- **Hooks** use the frozen hook points (`pre-tool-use`, `post-tool-use`,
+  `pre-turn`, `post-turn-end`, `attention-required`, `session-close`, with
+  pi-style aliases `tool_call`, `tool_result`, `turn_start`, `turn_end`,
+  `session_shutdown`). Only `pre-tool-use` has a verdict: return
+  `{ block: true, reason }` to deny, or `{ replace: { name, arguments } }` to
+  replace the tool and argument string; the replacement still passes through the
+  permission layer and is not re-hooked.
+- **Commands** are one `/js` leaf: `/js` or `/js list` lists the registered
+  `<file>.<command>` entries and `/js <file>.<command> [args]` invokes one
+  through the command world (the handler's returned string is shown as a
+  widget). The command declares the `dialogs` extra so it runs off the loop
+  thread and may ask host dialogs. First-class `/name` commands are not in this
+  phase.
+- **`ctx.ui`** maps only to the host's `ui-dialogs` (`confirm`, `select`,
+  `input`, `editor`, `notify`; `await`-compatible, headless answers the denied
+  values). There is no custom modal surface. Tools and hooks are off-loop;
+  command handlers work because `/js` declares the dialogs extra. `lca.fs`
+  (`read`/`write`/`delete`/`list`/`stat`) and `lca.net.get(url, headers?)`
+  inherit `js-host`'s manifest grants: workspace read and private read-write
+  work; an ungranted scope or `net` is refused by name.
+- **Containment and limits**: at most 64 script files; each source is capped at
+  256 KiB; each script's factory and handlers run in the same 256 MiB QuickJS
+  heap, 1,000-poll CPU budget/timeout, and output limits as `codemode`. A
+  syntax/runtime error in a factory disables only that script for the session
+  with one notice and a log line; a handler error returns a tool error and
+  disables only its script; other scripts and the session continue. `/reload`
+  re-reads the files.
+
+Not in this phase (ADR-0060 P4 owner decisions): first-class `/name` commands
+(`command-catalog`), runtime `registerTool` after load (`specs_version`
+re-plan), branch-scoped `store`, true parallel nested calls, model/classifier/
+image-model access, and snapshots.
 
 ## Delegate a task to a worker
 
