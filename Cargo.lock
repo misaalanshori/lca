@@ -1679,6 +1679,7 @@ name = "lca-debug"
 version = "0.7.0"
 dependencies = [
  "lca-testkit",
+ "proptest",
  "serde_json",
  "tracing",
  "tracing-subscriber",
