@@ -249,6 +249,39 @@ async fn executes_tool_calls_in_order() {
         "first call first: {started:?}"
     );
     assert!(started[1].contains("b.txt"));
+
+    // Gh #719: the second request carries both calls and both results.
+    let requests = h.provider.requests();
+    assert_eq!(requests.len(), 2, "the follow-up request happened");
+    let second = &requests[1];
+    let assistant = second
+        .messages
+        .iter()
+        .find(|message| {
+            message.role == lca_protocol::MessageRole::Assistant && !message.tool_calls.is_empty()
+        })
+        .expect("assistant message with calls");
+    let args: Vec<&str> = assistant
+        .tool_calls
+        .iter()
+        .map(|call| call.arguments.as_str())
+        .collect();
+    assert_eq!(args.len(), 2, "both calls: {args:?}");
+    assert!(
+        args[0].contains("a.txt") && args[1].contains("b.txt"),
+        "{args:?}"
+    );
+    let results: Vec<String> = second
+        .messages
+        .iter()
+        .filter(|message| message.role == lca_protocol::MessageRole::Tool)
+        .map(|message| message.plain_text())
+        .collect();
+    assert_eq!(results.len(), 2, "both results: {results:?}");
+    assert!(
+        results[0].contains("a.txt") && results[1].contains("b.txt"),
+        "{results:?}"
+    );
 }
 
 // A denied shell command is recorded as denied and the model continues

@@ -955,3 +955,8 @@ mod redaction_never_damages_files;
 // consumer sees it.
 #[path = "715-live-output-redaction.rs"]
 mod live_output_redaction;
+
+// Gh #719: parallel tool calls in one response form one chain and stay on the
+// turn's path for the next request.
+#[path = "719-parallel-tool-calls-stay-on-the-path.rs"]
+mod parallel_tool_calls_stay_on_the_path;

@@ -80,6 +80,37 @@ impl Agent<'_> {
         *crate::lock(&self.own_tail) = Some(id.to_string());
     }
 
+    /// Write a `message_end` replacement as the turn's next record (gh #45, gh #719):
+    /// linked and remembered like every other record, so what follows stays behind it.
+    pub(super) fn append_edit(&self, target_id: &str, replacement: String) -> TurnStep<()> {
+        let parent = match self.own_parent() {
+            Ok(parent) => parent,
+            Err(err) => {
+                return TurnStep::End(self.fail(
+                    StopReason::Error,
+                    format!("cannot read the session log: {err}"),
+                ));
+            }
+        };
+        let id = lca_session::new_record_id();
+        let edit = Record::ContextEdit {
+            v: FORMAT_VERSION,
+            ts: lca_session::now_ms(),
+            id: id.clone(),
+            parent,
+            target_id: target_id.to_string(),
+            replacement: Some(replacement),
+        };
+        if let Err(err) = self.store.append(self.session, edit) {
+            return TurnStep::End(self.fail(
+                StopReason::Error,
+                format!("cannot write to the session log: {err}"),
+            ));
+        }
+        self.note_own(&id);
+        TurnStep::Continue(())
+    }
+
     /// Whether a queued steer is waiting (gh #621 §4): the settle point asks
     /// this before ending the turn, and the answer is the loop's own boundary
     /// condition, not a copy of the queue's lock discipline.

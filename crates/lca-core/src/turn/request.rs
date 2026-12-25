@@ -108,6 +108,13 @@ impl Agent<'_> {
                 table.get(hash).cloned()
             })
         };
+        if assembled.orphaned_tool_results > 0 {
+            tracing::warn!(
+                session = self.session.id(),
+                count = assembled.orphaned_tool_results,
+                "tool results left out of the request: their calls are not on this branch"
+            );
+        }
         // FR-CTX-2: every enabled transform, in installation order, before
         // every provider call; a rejection ends the turn here, with no call
         // (FR-CTX-3) and nothing persisted (FR-CTX-4).

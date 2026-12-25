@@ -172,6 +172,32 @@ impl SessionStore {
     }
 }
 
+/// Records a wrong link cut out of the path (gh #719, gh #720): the ones after `parent`
+/// and before `child` in the file whose links lead back to `parent`.
+fn cut_out(records: &[Record], parent: usize, child: usize) -> Vec<&Record> {
+    let Some(anchor) = records[parent].id() else {
+        return Vec::new();
+    };
+    let mut reached = BTreeSet::from([anchor]);
+    let mut out = Vec::new();
+    for record in records.get(parent + 1..child).unwrap_or_default() {
+        // Navigation starts another branch; nothing behind it belongs here.
+        if matches!(
+            record,
+            Record::BranchPoint { .. } | Record::BranchSummary { .. }
+        ) {
+            continue;
+        }
+        if let (Some(id), Some(link)) = (record.id(), record.parent())
+            && reached.contains(link)
+        {
+            reached.insert(id);
+            out.push(record);
+        }
+    }
+    out
+}
+
 /// The tip-ancestry chain from `start` in log order (gh #37,
 /// FR-SESS-11, ADR-0046): follow `parent` links newest-first; a branch
 /// jump is transparent (continue at its target); a record with no link
@@ -191,6 +217,7 @@ pub(crate) fn ancestry(records: &[Record], start: &str) -> (Vec<Record>, Vec<Str
     let mut seen = BTreeSet::new();
     let mut current: Option<&str> = Some(start);
     let mut fallback_before: Option<usize> = None;
+    let mut child: Option<usize> = None;
     while let Some(id) = current {
         if !seen.insert(id) {
             warnings.push(format!(
@@ -203,8 +230,12 @@ pub(crate) fn ancestry(records: &[Record], start: &str) -> (Vec<Record>, Vec<Str
             break;
         };
         let record = &records[pos];
+        if let Some(child) = child {
+            rev.extend(cut_out(records, pos, child).into_iter().rev());
+        }
         if let Record::BranchPoint { target_id, .. } = record {
             if by_id.contains_key(target_id.as_str()) {
+                child = None;
                 current = Some(target_id);
                 continue;
             }
@@ -214,6 +245,7 @@ pub(crate) fn ancestry(records: &[Record], start: &str) -> (Vec<Record>, Vec<Str
             break;
         }
         rev.push(record);
+        child = (!matches!(record, Record::BranchSummary { .. })).then_some(pos);
         match record.parent() {
             Some(parent) => current = Some(parent),
             None => {

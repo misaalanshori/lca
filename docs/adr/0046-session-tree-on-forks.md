@@ -151,3 +151,16 @@ The read stays over the resolved chain rather than the live path: a bookmark is
 metadata about a record, `/tree` shows every branch, and `/jump` is how a user
 returns to one. A path-filtered read would drop a bookmark the moment the user
 navigated.
+
+## Addendum, 2026-12-25 (gh #719)
+
+The writer now chains every tool call of one response: the first links to the
+assistant record (or to its `context-edit` when a `hooks-message` replacement
+landed), and each later call links to the call before it. v0.7.0 linked the
+calls as siblings under the assistant record, so a display/model walk reached
+only the last one; in a large round it also linked a result past the records
+before it. Because the log is append-only, the damage is repaired in the reader:
+when an ancestry link goes from a record to its `parent`, the walk adds the
+intervening records whose own links lead back to that parent, in file order.
+The rule never follows a `branch-point` or `branch-summary`, and it never
+rewrites the file; audit export unchanged.

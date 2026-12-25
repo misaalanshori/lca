@@ -126,6 +126,22 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Several tool calls in one response all reach the model again** (gh #719).
+  Sessions saved by v0.7.0 show the missing calls after upgrading. `persist_response`
+  now chains every `tool-call` (`a → c0 → c1 → …`, after a `message_end` edit when
+  one lands) and writes a failed edit as a turn-ending error instead of dropping it;
+  `finish_tool_call` uses the same `append_edit` helper. The ancestry walk repairs
+  old sibling/cut links in the reader by adding intervening records whose links
+  lead back to the parent, never crossing a `branch-point`/`branch-summary` and never
+  rewriting the file. Assembly logs one `tracing` warning (session id and count, no
+  content) when a result's call is not on the branch. Pinned by
+  `every_parallel_call_and_result_reaches_the_next_request`,
+  `a_replaced_message_with_tool_calls_reaches_the_model_replaced`,
+  `a_log_with_sibling_tool_calls_still_displays_every_call`,
+  `a_log_with_results_cut_from_the_chain_still_displays_them`,
+  `a_summary_between_two_records_of_a_turn_stays_off_its_path`,
+  `a_dropped_tool_result_is_reported_with_its_session`, and the extended
+  `executes_tool_calls_in_order`; docs: `docs/session-log-format.md`, ADR-0046.
 - **Tool-result credentials are redacted at the session write boundary and in
   exports, through one shared pattern engine** (gh #159, QA-020 / FR-SESS-7).
   A credential-shaped value in a `tool-result` payload (`content` and nested

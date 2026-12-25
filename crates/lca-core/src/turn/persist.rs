@@ -26,8 +26,8 @@ use crate::compact::compact_candidate;
 use crate::{Agent, TurnSink};
 
 use super::CallResponse;
-use super::TurnStep;
 use super::effective_context_window;
+use super::{TurnStep, step};
 
 impl Agent<'_> {
     /// Persist the response: one assistant record plus one record per tool
@@ -105,8 +105,21 @@ impl Agent<'_> {
             ));
         }
         self.note_own(&assistant_id);
-        // The calls chain after the assistant that declared them, not after its
-        // own parent (the bug the first version of this row found).
+        // Gh #45's `message_end` fires for the finalized assistant
+        // message; a replacement lands as an append-only edit (never
+        // a rewrite), keeping role and tool linkage. Gh #719: it is the
+        // turn's next linked record, and a failed write ends the turn.
+        if !response.text.is_empty()
+            && let Some(replacement) = self
+                .config
+                .extensions
+                .message_end_replacement("assistant", &response.text)
+                .await
+        {
+            step!(self.append_edit(&assistant_id, replacement));
+        }
+        // The calls chain after the assistant that declared them (or its edit),
+        // not after its own parent (gh #719).
         parent = match self.own_parent() {
             Ok(parent) => parent,
             Err(err) => {
@@ -116,28 +129,6 @@ impl Agent<'_> {
                 ));
             }
         };
-        // Gh #45's `message_end` fires for the finalized assistant
-        // message; a replacement lands as an append-only edit (never
-        // a rewrite), keeping role and tool linkage.
-        if !response.text.is_empty()
-            && let Some(replacement) = self
-                .config
-                .extensions
-                .message_end_replacement("assistant", &response.text)
-                .await
-        {
-            let _ = self.store.append(
-                self.session,
-                Record::ContextEdit {
-                    v: FORMAT_VERSION,
-                    ts: lca_session::now_ms(),
-                    id: lca_session::new_record_id(),
-                    parent: None,
-                    target_id: assistant_id.clone(),
-                    replacement: Some(replacement),
-                },
-            );
-        }
         // The doc's promise (session-log-format §meta.json): meta carries
         // the model and provider last used. Written here, where both are
         // known; `record_model_used` skips the write when nothing changed.
@@ -172,12 +163,13 @@ impl Agent<'_> {
             } else {
                 ToolSource::Builtin
             };
+            let id = format!("{assistant_id}-call{index}");
             if let Err(err) = self.store.append(
                 self.session,
                 Record::ToolCall {
                     v: FORMAT_VERSION,
                     ts,
-                    id: format!("{assistant_id}-call{index}"),
+                    id: id.clone(),
                     parent: parent.clone(),
                     call_id: call.call_id.clone(),
                     name: call.name.clone(),
@@ -190,7 +182,8 @@ impl Agent<'_> {
                     format!("cannot write to the session log: {err}"),
                 ));
             }
-            self.note_own(&format!("{assistant_id}-call{index}"));
+            self.note_own(&id);
+            parent = Some(id);
         }
         if !response.text.is_empty() {
             sink.on_event(TurnEvent::AssistantText(response.text.clone()));

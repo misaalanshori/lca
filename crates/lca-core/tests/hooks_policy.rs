@@ -13,7 +13,10 @@ use common::hooks::harness;
 use common::hooks::turn;
 use common::*;
 use lca_core::{ExtensionRegistry, TurnEvent, TurnStatus};
-use lca_protocol::{Record, ToolResultStatus};
+use lca_ext_abi::{DeliveryMode, DispatchFuture, ExtensionDispatch, World};
+use lca_protocol::{
+    CommandSpec, DispatchError, Record, ToolCall, ToolResult, ToolResultStatus, ToolSpec,
+};
 use lca_session::ViewMode;
 use lca_testkit::{FakeProvider, fake_usage};
 use std::sync::Arc;
@@ -221,5 +224,158 @@ async fn all_six_hook_points_fire_in_one_session() {
         policy.close_calls(),
         1,
         "session-close when the session ends"
+    );
+}
+
+struct MessageEndExt {
+    role: &'static str,
+    replacement: String,
+    fail_path: Option<Arc<std::sync::Mutex<Option<std::path::PathBuf>>>>,
+}
+
+impl ExtensionDispatch for MessageEndExt {
+    fn name(&self) -> &str {
+        "message-end-test"
+    }
+    fn delivery(&self) -> DeliveryMode {
+        DeliveryMode::Native
+    }
+    fn worlds(&self) -> Vec<World> {
+        vec![World::HooksMessage]
+    }
+    fn tool_specs(&self) -> Result<Vec<ToolSpec>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "tool",
+        })
+    }
+    fn execute_tool<'a>(
+        &'a self,
+        _call: &'a ToolCall,
+    ) -> DispatchFuture<'a, Result<ToolResult, DispatchError>> {
+        Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "tool",
+        })))
+    }
+    fn command_specs(&self) -> Result<Vec<CommandSpec>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "command",
+        })
+    }
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name().to_string(),
+            world: "command",
+        })
+    }
+    fn on_message_end<'a>(
+        &'a self,
+        role: &'a str,
+        _text: &'a str,
+    ) -> DispatchFuture<'a, Result<Option<String>, DispatchError>> {
+        let out = if role == self.role {
+            if let Some(cell) = &self.fail_path {
+                let path = cell.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                if let Some(path) = path
+                    && let Ok(meta) = std::fs::metadata(&path)
+                {
+                    let mut perms = meta.permissions();
+                    perms.set_readonly(true);
+                    let _ = std::fs::set_permissions(&path, perms);
+                }
+            }
+            Some(self.replacement.clone())
+        } else {
+            None
+        };
+        Box::pin(std::future::ready(Ok(out)))
+    }
+}
+
+#[allow(clippy::permissions_set_readonly_false)]
+// test cleanup restores the log we deliberately made read-only.
+// Verifies: gh #719 - a message_end replacement of an assistant message with
+// tool calls is what reaches the next request, with every call and result; a
+// failed write of that replacement ends the turn with the named error.
+#[tokio::test]
+async fn a_replaced_message_with_tool_calls_reaches_the_model_replaced() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.text("original preamble")
+                .tool_call("read", r#"{"path":"one.txt"}"#)
+                .tool_call("read", r#"{"path":"two.txt"}"#)
+                .usage(fake_usage(10, 5, 0, 10))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(10, 5, 0, 10)))
+        .build();
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(MessageEndExt {
+        role: "assistant",
+        replacement: "replaced preamble".to_string(),
+        fail_path: None,
+    }));
+    let mut h = harness("message-end-calls", provider, registry);
+    std::fs::write(h.root.join("project/one.txt"), "one\n").expect("write");
+    std::fs::write(h.root.join("project/two.txt"), "two\n").expect("write");
+    let mut sink = CollectingSink::default();
+    let outcome = turn(&mut h, "go", &mut sink).await;
+    assert_eq!(outcome.status, TurnStatus::Ok, "{:?}", outcome.error);
+
+    let requests = h.provider.requests();
+    assert_eq!(requests.len(), 2);
+    let second = &requests[1];
+    let assistant = second
+        .messages
+        .iter()
+        .find(|m| m.role == lca_protocol::MessageRole::Assistant && !m.tool_calls.is_empty())
+        .expect("assistant message");
+    assert_eq!(assistant.plain_text(), "replaced preamble");
+    assert_eq!(assistant.tool_calls.len(), 2, "both calls survive");
+    let results: Vec<String> = second
+        .messages
+        .iter()
+        .filter(|m| m.role == lca_protocol::MessageRole::Tool)
+        .map(|m| m.plain_text())
+        .collect();
+    assert_eq!(results.len(), 2, "both results survive");
+    assert!(
+        results[0].contains("one") && results[1].contains("two"),
+        "{results:?}"
+    );
+
+    // A replacement write that fails ends the turn with the named error.
+    let provider = FakeProvider::builder()
+        .turn(|t| t.text("original").usage(fake_usage(10, 5, 0, 10)))
+        .turn(|t| t.text("unused").usage(fake_usage(10, 5, 0, 10)))
+        .build();
+    let mut registry = ExtensionRegistry::new();
+    let fail_path: Arc<std::sync::Mutex<Option<std::path::PathBuf>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    registry.register(Arc::new(MessageEndExt {
+        role: "assistant",
+        replacement: "replaced".to_string(),
+        fail_path: Some(fail_path.clone()),
+    }));
+    let mut h = harness("message-end-fail", provider, registry);
+    let log_path = h.session.log_path();
+    *fail_path.lock().unwrap_or_else(|p| p.into_inner()) = Some(log_path.clone());
+    let mut sink = CollectingSink::default();
+    let outcome = turn(&mut h, "go", &mut sink).await;
+    if let Ok(meta) = std::fs::metadata(&log_path) {
+        let mut perms = meta.permissions();
+        perms.set_readonly(false);
+        let _ = std::fs::set_permissions(&log_path, perms);
+    }
+    assert_eq!(outcome.status, TurnStatus::Error);
+    let error = outcome.error.unwrap_or_default();
+    assert!(
+        error.contains("cannot write to the session log"),
+        "named append error: {error}"
     );
 }

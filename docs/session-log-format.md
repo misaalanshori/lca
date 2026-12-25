@@ -136,6 +136,8 @@ Record identifiers are unique within a session and sortable by creation order. A
 
 Every record except `session-start`, `fork-point`, and `branch-point` carries an optional `parent`: the previous record's id, stamped by the store on append when the writer left it empty. Records written before linkage have none, and old logs load unchanged. The ancestry walk starts at the log tip, follows `parent` links newest-first, jumps through `branch-point` records to their targets, and contributes everything before a parentless record in log order (pre-linkage history is linear by construction). Display reads, the transcript, and model context see the resulting chain only; audit reads, label resolution, gc reachability, and exports see the whole file (gc additionally honors compaction suppression, so compacted-away bytes are still collected).
 
+Tool calls of one response form a chain: the first links to the assistant record, or to its `context-edit` when a hook replaced the text, and each next one to the call before it. v0.7.0 linked them all to the assistant record, and in a large round linked a result past the ones before it. A reader therefore adds, for each link it follows, the records between the two in the file whose links lead back to the parent. It never follows a `branch-point` or a `branch-summary` for this. The file is not rewritten.
+
 The log order is the authority for conversation order. Timestamps are for display and diagnostics. A reader that sorts by timestamp is wrong, because two records written in the same millisecond have no defined timestamp order.
 
 ## Compaction

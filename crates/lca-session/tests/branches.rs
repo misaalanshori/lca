@@ -16,6 +16,56 @@ fn ids(records: &[Record]) -> Vec<String> {
         .collect()
 }
 
+fn assistant_record(id: &str, parent: &str, text: &str) -> Record {
+    Record::Assistant {
+        v: FORMAT_VERSION,
+        ts: 2,
+        id: id.to_string(),
+        parent: Some(parent.to_string()),
+        content: vec![lca_protocol::ContentBlock::Text {
+            text: text.to_string(),
+        }],
+        reasoning: None,
+        reasoning_signature: None,
+        provider_thinking_level: None,
+        model: Some("m".to_string()),
+        provider: Some("p".to_string()),
+        usage: None,
+    }
+}
+
+fn tool_call_record(id: &str, parent: &str, call_id: &str) -> Record {
+    Record::ToolCall {
+        v: FORMAT_VERSION,
+        ts: 3,
+        id: id.to_string(),
+        parent: Some(parent.to_string()),
+        call_id: call_id.to_string(),
+        name: "read".to_string(),
+        arguments: "{}".to_string(),
+        source: lca_protocol::ToolSource::Builtin,
+    }
+}
+
+fn tool_result_record(id: &str, parent: &str, call_id: &str, content: &str) -> Record {
+    Record::ToolResult {
+        v: FORMAT_VERSION,
+        ts: 4,
+        id: id.to_string(),
+        parent: Some(parent.to_string()),
+        call_id: call_id.to_string(),
+        status: lca_protocol::ToolResultStatus::Ok,
+        content: Some(content.to_string()),
+        attachment: None,
+        truncated: false,
+        duration_ms: None,
+        exit_code: None,
+        full_output_path: None,
+        images: Vec::new(),
+        nested: Vec::new(),
+    }
+}
+
 // Verifies: FR-SESS-11 (navigating to an earlier record and
 // continuing keeps ONE log: no new session directory, the abandoned
 // path excluded from display reads)
@@ -621,4 +671,164 @@ fn entry_tree_resolves_a_tool_result_to_its_calls_arguments() {
         "a result with no call in the log carries no label"
     );
     assert_eq!(by_id["u"].call, None, "only results carry a call label");
+}
+
+// Verifies: gh #719 - v0.7.0 sibling calls all under the assistant record plus
+// an edit of that record still show every call and result in file order, and
+// reading never rewrites the log.
+#[test]
+fn a_log_with_sibling_tool_calls_still_displays_every_call() {
+    let store = store("719-sibling-calls");
+    let project = scratch("719-sibling-calls-project");
+    let session = store.create_session(&project, "test").expect("create");
+    store.append(&session, user_record("u", "u")).expect("u");
+    store
+        .append(&session, assistant_record("a", "u", "old text"))
+        .expect("a");
+    store
+        .append(
+            &session,
+            Record::ContextEdit {
+                v: FORMAT_VERSION,
+                ts: 2,
+                id: "e".to_string(),
+                parent: Some("a".to_string()),
+                target_id: "a".to_string(),
+                replacement: Some("replaced".to_string()),
+            },
+        )
+        .expect("edit");
+    for index in 0..3 {
+        store
+            .append(
+                &session,
+                tool_call_record(&format!("c{index}"), "a", &format!("k{index}")),
+            )
+            .expect("call");
+    }
+    store
+        .append(&session, tool_result_record("r0", "c2", "k2", "r0"))
+        .expect("r0");
+    for index in 1..3 {
+        store
+            .append(
+                &session,
+                tool_result_record(
+                    &format!("r{index}"),
+                    &format!("r{}", index - 1),
+                    "k2",
+                    &format!("r{index}"),
+                ),
+            )
+            .expect("result");
+    }
+    store
+        .append(&session, assistant_record("a2", "r2", "answer"))
+        .expect("a2");
+
+    let raw_before = std::fs::read(session.log_path()).expect("raw before");
+    let shown = store
+        .resolved(&session, ViewMode::Display)
+        .expect("display");
+    let shown_ids = ids(&shown.records);
+    assert_eq!(
+        shown_ids,
+        vec!["u", "a", "e", "c0", "c1", "c2", "r0", "r1", "r2", "a2"],
+        "every sibling call/result and the edit appear in file order"
+    );
+    assert_eq!(
+        std::fs::read(session.log_path()).expect("raw after"),
+        raw_before,
+        "the reader repairs without rewriting the log"
+    );
+}
+
+// Verifies: gh #719 - #720-shaped results cut from the chain are all restored
+// in file order without rewriting the log.
+#[test]
+fn a_log_with_results_cut_from_the_chain_still_displays_them() {
+    let store = store("719-cut-results");
+    let project = scratch("719-cut-results-project");
+    let session = store.create_session(&project, "test").expect("create");
+    store.append(&session, user_record("u", "u")).expect("u");
+    store
+        .append(&session, tool_call_record("c0", "u", "k"))
+        .expect("c0");
+    store
+        .append(&session, tool_result_record("r0", "c0", "k", "r0"))
+        .expect("r0");
+    for index in 1..4 {
+        store
+            .append(
+                &session,
+                tool_result_record(
+                    &format!("r{index}"),
+                    &format!("r{}", index - 1),
+                    "k",
+                    &format!("r{index}"),
+                ),
+            )
+            .expect("result");
+    }
+    store
+        .append(&session, tool_result_record("r4", "c0", "k", "r4"))
+        .expect("r4");
+
+    let raw_before = std::fs::read(session.log_path()).expect("raw before");
+    let shown = store
+        .resolved(&session, ViewMode::Display)
+        .expect("display");
+    let shown_ids = ids(&shown.records);
+    assert_eq!(
+        shown_ids,
+        vec!["u", "c0", "r0", "r1", "r2", "r3", "r4"],
+        "all five results are shown in order"
+    );
+    assert_eq!(
+        std::fs::read(session.log_path()).expect("raw after"),
+        raw_before,
+        "the reader repairs without rewriting the log"
+    );
+}
+
+// Verifies: gh #719 - a branch point and summary between two records of a
+// turn never join that turn's path.
+#[test]
+fn a_summary_between_two_records_of_a_turn_stays_off_its_path() {
+    let store = store("719-summary-off-path");
+    let project = scratch("719-summary-off-path-project");
+    let session = store.create_session(&project, "test").expect("create");
+    store.append(&session, user_record("u", "u")).expect("u");
+    store
+        .append(&session, tool_call_record("c0", "u", "k"))
+        .expect("c0");
+    store
+        .summarize_branch(&session, "u", "abandoned path summary")
+        .expect("summary");
+    store
+        .append(&session, tool_result_record("r0", "c0", "k", "r0"))
+        .expect("r0");
+
+    let raw_before = std::fs::read(session.log_path()).expect("raw before");
+    let shown = store
+        .resolved(&session, ViewMode::Display)
+        .expect("display");
+    let shown_ids = ids(&shown.records);
+    assert_eq!(
+        shown_ids,
+        vec!["u", "c0", "r0"],
+        "the branch point and summary stay off the turn's path"
+    );
+    assert!(
+        !shown
+            .records
+            .iter()
+            .any(|r| matches!(r, Record::BranchSummary { .. })),
+        "no summary record in the display view"
+    );
+    assert_eq!(
+        std::fs::read(session.log_path()).expect("raw after"),
+        raw_before,
+        "the reader repairs without rewriting the log"
+    );
 }
