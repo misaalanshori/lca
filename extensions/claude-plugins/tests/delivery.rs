@@ -233,14 +233,19 @@ impl Drop for Server {
 }
 
 fn serve(mut stream: TcpStream, routes: &BTreeMap<String, Route>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    // A socket accepted from the nonblocking listener must be handled in
+    // blocking mode here (Windows inherits the listener's mode); otherwise a
+    // request that has not landed yet closes the connection with no response.
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let mut request = Vec::new();
     let mut buffer = [0u8; 2048];
     while !request.windows(4).any(|window| window == b"\r\n\r\n") {
         match stream.read(&mut buffer) {
             Ok(0) => return,
             Ok(count) => request.extend_from_slice(&buffer[..count]),
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => continue,
             Err(_) => return,
         }
         if request.len() > 64 * 1024 {
