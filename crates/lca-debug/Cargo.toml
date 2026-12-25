@@ -19,6 +19,7 @@ tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
 lca-testkit = { path = "../lca-testkit" }
+proptest.workspace = true
 
 [lints]
 workspace = true

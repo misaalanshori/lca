@@ -25,6 +25,9 @@
 /// The replacement every match becomes.
 pub const REDACTED: &str = "<redacted>";
 
+mod tool_text;
+pub use tool_text::{hidden_in, redact_tool_text, ToolText};
+
 /// The maximum bytes one redaction pass scans (1 MiB). A larger payload keeps
 /// its redacted head plus a marker naming this budget; the unscanned tail is
 /// never copied, so no raw secret rides past the cap.
