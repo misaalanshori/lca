@@ -409,11 +409,10 @@ fn an_undeclared_manifest_never_offers_consent() {
     );
 }
 
-// Verifies: ADR-0042 - yolo answers this prompt through the same path and
-// persists like an always answer, so the store reads as if the user had
-// approved.
+// Verifies: ADR-0042, gh #757 - yolo answers this prompt for this process and
+// saves nothing for a later one.
 #[test]
-fn yolo_answers_and_persists_without_a_human() {
+fn yolo_answers_without_a_human_and_persists_nothing() {
     let sandbox = Sandbox::new("yolo");
     let (url, srv) = server("yolo-body");
     let (prompt, asked) = recording(Decision::Denied);
@@ -440,15 +439,15 @@ fn yolo_answers_and_persists_without_a_human() {
         asked.lock().expect("asked").is_empty(),
         "yolo answers without a human prompt"
     );
-    assert_eq!(
+    assert!(
         sandbox
             .engine(None)
             .grant_store()
             .lock()
             .expect("store")
-            .net_patterns(&sandbox.project()),
-        vec!["127.0.0.1".to_string()],
-        "yolo's approval persists exactly like an always answer"
+            .net_patterns(&sandbox.project())
+            .is_empty(),
+        "yolo saves nothing for a later process"
     );
     srv.join().expect("server");
 }

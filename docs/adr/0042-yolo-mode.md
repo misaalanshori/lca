@@ -119,3 +119,18 @@ prompts as "always, for this exact pattern" like any other — except
 that each auto-approved sensitive read writes a security notice to
 `lca.log`, because credentials reaching a provider on a mode flag deserve
 a paper trail. Deny rules still outrank the mode, as before.
+
+## Annotation 2026-12-25 (gh #757): yolo stores nothing
+
+The decision above that yolo "answers always, for this exact pattern" and
+persists the pattern to the user grant store is **withdrawn**. A mode for one
+run left permanent approvals for every later run, wildcards included, and
+nobody chose them. Yolo now approves prompts for this process only, stores no
+pattern (a network host is attached to the session only), and writes a
+`permission` record with `decision: auto_once` and no pattern for each
+approval - the record in the log stays, the grant in `grants.json` does not.
+The banner says "Nothing is saved for later sessions." Explicit deny rules
+still deny. Separately, "Always" approvals are stored as exact text and
+compared for equality, never as globs; typed `/permissions allow shell <glob>`
+rules remain patterns. If you used `--yolo` before this version, every command
+it ran is listed in `/grants`; review and remove them there.

@@ -1031,6 +1031,8 @@ anything is worse than no rule — the whole reason this is documented:
 
 Deny beats allow at any scope, and a deny never prompts.
 
+**"Always" approves exactly the command or path you saw.** The text is stored literally and compared for equality, never as a glob: a `*` in an approved command is a `*`. A typed `/permissions allow shell <glob>` rule is still a pattern and matches commands as usual. `--yolo` answers prompts for this run only and saves nothing; each approval is recorded in the session log as `auto_once` with no pattern. Old approvals containing `*` stay, each limited to its exact text; `/grants` lists and removes them.
+
 **In a trusted folder, the shell analyzer refuses what it does not understand.** It reads a command with the chosen shell's own rules, sees through known wrappers (`timeout`, `nice`, `ionice`, `stdbuf`, `busybox`, `!`, `time`), and approves only the listed variables, git subcommands and package runners. Glued paths, a bare name that links outside, `if`/`for` lines, `npx`/`pipx`/`watch`/`strace`, an unlisted variable or an unlisted git subcommand ask instead. See [Security](../docs/security.md#what-runs-without-a-question-in-a-trusted-folder-gh-756) for the full lists.
 
 `/bug`, `/export`, and `/import` do the same work as their CLI

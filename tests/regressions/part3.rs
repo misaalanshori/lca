@@ -974,3 +974,8 @@ mod writes_do_not_follow_links_out;
 // workspace commands unasked.
 #[path = "756-analyzer-refuses-what-it-misreads.rs"]
 mod analyzer_refuses_what_it_misreads;
+
+// Gh #757: "Always" approves exactly the command seen, and yolo leaves no
+// approvals for later sessions.
+#[path = "757-always-means-this-command.rs"]
+mod always_means_this_command;

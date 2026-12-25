@@ -53,7 +53,10 @@ fn yolo_approves_without_a_modal_and_records_the_decision() {
     session.send(&["/exit", "Enter"]);
     let log = wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
     assert!(log.contains("\"t\":\"permission\""), "recorded:\n{log}");
-    assert!(log.contains("\"decision\":\"always\""), "always:\n{log}");
+    assert!(
+        log.contains("\"decision\":\"auto_once\""),
+        "auto_once:\n{log}"
+    );
     assert!(
         log.contains("cat /etc/hostname"),
         "the exact action is named:\n{log}"

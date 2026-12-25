@@ -15,9 +15,10 @@ pub enum PermissionMode {
     /// Ask the user: the default.
     #[default]
     Ask,
-    /// Answer every prompt "always, for this exact pattern" without asking,
-    /// and record it like a human answer. Explicit deny rules still deny:
-    /// yolo answers prompts, it does not overrule the user's own words.
+    /// Approve every permission prompt without asking, recording each as an
+    /// automatic approval for this run only; nothing is saved. Explicit deny
+    /// rules still deny: yolo answers prompts, it does not overrule the user's
+    /// own words.
     Yolo,
 }
 
@@ -382,7 +383,7 @@ pub struct Outcome {
     pub prompted: bool,
     /// Whether a proposal review was shown.
     pub reviewed: bool,
-    /// The pattern persisted, when the user chose always.
+    /// The exact text persisted, when the user chose always.
     pub stored_pattern: Option<String>,
     /// Whether a deny rule refused the action (no prompt was shown).
     pub denied_by_rule: bool,
@@ -390,9 +391,9 @@ pub struct Outcome {
     /// was shown, but the caller records it — a rule decision belongs
     /// in the log even when nobody was asked.
     pub allowed_by_rule: bool,
-    /// Whether yolo mode answered for the user (ADR-0042). The caller
-    /// records these like a human "always" answer, so the audit trail is
-    /// complete even though no prompt was shown.
+    /// Whether yolo mode answered for the user (ADR-0042, gh #757). The caller
+    /// records these as `auto_once` (no stored pattern), so the audit trail is
+    /// complete even though no prompt was shown and nothing was saved.
     pub yolo: bool,
     /// Whether the interface's auto-approve countdown answered instead of a
     /// human (FR-UI-18, gh #636 §3). Set only by [`Decision::AutoOnce`]; the

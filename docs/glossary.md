@@ -118,7 +118,7 @@ Terms as used across this document set specifically. Several of these have a bro
 
 **Thinking visibility.** The `ui.thinking` setting (`snippet`, `full`, `hidden`, R6): how much of a reasoning run the transcript shows by default, with the expand/collapse key overriding the *latest* run. Distinct from `thinking`, which is the effort level the model is asked for.
 
-**Yolo mode.** `permissions.mode = "yolo"` (or `--yolo`, R3/ADR-0042): every permission prompt is answered "always, for this exact pattern" without asking, with the pattern persisted and the `permission` record written exactly as a human answer writes it. Explicit deny rules still deny. Never persisted by the agent, and loud in the footer while it is on.
+**Yolo mode.** `permissions.mode = "yolo"` (or `--yolo`, R3/ADR-0042): every permission prompt is approved without asking for this run only. Each approval is recorded in the session log as `auto_once` with no pattern and nothing is saved for later sessions. Explicit deny rules still deny. The mode itself is never persisted by the agent, and is loud in the footer while it is on.
 
 **WIT.** WebAssembly Interface Types, the interface-description language the Component Model uses to define worlds and their imports and exports. The `.wit` files under `wit/` are the normative source for the extension ABI's shape.
 

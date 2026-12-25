@@ -94,8 +94,9 @@ pub struct Cli {
     #[arg(value_name = "MESSAGE")]
     pub messages: Vec<String>,
     // ADR-0042: `permissions.mode = "yolo"`, said out loud.
-    /// Approve every permission prompt automatically, recording each one
-    /// like a human "always" answer. Explicit deny rules still deny.
+    /// Approve every permission prompt automatically for this run. Each
+    /// approval is recorded in the session log and none is saved. Explicit
+    /// deny rules still deny.
     #[arg(long)]
     pub yolo: bool,
     // gh #80 (pi's `-a`/`--approve`): trust the project folder for this

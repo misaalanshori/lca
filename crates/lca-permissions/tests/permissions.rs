@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use lca_permissions::rule_entry::RuleVerb;
 use lca_permissions::{
-    Action, Decision, GrantStore, PermissionPrompt, ProposalDiff, Proposals, ScopedRule,
+    Action, Decision, GrantStore, PermissionPrompt, ProposalDiff, Proposals, RuleDecision,
+    RuleScope, ScopedRule,
 };
 
 fn scratch(name: &str) -> PathBuf {
@@ -344,12 +345,22 @@ fn shell_patterns_match_predictably() {
     store
         .lock()
         .unwrap()
-        .approve_pattern(&project, ScopedRule::new(RuleVerb::Shell, "git status"))
+        .add_rule(
+            &project,
+            RuleScope::Project,
+            RuleDecision::Allow,
+            ScopedRule::new(RuleVerb::Shell, "git status"),
+        )
         .expect("save");
     store
         .lock()
         .unwrap()
-        .approve_pattern(&project, ScopedRule::new(RuleVerb::Shell, "cargo test*"))
+        .add_rule(
+            &project,
+            RuleScope::Project,
+            RuleDecision::Allow,
+            ScopedRule::new(RuleVerb::Shell, "cargo test*"),
+        )
         .expect("save");
 
     let status = Action::Shell {
@@ -595,11 +606,10 @@ fn an_always_net_approval_persists_as_an_adhoc_grant() {
     assert!(!again.prompted, "the stored grant already covers it");
 }
 
-// Verifies: FR-PERM-25 (ADR-0042) - yolo answers every prompt as "always, for this
-// exact pattern": no prompt is shown, the pattern persists like a human
-// answer, and the outcome is flagged so the session log records it.
+// Verifies: FR-PERM-25 (ADR-0042, gh #757) - yolo answers every prompt without
+// asking and stores nothing; a second call is a yolo decision again.
 #[test]
-fn yolo_approves_and_records_like_an_always_answer() {
+fn yolo_approves_without_asking_and_stores_nothing() {
     let root = scratch("yolo");
     let project = root.join("project");
     std::fs::create_dir_all(&project).expect("mkdir");
@@ -619,20 +629,21 @@ fn yolo_approves_and_records_like_an_always_answer() {
     assert!(outcome.allowed(), "yolo allows");
     assert!(!outcome.prompted, "without asking");
     assert!(outcome.yolo, "and flags the decision for the session log");
-    assert_eq!(
-        outcome.stored_pattern.as_deref(),
-        Some("cargo test"),
-        "the exact pattern, as if the user pressed always"
-    );
+    assert_eq!(outcome.stored_pattern, None, "yolo stores no pattern");
     assert!(prompt.asked.is_empty(), "the prompt was never consulted");
+    assert!(
+        !GrantStore::open(&store_path(&root))
+            .expect("reopen")
+            .is_allowed(&project, &action),
+        "a reopened store has no approval"
+    );
 
-    // The pattern is a real grant: a second call is allowed through the
-    // ordinary path, with no yolo flag needed.
     let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
         .expect("authorize");
     assert!(outcome.allowed());
     assert!(!outcome.prompted);
-    assert!(!outcome.yolo, "a stored pattern is not a yolo decision");
+    assert!(outcome.yolo, "the second call is a yolo decision too");
+    assert_eq!(outcome.stored_pattern, None);
 }
 
 // Verifies: FR-PERM-25 (ADR-0042) - yolo answers prompts; it does not overrule the

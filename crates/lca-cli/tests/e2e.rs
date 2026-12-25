@@ -392,10 +392,14 @@ fn version_prints_all_four_facts() {
 // ---------------------------------------------------------------------------
 
 // Verifies: #152 (a grant-store write failure warns into the log file in
-// every run, and stderr only under `--verbose`). `--yolo` auto-approves
-// the shell call, so the `always` persist hits the read-only store.
+// every run, and stderr only under `--verbose`). The prompt is answered
+// "always" through ACP so the `always` persist hits the sabotaged store.
 #[test]
 fn verbose_routes_store_warnings_to_stderr() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
     for verbose in [false, true] {
         let runtime = rt();
         let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_tool_call(
@@ -403,26 +407,108 @@ fn verbose_routes_store_warnings_to_stderr() {
             r#"{"command":"echo hi"}"#,
         ))]));
         let box_ = sandbox(&format!("verbose-{verbose}"));
-        // Untrusted: folder trust would auto-approve the workspace shell
-        // call with no store write to fail. The sabotage is a directory at
-        // the store's **lock** path, so opening the store and writing the
-        // session log work while every grant persist fails. (It used to be a
-        // directory at `grants.json.tmp`; gh #630 made the temp name unique per
-        // writer - deliberately, so two processes cannot clobber each other -
-        // which is exactly what stops a fixed path from being a sabotage point.)
         box_.approve_loopback_net(serde_json::json!({"trusted": false}));
         std::fs::create_dir(box_.state_dir().join("grants.json.lock")).expect("sabotage");
-        let mut args = vec!["--yolo", "-p", "run it"];
+        let mut args: Vec<&str> = vec!["--model", "zen-free"];
         if verbose {
             args.push("--verbose");
         }
-        let output = box_.run(Some(&mock), &args);
-        let err = stderr(&output);
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "the turn fails loudly (verbose={verbose}): {err}"
-        );
+        args.push("acp");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lca"));
+        command
+            .args(&args)
+            .current_dir(box_.project())
+            .env("HOME", &box_.home)
+            .env("USERPROFILE", &box_.home)
+            .env("XDG_DATA_HOME", &box_.data)
+            .env("APPDATA", &box_.data)
+            .env("LOCALAPPDATA", &box_.data)
+            .env("XDG_CONFIG_HOME", box_.home.join(".config"))
+            .env("OPENAI_BASE_URL", mock.url())
+            .env("OPENAI_API_KEY", "test-key")
+            .env("OPENAI_MODEL", "test-model")
+            .env("LCA_UPDATE_CHECK", "false")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("spawn lca acp");
+        let mut stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        let stderr_pipe = child.stderr.take().expect("stderr");
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let stderr_sink = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sink = stderr_sink.clone();
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            for line in BufReader::new(stderr_pipe).lines().map_while(Result::ok) {
+                text.push_str(&line);
+                text.push('\n');
+            }
+            *sink.lock().expect("stderr lock") = text;
+        });
+        let mut send = |value: serde_json::Value| {
+            writeln!(stdin, "{value}").expect("write");
+            stdin.flush().expect("flush");
+        };
+        let next = || -> serde_json::Value {
+            let line = rx
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|err| panic!("no ACP record: {err}"));
+            serde_json::from_str(&line).expect("JSON record")
+        };
+        send(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": 1, "clientCapabilities": {}}
+        }));
+        loop {
+            if next().get("id") == Some(&serde_json::json!(1)) {
+                break;
+            }
+        }
+        send(serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "session/new",
+            "params": {"cwd": box_.project(), "mcpServers": []}
+        }));
+        let session_id = loop {
+            let record = next();
+            if record.get("id") == Some(&serde_json::json!(2)) {
+                break record["result"]["sessionId"]
+                    .as_str()
+                    .expect("session id")
+                    .to_string();
+            }
+        };
+        send(serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+            "params": {
+                "sessionId": session_id,
+                "prompt": [{"type": "text", "text": "run it"}]
+            }
+        }));
+        loop {
+            let record = next();
+            if record.get("method") == Some(&serde_json::json!("session/request_permission")) {
+                let permission_id = record["id"].clone();
+                send(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": permission_id,
+                    "result": {"outcome": {"outcome": "selected", "optionId": "allow-always"}}
+                }));
+            } else if record.get("id") == Some(&serde_json::json!(3)) {
+                break;
+            }
+        }
+        drop(stdin);
+        let _ = child.wait();
+        std::thread::sleep(Duration::from_millis(50));
+        let err = stderr_sink.lock().expect("stderr").clone();
         let log = std::fs::read_to_string(box_.state_dir().join("logs/lca.log"))
             .expect("the file log exists in both modes");
         assert!(

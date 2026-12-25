@@ -1813,6 +1813,19 @@ Dates are UTC.
   `a_turn_asks_for_a_command_behind_a_redirect`, plus the analyzer's lexer/wrapper/git rows
   and the `shell_scope` fuzz target.
 
+- **"Always" approvals are exact, and a yolo run leaves no approvals behind** (gh #757).
+  An "Always" entry is compared for equality, never as a glob, so approving `ls build/*` no
+  longer approves `ls build/x; curl … | sh` in a later session; typed
+  `/permissions allow shell <glob>` rules stay patterns. `--yolo` now stores nothing for
+  later sessions (a network host is attached to the session only) and records every
+  approval as `auto_once` with no pattern. Old `*` entries load and approve only their own
+  text; an older LCA still treats them as globs. If you have used `--yolo` before this
+  version, look through `/grants`: every command it ran is listed there. Rows:
+  `an_always_answer_for_a_command_with_a_star_approves_only_that_command`,
+  `a_yolo_run_leaves_no_approvals`, `an_old_star_approval_admits_only_its_own_text`,
+  `a_typed_rule_is_still_a_pattern`,
+  `a_yolo_turn_records_every_approval_as_automatic`.
+
 
 ## [0.7.0] - 2026-12-09
 

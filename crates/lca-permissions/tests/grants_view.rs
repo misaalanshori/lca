@@ -478,10 +478,8 @@ fn trust_covers_a_subdirectory_write_and_not_an_outside_one() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// Verifies: gh #415 - yolo's approval of a `net` action persists as a **net**
-// grant. The `Action::Net` arm of the yolo record was deletable: without it a
-// net approval is written to the shell-pattern set, so it never matches the net
-// vocabulary and the grants view shows the wrong group.
+// Verifies: gh #415 / gh #757 - yolo's approval of a `net` action lands in the
+// session **net** group, never the shell-pattern list.
 #[test]
 fn yolo_records_a_net_approval_in_the_net_group() {
     let root = scratch("lca-415-yolo-net");

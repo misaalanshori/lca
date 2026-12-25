@@ -158,14 +158,15 @@ An action that needs approval becomes an agent→client
 The answer is a JSON-RPC response with
 `{"result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}` or
 `{"result":{"outcome":{"outcome":"cancelled"}}}`. `allow-once` maps to
-`Decision::Once`, `allow-always` to `Decision::Always` (which persists the same
-pattern a human "always" answer records), and `reject-once` to
+`Decision::Once`, `allow-always` to `Decision::Always` (which persists the exact
+action text a human "always exactly this" answer records), and `reject-once` to
 `Decision::Denied` (the model sees the refusal). A JSON-RPC `error` answer or
 `cancelled` outcome denies. An unknown option id or malformed outcome is
 refused by name in a JSON-RPC error and the request stays pending so the client
 can send a valid answer. `session/cancel` denies all pending requests; EOF
-closes them too. `--yolo` / `permissions.mode = "yolo"` answers prompts
-internally as `Always` without sending a request. Capability-engine prompts
+closes them too. `--yolo` / `permissions.mode = "yolo"` approves prompts
+internally for this run only, recording each as `auto_once` and saving nothing,
+without sending a request. Capability-engine prompts
 (extension/provider calls) use the same bridge.
 
 ## Limits / named omissions

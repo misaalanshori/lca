@@ -271,16 +271,14 @@ pub fn authorize_until(
         lca_debug::permissions::event("sensitive.ask", &action.display());
     }
 
-    // ADR-0042: yolo answers the remaining prompts as "always, for this exact
-    // pattern" and persists the pattern the same way a human answer does, so the
-    // grant store and the session log both read as if the user had approved each
-    // action. `yolo: true` tells the caller to record it.
+    // ADR-0042's addendum (gh #757): yolo answers the remaining prompts for
+    // this run only. Nothing is persisted; the caller records the approval as
+    // `auto_once` in the session log. Explicit deny rules still deny.
     let yolo = {
         let guard = lock(store);
         guard.permission_mode() == PermissionMode::Yolo
     };
     if yolo {
-        let pattern = action.suggested_pattern();
         // Gh #215: yolo auto-approves sensitive reads like any other
         // prompt, but the approval is loud in the log - credentials
         // reaching a provider on a mode flag deserve a paper trail.
@@ -290,23 +288,24 @@ pub fn authorize_until(
                 action.display()
             );
         }
-        let recorded = {
+        let denied = {
             let mut guard = lock(store);
-            record_always(&mut guard, project_dir, action, &pattern)?
+            // A refusal that landed since phase 1 still wins.
+            let denied = guard.rule_denied(project_dir, action);
+            if !denied && let Action::Net { host } = action {
+                // The request path reads the granted hosts, so a host needs an
+                // entry. For this process only.
+                guard.attach_session_net_pattern(project_dir, host)?;
+            }
+            denied
         };
-        lca_debug::permissions::event(
-            "yolo.approve",
-            &format!("{} pattern={pattern}", action.display()),
-        );
+        lca_debug::permissions::event("yolo.approve", &action.display());
         return Ok(Outcome {
-            allowed: matches!(recorded, Recorded::Written | Recorded::AlreadyGranted),
+            allowed: !denied,
             prompted: false,
             reviewed,
-            stored_pattern: match recorded {
-                Recorded::Refused => None,
-                Recorded::Written | Recorded::AlreadyGranted => Some(pattern),
-            },
-            denied_by_rule: matches!(recorded, Recorded::Refused),
+            stored_pattern: None,
+            denied_by_rule: denied,
             allowed_by_rule: false,
             yolo: true,
             auto_approved: false,

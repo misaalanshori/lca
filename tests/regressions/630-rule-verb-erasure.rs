@@ -657,12 +657,15 @@ fn a_duplicate_always_for_an_already_granted_action_records_nothing() {
     opened_rx
         .recv_timeout(std::time::Duration::from_secs(20))
         .expect("the modal opened");
-    // The other caller's answer lands first, as a wider grant that already
+    // The other caller's answer lands first, as the exact grant that already
     // covers this action.
     store
         .lock()
         .expect("store")
-        .approve_pattern(&project, ScopedRule::new(RuleVerb::Write, "/outside/*"))
+        .approve_pattern(
+            &project,
+            ScopedRule::new(RuleVerb::Write, target.display().to_string()),
+        )
         .expect("the first grant");
     release_tx.send(Decision::Always).expect("release");
 

@@ -103,9 +103,9 @@ fn store_version() -> u32 {
 struct ProjectEntry {
     #[serde(default)]
     trusted: bool,
-    /// Patterns approved directly during a session (decision: always), each
-    /// with the action kind it was approved for (gh #630). A pattern from a
-    /// version-1 store has no verb and admits only reads
+    /// Actions approved with "Always", each with its kind (gh #630) and its
+    /// exact text. Compared for equality, never as a glob (gh #757). A bare
+    /// string from a version-1 store has no verb and admits only reads
     /// ([`crate::rules::ScopedRule::admits`]).
     #[serde(default)]
     patterns: BTreeSet<crate::rules::ScopedRule>,
@@ -444,7 +444,8 @@ impl GrantStore {
                 // `Always` on a read stores a read rule, so the same path can no
                 // longer be written, and no command whose text ends in it runs.
                 let approved = entry.patterns.iter().any(|rule| {
-                    rule.admits(kind, RuleDecision::Allow) && wildcard_match(&rule.pattern, &value)
+                    // The user approved this text, not a pattern: a `*` in it is a `*` (gh #757).
+                    rule.admits(kind, RuleDecision::Allow) && rule.pattern == value
                 });
                 // A proposal set is approved as a set, notes and all: it keeps
                 // the broad meaning it has always had (see the field's docs).
@@ -466,7 +467,8 @@ impl GrantStore {
     ///
     /// The rule carries the verb of the action the user approved it for
     /// (gh #630): `Always` on a read stores `read <path>`, and that approval
-    /// never reaches a write or a command.
+    /// never reaches a write or a command. Its text is the exact action
+    /// approved and is compared for equality, never as a glob (gh #757).
     pub fn approve_pattern(
         &mut self,
         project_dir: &Path,

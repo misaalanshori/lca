@@ -572,7 +572,7 @@ pub enum PermissionDecision {
     /// Allow this call only.
     Once,
     /// Allow this call only, because the interface's 30-second countdown expired
-    /// with no answer (FR-UI-18, gh #636 §3).
+    /// with no answer (FR-UI-18, gh #636 §3) or yolo mode answered (gh #757).
     ///
     /// A **separate value on purpose**: an approval nobody gave must be
     /// distinguishable in the log from one somebody gave, which is the whole

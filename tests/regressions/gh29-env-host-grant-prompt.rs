@@ -206,11 +206,10 @@ fn refusing_the_host_refuses_the_request_and_records_the_answer() {
     );
 }
 
-// Verifies: gh #29's yolo row (ADR-0042) - yolo answers this prompt like
-// every other, persisting the pattern the way a human "always" does, and
-// writing the same permission record.
+// Verifies: gh #29's yolo row (ADR-0042, gh #757) - yolo answers this prompt
+// without persisting a pattern and records it as automatic.
 #[test]
-fn yolo_answers_the_host_consent_and_records_it_like_a_human() {
+fn yolo_answers_the_host_consent_and_records_it_as_automatic() {
     let world = World::new("gh29-yolo");
     world
         .grants
@@ -227,8 +226,9 @@ fn yolo_answers_the_host_consent_and_records_it_like_a_human() {
         prompt.asked
     );
     assert!(
-        world.persisted().iter().any(|p| p == "yolo.example"),
-        "the pattern is persisted exactly as a human answer persists it"
+        world.persisted().is_empty(),
+        "yolo persists nothing: {:?}",
+        world.persisted()
     );
     assert!(
         world
@@ -236,10 +236,10 @@ fn yolo_answers_the_host_consent_and_records_it_like_a_human() {
             .iter()
             .any(
                 |(action, decision, pattern)| action == "connect to yolo.example"
-                    && matches!(decision, PermissionDecision::Always)
-                    && pattern.as_deref() == Some("yolo.example")
+                    && matches!(decision, PermissionDecision::AutoOnce)
+                    && pattern.is_none()
             ),
-        "the yolo answer writes the same permission record: {:?}",
+        "the yolo answer writes an auto_once record with no pattern: {:?}",
         world.permissions()
     );
 }

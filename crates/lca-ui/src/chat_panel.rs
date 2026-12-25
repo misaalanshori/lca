@@ -19,7 +19,7 @@ use crate::state::{DialogModal, PermissionModal, SecretPrompt};
 /// The permission question's action compass: the four answers, always in this
 /// order, because a question that can *run* something must not hide its keys.
 const PERMISSION_LEGEND: &str =
-    "o once · a always this pattern · t trust this folder · d deny · esc deny";
+    "o once · a always exactly this · t trust this folder · d deny · esc deny";
 
 impl Chat {
     /// One host modal in the shared shell (gh #407 §4.6): the caller names only

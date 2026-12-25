@@ -215,15 +215,15 @@ on each call, filesystem grants are named scopes (`workspace`, `private`,
 
 **Permissions that live outside the repository.** The model never acts
 directly: shell commands, out-of-workspace reads and writes, and extension
-network calls pass through a prompt — allow once, always allow this pattern,
+network calls pass through a prompt — allow once, always allow exactly this,
 or deny — and approvals are stored per project in *your* home directory,
 never inside the tree, so cloning a hostile repository cannot grant itself
 anything. A trusted folder auto-approves only commands the analyzer proves
 stay inside it. Read-only tools never prompt outside the workspace (a deny
-rule still refuses), and `--yolo` answers every remaining prompt "always,
-for this exact pattern" while the footer says `YOLO` and explicit deny rules
-still deny — and every auto-answer writes the same `permission` record a
-human's would ([ADR-0006](docs/adr/0006-permission-store-split.md),
+rule still refuses), and `--yolo` approves every remaining prompt for this run
+only, recording each as `auto_once` without saving anything, while the footer
+says `YOLO` and explicit deny rules still deny
+([ADR-0006](docs/adr/0006-permission-store-split.md),
 [ADR-0039](docs/adr/0039-folder-trust-and-rules.md),
 [ADR-0042](docs/adr/0042-yolo-mode.md)).
 

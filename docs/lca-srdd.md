@@ -466,6 +466,8 @@ FR-PERM-23. WHEN the agent asks the user to approve a sensitive action, it SHALL
 
 FR-PERM-25. WHERE `permissions.mode` is `yolo`, the agent SHALL answer every permission prompt with an approval equivalent to "always, for this exact action's pattern": it SHALL persist the pattern and write the same `permission` record a human answer writes, and SHALL NOT show the prompt. An explicit deny rule SHALL still refuse the action, and the mode SHALL NOT be persisted by the agent.
 
+Annotation, 2026-12-25 (gh #757): supersedes the persistence clause: yolo SHALL NOT persist an approval; it writes a `permission` record with the decision `auto_once` (gh #757). Explicit deny rules still refuse.
+
 FR-PERM-26. WHILE yolo mode is active, the agent SHALL show a persistent status marker naming the mode in the interface, and one explanatory line at startup, and headless mode SHALL print the same line to standard error.
 
 FR-PERM-27. The agent SHALL NOT prompt for a read, list, glob, or grep outside the workspace root in any mode, and SHALL write no `permission` record for one; a deny rule SHALL still refuse it (ADR-0042).

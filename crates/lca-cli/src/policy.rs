@@ -37,8 +37,8 @@ pub fn configured_tool_timeout(config: &Config) -> Option<std::time::Duration> {
 /// Load merged configuration for `cwd`, honoring project-file trust
 /// (FR-CFG-1, FR-PERM-9).
 /// One line naming yolo mode, unmissable on purpose (ADR-0042).
-pub const YOLO_BANNER: &str = "YOLO MODE: every permission prompt is auto-approved as \"always\" and recorded in the \
-session log; explicit deny rules still deny. /settings shows permissions.mode.";
+pub const YOLO_BANNER: &str = "YOLO MODE: every permission prompt is approved without asking and recorded in the \
+session log. Nothing is saved for later sessions. Explicit deny rules still deny. /settings shows permissions.mode.";
 
 /// Apply `permissions.mode` to the grant store (ADR-0042) and return the
 /// banner when yolo is on. One call, both surfaces: the interface and the

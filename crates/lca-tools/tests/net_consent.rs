@@ -406,11 +406,10 @@ fn an_undeclared_net_capability_is_refused_without_consent() {
     );
 }
 
-// Verifies: gh #302's yolo half (ADR-0042) - yolo answers this prompt
-// through the same path and persists the pattern like a human "always",
-// so the grant store and the session log read as if the user approved.
+// Verifies: gh #302's yolo half (ADR-0042, gh #757) - yolo answers this prompt
+// for this process only; a reopened store has no net patterns.
 #[test]
-fn yolo_answers_the_net_consent_and_persists_it() {
+fn yolo_answers_the_net_consent_for_this_process_only() {
     let sandbox = Sandbox::new("yolo");
     let (url, server) = server("yolo-body");
     let mut store = sandbox.grants();
@@ -431,10 +430,9 @@ fn yolo_answers_the_net_consent_and_persists_it() {
         asked.lock().expect("asked").is_empty(),
         "yolo answers without a human prompt"
     );
-    assert_eq!(
-        sandbox.grants().net_patterns(&sandbox.project()),
-        vec!["127.0.0.1".to_string()],
-        "yolo's approval persists exactly like an always answer"
+    assert!(
+        sandbox.grants().net_patterns(&sandbox.project()).is_empty(),
+        "yolo saves nothing for a later process"
     );
     server.join().expect("server");
 }

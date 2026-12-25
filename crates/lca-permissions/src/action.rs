@@ -130,7 +130,8 @@ impl Action {
         }
     }
 
-    /// The pattern an always-approval records: the exact thing shown.
+    /// The exact text an "Always" approval records (compared for equality,
+    /// never as a glob; gh #757).
     pub fn suggested_pattern(&self) -> String {
         self.match_value()
     }

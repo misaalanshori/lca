@@ -832,7 +832,7 @@ impl Agent<'_> {
                 // that reports an answer nobody gave.
                 decision: if outcome.stored_pattern.is_some() {
                     lca_protocol::PermissionDecision::Always
-                } else if outcome.auto_approved {
+                } else if outcome.auto_approved || (outcome.yolo && outcome.allowed) {
                     lca_protocol::PermissionDecision::AutoOnce
                 } else if outcome.allowed {
                     lca_protocol::PermissionDecision::Once
