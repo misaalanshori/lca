@@ -150,7 +150,6 @@ async fn live_chunks_equal_the_saved_masked_text_without_double_masking() {
     );
 }
 
-#[cfg(unix)]
 fn read(rel: &str) -> String {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {path:?}: {err}"))
