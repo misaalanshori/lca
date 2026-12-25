@@ -74,6 +74,15 @@ guarantee the record exists to protect is unchanged.
 The preopened-handle rule, the fixed vocabulary, and the "adding a scope is a
 host change, not an ABI change" consequence are all untouched.
 
+## Annotation, 2026-12-25 (gh #758): a fold can uncover a link
+
+A lexical `..` fold in the non-existent tail could uncover a symbolic link that the
+earlier link walk had not looked at: `missing/../link/x` folded to `link/x` after the
+walk had already passed the `link` component. The resolver now returns whether it folded
+a `..` and runs again after every fold, with the same 40-expansion cap shared across
+passes. A write also opens the resolved path without following a final link, so what was
+checked is what is written.
+
 ## Revisit conditions
 
 Three or more real extensions needing a scope the vocabulary does not have, which would argue for a new name rather than a new model. Evidence that users routinely add ad hoc path grants, which would mean the vocabulary is wrong.

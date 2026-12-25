@@ -964,3 +964,8 @@ mod parallel_tool_calls_stay_on_the_path;
 // Gh #720: many or large tool results stay visible in the next requests.
 #[path = "720-large-rounds-keep-their-results.rs"]
 mod large_rounds_keep_their_results;
+
+// Gh #758: a dangling symlink out of the workspace asks, the resolver
+// re-resolves after folding `..`, and a write goes to the path checked.
+#[path = "758-writes-do-not-follow-links-out.rs"]
+mod writes_do_not_follow_links_out;

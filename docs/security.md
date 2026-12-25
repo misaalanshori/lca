@@ -71,6 +71,30 @@ says so where the table lives. The rule for what to do about a shape the analyze
 the same one it has always had: it reviews.
 
 
+## A write goes where the question said (gh #758)
+
+Three path shapes used to slip past the outside-workspace question:
+
+- `notes.txt` was a dangling symlink to a missing file outside the workspace. The old
+  resolver could not canonicalize a link without a target, so it kept the link's own
+  place inside the folder and the write created the outside file with no question.
+- `link/missing/../x` and `missing/../link/x` folded a `..` after links had been resolved,
+  or stopped at the `..` before reaching `link`; both looked inside while the OS wrote
+  outside.
+- The path was resolved once for the question and again for the write. If the file became
+  a link while the prompt was open, the write followed it.
+
+Now the permission check and the write share one resolver (`canonicalize_deepest`), which
+expands every link whose target exists or not and resolves again after a fold can uncover
+a link. The prompt names the real target. A write opens the resolved path without following
+a link in its final part (`O_NOFOLLOW` on Unix, `FILE_FLAG_OPEN_REPARSE_POINT` on Windows),
+so a link loop refuses with "the path is a link that cannot be followed safely; nothing
+was written". Right before writing, `approved_target` resolves the path once more and
+refuses with "leads to a different place than when it was checked" if it now needs a
+different permission; what was checked is what is written. The final residual risk is
+named in [threat model](threat-model.md#residual-risks): another process can still swap a
+folder of the path for a link in the microsecond between that check and the open.
+
 ## A project has one trust state (gh #630)
 
 Trust used to be four overlapping fields: the `trusted` flag in

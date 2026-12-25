@@ -28,6 +28,7 @@ mod diff;
 mod edit;
 mod freshness;
 mod image;
+mod nofollow;
 mod open;
 mod ops;
 mod paths;
@@ -419,22 +420,7 @@ impl ToolExecutor {
             }
             "write" | "edit" => {
                 let path = args.get("path").and_then(|v| v.as_str())?;
-                let target = resolve_target(&self.cwd, Path::new(path));
-                // Gh #630: a credential filename asks even in-workspace. The
-                // workspace exemption is about the folder's own code, and a
-                // written `.envrc`/`.env` is not code the folder already had -
-                // `.envrc` is executed by the next shell that enters the
-                // directory, and `.env` is read by everything that starts
-                // there. `store::is_allowed` refuses the trust fast path for
-                // the same paths, so this Some is a real prompt and not a
-                // silently-granted action.
-                if is_inside(&target, &self.workspace)
-                    && !lca_permissions::sensitive::is_sensitive(&target)
-                {
-                    None
-                } else {
-                    Some(Action::WritePath { path: target })
-                }
+                self.write_action(&resolve_target(&self.cwd, Path::new(path)))
             }
             // FR-TOOL-3 reads "a tool call targets a path outside the
             // workspace root", not just a write; a read/list/grep outside the
@@ -464,38 +450,9 @@ impl ToolExecutor {
         on_output: &mut (dyn FnMut(&[u8]) + Send),
         cancel: &CancelFlag,
     ) -> ToolResult {
-        let args: serde_json::Value = match serde_json::from_str(&call.arguments) {
-            Ok(value) => value,
-            Err(err) => {
-                return ToolResult::error(call.call_id.clone(), format!("bad arguments: {err}"));
-            }
-        };
-        let started = std::time::Instant::now();
-        let mut result = match call.name.as_str() {
-            "read" => self.read(call, &args).await,
-            "skill" => self.skill(call, &args).await,
-            "write" => self.write(call, &args).await,
-            "edit" => self.edit(call, &args).await,
-            "list" => self.list(call, &args).await,
-            "glob" => self.glob(call, &args).await,
-            "grep" => self.grep(call, &args).await,
-            "delegate" => self.delegate(call, &args, cancel).await,
-            "shell" => self.shell(call, &args, on_output, cancel).await,
-            other => ToolResult::error(call.call_id.clone(), format!("unknown tool `{other}`")),
-        };
-        let ms = started.elapsed().as_millis() as u64;
-        result.duration_ms = Some(ms);
-        result
-            .extras
-            .insert("duration-ms".to_string(), ms.to_string());
-        // Gh #219: a successful read/list injects newly discovered
-        // subfolder instructions (nearest first, once per session).
-        if result.status == lca_protocol::ToolResultStatus::Ok
-            && (call.name == "read" || call.name == "list")
-        {
-            self.inject_local_instructions(&args, &mut result);
-        }
-        result
+        let approved = self.required_permission(call);
+        self.execute_approved(call, approved.as_ref(), on_output, cancel)
+            .await
     }
 
     /// Append undiscovered subfolder instructions to a read/list

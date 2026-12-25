@@ -46,7 +46,7 @@ impl Capabilities {
         if let Some(parent) = resolved.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&resolved, bytes)?;
+        crate::nofollow::write_no_follow(&resolved, bytes)?;
         // The write is itself an observation of the new contents, so a following
         // edit (built-in or extension) sees a fresh record (gh #628).
         self.inner_freshness().observe(&resolved, bytes);
@@ -77,10 +77,10 @@ impl Capabilities {
     /// Write a **new** file inside a granted scope, refusing to clobber
     /// (gh #344).
     ///
-    /// [`Self::fs_write`] is `std::fs::write`: it truncates whatever is at
-    /// the resolved path and follows a symlink there. That is right for a
-    /// caller overwriting its own file and wrong for staging fresh content,
-    /// where the resolved path could be a link planted inside the scope.
+    /// [`Self::fs_write`] truncates whatever file is at the resolved path.
+    /// That is right for a caller overwriting its own file and wrong for
+    /// staging fresh content, where the resolved path could be a link
+    /// planted inside the scope.
     /// This creates with `create_new` (a planted link is an error, never
     /// followed), owner-only `0600` on Unix, and non-executable.
     ///

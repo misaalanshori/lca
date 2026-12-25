@@ -256,7 +256,7 @@ impl ToolOps for NativeOps {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, bytes)
+        crate::nofollow::write_no_follow(path, bytes)
     }
 
     fn stat(&self, path: &Path) -> std::io::Result<Stat> {

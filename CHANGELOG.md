@@ -1790,6 +1790,20 @@ Dates are UTC.
   the ADR addendum says why. A server mounted this way appears under `/ext` only -
   one owner per server, so `/mcp` never shows a row it cannot act on.
 
+### Fixed
+- **Writes no longer follow a dangling symlink out of the workspace** (gh #758).
+  `write`, `edit`, `patch`, `hash-edit` and the `fs` capability share one resolver
+  (`canonicalize_deepest`, which re-resolves after folding `..`) and open the final
+  path without following a link; `approved_target` refuses a path that changed after
+  the permission check. Rows: `a_write_through_a_dangling_symlink_asks_like_any_outside_write`,
+  `a_missing_component_before_dotdot_does_not_hide_a_symlink`,
+  `an_extension_write_cannot_use_a_missing_folder_to_reach_a_link`,
+  `a_link_inside_the_workspace_still_writes_without_asking`,
+  `a_file_that_became_a_link_after_the_check_is_not_followed`,
+  `a_link_loop_is_refused_with_the_named_message`,
+  `a_turn_does_not_write_through_a_link_planted_while_it_asked`,
+  `a_folded_parent_dir_that_uncovers_a_link_is_resolved_again`.
+
 ## [0.7.0] - 2026-12-09
 
 ### Breaking changes

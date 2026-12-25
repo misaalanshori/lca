@@ -392,25 +392,46 @@ impl ScopeRoots {
 /// contains `..` - and the direction is free: it can over-refuse a `..` that
 /// crosses a symlink, which the analyzer's contract accepts ("a false review
 /// costs one prompt").
-/// ponytail: symlink expansion is capped at40 hops; a loop degrades to
+///
+/// A fold can uncover a link that nobody has looked at yet:
+/// `missing/../link/x` folds to `link/x`, so the resolver runs again after
+/// every fold (gh #758).
+/// ponytail: symlink expansion is capped at 40 hops; a loop degrades to
 /// the pop path below rather than hanging.
-pub(crate) fn canonicalize_deepest(path: &Path) -> PathBuf {
+pub fn canonicalize_deepest(path: &Path) -> PathBuf {
+    let mut expansions = 0usize;
+    let mut current = path.to_path_buf();
+    loop {
+        let (resolved, folded) = resolve_existing(&current, &mut expansions);
+        // Folding `missing/../link/x` uncovers `link`, which nobody has looked at yet.
+        if !folded {
+            return resolved;
+        }
+        current = resolved;
+    }
+}
+
+/// The most links one resolution expands by hand. A loop stops here.
+const MAX_LINK_EXPANSIONS: usize = 40;
+
+/// One pass. The flag is true when the part that does not exist held a `..`.
+fn resolve_existing(path: &Path, expansions: &mut usize) -> (PathBuf, bool) {
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     let mut current = path.to_path_buf();
-    let mut expansions = 0usize;
     loop {
         if let Ok(canonical) = std::fs::canonicalize(&current) {
             let mut out = canonical;
             for part in tail.iter().rev() {
                 out.push(part);
             }
-            return lexical_normalize(&out);
+            let folded = tail.iter().any(|part| part.as_os_str() == "..");
+            return (lexical_normalize(&out), folded);
         }
         let is_symlink = std::fs::symlink_metadata(&current)
             .map(|meta| meta.file_type().is_symlink())
             .unwrap_or(false);
         if is_symlink
-            && expansions < 40
+            && *expansions < MAX_LINK_EXPANSIONS
             && let Ok(link) = std::fs::read_link(&current)
         {
             let mut expanded = if link.is_absolute() {
@@ -426,7 +447,7 @@ pub(crate) fn canonicalize_deepest(path: &Path) -> PathBuf {
             }
             current = expanded;
             tail.clear();
-            expansions += 1;
+            *expansions += 1;
             continue;
         }
         // `Path::file_name` is `None` for a trailing `..`/`.` component, so
@@ -445,7 +466,8 @@ pub(crate) fn canonicalize_deepest(path: &Path) -> PathBuf {
                 for part in tail.iter().rev() {
                     out.push(part);
                 }
-                return lexical_normalize(&out);
+                let folded = tail.iter().any(|part| part.as_os_str() == "..");
+                return (lexical_normalize(&out), folded);
             }
         }
     }
@@ -485,6 +507,24 @@ mod tests {
     // symlinked root, which is exactly where the walk used to stop early
     // (CI caught it on macOS, whose `/tmp` is a symlink).
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folded_parent_dir_that_uncovers_a_link_is_resolved_again() {
+        let root = lca_testkit::scratch_path("lca-scope-fold-link");
+        let _ = std::fs::remove_dir_all(&root);
+        let ws = root.join("ws");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&ws).expect("mkdir");
+        std::fs::create_dir_all(&outside).expect("mkdir");
+        std::os::unix::fs::symlink(&outside, ws.join("link")).expect("symlink");
+        let canonical_outside = std::fs::canonicalize(&outside).expect("canonical");
+        assert_eq!(
+            canonicalize_deepest(&ws.join("missing/../link/x")),
+            canonical_outside.join("x")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_trailing_parent_dir_in_a_missing_tail_folds_to_the_canonical_base() {

@@ -368,6 +368,8 @@ Annotation, 2026-12-03 (gh #628): "an edit call" now covers `write` as well, whe
 
 FR-TOOL-3. WHEN a tool call writes or edits a path outside the workspace root, the agent SHALL ask the user for approval before it runs the call. A read, list, glob, or grep outside the workspace does not prompt (ADR-0042's fatigue cut); a deny rule refuses either kind without prompting.
 
+Annotation, 2026-12-25 (gh #758): the outside test resolves every link in the path, also one whose target does not exist, and the write goes to the path that was tested or not at all.
+
 FR-TOOL-4. WHILE a shell command runs, the agent SHALL stream its output to the interface.
 
 FR-TOOL-5. IF a shell command exceeds its timeout, THEN the agent SHALL stop the command's process tree and return a timeout error.

@@ -18,12 +18,17 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-use std::path::Path;
+use lca_permissions::Action;
 
-use crate::{ToolCall, ToolResult, resolve_target};
+use crate::{ToolCall, ToolResult};
 
 impl crate::ToolExecutor {
-    pub(crate) async fn edit(&mut self, call: &ToolCall, args: &serde_json::Value) -> ToolResult {
+    pub(crate) async fn edit(
+        &mut self,
+        call: &ToolCall,
+        args: &serde_json::Value,
+        approved: Option<&Action>,
+    ) -> ToolResult {
         let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
             return ToolResult::error(call.call_id.clone(), "path is required");
         };
@@ -49,7 +54,10 @@ impl crate::ToolExecutor {
                 }
             },
         };
-        let target = resolve_target(&self.cwd, Path::new(path));
+        let target = match self.approved_target(path, approved) {
+            Ok(target) => target,
+            Err(text) => return ToolResult::error(call.call_id.clone(), text),
+        };
         let original = match self.ops.read(&target) {
             Ok(bytes) => bytes,
             Err(err) => {

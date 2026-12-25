@@ -631,8 +631,9 @@ impl Agent<'_> {
                 format!("invalid arguments for `{}`: {reason}", call.name),
             ));
         }
-        if let Some(action) = self.tools.required_permission(call) {
-            match self.authorize(call, &action) {
+        let approved = self.tools.required_permission(call);
+        if let Some(action) = &approved {
+            match self.authorize(call, action) {
                 TurnStep::Continue(None) => {}
                 TurnStep::Continue(Some(denied)) => return TurnStep::Continue(denied),
                 TurnStep::End(outcome) => return TurnStep::End(outcome),
@@ -703,7 +704,12 @@ impl Agent<'_> {
         });
         let result = {
             let mut on_output = |chunk: &[u8]| crate::lock(&live).push(chunk);
-            let run = self.tools.execute(call, &mut on_output, &cancel_for_tool);
+            let run = self.tools.execute_approved(
+                call,
+                approved.as_ref(),
+                &mut on_output,
+                &cancel_for_tool,
+            );
             tokio::pin!(run);
             loop {
                 tokio::select! {

@@ -450,6 +450,8 @@ Runtime sandbox escape. Covered above. Accepted with version pinning and advisor
 
 Prompt fatigue. The permission model depends on people reading prompts. Every design decision that reduces prompt volume for routine actions protects the prompts that matter.
 
+Another process swaps a **folder** of the path for a link in the instant between the last check and the open. Only the final part is protected.
+
 ## Review checklist
 
 The Phase 8 review covers, at minimum:

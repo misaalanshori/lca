@@ -1,50 +1,18 @@
 //! Path resolution and content addressing, split from `lib.rs` for the
 //! workspace file ceiling (gate 11). Behaviour unchanged.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
 
-/// Resolve `path` against `cwd`, canonicalizing the existing prefix
-/// and normalizing the rest (unresolvable tails stay lexical).
+/// Resolve a tool's path against `cwd`: every link expanded, every `..` folded.
 pub fn resolve_target(cwd: &Path, path: &Path) -> PathBuf {
     let joined = if path.is_absolute() {
         path.to_path_buf()
     } else {
         cwd.join(path)
     };
-    let mut existing = joined.clone();
-    let mut remainder: Vec<std::ffi::OsString> = Vec::new();
-    loop {
-        if let Ok(canonical) = std::fs::canonicalize(&existing) {
-            let mut out = canonical;
-            for part in remainder.iter().rev() {
-                out.push(part);
-            }
-            return normalize(&out);
-        }
-        match (existing.file_name(), existing.parent()) {
-            (Some(name), Some(parent)) => {
-                remainder.push(name.to_os_string());
-                existing = parent.to_path_buf();
-            }
-            _ => return normalize(&joined),
-        }
-    }
-}
-
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+    lca_permissions::canonicalize_deepest(&joined)
 }
 
 // ---------------------------------------------------------------------
