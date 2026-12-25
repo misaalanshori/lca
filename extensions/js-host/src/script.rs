@@ -20,6 +20,139 @@ pub const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 /// The options-line prefix, which must be the first line when present.
 pub const OPTIONS_PREFIX: &str = "// @options:";
+/// Most nested tool calls one script may make (gh #192 P2, ADR-0060).
+pub const MAX_NESTED_CALLS: u32 = 64;
+/// Most JSON characters one `store()` value may hold (256 KiB).
+pub const MAX_STORE_VALUE_CHARS: usize = 256 * 1024;
+/// Most JSON characters all `store()` values together may hold (1 MiB).
+pub const MAX_STORE_TOTAL_CHARS: usize = 1024 * 1024;
+
+/// One nested tool call in a script's bounded summary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedCallSummary {
+    /// The tool name the script called.
+    pub name: String,
+    /// Whether the call failed.
+    pub is_error: bool,
+    /// The host-assigned `<parent>/<n>` call id, when the call reached the host.
+    pub call_id: String,
+}
+
+/// One image a script emitted or received, as decoded bytes and media type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptImage {
+    /// IANA media type from the sniffed bytes (PNG, JPEG, GIF, or WebP).
+    pub media_type: String,
+    /// The raw image bytes.
+    pub bytes: Vec<u8>,
+}
+
+/// The `state` bag key a session's `store`/`load` document lives under.
+///
+/// The session id is validated by the host, but a host with no session (or a
+/// longer/unusual id) still gets a deterministic safe key; the prefix keeps
+/// the key off the state bag's leading-dot restriction.
+#[must_use]
+pub fn store_state_key(session_id: Option<&str>) -> String {
+    let safe = |id: &str| {
+        !id.is_empty()
+            && id.len() <= 180
+            && !id.starts_with('.')
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    };
+    match session_id {
+        Some(id) if safe(id) => format!("codemode-store-{id}"),
+        Some(id) if !id.is_empty() => format!("codemode-store-{:016x}", fnv1a64(id.as_bytes())),
+        _ => "codemode-store".to_string(),
+    }
+}
+
+/// FNV-1a over bytes, for a deterministic fallback state key.
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Read the session's stored JSON document from the host `state` bytes.
+///
+/// Missing, non-UTF-8, non-object, or non-string-valued documents read as an
+/// empty map: state is a cache of small values and must not trap a script.
+#[must_use]
+pub fn decode_store_document(bytes: Option<Vec<u8>>) -> serde_json::Map<String, serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    let Some(bytes) = bytes else {
+        return map;
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return map;
+    };
+    let Ok(serde_json::Value::Object(parsed)) = serde_json::from_str(&text) else {
+        return map;
+    };
+    for (key, value) in parsed {
+        if value.is_string() {
+            map.insert(key, value);
+        }
+    }
+    map
+}
+
+/// The snapshot object the prelude receives: key -> JSON text.
+#[must_use]
+pub fn store_snapshot_json(document: &serde_json::Map<String, serde_json::Value>) -> String {
+    let mut snapshot = serde_json::Map::new();
+    for (key, value) in document {
+        if let Some(text) = value.as_str() {
+            snapshot.insert(key.clone(), serde_json::Value::String(text.to_string()));
+        }
+    }
+    serde_json::to_string(&serde_json::Value::Object(snapshot)).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Apply the script's successful writes to the stored document in memory.
+pub fn apply_store_writes(
+    document: &mut serde_json::Map<String, serde_json::Value>,
+    writes: &[(String, Option<String>)],
+) {
+    for (key, value) in writes {
+        match value {
+            Some(json) => {
+                document.insert(key.clone(), serde_json::Value::String(json.clone()));
+            }
+            None => {
+                document.remove(key);
+            }
+        }
+    }
+}
+
+/// Validate one base64 image payload and decode it against the allowlist.
+///
+/// # Errors
+///
+/// Returns a user-facing sentence when the base64 is malformed or the bytes
+/// are not a PNG, JPEG, GIF, or WebP image.
+pub fn decode_image_base64(data: &str) -> Result<ScriptImage, String> {
+    let bytes = lca_protocol::mcp::base64_decode(data).map_err(|err| {
+        format!("invalid image output. The image data is not valid base64 (truncated or corrupted?): {err}")
+    })?;
+    let Some(media_type) = lca_protocol::sniff_image_media_type(&bytes) else {
+        return Err(
+            "invalid image output. The image data is not a PNG, JPEG, GIF, or WebP image"
+                .to_string(),
+        );
+    };
+    Ok(ScriptImage {
+        media_type: media_type.to_string(),
+        bytes,
+    })
+}
 
 /// Effective script limits after parsing the optional `@options` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,17 +294,19 @@ pub fn parse_script_source(input: &str) -> Result<ParsedScript<'_>, String> {
 }
 
 /// Lay out script output the way pi does: numbered text items when there is
-/// more than one, then one `<console_output>` block, then any `Script error:`
+/// more than one, then one `<console_output>` block, then the bounded
+/// `<nested_calls>` summary when tools ran, then any `Script error:`
 /// section. The result is truncated head+tail to `max_output_tokens*4` chars.
 pub fn frame_script_output(
     ok: bool,
     wall_ms: u64,
     texts: &[String],
     consoles: &[String],
+    nested: &[NestedCallSummary],
     error: Option<&str>,
     max_output_tokens: u64,
 ) -> String {
-    let mut items: Vec<String> = Vec::with_capacity(texts.len() + 2);
+    let mut items: Vec<String> = Vec::with_capacity(texts.len() + 3);
     let total = texts.len();
     for (index, text) in texts.iter().enumerate() {
         if total > 1 {
@@ -185,6 +320,23 @@ pub fn frame_script_output(
             "<console_output>\n{}\n</console_output>",
             consoles.join("\n")
         ));
+    }
+    if !nested.is_empty() {
+        let mut summary = String::from("<nested_calls>\n");
+        for (index, call) in nested.iter().enumerate() {
+            summary.push_str(&format!(
+                "[{}] {} {}",
+                index + 1,
+                call.name,
+                if call.is_error { "error" } else { "ok" }
+            ));
+            if !call.call_id.is_empty() {
+                summary.push_str(&format!(" ({})", call.call_id));
+            }
+            summary.push('\n');
+        }
+        summary.push_str("</nested_calls>");
+        items.push(summary);
     }
     if let Some(message) = error {
         items.push(format!("Script error:\n{message}"));
@@ -286,6 +438,7 @@ mod tests {
             1200,
             &["a".to_string(), "c".to_string()],
             &["b".to_string()],
+            &[],
             None,
             10_000,
         );
@@ -304,5 +457,54 @@ mod tests {
         assert!(cut.contains("HEAD"));
         assert!(cut.contains("TAIL"));
         assert!(cut.contains("Total output lines: 1"));
+    }
+
+    #[test]
+    fn frame_script_output_carries_the_nested_call_summary_and_store_helpers() {
+        let framed = frame_script_output(
+            true,
+            5,
+            &["done".to_string()],
+            &[],
+            &[
+                NestedCallSummary {
+                    name: "read".to_string(),
+                    is_error: false,
+                    call_id: "c1/1".to_string(),
+                },
+                NestedCallSummary {
+                    name: "write".to_string(),
+                    is_error: true,
+                    call_id: "c1/2".to_string(),
+                },
+            ],
+            None,
+            10_000,
+        );
+        assert!(
+            framed.contains(
+                "<nested_calls>\n[1] read ok (c1/1)\n[2] write error (c1/2)\n</nested_calls>"
+            ),
+            "{framed}"
+        );
+        assert_eq!(store_state_key(None), "codemode-store");
+        assert_eq!(
+            store_state_key(Some("session-a")),
+            "codemode-store-session-a"
+        );
+        assert!(store_state_key(Some(&"x".repeat(181))).starts_with("codemode-store-"));
+        let mut doc = decode_store_document(Some(br#"{"a":"1","b":2}"#.to_vec()));
+        assert_eq!(doc.get("a").and_then(|v| v.as_str()), Some("1"));
+        assert!(doc.get("b").is_none());
+        apply_store_writes(
+            &mut doc,
+            &[
+                ("a".to_string(), None),
+                ("c".to_string(), Some("3".to_string())),
+            ],
+        );
+        assert!(doc.get("a").is_none());
+        assert_eq!(doc.get("c").and_then(|v| v.as_str()), Some("3"));
+        assert!(decode_image_base64("aGVsbG8=").is_err());
     }
 }

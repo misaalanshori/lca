@@ -32,7 +32,7 @@ Out of scope for the first stable release:
 
 LCA does not ship a hosted registry, a web dashboard, a cloud account system, or a paid service. It does not implement a plugin marketplace with ratings and reviews. It does not bundle a language server, a debugger, or an editor. It does not run extensions written in JavaScript through an embedded JS engine. It does not provide multi-user collaboration or shared sessions. It does not do automatic model routing across providers.
 
-*Annotation (2026-12-24, gh #192, ADR-0060):* a JavaScript runtime is planned as an ordinary installable extension (`js-host`), not a core feature; P0 ships only its pinned QuickJS engine fixture and capability-free probe tool, so the product still exposes no script-execution surface until P1/P2.
+*Annotation (2026-12-24, gh #192, ADR-0060):* a JavaScript runtime is an ordinary installable extension (`js-host`), not a core feature. P0 shipped its pinned QuickJS engine fixture; P1 added the pure VM surface; P2 ships the `codemode` tool with real nested tool dispatch (`[capabilities.tools]` only), discovery, images and session-keyed `store`/`load`. Dynamic `.js` extension files and the trust-gated loader remain P3.
 
 Deliberately excluded from the core, because extensions cover them:
 

@@ -1540,11 +1540,14 @@ dependencies = [
 name = "js-host"
 version = "0.7.0"
 dependencies = [
+ "lca-core",
  "lca-ext-abi",
  "lca-ext-host",
  "lca-permissions",
  "lca-protocol",
+ "lca-session",
  "lca-testkit",
+ "lca-tools",
  "rquickjs",
  "serde_json",
  "tokio",

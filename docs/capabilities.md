@@ -706,9 +706,18 @@ deferred tools whenever registered; never hidden or model-only
 tools) and answers its result, never a rejection: unknown tools,
 blocks, and failures all arrive as error results. The host assigns
 `<parent id>/<n>` call ids, at most eight levels deep. `list-tools`
-lists the callable tools; `set-active-tools` replaces the session's
-active set (registered names apply, unknown names are ignored and
-reported); `get-active-tools` reads it back.
+lists the callable tools (extension tools plus the session's active
+built-ins); `set-active-tools` replaces the session's active set
+(registered names apply, unknown names are ignored and reported);
+`get-active-tools` reads it back. Gh #192 P2 adds two additive
+members: `execute-tool-rich(name, arguments)` returns the same result
+plus any `structured-content` (only when the tool declares an output
+schema) and `images` (media type plus bytes), and `describe-tool(name)`
+returns the callable tool's description, JSON Schema parameters,
+optional output schema and namespace, or `none` for an unreachable
+name. `lca:ext/types.tool-result` also gains an `images` field
+(`image-content { media-type, bytes }`), so a guest tool can return
+images alongside its text.
 
 **Declaration and execution are one decision (gh #622).** A tool is
 offered to the model and allowed to run by the *same* predicate, asked
@@ -731,12 +740,17 @@ returns it as an error result (a guest cannot distinguish a denied
 call from a failed one, by design); the refusal is recorded
 (FR-EXT-9) either way.
 
-The shipped `batch` extension (gh #54 slice 1) is the worked example: it
-declares `[capabilities.tools]` with a reason, calls `execute-tool` for each
+The shipped `batch` extension (gh #54 slice 1) is the deterministic example:
+it declares `[capabilities.tools]` with a reason, calls `execute-tool` for each
 entry of a JSON list (1-32, sequentially), and returns a filtered, budgeted
 summary instead of the raw nested outputs. It relies on the callable predicate
-above and refuses a nested `batch` call by name; the JS script runtime
-(option (a) of #54) remains future work.
+above and refuses a nested `batch` call by name. The shipped `js-host`
+extension (gh #192 P2) is the script example: its manifest declares only
+`[capabilities.tools]` (plus the always-granted `log`, `state` and
+`session-turns` imports) and registers `codemode`, which runs a sandboxed
+QuickJS script whose `tools.<name>()` calls go through `execute-tool-rich`
+and this same callable/permission/hook path; it refuses recursive `codemode`,
+hidden/model-only/disabled/inactive tools by name, and holds a 64-call cap.
 
 ## A prompt is never asked on the interface's own thread
 

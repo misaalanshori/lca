@@ -408,10 +408,11 @@ const PROBES: &[Probe] = &[
         world: "tool",
         call: "execute js_probe (evaluates 6 * 7 through the embedded QuickJS engine)",
         settings: &[],
-        // Measured 2026-12-24 (P1 rebuild): the component is 848,593 B; the
-        // canonical no-code probe reads `quickjs result 42` at 2,668,313 fuel.
+        // Measured 2026-12-24 (P2 rebuild): the component is 955,326 B; the
+        // canonical no-code probe still reads `quickjs result 42` at 2,664,999
+        // fuel (digest unchanged).
         digest: "054b0e3bd5123ea3c06fb808632960c69b9882360d8a7241c6b11e685450f0e5",
-        fuel: 2668313,
+        fuel: 2664999,
     },
     Probe {
         // Gh #364: the webkanban extension's tool world. A missing board

@@ -252,7 +252,11 @@ impl Agent<'_> {
         // nested call reach another's executor; the view below carries the
         // sender, and `NestedGuard` closes it on every exit.
         let (nested_tx, nested_rx) = tokio::sync::mpsc::unbounded_channel();
-        let tools_view = self.config.extensions.tools_view(nested_tx);
+        let builtin_specs = lca_tools::ToolExecutor::specs(self.tools.resolved_shell());
+        let tools_view = self
+            .config
+            .extensions
+            .tools_view_with_builtins(nested_tx, builtin_specs);
         // Gh #77's surface reaches every handle before the first provider call, so
         // the `tools` import serves from any thread the turn's tools run on.
         for handle in self.config.extensions.handles() {

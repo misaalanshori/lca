@@ -1,5 +1,6 @@
-//! Gh #192 phase P0 (ADR-0060): the committed `js-host` component exports the
-//! `tool` world, links against the current ABI with no capability grant, and
+//! Gh #192 phases P0/P2 (ADR-0060): the committed `js-host` component exports
+//! the `tool` world, links against the current ABI with only the `tools`
+//! capability grant plus the always-granted state/session-turns imports, and
 //! answers its canonical QuickJS probe deterministically under the real
 //! `ExtHost`.
 
@@ -87,31 +88,48 @@ fn component_interface(bytes: &[u8]) -> (BTreeSet<String>, BTreeSet<String>) {
     (imports, exports)
 }
 
-// Verifies: gh #192 P0 row - the committed component is a `wasm32-wasip2`
-// component exporting the `tool` world, and it imports only the ABI's shared
-// types and WASI preview2 interfaces: no `lca:host/*` capability interface is
-// linked (P0 grants nothing), and the manifest declares no capability table.
+// Verifies: gh #192 P0/P2 row - the committed component is a `wasm32-wasip2`
+// component exporting the `tool` world, and it imports only the shared types,
+// WASI preview2, the always-granted state/session-turns imports, and the
+// `tools` capability grant: never fs, process, pty, ui-dialogs, or net.
 #[test]
 fn the_js_host_component_builds_for_wasm32_wasip2_and_links_the_tool_world() {
     let (imports, exports) = component_interface(COMPONENT);
-    let lca_imports: Vec<&String> = imports
+    let lca_imports: BTreeSet<String> = imports
         .iter()
         .filter(|name| name.starts_with("lca:"))
+        .cloned()
         .collect();
+    let expected: BTreeSet<String> = [
+        "lca:ext/types@0.7.0",
+        "lca:host/state@0.7.0",
+        "lca:host/session-turns@0.7.0",
+        "lca:host/tools@0.7.0",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
     assert_eq!(
-        lca_imports,
-        vec![&"lca:ext/types@0.7.0".to_string()],
-        "only the shared types interface crosses in; no lca:host capability interface is imported"
+        lca_imports, expected,
+        "P2 imports only types, state, session-turns, and tools (gh #192 P2)"
     );
     for import in &imports {
         assert!(
-            import.starts_with("lca:ext/types@0.7.0") || import.starts_with("wasi:"),
+            import.starts_with("lca:") || import.starts_with("wasi:"),
             "unexpected host import `{import}`"
         );
-        assert!(
-            !import.starts_with("lca:host/"),
-            "P0 holds no host power, but the component imports `{import}`"
-        );
+        for forbidden in [
+            "lca:host/fs@",
+            "lca:host/process@",
+            "lca:host/pty@",
+            "lca:host/ui-dialogs@",
+            "lca:host/net@",
+        ] {
+            assert!(
+                !import.starts_with(forbidden),
+                "P2 holds no `{forbidden}` grant, but the component imports `{import}`"
+            );
+        }
     }
     for expected in ["lca:ext/tool-schema@0.7.0", "lca:ext/execute@0.7.0"] {
         assert!(
@@ -120,9 +138,18 @@ fn the_js_host_component_builds_for_wasm32_wasip2_and_links_the_tool_world() {
         );
     }
 
+    assert_eq!(
+        MANIFEST.matches("[capabilities.").count(),
+        1,
+        "P2 declares exactly the tools grant:\n{MANIFEST}"
+    );
     assert!(
-        !MANIFEST.contains("[capabilities."),
-        "P0 declares no capability grant:\n{MANIFEST}"
+        MANIFEST.contains("[capabilities.tools]"),
+        "P2 declares the tools grant:\n{MANIFEST}"
+    );
+    assert!(
+        MANIFEST.contains("reason = \""),
+        "the tools grant carries its consent reason:\n{MANIFEST}"
     );
     assert!(
         MANIFEST.contains("worlds = [\"tool\"]"),

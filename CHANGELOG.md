@@ -7,6 +7,31 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`codemode`: sandboxed JavaScript scripts with real nested tool dispatch
+  in `js-host`** (gh #192 P2, ADR-0060). `js-host` now registers `codemode`
+  (raw JS `{code}` body of an async function, optional first-line `// @options`
+  bounds) with only `[capabilities.tools]` granted and the always-granted `log`,
+  `state` and `session-turns` imports. Scripts get `await tools.<name>(args)`
+  over the real `serve_nested` path (callable gate, validation, hooks,
+  permissions, approvals, redaction, `<parent>/<n>` ids, depth 8),
+  `searchTools`/`describeTool`/`ALL_TOOLS` over the callable set plus active
+  built-ins, `store`/`load` in `state` keyed by session id (256 KiB/key, 1 MiB
+  total, committed only on script success), structured JSON or image-block
+  results, `image()` validation/output through the additive `tool-result.images`
+  field, and a 64-nested-call cap with partial-output + `<nested_calls>` summary
+  errors. Additive WIT on the open 0.7 line: `lca:host/tools.execute-tool-rich`
+  and `describe-tool`, `lca:ext/types.image-content` + `tool-result.images`, and
+  the tool world's `session-turns` import; all 24 committed component fixtures
+  rebuilt (only `skills` fuel re-pinned, digests unchanged). Committed fixture
+  955,326 B; canonical no-code probe still `quickjs result 42` at 2,664,999 fuel;
+  representative nested script (read + denied shell + redaction probe) 20,358,470 fuel vs manifest 1e9 (~2%). Guard rows
+  `a_script_calls_tools_through_the_real_nested_permission_path`,
+  `a_script_cannot_call_hidden_model_only_disabled_or_recursive_codemode_tools`,
+  `a_tool_result_structured_content_and_image_reach_the_script`,
+  `a_script_store_persists_only_on_success_and_respects_quotas`,
+  `the_nested_call_cap_and_output_budget_refuse_by_name` (`js-host`); P0/P1 rows
+  remain green. Still absent (P3): dynamic `.js` loader/trust,
+  `registerTool`/`on`/`registerCommand`, `ctx.ui`, commands/hooks.
 - **Pure JS VM surface in `js-host`** (gh #192 P1, ADR-0060). `js_probe`
   accepts `{"code": "..."}` and runs it as an async function body in one fresh
   sandboxed QuickJS VM (no `lca:host/*` grant): top-level `await`/`return`,
@@ -21,8 +46,8 @@ Dates are UTC.
   `the_vm_memory_limit_fails_inside_the_script_as_an_error`,
   `the_output_and_source_caps_refuse_by_name`,
   `a_script_error_returns_a_structured_error_and_never_unloads_the_extension`);
-  rebuilt 848,593-byte fixture + `fixture_current` pin. Still absent: `codemode`
-  tool, `[capabilities.tools]`, `tools.*`, `image()`, `store`/`load`.
+  rebuilt 848,593-byte P1 fixture + `fixture_current` pin (the P2 entry above
+  supersedes its surface and fixture size).
 - **Pinned QuickJS engine fixture for `js-host`** (gh #192 P0, ADR-0060).
   `extensions/js-host` embeds QuickJS-NG through pinned
   `rquickjs = "=0.15.0"`, builds to `wasm32-wasip2` against pinned WASI SDK

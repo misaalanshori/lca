@@ -146,10 +146,22 @@ fn a_guest_built_without_the_clock_import_still_links() {
             replacement.contains("conformance-redacted"),
             "{replacement}"
         );
-        // Gh #192 P2 added `images` to `lca:ext/types.tool-result`, a record
-        // field change, so this pre-change witness can no longer invoke the
-        // whole `hooks` world (its typed exports share the changed package);
-        // the hooks-message world above still answers, and the import
-        // additivity this row pins is that the guest links without the clock.
+        // The witness was refreshed against the current WIT on gh #192 P2
+        // (adding `tool-result.images` invalidated old typed exports); it still
+        // maps no `lca:host/clock` import, so the additivity claim holds.
+        let call = lca_protocol::ToolCall {
+            call_id: "probe".to_string(),
+            name: "probe-deny-me".to_string(),
+            arguments: "{}".to_string(),
+            parent_call_id: None,
+        };
+        let action = extension
+            .on_pre_tool_use(&call)
+            .await
+            .expect("pre-tool hook");
+        assert_eq!(
+            action,
+            lca_protocol::HookAction::Deny("conformance policy denied this tool".to_string())
+        );
     });
 }

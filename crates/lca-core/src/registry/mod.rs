@@ -728,6 +728,16 @@ impl ExtensionRegistry {
         self: &std::sync::Arc<Self>,
         nested: tokio::sync::mpsc::UnboundedSender<lca_ext_abi::NestedCall>,
     ) -> std::sync::Arc<view::TurnToolsView> {
-        view::TurnToolsView::new(self.clone(), nested)
+        self.tools_view_with_builtins(nested, Vec::new())
+    }
+
+    /// Like [`Self::tools_view`], with the executor's built-in declarations
+    /// (gh #192 P2) so `list-tools`/`describe-tool` cover every callable tool.
+    pub fn tools_view_with_builtins(
+        self: &std::sync::Arc<Self>,
+        nested: tokio::sync::mpsc::UnboundedSender<lca_ext_abi::NestedCall>,
+        builtins: Vec<lca_protocol::ToolSpec>,
+    ) -> std::sync::Arc<view::TurnToolsView> {
+        view::TurnToolsView::new(self.clone(), nested, builtins)
     }
 }

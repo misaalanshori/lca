@@ -132,9 +132,9 @@ name = "js-host"
 version = "0.1.0"
 abi = "0.7"
 category = "tool"
-description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): P0 QuickJS engine fixture."
+description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): runs model-written codemode scripts over nested tool dispatch."
 oci_ref = "ghcr.io/misaalanshori/lca/js-host:abi-0.7"
-capabilities = []
+capabilities = ["tools"]
 
 [[extension]]
 name = "revert"

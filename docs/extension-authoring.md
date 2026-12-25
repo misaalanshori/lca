@@ -446,6 +446,25 @@ fatal: a hint is display metadata the permission layer never decides on, so a
 hint MCP adds later cannot break your guest. Suite (`tool-catalog`) guests
 declare both structurally.
 
+### Result images and rich nested results (gh #192 P2)
+
+`lca:ext/types.tool-result` carries an additive `images: list<image-content>`
+field (`image-content { media-type, bytes }`), mapped by the host onto the
+protocol `ToolResult.images` for both tool worlds. Adding a record field is
+breaking, so every tool-world guest rebuilds against the open 0.7 line; a
+guest that returns no images constructs `images: Vec::new()`. An orchestrator
+reads a nested tool's text, declared structured payload and images through the
+additive `lca:host/tools` functions `execute-tool-rich(name, arguments) ->
+nested-rich-result { call-id, is-error, content, structured-content,
+images }` and `describe-tool(name) -> option<tool-description>` (name,
+description, JSON Schema parameters, optional output schema, optional
+namespace). `execute-tool` and `list-tools` keep their existing shapes;
+`describe-tool` answers over the same callable set as `list-tools` (active
+direct tools, codemode and deferred tools, plus the active built-ins — never
+hidden, model-only, disabled, inactive or unknown tools). The `tool` world
+also imports the always-granted `lca:host/session-turns` interface so a guest
+can key its own `state` documents by `session-id()`.
+
 ## Tool suites, exposure, and namespaces
 
 One component may register a whole suite: declare the `tool-catalog`
@@ -479,14 +498,16 @@ The active set is dynamic: `setActiveTools`-style replacement takes
 only registered names (unknown names are ignored and reported), and
 the host records the change in the transcript before the next model
 request. Orchestrator tools call other tools through the `tools`
-import (`execute-tool`, `list-tools`), declared via
-`[capabilities.tools]` with a reason. The host assigns `<parent
-id>/<n>` call ids, so events carry the linkage without the guest
-threading it; the parent's result keeps a bounded record of the
-nested calls (the first entries win). Nested calls run the same
-validation, hooks, and permission checks as model-issued calls, at
-most eight levels deep, and never reject: unknown tools, blocks, and
-failures all arrive as error results.
+import (`execute-tool`, `execute-tool-rich`, `list-tools`,
+`describe-tool`), declared via `[capabilities.tools]` with a reason.
+The host assigns `<parent id>/<n>` call ids, so events carry the linkage
+without the guest threading it; the parent's result keeps a bounded record of
+the nested calls (the first entries win). Nested calls run the same
+validation, hooks, and permission checks as model-issued calls, at most eight
+levels deep, and never reject: unknown tools, blocks, and failures all arrive
+as error results. `list-tools` and `describe-tool` cover the callable set:
+active direct tools, codemode/deferred tools, and the session's active
+built-ins, never hidden, model-only, disabled or inactive tools.
 
 ## Bridging an MCP server
 
@@ -1352,10 +1373,10 @@ directory, git-URL or object plugin sources, non-GitHub forges, user-global
 
 ## Nested tool calls: the deterministic `batch` extension (gh #54)
 
-The `batch` extension is the worked example of a `tool`-world guest that
-orchestrates other tools through the host (option (b) of the codemode issue;
-the JS runtime remains option (a) / #192, designed in
-[ADR-0060](adr/0060-sandboxed-javascript-extension.md) and not yet built):
+The `batch` extension is the deterministic `tool`-world orchestrator (option
+(b) of the codemode issue); the JavaScript runtime (option (a), #192) is the
+sandboxed `codemode` tool described below
+([ADR-0060](adr/0060-sandboxed-javascript-extension.md)):
 
 ```toml
 name = "batch"
@@ -1402,6 +1423,64 @@ strings (and the budget invariant over arbitrary unicode output) like the other
 untrusted-input parsers. The committed component carries its
 `fixture_current` probe pin and the catalog/CI/publish rows, and
 `docs/usage.md` describes the model-facing shape.
+
+## Codemode scripts: the sandboxed `js-host` extension (gh #192 P2)
+
+`js-host` is an ordinary installable `tool`-world extension whose manifest
+grants only `[capabilities.tools]` (plus the always-granted `log`, `state` and
+`session-turns` imports; no `fs`, `net`, `process`, `pty`, `ui-dialogs` or
+`ui`). It embeds QuickJS (`rquickjs 0.15`, pinned; see `docs/platform-notes.md`
+for the pinned WASI SDK build) and registers the `codemode` tool. Its argument
+is raw JavaScript source in `{ "code": "..." }` (omit `code` for the fixed
+engine probe `6 * 7`); the source runs as the body of an `async` function, so
+top-level `await` and `return` work, and an optional first line
+`// @options: {"max_output_tokens": <n>, "timeout_ms": <n>}` bounds the model
+output and wall deadline (defaults 10,000 tokens and 300 s; unknown option
+keys and invalid values are refused by name).
+
+The script API is:
+
+- `await tools.<name>(args)` — run another callable tool through the real
+  `serve_nested` path (callable gate, validation, hooks, permissions, approval,
+  redaction, `<parent>/<n>` ids, depth 8). The host call is synchronous, so
+  `Promise.all`/`Promise.allSettled` preserve result order but do not run in
+  parallel. Each function returns a Promise that rejects with the tool's error
+  text; a tool with a declared output schema and a `structured_content` payload
+  resolves to the parsed value, an image result resolves to an image block
+  `{ type: "image", data, mimeType }` (an array when there are several), and
+  everything else resolves to its text. Hidden, model-only, disabled, inactive
+  and recursive `codemode` calls are refused by name.
+- `ALL_TOOLS` (`[{ name, description }]`), `searchTools(query, { limit?,
+  namespace? })` and `describeTool(name)` — discovery over the callable set via
+  the host's `list-tools`/`describe-tool` reads. `describeTool` returns
+  `{ name, description, parameters, outputSchema?, namespace? }` with parsed
+  JSON Schema objects, or `undefined` for an unreachable tool.
+- `text(value)`, `console.log/info/warn/error/debug(...)`, `image(dataUrl |
+  { image_url } | { type: "image", data, mimeType })`, `exit()` and a top-level
+  `return` — framing is pi's (`Script completed|failed`, wall time, numbered
+  text items, `<console_output>`, a bounded `<nested_calls>` summary, and
+  `Script error:`). `image()` accepts base64 data URLs/objects and
+  PNG/JPEG/GIF/WebP bytes (checked against the sniffed signature); emitted
+  images land in `tool-result.images`. Output is capped at 16 Mi characters /
+  100,000 items, model text is truncated head+tail to `max_output_tokens * 4`
+  characters (no temp spill), and source is capped at 256 KiB.
+- `store(key, value)` / `load(key)` — a small JSON document in the extension's
+  own `state` bag, keyed by the active session id from `session-turns`
+  (`codemode-store-<session-id>`). One value is capped at 256 KiB of JSON and
+  all values together at 1 MiB; over-quota writes name the key and are refused.
+  Writes commit only when the script succeeds (a failed/interrupted script
+  leaves the prior document untouched); `store(key, undefined)` deletes on
+  success.
+- Limits: at most 64 nested tool calls per script (the 65th is refused by name
+  before reaching the host), one fresh 256 MiB QuickJS heap per script inside
+  the manifest's 512 MiB ceiling, and the P1 1,000-poll CPU budget/interrupt
+  handler so a runaway loop returns a structured timed-out error without
+  unloading `js-host`. Script errors, timeouts, memory exhaustion and invalid
+  images return error results with partial output and the nested summary, never
+  a guest trap.
+
+`js-host` is the P2 half of ADR-0060; dynamic `.js` files, project trust,
+`lca.registerTool`/`on`/`registerCommand` and `ctx.ui` are P3.
 
 ## Markdown transforms
 

@@ -218,8 +218,9 @@ The model calls `batch` with:
 ```
 
 - `calls` (required) holds 1 to 32 calls, run **sequentially in input order**.
-  A WASM guest is single-threaded, so calls do not run in parallel (pi's
-  codemode script can run them concurrently with `Promise.allSettled`).
+  A WASM guest is single-threaded, so calls do not run in parallel; the
+  `codemode` script's `Promise.all`/`Promise.allSettled` preserve result order
+  for the same reason, not concurrency.
 - `tool` names any callable tool (direct tools while active, codemode and
   deferred tools whenever registered; never hidden or model-only tools).
   Calling `batch` inside `batch` is refused by name; the host's eight-level
@@ -246,6 +247,75 @@ fail. Invalid JSON, a missing or empty `calls`, more than 32 calls, unknown
 fields, wrong field types, empty tool names, non-object arguments, and nested
 `batch` are refused with a message starting `batch: ` that names the rule;
 malformed arguments never panic.
+
+## Run a JavaScript codemode script
+
+The optional `js-host` extension registers the model-visible `codemode` tool: a
+sandboxed QuickJS script (one fresh VM per call, 256 MiB heap) whose only way
+out is the host's `tools` orchestrator. Its manifest grants only
+`[capabilities.tools]` (plus the always-granted `log`, `state` and
+`session-turns` imports), and the install consent names the grant and its
+reason:
+
+```sh
+lca ext install js-host
+```
+
+The model calls it with raw JavaScript source in `{ "code": "..." }`; the source
+runs as the body of an `async` function, so top-level `await` and `return` work.
+An optional first line `// @options: {"max_output_tokens": 2000,
+"timeout_ms": 60000}` bounds the model output tokens (default 10,000) and the
+wall deadline (default 300 s); options must be the first line and only those two
+keys are accepted.
+
+```js
+const files = await tools.list({ path: "src" });
+const read = await tools.read({ path: "src/lib.rs" });
+text("files: " + files.split("\n").length);
+return read.slice(0, 500);
+```
+
+- `await tools.<name>(args)` runs any callable tool through the real nested
+  dispatch path: the callable gate, schema validation, hooks, permissions,
+  approvals, redaction, `<parent>/<n>` call ids and the eight-level nesting cap
+  all apply, and the parent keeps the bounded nested-call record. Calls are
+  synchronous at the boundary, so `Promise.all`/`Promise.allSettled` preserve
+  result order but do **not** run in parallel. A failed call rejects with the
+  tool's error text. A tool with a declared output schema and a
+  `structured_content` payload resolves to that parsed value; an image result
+  resolves to an image block `{ type: "image", data, mimeType }` (an array for
+  several); otherwise it resolves to text. Hidden, model-only, disabled,
+  inactive-direct and recursive `codemode` calls are refused by name.
+- `ALL_TOOLS` lists `{ name, description }` for the callable set (extension
+  tools plus active built-ins). `searchTools(query, { limit?, namespace? })`
+  returns ranked matches (default 8) and `describeTool(name)` returns
+  `{ name, description, parameters, outputSchema?, namespace? }` (parsed JSON
+  Schema objects) or `undefined`.
+- `text(value)` adds a text item; `console.log/info/warn/error/debug(...)` adds
+  lines to `<console_output>`; `image(dataUrlOrBlock)` accepts a base64 data
+  URL, `{ image_url }`, or `{ type: "image", data, mimeType }` for PNG, JPEG,
+  GIF or WebP bytes and puts each image in the tool result's `images`;
+  `exit()` ends the script successfully; a top-level `return` adds the value as
+  text (objects as JSON). Result framing is `Script completed`/`Script failed`,
+  wall time, numbered text items, `<console_output>`, a bounded
+  `<nested_calls>` summary and `Script error:` on failure.
+- `store(key, value)` / `load(key)` keep small JSON values across calls in the
+  extension's own `state` bag, keyed by the active session id. One value may
+  hold at most 256 KiB of JSON and all values together at most 1 MiB; over-quota
+  writes name the key and are refused. Writes commit only when the script
+  succeeds, so a failed or interrupted script leaves the prior values untouched;
+  `store(key, undefined)` deletes on success.
+- Limits: at most 64 nested calls per script (the 65th is refused by name);
+  16 Mi characters / 100,000 output items; model-facing text is truncated
+  head-and-tail to `max_output_tokens * 4` characters with a marker (no temp
+  spill); source is capped at 256 KiB. A runaway loop is interrupted inside the
+  VM (1,000-poll CPU budget or `timeout_ms`) with a structured timed-out error
+  result, never a guest trap that disables the extension.
+
+Still absent (ADR-0060 P3): dynamic `*.js` files under project/global
+directories, project trust gating, `lca.registerTool`/`on`/`registerCommand`,
+`ctx.ui`, and first-class slash commands. `js-host` is one installable extension;
+scripts are data supplied to `codemode`, not a new capability surface.
 
 ## Delegate a task to a worker
 

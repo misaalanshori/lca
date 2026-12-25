@@ -28,10 +28,15 @@ use lca_ext_abi::{NestedCall, ToolsRegistryView};
 
 use super::ExtensionRegistry;
 
-/// One turn's `tools` import surface: the registry's answers, plus this turn's
-/// nested endpoint.
+/// One turn's `tools` import surface: the registry's answers, the executor's
+/// active built-in specs, and this turn's nested endpoint.
 pub struct TurnToolsView {
     registry: Arc<ExtensionRegistry>,
+    /// The executor's built-in declarations for this turn (gh #192 P2): they
+    /// are callable through `execute-tool`, so discovery and `describe-tool`
+    /// list them beside the extension tools. Filtered by the active built-in
+    /// selection on every read.
+    builtins: Vec<lca_protocol::ToolSpec>,
     /// This turn's endpoint. `None` after [`TurnToolsView::close`], which is what
     /// makes a call from a finished turn answer rather than reach a live one.
     nested: Mutex<Option<tokio::sync::mpsc::UnboundedSender<NestedCall>>>,
@@ -42,9 +47,11 @@ impl TurnToolsView {
     pub(super) fn new(
         registry: Arc<ExtensionRegistry>,
         nested: tokio::sync::mpsc::UnboundedSender<NestedCall>,
+        builtins: Vec<lca_protocol::ToolSpec>,
     ) -> Arc<TurnToolsView> {
         Arc::new(TurnToolsView {
             registry,
+            builtins,
             nested: Mutex::new(Some(nested)),
         })
     }
@@ -66,7 +73,15 @@ impl TurnToolsView {
 
 impl ToolsRegistryView for TurnToolsView {
     fn callable_names(&self) -> Vec<(String, String)> {
-        self.registry.callable_names()
+        let mut names = self.registry.callable_names();
+        for spec in &self.builtins {
+            if self.registry.is_builtin_active(&spec.name) {
+                names.push((spec.name.clone(), spec.description.clone()));
+            }
+        }
+        names.sort();
+        names.dedup();
+        names
     }
 
     fn is_callable(&self, name: &str) -> bool {
@@ -87,7 +102,9 @@ impl ToolsRegistryView for TurnToolsView {
         if !self.is_callable(name) {
             return None;
         }
-        self.registry.tool_schema(name)
+        self.registry
+            .tool_schema(name)
+            .or_else(|| self.builtins.iter().find(|spec| spec.name == name).cloned())
     }
 
     fn nested_slot(&self) -> Option<tokio::sync::mpsc::UnboundedSender<NestedCall>> {

@@ -290,6 +290,44 @@ allocation-heavy script (`'x'.repeat(300 MiB)`) inside the script as
 `js_probe` call still returns `quickjs result 42` at 2,668,313 fuel. P2-P3
 remain unbuilt.
 
+*Addendum (2026-12-24, gh #192 P2):* **P2 landed.** The WIT additions on the
+open 0.7 line are `lca:host/tools.execute-tool-rich` (structured content + images
+alongside text) and `describe-tool` (description, parameters, output schema,
+namespace over the callable set, including the session's active built-ins),
+`lca:ext/types.tool-result.images` with the `image-content { media-type, bytes }`
+record, and the tool world's always-granted `lca:host/session-turns` import.
+Existing `execute-tool`/`list-tools` shapes are unchanged; all in-tree tool-world
+guests map the new import and `images: Vec::new()`, and all 24 committed fixtures
+are rebuilt (only `skills` fuel moved, digest identical). `extensions/js-host`
+now registers the `codemode` tool (`TOOL_NAME = "codemode"`; the P1 `js_probe`
+probe is folded in — omitting `code` still answers the deterministic
+`quickjs result 42`, so the canonical fixture call is unchanged) with only
+`[capabilities.tools]` granted: no fs/net/process/pty/ui-dialogs/ui. Scripts get
+`await tools.<name>(args)` over the real `serve_nested` path (callable gate,
+validation, hooks, permissions, approvals, redaction, `<parent>/<n>` ids, depth
+8), `searchTools`/`describeTool`/`ALL_TOOLS` over `list-tools`/`describe-tool`,
+`store`/`load` in `state` keyed by `session-turns.session-id()` (one JSON
+document per session; 256 KiB/key and 1 MiB total checked in the prelude, writes
+committed only on success), structured results (only when the tool declares an
+output schema and returns `structured_content`) versus text/image-block
+resolution, `image()` validation against the shared PNG/JPEG/GIF/WebP allowlist
+with emitted images in `tool-result.images`, and errors/failures as error
+results with partial output and a bounded `<nested_calls>` summary. Bounds:
+64 nested calls (65th refused by name before the host), P1 output/source/heap
+caps and the 1,000-poll CPU budget + `timeout_ms` interrupt handler. Measured on
+this box: committed fixture **955,326 B**, canonical no-code probe still
+`quickjs result 42` at **2,664,999 fuel**, and a representative script with three
+nested calls (`read`, permission-denied `shell`, redaction probe `leak`) at **20,358,470 fuel** vs the
+manifest's 1e9 `fuel_per_call` (~2%); the P1 rows remain green with `tools` in
+play. P2 guard rows: `a_script_calls_tools_through_the_real_nested_permission_path`
+(including nested redaction), `a_script_cannot_call_hidden_model_only_disabled_or_recursive_codemode_tools`,
+`a_tool_result_structured_content_and_image_reach_the_script`,
+`a_script_store_persists_only_on_success_and_respects_quotas`,
+`the_nested_call_cap_and_output_budget_refuse_by_name`. P3 (dynamic `.js`
+loader, trust gate, `registerTool`/`on`/`registerCommand`, `ctx.ui`) remains
+unbuilt; the owner question on first-class commands (`command-catalog`) and
+parallel nested calls stay open for P4.
+
 ## Revisit conditions
 
 This design fails and must be revisited if: P0 cannot make the rquickjs/WASI

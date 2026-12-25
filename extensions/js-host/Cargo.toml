@@ -15,6 +15,8 @@ crate-type = ["rlib", "cdylib"]
 # never links QuickJS or the C toolchain, and a native build of this crate
 # stays a thin manifest/constants library.
 [dependencies]
+# Base64 encode/decode and the image-media allowlist shared with the host.
+lca-protocol = { path = "../../crates/lca-protocol" }
 serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -22,11 +24,13 @@ rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 wit-bindgen = "0.41"
 
 [dev-dependencies]
+lca-core = { path = "../../crates/lca-core" }
 lca-ext-abi = { path = "../../crates/lca-ext-abi" }
 lca-ext-host = { path = "../../crates/lca-ext-host" }
 lca-permissions = { path = "../../crates/lca-permissions" }
-lca-protocol = { path = "../../crates/lca-protocol" }
+lca-session = { path = "../../crates/lca-session" }
 lca-testkit = { path = "../../crates/lca-testkit" }
+lca-tools = { path = "../../crates/lca-tools" }
 tokio.workspace = true
 wasmparser = { version = "=0.261.0", default-features = false, features = ["component-model", "std"] }
 
