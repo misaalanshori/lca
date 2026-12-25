@@ -321,7 +321,9 @@ impl Agent<'_> {
         };
         let result = match Box::pin(self.run_call_full(&call, depth, sink, cancel, server)).await {
             TurnStep::Continue((_, mut result)) => {
-                lca_session::redact_tool_result_payload(&mut result);
+                // A nested result is parsed by its caller, so mask it but add
+                // no hidden note line (gh #718).
+                let _ = lca_session::redact_tool_result_payload(&mut result);
                 result
             }
             TurnStep::End(end) => {
@@ -446,9 +448,19 @@ impl Agent<'_> {
                 duration_ms: summary.duration_ms,
             })
             .collect();
-        // Gh #159: the persisted tool-result and the live/model view are one
-        // redacted truth; this runs before record construction and ToolFinished.
-        lca_session::redact_tool_result_payload(&mut result);
+        // Gh #159/#718: the persisted tool-result and the live/model view are
+        // one redacted truth; this runs before record construction and
+        // ToolFinished. `spilled` already masked its display text and recorded
+        // that count in `extras`, so add both counts and tell the model once.
+        let hidden = lca_session::redact_tool_result_payload(&mut result);
+        let earlier = result
+            .extras
+            .get("redacted")
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0);
+        result
+            .content
+            .push_str(&lca_session::hidden_note(hidden + earlier));
         // Gh #113: the tool's image bytes persist content-addressed
         // (hashes on the record, bytes in the attachment store), so
         // assembly and resume resolve them like user attachments. A

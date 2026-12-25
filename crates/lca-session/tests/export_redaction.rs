@@ -191,3 +191,87 @@ fn direct_html_rendering_redacts_tool_result_text() {
     assert!(!html.contains(SECRET), "direct render leaked: {html}");
     assert!(html.contains("OPENAI_API_KEY=&lt;redacted&gt;"));
 }
+
+// Verifies: gh #718 - the strict scanner's write path and the export path
+// agree on the same masked text, code and paths pass through unchanged, and
+// the hidden count reports only the main content.
+#[test]
+fn the_export_and_the_log_agree_after_strict_redaction() {
+    let root = scratch("strict-agree");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir project");
+    let store = SessionStore::new(root.join("data"));
+    let session = store.create_session(&project, "agree").expect("session");
+    let mut result = lca_protocol::ToolResult {
+        call_id: "call-1".to_string(),
+        status: lca_protocol::ToolResultStatus::Ok,
+        content: format!(
+            "OPENAI_API_KEY={SECRET}\nfrom './task-scheduler-service'\nlet password = prompt_for_password();\n"
+        ),
+        truncated: false,
+        images: Vec::new(),
+        extras: Default::default(),
+        exit_code: None,
+        full_output_path: None,
+        nested: vec![lca_protocol::NestedCallRecord {
+            name: "nested".to_string(),
+            status: lca_protocol::ToolResultStatus::Ok,
+            content_head: format!("nested {SECRET}"),
+            duration_ms: None,
+        }],
+        duration_ms: None,
+    };
+    let hidden = lca_session::redact_tool_result_payload(&mut result);
+    assert_eq!(hidden, 1, "nested heads are masked but not counted");
+    assert!(result.content.contains("from './task-scheduler-service'"));
+    assert!(
+        result
+            .content
+            .contains("let password = prompt_for_password();")
+    );
+    store
+        .append(
+            &session,
+            Record::ToolResult {
+                v: FORMAT_VERSION,
+                ts: 2,
+                id: "r1".to_string(),
+                parent: None,
+                call_id: result.call_id.clone(),
+                status: result.status,
+                content: Some(result.content.clone()),
+                attachment: None,
+                truncated: false,
+                duration_ms: None,
+                exit_code: None,
+                full_output_path: None,
+                nested: result.nested.clone(),
+                images: Vec::new(),
+            },
+        )
+        .expect("append");
+    let log = std::fs::read_to_string(session.log_path()).expect("raw log");
+    assert!(!log.contains(SECRET));
+    let json_path = store
+        .export(&session, ExportOptions::default())
+        .expect("export");
+    let export = std::fs::read_to_string(&json_path).expect("read export");
+    assert!(!export.contains(SECRET));
+    for line in [
+        "OPENAI_API_KEY=<redacted>",
+        "from './task-scheduler-service'",
+        "let password = prompt_for_password();",
+    ] {
+        assert!(log.contains(line), "log holds {line}");
+        assert!(export.contains(line), "export holds {line}");
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&export).expect("json");
+    let exported_content = parsed["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .find(|record| record["t"] == "tool-result")
+        .and_then(|record| record["content"].as_str())
+        .expect("tool-result content");
+    assert_eq!(exported_content, result.content, "export equals the log");
+}

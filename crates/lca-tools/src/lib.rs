@@ -352,11 +352,12 @@ impl ToolExecutor {
         status: ToolResultStatus,
         exit_code: Option<i32>,
     ) -> ToolResult {
-        // Gh #159: the full-output sidecar and the model-visible text both
-        // pass through the one engine, so a spill cannot leak what the record
-        // masks. The operation is idempotent when the core redacts again.
-        let full = lca_debug::secret::redact(full).0;
-        let mut content = lca_debug::secret::redact(&content).0;
+        // Gh #159/#718: the full-output sidecar and the model-visible text
+        // both pass through the strict scanner, with no size cap, so a spill is
+        // saved whole and cannot leak what the record masks. The operation is
+        // idempotent when the core redacts again.
+        let (full, _) = lca_debug::secret::redact_tool_text(full);
+        let (mut content, hidden) = lca_debug::secret::redact_tool_text(&content);
         let attachment = truncated.then(|| self.spill(&full)).flatten();
         if let Some(hash) = &attachment {
             content.push_str(&format!(
@@ -383,6 +384,11 @@ impl ToolExecutor {
         };
         if let Some(hash) = attachment {
             result.extras.insert("attachment".to_string(), hash);
+        }
+        if hidden > 0 {
+            result
+                .extras
+                .insert("redacted".to_string(), hidden.to_string());
         }
         result
     }

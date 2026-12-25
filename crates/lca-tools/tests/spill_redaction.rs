@@ -59,3 +59,62 @@ async fn spilled_full_output_is_redacted_before_it_is_written() {
         "the rest of the output survives"
     );
 }
+
+// Verifies: gh #718 - a spill over the old 1 MiB redaction budget is saved
+// whole, its stated size matches the attachment, and the hidden count rides
+// the structured extras for the core to tell the model about.
+#[tokio::test]
+async fn a_spill_over_one_mebibyte_is_saved_whole() {
+    let root = lca_testkit::scratch_path("lca-spill-complete-718");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let secret = "sk-proj-1234567890abcdef";
+    let mut body = format!("before OPENAI_API_KEY={secret} after\n");
+    let mut i = 0usize;
+    while body.len() < 1_200_000 {
+        body.push_str(&format!("line {i} padding padding padding\n"));
+        i += 1;
+    }
+    body.push_str("END-MARKER-718\n");
+    std::fs::write(root.join("big.txt"), &body).expect("fixture");
+    let spill = root.join("attachments");
+    let mut exec = ToolExecutor::new(
+        Arc::new(NativeOps::default()),
+        root.clone(),
+        root.clone(),
+        1024,
+        Some(Duration::from_secs(10)),
+    );
+    exec.set_spill_dir(Some(spill.clone()));
+    let call = ToolCall {
+        call_id: "c1".to_string(),
+        name: "read".to_string(),
+        arguments: r#"{"path":"big.txt"}"#.to_string(),
+        parent_call_id: None,
+    };
+    let result = exec.execute(&call, &mut |_| {}, &CancelFlag::new()).await;
+    assert_eq!(result.status, ToolResultStatus::Ok);
+    assert!(result.truncated, "the display is truncated and spilled");
+    assert_eq!(
+        result.extras.get("redacted").map(String::as_str),
+        Some("1"),
+        "the hidden count rides extras"
+    );
+    assert!(!result.content.contains(secret));
+    let hash = result
+        .extras
+        .get("attachment")
+        .expect("spill hash in extras");
+    let spilled = std::fs::read_to_string(spill.join(hash)).expect("spill file");
+    assert!(spilled.len() > 1024 * 1024, "the spill keeps >1 MiB");
+    assert!(spilled.contains("before OPENAI_API_KEY=<redacted> after"));
+    assert!(spilled.ends_with("END-MARKER-718\n"));
+    assert!(!spilled.contains(secret));
+    assert!(
+        result
+            .content
+            .contains(&format!("[full output: {} bytes", spilled.len())),
+        "the stated size matches the saved attachment: {}",
+        result.content
+    );
+}

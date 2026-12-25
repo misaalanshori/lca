@@ -146,3 +146,114 @@ async fn user_and_assistant_messages_are_outside_the_tool_result_redaction_bound
     assert!(user_raw, "user message is not a tool-result payload");
     assert!(assistant_raw, "assistant text is not a tool-result payload");
 }
+
+// Verifies: gh #718 - a long result is saved whole, the model is told what was
+// hidden in one line, and the next request and live event agree.
+#[tokio::test]
+async fn a_saved_long_tool_result_is_complete_and_the_model_is_told_what_was_hidden() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("read", r#"{"path":"big.txt"}"#)
+                .usage(fake_usage(100, 20, 0, 100))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(200, 30, 100, 100)))
+        .build();
+    let mut h = harness("long-result-note-718", provider, default_config());
+    let mut body = format!("before OPENAI_API_KEY={SECRET} after\n");
+    let mut i = 0usize;
+    while body.len() < 100_000 {
+        body.push_str(&format!("line {i} padding padding padding\n"));
+        i += 1;
+    }
+    body.push_str("END-MARKER-718\n");
+    std::fs::write(h.project.join("big.txt"), &body).expect("fixture");
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+    let outcome = turn(&mut h, "read big.txt", &mut sink, &mut prompt).await;
+    assert_eq!(outcome.status, lca_core::TurnStatus::Ok);
+
+    let note = lca_session::hidden_note(1);
+    let live = sink
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TurnEvent::ToolFinished(result) if result.status == ToolResultStatus::Ok => {
+                Some(result.content.clone())
+            }
+            _ => None,
+        })
+        .expect("tool finished");
+    assert!(live.contains("OPENAI_API_KEY=<redacted>") && !live.contains(SECRET));
+    assert!(
+        live.ends_with(&note),
+        "one hidden note at the end: {live:?}"
+    );
+
+    // The attachment is the complete text (not cut at 1 MiB) and its stated
+    // byte count is truthful.
+    let hash = live
+        .split("attachment ")
+        .nth(1)
+        .and_then(|tail| tail.split(']').next())
+        .expect("attachment hash in the note");
+    let spilled = std::fs::read_to_string(h.session.dir().join("attachments").join(hash))
+        .expect("spill exists");
+    assert!(spilled.ends_with("END-MARKER-718\n"), "tail survives");
+    assert!(!spilled.contains(SECRET));
+    assert!(live.contains(&format!("[full output: {} bytes", spilled.len())));
+
+    // The next provider request replays the same masked text and note.
+    let request = h.provider.requests();
+    let replayed = format!("{:?}", request[1].messages);
+    assert!(replayed.contains("OPENAI_API_KEY=<redacted>"));
+    assert!(replayed.contains("Do not write it back"));
+    assert!(!replayed.contains(SECRET));
+}
+
+// Verifies: gh #718 - a value hidden in the turn (not by the tool spill
+// builder) gets the same single appended line.
+#[tokio::test]
+async fn a_masked_result_ends_with_one_line_that_says_so() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("skill", r#"{"name":"env"}"#)
+                .usage(fake_usage(100, 20, 0, 100))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(200, 30, 100, 100)))
+        .build();
+    let mut h = harness("masked-note-turn-718", provider, default_config());
+    let skills = h.root.join("skills");
+    let skill_dir = skills.join("env");
+    std::fs::create_dir_all(&skill_dir).expect("mkdir skill");
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        format!("name: env\ndescription: env fixture\n---\nOPENAI_API_KEY={SECRET}\n"),
+    )
+    .expect("write fixture");
+    h.config.skills_roots.user = skills;
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+    let outcome = turn(&mut h, "load env skill", &mut sink, &mut prompt).await;
+    assert_eq!(outcome.status, lca_core::TurnStatus::Ok);
+    let live = sink
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TurnEvent::ToolFinished(result) if result.status == ToolResultStatus::Ok => {
+                Some(result.content.clone())
+            }
+            _ => None,
+        })
+        .expect("tool finished");
+    assert!(
+        live.ends_with(&lca_session::hidden_note(1)),
+        "exactly one note: {live:?}"
+    );
+    assert_eq!(live.matches("value was hidden").count(), 1);
+}
