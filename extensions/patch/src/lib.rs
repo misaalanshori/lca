@@ -831,7 +831,8 @@ mod wasm_mode {
             "lca:host/resources@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
             "lca:host/net@0.7.0": generate,
-        },
+            "lca:host/trust@0.7.0": generate,
+    },
     });
 
     use exports::lca::ext::execute::{Guest as ExecuteTrait, ToolResult as WasmResult};

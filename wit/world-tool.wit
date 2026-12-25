@@ -22,6 +22,11 @@ world tool {
   // before it keep linking - only the exports below are the
   // byte-compatibility promise.
   import lca:host/tools@0.7.0;
+  // Gh #192 P3: the host's live folder-trust answer, so the dynamic `.js`
+  // loader can gate project script files on `project-trusted()` without a
+  // separate consent. Always granted (asking whether the workspace is trusted
+  // is not a consent-gated act); additive for old guests.
+  import lca:host/trust@0.7.0;
   // gh #302: the network, for tools that fetch (webfetch's WASM half
   // had no way to reach it). Same rule as `tools` above: the host
   // satisfies the import whether or not a guest uses it, so a guest
@@ -103,6 +108,10 @@ world tool-catalog {
   // it from the same registration, in the denied state until the manifest
   // declares `net` or `net-local`.
   import lca:host/net@0.7.0;
+  // Gh #192 P3: the live folder-trust answer, so the dynamic `.js` loader in
+  // the suite world gates project scripts on `project-trusted()` exactly as the
+  // `tool` world does. Always granted; additive for old guests.
+  import lca:host/trust@0.7.0;
   export catalog;
   export catalog-run;
 }

@@ -421,7 +421,9 @@ mod wasm_mode {
             "lca:host/net@0.7.0": generate,
             // Gh #168 slice 3: the command world's additive credentials import.
             "lca:host/credentials@0.7.0": generate,
-        },
+            "lca:host/trust@0.7.0": generate,
+        "lca:host/log@0.7.0": generate,
+    },
     });
 
     use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};

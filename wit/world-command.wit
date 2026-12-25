@@ -11,6 +11,12 @@ package lca:ext@0.7.0;
 /// joined-string behavior.
 world command {
   import lca:host/ui-dialogs@0.7.0;
+  // Gh #192 P3: the always-granted log and live folder-trust answer, so the
+  // `/js` command's dynamic loader can report one broken script with one notice
+  // plus log line and gate project script files on `project-trusted()`.
+  // Additive for old guests: the host satisfies both whether or not called.
+  import lca:host/log@0.7.0;
+  import lca:host/trust@0.7.0;
   // Gh #354: the session's own turns, so a command that must read the
   // conversation (`/handoff`) has a channel for it. Always granted: reading the
   // session one is already inside is not a consent-gated act (ADR-0052).

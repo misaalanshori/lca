@@ -137,7 +137,9 @@ mod command_world {
             "lca:host/session-control@0.7.0": generate,
             "lca:host/net@0.7.0": generate,
             "lca:host/credentials@0.7.0": generate,
-        },
+            "lca:host/trust@0.7.0": generate,
+        "lca:host/log@0.7.0": generate,
+    },
     });
 
     use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};

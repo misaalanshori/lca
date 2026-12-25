@@ -35,20 +35,21 @@ pub const MANIFEST: &str = include_str!("../extension.toml");
 mod wasm_mode {
     mod wasm_hooks {
         wit_bindgen::generate!({
-            path: "../../wit",
-            world: "hooks",
-            export_macro_name: "export_revert_hooks",
-            with: {
-                "lca:host/ui-dialogs@0.7.0": generate,
-                "lca:host/log@0.7.0": generate,
-                "lca:host/fs@0.7.0": generate,
-                "lca:host/session-turns@0.7.0": generate,
-                "lca:host/types@0.7.0": generate,
-                // Gh #4: the clock and the extension's own state bag (additive).
-                "lca:host/clock@0.7.0": generate,
-                "lca:host/state@0.7.0": generate,
-            },
-        });
+                path: "../../wit",
+                world: "hooks",
+                export_macro_name: "export_revert_hooks",
+                with: {
+                    "lca:host/ui-dialogs@0.7.0": generate,
+                    "lca:host/log@0.7.0": generate,
+                    "lca:host/fs@0.7.0": generate,
+                    "lca:host/session-turns@0.7.0": generate,
+                    "lca:host/types@0.7.0": generate,
+                    // Gh #4: the clock and the extension's own state bag (additive).
+                    "lca:host/clock@0.7.0": generate,
+                    "lca:host/state@0.7.0": generate,
+                    "lca:host/trust@0.7.0": generate,
+        },
+            });
 
         use exports::lca::ext::hook_attention_required::Guest as AttentionGuest;
         use exports::lca::ext::hook_post_tool_use::Guest as PostToolGuest;
@@ -218,22 +219,24 @@ mod wasm_mode {
 
     mod wasm_command {
         wit_bindgen::generate!({
-            path: "../../wit",
-            world: "command",
-            export_macro_name: "export_revert_command",
-            with: {
-                "lca:host/ui-dialogs@0.7.0": generate,
-                "lca:host/session-turns@0.7.0": generate,
-                "lca:host/completion@0.7.0": generate,
-                "lca:host/fs@0.7.0": generate,
-                "lca:host/state@0.7.0": generate,
-                "lca:host/session-control@0.7.0": generate,
-                "lca:host/net@0.7.0": generate,
-                // Gh #168 slice 3: the command world's additive credentials import.
-                "lca:host/credentials@0.7.0": generate,
-                "lca:host/types@0.7.0": generate,
-            },
-        });
+                path: "../../wit",
+                world: "command",
+                export_macro_name: "export_revert_command",
+                with: {
+                    "lca:host/ui-dialogs@0.7.0": generate,
+                    "lca:host/session-turns@0.7.0": generate,
+                    "lca:host/completion@0.7.0": generate,
+                    "lca:host/fs@0.7.0": generate,
+                    "lca:host/state@0.7.0": generate,
+                    "lca:host/session-control@0.7.0": generate,
+                    "lca:host/net@0.7.0": generate,
+                    // Gh #168 slice 3: the command world's additive credentials import.
+                    "lca:host/credentials@0.7.0": generate,
+                    "lca:host/types@0.7.0": generate,
+                    "lca:host/trust@0.7.0": generate,
+            "lca:host/log@0.7.0": generate,
+        },
+            });
 
         use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};
         use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};

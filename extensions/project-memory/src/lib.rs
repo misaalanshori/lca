@@ -562,23 +562,24 @@ mod wasm_mode {
 
     mod wasm_tool {
         wit_bindgen::generate!({
-            path: "../../wit",
-            world: "tool",
-            export_macro_name: "export_memory_tool",
-            with: {
-                "lca:host/session-turns@0.7.0": generate,
-                "lca:host/types@0.7.0": generate,
-                "lca:host/log@0.7.0": generate,
-                "lca:host/fs@0.7.0": generate,
-                "lca:host/process@0.7.0": generate,
-                "lca:host/pty@0.7.0": generate,
-                "lca:host/ui-dialogs@0.7.0": generate,
-                "lca:host/tools@0.7.0": generate,
-                "lca:host/resources@0.7.0": generate,
-                "lca:host/state@0.7.0": generate,
-                "lca:host/net@0.7.0": generate,
-            },
-        });
+                path: "../../wit",
+                world: "tool",
+                export_macro_name: "export_memory_tool",
+                with: {
+                    "lca:host/session-turns@0.7.0": generate,
+                    "lca:host/types@0.7.0": generate,
+                    "lca:host/log@0.7.0": generate,
+                    "lca:host/fs@0.7.0": generate,
+                    "lca:host/process@0.7.0": generate,
+                    "lca:host/pty@0.7.0": generate,
+                    "lca:host/ui-dialogs@0.7.0": generate,
+                    "lca:host/tools@0.7.0": generate,
+                    "lca:host/resources@0.7.0": generate,
+                    "lca:host/state@0.7.0": generate,
+                    "lca:host/net@0.7.0": generate,
+                    "lca:host/trust@0.7.0": generate,
+        },
+            });
 
         use exports::lca::ext::execute::{Guest as ExecuteTrait, ToolResult as WasmResult};
         use exports::lca::ext::tool_schema::{Guest as SchemaGuest, Schema};

@@ -47,11 +47,14 @@ impl lca_ext_abi::host::tool::lca::host::log::Host for HostState {
     }
 }
 
-impl lca_ext_abi::host::context_transform::lca::host::trust::Host for HostState {
-    /// Gh #634: the host's own trust answer, asked live. A context transform
-    /// gates untrusted workspace content (memory files, IDE rulebooks) on this
-    /// at the moment it builds the text, so a `/trust` mid-session is honoured
-    /// on the next request.
+/// The `trust` import's two answers (gh #634, gh #192 P3): the live folder
+/// trust bit and the one-line notify-once channel. The `tool` world is the
+/// interface's canonical registration now, so this one Host impl serves the
+/// tool, tool-catalog, command, hooks and context-transform worlds alike.
+impl lca_ext_abi::host::tool::lca::host::trust::Host for HostState {
+    /// Gh #634: the host's own trust answer, asked live. A guest that gates
+    /// untrusted workspace content (memory files, project scripts) asks at the
+    /// moment it reads, so a `/trust` mid-session is honoured on the next call.
     fn project_trusted(&mut self) -> bool {
         (self.trusted)()
     }

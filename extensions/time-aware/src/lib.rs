@@ -518,7 +518,8 @@ mod wasm_hooks {
             "lca:host/types@0.7.0": generate,
             "lca:host/clock@0.7.0": generate,
             "lca:host/state@0.7.0": generate,
-        },
+            "lca:host/trust@0.7.0": generate,
+    },
     });
 
     use exports::lca::ext::hook_attention_required::Guest as AttentionGuest;

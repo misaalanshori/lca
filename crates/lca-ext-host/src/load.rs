@@ -190,16 +190,12 @@ impl ExtHost {
             |state| state,
         )
         .map_err(|err| LoadError::Link(format!("ui imports: {err}")))?;
-        // Gh #634: the `context-transform` world's trust answer and one-line
-        // notice. Imported by that world alone, so nothing else's
-        // `add_to_linker` defines it; always granted (asking whether the
-        // workspace is trusted is not a consent-gated act), so there is no grant
-        // to check here. The notice is capped and deduplicated host-side.
-        lca_ext_abi::host::context_transform::lca::host::trust::add_to_linker::<_, HasSelf<_>>(
-            &mut linker,
-            |state| state,
-        )
-        .map_err(|err| LoadError::Link(format!("trust imports: {err}")))?;
+        // Gh #634/gh #192 P3: the `trust` answer and one-line notice. The
+        // `tool` world imports trust now (P3), so `Tool::add_to_linker` above
+        // already defines the one `lca:host/trust@0.7.0` entry shared by the
+        // tool, tool-catalog, command, hooks and context-transform worlds; the
+        // interface is always granted (asking whether the workspace is trusted
+        // is not a consent-gated act) and the notice is capped host-side.
         // Gh #354 (ADR-0052): the `session-turns` feed is imported by the
         // `command`, hooks, and (gh #192 P2) `tool` worlds. `Tool::add_to_linker`
         // above already defines the one `lca:host/session-turns@0.7.0` entry for

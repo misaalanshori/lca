@@ -25,7 +25,8 @@ pub mod tool_world {
             "lca:host/ui-dialogs@0.7.0": generate,
             "lca:host/tools@0.7.0": generate,
             "lca:host/net@0.7.0": generate,
-        },
+            "lca:host/trust@0.7.0": generate,
+    },
     });
 
     use exports::lca::ext::execute::{Guest as ExecuteTrait, ToolResult as WasmResult};

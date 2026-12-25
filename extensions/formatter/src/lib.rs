@@ -830,25 +830,27 @@ mod wasm_mode {
 
     mod wasm_command {
         wit_bindgen::generate!({
-            path: "../../wit",
-            world: "command",
-            export_macro_name: "export_formatter_command",
-            with: {
-                "lca:host/ui-dialogs@0.7.0": generate,
-                // Gh #354: the command world gained the turn feed plus the `completion`
-                // and `fs` imports it never had; every world's `generate!` must map
-                // exactly the imports it declares.
-                "lca:host/session-turns@0.7.0": generate,
-                "lca:host/types@0.7.0": generate,
-                "lca:host/completion@0.7.0": generate,
-                "lca:host/fs@0.7.0": generate,
-                "lca:host/state@0.7.0": generate,
-                "lca:host/session-control@0.7.0": generate,
-                "lca:host/net@0.7.0": generate,
-                // Gh #168 slice 3: the command world's additive credentials import.
-                "lca:host/credentials@0.7.0": generate,
-            },
-        });
+                path: "../../wit",
+                world: "command",
+                export_macro_name: "export_formatter_command",
+                with: {
+                    "lca:host/ui-dialogs@0.7.0": generate,
+                    // Gh #354: the command world gained the turn feed plus the `completion`
+                    // and `fs` imports it never had; every world's `generate!` must map
+                    // exactly the imports it declares.
+                    "lca:host/session-turns@0.7.0": generate,
+                    "lca:host/types@0.7.0": generate,
+                    "lca:host/completion@0.7.0": generate,
+                    "lca:host/fs@0.7.0": generate,
+                    "lca:host/state@0.7.0": generate,
+                    "lca:host/session-control@0.7.0": generate,
+                    "lca:host/net@0.7.0": generate,
+                    // Gh #168 slice 3: the command world's additive credentials import.
+                    "lca:host/credentials@0.7.0": generate,
+                    "lca:host/trust@0.7.0": generate,
+            "lca:host/log@0.7.0": generate,
+        },
+            });
 
         use exports::lca::ext::command_spec::{Completion, Guest as SpecGuest, Spec};
         use exports::lca::ext::invoke::{Effect, Guest as InvokeGuest};

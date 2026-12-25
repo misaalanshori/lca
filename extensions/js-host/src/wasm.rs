@@ -22,6 +22,7 @@ wit_bindgen::generate!({
         "lca:host/net@0.7.0": generate,
         "lca:host/session-turns@0.7.0": generate,
         "lca:host/types@0.7.0": generate,
+        "lca:host/trust@0.7.0": generate,
     },
 });
 
