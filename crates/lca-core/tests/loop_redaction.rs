@@ -257,3 +257,198 @@ async fn a_masked_result_ends_with_one_line_that_says_so() {
     );
     assert_eq!(live.matches("value was hidden").count(), 1);
 }
+
+// Verifies: gh #715 - live chunks and the finished result are both masked by
+// the strict scanner; the raw key never reaches any sink event, and the saved
+// result is masked once (plus the hidden note), not double-masked.
+#[tokio::test]
+async fn live_tool_output_is_masked_like_the_saved_result() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call(
+                "shell",
+                &serde_json::json!({ "command": format!("echo OPENAI_API_KEY={SECRET}") })
+                    .to_string(),
+            )
+            .usage(fake_usage(100, 20, 0, 100))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(200, 30, 100, 100)))
+        .build();
+    let mut h = harness("live-mask-715", provider, default_config());
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![lca_permissions::Decision::Always],
+        asked: vec![],
+    };
+    let outcome = turn(&mut h, "echo env", &mut sink, &mut prompt).await;
+    assert_eq!(outcome.status, lca_core::TurnStatus::Ok);
+
+    let chunks: String = sink
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            TurnEvent::ToolOutputChunk { chunk, .. } => Some(chunk.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        chunks.contains("OPENAI_API_KEY=<redacted>"),
+        "live chunk masked: {chunks:?}"
+    );
+    assert!(!chunks.contains(SECRET), "live chunk leaked: {chunks:?}");
+
+    let finished = sink
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TurnEvent::ToolFinished(result) if result.status == ToolResultStatus::Ok => {
+                Some(result.content.clone())
+            }
+            _ => None,
+        })
+        .expect("tool finished");
+    assert!(finished.contains("OPENAI_API_KEY=<redacted>"));
+    assert!(!finished.contains(SECRET));
+    assert!(
+        !finished.contains("<redacted><redacted>"),
+        "not double-masked: {finished:?}"
+    );
+    assert!(
+        finished.starts_with(&chunks),
+        "saved text is the live text plus the note: {finished:?} vs {chunks:?}"
+    );
+
+    let read = h
+        .store
+        .read_with(&h.session, ViewMode::Audit)
+        .expect("read log");
+    for record in &read.records {
+        if let Record::ToolResult { content, .. } = record {
+            let content = content.as_deref().unwrap_or_default();
+            assert!(
+                !content.contains(SECRET),
+                "saved result leaked key: {content}"
+            );
+            assert!(content.contains("OPENAI_API_KEY=<redacted>"));
+        }
+    }
+}
+
+// Verifies: gh #715 - an edit's diff in `extras` is masked before the live
+// event, while the file on disk keeps the real key.
+#[tokio::test]
+async fn an_edit_diff_is_masked_in_the_live_event() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("read", r#"{"path":"settings.txt"}"#)
+                .usage(fake_usage(100, 20, 0, 100))
+        })
+        .turn(|t| {
+            t.tool_call(
+                "edit",
+                r#"{"path":"settings.txt","edits":[{"oldText":"PORT=3000","newText":"PORT=4000"}]}"#,
+            )
+            .usage(fake_usage(100, 20, 0, 100))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(200, 30, 100, 100)))
+        .build();
+    let mut h = harness("edit-diff-715", provider, default_config());
+    let file = h.project.join("settings.txt");
+    let original = format!("PORT=3000\nOPENAI_API_KEY={SECRET}\n");
+    std::fs::write(&file, &original).expect("seed");
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+    let outcome = turn(&mut h, "change the port", &mut sink, &mut prompt).await;
+    assert_eq!(outcome.status, lca_core::TurnStatus::Ok);
+
+    let diff = sink
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TurnEvent::ToolFinished(result) => result.extras.get("diff").cloned(),
+            _ => None,
+        })
+        .expect("edit diff in the live event");
+    assert!(
+        diff.contains("<redacted>") && !diff.contains(SECRET),
+        "diff masked: {diff}"
+    );
+    let after = std::fs::read_to_string(&file).expect("file");
+    assert!(
+        after.contains("PORT=4000") && after.contains(&format!("OPENAI_API_KEY={SECRET}")),
+        "file keeps the key: {after}"
+    );
+    let events = format!("{:?}", sink.events);
+    assert!(!events.contains(SECRET), "no live event leaked the key");
+}
+
+#[cfg(unix)]
+struct TimedSink {
+    first_chunk: Option<std::time::Instant>,
+    finished: Option<std::time::Instant>,
+}
+
+#[cfg(unix)]
+impl lca_core::TurnSink for TimedSink {
+    fn on_event(&mut self, event: TurnEvent) {
+        match event {
+            TurnEvent::ToolOutputChunk { .. } if self.first_chunk.is_none() => {
+                self.first_chunk = Some(std::time::Instant::now());
+            }
+            TurnEvent::ToolFinished(_) => self.finished = Some(std::time::Instant::now()),
+            _ => {}
+        }
+    }
+}
+
+// Verifies: gh #715 - a prompt without a newline reaches the sink while the
+// command is still running, not batched at ToolFinished.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_prompt_without_a_newline_appears_while_the_command_runs() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call(
+                "shell",
+                r#"{"command":"printf 'Continue? '; sleep 2; echo done"}"#,
+            )
+            .usage(fake_usage(100, 20, 0, 100))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(200, 30, 100, 100)))
+        .build();
+    let mut h = harness("prompt-live-715", provider, default_config());
+    let mut sink = TimedSink {
+        first_chunk: None,
+        finished: None,
+    };
+    let mut prompt = Prompt {
+        answers: vec![lca_permissions::Decision::Always],
+        asked: vec![],
+    };
+    let mut agent = lca_core::Agent::new(
+        &h.store,
+        &h.session,
+        h.provider.as_ref(),
+        &mut h.tools,
+        h.grants.clone(),
+        &mut prompt,
+        None,
+        h.config.clone(),
+    );
+    let outcome = agent
+        .run_turn("prompt now", &mut sink, &lca_tools::CancelFlag::new())
+        .await;
+    assert_eq!(outcome.status, lca_core::TurnStatus::Ok);
+    let first = sink.first_chunk.expect("a live chunk arrived");
+    let finished = sink.finished.expect("ToolFinished arrived");
+    let lead = finished
+        .checked_duration_since(first)
+        .expect("first chunk before finish");
+    assert!(
+        lead >= std::time::Duration::from_millis(500),
+        "prompt surfaced {lead:?} before finish"
+    );
+}

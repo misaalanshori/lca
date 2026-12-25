@@ -106,6 +106,55 @@ impl Drop for NestedGuard {
         self.view.close();
     }
 }
+
+/// How often a running tool's held output is released when no new bytes arrive.
+const LIVE_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// A running tool's output on its way to the sink: decoded, masked, emitted (gh #405, gh #715).
+struct LiveOutput<'a> {
+    call_id: &'a str,
+    sink: &'a mut dyn TurnSink,
+    decoder: lca_protocol::Utf8Stream,
+    redactor: lca_debug::secret::StreamRedactor,
+    /// Output came since the last tick.
+    fresh: bool,
+}
+
+impl LiveOutput<'_> {
+    fn push(&mut self, chunk: &[u8]) {
+        self.fresh = true;
+        let text = self.decoder.push(chunk);
+        let shown = self.redactor.push(&text);
+        self.emit(shown);
+    }
+
+    fn tick(&mut self) {
+        if self.fresh {
+            self.fresh = false;
+            return;
+        }
+        let shown = self.redactor.pause();
+        self.emit(shown);
+    }
+
+    fn finish(&mut self) {
+        let tail = self.decoder.finish();
+        let mut out = self.redactor.push(&tail);
+        out.push_str(&self.redactor.finish());
+        self.emit(out);
+    }
+
+    fn emit(&mut self, chunk: String) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.sink.on_event(TurnEvent::ToolOutputChunk {
+            call_id: self.call_id.to_string(),
+            chunk,
+        });
+    }
+}
+
 impl Agent<'_> {
     /// One tool call: composable mutation first (gh #45), then the
     /// pre-tool verdict (FR-CORE-10 — a hook denial ends the call
@@ -648,39 +697,31 @@ impl Agent<'_> {
         }
 
         let cancel_for_tool = cancel.clone();
-        // Gh #405 gap 4: a pipe read is a **byte** boundary, so a codepoint can
-        // straddle two of them. `from_utf8_lossy` per read turned every such codepoint
-        // into `U+FFFD` — measured on this path, a CJK line in 8-byte reads painted 10
-        // replacement characters. The stream decoder holds a partial codepoint until
-        // the next read completes it, so the text a card shows is the text the
-        // command wrote.
-        let mut decoder = lca_protocol::Utf8Stream::new();
-        let mut sink_chunk = |chunk: &[u8]| {
-            let text = decoder.push(chunk);
-            if text.is_empty() {
-                // Mid-codepoint: nothing decodable yet, and an empty chunk would
-                // invalidate the transcript's cache for no new text.
-                return;
+        // Gh #405 gap 4 + gh #715: decode through Utf8Stream (a pipe read is a
+        // byte boundary, never a character boundary), mask through the strict
+        // stream redactor before any consumer sees the text, and let the final
+        // finished result redaction agree with it.
+        let live = std::sync::Mutex::new(LiveOutput {
+            call_id: &call.call_id,
+            sink,
+            decoder: lca_protocol::Utf8Stream::new(),
+            redactor: lca_debug::secret::StreamRedactor::default(),
+            fresh: false,
+        });
+        let result = {
+            let mut on_output = |chunk: &[u8]| crate::lock(&live).push(chunk);
+            let run = self.tools.execute(call, &mut on_output, &cancel_for_tool);
+            tokio::pin!(run);
+            loop {
+                tokio::select! {
+                    biased;
+                    result = &mut run => break result,
+                    // A prompt or a progress line has no newline to wait for.
+                    () = tokio::time::sleep(LIVE_TICK) => crate::lock(&live).tick(),
+                }
             }
-            sink.on_event(TurnEvent::ToolOutputChunk {
-                call_id: call.call_id.clone(),
-                chunk: text,
-            });
         };
-        let result = self
-            .tools
-            .execute(call, &mut sink_chunk, &cancel_for_tool)
-            .await;
-        // A transfer cut mid-codepoint leaves bytes the decoder can never complete.
-        // Reporting them once is the visible half of "incomplete is not invalid":
-        // dropped, the last character of a result would vanish silently.
-        let tail = decoder.finish();
-        if !tail.is_empty() {
-            sink.on_event(TurnEvent::ToolOutputChunk {
-                call_id: call.call_id.clone(),
-                chunk: tail,
-            });
-        }
+        crate::lock(&live).finish();
         TurnStep::Continue(result)
     }
 

@@ -802,3 +802,45 @@ fn an_unknown_method_and_invalid_json_answer_json_rpc_errors_and_auth_methods_ar
         "only the malformed line earned a null-id parse error; blank lines were ignored"
     );
 }
+
+// Verifies: gh #715 - ACP editor updates carry masked live output; the raw
+// credential never crosses the JSON-RPC stream.
+#[test]
+fn acp_stream_masks_live_output() {
+    let secret = "sk-proj-1234567890abcdef";
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_tool_call("shell", r#"{"command":"cat env.txt"}"#)),
+        Reply::Sse(sse_text("done")),
+    ]));
+    let box_ = sandbox("acp-715-live");
+    box_.approve_loopback_net(json!({}));
+    std::fs::write(
+        box_.project().join("env.txt"),
+        format!("before OPENAI_API_KEY={secret} after\n"),
+    )
+    .expect("fixture");
+    let mut client = AcpClient::spawn(&box_, &mock, &["--yolo"]);
+    client.initialize();
+    let session_id = client.new_session(&box_);
+    let prompt_id = client.request(
+        "session/prompt",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": "print env"}]
+        }),
+    );
+    let response = client.response(prompt_id);
+    assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+    let seen = format!("{:?}", client.seen);
+    assert!(
+        !seen.contains(secret),
+        "raw credential reached the ACP stream: {seen}"
+    );
+    assert!(
+        seen.contains("OPENAI_API_KEY=<redacted>"),
+        "ACP carried the masked live output: {seen}"
+    );
+    let (status, _) = client.finish();
+    assert!(status.success(), "stderr: {}", client.stderr_text());
+}

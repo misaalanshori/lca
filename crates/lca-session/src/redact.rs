@@ -41,6 +41,9 @@ pub fn redact_tool_result_payload(result: &mut ToolResult) -> usize {
     for nested in &mut result.nested {
         nested.content_head = lca_debug::secret::redact_tool_text(&nested.content_head).0;
     }
+    if let Some(diff) = result.extras.get_mut("diff") {
+        *diff = redact_text(diff);
+    }
     hidden
 }
 

@@ -177,6 +177,7 @@ pub enum TurnEvent {
     /// A tool call finished (headless `tool-result` envelope).
     ToolFinished(ToolResult),
     /// A chunk of live shell output while a command runs (FR-TOOL-4).
+    /// Credentials are masked (gh #715).
     ToolOutputChunk {
         /// The running call.
         call_id: String,

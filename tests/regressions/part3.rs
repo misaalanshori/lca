@@ -950,3 +950,8 @@ mod credential_redaction;
 // masked write cannot replace a real credential.
 #[path = "718-redaction-never-damages-files.rs"]
 mod redaction_never_damages_files;
+
+// Gh #715: live tool output is masked with the strict scanner before any
+// consumer sees it.
+#[path = "715-live-output-redaction.rs"]
+mod live_output_redaction;

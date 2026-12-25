@@ -82,3 +82,65 @@ fn a_tool_result_with_a_key_is_masked_in_the_live_pane_and_log() {
     session.send(&["/exit", "Enter"]);
     wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(20));
 }
+
+#[cfg(unix)]
+#[test]
+fn json_mode_masks_live_output() {
+    let secret = "sk-proj-1234567890abcdef";
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_tool_call("shell", r#"{"command":"cat env.txt"}"#)),
+        Reply::Sse(sse_text("secret checked")),
+    ]));
+    let sandbox = sandbox("redaction-715-json");
+    std::fs::write(
+        sandbox.project().join("env.txt"),
+        format!("before OPENAI_API_KEY={secret} after\n"),
+    )
+    .expect("fixture");
+    let output = sandbox.run(
+        Some(&mock),
+        &[
+            "--model",
+            "test-model",
+            "-p",
+            "check env",
+            "--mode",
+            "json",
+            "--yolo",
+            "--tools",
+            "shell",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        !text.contains(secret),
+        "raw credential reached --mode json stdout:\n{text}"
+    );
+    let lines = json_lines(&output);
+    let update = lines
+        .iter()
+        .find(|line| line["type"] == "tool-update")
+        .expect("tool-update envelope");
+    assert!(
+        update["chunk"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("OPENAI_API_KEY=<redacted>"),
+        "live chunk masked: {update}"
+    );
+    let result = lines
+        .iter()
+        .find(|line| line["type"] == "tool-result")
+        .expect("tool-result envelope");
+    assert!(
+        result["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("OPENAI_API_KEY=<redacted>")
+    );
+    let log = find_log(&sandbox.state_dir()).expect("session log");
+    let stored = std::fs::read_to_string(log).expect("read log");
+    assert!(!stored.contains(secret), "log leaked key:\n{stored}");
+}
