@@ -135,12 +135,13 @@ Dates are UTC.
   text. The engine (`lca-debug::secret`) handles key-name assignments
   (`OPENAI_API_KEY=...`, `Authorization: Bearer ...`, JSON/TOML fields), PEM
   private-key blocks, and the `/bug` provider-prefix/bearer/JWT/OAuth families,
-  bounds each pass at 1 MiB with a named overflow marker, and is idempotent;
-  `/bug`, debug redaction, and session write/export now share it (no third
-  pattern list). JSON and HTML exports apply the same pass defensively to old
-  logs, keeping audit-only stripping and the no-op on already-redacted records;
-  user/assistant messages, reasoning, expired logs, and bare unshaped secrets
-  remain outside the boundary and are documented as needing rotation. Pinned by
+  and is idempotent; `/bug`, debug redaction, and session write/export now share
+  it (no third pattern list). The 1 MiB redaction budget applies only to the
+  wide `/bug`/debug pass, not to tool results. JSON and HTML exports apply the
+  same pass defensively to old logs, keeping audit-only stripping and the no-op
+  on already-redacted records; user/assistant messages, reasoning, expired logs,
+  and bare unshaped secrets remain outside the boundary and are documented as
+  needing rotation. Pinned by
   `a_tool_result_carrying_a_key_persists_masked_in_the_session_log`,
   `the_export_redacts_tool_results_and_matches_the_log`,
   `redaction_is_idempotent_and_bounded`,
@@ -149,6 +150,25 @@ Dates are UTC.
   (`regressions`), plus `loop_redaction`, `export_redaction`,
   `spill_redaction`, and the `lca-debug`/`lca-cli` unit rows; docs:
   `docs/session-log-format.md`, `docs/security.md`, `docs/usage.md`.
+- **Strict tool-text redaction protects code, paths, and full output; masked
+  writes cannot overwrite real credentials** (gh #718). Tool results now use a
+  strict line scanner (URL query, known tokens, env lines, credential labels,
+  PEM private keys) instead of the wide `/bug` rules, so ordinary source and
+  paths reach the model byte for byte while credentials stay masked. A result
+  that hid values appends one line telling the model not to write them back;
+  `write` and `fs_write` refuse to replace a hidden value with `<redacted>`, and
+  `edit` explains why a masked `oldText` matches nothing. The full-output spill
+  sidecar has no 1 MiB cap and is saved whole; the 1 MiB redaction budget now
+  applies to `/bug` and debug logs only. Sessions written by unstable builds
+  between gh #159 and this fix keep their wide masks; start a new session for
+  the strict rules. Pinned by
+  `the_strict_scanner_masks_the_issue_table_and_leaves_code_and_paths_alone`,
+  `a_read_then_write_with_redacted_never_overwrites_a_real_value`,
+  `a_saved_long_tool_result_is_complete_and_the_model_is_told_what_was_hidden`,
+  `edit_with_redacted_in_old_text_says_it_matches_nothing_and_names_the_reason`,
+  `the_export_and_the_log_agree_after_strict_redaction`, and
+  `a_spill_over_one_mebibyte_is_saved_whole`; docs: `docs/session-log-format.md`,
+  `docs/security.md`, `docs/capabilities.md`, `docs/backlog-state.md`.
 - **Offline mode reaches `lca update` and the `/extensions` hub, and
   untrusted project `.lca` readers are gated by trust** (gh #673, gh #677).
   `--offline` and `LCA_OFFLINE=1` now refuse `lca update` (and `--check`/

@@ -195,21 +195,28 @@ masked `/login` field writes them there, and the provider reads
 them back at request time. They never go in configuration files
 and never in the session log.
 
-**Tool-result payloads are redacted at write time** (gh #159,
+**Tool-result payloads are redacted at write time** (gh #159, gh #718,
 FR-SESS-7). Before a `tool-result` record is persisted — and before
-its live event reaches the transcript — the shared pattern engine
-replaces recognised credential values with **`<redacted>`** while
-keeping key names, separators, JSON/TOML structure, and surrounding
-text. It covers key-name assignments (`OPENAI_API_KEY=...`,
-`Authorization: Bearer ...`, JSON/TOML `"api_key": "..."`), PEM
-private-key blocks, and the same provider-prefix/bearer/JWT/OAuth
-families the `/bug` scrubber uses. The pass is idempotent and capped
-at 1 MiB per payload; an oversized payload keeps a redacted head and
-a marker naming the budget, never the unscanned tail. The full-output
-spill sidecar of a truncated result is redacted too. The persisted
-record, replay, and the in-flight model view carry the same masked
-text; user/assistant messages, reasoning, tool-call arguments, and
-other record kinds are outside this boundary.
+its live event reaches the transcript — the shared engine replaces
+recognised credential values with **`<redacted>`** while keeping key
+names, separators, JSON/TOML structure, and surrounding text. Tool
+text uses the strict scanner: URL query values, known provider
+tokens, env lines, credential-labelled assignments, and PEM
+private-key blocks; plain code, paths, and references pass through
+untouched. It is idempotent and has **no size limit** for tool
+results, so a long spill sidecar is saved whole; the 1 MiB redaction
+budget applies only to the wider `/bug` and debug-log pass. When a
+result hid values, the model receives one appended line saying they
+were hidden and not to write them back. `write` and extensions refuse
+to replace a hidden value with `<redacted>`. A shell command is not
+checked. The persisted record, replay, and the in-flight model view
+carry the same masked text; user/assistant messages, reasoning,
+tool-call arguments, and other record kinds are outside this boundary.
+Known gaps are listed in [session-log-format](session-log-format.md):
+a bare secret with no known prefix or credential label, a value under
+`key`/`*_code`/`*_session`/`*_auth` outside a URL query or env line, a
+password inside a URL, and part of a private key without its `BEGIN`
+line.
 
 Redaction is **not retroactive**. Logs written by older builds are
 not rewritten (the log is append-only), and a key you paste into a
