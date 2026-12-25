@@ -380,7 +380,7 @@ pub struct Agent<'a> {
     turn_effort: Option<String>,
     /// The last record **this turn** wrote (gh #625 §2), so every record the turn
     /// appends names its own predecessor instead of "whatever the log's tail is
-    /// now".
+    /// now". Tool results are remembered here too (gh #720).
     ///
     /// A detached summarizer (`/compact` or a `/tree` branch summary) can append
     /// mid-turn. Stamping from the log's tail then made the turn's next record

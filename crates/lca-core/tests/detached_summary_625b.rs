@@ -285,7 +285,7 @@ fn a_mid_turn_compaction_continues_the_chain_but_a_summary_does_not() {
         .expect("compaction");
     assert_eq!(
         h.store
-            .continuing_tip(&h.session, "u-turn", 16)
+            .continuing_tip(&h.session, "u-turn")
             .expect("read")
             .as_deref(),
         Some("cmp"),
@@ -309,8 +309,83 @@ fn a_mid_turn_compaction_continues_the_chain_but_a_summary_does_not() {
         )
         .expect("summary");
     assert_eq!(
-        h.store.continuing_tip(&h.session, "cmp", 16).expect("read"),
+        h.store.continuing_tip(&h.session, "cmp").expect("read"),
         None,
         "the summary's own chain does not continue the turn"
+    );
+}
+
+// Verifies: gh #720 - an anchor 40 records back is found, and one more than
+// 1 MiB before the end is still found; running out of a read window is never
+// treated as a diverging branch.
+#[test]
+fn running_out_of_room_is_not_a_divergence() {
+    let h = fixture("625b-out-of-room");
+    h.store
+        .append(
+            &h.session,
+            Record::User {
+                v: FORMAT_VERSION,
+                ts: lca_session::now_ms(),
+                id: "u-turn".to_string(),
+                parent: None,
+                content: "turn".to_string(),
+                attachments: Vec::new(),
+                queue: None,
+            },
+        )
+        .expect("u-turn");
+    for index in 0..40 {
+        h.store
+            .append(
+                &h.session,
+                Record::User {
+                    v: FORMAT_VERSION,
+                    ts: lca_session::now_ms(),
+                    id: format!("u{index}"),
+                    parent: None,
+                    content: format!("m{index}"),
+                    attachments: Vec::new(),
+                    queue: None,
+                },
+            )
+            .expect("user");
+    }
+    assert_eq!(
+        h.store
+            .continuing_tip(&h.session, "u-turn")
+            .expect("read")
+            .as_deref(),
+        Some("u39"),
+        "the anchor 41 records back is found through the growing window"
+    );
+
+    let big = "x".repeat(100_000);
+    for index in 0..13 {
+        h.store
+            .append(
+                &h.session,
+                Record::Custom {
+                    v: FORMAT_VERSION,
+                    ts: lca_session::now_ms(),
+                    id: format!("big{index}"),
+                    parent: None,
+                    custom_type: "test".to_string(),
+                    data: serde_json::json!(big),
+                },
+            )
+            .expect("big record");
+    }
+    assert!(
+        std::fs::metadata(h.session.log_path()).expect("log").len() > 1_200_000,
+        "more than 1.2 MB of records after the anchor"
+    );
+    assert_eq!(
+        h.store
+            .continuing_tip(&h.session, "u-turn")
+            .expect("read")
+            .as_deref(),
+        Some("big12"),
+        "the tip still finds the anchor more than 1 MiB back"
     );
 }

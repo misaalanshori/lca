@@ -671,3 +671,128 @@ impl ExtensionDispatch for StreamLog {
         Box::pin(std::future::ready(Ok(())))
     }
 }
+
+// Verifies: gh #720 - a round of 100 calls whose results each asked for
+// permission keeps all 100 results in the next request.
+#[tokio::test]
+async fn a_hundred_calls_that_each_asked_keep_their_results() {
+    let provider = FakeProvider::builder()
+        .turn(|mut t| {
+            for index in 0..100 {
+                let args = serde_json::json!({ "path": format!("../outside/f{index}.env") });
+                t = t.tool_call("read", &args.to_string());
+            }
+            t.usage(fake_usage(50, 40, 0, 50))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(90, 10, 50, 0)))
+        .build();
+    let mut h = harness("hundred-calls-720", provider, default_config());
+    let outside = h.root.join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir outside");
+    for index in 0..100 {
+        std::fs::write(
+            outside.join(format!("f{index}.env")),
+            format!("outside-{index}\n"),
+        )
+        .expect("fixture");
+    }
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![Decision::Once; 100],
+        asked: vec![],
+    };
+    let outcome = turn(&mut h, "read outside", &mut sink, &mut prompt).await;
+    assert_eq!(
+        outcome.status,
+        lca_core::TurnStatus::Ok,
+        "{:?}",
+        outcome.error
+    );
+    assert_eq!(prompt.asked.len(), 100, "each read asked once");
+    let requests = h.provider.requests();
+    let second = &requests[1];
+    let results: Vec<String> = second
+        .messages
+        .iter()
+        .filter(|message| message.role == lca_protocol::MessageRole::Tool)
+        .map(|message| message.plain_text())
+        .collect();
+    assert_eq!(
+        results.len(),
+        100,
+        "every result reaches the second request"
+    );
+    for (index, result) in results.iter().enumerate() {
+        assert!(
+            result.contains(&format!("outside-{index}")),
+            "result {index} distinct and in order: {result:?}"
+        );
+    }
+}
+
+// Verifies: gh #720 - a result larger than the old 256 KiB tail window keeps
+// itself and the one before it in the second and third requests.
+#[tokio::test]
+async fn a_result_larger_than_the_tail_window_keeps_the_one_before_it() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("read", r#"{"path":"small.txt"}"#)
+                .tool_call("read", r#"{"path":"big.txt"}"#)
+                .usage(fake_usage(50, 40, 0, 50))
+        })
+        .turn(|t| {
+            t.tool_call("read", r#"{"path":"small.txt"}"#)
+                .usage(fake_usage(50, 40, 0, 50))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(90, 10, 50, 0)))
+        .build();
+    let mut h = harness("large-result-window-720", provider, default_config());
+    std::fs::write(h.project.join("small.txt"), "small-marker\n").expect("small");
+    let mut big = String::new();
+    big.push_str(&format!("big-start-marker{}\n", "b".repeat(183)));
+    for _ in 0..1748 {
+        big.push_str(&format!("{}\n", "b".repeat(199)));
+    }
+    let last = "big-end-marker";
+    big.push_str(&format!("{last}{}\n", "b".repeat(199 - last.len())));
+    assert!(big.len() >= 350_000, "{} bytes", big.len());
+    std::fs::write(h.project.join("big.txt"), big).expect("big");
+    h.tools = lca_tools::ToolExecutor::new(
+        Arc::new(lca_tools::NativeOps::default()),
+        h.project.clone(),
+        h.project.clone(),
+        400_000,
+        Some(std::time::Duration::from_secs(30)),
+    );
+    let mut sink = CollectingSink::default();
+    let mut prompt = Prompt {
+        answers: vec![],
+        asked: vec![],
+    };
+    let outcome = turn(&mut h, "read both", &mut sink, &mut prompt).await;
+    assert_eq!(
+        outcome.status,
+        lca_core::TurnStatus::Ok,
+        "{:?}",
+        outcome.error
+    );
+    let requests = h.provider.requests();
+    assert!(requests.len() >= 3, "second and third requests exist");
+    for request_index in [1usize, 2] {
+        let text: String = requests[request_index]
+            .messages
+            .iter()
+            .filter(|message| message.role == lca_protocol::MessageRole::Tool)
+            .map(|message| message.plain_text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            text.contains("small-marker"),
+            "request {request_index} keeps the small result: {text:?}"
+        );
+        assert!(
+            text.contains("big-start-marker") && text.contains("big-end-marker"),
+            "request {request_index} keeps the large result"
+        );
+    }
+}

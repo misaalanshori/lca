@@ -101,6 +101,29 @@ pub(super) const KNOWN_TYPES: &[&str] = &[
     "branch-summary",
 ];
 
+/// Parse the complete lines of a log tail into `(id, parent)` links in file order.
+fn links_in(buf: &[u8]) -> Vec<(String, Option<String>)> {
+    let mut links = Vec::new();
+    for line in String::from_utf8_lossy(buf).lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(id) = value.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let parent = value
+            .get("parent")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        links.push((id.to_string(), parent));
+    }
+    links
+}
+
 /// The record `t` tags the reader treats as known (gh #108): a
 /// malformed line of one of these stops the reader as corruption
 /// (FR-SESS-6); any other tag skips as a newer agent's record. The
@@ -215,16 +238,11 @@ impl SessionStore {
     /// The turn keeps its own tail (`Agent::own_tail`) so its records stay
     /// contiguous; a compaction that lands during the turn must nevertheless stay
     /// on the path, because it replaced records the model needs to see summarized.
-    /// A detached summary must not pull the turn after it. Walking back from the
-    /// tip a bounded number of links tells the two apart with the log alone.
-    pub fn continuing_tip(
-        &self,
-        session: &Session,
-        anchor: &str,
-        max_steps: usize,
-    ) -> Result<Option<String>> {
+    /// A detached summary must not pull the turn after it. `None` means the tip
+    /// belongs to another branch, never that the search gave up (gh #720).
+    pub fn continuing_tip(&self, session: &Session, anchor: &str) -> Result<Option<String>> {
         use std::io::{Read, Seek, SeekFrom};
-        const TAIL: u64 = 262_144;
+        const FIRST: u64 = 16 * 1024;
         let path = session.log_path();
         let mut file = match std::fs::File::open(&path) {
             Ok(file) => file,
@@ -232,50 +250,33 @@ impl SessionStore {
             Err(source) => return Err(crate::Error::Io(source)),
         };
         let len = file.metadata()?.len();
-        let start = len.saturating_sub(TAIL);
-        file.seek(SeekFrom::Start(start))?;
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
-        // id -> parent for the tail's complete lines, newest last.
-        let mut links: Vec<(String, Option<String>)> = Vec::new();
-        for line in String::from_utf8_lossy(&buf).lines() {
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
+        let mut take = FIRST;
+        let links = loop {
+            let start = len.saturating_sub(take);
+            file.seek(SeekFrom::Start(start))?;
+            let mut buf = Vec::new();
+            file.read_to_end(&mut buf)?;
+            let links = links_in(&buf);
+            if start == 0 || links.iter().any(|(id, _)| id == anchor) {
+                break links;
             }
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-                continue;
-            };
-            let Some(id) = value.get("id").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let parent = value
-                .get("parent")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            links.push((id.to_string(), parent));
-        }
-        let Some((tip, _)) = links.last() else {
+            take = take.saturating_mul(4);
+        };
+        let Some(floor) = links.iter().rposition(|(id, _)| id == anchor) else {
             return Ok(None);
         };
-        let tip = tip.clone();
-        let mut current = Some(tip.clone());
-        let mut steps = 0;
-        while let Some(id) = current {
-            if id == anchor {
-                return Ok(Some(tip));
-            }
-            if steps >= max_steps {
-                break;
-            }
-            steps += 1;
-            current = links
-                .iter()
-                .rev()
-                .find(|(record_id, _)| *record_id == id)
-                .and_then(|(_, parent)| parent.clone());
+        let mut at = links.len() - 1;
+        while at > floor {
+            let Some(parent) = links[at].1.as_deref() else {
+                return Ok(None);
+            };
+            // Search only before the child: this also ends a damaged log's cycle.
+            let Some(next) = links[..at].iter().rposition(|(id, _)| id == parent) else {
+                return Ok(None);
+            };
+            at = next;
         }
-        Ok(None)
+        Ok((at == floor).then(|| links[links.len() - 1].0.clone()))
     }
 
     /// A record by id from anywhere in `session`'s **ancestry** (gh #625 §3).

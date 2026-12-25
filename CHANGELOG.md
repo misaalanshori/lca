@@ -126,6 +126,21 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Tool results no longer disappear from the model's view after a round with
+  more than 16 records or 256 KiB of output** (gh #720). `finish_tool_call`
+  remembers the result as the turn's new tail anchor (`note_own`) and writes a
+  `message_end` replacement through the linked `append_edit` helper, so every
+  later result stays on the same chain. `continuing_tip` now starts with a
+  16 KiB read and grows fourfold until the anchor is found or the file start
+  is reached, with no step cap: `None` means another branch took over, never
+  that the search gave up. Pinned by
+  `a_twenty_call_round_and_large_results_stay_visible_in_the_next_requests`,
+  `a_round_with_many_results_keeps_them_all`,
+  `a_round_with_large_results_keeps_them_all`,
+  `a_hundred_calls_that_each_asked_keep_their_results`,
+  `a_result_larger_than_the_tail_window_keeps_the_one_before_it`,
+  `a_replaced_tool_result_keeps_the_results_after_it`, and
+  `running_out_of_room_is_not_a_divergence`; doc comment: `Agent::own_tail`.
 - **Several tool calls in one response all reach the model again** (gh #719).
   Sessions saved by v0.7.0 show the missing calls after upgrading. `persist_response`
   now chains every `tool-call` (`a → c0 → c1 → …`, after a `message_end` edit when

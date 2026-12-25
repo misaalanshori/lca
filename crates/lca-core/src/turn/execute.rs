@@ -553,25 +553,18 @@ impl Agent<'_> {
                 format!("cannot write to the session log: {err}"),
             ));
         }
+        // Gh #720: the result is the turn's new tail anchor, so the next record
+        // links to it rather than to the assistant step that started the round.
+        self.note_own(&result_id);
         sink.on_event(TurnEvent::ToolFinished(result.clone()));
-        // Gh #45's `message_end` fires for finalized tool results;
-        // a replacement lands as an append-only edit (never a
-        // rewrite), keeping role and tool linkage.
+        // Gh #45/#720: `message_end` fires for finalized tool results; the
+        // replacement is the turn's next linked record and a failed write ends
+        // the turn with the named error.
         if let Some(replacement) = registry
             .message_end_replacement("tool-result", &result.content)
             .await
         {
-            let _ = self.store.append(
-                self.session,
-                Record::ContextEdit {
-                    v: FORMAT_VERSION,
-                    ts: lca_session::now_ms(),
-                    id: lca_session::new_record_id(),
-                    parent: None,
-                    target_id: result_id,
-                    replacement: Some(replacement),
-                },
-            );
+            step!(self.append_edit(&result_id, replacement));
         }
         registry.on_post_tool_use(effective, &result).await;
         TurnStep::Continue(())

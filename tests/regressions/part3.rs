@@ -960,3 +960,7 @@ mod live_output_redaction;
 // turn's path for the next request.
 #[path = "719-parallel-tool-calls-stay-on-the-path.rs"]
 mod parallel_tool_calls_stay_on_the_path;
+
+// Gh #720: many or large tool results stay visible in the next requests.
+#[path = "720-large-rounds-keep-their-results.rs"]
+mod large_rounds_keep_their_results;

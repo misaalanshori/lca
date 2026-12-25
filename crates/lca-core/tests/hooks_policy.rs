@@ -379,3 +379,57 @@ async fn a_replaced_message_with_tool_calls_reaches_the_model_replaced() {
         "named append error: {error}"
     );
 }
+
+// Verifies: gh #720 - a message_end replacement of one tool result keeps the
+// other results after it on the chain and all three reach the next request.
+#[tokio::test]
+async fn a_replaced_tool_result_keeps_the_results_after_it() {
+    let provider = FakeProvider::builder()
+        .turn(|t| {
+            t.tool_call("read", r#"{"path":"r0.txt"}"#)
+                .tool_call("read", r#"{"path":"r1.txt"}"#)
+                .tool_call("read", r#"{"path":"r2.txt"}"#)
+                .usage(fake_usage(10, 5, 0, 10))
+        })
+        .turn(|t| t.text("done").usage(fake_usage(10, 5, 0, 10)))
+        .build();
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(MessageEndExt {
+        role: "tool-result",
+        replacement: "replaced result".to_string(),
+        fail_path: None,
+    }));
+    let mut h = harness("replaced-tool-result", provider, registry);
+    for index in 0..3 {
+        std::fs::write(
+            h.root.join(format!("project/r{index}.txt")),
+            format!("result-{index}\n"),
+        )
+        .expect("fixture");
+    }
+    let mut sink = CollectingSink::default();
+    let outcome = turn(&mut h, "read all", &mut sink).await;
+    assert_eq!(outcome.status, TurnStatus::Ok, "{:?}", outcome.error);
+    let requests = h.provider.requests();
+    let second = &requests[1];
+    let results: Vec<&lca_protocol::ChatMessage> = second
+        .messages
+        .iter()
+        .filter(|m| m.role == lca_protocol::MessageRole::Tool)
+        .collect();
+    assert_eq!(results.len(), 3, "all three results survive");
+    let assistant = second
+        .messages
+        .iter()
+        .find(|m| m.role == lca_protocol::MessageRole::Assistant && !m.tool_calls.is_empty())
+        .expect("assistant message");
+    assert_eq!(assistant.tool_calls.len(), 3, "all three calls survive");
+    for (index, (result, call)) in results.iter().zip(&assistant.tool_calls).enumerate() {
+        assert_eq!(result.plain_text(), "replaced result");
+        assert_eq!(
+            result.tool_call_id.as_deref(),
+            Some(call.call_id.as_str()),
+            "result {index} keeps its call id and order"
+        );
+    }
+}

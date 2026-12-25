@@ -71,7 +71,7 @@ impl Agent<'_> {
         // A compaction that landed during this turn continues the chain and must
         // stay on it (its summary replaces records the model needs); a branch
         // summary navigated away and must not.
-        let continuing = self.store.continuing_tip(self.session, &anchor, 16)?;
+        let continuing = self.store.continuing_tip(self.session, &anchor)?;
         Ok(Some(continuing.unwrap_or(anchor)))
     }
 
