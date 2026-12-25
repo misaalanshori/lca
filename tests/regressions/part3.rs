@@ -945,3 +945,8 @@ mod untrusted_project_readers;
 // parity, and the shared pattern engine for `/bug`, debug, and session logs.
 #[path = "159-credential-redaction.rs"]
 mod credential_redaction;
+
+// Gh #718: strict tool-text redaction never damages files or paths, and a
+// masked write cannot replace a real credential.
+#[path = "718-redaction-never-damages-files.rs"]
+mod redaction_never_damages_files;

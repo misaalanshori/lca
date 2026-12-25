@@ -40,6 +40,9 @@ impl Capabilities {
         self.inner_freshness()
             .check(&resolved, existing.as_deref())
             .map_err(|_| CapabilityError::Permission(crate::freshness::stale_read_refusal(path)))?;
+        if let Some(refusal) = crate::write::masked_overwrite(path, existing.as_deref(), bytes) {
+            return Err(CapabilityError::Permission(refusal));
+        }
         if let Some(parent) = resolved.parent() {
             std::fs::create_dir_all(parent)?;
         }

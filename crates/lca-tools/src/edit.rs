@@ -286,6 +286,11 @@ fn match_edits(
             return Err(format!("edits[{i}].oldText must not be empty in {path}"));
         }
         let Some(hit) = fuzzy_find(content, old) else {
+            if old.contains("<redacted>") {
+                return Err(format!(
+                    "edits[{i}].oldText contains <redacted>, which stands for a credential that was hidden from you, so it matches nothing in {path}. Leave that line out and edit the lines around it."
+                ));
+            }
             return Err(format!("edits[{i}].oldText not found in {path}"));
         };
         any_fuzzy |= hit.fuzzy;
