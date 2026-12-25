@@ -322,6 +322,47 @@ fn label(line: &str, at: usize) -> Option<Range<usize>> {
     .then_some(start..end)
 }
 
+/// Every prefix Rule 2 recognises, for holding a trailing partial prefix.
+const TOKEN_PREFIXES: &[&str] = &[
+    "sk-",
+    "rk-",
+    "pk-",
+    "sk_",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "xoxs-",
+    "AKIA",
+    "ASIA",
+    "AGPA",
+    "AIDA",
+    "AIza",
+    "eyJ",
+    "Bearer ",
+    "bearer ",
+];
+
+/// The start of a trailing word run that may still become a token prefix.
+pub(super) fn partial_prefix_start(line: &str) -> Option<usize> {
+    let mut start = 0usize;
+    for (at, ch) in line.char_indices().rev() {
+        if !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+            start = at + ch.len_utf8();
+            break;
+        }
+    }
+    let tail = &line[start..];
+    (!tail.is_empty() && TOKEN_PREFIXES.iter().any(|prefix| prefix.starts_with(tail)))
+        .then_some(start)
+}
+
 const BEGIN: &str = "-----BEGIN ";
 const END: &str = "-----END ";
 const DASHES: &str = "-----";
@@ -436,7 +477,6 @@ impl ToolText {
         self.hidden
     }
 
-    #[allow(dead_code)] // consumed by the live stream redactor (gh #715)
     pub(super) fn in_key(&self) -> bool {
         self.in_key
     }

@@ -25,7 +25,9 @@
 /// The replacement every match becomes.
 pub const REDACTED: &str = "<redacted>";
 
+mod stream;
 mod tool_text;
+pub use stream::StreamRedactor;
 pub use tool_text::{hidden_in, redact_tool_text, ToolText};
 
 /// The maximum bytes one redaction pass scans (1 MiB). A larger payload keeps
