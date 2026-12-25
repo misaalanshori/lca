@@ -5,8 +5,9 @@ name: fuzz
 # (a crash becomes a checked-in corpus entry and a regression test).
 # The targets themselves: the manifest parser, the session-log decode
 # path, the plain-HTTPS archive reader, Wasmtime's component decode,
-# the provider SSE/event-accumulation stream, and the headless JSON
-# envelope serializer - the six boundaries testing-plan section 13 names.
+# the provider SSE/event-accumulation stream, the headless JSON
+# envelope serializer, and the shell check against a real bash - the seven
+# boundaries testing-plan section 13 names.
 
 on:
   schedule:
@@ -44,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fuzz/corpus
-          for target in manifest session_log archive abi_decode provider_stream headless_envelope; do
+          for target in manifest session_log archive abi_decode provider_stream headless_envelope shell_scope; do
             echo "=== $target ==="
             # --target spelled out: cargo-fuzz's default triple is
             # whatever its own binary was built for, and the

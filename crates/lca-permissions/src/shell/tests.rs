@@ -17,6 +17,12 @@ fn ok(command: &str) -> bool {
     workspace_scoped(command, &ws(), &ws())
 }
 
+fn words(command: &str, reading: Reading) -> Vec<Vec<String>> {
+    lex(command, reading)
+        .map(|commands| commands.into_iter().map(|simple| simple.words).collect())
+        .unwrap_or_default()
+}
+
 // Verifies: FR-PERM-20 (the workspace-scoped allow table)
 #[test]
 fn plain_build_and_dev_commands_are_scoped() {
@@ -465,106 +471,143 @@ fn empty_and_assignments_only_review() {
     assert!(!ok("FOO=bar"));
 }
 
-// The tokenizer must not be fooled by separators inside quotes.
 #[test]
 fn separators_inside_quotes_do_not_split() {
-    let toks = tokens(r#"echo 'a ; b | c' "d e""#, false);
-    assert_eq!(toks, vec!["echo", "a ; b | c", "d e"]);
+    assert_eq!(
+        words(r#"echo 'a ; b | c' "d e""#, Reading::Posix),
+        vec![vec![
+            "echo".to_string(),
+            "a ; b | c".to_string(),
+            "d e".to_string()
+        ]]
+    );
 }
 
 #[test]
 fn segments_split_on_shell_separators() {
     assert_eq!(
-        segments("a && b | c ; d", false),
-        vec!["a ", " b ", " c ", " d"]
+        words("a && b | c ; d", Reading::Posix),
+        vec![
+            vec!["a".to_string()],
+            vec!["b".to_string()],
+            vec!["c".to_string()],
+            vec!["d".to_string()],
+        ]
     );
-    assert!(segments("   ", false).is_empty());
+    assert!(words("   ", Reading::Posix).is_empty());
 }
 
 // ---------------------------------------------------------------------------
-// gh #415 - the mutation baseline's containment cluster.
-//
-// Every row below names the cargo-mutants mutation it exists to kill. A row
-// that only happens to fail under a mutation claims a property it does not
-// check, so each one asserts the *observable* consequence, at the level a
-// caller sees it (`workspace_scoped`'s verdict), and the lexical-layer rows
-// assert the scanner's own contract because that is where the mutation lives.
 // ---------------------------------------------------------------------------
 
 // Verifies: gh #415 - `shell/tokens.rs` `delete match arm '\\' in segments`.
-// An escaped separator is not a separator: `echo a\;b` is ONE command that
-// prints `a;b`, so the scanner must keep the pair in one segment. Without the
-// arm the backslash is emitted alone and the `;` splits the line, which
-// analyses two commands where the shell runs one - the wrong direction for a
-// containment check.
 #[test]
 fn an_escaped_separator_does_not_split_a_segment() {
-    assert_eq!(segments(r"echo a\;b", false), vec![r"echo a\;b"]);
-    assert_eq!(segments(r"echo a\|b", false), vec![r"echo a\|b"]);
-    assert_eq!(segments(r"echo a\&b", false), vec![r"echo a\&b"]);
-    // The unescaped forms still split: this is not "never split".
-    assert_eq!(segments("echo a;b", false), vec!["echo a", "b"]);
-    assert_eq!(segments("echo a|b", false), vec!["echo a", "b"]);
+    assert_eq!(
+        words(r"echo a\;b", Reading::Posix),
+        vec![vec!["echo".to_string(), "a;b".to_string()]]
+    );
+    assert_eq!(
+        words(r"echo a\|b", Reading::Posix),
+        vec![vec!["echo".to_string(), "a|b".to_string()]]
+    );
+    assert_eq!(
+        words(r"echo a\&b", Reading::Posix),
+        vec![vec!["echo".to_string(), "a&b".to_string()]]
+    );
+    assert_eq!(
+        words("echo a;b", Reading::Posix),
+        vec![
+            vec!["echo".to_string(), "a".to_string()],
+            vec!["b".to_string()]
+        ]
+    );
+    assert_eq!(
+        words("echo a|b", Reading::Posix),
+        vec![
+            vec!["echo".to_string(), "a".to_string()],
+            vec!["b".to_string()]
+        ]
+    );
 }
 
 // Verifies: gh #415 - `shell/tokens.rs` `delete match arm '\'' in segments` and
-// `'"' in segments`: the quote arms are what make a separator inside quotes not
-// a separator. `echo 'a;b'` prints `a;b`; deleting either arm splits it.
 #[test]
 fn a_separator_inside_quotes_does_not_split_a_segment() {
-    assert_eq!(segments("echo 'a;b'", false), vec!["echo 'a;b'"]);
-    assert_eq!(segments(r#"echo "a|b""#, false), vec![r#"echo "a|b""#]);
-    // And the closing quote returns the scanner to the unquoted state, so a
-    // separator after it does split (the mutant would swallow the rest).
-    assert_eq!(segments("echo 'a'; b", false), vec!["echo 'a'", " b"]);
-    assert_eq!(segments(r#"echo "a"; b"#, false), vec![r#"echo "a""#, " b"]);
+    let expected = |first: &str, second: &str| {
+        vec![
+            vec!["echo".to_string(), first.to_string()],
+            vec![second.to_string()],
+        ]
+    };
+    assert_eq!(
+        words("echo 'a;b' 'x'", Reading::Posix),
+        vec![vec!["echo".to_string(), "a;b".to_string(), "x".to_string()]]
+    );
+    assert_eq!(
+        words(r#"echo "a|b" x"#, Reading::Posix),
+        vec![vec!["echo".to_string(), "a|b".to_string(), "x".to_string()]]
+    );
+    assert_eq!(words("echo 'a'; b", Reading::Posix), expected("a", "b"));
+    assert_eq!(words(r#"echo "a"; b"#, Reading::Posix), expected("a", "b"));
 }
 
 // Verifies: gh #415 - `shell/tokens.rs` `== with !=` in the `Quote::Single` and
-// `Quote::Double` arms, and `delete match arm '\\' in tokens`.
-// A quote closes on its own character and the tokens after it are unquoted; a
-// backslash escapes the next character inside a token instead of ending it.
 // Verifies: gh #630 - **a backslash escapes only where the shell says so.**
-// This was a false *allow*, not a false review: `tokens` dropped every
-// backslash, so `node tools\build.js` became `toolsbuild.js` (not path-shaped,
-// so no containment check ran) and `type ..\..\secret` became
-// `type ....secret`, which the analyzer auto-approved inside a trusted folder
-// while `cmd` ran it against the real, outside path.
 #[test]
 fn a_backslash_is_literal_where_an_escape_is_not() {
-    assert_eq!(tokens(r"tools\build.js", true), vec![r"tools\build.js"]);
-    assert_eq!(tokens(r"tools\build.js", false), vec!["toolsbuild.js"]);
     assert_eq!(
-        tokens(r"a\ b", true),
-        vec![r"a\", "b"],
+        words(r"tools\build.js", Reading::Cmd),
+        vec![vec![r"tools\build.js".to_string()]]
+    );
+    assert_eq!(
+        words(r"tools\build.js", Reading::Posix),
+        vec![vec!["toolsbuild.js".to_string()]]
+    );
+    assert_eq!(
+        words(r"a\ b", Reading::Cmd),
+        vec![vec![r"a\".to_string(), "b".to_string()]],
         "no escaping, so no grouping"
     );
-    assert_eq!(segments(r"echo a\&b", true), vec![r"echo a\", "b"]);
-    assert_eq!(segments(r"echo a\&b", false), vec![r"echo a\&b"]);
-    // A trailing backslash is the ordinary case for a cmd path (`C:\`), not an
-    // unterminated escape.
-    assert_eq!(tokens(r"dir C:\", true), vec!["dir", r"C:\"]);
+    assert_eq!(
+        words(r"echo a\&b", Reading::Cmd),
+        vec![
+            vec!["echo".to_string(), r"a\".to_string()],
+            vec!["b".to_string()]
+        ]
+    );
+    assert_eq!(
+        words(r"echo a\&b", Reading::Posix),
+        vec![vec!["echo".to_string(), "a&b".to_string()]]
+    );
+    assert_eq!(
+        words(r"dir C:\", Reading::Cmd),
+        vec![vec!["dir".to_string(), r"C:\".to_string()]]
+    );
 }
 
 // Verifies: gh #415 - the POSIX lexical rules the split carried over: quotes
-// group and are stripped, and a backslash escapes inside a token.
 #[test]
 fn quotes_close_and_backslashes_escape_inside_tokens() {
-    assert_eq!(tokens("'a b' c", false), vec!["a b", "c"]);
-    assert_eq!(tokens(r#""a b" c"#, false), vec!["a b", "c"]);
-    assert_eq!(tokens(r#""a\"b""#, false), vec![r#"a"b"#]);
-    assert_eq!(tokens(r"a\ b", false), vec!["a b"]);
+    assert_eq!(
+        words("'a b' c", Reading::Posix),
+        vec![vec!["a b".to_string(), "c".to_string()]]
+    );
+    assert_eq!(
+        words(r#""a b" c"#, Reading::Posix),
+        vec![vec!["a b".to_string(), "c".to_string()]]
+    );
+    assert_eq!(
+        words(r#""a\"b""#, Reading::Posix),
+        vec![vec![r#"a"b"#.to_string()]]
+    );
+    assert_eq!(
+        words(r"a\ b", Reading::Posix),
+        vec![vec!["a b".to_string()]]
+    );
 }
 
 // Verifies: gh #415 - `shell/paths.rs` `looks_like_path -> bool with true`,
-// `== with !=` on `.`/`..`, `|| with &&` on the `.`/`..`/`contains("..")`
-// clauses. The predicate answers "could this token be a path", and a *false*
-// answer for an ordinary word is what keeps `rg https://x` from being reviewed;
-// a *true* answer for `~x`/`..` is what keeps them checked.
-//
-// Gh #630 renamed the wrapper away: the whole decision takes the platform as a
-// parameter now, so the analyzer's `segment_ok` calls `looks_like_path_on`
-// directly and there is one spelling of the call.
 #[test]
 fn only_a_path_shape_is_treated_as_a_path() {
     let posix = |token: &str| looks_like_path_on(token, false);
@@ -574,16 +617,10 @@ fn only_a_path_shape_is_treated_as_a_path() {
     for token in ["hi", "-rf", "a=b", "v1.2.3"] {
         assert!(!posix(token), "not a path: {token}");
     }
-    // A URL *looks* like a path (it carries `/`), and `path_ok` is what refuses
-    // it: `://` is never a filesystem path (the `https://` row below pins the
-    // verdict a user sees).
     assert!(posix("https://example.com"));
 }
 
 // Verifies: gh #415 - `shell/paths.rs` `|| with &&` in the `cfg!(windows)`
-// clause, and the `&&` inside it. The Windows shape is a path only where the
-// platform says so, and the rule is a parameter precisely so this row can pin
-// both answers from a Linux runner (the sweep's platform).
 #[test]
 fn the_windows_path_shape_is_recognised_only_where_windows_is() {
     for token in [r"crates\main.rs", "c:relative", r"c:\x"] {
@@ -592,7 +629,6 @@ fn the_windows_path_shape_is_recognised_only_where_windows_is() {
     for token in [r"crates\main.rs", "c:relative", r"c:\x"] {
         assert!(!looks_like_path_on(token, false), "not unix path: {token}");
     }
-    // The unix shapes are the same on both platforms.
     for token in ["src/main.rs", "~x", ".."] {
         assert!(looks_like_path_on(token, true), "still a path: {token}");
         assert!(looks_like_path_on(token, false), "still a path: {token}");
@@ -600,9 +636,6 @@ fn the_windows_path_shape_is_recognised_only_where_windows_is() {
 }
 
 // Verifies: gh #415 - `shell/mod.rs` `|| with &&` on the substitution clauses.
-// A substitution can hide a path *or* a program with no visible path at all,
-// so the refusal must come from the substitution itself; a row whose payload is
-// a visible path would pass even with the clause disabled.
 #[test]
 fn a_substitution_with_no_visible_path_still_reviews() {
     for command in [
@@ -618,9 +651,6 @@ fn a_substitution_with_no_visible_path_still_reviews() {
 }
 
 // Verifies: gh #415 - `shell/mod.rs` `&& with ||` in the `find` guard. The
-// `-exec`/`-delete` actions run a program this analyzer cannot see, but a
-// `find` that only filters is ordinary workspace work; flipping the guard to
-// `||` refuses every `find`, and every non-`find` carrying the word.
 #[test]
 fn a_find_without_an_exec_action_is_scoped() {
     for command in [
@@ -641,21 +671,15 @@ fn a_find_without_an_exec_action_is_scoped() {
 }
 
 // Verifies: gh #415 - `shell/mod.rs` `replace match guard !target.starts_with('-')
-// with true` in the `cd` arm. `cd -` returns to `$OLDPWD`, which is outside the
-// workspace by definition, so the guard is the only thing refusing it.
 #[test]
 fn cd_to_the_previous_directory_reviews() {
     assert!(!ok("cd -"));
     assert!(!ok("cd - && ls"));
-    // The guarded-through form still works, and a relative `-lookalike` is a
-    // path the guard must not confuse with a flag.
     assert!(ok("cd src && ls"));
     assert!(!ok("cd -not-a-dir"));
 }
 
 // Verifies: gh #415 - `shell/mod.rs` `|| with &&` on `pushd`/`popd`. A name
-// cannot be both, so `&&` makes the arm dead and both directory-stack commands
-// auto-approve.
 #[test]
 fn pushd_and_popd_review() {
     for command in ["pushd /tmp", "pushd ..", "popd", "pushd src"] {
@@ -664,21 +688,14 @@ fn pushd_and_popd_review() {
 }
 
 // Verifies: gh #415 - `shell/mod.rs` `== with !=` on the `rm` name check. The
-// hazard is the *flag*, whatever follows it, so the refusal must survive a
-// path that is itself inside the workspace.
 #[test]
 fn rm_with_no_preserve_root_reviews() {
     assert!(!ok("rm -rf --no-preserve-root ./target"));
     assert!(!ok("rm --no-preserve-root -rf ."));
-    // An ordinary `rm` inside the workspace stays auto-approved - the row is
-    // about the flag, not about denying `rm`.
     assert!(ok("rm -rf ./target/debug"));
 }
 
 // Verifies: gh #415 - `shell/mod.rs` `== with !=`/`!= with ==` and the `|| with
-// &&` chain in the redirection-consumption arm. An attached target (`>out`)
-// consumes only its own token, so the next token must still be examined: if the
-// arm skips two, `cat >out /etc/passwd` loses the path and auto-approves.
 #[test]
 fn an_attached_redirection_consumes_only_itself() {
     for command in [
@@ -690,8 +707,6 @@ fn an_attached_redirection_consumes_only_itself() {
     ] {
         assert!(!ok(command), "should review: {command}");
     }
-    // The bare-operator form must still consume its target, or the target is
-    // re-read as a path (and a bare `>` operator would be examined as a token).
     for command in [
         "cat > out.txt",
         "cat >> out.txt",
@@ -701,13 +716,9 @@ fn an_attached_redirection_consumes_only_itself() {
     ] {
         assert!(ok(command), "should be scoped: {command}");
     }
-    // An attached redirection in the middle of the argument list must not hide
-    // a later escape: the resume index is a two-token step here.
     assert!(!ok("cat a >out /etc/passwd"));
     assert!(!ok("cat a >out b /etc/passwd"));
     assert!(ok("cat a >out b.txt"));
-    // ...and a *bare* operator's two-token step must land where it says: the
-    // step doubled would skip the token that escapes.
     assert!(!ok("cat a b > out /etc/passwd"));
     assert!(!ok("cat a b >> out /etc/passwd"));
     assert!(!ok("cat a b < in /etc/passwd"));
@@ -717,8 +728,6 @@ fn an_attached_redirection_consumes_only_itself() {
 }
 
 // Verifies: gh #415 - `shell/mod.rs` `< with <=` on `git_subcommand`'s loop
-// bound. With `<=` the loop indexes one past the end and panics, so a dangling
-// flag-argument must be a refused invocation, not a crash.
 #[test]
 fn a_dangling_git_flag_argument_reviews_instead_of_panicking() {
     for command in ["git -C", "git -C .", "git --git-dir", "git --work-tree=x"] {
@@ -727,8 +736,6 @@ fn a_dangling_git_flag_argument_reviews_instead_of_panicking() {
 }
 
 // Verifies: gh #415 - `shell/mod.rs` `+ with -`/`+ with *` in the `--` arm of
-// `git_subcommand`. `git -- push` is a `git push`: the subcommand is the token
-// after `--`, and the index arithmetic is what names it.
 #[test]
 fn git_double_dash_classifies_the_next_token() {
     for command in [
@@ -744,10 +751,6 @@ fn git_double_dash_classifies_the_next_token() {
 }
 
 // Verifies: gh #415 - the `is_assignment` mutants (`&& with ||`, and `== with
-// !=` on the `_`). A malformed name is not an assignment, and `_` *is* a legal
-// first character: the predicate decides whether a leading token is skipped as
-// `NAME=value` or becomes the program, so both directions change what the
-// analyzer classifies.
 #[test]
 fn the_assignment_name_rule_is_the_shells() {
     for token in ["FOO=1", "_x=1", "PATH=/evil", "a1_B2=", "="] {
@@ -760,8 +763,6 @@ fn the_assignment_name_rule_is_the_shells() {
 }
 
 // Verifies: gh #415 - `is_package_mutation`'s `--global` clause. A package tool
-// acting on the global store is network/global state whatever the verb, and the
-// long spelling is the only sign of it in `npm ls --global`.
 #[test]
 fn a_global_package_tool_invocation_reviews() {
     for command in [
@@ -772,18 +773,12 @@ fn a_global_package_tool_invocation_reviews() {
     ] {
         assert!(!ok(command), "should review: {command}");
     }
-    // A workspace-local invocation of the same tool stays scoped - the row is
-    // about `--global`, not about npm.
     for command in ["npm ls", "npm run build", "cargo build"] {
         assert!(ok(command), "should be scoped: {command}");
     }
 }
 
 // Verifies: gh #415 - the `eval_flag_matches` mutants: a long flag is never the
-// glued short form, and a *different* short flag is not a match. Without this a
-// mutation that treats every two-character head as the eval flag would review
-// every script invocation, and one that disables the glued path would let
-// `-c'print(1)'` through.
 #[test]
 fn the_glued_eval_flag_is_only_its_own_flag() {
     assert!(eval_flag_matches("-cprint(1)", "-c"));
@@ -793,20 +788,14 @@ fn the_glued_eval_flag_is_only_its_own_flag() {
     assert!(!eval_flag_matches("-xprint(1)", "-c"));
     assert!(!eval_flag_matches("cprint(1)", "-c"));
     assert!(!eval_flag_matches("-c", "--cmd"));
-    // The behaviour a user sees: an unrelated short flag is ordinary work.
     assert!(ok("python3 -x scripts/run.py"));
     assert!(!ok("python3 -cprint(1)"));
 }
 
 // ---------------------------------------------------------------------------
-// gh #415 - the per-tool grammar's other guards.
 // ---------------------------------------------------------------------------
 
 // Verifies: gh #415 - an **addressed** `s` command is still an `s` command:
-// `1,5s/a/b/e` and `/x/,/y/s/a/b/e` re-execute the substitution's result just
-// like `s/a/b/e` does, and the scanner's "command start" test did not model
-// addresses, so those forms auto-approved. Found by the mutation baseline, not
-// by a report.
 #[test]
 fn an_addressed_executing_substitution_reviews() {
     for command in [
@@ -818,14 +807,12 @@ fn an_addressed_executing_substitution_reviews() {
         let expected = command.contains("e'") || command.contains("e/p");
         assert_eq!(!ok(command), expected, "`{command}`");
     }
-    // The address forms that do *not* execute stay scoped.
     for command in ["sed '1,5s/a/b/' f.txt", "sed '2s/x/y/g' f.txt"] {
         assert!(ok(command), "should be scoped: {command}");
     }
 }
 
 // Verifies: gh #415 - an `e` **command** may carry a numeric or `$` address
-// (`2e id`, `$e id`), which runs the pattern space as a command.
 #[test]
 fn an_addressed_e_command_reviews() {
     for command in [
@@ -835,16 +822,11 @@ fn an_addressed_e_command_reviews() {
     ] {
         assert!(!ok(command), "should review: {command}");
     }
-    // A replacement that merely starts with `e` is not the command.
     assert!(ok("sed 's/2/e/' f.txt"));
     assert!(ok("sed 'y/s/e/' f.txt"));
 }
 
 // Verifies: gh #415 - `-f` names a **script file**: the folder's own code, and
-// its *name* is never parsed as a script. Without the file branch the name is
-// read as sed program text, so `serate.sed` (starts with `s`… as an executing
-// substitution) or `escalate.sed` (starts with `e`) would review while the real
-// script is a workspace file.
 #[test]
 fn a_sed_script_file_is_never_read_as_program_text() {
     for command in [
@@ -857,8 +839,6 @@ fn a_sed_script_file_is_never_read_as_program_text() {
 }
 
 // Verifies: gh #415 - a dangling `-e`/`--expression` proves nothing (the script
-// that would follow is missing), so it reviews; the attached and following
-// spellings keep working.
 #[test]
 fn a_dangling_sed_expression_flag_reviews() {
     for command in ["sed -e", "sed --expression"] {
@@ -869,28 +849,16 @@ fn a_dangling_sed_expression_flag_reviews() {
 }
 
 // Verifies: gh #415 - an escaped delimiter inside a substitution is skipped by
-// two characters, so `s/a\\/b/c/e` finds its two real delimiters and its `e`
-// flag; the escape step's `+=` was mutable into a multiplication (which skips
-// the flag run) or a subtraction (which underflows the index).
 #[test]
 fn an_escaped_delimiter_does_not_hide_the_executing_flag() {
     assert!(!ok(r"sed 's/a\/b/c/e' f.txt"));
     assert!(ok(r"sed 's/a\/b/c/' f.txt"));
-    // The escape at an *even* offset is the shape that separates "+2" from a
-    // doubling: skipping two lands on the pattern's remaining characters and
-    // then counts both delimiters, while doubling jumps past the closing
-    // delimiter and loses the flag run entirely.
     assert!(!ok(r"sed 's/xy\/z/w/e' f.txt"));
     assert!(ok(r"sed 's/xy\/z/w/' f.txt"));
-    // An unterminated substitution has no flag run at all: the scan walks to
-    // the end of the script and stops, rather than indexing past it.
     assert!(ok("sed 's/x' f.txt"));
 }
 
 // Verifies: gh #415 - a multi-call applet's *arguments* are the applet's, not
-// the wrapper's: `busybox awk -f scripts/x.awk` is the folder's own script.
-// Including the applet name shifted the argument list by one, so the `-f` was
-// never seen and the invocation reviewed as program text.
 #[test]
 fn a_multi_call_applets_file_argument_is_seen() {
     for command in [
@@ -899,21 +867,15 @@ fn a_multi_call_applets_file_argument_is_seen() {
     ] {
         assert!(ok(command), "should be scoped: {command}");
     }
-    // The program-text form is still refused through the applet.
     assert!(!ok(r#"busybox awk 'BEGIN{system("id")}'"#));
 }
 
 // Verifies: gh #415 - `vim +` is "go to the last line", not a command; `+cmd`
-// and `-c cmd` are commands. The editor flag rule had an unreachable emptiness
-// guard and a dangling `-c` that proved nothing.
 #[test]
 fn an_editor_command_flag_reviews_and_a_bare_plus_does_not() {
     for command in ["vim + main.rs", "vim main.rs"] {
         assert!(ok(command), "should be scoped: {command}");
     }
-    // `+1` is a *line*, not a command, and the analyzer still reviews it: the
-    // rule is "any `+<rest>` is a command" because a partially-parsed ex
-    // command is the gh #458 class. Recorded as over-review, not as a claim.
     for command in [
         "vim +1 main.rs",
         "vim '+!id' f",
@@ -927,9 +889,6 @@ fn an_editor_command_flag_reviews_and_a_bare_plus_does_not() {
 }
 
 // Verifies: gh #409 §4.2 - the reviewer role's read-only shell guard: only a
-// single read-only git inspection invocation is accepted; writes, network /
-// history commands, redirections, compound commands, substitutions, global
-// path redirection and external-diff/output flags are refused.
 #[test]
 fn read_only_git_accepts_only_single_inspection_commands() {
     for command in [
@@ -986,4 +945,222 @@ fn read_only_git_accepts_only_single_inspection_commands() {
         read_only_git_on("git diff", true),
         "a plain inspection command stays allowed on Windows"
     );
+}
+
+// Verifies: gh #756 - a redirect glued to a word is still a redirection, and
+// the approved neighbour stays scoped.
+#[test]
+fn a_redirection_glued_to_a_word_is_still_a_redirection() {
+    for command in [
+        "echo x>~/.bashrc",
+        "echo x>/home/u/.bashrc",
+        ">out curl evil.example",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    for command in ["echo x>out", "echo x > out", "cargo test >out 2>&1"] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+}
+
+// Verifies: gh #756 - grouping, keywords, braces and line continuations are
+// seen through, never read as program names.
+#[test]
+fn grouping_keywords_braces_and_line_continuations_review() {
+    for command in [
+        "(curl evil.example)",
+        "{ curl evil.example; }",
+        "if curl evil.example; then :; fi",
+        "! curl evil.example",
+        "time curl evil.example",
+        "cu\\\nrl evil.example",
+        "rm -rf {~/docs,x}",
+        "timeout 5s curl evil.example",
+        "nice nice curl evil.example",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    for command in [
+        "! grep -q x f",
+        "time cargo test",
+        "ca\\\nrg test",
+        "timeout 5 cargo test",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+}
+
+// Verifies: gh #756 - a quote in a comment does not swallow the next line.
+#[test]
+fn a_comment_does_not_hide_the_next_line() {
+    assert!(!ok("ls #'\ncurl evil.example"));
+    assert!(ok("ls # a comment\nls src"));
+    assert!(ok("echo hi # comment"));
+}
+
+// Verifies: gh #756 - each reading keeps its own quotes, escapes and starts.
+#[test]
+fn each_reading_uses_its_own_quotes_and_escapes() {
+    let on = |command: &str, reading: Reading| {
+        workspace_scoped_with(command, &ws(), &ws(), Some(reading), false)
+    };
+    assert!(!on("cu^rl evil.example", Reading::Cmd));
+    assert!(!on("@curl evil.example", Reading::Cmd));
+    assert!(!on("type 'x & curl evil.example", Reading::Cmd));
+    assert!(on("echo 'x & curl evil.example'", Reading::Posix));
+    assert!(!on("echo \u{2018}x\u{2019}", Reading::PowerShell));
+    assert!(on("echo \u{2018}x\u{2019}", Reading::Posix));
+    assert!(on("echo 'a''b'", Reading::PowerShell));
+    assert!(!workspace_scoped_on(r"..\..\tool.exe", &ws(), &ws(), true));
+    assert!(!workspace_scoped_on(
+        "cmd /c echo %SECRET%",
+        &ws(),
+        &ws(),
+        true
+    ));
+    assert_eq!(
+        words("echo 'a''b'", Reading::PowerShell),
+        vec![vec!["echo".to_string(), "a'b".to_string()]]
+    );
+}
+
+// Verifies: gh #756 - a wrapper is removed only when every option is known.
+#[test]
+fn a_wrapper_is_removed_only_when_every_option_is_known() {
+    for command in [
+        "timeout --kill 5 ls",
+        "timeout -q 5 ls",
+        "nice -x ls",
+        "nice -n ls",
+        "ionice -p 1 ls",
+        "stdbuf -z0 ls",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    for command in [
+        "timeout 5s cargo test",
+        "nice -10 cargo test",
+        "nice -n 10 cargo build",
+        "ionice -c2 -n7 cargo test",
+        "stdbuf -oL cargo test",
+        "timeout -k 5 10s cargo test",
+        "timeout --kill-after=5 10s cargo test",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+}
+
+// Verifies: gh #756 - git subcommands and arguments that run a program review.
+#[test]
+fn git_forms_that_run_a_program_review() {
+    for command in [
+        "git rebase -x 'echo hi' main",
+        "git rebase --exe='id' main",
+        "git grep -O id",
+        "git grep --open-files-in-pager=id",
+        "git archive --exec=id",
+        "git archive --remote=host",
+        "git apply --unsafe-paths",
+        "git am --unsafe-paths",
+        "git bisect run id",
+        "git ls-remote origin",
+        "git myalias",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    for command in [
+        "git rebase main",
+        "git grep -n x",
+        "git archive HEAD",
+        "git apply p.diff",
+        "git bisect start",
+        "git diff HEAD@{1}",
+        "git status",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+}
+
+// Verifies: gh #756 - an unknown variable before a command reviews; allowed
+// variables and exports stay scoped.
+#[test]
+fn an_unknown_variable_before_a_command_reviews() {
+    for command in [
+        "GIT_EXTERNAL_DIFF=id git diff",
+        "GIT_PAGER=id git log",
+        "FOO=bar cargo test",
+        "PATH+=x ls",
+        "export PATH=/evil",
+        "export RUST_LOG=debug FOO=bar",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    for command in [
+        "RUST_LOG=debug cargo test",
+        "NODE_ENV=test cargo test",
+        "CARGO_TERM_COLOR=always cargo test",
+        "LC_ALL=C cargo test",
+        "export RUST_LOG=debug",
+        "export LC_ALL=C",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+    assert!(
+        !workspace_scoped_with("set FOO=bar", &ws(), &ws(), Some(Reading::Cmd), false),
+        "cmd set with = sets a variable"
+    );
+}
+
+// Verifies: gh #756 - a path glued to a short option is checked.
+#[test]
+fn a_path_glued_to_a_short_option_is_checked() {
+    for command in [
+        "cp -t/home/u/.config/autostart x.desktop",
+        "cp -rt/home/u/.config x",
+        "cat /etc/a=b",
+        "ls --file=/etc/passwd extra",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    for command in [
+        "cp -t out x.desktop",
+        "cut -d/ -f1 f",
+        "paste -d/ f g",
+        "sort -t: -k1 f",
+        "join -t: a b",
+        "column -s, -t f",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
+}
+
+// Verifies: gh #756 - an option before the package verb does not hide it.
+#[test]
+fn an_option_before_the_verb_does_not_hide_it() {
+    for command in [
+        "npm --silent install x",
+        "yarn --cwd . add x",
+        "npm x pkg",
+        "npm create foo",
+        "npm init foo",
+        "cargo +nightly install x",
+        "cargo -Z unstable-options install x",
+        "uv tool install x",
+        "uv pip install x",
+        "go run pkg@latest",
+        "go install x",
+    ] {
+        assert!(!ok(command), "should review: {command}");
+    }
+    for command in [
+        "npm test",
+        "npm run build",
+        "cargo +nightly build",
+        "cargo test",
+        "go test ./...",
+        "go run main.go",
+        "uv run main.py",
+    ] {
+        assert!(ok(command), "should be scoped: {command}");
+    }
 }

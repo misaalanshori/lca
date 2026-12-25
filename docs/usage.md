@@ -1031,6 +1031,8 @@ anything is worse than no rule — the whole reason this is documented:
 
 Deny beats allow at any scope, and a deny never prompts.
 
+**In a trusted folder, the shell analyzer refuses what it does not understand.** It reads a command with the chosen shell's own rules, sees through known wrappers (`timeout`, `nice`, `ionice`, `stdbuf`, `busybox`, `!`, `time`), and approves only the listed variables, git subcommands and package runners. Glued paths, a bare name that links outside, `if`/`for` lines, `npx`/`pipx`/`watch`/`strace`, an unlisted variable or an unlisted git subcommand ask instead. See [Security](../docs/security.md#what-runs-without-a-question-in-a-trusted-folder-gh-756) for the full lists.
+
 `/bug`, `/export`, and `/import` do the same work as their CLI
 spellings (`lca bug`, `lca export`, `lca import`), so either surface
 works. `/bug` is the interactive spelling — it asks what happened and what

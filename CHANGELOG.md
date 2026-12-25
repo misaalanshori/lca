@@ -1803,6 +1803,16 @@ Dates are UTC.
   `a_link_loop_is_refused_with_the_named_message`,
   `a_turn_does_not_write_through_a_link_planted_while_it_asked`,
   `a_folded_parent_dir_that_uncovers_a_link_is_resolved_again`.
+- **The shell analyzer refuses what it misreads and keeps ordinary work unasked** (gh #756).
+  One lexer with POSIX/`cmd`/PowerShell readings replaces the old tokenizer; known wrappers
+  unwrap to the real program; git and variables are allow-lists; glued paths, links in `cwd`,
+  `find -okdir`, `trap`/`npx`/`watch`/`strace`-style programs, and CJK/Windows escapes ask.
+  From now on `npx`, `pipx`, `watch`, `strace`, unlisted variables, unlisted git subcommands,
+  and `if`/`for` lines ask. Rows: `every_misread_command_asks_in_a_trusted_folder`,
+  `ordinary_commands_still_run_without_a_question`,
+  `a_turn_asks_for_a_command_behind_a_redirect`, plus the analyzer's lexer/wrapper/git rows
+  and the `shell_scope` fuzz target.
+
 
 ## [0.7.0] - 2026-12-09
 

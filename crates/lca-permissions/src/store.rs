@@ -164,6 +164,9 @@ pub struct GrantStore {
     /// the grant *file* never learns it, and losing it cannot loosen the
     /// deny-by-default posture.
     mode: PermissionMode,
+    /// Which shell runs commands, when the front end has resolved one
+    /// (gh #756). Process state; never saved.
+    shell: Option<shell::Reading>,
     path: PathBuf,
     data: StoreData,
     /// Session-only grants (never written to `path`). `pub(crate)` so
@@ -186,12 +189,19 @@ impl GrantStore {
         self.mode = mode;
     }
 
+    /// Tell the analyzer which shell runs commands (gh #756). Process state;
+    /// never saved.
+    pub fn set_shell(&mut self, shell: shell::Reading) {
+        self.shell = Some(shell);
+    }
+
     /// An empty in-memory store: grants nothing (NFR-13, deny by default).
     /// Used when the store file cannot be read, so the agent starts
     /// fail-closed rather than panicking.
     pub fn empty() -> GrantStore {
         GrantStore {
             mode: PermissionMode::default(),
+            shell: None,
             path: PathBuf::new(),
             data: StoreData::default(),
             session: SessionGrants::default(),
@@ -218,6 +228,7 @@ impl GrantStore {
         };
         Ok(GrantStore {
             mode: PermissionMode::default(),
+            shell: None,
             path: path.to_path_buf(),
             data,
             session: SessionGrants::default(),
@@ -394,7 +405,7 @@ impl GrantStore {
             };
             match action {
                 Action::Shell { command, cwd } => {
-                    if shell::workspace_scoped(command, cwd, project_dir) {
+                    if shell::workspace_scoped_for(command, cwd, project_dir, self.shell) {
                         return true;
                     }
                 }

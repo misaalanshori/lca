@@ -260,8 +260,12 @@ impl Session {
         model: String,
         grants: Arc<std::sync::Mutex<GrantStore>>,
     ) -> Session {
+        let native = NativeOps::default();
+        if let Ok(mut store) = grants.lock() {
+            store.set_shell(native.shell().kind.reading());
+        }
         let tools = ToolExecutor::new(
-            Arc::new(NativeOps::default()),
+            Arc::new(native),
             cwd.clone(),
             cwd.clone(),
             TOOL_RESULT_LIMIT,

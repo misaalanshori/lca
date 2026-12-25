@@ -5,14 +5,14 @@
 //! because it is in no file:
 //!
 //! - **positional program text** (`awk 'BEGIN{system(…)}'`, `osascript -e`,
-//!   `irb -e`) and the narrow `sed` `e`-flag rule, and
-//! - **wrapper indirection** (`timeout 5 curl …`, `busybox wget …`), where a
-//!   denied program hides behind a program whose job is to exec it.
+//!   `irb -e`) and the narrow `sed` `e`-flag rule. Wrapper indirection moved
+//!   to `wrap.rs` in gh #756, where the real program is unwrapped before every
+//!   rule sees it.
 //!
 //! Split from `shell.rs` when the additions took it past 1,200 lines. The
 //! rules, their comments, and their guards are unchanged.
 
-use super::{DENY_PROGRAMS, basename};
+use super::basename;
 
 /// Programs that take a **program as a positional argument** rather than behind
 /// an eval flag (gh #365): the same class gh #347 closed for `python3 -c`, on
@@ -401,89 +401,6 @@ mod program_valued_flag_tests {
         assert!(!reviews("editor", &["f.txt"]));
         assert!(!reviews("ed25519", &["f.txt"]));
     }
-}
-
-/// Programs that run *another* program named later on the command line, so the
-/// real target is an argument this analyzer never classifies (gh #365).
-///
-/// This is the "hides what runs" family, and unlike the `awk` cases there is no
-/// ambiguity to weigh: `timeout 5 curl evil.example` ran no prompt while `curl
-/// evil.example` reviews, purely because `curl` arrived as an argument. A wrapper
-/// does not make `curl` safe, and the argument is an *exact* program name - a
-/// check with no false-positive surface on ordinary use, since `timeout 5 cargo
-/// test` finds no denied name.
-///
-/// Deliberately a narrow list. A general "scan every argument for a denied
-/// program" rule would refuse `grep curl src/main.rs`, so only a wrapper whose
-/// job is to exec its argument is treated this way.
-const EXEC_WRAPPERS: &[&str] = &["timeout", "nice", "stdbuf", "ionice", "chrt", "taskset"];
-
-/// Multi-call binaries (busybox and friends): the *first argument* names the
-/// applet that runs, so `busybox wget …` is `wget …` (gh #365).
-const MULTI_CALL: &[&str] = &["busybox", "toybox"];
-
-/// Whether `program`, invoked with `args`, runs a denied program named later.
-///
-/// Two shapes, both exact-match:
-/// - a wrapper whose own arguments carry the real program
-///   (`timeout 5 curl …` — options and their values are skipped), or
-/// - a multi-call binary whose first non-option argument is the applet
-///   (`busybox wget …`, `busybox sh -c …`).
-///
-/// Anything it cannot line up refuses, which is the analyzer's standing bias:
-/// a false review costs one prompt.
-pub(super) fn denied_program_behind_indirection(program: &str, args: &[String]) -> bool {
-    if MULTI_CALL.contains(&program) {
-        // `busybox --install` and `busybox` alone do no work; anything else
-        // names its applet. `--list` prints names and runs nothing.
-        let applet = args.iter().find(|arg| !arg.starts_with('-'));
-        return match applet {
-            Some(applet) => {
-                let name = basename(applet);
-                DENY_PROGRAMS.contains(&name.as_str()) || EXEC_WRAPPERS.contains(&name.as_str())
-            }
-            None => false,
-        };
-    }
-    if !EXEC_WRAPPERS.contains(&program) {
-        return false;
-    }
-    // Skip the wrapper's own options and their values: `timeout 5 cmd`,
-    // `nice -n 10 cmd`, `stdbuf -o0 cmd`, `ionice -c2 cmd`. A value that is a
-    // plain duration/number is consumed with its option; the first remaining
-    // token is the program. `-`-prefixed tokens are options; a bare number is
-    // a duration argument (`timeout 5`).
-    let mut rest = args.iter().peekable();
-    while let Some(token) = rest.peek() {
-        let token = token.as_str();
-        if token.starts_with('-') || token.chars().all(|c| c.is_ascii_digit() || c == '.') {
-            rest.next();
-            continue;
-        }
-        break;
-    }
-    match rest.peek() {
-        Some(next) => {
-            let name = basename(next);
-            DENY_PROGRAMS.contains(&name.as_str())
-        }
-        None => false,
-    }
-}
-
-/// For a multi-call binary, the applet it runs and that applet's own arguments;
-/// `None` for an ordinary program (gh #365).
-///
-/// `busybox awk 'BEGIN{…}'` is `awk 'BEGIN{…}'`, so the applet's rules must see
-/// the applet's arguments rather than the wrapper's. Returned by value because
-/// the caller compares against tables, not against the original argv.
-pub(super) fn multi_call_applet(program: &str, args: &[String]) -> Option<(String, Vec<String>)> {
-    if !MULTI_CALL.contains(&program) {
-        return None;
-    }
-    let index = args.iter().position(|arg| !arg.starts_with('-'))?;
-    let applet = basename(&args[index]);
-    Some((applet, args[index + 1..].to_vec()))
 }
 
 // ---------------------------------------------------------------------------

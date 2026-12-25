@@ -95,6 +95,39 @@ different permission; what was checked is what is written. The final residual ri
 named in [threat model](threat-model.md#residual-risks): another process can still swap a
 folder of the path for a link in the microsecond between that check and the open.
 
+## What runs without a question in a trusted folder (gh #756)
+
+In a trusted folder a shell command runs without a question only when the analyzer can prove
+it stays in the folder. It now reads the line with the chosen shell's own rules (POSIX,
+`cmd` or PowerShell), unwraps known wrappers (`timeout`, `nice`, `ionice`, `stdbuf`,
+`busybox`, `toybox`, `!`, `time`) to the real program, sees glued redirects and grouping,
+and refuses anything it cannot read. Three lists are visible to you:
+
+- **Variables** a command may set for itself: `CARGO_INCREMENTAL`, `CGO_ENABLED`, `CI`,
+  `DEBUG`, `FORCE_COLOR`, `GOARCH`, `GOOS`, `LANG`, `NODE_ENV`, `NO_COLOR`,
+  `PYTHONDONTWRITEBYTECODE`, `PYTHONUNBUFFERED`, `RUST_BACKTRACE`, `RUST_LOG`,
+  `RUST_TEST_THREADS`, `TERM`, `TZ`, plus names starting `CARGO_TERM_` or `LC_`. Any other
+  assignment asks; `GIT_EXTERNAL_DIFF=... git diff` and `GIT_PAGER=... git log` ask.
+- **Git subcommands** that stay local: add, am, annotate, apply, archive, bisect, blame,
+  branch, cat-file, check-attr, check-ignore, checkout, cherry, cherry-pick, clean, commit,
+  count-objects, describe, diff, diff-files, diff-index, diff-tree, for-each-ref,
+  format-patch, fsck, gc, grep, hash-object, init, log, ls-files, ls-tree, merge, merge-base,
+  merge-file, merge-tree, mv, name-rev, notes, prune, range-diff, rebase, reflog, reset,
+  restore, rev-list, rev-parse, revert, rm, shortlog, show, show-branch, show-ref, stash,
+  status, switch, symbolic-ref, tag, update-index, update-ref, version, whatchanged,
+  worktree, write-tree. Any other subcommand (including `push`, `fetch`, `ls-remote`, and
+  aliases) asks; `rebase --exec`/`-x`, `grep --open-files-in-pager`/`-O`,
+  `archive --exec`/`--remote`, `apply`/`am --unsafe-paths` and `bisect run` ask.
+- **Package runners**: `cargo`, `pip`, `pip3`, `uv`, `go` and the npm family approve their
+  ordinary local verbs; install/publish/global-style verbs ask even behind an option or
+  `cargo +nightly`. `npx`, `pipx`, `bunx`, `pnpx`, `uvx`, `npm x`, `npm create`,
+  `yarn create`, `pnpm dlx` and `go run pkg@latest` ask.
+
+From now on `npx`, `pipx`, `watch`, `strace`, unlisted variables, unlisted git subcommands,
+and `if`/`for` lines ask rather than run silently. The analyzer still trusts an unknown
+ordinary program in a trusted folder (the folder's own tools). See ADR-0039's 2026-12-25
+addendum for the full lexer and wrapper tables.
+
 ## A project has one trust state (gh #630)
 
 Trust used to be four overlapping fields: the `trusted` flag in

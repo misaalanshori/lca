@@ -448,23 +448,36 @@ The third row is the one that needed a different fix, because widening the bound
 ### The shell analyzer's Windows vocabulary, and what it does not model (gh #630)
 
 `workspace_scoped` decides *for a platform*: `workspace_scoped_on(command, cwd, workspace,
-windows)` takes the flag, and `workspace_scoped` is the `cfg!(windows)` form of it. The same
-command string genuinely means different things to `cmd`, PowerShell and `bash`, so the
-analyzer's answer differs in four places:
+windows)` takes the flag, `workspace_scoped` is the `cfg!(windows)` form of it, and
+`workspace_scoped_for` adds the resolved shell (gh #756). The lexer has three readings
+(`Reading::Posix`, `Reading::Cmd`, `Reading::PowerShell`); a command is approved only when
+every applicable reading approves:
 
-| shape | Windows | POSIX |
+| chosen shell | platform | readings applied |
 |---|---|---|
-| a backslash in a token | an ordinary character: `tools\build.js` is one path | an escape: `toolsbuild.js` |
-| `%NAME%`, `%1`, `%*`, `%~dp0` | substituted by `cmd` before the program runs → review | literal: `date +%Y%m%d` runs |
-| `-enc`, `-enco`, `-encoded`, `-co` | PowerShell binds any unambiguous prefix of a parameter name → review | the same rule (pwsh exists here too) |
-| `cmd`, `wsl`, `rundll32`, `mshta`, `regsvr32`, `certutil`, `bitsadmin` | execution sinks → review | the same list (a name that is absent or a different tool costs one prompt) |
+| PowerShell | any | `PowerShell` |
+| cmd | any | `Cmd` |
+| POSIX (or none) | Unix | `Posix` |
+| POSIX (extension process call) | Windows | `Posix`, `PowerShell` |
+| none | Windows | `Posix`, `Cmd`, `PowerShell` |
 
-The first two were **false allows**, not false reviews: dropping the backslash deleted the
+| shape | POSIX | Cmd | PowerShell |
+|---|---|---|---|
+| backslash in a token | escape / line join | literal | literal |
+| `^` | literal | escape / line join | literal |
+| single quote | to next `'` | literal | to next `'`, `''` is one |
+| double quote | to next `"` with escapes | to next `"` or end of line | doubled `""`, curly quotes refused |
+| `%NAME%`, `%1`, `%*`, `%~dp0` | literal | expansion → review | literal |
+| `-enc`, `-enco`, `-encoded`, `-co` | PowerShell prefix rule applies when pwsh is named | same | review |
+| `cmd`, `wsl`, `rundll32`, `mshta`, `regsvr32`, `certutil`, `bitsadmin` | execution sinks → review | review | review |
+
+The Windows rows were **false allows**, not false reviews: dropping the backslash deleted the
 separator out of every Windows path (`type ..\..\secret` became `type ....secret`, which is not
-path-shaped, so no containment check ran), and a `cmd` expansion was invisible to a lexical
-reader. Both are now refused where the platform performs them. The cost is one prompt for a
-harmless Windows format string (`date +%Y%m%d` carries a `%` pair); a false review is the
-direction this analyzer prefers.
+path-shaped, so no containment check ran), `cmd` had its own escapes and `@` prefix, and a `cmd`
+expansion was invisible to a lexical reader. They are now refused where the platform performs
+them, and a Windows backslash path is resolved with `\` as a separator even from a POSIX test
+job. The cost is one prompt for a harmless Windows format string (`date +%Y%m%d` carries a `%`
+pair); a false review is the direction this analyzer prefers.
 
 What is **not** modelled, and will not be by a lexical analyzer:
 

@@ -36,13 +36,16 @@ use std::path::Path;
 mod grammar;
 mod paths;
 mod tokens;
+mod wrap;
 
-use grammar::{
-    denied_program_behind_indirection, multi_call_applet, positional_program_text,
-    program_valued_flag, sed_script_executes,
+pub use tokens::Reading;
+
+use grammar::{positional_program_text, program_valued_flag, sed_script_executes};
+use paths::{
+    canonical, looks_like_path_on, names_link_in_cwd, path_candidates, path_ok, redirection_target,
 };
-use paths::{canonical, looks_like_path_on, path_ok, redirection_target};
-use tokens::{segments, tokens};
+use tokens::{Simple, lex};
+use wrap::real_command;
 
 /// The reviewable form of an invocation refused for carrying a program in a
 /// flag's value (gh #458), or `None` when it is not one of those refusals.
@@ -141,40 +144,150 @@ const DENY_PROGRAMS: &[&str] = &[
     "regsvr32",
     "certutil",
     "bitsadmin",
+    // run their argument (gh #756)
+    "chrt",
+    "chroot",
+    "flock",
+    "ltrace",
+    "nsenter",
+    "parallel",
+    "script",
+    "strace",
+    "systemd-run",
+    "taskset",
+    "unshare",
+    "watch",
+    // change what a later word runs (gh #756)
+    "alias",
+    "bind",
+    "complete",
+    "declare",
+    "enable",
+    "hash",
+    "mapfile",
+    "readarray",
+    "readonly",
+    "trap",
+    "typeset",
+    // run something later (gh #756)
+    "at",
+    "crontab",
+    // fetch and run a package (gh #756)
+    "bunx",
+    "npx",
+    "pipx",
+    "pnpx",
+    "uvx",
+    // PowerShell's names for the same (gh #756)
+    "icm",
+    "ii",
+    "iex",
+    "invoke-command",
+    "invoke-expression",
+    "invoke-item",
+    "invoke-restmethod",
+    "invoke-webrequest",
+    "irm",
+    "iwr",
+    "nal",
+    "new-alias",
+    "sal",
+    "saps",
+    "set-alias",
+    "start-bitstransfer",
+    "start-process",
 ];
 
-/// A `git` subcommand that reaches the network or moves history off-machine.
-const GIT_EGRESS: &[&str] = &[
-    "push",
-    "fetch",
-    "pull",
-    "clone",
-    "remote",
-    "submodule",
-    "svn",
-    "request-pull",
-    "send-email",
+/// Subcommands that stay in the folder and run nothing that the command line names.
+const GIT_LOCAL: &[&str] = &[
+    "add",
+    "am",
+    "annotate",
+    "apply",
+    "archive",
+    "bisect",
+    "blame",
+    "branch",
+    "cat-file",
+    "check-attr",
+    "check-ignore",
+    "checkout",
+    "cherry",
+    "cherry-pick",
+    "clean",
+    "commit",
+    "count-objects",
+    "describe",
+    "diff",
+    "diff-files",
+    "diff-index",
+    "diff-tree",
+    "for-each-ref",
+    "format-patch",
+    "fsck",
+    "gc",
+    "grep",
+    "hash-object",
+    "init",
+    "log",
+    "ls-files",
+    "ls-tree",
+    "merge",
+    "merge-base",
+    "merge-file",
+    "merge-tree",
+    "mv",
+    "name-rev",
+    "notes",
+    "prune",
+    "range-diff",
+    "rebase",
+    "reflog",
+    "reset",
+    "restore",
+    "rev-list",
+    "rev-parse",
+    "revert",
+    "rm",
+    "shortlog",
+    "show",
+    "show-branch",
+    "show-ref",
+    "stash",
+    "status",
+    "switch",
+    "symbolic-ref",
+    "tag",
+    "update-index",
+    "update-ref",
+    "version",
+    "whatchanged",
+    "worktree",
+    "write-tree",
 ];
 
-/// Environment variables that change what a later program loads or executes.
-const SENSITIVE_VARS: &[&str] = &[
-    "PATH",
-    "LD_PRELOAD",
-    "LD_LIBRARY_PATH",
-    "LD_AUDIT",
-    "DYLD_INSERT_LIBRARIES",
-    "PYTHONPATH",
-    "PYTHONSTARTUP",
-    "NODE_OPTIONS",
-    "PERL5LIB",
-    "RUBYLIB",
-    "RUSTC_WRAPPER",
-    "RUSTC",
-    "BASH_ENV",
-    "ENV",
-    "SHELL",
-    "IFS",
+/// Variables a command may set for itself. Each picks a mode; none names a program or a path.
+pub(super) const ALLOWED_VARS: &[&str] = &[
+    "CARGO_INCREMENTAL",
+    "CGO_ENABLED",
+    "CI",
+    "DEBUG",
+    "FORCE_COLOR",
+    "GOARCH",
+    "GOOS",
+    "LANG",
+    "NODE_ENV",
+    "NO_COLOR",
+    "PYTHONDONTWRITEBYTECODE",
+    "PYTHONUNBUFFERED",
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+    "RUST_TEST_THREADS",
+    "TERM",
+    "TZ",
 ];
+/// Variable-name prefixes a command may set for itself.
+pub(super) const ALLOWED_VAR_PREFIXES: &[&str] = &["CARGO_TERM_", "LC_"];
 
 /// Inline-evaluation/module flags on language runtimes (gh #347). The code
 /// they carry is not in the workspace, so nothing about it can be reasoned
@@ -201,6 +314,19 @@ const INTERPRETER_EVAL_FLAGS: &[(&str, &[&str])] = &[
 /// Whether `command`, run with `cwd`, provably stays inside `workspace`.
 pub fn workspace_scoped(command: &str, cwd: &Path, workspace: &Path) -> bool {
     workspace_scoped_on(command, cwd, workspace, cfg!(windows))
+}
+
+/// Which readings apply for the chosen shell and platform (gh #756).
+fn readings(shell: Option<Reading>, windows: bool) -> &'static [Reading] {
+    use Reading::{Cmd, Posix, PowerShell};
+    match (shell, windows) {
+        (Some(PowerShell), _) => &[PowerShell],
+        (Some(Cmd), _) => &[Cmd],
+        (_, false) => &[Posix],
+        // An extension's process call is checked as text too, and there `\` is literal.
+        (Some(Posix), true) => &[Posix, PowerShell],
+        (None, true) => &[Posix, Cmd, PowerShell],
+    }
 }
 
 /// Git inspection subcommands a read-only role may run through the shell
@@ -262,31 +388,32 @@ fn read_only_git_on(command: &str, windows: bool) -> bool {
     {
         return false;
     }
-    let parts = segments(command, windows);
-    if parts.len() != 1 {
-        return false;
-    }
-    let toks = tokens(&parts[0], windows);
-    if toks.first().map(String::as_str) != Some("git") {
-        return false;
-    }
-    // A redirection is a write, even inside the workspace.
-    for (index, token) in toks.iter().enumerate() {
-        if redirection_target(token, toks.get(index + 1)).is_some() {
+    for reading in readings(None, windows) {
+        let Some(commands) = lex(command, *reading) else {
+            return false;
+        };
+        if commands.len() != 1 || !commands[0].redirects.is_empty() {
             return false;
         }
-    }
-    let args = &toks[1..];
-    let Some(sub) = git_subcommand(args) else {
-        return false;
-    };
-    if !READ_ONLY_GIT_SUBCOMMANDS.contains(&sub) {
-        return false;
-    }
-    for token in args {
-        let flag = token.split_once('=').map(|(head, _)| head).unwrap_or(token);
-        if READ_ONLY_GIT_REFUSED.contains(&flag) {
+        let words = &commands[0].words;
+        if words.first().map(String::as_str) != Some("git") {
             return false;
+        }
+        let args = &words[1..];
+        let Some(sub) = git_subcommand(args) else {
+            return false;
+        };
+        if !READ_ONLY_GIT_SUBCOMMANDS.contains(&sub) {
+            return false;
+        }
+        for token in args {
+            let base = token.split_once('=').map(|(head, _)| head).unwrap_or(token);
+            if READ_ONLY_GIT_REFUSED
+                .iter()
+                .any(|flag| is_flag(token, flag) || base == *flag)
+            {
+                return false;
+            }
         }
     }
     true
@@ -302,6 +429,26 @@ fn read_only_git_on(command: &str, windows: bool) -> bool {
 /// `looks_like_path_on` takes one: this is a security decision, and a
 /// Windows-only row could not reach it from the job that runs the sweep.
 pub fn workspace_scoped_on(command: &str, cwd: &Path, workspace: &Path, windows: bool) -> bool {
+    workspace_scoped_with(command, cwd, workspace, None, windows)
+}
+
+/// [`workspace_scoped`] when the shell that runs the command is known.
+pub fn workspace_scoped_for(
+    command: &str,
+    cwd: &Path,
+    workspace: &Path,
+    shell: Option<Reading>,
+) -> bool {
+    workspace_scoped_with(command, cwd, workspace, shell, cfg!(windows))
+}
+
+fn workspace_scoped_with(
+    command: &str,
+    cwd: &Path,
+    workspace: &Path,
+    shell: Option<Reading>,
+    windows: bool,
+) -> bool {
     if command.trim().is_empty() {
         return false;
     }
@@ -321,17 +468,20 @@ pub fn workspace_scoped_on(command: &str, cwd: &Path, workspace: &Path, windows:
     }
     let workspace = canonical(workspace);
     let cwd = canonical(cwd);
-    let mut any = false;
-    for segment in segments(command, windows) {
-        if segment.trim().is_empty() {
-            continue;
-        }
-        any = true;
-        if !segment_ok(&segment, &cwd, &workspace, windows) {
+    for reading in readings(shell, windows) {
+        let Some(commands) = lex(command, *reading) else {
+            return false;
+        };
+        if commands.is_empty() {
             return false;
         }
+        for simple in &commands {
+            if !segment_ok(simple, &cwd, &workspace, *reading, windows) {
+                return false;
+            }
+        }
     }
-    any
+    true
 }
 
 /// Whether `command` carries a `cmd` expansion: `%NAME%`, `%1`/`%*`/`%~dp0`.
@@ -374,47 +524,84 @@ fn carries_cmd_expansion(command: &str) -> bool {
     false
 }
 
-/// One segment (a list/pipeline element) is workspace-scoped.
-fn segment_ok(segment: &str, cwd: &Path, workspace: &Path, windows: bool) -> bool {
-    let toks = tokens(segment, windows);
-    if toks.is_empty() {
-        return true;
+/// Whether `token` is `flag`, or an unambiguous shortened spelling of a long
+/// flag (the part before `=` starts `--`, is longer than two characters, and
+/// `flag` starts with it; gh #756).
+fn is_flag(word: &str, flag: &str) -> bool {
+    let base = word.split_once('=').map(|(head, _)| head).unwrap_or(word);
+    base.starts_with("--") && base.len() > 2 && flag.starts_with(base)
+}
+
+/// Whether `token` is a path-shaped word (or a link in `cwd`) that escapes.
+fn path_word_ok(word: &str, cwd: &Path, workspace: &Path, windows: bool) -> bool {
+    if looks_like_path_on(word, windows) || names_link_in_cwd(word, cwd) {
+        path_ok(word, cwd, workspace, windows)
+    } else {
+        true
     }
-    // Skip leading `VAR=value` assignments; refuse a loader/env variable.
-    let mut i = 0;
-    while i < toks.len() {
-        if !is_assignment(&toks[i]) {
-            break;
-        }
-        let name = toks[i].split_once('=').map(|(name, _)| name).unwrap_or("");
-        if SENSITIVE_VARS.iter().any(|v| v.eq_ignore_ascii_case(name)) {
+}
+
+/// One simple command is workspace-scoped.
+fn segment_ok(
+    command: &Simple,
+    cwd: &Path,
+    workspace: &Path,
+    reading: Reading,
+    windows: bool,
+) -> bool {
+    for redirect in &command.redirects {
+        if let Some(target) = redirection_target(redirect)
+            && !path_ok(target, cwd, workspace, windows)
+        {
             return false;
         }
-        i += 1;
     }
-    let Some(program) = toks.get(i) else {
-        return false; // assignments only: nothing proven
-    };
-    if program.contains('/') && !path_ok(program, cwd, workspace) {
+    if command.words.is_empty() {
+        return true;
+    }
+    if reading == Reading::PowerShell
+        && command.words.iter().any(|word| {
+            let lower = word.to_ascii_lowercase();
+            lower.starts_with("env:")
+                || lower.starts_with("alias:")
+                || lower.starts_with("function:")
+        })
+    {
         return false;
     }
+    let program_ok = |word: &str| path_word_ok(word, cwd, workspace, windows);
+    let Some(words) = real_command(&command.words, &program_ok) else {
+        return false;
+    };
+    let Some(program) = words.first() else {
+        return false;
+    };
     let name = basename(program);
     if DENY_PROGRAMS.contains(&name.as_str()) {
         return false;
     }
-    // Everything after the program: the slice every classifier below reads, so
-    // "the program is token `i` and its arguments start at `i + 1`" is stated
-    // once instead of at each call site.
-    let args = &toks[i + 1..];
-    if interpreter_inline_eval(&name, args) {
-        return false;
-    }
-    if denied_program_behind_indirection(&name, args) {
-        return false;
-    }
-    if let Some(applet_args) = multi_call_applet(&name, args)
-        && positional_program_text(&applet_args.0, &applet_args.1)
+    let args = &words[1..];
+    if name == "export"
+        && (args.is_empty()
+            || !args.iter().all(|arg| {
+                is_assignment(arg)
+                    && arg
+                        .split_once('=')
+                        .map(|(var, _)| {
+                            ALLOWED_VARS.contains(&var)
+                                || ALLOWED_VAR_PREFIXES
+                                    .iter()
+                                    .any(|prefix| var.starts_with(prefix))
+                        })
+                        .unwrap_or(false)
+            }))
     {
+        return false;
+    }
+    if reading == Reading::Cmd && name == "set" && args.iter().any(|arg| arg.contains('=')) {
+        return false;
+    }
+    if interpreter_inline_eval(&name, args) {
         return false;
     }
     if positional_program_text(&name, args) {
@@ -423,26 +610,26 @@ fn segment_ok(segment: &str, cwd: &Path, workspace: &Path, windows: bool) -> boo
     if name == "sed" && sed_script_executes(args) {
         return false;
     }
-    // GH #458: a flag whose *value* is a program (or a shell string) is the
-    // gh #347 class reached another way - `vim -c ':!id'`, `tar
-    // --to-command=id`, and four sibling tar flags the enumeration found.
     if program_valued_flag(&name, args) {
         return false;
     }
     if name == "git" {
-        // GH #345: the subcommand can sit behind any number of global flags
-        // (`git -C . push`, `git --no-pager push`). Classify past them; an
-        // invocation we cannot classify is refused, never assumed benign.
         match git_subcommand(args) {
-            Some(sub) if GIT_EGRESS.contains(&sub) || sub == "config" => return false,
-            None => return false,
-            Some(_) => {}
+            Some(sub) if GIT_LOCAL.contains(&sub) => {
+                if git_args_refused(sub, args) {
+                    return false;
+                }
+            }
+            _ => return false,
         }
     }
     if name == "find"
-        && toks
-            .iter()
-            .any(|t| matches!(t.as_str(), "-exec" | "-execdir" | "-ok" | "-delete"))
+        && args.iter().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete"
+            )
+        })
     {
         return false;
     }
@@ -452,50 +639,48 @@ fn segment_ok(segment: &str, cwd: &Path, workspace: &Path, windows: bool) -> boo
         // against the original cwd, which is conservative: it can over-review,
         // never over-allow (a path that would be inside only relative to the
         // new, deeper cwd is refused).
-        return match toks.get(i + 1) {
-            Some(target) if !target.starts_with('-') => path_ok(target, cwd, workspace),
+        return match args.first() {
+            Some(target) if !target.starts_with('-') => path_ok(target, cwd, workspace, windows),
             _ => false,
         };
     }
     if name == "pushd" || name == "popd" {
         return false;
     }
-    if name == "rm" && toks.iter().any(|t| t == "--no-preserve-root") {
+    if name == "rm" && args.iter().any(|arg| arg == "--no-preserve-root") {
         return false;
     }
     if is_package_mutation(&name, args) {
         return false;
     }
-    // Every redirection target and path-like token must stay inside. The walk
-    // is over `args`, so "the program itself is not a path to check here" is
-    // structural rather than an index the loop has to remember.
-    let mut j = 0;
-    while j < args.len() {
-        let token = &args[j];
-        if redirection_target(token, args.get(j + 1)).is_some() {
-            let target = redirection_target(token, args.get(j + 1)).unwrap_or("");
-            if !path_ok(target, cwd, workspace) {
+    for token in args {
+        for candidate in path_candidates(&name, token) {
+            if !path_word_ok(&candidate, cwd, workspace, windows) {
                 return false;
             }
-            // An attached target (`>file`) consumes one token; a bare operator
-            // (`>`, `>>`, `<`, and their fd forms `2>`) consumes two. `<<`
-            // never reaches here: a heredoc's target is refused above.
-            let op = token.trim_start_matches(|c: char| c.is_ascii_digit());
-            if matches!(op, ">" | ">>" | "<") {
-                j += 2;
-            } else {
-                j += 1;
-            }
-            continue;
         }
-        // `--flag=/outside/path` carries its path after `=`.
-        let candidate = token.rsplit_once('=').map(|(_, v)| v).unwrap_or(token);
-        if looks_like_path_on(candidate, windows) && !path_ok(candidate, cwd, workspace) {
-            return false;
-        }
-        j += 1;
     }
     true
+}
+
+/// Refused arguments on an approved git subcommand (gh #756).
+fn git_args_refused(sub: &str, args: &[String]) -> bool {
+    match sub {
+        "rebase" => args.iter().any(|word| {
+            is_flag(word, "--exec")
+                || (word.starts_with('-') && !word.starts_with("--") && word.contains('x'))
+        }),
+        "grep" => args.iter().any(|word| {
+            is_flag(word, "--open-files-in-pager")
+                || (word.starts_with('-') && !word.starts_with("--") && word.contains('O'))
+        }),
+        "archive" => args
+            .iter()
+            .any(|word| is_flag(word, "--exec") || is_flag(word, "--remote")),
+        "apply" | "am" => args.iter().any(|word| is_flag(word, "--unsafe-paths")),
+        "bisect" => args.iter().any(|word| word == "run"),
+        _ => false,
+    }
 }
 
 /// `git` global flags whose value is the NEXT token when written detached
@@ -646,30 +831,43 @@ fn eval_flag_matches(token: &str, flag: &str) -> bool {
             .is_some_and(|head| head.eq_ignore_ascii_case(flag))
 }
 
+/// Whether the tool's verb is one of `verbs`. With an option first, any later
+/// match counts, because the option may take a value (gh #756).
+fn verb_is(args: &[String], verbs: &[&str]) -> bool {
+    let args = match args.first() {
+        Some(first) if first.starts_with('+') => &args[1..], // `cargo +nightly`
+        _ => args,
+    };
+    match args.first() {
+        Some(first) if !first.starts_with('-') => verbs.contains(&first.as_str()),
+        _ => args.iter().any(|arg| verbs.contains(&arg.as_str())),
+    }
+}
+
 /// A package tool doing a publish or a global install (network/global state).
 fn is_package_mutation(program: &str, args: &[String]) -> bool {
-    let sub = args
-        .iter()
-        .find(|a| !a.starts_with('-'))
-        .map(String::as_str)
-        .unwrap_or("");
-    let joined: Vec<&str> = args.iter().map(String::as_str).collect();
     match program {
-        "cargo" => matches!(sub, "install" | "publish" | "login"),
+        "cargo" => verb_is(args, &["install", "publish", "login"]),
         // `global` is the npm family's own verb for the global store
         // (`yarn global add x`, `pnpm global list`), so it is the same hazard
         // as the `-g`/`--global` flags - found by gh #415: the flag spelling
         // was covered and the verb spelling was not, so `yarn global add`
         // auto-approved.
         "npm" | "pnpm" | "yarn" | "bun" => {
-            matches!(
-                sub,
-                "install" | "i" | "add" | "publish" | "exec" | "dlx" | "global"
-            ) || joined.contains(&"-g")
+            let joined: Vec<&str> = args.iter().map(String::as_str).collect();
+            verb_is(
+                args,
+                &[
+                    "install", "i", "add", "publish", "exec", "dlx", "global", "x", "create",
+                ],
+            ) || (verb_is(args, &["init"])
+                && args.iter().filter(|arg| !arg.starts_with('-')).count() > 1)
+                || joined.contains(&"-g")
                 || joined.contains(&"--global")
         }
-        "pip" | "pip3" => sub == "install",
-        "go" => matches!(sub, "install" | "get"),
+        "pip" | "pip3" => verb_is(args, &["install"]),
+        "go" => verb_is(args, &["install", "get"]) || args.iter().any(|arg| arg.contains('@')),
+        "uv" => verb_is(args, &["tool", "pip"]),
         "apt" | "apt-get" | "dnf" | "yum" | "pacman" | "zypper" | "apk" | "brew" | "snap"
         | "nix" => true,
         _ => false,
@@ -681,7 +879,7 @@ fn is_package_mutation(program: &str, args: &[String]) -> bool {
 /// The shell's rule, no wider: a name starts with a letter or `_` and holds
 /// only letters, digits and `_`. `next()` answers the empty name too, so the
 /// emptiness test is not spelled twice.
-fn is_assignment(token: &str) -> bool {
+pub(super) fn is_assignment(token: &str) -> bool {
     let Some((name, _)) = token.split_once('=') else {
         return false;
     };
@@ -691,7 +889,7 @@ fn is_assignment(token: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn basename(program: &str) -> String {
+pub(super) fn basename(program: &str) -> String {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
     // Strip a known executable extension before matching (gh #347 fix-up):
     // on Windows every spelling that exists there carries one (`python.exe`,

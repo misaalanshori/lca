@@ -83,6 +83,16 @@ impl Kind {
         matches!(self, Kind::Bash | Kind::Sh)
     }
 
+    /// Which reading the shell analyzer applies to this shell (gh #756).
+    pub fn reading(self) -> lca_permissions::shell::Reading {
+        use lca_permissions::shell::Reading;
+        match self {
+            Kind::Bash | Kind::Sh => Reading::Posix,
+            Kind::Pwsh | Kind::PowerShell => Reading::PowerShell,
+            Kind::Cmd => Reading::Cmd,
+        }
+    }
+
     /// The script file extension this dialect runs.
     pub fn script_extension(self) -> &'static str {
         match self {

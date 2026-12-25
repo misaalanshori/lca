@@ -254,6 +254,60 @@ suggested form is not itself refused. Guards: the analyzer's own matrices
 the real `GrantStore` and is the only one that fails if the call is removed), and
 `tests/regressions/458-*.rs`.
 
+## Addendum (2026-12-25, gh #756)
+
+The analyzer now reads the line through **one lexer with three readings**
+(`Reading::Posix`, `Reading::Cmd`, `Reading::PowerShell`) selected from the
+resolved shell and the platform, and approves only when every applicable reading
+approves. Quoting, escapes, comments, line continuations, redirections
+(including glued forms and descriptors), `&>`, and `@{name}` have per-shell rules:
+
+| character | POSIX | PowerShell | Cmd |
+|---|---|---|---|
+| `'` / `"` | quotes; backslash escapes inside `"` | doubled quotes; curly quotes refused | `'` literal; `"` runs to end of line |
+| `\` / `^` | `\` escapes, `\`+newline joins | literal | `\` literal; `^` escapes, `^`+newline joins |
+| `(`, `)`, `{`, `}`, `#` | grouping/comment; ask if unread | same | `(` at command start asks; else literal; `#` literal |
+| `,`, `=` in first word | literal | literal | end the word |
+| `@` at command start | literal | literal | skipped |
+
+Known wrappers and applets are unwrapped to the real program before every rule
+runs, so denied programs cannot hide behind them. Wrapper options are matched
+exactly (`--` ends options; values are ASCII letters, digits, `.`, `+`, `-`):
+
+| wrapper | options without value | options with value | operands |
+|---|---|---|---|
+| `timeout` | `-f`, `--foreground`, `-p`, `--preserve-status`, `-v`, `--verbose` | `-k`/`--kill-after`, `-s`/`--signal` | 1, starts with digit or `.` |
+| `nice` | `-` + digits (`-10`) | `-n`/`--adjustment` | 0 |
+| `ionice` | `-t`, `--ignore` | `-c`/`--class`, `-n`/`--classdata` | 0 |
+| `stdbuf` | none | `-i`/`--input`, `-o`/`--output`, `-e`/`--error` | 0 |
+
+`env` and `nohup` stay denied. Variables are an **allow-list**: `ALLOWED_VARS`
+(`CARGO_INCREMENTAL`, `CGO_ENABLED`, `CI`, `DEBUG`, `FORCE_COLOR`, `GOARCH`,
+`GOOS`, `LANG`, `NODE_ENV`, `NO_COLOR`, `PYTHONDONTWRITEBYTECODE`,
+`PYTHONUNBUFFERED`, `RUST_BACKTRACE`, `RUST_LOG`, `RUST_TEST_THREADS`, `TERM`,
+`TZ`) and prefixes `CARGO_TERM_`, `LC_`; `export` accepts only such assignments,
+and `cmd` `set` with `=` asks. Git is also an allow-list: `GIT_LOCAL` names every
+approved subcommand (add, am, annotate, apply, archive, bisect, blame, branch,
+cat-file, check-attr, check-ignore, checkout, cherry, cherry-pick, clean, commit,
+count-objects, describe, diff, diff-files, diff-index, diff-tree, for-each-ref,
+format-patch, fsck, gc, grep, hash-object, init, log, ls-files, ls-tree, merge,
+merge-base, merge-file, merge-tree, mv, name-rev, notes, prune, range-diff,
+rebase, reflog, reset, restore, rev-list, rev-parse, revert, rm, shortlog, show,
+show-branch, show-ref, stash, status, switch, symbolic-ref, tag, update-index,
+update-ref, version, whatchanged, worktree, write-tree), with shortened flags
+resolved via `is_flag` and the program-running options refused (`rebase -x`/`--exec`,
+`grep -O`/`--open-files-in-pager`, `archive --exec`/`--remote`, `apply`/`am
+--unsafe-paths`, `bisect run`). Package mutations scan past leading options with
+`verb_is`; `npm`/`pnpm`/`yarn`/`bun` add `x`, `create` and `init` with an
+argument, `uv` adds `tool`/`pip`, and `go` catches any `@`-versioned argument.
+
+The reason both lists are allow-lists rather than deny-lists: a new variable, git
+alias or package verb must ask until someone adds it with a row. The analyzer
+still trusts an unknown ordinary program in a trusted folder (the folder's own
+tools), but no longer trusts `npx`, `pipx`, `watch`, `strace`, unlisted
+variables, unlisted git subcommands, or `if`/`for` lines without a question. The
+fuzz target `shell_scope` checks the analyzer against a real restricted `bash`.
+
 ## Revisit conditions
 
 - A real command the analyzer refuses that a user reasonably expects to be

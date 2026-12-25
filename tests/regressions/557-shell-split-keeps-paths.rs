@@ -114,8 +114,8 @@ fn the_decision_lives_in_the_module_root_exactly_once() {
     let root = crate::module_text("crates/lca-permissions/src/shell/mod.rs");
     for table in [
         "DENY_PROGRAMS",
-        "GIT_EGRESS",
-        "SENSITIVE_VARS",
+        "GIT_LOCAL",
+        "ALLOWED_VARS",
         "INTERPRETER_EVAL_FLAGS",
     ] {
         assert!(

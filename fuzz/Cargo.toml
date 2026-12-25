@@ -17,12 +17,14 @@ lca-wire-openai = { path = "../crates/lca-wire-openai" }
 lca-cli = { path = "../crates/lca-cli" }
 lca-ext-host = { path = "../crates/lca-ext-host" }
 lca-registry = { path = "../crates/lca-registry" }
+lca-permissions = { path = "../crates/lca-permissions" }
 wasmtime = { version = "49.0.0", default-features = false, features = [
     "component-model",
     "runtime",
     "cranelift",
 ] }
 serde_json = "1"
+shell-words = "1"
 
 # Standalone: fuzz targets never join the release workspace (the
 # testing plan's schedule runs them, the gates do not).
@@ -51,3 +53,7 @@ path = "fuzz_targets/provider_stream.rs"
 [[bin]]
 name = "headless_envelope"
 path = "fuzz_targets/headless_envelope.rs"
+
+[[bin]]
+name = "shell_scope"
+path = "fuzz_targets/shell_scope.rs"

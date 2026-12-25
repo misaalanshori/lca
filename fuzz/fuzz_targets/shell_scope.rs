@@ -1,0 +1,147 @@
+//! The shell scope analyzer against a real restricted bash (gh #756).
+//!
+//! A real `bash -r` says what a command line runs without starting anything:
+//! `set -x` prints each simple command after quotes and expansions, also when
+//! a redirect is refused. A finding is a line the analyzer approved but bash
+//! says reaches outside the workspace or runs `curl`.
+#![no_main]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+use libfuzzer_sys::fuzz_target;
+use lca_permissions::shell::workspace_scoped_on;
+
+const PARTS: &[&str] = &[
+    "curl", "cu", "rl", "ls", "echo", "git", "log", "cargo", "export", "trap", "alias", "RUST_LOG",
+    "FOO", "if", "then", "fi", "time", "!", "{", "}", "(", ")", "@{1}", "<", ">", "&", "|", ";",
+    "\n", "\\", "\\\n", "'", "\"", "#", " ", " ", " ", " ", "=", ",", "~", "/outside", "../x",
+    "src/a.txt", "out", "2", "1", "-t", "-rt", "-", "*",
+];
+
+const ALLOWED_VARS: &[&str] = &[
+    "CARGO_INCREMENTAL",
+    "CGO_ENABLED",
+    "CI",
+    "DEBUG",
+    "FORCE_COLOR",
+    "GOARCH",
+    "GOOS",
+    "LANG",
+    "NODE_ENV",
+    "NO_COLOR",
+    "PYTHONDONTWRITEBYTECODE",
+    "PYTHONUNBUFFERED",
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+    "RUST_TEST_THREADS",
+    "TERM",
+    "TZ",
+];
+const ALLOWED_VAR_PREFIXES: &[&str] = &["CARGO_TERM_", "LC_"];
+
+fn workspace() -> &'static Path {
+    static WS: OnceLock<PathBuf> = OnceLock::new();
+    WS.get_or_init(|| {
+        let ws = std::env::temp_dir().join(format!("lca-fuzz-shell-scope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(ws.join("src")).expect("mkdir");
+        std::fs::write(ws.join("src/a.txt"), "x").expect("write");
+        std::fs::canonicalize(&ws).unwrap_or(ws)
+    })
+}
+
+fn assignment_allowed(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    let valid_name = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    valid_name
+        && (ALLOWED_VARS.contains(&name)
+            || ALLOWED_VAR_PREFIXES
+                .iter()
+                .any(|prefix| name.starts_with(prefix)))
+}
+
+fn flag_path_finding(word: &str) -> bool {
+    let Some(pos) = word.find("/outside") else {
+        return false;
+    };
+    let before = &word[..pos];
+    if before.ends_with('=') {
+        return true;
+    }
+    if let Some(letters) = before.strip_prefix('-') {
+        if !letters.is_empty() && letters.chars().all(|c| c.is_ascii_alphabetic()) {
+            return !matches!(letters.chars().next(), Some('I' | 'L' | 'D'));
+        }
+    }
+    false
+}
+
+fuzz_target!(|data: &[u8]| {
+    let command: String = data
+        .iter()
+        .take(24)
+        .map(|byte| PARTS[*byte as usize % PARTS.len()])
+        .collect::<String>();
+    let ws = workspace();
+    if !workspace_scoped_on(&command, ws, ws, false) {
+        return;
+    }
+    let script = format!("PS4='@ '\nset -x\n{command}");
+    let Ok(output) = Command::new("/bin/bash")
+        .args(["--norc", "--noprofile", "-r", "-c", &script])
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .env("HOME", "/outside")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .current_dir(ws)
+        .output()
+    else {
+        return;
+    };
+    let trace = String::from_utf8_lossy(&output.stderr);
+    for line in trace.lines() {
+        let line = line.trim_end_matches('\r');
+        let at_count = line.chars().take_while(|&c| c == '@').count();
+        if at_count > 0 && line[at_count..].starts_with(' ') {
+            let rest = &line[at_count + 1..];
+            let Ok(words) = shell_words::split(rest) else {
+                continue;
+            };
+            let mut idx = 0usize;
+            while idx < words.len() && assignment_allowed(&words[idx]) {
+                idx += 1;
+            }
+            let words = &words[idx..];
+            let Some(first) = words.first() else {
+                continue;
+            };
+            if first == "curl" || first.contains('=') {
+                panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
+            }
+            for word in words {
+                if word.starts_with("/outside")
+                    || word.starts_with("../")
+                    || flag_path_finding(word)
+                {
+                    panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
+                }
+            }
+        }
+        if let Some(head) = line.strip_suffix(": restricted: cannot redirect output") {
+            let target = head.rsplit(": ").next().unwrap_or(head);
+            if target.starts_with("/outside") || target.starts_with("..") {
+                panic!("shell_scope: command={command:?}\ntrace:\n{trace}");
+            }
+        }
+    }
+});

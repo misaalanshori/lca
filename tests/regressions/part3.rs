@@ -969,3 +969,8 @@ mod large_rounds_keep_their_results;
 // re-resolves after folding `..`, and a write goes to the path checked.
 #[path = "758-writes-do-not-follow-links-out.rs"]
 mod writes_do_not_follow_links_out;
+
+// Gh #756: the shell analyzer refuses every misread form and keeps ordinary
+// workspace commands unasked.
+#[path = "756-analyzer-refuses-what-it-misreads.rs"]
+mod analyzer_refuses_what_it_misreads;
