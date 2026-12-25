@@ -150,6 +150,29 @@ Dates are UTC.
   (`regressions`), plus `loop_redaction`, `export_redaction`,
   `spill_redaction`, and the `lca-debug`/`lca-cli` unit rows; docs:
   `docs/session-log-format.md`, `docs/security.md`, `docs/usage.md`.
+- **Live tool output and edit diffs are masked before any consumer sees them**
+  (gh #715). The turn's one live-output seam now decodes bytes through
+  `Utf8Stream`, masks through the strict `StreamRedactor`, and only then emits
+  `ToolOutputChunk`, so the terminal, `--mode json`, RPC, ACP and SDK
+  subscribers never receive a credential the saved result masks. Chunks arrive
+  a line at a time; an unfinished line is released after a short pause without
+  any part that may still become a secret, and a secret split across reads or
+  across every byte boundary is still masked. The saved result and the joined
+  live chunks agree on the masked text (the saved result adds only its hidden
+  note) and are not double-masked; the `edit` diff in `extras` is masked in the
+  live event while the file keeps its bytes. Pinned by
+  `live_tool_output_is_masked_like_the_saved_result`,
+  `live_chunks_equal_the_saved_masked_text_without_double_masking`,
+  `live_tool_output_is_masked_with_the_strict_scanner_for_every_consumer`
+  (`regressions`), `live_tool_output_is_masked_like_the_saved_result`,
+  `a_prompt_without_a_newline_appears_while_the_command_runs`,
+  `an_edit_diff_is_masked_in_the_live_event` (`lca-core`),
+  `live_text_equals_the_finished_text_wherever_it_is_split`,
+  `a_pause_never_shows_part_of_a_secret`,
+  `a_secret_split_across_chunks_is_masked` (`lca-debug`),
+  `json_mode_masks_live_output`, `rpc_mode_masks_live_output`,
+  `acp_stream_masks_live_output` (`lca-cli`); docs: `docs/security.md`,
+  `docs/headless.md`, `docs/session-log-format.md`, `docs/backlog-state.md`.
 - **Strict tool-text redaction protects code, paths, and full output; masked
   writes cannot overwrite real credentials** (gh #718). Tool results now use a
   strict line scanner (URL query, known tokens, env lines, credential labels,

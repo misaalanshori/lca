@@ -212,6 +212,11 @@ to replace a hidden value with `<redacted>`. A shell command is not
 checked. The persisted record, replay, and the in-flight model view
 carry the same masked text; user/assistant messages, reasoning,
 tool-call arguments, and other record kinds are outside this boundary.
+Live output is masked by the same rules before any consumer sees it:
+the terminal, `--mode json`, RPC, ACP and the SDK. It arrives a line at
+a time. Text without a line end follows after a short pause, without
+its part that may still become a credential. The `edit` diff in a live
+result's extras is masked too, while the file on disk keeps its bytes.
 Known gaps are listed in [session-log-format](session-log-format.md):
 a bare secret with no known prefix or credential label, a value under
 `key`/`*_code`/`*_session`/`*_auth` outside a URL query or env line, a
