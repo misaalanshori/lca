@@ -83,6 +83,23 @@ fn editing_the_retry_limit_keeps_the_provider() {
         1,
         "the quoted key is written once: {text}"
     );
+    persist_project_setting(&root, "provider.retry_limit", None).expect("clear retry limit");
+    let loaded = load(&path);
+    assert_eq!(
+        loaded.provider(),
+        "anthropic",
+        "clearing keeps the provider value"
+    );
+    assert_eq!(
+        loaded.provider_retry_limit(),
+        Config::defaults().provider_retry_limit(),
+        "the retry limit is back to its default"
+    );
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        !text.contains("retry_limit"),
+        "the quoted key is gone: {text}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
