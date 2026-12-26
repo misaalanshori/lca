@@ -1022,6 +1022,19 @@ moves; it also means it matches that same path tail anywhere on disk, so prefer 
 absolute path when you mean exactly one file. A bare glob is stored exactly as
 typed, so `*muffin-recipe.txt` keeps its meaning if you already learned it.
 
+What a path rule covers (gh #762):
+
+| You write | It covers |
+|---|---|
+| `secrets.txt`, `out/*.txt` | that path in any folder |
+| `secrets/` | everything in a folder of that name |
+| `./*`, `./` | everything in this project |
+| `../other/*` | that folder beside this project |
+| `~/.ssh/*` | that folder in your home folder |
+| `/etc/*`, `C:\work\*` | exactly there; links are followed first |
+
+On Windows, `/` and `\` are the same and capitals do not count. On macOS, capitals do not count.
+
 Two things are refused rather than stored, because a rule that cannot match
 anything is worse than no rule — the whole reason this is documented:
 

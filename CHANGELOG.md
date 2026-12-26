@@ -126,6 +126,20 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Permission rules for paths match on every platform** (gh #762). Path rules
+  and actions compare without the Windows `\\?\` prefix, with `/` and `\`
+  equivalent on Windows, and case-folded on Windows and macOS; absolute rules
+  resolve links and `..` in their fixed part, so a full path or a linked folder
+  matches the file it names. Relative rules now keep their meaning for `~/x`,
+  `../x`, a folder ending in `/`, and `./*`/`./` (anchored to the project
+  instead of stored as `**`, which matched every file on the machine). Stored
+  `*~/...`, `*../...`, and `*secrets/` rules keep their old meaning and must be
+  entered again; see `/permissions`. Pinned by
+  `a_path_rule_refuses_the_file_it_names_in_every_spelling`,
+  `a_rule_for_this_folder_stops_at_this_folder`,
+  `a_rule_stored_by_an_older_version_starts_to_match`, and
+  `a_shell_rule_is_compared_as_typed`; docs: `docs/usage.md`, ADR-0039,
+  `docs/platform-notes.md`.
 - **Tool results no longer disappear from the model's view after a round with
   more than 16 records or 256 KiB of output** (gh #720). `finish_tool_call`
   remembers the result as the turn's new tail anchor (`note_own`) and writes a

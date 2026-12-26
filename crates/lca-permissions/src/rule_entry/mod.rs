@@ -63,6 +63,8 @@
 
 use std::path::Path;
 
+use crate::path_text::{anchor, is_separator};
+
 /// The action kind a rule is about, when the user named one.
 ///
 /// A rule's verb is the bound on its blast radius (gh #630): `read` admits
@@ -338,7 +340,9 @@ pub fn compile(typed: &str, project_dir: &Path) -> Result<CompiledRule, RuleReje
             }
             rest.to_string()
         }
-        RuleVerb::Read | RuleVerb::Write => compile_path(rest, project_dir, *verb)?,
+        RuleVerb::Read | RuleVerb::Write => {
+            compile_path(rest, project_dir, std::env::home_dir().as_deref(), *verb)?
+        }
     };
     Ok(CompiledRule {
         verb: Some(*verb),
@@ -350,10 +354,15 @@ pub fn compile(typed: &str, project_dir: &Path) -> Result<CompiledRule, RuleReje
 /// Compile the path half of a verb-qualified rule.
 ///
 /// The action's match value is an absolute path, so a relative rule gets a
-/// leading `*` to span the directory. Anything already anchored (absolute, or
-/// already starting with a wildcard) passes through, which is what keeps the
-/// `*muffin-recipe.txt` workaround working byte-for-byte.
-fn compile_path(path: &str, project_dir: &Path, verb: RuleVerb) -> Result<String, RuleRejection> {
+/// leading `*` to span the directory. A rule that names one place (an absolute
+/// path, `~/x`, `../x`, or `./*`) is anchored to that place; `project_dir`
+/// anchors a rule relative to the project, such as `../x` or `./*`.
+fn compile_path(
+    path: &str,
+    project_dir: &Path,
+    home: Option<&Path>,
+    verb: RuleVerb,
+) -> Result<String, RuleRejection> {
     let path = path.trim();
     if path.is_empty() {
         return Err(RuleRejection::EmptyPattern(verb));
@@ -365,44 +374,48 @@ fn compile_path(path: &str, project_dir: &Path, verb: RuleVerb) -> Result<String
     {
         return Err(RuleRejection::MatchesEverything(path.to_string()));
     }
-    // Already a glob the user anchored: leave it alone. `*muffin-recipe.txt`,
-    // `/etc/*`, and `**/x` all keep their meaning.
+    // A folder written as `x/`, `.` or `..` means what is in it.
+    let mut path = path.to_string();
+    if path == "." || path == ".." {
+        path.push('/');
+    }
+    if path.ends_with(is_separator) {
+        path.push('*');
+    }
+    // Already a glob the user anchored: leave it alone.
     if path.starts_with('*') || path.starts_with('?') {
-        return Ok(path.to_string());
+        return Ok(path);
     }
-    // An absolute path is compared as written; no directory to span.
-    //
-    // `Path::is_absolute` is platform-truth (`/etc/hostname` is **not** absolute
-    // on Windows, where only `C:\...` and `\\server\share` are), but a rule's
-    // path is a *pattern*, not a filesystem path: a leading `/` means "from the
-    // root" to the person who typed it on every platform, and a pattern the user
-    // anchored must never be re-anchored to `*/etc/hostname`. So the shape check
-    // is explicit rather than delegated. This is what made the gh #261 rows red
-    // on the Windows leg: they compiled `/etc/hostname` to `*/etc/hostname`,
-    // which matched nothing.
-    if path.starts_with('/') || path.starts_with('\\') || Path::new(path).is_absolute() {
-        return Ok(path.to_string());
-    }
-    // A Windows drive path (`C:\x`, `C:/x`): absolute there, and a pattern
-    // written that way must survive on any platform that reads the rule.
-    if path
-        .chars()
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic())
-        && path.get(1..2).is_some_and(|colon| colon == ":")
+    // `~/x` is the home folder. No action ever carries a `~`.
+    if let (Some(rest), Some(home)) = (path.strip_prefix('~'), home)
+        && rest.starts_with(is_separator)
     {
-        return Ok(path.to_string());
+        path = format!("{}{rest}", home.display());
+    }
+    // A path from the root of this system is compared in its resolved spelling.
+    if Path::new(&path).is_absolute() {
+        return Ok(anchor(&path));
+    }
+    // One from the root of another system is kept as written: a rule file can
+    // travel, and `*/etc/hostname` would mean something else.
+    let drive = path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && path.as_bytes().get(1) == Some(&b':');
+    if path.starts_with('/') || path.starts_with('\\') || drive {
+        return Ok(path);
     }
     // A relative path: `*` spans the directory the action resolved against, so
     // the rule keeps working from a subdirectory and after the checkout moves.
-    // Recognising that the user *may* have typed a path already relative to the
-    // project (with a `./` or `../`) changes nothing here - the tail is what
-    // matters once the leading `*` is in place.
-    let tail = path.trim_start_matches("./");
-    if tail.is_empty() {
-        return Err(RuleRejection::EmptyPattern(verb));
+    let mut tail = path.as_str();
+    while let Some(rest) = tail.strip_prefix('.')
+        && rest.starts_with(is_separator)
+    {
+        tail = &rest[1..];
     }
-    let _ = project_dir;
+    // `../x` and `./*` name one place, seen from the project folder. With a `*`
+    // in front, the first would match nothing and the second every file there is.
+    if tail.split(is_separator).any(|part| part == "..") || tail.chars().all(|c| c == '*') {
+        return Ok(anchor(&format!("{}/{tail}", project_dir.display())));
+    }
     Ok(format!("*{tail}"))
 }
 

@@ -19,7 +19,7 @@ use crate::action::Action;
 use crate::net::parse_net_pattern;
 use crate::prompt::PermissionMode;
 use crate::rules::RuleMatch;
-pub use crate::rules::{RuleDecision, RuleScope, RuleSet, RuleView, wildcard_match};
+pub use crate::rules::{RuleDecision, RuleScope, RuleSet, RuleView};
 use crate::sensitive;
 use crate::shell;
 
@@ -453,7 +453,7 @@ impl GrantStore {
                     || entry
                         .proposal_patterns
                         .iter()
-                        .any(|pattern| wildcard_match(pattern, &value))
+                        .any(|pattern| crate::rules::Compared::new(kind, &value).matches(pattern))
             }
         }
     }

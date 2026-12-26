@@ -979,3 +979,7 @@ mod analyzer_refuses_what_it_misreads;
 // approvals for later sessions.
 #[path = "757-always-means-this-command.rs"]
 mod always_means_this_command;
+
+// Gh #762: a path rule matches the file it names, on every system.
+#[path = "762-path-rules-match.rs"]
+mod path_rules_match_762;

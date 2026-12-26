@@ -48,6 +48,14 @@ fn a_relative_path_gains_a_leading_wildcard() {
     );
 }
 
+// Verifies: gh #762 - without a home folder a `~/` rule is left as typed
+// instead of being rewritten to `*~/...` with an invented home.
+#[test]
+fn a_tilde_without_a_home_folder_is_left_alone() {
+    let pattern = super::compile_path("~/x", &project(), None, RuleVerb::Read).expect("compiles");
+    assert_eq!(pattern, "*~/x");
+}
+
 // Verifies: gh #261 design point 2 - the same for a write rule.
 #[test]
 fn a_relative_write_path_gains_a_leading_wildcard() {
@@ -70,7 +78,7 @@ fn an_already_anchored_glob_passes_through_untouched() {
     for typed in [
         "read *muffin-recipe.txt",
         "read /etc/*",
-        "write /tmp/**/*.log",
+        "write /nonexistent-762/**/*.log",
     ] {
         let rule = compile(typed, &project()).expect("compiles");
         let expected = typed.split_once(' ').expect("verb and path").1;

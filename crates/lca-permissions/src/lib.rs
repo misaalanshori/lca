@@ -25,6 +25,7 @@ mod net;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod owner_only;
+mod path_text;
 mod prompt;
 pub mod rule_entry;
 mod rules;

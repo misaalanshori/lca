@@ -481,3 +481,16 @@ both platforms, the credential names in any case, the in-workspace `write .envrc
 `Always`-is-a-write-rule companion), the lexical half in
 `shell::tests::a_backslash_is_literal_where_an_escape_is_not`, and the drive-absolute verdict in a
 `cfg(windows)` row that is skipped by name elsewhere.
+
+## Addendum (2026-12-26, gh #762) — a path rule and an action compare in one spelling per file
+
+A rule is written as the user sees the path; an action carries the canonical
+path (`\\?\C:\...` on Windows, links followed, `..` folded). These are now
+compared in one spelling per file: on Windows `/` and `\` are the same and
+capitals do not count, on macOS capitals do not count, and on every platform an
+absolute rule is anchored by resolving the part before the first `*` (following
+links and folding `..`). Relative rules keep their `*`-anchored tail so they
+follow the checkout; `./*` and `./` anchor to the project folder, `../x` beside
+it, `~/x` in the home folder, and a folder ending in `/` means what is in it.
+Shell rules are not paths and still compare command text exactly as typed.
+Matching with `*` and the order "deny first" are unchanged.

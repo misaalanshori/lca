@@ -3,11 +3,13 @@
 //! to keep the crate root under the house line ceiling; the behavior is
 //! unchanged and `tests/rules.rs` proves the move.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ActionKind;
+use crate::path_text::comparable;
 use crate::rule_entry::RuleVerb;
 
 /// An allow/deny rule's decision.
@@ -232,9 +234,10 @@ pub(crate) fn decide(
     project: Option<&RuleSet>,
     global: &RuleSet,
 ) -> RuleMatch {
+    let value = Compared::new(kind, value);
     let matches_any = |set: &BTreeSet<ScopedRule>, decision: RuleDecision| {
         set.iter()
-            .any(|rule| rule.admits(kind, decision) && wildcard_match(&rule.pattern, value))
+            .any(|rule| rule.admits(kind, decision) && value.matches(&rule.pattern))
     };
     if matches_any(&session.deny, RuleDecision::Deny)
         || project.is_some_and(|rules| matches_any(&rules.deny, RuleDecision::Deny))
@@ -249,6 +252,35 @@ pub(crate) fn decide(
         return RuleMatch::Allow;
     }
     RuleMatch::None
+}
+
+/// An action's value, ready to be compared with patterns. A path is compared
+/// in one spelling per file; a command and a host are compared as they are.
+pub(crate) struct Compared<'a> {
+    is_path: bool,
+    value: Cow<'a, str>,
+}
+
+impl<'a> Compared<'a> {
+    /// Normalise `value` for the kind of action it belongs to.
+    pub(crate) fn new(kind: ActionKind, value: &'a str) -> Compared<'a> {
+        let is_path = matches!(kind, ActionKind::ReadPath | ActionKind::WritePath);
+        let value = if is_path {
+            comparable(value)
+        } else {
+            Cow::Borrowed(value)
+        };
+        Compared { is_path, value }
+    }
+
+    /// Whether `pattern` matches this value.
+    pub(crate) fn matches(&self, pattern: &str) -> bool {
+        if self.is_path {
+            wildcard_match(comparable(pattern).as_ref(), self.value.as_ref())
+        } else {
+            wildcard_match(pattern, self.value.as_ref())
+        }
+    }
 }
 
 /// Shell-style matching: `*` matches any run of characters, everything else
