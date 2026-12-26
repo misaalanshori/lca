@@ -72,12 +72,14 @@ fn a_relative_write_path_gains_a_leading_wildcard() {
 // working byte-for-byte. An anchored pattern is not rewritten.
 #[test]
 fn an_already_anchored_glob_passes_through_untouched() {
-    // `read /etc/*` is the case that went red on Windows: a leading `/` is
-    // absolute-shaped to the user on every platform, so it must pass through as
-    // typed. `Path::is_absolute` alone said otherwise on Windows.
+    // `read /nonexistent-762/*` is the case that went red on Windows: a
+    // leading `/` is absolute-shaped to the user on every platform, so it must
+    // pass through as typed. `Path::is_absolute` alone said otherwise on
+    // Windows. The path does not exist so no platform's symlinked `/etc`
+    // rewrites it (gh #762 resolves links in the fixed part).
     for typed in [
         "read *muffin-recipe.txt",
-        "read /etc/*",
+        "read /nonexistent-762/*",
         "write /nonexistent-762/**/*.log",
     ] {
         let rule = compile(typed, &project()).expect("compiles");
@@ -97,10 +99,10 @@ fn an_absolute_path_is_not_prefixed() {
     // spells an absolute path. This row asserts both halves without a `cfg!`
     // branch, because branching on the platform would have hidden exactly the
     // defect the Windows leg found.
-    let rule = compile("read /etc/hostname", &project()).expect("compiles");
-    assert_eq!(rule.pattern, "/etc/hostname");
+    let rule = compile("read /nonexistent-762/hostname", &project()).expect("compiles");
+    assert_eq!(rule.pattern, "/nonexistent-762/hostname");
     let action = Action::ReadPath {
-        path: PathBuf::from("/etc/hostname"),
+        path: PathBuf::from("/nonexistent-762/hostname"),
     };
     assert!(
         wildcard_match(&rule.pattern, &action.match_value()),
