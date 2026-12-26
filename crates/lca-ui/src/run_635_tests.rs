@@ -70,7 +70,7 @@ fn tab_zero_running_tab_one_visible() -> crate::chat::Chat {
     chat.begin_turn(lca_protocol::steer_queue());
     chat.select_tab(1);
     assert_eq!(chat.active_tab, 1);
-    assert_eq!(chat.turn_tab, Some(0));
+    assert_eq!(chat.turn_tab_index(), Some(0));
     chat
 }
 
@@ -276,13 +276,14 @@ fn a_shell_runs_output_lands_on_the_tab_that_started_it() {
     chat.transcript
         .start_manual_tool_excluding("bash", "echo hi", false);
     let (tx, rx) = std::sync::mpsc::channel();
+    let tab = chat.tabs[0].id;
     chat.shell = Some(crate::chat_pickers::ShellRun {
         output: rx,
         cancel: std::sync::Arc::new(|| {}),
         output_bytes: 0,
         command: "echo hi".to_string(),
         excluded: false,
-        tab: 0,
+        tab,
     });
     chat.select_tab(1); // the reader moves away mid-run
     tx.send(crate::state::ShellEvent::Chunk(

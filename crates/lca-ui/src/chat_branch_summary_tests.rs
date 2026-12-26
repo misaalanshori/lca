@@ -333,3 +333,135 @@ fn the_summary_notice_is_posted_after_the_replay() {
         "the summary's own line survives the replay: {notices}"
     );
 }
+
+// Verifies: gh #726 - a branch summary lands on the tab that started it: the
+// separator, the replay and the notice all go there, the host is bound to that
+// tab's session while the poll runs, and the visible tab's transcript is not
+// replaced by a replay of the owner's session.
+#[test]
+fn a_branch_summary_lands_on_the_tab_that_started_it() {
+    use std::sync::{Arc, Mutex};
+    let cell = Arc::new(Mutex::new("s1".to_string()));
+    let switched = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mut opts = options();
+    opts.plain = false;
+    opts.hooks.session_tree = Some(Arc::new(|| {
+        vec![tree_row("u1", 0, "first"), tree_row("a1", 1, "reply")]
+    }));
+    let id = cell.clone();
+    opts.hooks.current_session_id = Some(Arc::new(move || {
+        id.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }));
+    let bound = cell.clone();
+    opts.hooks.bind_session = Some(Arc::new(move |id: &str| {
+        *bound
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = id.to_string();
+        true
+    }));
+    opts.hooks.new_session = Some(Arc::new(|| Some("s2".to_string())));
+    opts.hooks.session_list = Some(Arc::new(|_| {
+        vec![
+            crate::resume::SessionEntry {
+                id: "s1".to_string(),
+                title: "one".to_string(),
+                messages: 1,
+                age: "now".to_string(),
+                labels: Vec::new(),
+                modified_ms: 0,
+                parent: None,
+                project: None,
+            },
+            crate::resume::SessionEntry {
+                id: "s2".to_string(),
+                title: "two".to_string(),
+                messages: 1,
+                age: "now".to_string(),
+                labels: Vec::new(),
+                modified_ms: 0,
+                parent: None,
+                project: None,
+            },
+        ]
+    }));
+    let seen = switched.clone();
+    let id = cell.clone();
+    opts.hooks.switch_session = Some(Arc::new(move |session: &str| {
+        seen.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(format!(
+                "{session}@{}",
+                id.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+            ));
+        Some(vec![lca_protocol::Record::User {
+            v: lca_protocol::FORMAT_VERSION,
+            ts: 1,
+            id: format!("{session}-u"),
+            parent: None,
+            content: format!("history of {session}"),
+            attachments: Vec::new(),
+            queue: None,
+        }])
+    }));
+    let state = Arc::new(Mutex::new(crate::state::BranchSummaryState::Idle));
+    let slot = state.clone();
+    opts.hooks.start_branch_summary = Some(Arc::new(move |_id: &str| {
+        *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            crate::state::BranchSummaryState::Running;
+        None
+    }));
+    let slot = state.clone();
+    opts.hooks.poll_branch_summary = Some(Arc::new(move || {
+        let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.clone() {
+            crate::state::BranchSummaryState::Done(notice) => {
+                *guard = crate::state::BranchSummaryState::Idle;
+                crate::state::BranchSummaryState::Done(notice)
+            }
+            ongoing => ongoing,
+        }
+    }));
+    let mut chat = crate::chat::Chat::new(
+        opts,
+        Arc::new(lca_tui::engine::keybindings::KeybindingsManager::new()),
+    );
+    chat.handle_key("\x14"); // tab 1 (s2)
+    chat.handle_key("\x1b1"); // tab 0 (s1) visible
+    chat.open_tree_picker();
+    chat.handle_key("s"); // summarize the branch in tab 0
+    chat.handle_key("\x1b2"); // look at tab 1 while it runs
+    switched
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    *state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        crate::state::BranchSummaryState::Done("BRANCH-SUMMARY-NOTICE".to_string());
+    assert!(chat.poll_branch_summary(), "the summary finished");
+    assert_eq!(
+        switched
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_slice(),
+        &["s1@s1".to_string()],
+        "the poll's replay names the owner's session, with the host bound to it"
+    );
+    let visible = chat.rendered_frame();
+    assert!(
+        visible.contains("history of s2"),
+        "the visible tab keeps its own transcript:\n{visible}"
+    );
+    assert!(
+        !visible.contains("BRANCH-SUMMARY-NOTICE"),
+        "tab 1 does not receive tab 0's summary:\n{visible}"
+    );
+    chat.handle_key("\x1b1");
+    let owner = chat.rendered_frame();
+    assert!(
+        owner.contains("BRANCH-SUMMARY-NOTICE"),
+        "tab 0 carries its own summary:\n{owner}"
+    );
+}

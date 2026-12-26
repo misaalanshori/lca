@@ -207,7 +207,7 @@ fn an_idle_visible_tab_can_fork_clone_jump_and_resume_while_a_background_turn_ru
         chat.select_tab(0);
         chat.begin_turn(lca_protocol::steer_queue());
         chat.select_tab(1);
-        assert_eq!(chat.turn_tab, Some(0));
+        assert_eq!(chat.turn_tab_index(), Some(0));
         chat
     }
 
@@ -234,7 +234,7 @@ fn an_idle_visible_tab_can_fork_clone_jump_and_resume_while_a_background_turn_ru
     );
     assert_eq!(binds.lock().unwrap().last().map(String::as_str), Some("s1"));
     assert_eq!(
-        chat.turn_tab,
+        chat.turn_tab_index(),
         Some(0),
         "the background turn stays owned by tab 0"
     );
@@ -461,9 +461,9 @@ fn ctrl_w_closes_an_idle_active_tab_while_another_tab_runs_and_refuses_the_runni
     assert_eq!(chat.active_tab, 0);
     assert!(chat.turn_running, "the background turn survived");
     assert_eq!(
-        chat.turn_tab,
+        chat.turn_tab_index(),
         Some(0),
-        "the owner index moved with the rows"
+        "the owner moved with the tab"
     );
     assert!(
         !chat
@@ -489,7 +489,7 @@ fn ctrl_w_closes_an_idle_active_tab_while_another_tab_runs_and_refuses_the_runni
     chat.select_tab(0); // tab 0 idle/visible, owner background at 1
     chat.handle_key("\x17");
     assert_eq!(chat.tabs.len(), 1, "the earlier idle tab closed");
-    assert_eq!(chat.turn_tab, Some(0), "owner index shifted to 0");
+    assert_eq!(chat.turn_tab_index(), Some(0), "owner index shifted to 0");
     assert!(chat.turn_running);
     chat.on_turn_event(lca_protocol::TurnEvent::TextDelta("owner-zero".to_string()));
     assert!(
@@ -509,5 +509,83 @@ fn ctrl_w_closes_an_idle_active_tab_while_another_tab_runs_and_refuses_the_runni
             .is_some_and(|notice| notice.contains("still running") && notice.contains("Ctrl+C")),
         "the owner refusal names Ctrl+C: {:?}",
         chat.last_notice()
+    );
+}
+
+// Verifies: gh #726 - a `!command` output keeps its tab when a tab to its left
+// closes. The run's owner is an id, so the row shift cannot redirect its
+// output into the neighbouring tab.
+#[test]
+fn a_shell_run_keeps_its_tab_when_another_tab_closes() {
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    let mut chat = Chat::new(tabbed_options(), Arc::new(KeybindingsManager::new()));
+    chat.handle_key("\x14"); // tab 1 (s3)
+    chat.handle_key("\x14"); // tab 2 (s4)
+    chat.handle_key("\x1b2"); // tab 1 visible
+    // The card the real path opens in the live tab before the run starts.
+    chat.transcript
+        .start_manual_tool_excluding("bash", "echo hi", false);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tab = chat.tabs[1].id;
+    chat.shell = Some(crate::chat_pickers::ShellRun {
+        output: rx,
+        cancel: Arc::new(|| {}),
+        output_bytes: 0,
+        command: "echo hi".to_string(),
+        excluded: false,
+        tab,
+    });
+    chat.handle_key("\x1b3"); // tab 2 visible; tab 1 owns the shell run
+    chat.tab_gesture(lca_tui::widgets::tabs::TabHit::Close(0)); // close tab 0
+    assert_eq!(chat.tabs.len(), 2, "the tab to the left closed");
+    tx.send(crate::state::ShellEvent::Chunk(
+        "OUTPUT-ONLY-IN-OLD-TAB-ONE".into(),
+    ))
+    .unwrap();
+    tx.send(crate::state::ShellEvent::Done(Some(0))).unwrap();
+    assert!(chat.poll_shell(), "the run drained");
+    let visible = chat.rendered_frame();
+    assert!(
+        !visible.contains("ran `echo hi`"),
+        "the neighbouring tab must not carry the run's completion:\n{visible}"
+    );
+    chat.handle_key("\x1b1"); // the shell's tab is now index 0
+    let owner = chat.rendered_frame();
+    assert!(
+        owner.contains("ran `echo hi`"),
+        "the tab that started the run carries its completion:\n{owner}"
+    );
+}
+
+// Verifies: gh #726 - a dialog-capable command whose tab was closed drops its
+// result with a toast and changes no other tab (the owner is an id, not the
+// neighbour that took its place).
+#[test]
+fn a_dialog_command_whose_tab_closed_changes_no_other_tab() {
+    use lca_tui::engine::keybindings::KeybindingsManager;
+    let mut chat = Chat::new(tabbed_options(), Arc::new(KeybindingsManager::new()));
+    chat.handle_key("\x14"); // two tabs, active = 1
+    chat.handle_key("\x1b1"); // tab 0 visible
+    let (tx, rx) = std::sync::mpsc::channel();
+    let owner = chat.tabs[0].id;
+    chat.dialog_command = Some((owner, rx));
+    chat.handle_key("\x17"); // close tab 0 while the command runs
+    assert_eq!(chat.tabs.len(), 1, "the command's tab closed");
+    tx.send(vec![lca_protocol::CommandEffect::ShowWidget(
+        "WRONG-TAB-WIDGET".to_string(),
+    )])
+    .unwrap();
+    assert!(chat.poll_dialog_command(), "the result landed");
+    let frame = chat.rendered_frame();
+    assert!(
+        !frame.contains("WRONG-TAB-WIDGET"),
+        "the closed tab's command result must not land in its neighbour:\n{frame}"
+    );
+    assert!(
+        chat.toasts.iter().any(|toast| toast
+            .text
+            .contains("a command finished after its tab was closed; its result was dropped")),
+        "and the reader is told it was dropped: {:?}",
+        chat.toasts
     );
 }

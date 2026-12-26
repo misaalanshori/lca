@@ -396,10 +396,9 @@ impl Chat {
     /// counts the same nth user record); the text is read before the
     /// switch replays the fork over the transcript.
     pub(crate) fn fork_and_switch(&mut self, index: usize) {
-        if !self.can_switch_tab(self.active_tab) {
-            self.say(
-                "this tab's turn is still running; Ctrl+C cancels it before forking".to_string(),
-            );
+        if self.refuse_session_change(
+            "this tab's turn is still running; Ctrl+C cancels it before forking",
+        ) {
             return;
         }
         self.with_live_session(|chat| chat.fork_and_switch_scoped(index));
@@ -502,9 +501,9 @@ impl Chat {
     /// its stream must not be swapped mid-flight.
     pub(crate) fn switch_or_announce(&mut self, id: &str) -> bool {
         // Gh #678 + #670: an idle visible tab may navigate while another tab's
-        // turn runs; only the tab that owns the turn is refused.
-        if !self.can_switch_tab(self.active_tab) {
-            self.say("a turn is running; finish or cancel it before switching".to_string());
+        // turn runs; only the tab that owns the turn is refused. Gh #726: the
+        // same refusal covers a compaction and a branch summary in this tab.
+        if self.refuse_session_change("a turn is running; finish or cancel it before switching") {
             return false;
         }
         let background_owner = if self.turn_running {
@@ -610,8 +609,7 @@ impl Chat {
     /// branch. Refused while a turn runs, like a session switch.
     /// Returns whether the branch landed.
     pub(crate) fn branch_and_replay(&mut self, record_id: &str) -> bool {
-        if !self.can_switch_tab(self.active_tab) {
-            self.say("a turn is running; finish or cancel it before switching".to_string());
+        if self.refuse_session_change("a turn is running; finish or cancel it before switching") {
             return false;
         }
         self.with_live_session(|chat| chat.branch_and_replay_scoped(record_id))

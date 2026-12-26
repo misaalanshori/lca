@@ -177,7 +177,7 @@ fn a_background_tabs_turn_end_does_not_take_the_keyboard() {
     chat.open_tab();
     assert_eq!(chat.active_tab, 1);
     // The turn belongs to tab 0, while tab 1 is on screen.
-    chat.turn_tab = Some(0);
+    chat.turn_tab = Some(chat.tabs[0].id);
     run_plan_turn(&mut chat, THREE_STEPS);
     assert!(
         !chat

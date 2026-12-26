@@ -22,7 +22,7 @@ impl Chat {
     /// and "a different tab's turn is running": in either case the visible tab's
     /// message may only wait in its own queue.
     pub(crate) fn owned_turn(&self) -> Option<OwnedTurn> {
-        if !self.turn_running || self.turn_tab != Some(self.live_tab) {
+        if !self.turn_running || self.turn_tab != Some(self.live_tab_id()) {
             return None;
         }
         self.current_steer.clone().map(|steer| OwnedTurn { steer })
@@ -75,13 +75,13 @@ impl Chat {
     pub(crate) fn submit_live(&mut self, text: String) {
         self.submitted = Some(Submitted {
             text,
-            tab: self.live_tab,
+            tab: self.live_tab_id(),
         });
     }
 
     /// Hand a prompt to the loop for an explicit tab (gh #635): what `reap`
     /// uses after draining a *background* tab's queue.
-    pub(crate) fn submit_for(&mut self, tab: usize, text: String) {
+    pub(crate) fn submit_for(&mut self, tab: crate::chat_tab_ids::TabId, text: String) {
         self.submitted = Some(Submitted { text, tab });
     }
 
@@ -91,8 +91,11 @@ impl Chat {
     /// turn start and before a session-scoped command - rather than wherever
     /// the reader happens to be. Absent hook (a test, an embedder that drives
     /// one session) is not an error: there is nothing to point.
-    pub(crate) fn bind_session_for(&mut self, tab: usize) -> bool {
-        let Some(id) = self.tabs.get(tab).map(|tab| tab.session_id.clone()) else {
+    pub(crate) fn bind_session_for(&mut self, tab: crate::chat_tab_ids::TabId) -> bool {
+        let Some(index) = self.tab_index(tab) else {
+            return false;
+        };
+        let Some(id) = self.tabs.get(index).map(|tab| tab.session_id.clone()) else {
             return false;
         };
         match self.world.options.hooks.bind_session.clone() {
@@ -174,16 +177,19 @@ impl Chat {
                 stop_reason: lca_protocol::StopReason::Stop,
             }
         );
-        let owner = self.turn_tab.unwrap_or(self.active_tab);
+        let owner = self.turn_tab.unwrap_or(self.visible_tab());
         // The tab flags are interface-wide facts about a tab, so they are set
         // outside the swap (they live on the tab itself, not on `Chat`).
-        if ends_turn && let Some(tab) = self.tabs.get_mut(owner) {
-            tab.running = false;
-            // Unread only when the settle happened off-screen: a turn the
-            // reader is watching needs no reminder.
-            tab.unread = owner != self.active_tab;
+        if ends_turn && let Some(index) = self.tab_index(owner) {
+            let visible = self.visible_tab();
+            if let Some(tab) = self.tabs.get_mut(index) {
+                tab.running = false;
+                // Unread only when the settle happened off-screen: a turn the
+                // reader is watching needs no reminder.
+                tab.unread = owner != visible;
+            }
         }
-        self.with_tab_state(owner, |chat| chat.apply_turn_event(event, owner));
+        let _ = self.with_tab_state(owner, |chat| chat.apply_turn_event(event, owner));
         if clean_stop {
             // Outside the swap on purpose: the reader's tab decides whether a
             // dialog may take the keyboard, and that is interface-wide state.
@@ -203,7 +209,7 @@ impl Chat {
         // Gh #462: the turn belongs to the tab that submitted it, for the rest
         // of its life. This single line is what every later event is routed
         // by, and what `Ctrl+C` consults.
-        self.turn_tab = Some(self.live_tab);
+        self.turn_tab = Some(self.live_tab_id());
         if let Some(tab) = self.tabs.get_mut(self.live_tab) {
             tab.running = true;
             tab.unread = false;
@@ -229,7 +235,7 @@ impl Chat {
     /// drift. Without it, a command typed in Tab 1 after Tab 0's follow-up
     /// started would compact, `!cmd`, or `/attach` against Session A.
     pub(crate) fn bind_live_session(&mut self) {
-        let live = self.live_tab;
+        let live = self.live_tab_id();
         self.bind_session_for(live);
     }
 
@@ -296,9 +302,9 @@ impl Chat {
     /// The prompt the loop has been handed, and the tab that owns it (gh #635).
     #[doc(hidden)]
     pub fn submitted_for_test(&self) -> Option<(String, usize)> {
-        self.submitted
-            .as_ref()
-            .map(|submitted| (submitted.text.clone(), submitted.tab))
+        let submitted = self.submitted.as_ref()?;
+        let index = self.tab_index(submitted.tab)?;
+        Some((submitted.text.clone(), index))
     }
 
     /// Take the queue marker the submitted prompt was handed in, after

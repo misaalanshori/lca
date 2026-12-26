@@ -22,8 +22,8 @@ pub struct ShellRun {
     pub excluded: bool,
     /// The tab that ran it (gh #635). Its output appends to **that** tab's
     /// transcript: the card was opened there, and a switch mid-run must not
-    /// continue it in the tab the reader moved to.
-    pub tab: usize,
+    /// continue it in the tab the reader moved to. An id since gh #726.
+    pub tab: crate::chat_tab_ids::TabId,
     /// Output bytes the card has received (gh #407 slice 2).
     ///
     /// Counted rather than read back from the transcript because the hint it feeds

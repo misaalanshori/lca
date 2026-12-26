@@ -54,6 +54,12 @@ impl Chat {
         while self.pending.first().is_some_and(|next| next.is_command) {
             let command = self.pending.remove(0);
             let _ = self.dispatch_command(&command.text);
+            // Gh #726: a queued `/compact` just started in this tab. The prompt
+            // behind it waits for the compaction instead of starting a turn
+            // under it.
+            if self.tab_is_compacting(self.live_tab_id()) {
+                return None;
+            }
             if self.dialog_command.is_some() {
                 self.queue_parked_for_command = true;
                 return None;
@@ -271,24 +277,26 @@ impl Chat {
     /// move the transcript, the queues, the separator, and the meters), so a
     /// background tab's draft is `tabs[tab].editor` - and a settle must never
     /// write into the visible tab's buffer.
-    pub fn restore_pending_for(&mut self, tab: usize) -> usize {
-        let tab = tab.min(self.tabs.len().saturating_sub(1));
-        let draft = if tab == self.active_tab {
+    pub fn restore_pending_for(&mut self, tab: crate::chat_tab_ids::TabId) -> usize {
+        let Some(index) = self.tab_index(tab) else {
+            return 0;
+        };
+        let draft = if tab == self.visible_tab() {
             self.editor.text()
         } else {
             self.tabs
-                .get(tab)
+                .get(index)
                 .map(|entry| entry.editor.clone())
                 .unwrap_or_default()
         };
-        let Some((restored, merged)) =
+        let Some(Some((restored, merged))) =
             self.with_tab_state(tab, |chat| chat.take_queued_text(&draft))
         else {
             return 0;
         };
-        if tab == self.active_tab {
+        if tab == self.visible_tab() {
             self.editor.set_text(&merged);
-        } else if let Some(entry) = self.tabs.get_mut(tab) {
+        } else if let Some(entry) = self.tabs.get_mut(index) {
             entry.editor = merged;
         }
         restored

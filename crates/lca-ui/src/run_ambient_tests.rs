@@ -134,13 +134,14 @@ fn compaction_and_shell_runs_report_working_and_drive_progress() {
 
     // ---- inline `!`/`!!` shell run ----
     let (_tx, rx) = std::sync::mpsc::channel();
+    let tab = chat.tabs[0].id;
     chat.shell = Some(ShellRun {
         output: rx,
         cancel: Arc::new(|| {}),
         output_bytes: 0,
         command: "echo hi".to_string(),
         excluded: false,
-        tab: 0,
+        tab,
     });
     turns.sync_program_status(&chat, &mut term);
     let out = term.take_output();

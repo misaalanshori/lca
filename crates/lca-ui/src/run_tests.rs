@@ -814,13 +814,14 @@ fn a_shell_run_badges_working() {
     // Drive the real shell state rather than a stand-in field: a `ShellRun`
     // is just its channels, so no process is spawned.
     let (_tx, rx) = std::sync::mpsc::channel();
+    let tab = chat.tabs[0].id;
     chat.shell = Some(crate::chat_pickers::ShellRun {
         output: rx,
         cancel: std::sync::Arc::new(|| {}),
         output_bytes: 0,
         command: "echo hi".to_string(),
         excluded: false,
-        tab: 0,
+        tab,
     });
     assert!(chat.shell_running());
     turns.sync_program_status(&chat, &mut term);
@@ -878,13 +879,14 @@ fn progress_arms_for_compaction_and_shell_runs() {
     assert!(!term.progress(), "and it disarms when compaction ends");
 
     let (_tx, rx) = std::sync::mpsc::channel();
+    let tab = chat.tabs[0].id;
     chat.shell = Some(crate::chat_pickers::ShellRun {
         output: rx,
         cancel: std::sync::Arc::new(|| {}),
         output_bytes: 0,
         command: "echo hi".to_string(),
         excluded: false,
-        tab: 0,
+        tab,
     });
     turns.sync_program_status(&chat, &mut term);
     assert!(term.progress(), "a shell run arms the spinner");

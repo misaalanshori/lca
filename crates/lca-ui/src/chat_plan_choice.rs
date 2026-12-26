@@ -54,11 +54,11 @@ impl Chat {
     /// Offer the execute-choice after a clean turn end, when a plan is being
     /// planned. Called from `on_turn_event`, outside the tab-state swap, so
     /// `active_tab` here is the reader's tab.
-    pub(crate) fn maybe_offer_plan_choice(&mut self, owner: usize) {
+    pub(crate) fn maybe_offer_plan_choice(&mut self, owner: crate::chat_tab_ids::TabId) {
         // A background tab's turn ending must not take the reader's keyboard
         // (gh #462/#635's ownership rule, the same reason its events are
         // applied to that tab's own state).
-        if owner != self.active_tab {
+        if owner != self.visible_tab() {
             return;
         }
         let snapshot = self.world.options.hooks.plan_mode.snapshot();
@@ -135,6 +135,9 @@ impl Chat {
                     // HUD is painted from that cell, not from the records the
                     // summary replaces.
                     let effects = (self.world.options.invoke_command)("compact", "");
+                    // Gh #726: the host has set its state to Running before
+                    // returning, so the owner is this tab now.
+                    let _ = self.poll_compact();
                     let _ = self.run_command_effects(effects);
                     self.say(
                         "plan mode: clearing context before executing; the plan stays tracked"

@@ -90,6 +90,10 @@ mod chat_queue;
 mod chat_render;
 mod chat_search;
 mod chat_session_commands;
+// Gh #726: tab identity for work that outlives one call.
+mod chat_tab_ids;
+// Gh #401/#635/#726: background `/compact`'s interface half.
+mod chat_compaction;
 // Gh #601: the branch-summary verb's interface half (start + poll).
 mod chat_branch_summary;
 // Gh #394 AC4: the `/tree` branch-back code-restore choice.

@@ -44,7 +44,7 @@ impl Chat {
             return false;
         }
         self.summarizing_branch = true;
-        self.branch_summary_target = Some(record_id.to_string());
+        self.branch_summary_target = Some((self.live_tab_id(), record_id.to_string()));
         self.separator.branch_summarizing();
         true
     }
@@ -71,31 +71,51 @@ impl Chat {
             }
             crate::state::BranchSummaryState::Done(notice) => {
                 self.summarizing_branch = false;
-                self.separator.idle();
-                // The notice lands **after** the replay, never before: branching
-                // clears the transcript (`replay_records`), so a notice posted
-                // first would be wiped by the very step that follows it - found
-                // in a real pane, where the summary finished and the user saw
-                // only `branched at …`.
-                // The **replay** is the "then leave", and it is a re-read, not a
-                // second navigation. `store.summarize_branch` already appended the
-                // branch-point: navigating again would write a *second* one, which
-                // orphans the summary the first one's chain carried - measured in a
-                // real pane, where the summary finished and the next turn's request
-                // carried no `abandoned branch summary` at all. So this re-reads the
-                // display view, which is what `switch_session` does for the current
-                // session (no append, no new id).
-                if let Some(target) = self.branch_summary_target.take()
-                    && let (Some(current), Some(switch)) = (
-                        self.world.options.hooks.current_session_id.as_ref(),
-                        self.world.options.hooks.switch_session.as_ref(),
-                    )
-                    && let Some(records) = switch(&current())
-                {
-                    self.replay_records(&records);
-                    self.say(format!("branched at {target}; type to continue"));
+                let Some((owner, target)) = self.branch_summary_target.take() else {
+                    self.separator.idle();
+                    self.say(notice);
+                    return true;
+                };
+                let fallback = notice.clone();
+                // Gh #726: the separator, the replay and the notice belong to
+                // the tab that asked for the summary. `with_live_session` points
+                // the host at that tab's session first, so `current()` names it.
+                let handled = self
+                    .with_tab_state(owner, |chat| {
+                        chat.with_live_session(|chat| {
+                            chat.separator.idle();
+                            // The notice lands **after** the replay, never before: branching
+                            // clears the transcript (`replay_records`), so a notice posted
+                            // first would be wiped by the very step that follows it - found
+                            // in a real pane, where the summary finished and the user saw
+                            // only `branched at …`.
+                            // The **replay** is the "then leave", and it is a re-read, not a
+                            // second navigation. `store.summarize_branch` already appended the
+                            // branch-point: navigating again would write a *second* one, which
+                            // orphans the summary the first one's chain carried - measured in a
+                            // real pane, where the summary finished and the next turn's request
+                            // carried no `abandoned branch summary` at all. So this re-reads the
+                            // display view, which is what `switch_session` does for the current
+                            // session (no append, no new id).
+                            if let (Some(current), Some(switch)) = (
+                                chat.world.options.hooks.current_session_id.as_ref(),
+                                chat.world.options.hooks.switch_session.as_ref(),
+                            ) && let Some(records) = switch(&current())
+                            {
+                                chat.replay_records(&records);
+                                chat.say(format!("branched at {target}; type to continue"));
+                            }
+                            chat.say(notice);
+                        })
+                    })
+                    .is_some();
+                if !handled {
+                    // The tab closed despite the refusal (an embedder removing
+                    // the row directly): rest the visible row and say why it
+                    // could not be painted into the owner.
+                    self.separator.idle();
+                    self.say(fallback);
                 }
-                self.say(notice);
                 true
             }
         }

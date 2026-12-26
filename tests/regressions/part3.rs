@@ -1030,3 +1030,9 @@ mod responses_arguments_are_a_string;
 // live list cache, adaptive thinking, and a /model hint on a retired model.
 #[path = "732-anthropic-models-are-current.rs"]
 mod anthropic_models_are_current;
+
+// Gh #726: work belongs to its tab by id - a prompt typed beside another tab's
+// compaction stays in its own conversation, and closing a tab to the left keeps
+// the owner.
+#[path = "726-compaction-queue-stays-in-its-tab.rs"]
+mod compaction_queue_stays_in_its_tab;

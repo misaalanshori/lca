@@ -77,6 +77,9 @@ use super::chat::Chat;
 /// be.
 #[derive(Debug)]
 pub struct SessionTab {
+    /// The tab's identity for as long as it is open (gh #726): what every
+    /// stored owner names instead of a bar position.
+    pub(crate) id: crate::chat_tab_ids::TabId,
     /// The session this tab shows.
     pub session_id: String,
     /// The tab bar title (resolved at open/switch time).
@@ -144,6 +147,17 @@ pub struct TabState {
     /// The current assistant message's reasoning, for the same fold: models
     /// that reason at length draft the plan and the marker there.
     pub plan_reasoning: String,
+    /// Messages parked while **this tab's** compaction runs (gh #401, pi's
+    /// `compactionQueuedMessages`): a compaction is a model round-trip that owns
+    /// the session, so a submit during it cannot start a turn - but refusing
+    /// the text loses what the user typed. They flush through
+    /// [`Chat::flush_compaction_queue`] when it ends.
+    ///
+    /// Kept apart from the tab's `pending` so the dock can say *why* a message
+    /// is waiting, but every clear/restore path treats the two as one queue
+    /// (pi's `getAllQueuedMessages`). Per tab since gh #726: a compaction in one
+    /// tab is not a reason for every other tab's submit to wait.
+    pub compaction_queued: Vec<crate::chat::PendingMessage>,
 }
 
 impl std::fmt::Debug for TabState {
@@ -169,6 +183,7 @@ impl Default for TabState {
             turn_error_painted: false,
             plan_text: String::new(),
             plan_reasoning: String::new(),
+            compaction_queued: Vec::new(),
         }
     }
 }
@@ -258,7 +273,9 @@ impl Chat {
             return;
         };
         self.save_tab();
+        let tab_id = self.new_tab_id();
         self.tabs.push(SessionTab {
+            id: tab_id,
             session_id: id.clone(),
             // Fresh by construction: the listing hides empty
             // sessions, so no lookup could name it yet.
@@ -352,6 +369,7 @@ impl Chat {
     /// Take `tab`'s live state back into `Chat` (gh #462), leaving what `self`
     /// held in the tab. The exact inverse of [`Chat::live_into`].
     fn live_from(&mut self, index: usize) {
+        let tab_id = self.tabs.get(index).map(|tab| tab.id);
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
@@ -374,7 +392,7 @@ impl Chat {
         // What came back is the tab's previous live state; an exhausted one is
         // dropped rather than kept as a stale snapshot (its content is the
         // log's, and the next switch replays from there).
-        if !(self.turn_running && self.turn_tab == Some(index)) {
+        if !(self.turn_running && self.turn_tab == tab_id) {
             tab.state = None;
         }
     }
@@ -389,27 +407,32 @@ impl Chat {
     ///
     /// When `index` *is* the visible tab there is nothing to do and `f` runs
     /// in place, which is the ordinary case and costs nothing.
-    pub(crate) fn with_tab_state<R>(&mut self, index: usize, f: impl FnOnce(&mut Self) -> R) -> R {
-        if index == self.active_tab || index >= self.tabs.len() {
-            return f(self);
+    pub(crate) fn with_tab_state<R>(
+        &mut self,
+        tab: crate::chat_tab_ids::TabId,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let index = self.tab_index(tab)?;
+        let here = self.live_tab;
+        if index == here {
+            return Some(f(self));
         }
-        // Park the visible tab, load the owner, run, then reverse exactly.
-        self.live_into(self.active_tab);
+        // Park the live tab, load the owner, run, then reverse exactly.
+        self.live_into(here);
         self.live_from(index);
         // Gh #635: the window in which the live state is not the visible tab's.
         // Every per-turn object that needs an owner reads `live_tab`, so a drain
         // or a submit running in here attributes itself to `index` without a
         // parameter to forget to pass.
-        let visible = self.live_tab;
         self.live_tab = index;
         self.sync_live_fleet();
         let out = f(self);
-        self.live_tab = visible;
+        self.live_tab = here;
         self.sync_live_fleet();
         self.live_into(index);
-        self.live_from(self.active_tab);
+        self.live_from(here);
         self.sync_live_fleet();
-        out
+        Some(out)
     }
 
     /// Cycle one tab forward (`dir` +1) or back (-1), wrapping.
@@ -436,26 +459,31 @@ impl Chat {
             self.say("only one tab open".to_string());
             return;
         }
-        // Gh #670: refuse only when *this* tab owns a running turn. A
-        // background turn in another tab does not block closing an idle tab.
-        if self.tab_owns_turn(self.active_tab) {
-            self.say(
-                "this tab's turn is still running; Ctrl+C cancels it, or switch tabs first"
-                    .to_string(),
-            );
+        // Gh #670/#726: refuse only when *this* tab still has work writing into
+        // it (a turn, a compaction, a branch summary or a `!` command). A
+        // background piece of work in another tab does not block closing an idle
+        // tab.
+        if let Some(work) = self.tab_work(self.visible_tab()) {
+            let text = match work {
+                crate::chat_tab_ids::TabWork::Turn => {
+                    "this tab's turn is still running; Ctrl+C cancels it, or switch tabs first"
+                }
+                crate::chat_tab_ids::TabWork::Compaction => {
+                    "this tab is compacting; wait until it finishes"
+                }
+                crate::chat_tab_ids::TabWork::BranchSummary => {
+                    "this tab is summarizing a branch; wait until it finishes"
+                }
+                crate::chat_tab_ids::TabWork::Command => {
+                    "this tab's command is still running; Esc cancels it"
+                }
+            };
+            self.say(text.to_string());
             return;
         }
         let removed = self.active_tab;
-        let owner = self.turn_tab;
         self.tabs.remove(removed);
         self.sync_open_sessions();
-        if let Some(owner) = owner {
-            self.turn_tab = match owner.cmp(&removed) {
-                std::cmp::Ordering::Greater => Some(owner - 1),
-                std::cmp::Ordering::Equal => None,
-                std::cmp::Ordering::Less => Some(owner),
-            };
-        }
         let landed = self.prev_tab.min(self.tabs.len() - 1);
         self.active_tab = landed;
         self.live_tab = landed;
@@ -472,22 +500,6 @@ impl Chat {
             self.deferred_host_session = Some(id);
             self.bind_session_for(owner);
         }
-    }
-
-    /// Whether `tab` is the tab that owns a live turn right now (gh #670).
-    ///
-    /// A shared ownership predicate for tab close, switch, fork/clone/jump,
-    /// `/resume` and `/tree` branch replay: the interface-wide `turn_running`
-    /// flag says *some* tab is busy, not that this one is.
-    pub(crate) fn tab_owns_turn(&self, tab: usize) -> bool {
-        self.tabs.get(tab).is_some_and(|row| row.running)
-            || (self.turn_running && self.turn_tab.is_none_or(|owner| owner == tab))
-    }
-
-    /// Whether `tab` may navigate away from its current session now: every tab
-    /// except one that owns the running turn (gh #670, gh #678).
-    pub(crate) fn can_switch_tab(&self, tab: usize) -> bool {
-        !self.tab_owns_turn(tab)
     }
 
     /// Enter a tab's session: replay the host's records, restore the
@@ -647,14 +659,24 @@ impl Chat {
                     // would be invisible and unrecoverable. That is the same
                     // destructive question as closing the active tab, so it
                     // takes the same narrow refusal.
-                    let runs = self.tabs.get(index).is_some_and(|tab| tab.running);
-                    if runs {
-                        self.toast(
-                            "that tab's turn is still running; switch to it and press Ctrl+C first"
-                                .to_string(),
-                        );
+                    let work = self.tabs.get(index).and_then(|tab| self.tab_work(tab.id));
+                    if let Some(work) = work {
+                        let text = match work {
+                            crate::chat_tab_ids::TabWork::Turn => {
+                                "that tab's turn is still running; switch to it and press Ctrl+C first"
+                            }
+                            crate::chat_tab_ids::TabWork::Compaction => {
+                                "that tab is compacting; wait until it finishes"
+                            }
+                            crate::chat_tab_ids::TabWork::BranchSummary => {
+                                "that tab is summarizing a branch; wait until it finishes"
+                            }
+                            crate::chat_tab_ids::TabWork::Command => {
+                                "that tab's command is still running; Esc cancels it"
+                            }
+                        };
+                        self.toast(text.to_string());
                     } else if self.tabs.len() > 1 {
-                        let owner = self.turn_tab;
                         self.tabs.remove(index);
                         if index < self.active_tab {
                             self.active_tab -= 1;
@@ -662,16 +684,6 @@ impl Chat {
                         // The live state is the visible tab's outside
                         // `with_tab_state`; keep the two in step (gh #635).
                         self.live_tab = self.active_tab;
-                        // The removed row shifts every index after it; the
-                        // turn's owner index must move with it or a later
-                        // routed event lands on the wrong tab (gh #462).
-                        if let Some(owner) = owner {
-                            self.turn_tab = match owner.cmp(&index) {
-                                std::cmp::Ordering::Greater => Some(owner - 1),
-                                std::cmp::Ordering::Equal => None,
-                                std::cmp::Ordering::Less => Some(owner),
-                            };
-                        }
                         if index < self.prev_tab || self.prev_tab >= self.tabs.len() {
                             self.prev_tab = self.prev_tab.min(self.tabs.len() - 1);
                         }
@@ -788,7 +800,9 @@ impl Chat {
             self.resolve_tab_title(&id)
                 .unwrap_or_else(|| "untitled".to_string())
         };
+        let tab_id = self.new_tab_id();
         self.tabs = vec![SessionTab {
+            id: tab_id,
             session_id: id,
             title,
             editor: String::new(),
@@ -847,9 +861,13 @@ impl Chat {
         let Some(owner) = self.turn_tab.take() else {
             return;
         };
-        if let Some(tab) = self.tabs.get_mut(owner) {
+        let visible = self.visible_tab();
+        let Some(index) = self.tab_index(owner) else {
+            return;
+        };
+        if let Some(tab) = self.tabs.get_mut(index) {
             tab.running = false;
-            if owner != self.active_tab {
+            if owner != visible {
                 tab.unread = true;
             }
         }
@@ -919,7 +937,10 @@ impl Chat {
     /// refusal than a silent one. Switching to the owning tab makes it
     /// cancellable again, which is the discoverable answer.
     pub(crate) fn cancellable_turn_visible(&self) -> bool {
-        self.turn_running && self.turn_tab.is_none_or(|owner| owner == self.active_tab)
+        self.turn_running
+            && self
+                .turn_tab
+                .is_none_or(|owner| owner == self.visible_tab())
     }
 }
 
@@ -949,7 +970,38 @@ impl Chat {
     /// Which tab owns the running turn, if one is running (gh #462).
     #[doc(hidden)]
     pub fn turn_tab_index(&self) -> Option<usize> {
-        self.turn_tab
+        self.turn_tab.and_then(|id| self.tab_index(id))
+    }
+
+    /// One tab's identity, by bar position (gh #726): a test seam for the
+    /// places that build an owned object directly (a `ShellRun`).
+    #[doc(hidden)]
+    pub fn tab_id_at(&self, index: usize) -> Option<crate::chat_tab_ids::TabId> {
+        self.tabs.get(index).map(|tab| tab.id)
+    }
+
+    /// Close a tab through the `×` gesture (gh #726): the test seam for the
+    /// refusal text a mouse close produces.
+    #[doc(hidden)]
+    pub fn click_tab_close(&mut self, index: usize) {
+        let _ = self.tab_gesture(TabHit::Close(index));
+    }
+
+    /// End the running turn and drain its owner's pending queue the way
+    /// `TurnState::reap` does (gh #726), capturing the owner before the turn
+    /// flags clear. A test seam for the cross-crate regression row that has no
+    /// `TurnState`.
+    #[doc(hidden)]
+    pub fn end_turn_for_test(&mut self) {
+        let owner = self.turn_tab.unwrap_or(self.visible_tab());
+        self.settle_turn_tab();
+        self.turn_running = false;
+        if let Some(next) = self
+            .with_tab_state(owner, |chat| chat.take_next_pending())
+            .flatten()
+        {
+            self.submit_for(owner, next);
+        }
     }
 
     /// Whether a turn is running at all.
@@ -1037,8 +1089,8 @@ impl Chat {
     /// exactly what `TurnState::reap` does.
     #[doc(hidden)]
     pub fn fold_owned_turn_for_test(&mut self, usage: &lca_protocol::Usage) {
-        let owner = self.turn_tab.unwrap_or(self.active_tab);
-        self.with_tab_state(owner, |chat| chat.fold_turn_usage(usage));
+        let owner = self.turn_tab.unwrap_or(self.visible_tab());
+        let _ = self.with_tab_state(owner, |chat| chat.fold_turn_usage(usage));
     }
 
     /// Land a deferred host switch, as `reap` does (gh #635).

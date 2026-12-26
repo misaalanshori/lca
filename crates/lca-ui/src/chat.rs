@@ -69,8 +69,9 @@ pub struct PendingMessage {
 pub(crate) struct Submitted {
     /// The prompt text.
     pub(crate) text: String,
-    /// The tab whose session this turn belongs to.
-    pub(crate) tab: usize,
+    /// The tab whose session this turn belongs to (gh #726: its id, not a bar
+    /// position).
+    pub(crate) tab: crate::chat_tab_ids::TabId,
 }
 
 /// The running turn, as the tab that owns it may name it (gh #635).
@@ -187,10 +188,10 @@ pub struct Chat {
     pub turn_running: bool,
     /// Which tab the running turn belongs to (gh #462). A turn is started by
     /// the tab that submitted it, so this is set in `begin_turn` from
-    /// [`Self::live_tab`]; it is what routes the stream into the right
+    /// [`Self::live_tab_id`]; it is what routes the stream into the right
     /// transcript once the reader has switched away, and what every per-turn
-    /// object is keyed by (gh #635).
-    pub(crate) turn_tab: Option<usize>,
+    /// object is keyed by (gh #635). An id, not a position, since gh #726.
+    pub(crate) turn_tab: Option<crate::chat_tab_ids::TabId>,
     /// A session id the host must be switched to once the running turn settles
     /// (gh #462).
     ///
@@ -213,8 +214,9 @@ pub struct Chat {
     pub(crate) terminal_handoff: bool,
     /// The tab that started the compaction (gh #635). Its summary card and its
     /// queue flush land on that tab: Session 0's summary used to be painted into
-    /// whichever transcript the reader was looking at.
-    pub(crate) compacting_tab: Option<usize>,
+    /// whichever transcript the reader was looking at. An id, not a position,
+    /// since gh #726.
+    pub(crate) compacting_tab: Option<crate::chat_tab_ids::TabId>,
     /// Gh #601: whether a branch summary is running. Its own flag rather than
     /// reusing `compacting`, because the separator paints a different state for
     /// each (and the queue flush a compaction owes is not a summary's).
@@ -227,7 +229,7 @@ pub struct Chat {
     /// after the navigation point (found in a real pane: the first cut of this
     /// code branched immediately and every summary then failed with
     /// `nothing to summarize`).
-    pub(crate) branch_summary_target: Option<String>,
+    pub(crate) branch_summary_target: Option<(crate::chat_tab_ids::TabId, String)>,
     /// Gh #496: whether the *current* compaction already left its transcript
     /// marker, so a duplicate `CompactionEnded` (a retried attempt) does not
     /// append a second row for one compaction. Cleared by `CompactionStarted`,
@@ -240,16 +242,6 @@ pub struct Chat {
     /// the completion notice arrives. A `Vec` so two rapid approvals cannot
     /// silently overwrite each other.
     pub(crate) pending_installs: Vec<(String, String)>,
-    /// Messages parked while a compaction runs (gh #401, pi's
-    /// `compactionQueuedMessages`): a compaction is a model round-trip that
-    /// owns the session, so a submit during it cannot start a turn - but
-    /// refusing the text loses what the user typed. They flush through
-    /// [`Self::flush_compaction_queue`] when it ends.
-    ///
-    /// Kept apart from the tab's `pending` so the dock can say *why* a
-    /// message is waiting, but every clear/restore path treats the two as
-    /// one queue (pi's `getAllQueuedMessages`).
-    pub compaction_queued: Vec<PendingMessage>,
     /// How queued follow-ups flush at turn end (gh #76): `OneAtATime`
     /// pops one per turn end (historical); `All` flushes every pending
     /// follow-up as one joined submission. Set from `queue.follow_up_mode`.
@@ -362,6 +354,9 @@ pub struct Chat {
     pub(crate) last_scroll: u16,
     /// The session tabs (gh #209): one per open conversation.
     pub(crate) tabs: Vec<crate::chat_tabs::SessionTab>,
+    /// The next tab number to mint (gh #726): starts at 1, never reused in a
+    /// run.
+    pub(crate) next_tab_id: u64,
     /// The active tab's index.
     pub(crate) active_tab: usize,
     /// The tab whose **live state** is on this struct right now (gh #635).
@@ -458,9 +453,10 @@ pub struct Chat {
     /// opened instantly and this fills it when the thread lands.
     pub(crate) model_refresh: Option<std::sync::mpsc::Receiver<Vec<crate::state::ModelRow>>>,
     /// A dialog-capable extension command running off the interface thread
-    /// (gh #224): the owning tab and the channel its plan returns on.
+    /// (gh #224): the owning tab and the channel its plan returns on. The owner
+    /// is an id (gh #726), never a bar position.
     pub(crate) dialog_command: Option<(
-        usize,
+        crate::chat_tab_ids::TabId,
         std::sync::mpsc::Receiver<Vec<lca_protocol::CommandEffect>>,
     )>,
     /// Whether a queue flush stopped because a dialog-capable command was in
@@ -646,7 +642,6 @@ impl Chat {
             compaction_marked: false,
             world,
             pending_installs: Vec::new(),
-            compaction_queued: Vec::new(),
             follow_up_mode: world_follow_up_mode,
             current_steer: None,
             submitted: None,
@@ -674,6 +669,7 @@ impl Chat {
             panel_visible,
             last_scroll: 0,
             tabs: Vec::new(),
+            next_tab_id: 1,
             active_tab: 0,
             live_tab: 0,
             prev_tab: 0,

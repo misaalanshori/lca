@@ -105,8 +105,8 @@ impl Chat {
             command: command.to_string(),
             excluded,
             // Gh #635: the card just opened in the live tab, so that tab owns
-            // the run and its output.
-            tab: self.live_tab,
+            // the run and its output. Gh #726: an id, not a position.
+            tab: self.live_tab_id(),
         });
         self.say(if excluded {
             format!("running `{command}` (excluded from context)")
@@ -149,10 +149,8 @@ impl Chat {
         let Some(tab) = self.shell.as_ref().map(|run| run.tab) else {
             return false;
         };
-        if tab == self.active_tab {
-            return self.poll_shell_here();
-        }
         self.with_tab_state(tab, |chat| chat.poll_shell_here())
+            .unwrap_or(false)
     }
 
     /// Drain the running shell into the **live** state (gh #635 split).

@@ -285,3 +285,79 @@ fn cycling_the_model_in_the_visible_tab_records_the_change_in_the_visible_tabs_s
     session.send(&["/exit", "Enter"]);
     wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(20));
 }
+
+// Verifies: gh #726 - a prompt typed in tab 1 while tab 0 compacts runs in
+// tab 1's own session: its user record and answer land in tab 1's log, never
+// in tab 0's conversation, and tab 1 answers while the compaction is in flight.
+#[cfg(unix)]
+#[test]
+fn a_prompt_beside_a_compaction_goes_to_its_own_session() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        // Seed the conversation tab 0 will compact.
+        Reply::Sse(sse_text_with_usage("seed answer", 10, 0)),
+        // The compaction's slow summary: tab 1's prompt must not wait for it.
+        Reply::SseAfter(2500, sse_text("slow compaction summary")),
+        // The prompt typed in tab 1.
+        Reply::Sse(sse_text_with_usage("answer in tab two", 10, 0)),
+    ]));
+    let sandbox = sandbox("tab-ownership-726-compaction");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    let session = Tmux::new("tab-ownership-726-compaction");
+    session.spawn(&sandbox, Some(&mock), true, &[], &["--yolo"]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(45),
+    );
+    session.wait_for_input_ready(std::time::Duration::from_secs(20));
+
+    session.send(&["seed turn", "Enter"]);
+    session.wait_for("seed answer", std::time::Duration::from_secs(45));
+    session.wait_settled_for("done", std::time::Duration::from_secs(25));
+    // Second tab exists for the prompt, then back to tab 0 to compact there.
+    session.send(&["C-t"]);
+    let _ = session.wait_settled_for("untitled", std::time::Duration::from_secs(10));
+    session.send(&["M-1"]);
+    let _ = session.wait_until_painted(std::time::Duration::from_secs(5));
+    let before = mock.request_count();
+    session.send(&["/compact", "Enter"]);
+    // Wait until the summarization request reached the mock (it has taken the
+    // slow reply), then prompt in tab 1 while it is in flight.
+    poll_until(std::time::Duration::from_secs(20), || {
+        (mock.request_count() > before).then_some(())
+    });
+    session.send(&["M-2"]);
+    let _ = session.wait_until_painted(std::time::Duration::from_secs(5));
+    session.send(&["prompt in tab two", "Enter"]);
+    let pane = session.wait_for("answer in tab two", std::time::Duration::from_secs(45));
+    assert!(
+        pane.contains("answer in tab two"),
+        "tab 1 answered its own prompt:\n{pane}"
+    );
+    // Tab 0's folded compaction card lands in tab 0.
+    session.send(&["M-1"]);
+    session.wait_for("[compaction]", std::time::Duration::from_secs(30));
+
+    let (prompt_log, prompt_text) = poll_until(std::time::Duration::from_secs(20), || {
+        session_log_for(&sandbox.state_dir(), "prompt in tab two")
+    });
+    let (owner_log, owner_text) = poll_until(std::time::Duration::from_secs(20), || {
+        session_log_for(&sandbox.state_dir(), "seed turn")
+    });
+    assert_ne!(prompt_log, owner_log, "two distinct session logs");
+    assert!(
+        prompt_text.contains("answer in tab two"),
+        "tab 1's log carries its own prompt and answer:\n{prompt_text}"
+    );
+    assert!(
+        !owner_text.contains("prompt in tab two"),
+        "tab 0's log must never carry the prompt typed in tab 1:\n{owner_text}"
+    );
+
+    session.send(&["/exit", "Enter"]);
+    wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(20));
+}

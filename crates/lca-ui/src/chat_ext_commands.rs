@@ -76,7 +76,8 @@ impl Chat {
                 });
             match spawned {
                 Ok(_) => {
-                    self.dialog_command = Some((self.active_tab, rx));
+                    // Gh #726: the tab that invoked the command, by id.
+                    self.dialog_command = Some((self.live_tab_id(), rx));
                     return Action::Continue;
                 }
                 Err(_) => {
@@ -89,6 +90,12 @@ impl Chat {
         }
         let effects =
             lca_tools::without_dialogs(|| (self.world.options.invoke_command)(name, argument));
+        // Gh #726: the host has set its compaction state to `Running` before
+        // returning, so the owner is this tab at this moment - including a
+        // `/compact` dispatched from a hidden tab's queue.
+        if name == "compact" {
+            let _ = self.poll_compact();
+        }
         self.run_command_effects(effects)
     }
 
@@ -105,24 +112,40 @@ impl Chat {
         match rx.try_recv() {
             Ok(effects) => {
                 self.dialog_command = None;
-                let tab = tab.min(self.tabs_len().saturating_sub(1));
-                self.with_tab_state(tab, |chat| {
+                if self.tab_index(tab).is_none() {
+                    // Gh #726: the owning tab is gone, so the result is dropped
+                    // and never applied to a neighbouring tab.
+                    self.toast(
+                        "a command finished after its tab was closed; its result was dropped"
+                            .to_string(),
+                    );
+                    self.resume_parked_queue(tab);
+                    return true;
+                }
+                let _ = self.with_tab_state(tab, |chat| {
                     let _ = chat.run_command_effects(effects);
                 });
-                self.resume_parked_queue();
+                self.resume_parked_queue(tab);
                 true
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => false,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.dialog_command = None;
-                self.resume_parked_queue();
+                if self.tab_index(tab).is_none() {
+                    self.toast(
+                        "a command finished after its tab was closed; its result was dropped"
+                            .to_string(),
+                    );
+                }
+                self.resume_parked_queue(tab);
                 true
             }
         }
     }
 
-    /// Resume a queue a dialog-capable command parked (gh #224).
-    fn resume_parked_queue(&mut self) {
+    /// Resume a queue a dialog-capable command parked (gh #224, gh #726): the
+    /// parked queue belongs to the command's tab, not to whatever tab is visible.
+    fn resume_parked_queue(&mut self, owner: crate::chat_tab_ids::TabId) {
         if !self.queue_parked_for_command {
             return;
         }
@@ -130,15 +153,18 @@ impl Chat {
         if self.dialog_command.is_some() || self.turn_running || self.has_submitted() {
             return;
         }
-        if !self.compaction_queued.is_empty() {
-            let _ = self.flush_compaction_queue();
-            return;
-        }
-        if !self.pending.is_empty() {
-            let owner = self.active_tab;
-            if let Some(next) = self.with_tab_state(owner, |chat| chat.take_next_pending()) {
-                self.submit_for(owner, next);
+        let next = self.with_tab_state(owner, |chat| {
+            if !chat.compaction_queued.is_empty() {
+                let _ = chat.flush_compaction_queue();
+                return None;
             }
+            if !chat.pending.is_empty() {
+                return chat.take_next_pending();
+            }
+            None
+        });
+        if let Some(Some(next)) = next {
+            self.submit_for(owner, next);
         }
     }
 

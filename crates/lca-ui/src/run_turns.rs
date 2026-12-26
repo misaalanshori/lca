@@ -118,11 +118,13 @@ impl TurnState {
         // Gh #462: the flag is read on the tab that owns the turn, beside the
         // transcript that painted the line - a background turn's settle must not
         // consult, or silence, the visible tab's.
-        let owner = chat.turn_tab.unwrap_or(chat.active_tab);
+        let owner = chat.turn_tab.unwrap_or(chat.visible_tab());
         if let Some(error) = &outcome.error {
-            let painted = chat.with_tab_state(owner, |chat| chat.turn_error_painted);
+            let painted = chat
+                .with_tab_state(owner, |chat| chat.turn_error_painted)
+                .unwrap_or(true);
             if !painted {
-                chat.with_tab_state(owner, |chat| {
+                let _ = chat.with_tab_state(owner, |chat| {
                     chat.say(crate::state::sanitize_text(error));
                 });
             }
@@ -141,17 +143,20 @@ impl TurnState {
             chat.toast(crate::state::sanitize_text(&report));
         }
         // A turn that ends without its `TurnEnded` event still rests the
-        // separator.
-        chat.separator.idle();
+        // separator - on the owning tab (gh #726: resting the visible tab's
+        // separator cleared a compaction row in another tab).
         // Gh #327: once, from core's turn sum - into the tab that ran the
         // turn (gh #462). The session total is per session, so a background
         // turn's spend must land on its own tab, not on whatever the reader is
         // looking at when the worker happens to finish.
-        chat.with_tab_state(owner, |chat| chat.fold_turn_usage(&outcome.usage));
+        let _ = chat.with_tab_state(owner, |chat| {
+            chat.separator.idle();
+            chat.fold_turn_usage(&outcome.usage);
+        });
         // Gh #590: the turn's paint flag is spent; the next `begin_turn` clears
         // it again. Clearing here as well keeps a settled interface from reading
         // a finished turn's flag as if it belonged to whatever runs next.
-        chat.with_tab_state(owner, |chat| chat.turn_error_painted = false);
+        let _ = chat.with_tab_state(owner, |chat| chat.turn_error_painted = false);
         // Gh #213: the resting badge follows the outcome (read before
         // the aborted branch below overwrites it for cancels).
         self.last_ok = Some(outcome.error.is_none());
@@ -168,7 +173,7 @@ impl TurnState {
         // Gh #194: a live stream guard queues its reminder as a follow-up in
         // the turn's shared queue; salvage it onto the owner's pending list
         // before the queue is dropped, so the next turn carries it.
-        chat.with_tab_state(owner, |chat| {
+        let _ = chat.with_tab_state(owner, |chat| {
             chat.salvage_follow_ups();
         });
         chat.clear_steer();
@@ -195,18 +200,24 @@ impl TurnState {
             // completed/failed one may be in a background tab, so queue the
             // opt-in completion notification for this settle.
             self.completion = Some(crate::ambient::classify_completion(&outcome));
-            if let Some(next) = chat.with_tab_state(owner, |chat| chat.take_next_pending()) {
+            if let Some(next) = chat
+                .with_tab_state(owner, |chat| chat.take_next_pending())
+                .flatten()
+            {
                 // The owner's own queue starts its own next turn, even when
                 // another tab is visible: `start` binds the host to that tab's
                 // session.
                 chat.submit_for(owner, next);
-            } else if owner != chat.active_tab {
+            } else if owner != chat.visible_tab() {
                 // Nothing left for the owner. The visible tab may have queued
                 // text of its own while the worker was busy (a submit in Tab 1
                 // while Tab 0 ran); with the worker now free it starts *its*
                 // turn, which is what "queued until the turn ends" promised it.
-                let visible = chat.active_tab;
-                if let Some(next) = chat.with_tab_state(visible, |chat| chat.take_next_pending()) {
+                let visible = chat.visible_tab();
+                if let Some(next) = chat
+                    .with_tab_state(visible, |chat| chat.take_next_pending())
+                    .flatten()
+                {
                     chat.submit_for(visible, next);
                 }
             }
@@ -228,15 +239,19 @@ impl TurnState {
         // start; that cell follows the visible tab for the reader's benefit, so
         // without this line a follow-up drained for a background tab would write
         // its records into the visible tab's log.
-        let owner = submitted.tab.min(chat.tabs_len().saturating_sub(1));
+        // Gh #726: the owner is a tab id; a prompt for a closed tab is dropped.
+        let owner = submitted.tab;
+        let Some(owner_index) = chat.tab_index(owner) else {
+            return false;
+        };
         let session_id = chat
             .tabs
-            .get(owner)
+            .get(owner_index)
             .map(|tab| tab.session_id.clone())
             .unwrap_or_default();
         let fleet = chat
             .tabs
-            .get(owner)
+            .get(owner_index)
             .map(|tab| tab.fleet.clone())
             .unwrap_or_else(crate::chat_tabs::new_fleet);
         if !chat.bind_session_for(owner) {
@@ -263,7 +278,7 @@ impl TurnState {
         };
         // Gh #635: the turn's live state is the **owner's**, so a background
         // tab's turn paints its own separator and transcript.
-        chat.with_tab_state(owner, |chat| chat.begin_turn(steer));
+        let _ = chat.with_tab_state(owner, |chat| chat.begin_turn(steer));
         // Gh #369: arming happens in `sync_program_status`, from the same
         // `WorkKind` the badge uses; nothing to do here.
         self.completion = None;

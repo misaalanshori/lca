@@ -277,7 +277,7 @@ impl Chat {
             };
         }
         if self.keybindings.matches(data, "app.message.followUp")
-            && (self.turn_running || self.compacting)
+            && (self.turn_running || self.tab_is_compacting(self.live_tab_id()))
         {
             // Queue a follow-up for turn end (ADR-0038) - unless it is a
             // slash command, which dispatches as a command, never as
@@ -295,7 +295,7 @@ impl Chat {
                 }
                 return self.dispatch_command(text.trim());
             }
-            if self.compacting && !self.turn_running {
+            if self.tab_is_compacting(self.live_tab_id()) {
                 self.queue_for_compaction(text, lca_protocol::SubmitMode::FollowUp);
                 return Action::Continue;
             }
@@ -354,7 +354,8 @@ impl Chat {
         // session, so a submit during it parks in the compaction queue
         // and flushes when it ends. Extension commands above still run
         // immediately, which is pi's rule and keeps `/...` responsive.
-        if self.compacting && !self.turn_running {
+        // Gh #726: only the compacting tab waits - another tab's prompt goes on.
+        if self.tab_is_compacting(self.live_tab_id()) {
             self.queue_for_compaction(text, mode);
             return Action::Continue;
         }

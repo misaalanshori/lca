@@ -181,6 +181,29 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Work belongs to the tab that started it** (gh #726). Each open tab gets
+  a number that survives a close to its left and a session change, and every
+  stored owner names it instead of a bar position or the interface-wide
+  `compacting` flag: a prompt typed in one tab while another tab compacts
+  starts its own turn in its own conversation, the compaction queue is per
+  tab, and a queued `/compact` (with the prompt behind it) stays in the tab
+  it was typed in. Closing or changing the session of a tab whose turn,
+  compaction, branch summary or `!` command is running is refused with the
+  same wording; closing a tab to the left keeps the summary, `!` output and
+  dialog command result in their owner; a branch summary lands in the tab
+  that asked for it; a dialog command whose tab closed is dropped with a
+  toast. Pinned by
+  `a_prompt_typed_beside_another_tabs_compaction_stays_in_its_own_tab`,
+  `a_prompt_in_another_tab_does_not_join_a_compacting_tabs_conversation`,
+  `a_prompt_typed_in_the_compacting_tab_waits_for_it`,
+  `closing_a_tab_keeps_the_compaction_owner`,
+  `a_compacting_tab_does_not_close_or_change_its_session`,
+  `a_queued_compact_belongs_to_the_tab_it_was_typed_in`,
+  `a_shell_run_keeps_its_tab_when_another_tab_closes`,
+  `a_dialog_command_whose_tab_closed_changes_no_other_tab`,
+  `a_branch_summary_lands_on_the_tab_that_started_it`, and the real-tmux
+  `a_prompt_beside_a_compaction_goes_to_its_own_session`; docs:
+  `docs/usage.md`.
 - **Anthropic offers current Claude models, adaptive thinking, and live
   `/v1/models`** (gh #732). The four retired Claude 3 rows are replaced by the
   current Opus/Sonnet/Fable/Haiku table with Claude Opus 5.6 first and Claude

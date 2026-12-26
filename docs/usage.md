@@ -574,7 +574,8 @@ lines. Stopping the turn with `Esc` puts the whole queue back in the
 editor, ahead of anything you typed meanwhile, so nothing is lost and
 nothing is sent without you. `Alt+Up` does the same on demand while
 the turn keeps running. Typing during `/compact` queues the message
-for the moment compaction finishes instead of being refused.
+in that tab for the moment compaction finishes instead of being refused;
+other tabs go on as usual.
 
 ## Stream guards (TTSR)
 
@@ -734,7 +735,8 @@ handed over, because there is no interface holding one.
 keeps its own session, its own draft, and its own place in the scroll.
 `Alt+1`..`Alt+9` jump straight to a tab, `Ctrl+Tab`/`Shift+Ctrl+Tab`
 cycle, and `Ctrl+W` closes one (the session stays on disk; only the
-unsent draft goes).
+unsent draft goes). A tab whose turn, compaction, branch summary or `!`
+command is running does not close.
 
 **An open panel or dialog belongs to the tab you opened it in.** Switching
 away closes it — `/extensions`, the install prompt, `/mcp`, `/settings`, `/model`,

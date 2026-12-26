@@ -302,6 +302,7 @@ const PER_TAB_FIELDS: &[&str] = &[
     "turn_usage",
     "usage",
     "turn_error_painted",
+    "compaction_queued",
 ];
 
 // Verifies: gh #635 slice 2 - **the live tab's state lives on the tab.**

@@ -194,7 +194,9 @@ fn a_background_refresh_cannot_retarget_a_pending_delete() {
 fn deleting_the_live_session_is_refused_and_names_why() {
     let (mut chat, deleted) = resume_chat(&[("a", "alpha"), ("b", "beta")], "a");
     // A second tab holds "b" while "a" is the visible one.
+    let tab_id = chat.new_tab_id();
     chat.tabs.push(crate::chat_tabs::SessionTab {
+        id: tab_id,
         session_id: "b".to_string(),
         title: "beta".to_string(),
         editor: String::new(),

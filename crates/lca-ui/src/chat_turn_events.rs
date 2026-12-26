@@ -36,7 +36,7 @@ impl Chat {
     /// Split out of [`Chat::on_turn_event`] because that function decides
     /// *whose* state this is and this one decides what it does - the two
     /// questions a background turn made separable.
-    pub(crate) fn apply_turn_event(&mut self, event: TurnEvent, owner: usize) {
+    pub(crate) fn apply_turn_event(&mut self, event: TurnEvent, owner: crate::chat_tab_ids::TabId) {
         match event {
             // Reconstruction events for headless/rpc; rendered elsewhere.
             TurnEvent::TurnStarted => {
@@ -321,7 +321,11 @@ impl Chat {
                 // The tab's title resolves from its own session, which is the
                 // tab the turn ran in (gh #209/#462); one shared refresh rule
                 // (gh #671).
-                if let Some(id) = self.tabs.get(owner).map(|tab| tab.session_id.clone()) {
+                if let Some(id) = self
+                    .tab_index(owner)
+                    .and_then(|index| self.tabs.get(index))
+                    .map(|tab| tab.session_id.clone())
+                {
                     self.refresh_tab_title(&id);
                 }
                 // pi clears the indicator on stop; the transcript's error

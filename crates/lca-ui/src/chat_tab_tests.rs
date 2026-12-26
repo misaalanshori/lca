@@ -489,7 +489,7 @@ fn an_idle_background_tab_closes_mid_turn() {
     assert!(chat.turn_running, "the turn on the surviving tab runs on");
     assert_eq!(chat.active_tab, 0, "the surviving tab is now index 0");
     assert_eq!(
-        chat.turn_tab,
+        chat.turn_tab_index(),
         Some(0),
         "the turn's owner index moved with the row it was on"
     );
@@ -533,8 +533,8 @@ fn a_background_turns_cost_stays_off_the_visible_tabs_footer() {
     };
     chat.on_turn_event(lca_protocol::TurnEvent::Usage(spend.clone()));
     // Settle the turn while tab 0 is the owner, the way `reap` does.
-    let owner = chat.turn_tab.unwrap_or(chat.active_tab);
-    chat.with_tab_state(owner, |chat| chat.fold_turn_usage(&spend));
+    let owner = chat.turn_tab.unwrap_or(chat.visible_tab());
+    let _ = chat.with_tab_state(owner, |chat| chat.fold_turn_usage(&spend));
     chat.settle_turn_tab();
     // Tab 0 now shows its own spend.
     assert!(
@@ -695,7 +695,7 @@ fn tab_zero_running_tab_one_visible() -> Chat {
     chat.handle_key("\x14"); // two tabs, active = 1
     chat.select_tab(0);
     chat.begin_turn(lca_protocol::steer_queue());
-    assert_eq!(chat.turn_tab, Some(0), "tab 0 owns the turn");
+    assert_eq!(chat.turn_tab_index(), Some(0), "tab 0 owns the turn");
     chat.select_tab(1);
     assert_eq!(chat.active_tab, 1);
     chat
@@ -721,7 +721,11 @@ fn submitting_in_one_tab_never_steers_another_tab() {
         vec!["text for tab one".to_string()],
         "it waits in the submitting tab's own queue"
     );
-    assert_eq!(chat.turn_tab, Some(0), "and the turn is still Tab 0's");
+    assert_eq!(
+        chat.turn_tab_index(),
+        Some(0),
+        "and the turn is still Tab 0's"
+    );
 }
 
 // Verifies: gh #635 - the positive direction, so the row above cannot pass by

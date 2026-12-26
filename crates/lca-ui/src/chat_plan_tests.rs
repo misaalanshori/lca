@@ -285,17 +285,17 @@ fn a_plan_with_no_recognisable_steps_says_why() {
     chat.world.options.hooks.plan_mode.set_enabled(true);
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::TextDelta(
             "Plan:\nThis is prose, not a step\n1. a late step".to_string(),
         ),
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     let said = chat.last_notice().unwrap_or_default();
     assert!(said.contains("line 2"), "names the line: {said:?}");
@@ -315,27 +315,27 @@ fn done_n_flips_exactly_that_row_and_the_badge_counts_it() {
     chat.world.options.hooks.plan_mode.set_enabled(true);
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::TextDelta("Plan:\n1. read\n2. edit\n3. test".to_string()),
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::TextDelta("step two [DONE:2]".to_string()),
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     let bare = strip_terminal_sequences(&chat.viewport(80, 24, 0).join("\n"));
     assert!(bare.contains("• read"), "row one current: {bare:?}");
@@ -351,15 +351,15 @@ fn done_n_flips_exactly_that_row_and_the_badge_counts_it() {
     // Twice: still one done row, no notice.
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::TextDelta("[DONE:2]".to_string()),
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     assert_eq!(
         chat.world.options.hooks.plan_mode.snapshot().progress(),
@@ -370,11 +370,11 @@ fn done_n_flips_exactly_that_row_and_the_badge_counts_it() {
     // the previous plan and reset the done row.
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     assert_eq!(
         chat.world.options.hooks.plan_mode.snapshot().progress(),
@@ -385,15 +385,15 @@ fn done_n_flips_exactly_that_row_and_the_badge_counts_it() {
     // Out of range: a notice, nothing flips.
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageStarted { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::TextDelta("[DONE:9]".to_string()),
-        0,
+        chat.tabs[0].id,
     );
     chat.apply_turn_event(
         lca_protocol::TurnEvent::MessageEnded { role: "assistant" },
-        0,
+        chat.tabs[0].id,
     );
     let said = chat.last_notice().unwrap_or_default();
     assert!(said.contains('9') && said.contains('3'), "{said:?}");

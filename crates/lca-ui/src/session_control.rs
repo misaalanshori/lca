@@ -28,14 +28,15 @@ pub(crate) fn drain(chat: &mut Chat, turns: &mut TurnState) -> bool {
             }
             SessionControlAction::SubmitPromptFor { session_id, text } => {
                 let target = if chat.visible_session_id().as_deref() == Some(session_id.as_str()) {
-                    Some(chat.active_tab)
+                    Some(chat.visible_tab())
                 } else {
                     chat.tabs
                         .iter()
-                        .position(|tab| tab.session_id == session_id)
+                        .find(|tab| tab.session_id == session_id)
+                        .map(|tab| tab.id)
                 };
                 if let Some(tab) = target {
-                    chat.with_tab_state(tab, |chat| {
+                    let _ = chat.with_tab_state(tab, |chat| {
                         let _ = chat.control_submit_prompt(text);
                     });
                 }
@@ -52,7 +53,8 @@ pub(crate) fn drain(chat: &mut Chat, turns: &mut TurnState) -> bool {
             SessionControlAction::AbortTurnFor { session_id } => {
                 let owner_session = chat
                     .turn_tab
-                    .and_then(|owner| chat.tabs.get(owner))
+                    .and_then(|owner| chat.tab_index(owner))
+                    .and_then(|index| chat.tabs.get(index))
                     .map(|tab| tab.session_id.as_str());
                 if chat.turn_running && owner_session == Some(session_id.as_str()) {
                     turns.aborted = true;
