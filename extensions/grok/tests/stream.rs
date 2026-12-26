@@ -153,3 +153,58 @@ fn a_401_refreshes_and_retries_the_request() {
         "the retried stream produced text"
     );
 }
+
+// Verifies: gh #731 - a request that replays a past tool call sends its
+// arguments as a JSON string, and the mock (which refuses a non-string) accepts
+// the turn.
+#[test]
+fn a_turn_after_a_tool_call_is_accepted() {
+    let mock = mock_server();
+    let cap = live_cap(&mock, "replay");
+    use lca_protocol::{ChatMessage, CompletionRequest, MessageRole, ToolCall, ToolSpec};
+    let request = CompletionRequest {
+        messages: vec![
+            ChatMessage::text(MessageRole::User, "read it"),
+            ChatMessage {
+                role: MessageRole::Assistant,
+                content: Vec::new(),
+                tool_calls: vec![ToolCall {
+                    call_id: "call-1".to_string(),
+                    name: "read".to_string(),
+                    arguments: r#"{"path":"a.txt"}"#.to_string(),
+                    parent_call_id: None,
+                }],
+                tool_call_id: None,
+                usage: None,
+                extras: Default::default(),
+            },
+            ChatMessage::tool_result("call-1", "file contents"),
+        ],
+        tools: vec![ToolSpec {
+            name: "read".to_string(),
+            description: "read".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+            output_schema: None,
+            exposure: lca_protocol::ToolExposure::Direct,
+            namespace: None,
+            annotations: None,
+            extras: Default::default(),
+        }],
+        model: "grok-4.20".to_string(),
+        stable_prefix: 0,
+        extras: Default::default(),
+    };
+    let mut events = Vec::new();
+    grok::run_provider_stream(cap.as_ref(), &request, &mut |event| {
+        events.push(event);
+        true
+    })
+    .expect("a turn after a tool call is accepted");
+    let calls = mock.requests_of("/v1/responses");
+    assert_eq!(calls.len(), 1, "one responses call: {calls:?}");
+    assert!(
+        calls[0].contains(r#""arguments":"{\"path\":\"a.txt\"}""#),
+        "past tool-call arguments are a JSON string: {}",
+        calls[0]
+    );
+}

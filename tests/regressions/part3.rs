@@ -1020,3 +1020,8 @@ mod approved_host_is_reachable;
 // server, and leaves the bridge usable for the next call.
 #[path = "730-cancel-reaches-mcp.rs"]
 mod cancel_reaches_mcp;
+
+// Gh #731: Responses `function_call.arguments` is a JSON string, and invalid
+// arguments go back unchanged rather than as `{}`.
+#[path = "731-responses-arguments-are-a-string.rs"]
+mod responses_arguments_are_a_string;

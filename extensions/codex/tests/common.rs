@@ -72,17 +72,41 @@ pub fn mock_server() -> Mock {
             recorded
                 .lock()
                 .expect("requests")
-                .push((path.clone(), headers, body));
+                .push((path.clone(), headers, body.clone()));
 
-            let mut scripted = script.lock().expect("script");
-            let hit = scripted
-                .iter()
-                .position(|(needle, _, _)| path.contains(needle))
-                .map(|index| scripted.remove(index));
-            drop(scripted);
-            let (status, forced) = match hit {
-                Some((_, status, payload)) => (status, payload),
-                None => (200, None),
+            // Gh #731: the API defines `function_call.arguments` as a JSON
+            // string. Refuse a past call whose arguments arrived as an object
+            // before any scripted answer, so every stream test checks the shape.
+            let refusal = if path.contains("/responses") {
+                serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|body| body.get("input").and_then(|input| input.as_array()).cloned())
+                    .and_then(|input| {
+                        input.iter().position(|item| {
+                            item["type"] == "function_call" && !item["arguments"].is_string()
+                        })
+                    })
+                    .map(|index| {
+                        format!(
+                            r#"{{"error":{{"message":"Invalid type for 'input[{index}].arguments': expected a string.","type":"invalid_request_error"}}}}"#
+                        )
+                    })
+            } else {
+                None
+            };
+            let (status, forced) = if let Some(refusal) = refusal {
+                (400, Some(refusal))
+            } else {
+                let mut scripted = script.lock().expect("script");
+                let hit = scripted
+                    .iter()
+                    .position(|(needle, _, _)| path.contains(needle))
+                    .map(|index| scripted.remove(index));
+                drop(scripted);
+                match hit {
+                    Some((_, status, payload)) => (status, payload),
+                    None => (200, None),
+                }
             };
 
             let payload = if path.contains("/codex/responses") || path.contains("/v1/responses") {
@@ -109,6 +133,7 @@ pub fn mock_server() -> Mock {
             let payload = forced.unwrap_or(payload);
             let reason = match status {
                 200 => "OK",
+                400 => "Bad Request",
                 401 => "Unauthorized",
                 404 => "Not Found",
                 _ => "Error",

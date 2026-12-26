@@ -181,6 +181,17 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Codex and Grok get past tool-call arguments as a JSON string** (gh #731).
+  The Responses wire defines `function_call.arguments` as a string holding
+  JSON; LCA sent the parsed object and silently turned invalid JSON into `{}`.
+  It now sends the model's exact text unchanged (empty/whitespace becomes
+  `"{}"`), and the Codex/Grok mock gateways refuse a non-string with HTTP 400
+  so the stream rows guard the shape. Pinned by
+  `a_replayed_tool_call_sends_its_arguments_as_a_json_string`,
+  `empty_arguments_are_sent_as_an_empty_object_in_a_string`,
+  `arguments_that_are_not_json_are_sent_unchanged`, and
+  `a_turn_after_a_tool_call_is_accepted` (codex and grok); docs:
+  `docs/providers/codex.md`, `docs/providers/grok.md`.
 - **Esc stops a running MCP tool call** (gh #730). Cancelling a turn releases
   the waiting call within a second on both stdio and HTTP, sends the server
   `notifications/cancelled` with the request id and the original session/token

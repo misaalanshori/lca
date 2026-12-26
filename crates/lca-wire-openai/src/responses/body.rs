@@ -85,13 +85,20 @@ pub fn build_responses_body(
                     }));
                 }
                 for call in &message.tool_calls {
-                    let args: serde_json::Value = serde_json::from_str(&call.arguments)
-                        .unwrap_or_else(|_| serde_json::json!({}));
+                    // The API takes the arguments as a **string** holding JSON
+                    // (gh #731). The model's own text goes back unchanged, also
+                    // when it is not valid JSON: the tool result behind it says
+                    // why the call was refused.
+                    let arguments = if call.arguments.trim().is_empty() {
+                        "{}"
+                    } else {
+                        call.arguments.as_str()
+                    };
                     input.push(serde_json::json!({
                         "type": "function_call",
                         "call_id": call.call_id,
                         "name": call.name,
-                        "arguments": args,
+                        "arguments": arguments,
                     }));
                 }
             }
