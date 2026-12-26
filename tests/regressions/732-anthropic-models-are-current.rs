@@ -115,6 +115,12 @@ fn the_fallback_table_lists_no_retired_model() {
     );
 }
 
+// Brief-named row for gh #732: the provider offers current models only.
+#[test]
+fn the_anthropic_provider_offers_only_current_models() {
+    the_fallback_table_lists_no_retired_model();
+}
+
 // Verifies: gh #732 §5 - a retired model named explicitly fails with the
 // `/model` hint, is invalid and non-retryable, and does not retry.
 #[test]

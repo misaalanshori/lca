@@ -34,7 +34,9 @@ here? Install first ([installation](installation.md)), then come back.
    back), `Ctrl+S` saves the highlighted one as the default every new
    session starts on.
 5. Type a prompt and press `Enter`. Answers stream as they arrive;
-   `Ctrl+C` cancels the turn and keeps everything already written.
+   `Ctrl+C` cancels the turn and keeps everything already written. A
+   running MCP tool call is released at once and its server is told; the
+   server process keeps running for the next call.
    While a permission/question/extension confirm modal asks for an
    answer, `Ctrl+O` still expands or collapses the tool cards behind it
    so you can read the full command or diff before deciding; `Esc`

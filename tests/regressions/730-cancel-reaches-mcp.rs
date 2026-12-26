@@ -355,6 +355,13 @@ fn cancelling_a_turn_ends_a_running_mcp_call() {
     );
 }
 
+// Brief-named row for gh #730: same contract as the row above under the
+// manager brief's spelling.
+#[test]
+fn a_cancelled_mcp_tool_call_ends_at_once_and_notifies_the_server() {
+    cancelling_a_turn_ends_a_running_mcp_call();
+}
+
 // Verifies: gh #730 - the next turn on the same bridge reaches the same server
 // and gets its answer within 3 s of the cancel.
 #[test]

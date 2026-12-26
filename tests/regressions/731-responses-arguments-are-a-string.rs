@@ -44,6 +44,13 @@ fn a_replayed_tool_call_sends_its_arguments_as_a_json_string() {
     assert_eq!(arguments, raw);
 }
 
+// Brief-named row for gh #731: same contract under the manager brief's
+// spelling.
+#[test]
+fn the_responses_wire_sends_past_tool_call_arguments_as_a_json_string() {
+    a_replayed_tool_call_sends_its_arguments_as_a_json_string();
+}
+
 // Verifies: gh #731 - empty or blank arguments are sent as `"{}"`.
 #[test]
 fn empty_arguments_are_sent_as_an_empty_object_in_a_string() {
