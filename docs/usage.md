@@ -883,7 +883,7 @@ their own `/`-commands to the same menu.
 | `/extensions` | open the extension hub |
 | `/fork [n]` | fork a branch at a message (picker, or the nth) |
 | `/fullscreen` | toggle terminal scrollback and app-owned screen |
-| `/grants` | review this project's grants and rules |
+| `/grants` | review and remove this project's grants and rules |
 | `/help` | list commands and keys |
 | `/hotkeys` | list every key binding |
 | `/import` | import JSONL lines as a new session |
@@ -898,7 +898,7 @@ their own `/`-commands to the same menu.
 | `/name <name>` | rename this session (`/rename` is the same) |
 | `/paste` | paste the clipboard to the prompt: copied files first, then an image, then text (gh #403) |
 | `/quit` | leave the interface (`/exit` is the same) |
-| `/permissions` | manage allow/deny rules (session, project, global) |
+| `/permissions` | add, list and remove allow/deny rules (session, project, global) |
 | `/persona` | apply a named bundle of model, thinking, tools, and instructions |
 | `/plan` | toggle plan mode: read-only exploration, no write tools (`Ctrl+Alt+P`) |
 | `/reload` | re-run discovery without restarting |
@@ -991,11 +991,20 @@ effect on the next call.
 ```text
 /permissions                            list the rules
 /permissions [session|project|global] allow|deny <rule>
+/permissions [session|project|global] remove allow|deny <rule>
 /permissions clear                      drop this session's rules
+
+lca permissions list                    list the rules for this folder
+lca permissions remove [--scope project|global] allow|deny <rule>
 ```
 
 The scope defaults to **project**; `global` is your default across every
-project, `session` vanishes when the interface exits.
+project, `session` vanishes when the interface exits. A saved rule can be
+removed in three ways: `/permissions ... remove`, Enter on its row in `/grants`,
+or `lca permissions remove` (quote the rule for your shell so `*` is not
+expanded; a name that matches nothing removes nothing and lists what exists).
+The command line opens the store itself, so its change applies to the next
+session; a running interface keeps its own copy until it saves something.
 
 A rule is either **verb-qualified** — `read <path>`, `write <path>` or
 `shell <glob>` — or a **bare glob**. The verb is the bound: `read` never approves

@@ -2,8 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 use lca_cli::{
-    AuthCmd, Cli, OutputMode, Route, SessionSelector, check_flag_contradictions, exit, exit_code,
-    output_mode, route,
+    AuthCmd, Cli, DecisionArg, OutputMode, PermissionsCmd, Route, SessionSelector, StoredScope,
+    check_flag_contradictions, exit, exit_code, output_mode, route,
 };
 
 fn parse(args: &[&str]) -> Cli {
@@ -680,4 +680,35 @@ fn session_delete_routes_to_the_delete_command() {
             session: "s1".into()
         }
     );
+}
+
+// Verifies: gh #751 - `lca permissions list` and `remove` are built-in CLI
+// routes, not interactive chat messages.
+#[test]
+fn lca_permissions_routes_to_the_rule_commands() {
+    assert_eq!(
+        route(&parse(&["permissions", "list"])),
+        Route::Permissions(PermissionsCmd::List)
+    );
+    match route(&parse(&[
+        "permissions",
+        "remove",
+        "--scope",
+        "global",
+        "deny",
+        "shell",
+        "git",
+        "push*",
+    ])) {
+        Route::Permissions(PermissionsCmd::Remove {
+            scope,
+            decision,
+            rule,
+        }) => {
+            assert_eq!(scope, StoredScope::Global);
+            assert_eq!(decision, DecisionArg::Deny);
+            assert_eq!(rule, vec!["shell", "git", "push*"]);
+        }
+        other => panic!("unexpected route: {other:?}"),
+    }
 }

@@ -844,6 +844,7 @@ impl Ui {
                     state => state.word().to_string(),
                 },
                 revocable: false,
+                rule: None,
             });
             for rule in store.rules(&cwd) {
                 let scope = match rule.scope {
@@ -855,13 +856,15 @@ impl Ui {
                     lca_permissions::RuleDecision::Allow => "allow",
                     lca_permissions::RuleDecision::Deny => "deny",
                 };
+                // Gh #630: the grants view says which kind each rule is
+                // about, so a `read` rule cannot read as a broad one.
+                let detail = format!("{decision} {}", rule.label());
                 out.push(lca_ui::state::GrantEntry {
                     install_consent: false,
                     subject: format!("rule [{scope}]"),
-                    // Gh #630: the grants view says which kind each rule is
-                    // about, so a `read` rule cannot read as a broad one.
-                    detail: format!("{decision} {}", rule.label()),
-                    revocable: false,
+                    detail,
+                    revocable: true,
+                    rule: Some(rule),
                 });
             }
             for (name, enabled) in store.extensions(&cwd) {
@@ -874,6 +877,7 @@ impl Ui {
                         "disabled".to_string()
                     },
                     revocable: false,
+                    rule: None,
                 });
             }
             for pattern in store.proposal_patterns(&cwd) {
@@ -882,6 +886,7 @@ impl Ui {
                     subject: "approved proposal".to_string(),
                     detail: pattern,
                     revocable: false,
+                    rule: None,
                 });
             }
             for pattern in store.patterns(&cwd) {
@@ -890,6 +895,7 @@ impl Ui {
                     subject: "ad hoc".to_string(),
                     detail: pattern,
                     revocable: true,
+                    rule: None,
                 });
             }
             for pattern in store.net_patterns(&cwd) {
@@ -898,6 +904,7 @@ impl Ui {
                     subject: "ad hoc net".to_string(),
                     detail: pattern,
                     revocable: true,
+                    rule: None,
                 });
             }
             for (extension, grant) in store.all_fs_path_grants(&cwd) {
@@ -915,6 +922,7 @@ impl Ui {
                         }
                     ),
                     revocable: true,
+                    rule: None,
                 });
             }
             out
@@ -927,6 +935,9 @@ impl Ui {
         let cwd = self.cwd.clone();
         Arc::new(move |entry: &lca_ui::state::GrantEntry| -> String {
             let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(rule) = &entry.rule {
+                return crate::permission_rules::remove_row(&mut store, &cwd, rule);
+            }
             let result = if entry.subject == "ad hoc net" {
                 store.revoke_net_pattern(&cwd, &entry.detail)
             } else if entry.subject == "ad hoc fs path" {

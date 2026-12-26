@@ -333,8 +333,20 @@ fn a_version_one_store_keeps_its_refusals_and_narrows_its_allowances() {
         "the allow is still listed: {labels:?}"
     );
     assert!(
-        labels.iter().all(|label| label.contains("legacy")),
-        "a version-1 rule says it predates verbs: {labels:?}"
+        labels
+            .iter()
+            .any(|label| label.contains("*.py") && label.contains("legacy")),
+        "the version-1 allow says it predates verbs and reads only: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label == "rm -rf /"),
+        "the version-1 deny is a bare pattern, with no read-only limit to name: {labels:?}"
+    );
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label.contains("rm -rf / (legacy")),
+        "a bare deny is not called a read-only rule: {labels:?}"
     );
 
     // Loading is not a rewrite.

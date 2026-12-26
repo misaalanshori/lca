@@ -507,3 +507,13 @@ project takes the ordinary-write cut with no question and no record. Extension
 writes to their own `private`/`temp`/`home-config` folders and to their own
 data under `.lca` stay silent; a path the user attached by hand obeys deny
 rules only.
+
+## Addendum (2026-12-26, gh #751) — a rule can be removed
+
+A saved rule can be removed in three ways: `/permissions [session|project|global]
+remove allow|deny <rule>`, Enter on its row in `/grants`, or `lca permissions
+remove` for a project or global rule. A rule is matched as listed or as it was
+typed (verb included, exact pattern, no expansion); removal deletes only that
+rule and leaves the rest in order, and a name that matches nothing removes
+nothing. A bare deny is listed without `(legacy: reads only)`, which marks only a
+verbless allow. Matching and precedence are unchanged.

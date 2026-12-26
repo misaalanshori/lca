@@ -7,6 +7,25 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Permission rules can be removed from `/grants`, `/permissions`, and the
+  CLI** (gh #751). Enter on a rule row in `/grants` removes that rule;
+  `/permissions [session|project|global] remove allow|deny <rule>` removes one
+  by its listed form or as typed (verb included, never expanding the glob); and
+  `lca permissions list` / `lca permissions remove [--scope project|global]
+  allow|deny <rule>` list and remove project or global rules without opening
+  the interface. A missing match exits 2 on stderr and lists the rules that
+  exist, leaving the store byte-identical. A bare deny is listed as its pattern
+  without the legacy suffix, which now marks only a verbless allow. Pinned by
+  `a_global_deny_can_be_removed_by_command`,
+  `a_name_that_matches_nothing_removes_nothing`,
+  `a_bare_deny_is_not_called_a_read_rule`,
+  `a_rule_is_found_as_listed_and_as_typed`,
+  `removing_one_rule_keeps_the_order_of_the_rest`,
+  `a_row_removes_exactly_the_rule_it_stands_for`,
+  `enter_on_a_rule_row_calls_the_remove_hook`,
+  `lca_permissions_routes_to_the_rule_commands`, and the real-tmux
+  `a_project_rule_can_be_removed_from_the_grants_view`; docs:
+  `docs/usage.md`, `docs/security.md`, ADR-0039 addendum.
 - **`lca session gc --dry-run`** (gh #721). Lists the hashes a sweep would
   remove and the `would remove …` summary on stderr without touching any file;
   a real sweep now prints `removed N file(s), N bytes` on stderr while stdout

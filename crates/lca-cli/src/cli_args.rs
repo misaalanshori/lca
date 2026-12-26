@@ -2,7 +2,7 @@
 //! split out of `lib.rs` for the file ceiling (gate 11). Everything is
 //! re-exported from the crate root, so no call site moved.
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::ext;
 use crate::version_static;
@@ -401,6 +401,12 @@ pub enum Command {
         #[command(subcommand)]
         cmd: ext::ExtCmd,
     },
+    /// List and remove permission rules without opening the interface.
+    Permissions {
+        /// What to do with the rules.
+        #[command(subcommand)]
+        cmd: PermissionsCmd,
+    },
     // gh #418 Phase F (gh #73, pi's `pi mcp`): manage server config from a
     // shell, so an agent can run it through `bash` and a script needs no JSON
     // editing.
@@ -469,6 +475,43 @@ pub enum Command {
     /// world. Hidden from `--help`; the parser splits it off before clap.
     #[command(external_subcommand)]
     External(Vec<String>),
+}
+
+/// Where a saved permission rule lives (`lca permissions remove`).
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoredScope {
+    /// This project only.
+    Project,
+    /// Every project.
+    Global,
+}
+
+/// Whether a saved rule allows or denies (`lca permissions remove`).
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecisionArg {
+    /// Approve matching actions.
+    Allow,
+    /// Refuse matching actions.
+    Deny,
+}
+
+/// `lca permissions ...`: list or remove saved allow/deny rules (gh #751).
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum PermissionsCmd {
+    /// List the permission rules that apply in this folder.
+    List,
+    /// Remove one saved rule, written as `list` shows it.
+    Remove {
+        /// Where the rule is stored.
+        #[arg(long, value_enum, default_value = "project")]
+        scope: StoredScope,
+        /// `allow` or `deny`.
+        #[arg(value_enum)]
+        decision: DecisionArg,
+        /// The rule, for example 'shell git push*'. Quote it, or the shell expands the `*`.
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        rule: Vec<String>,
+    },
 }
 
 /// `lca auth ...`: pi's credential commands, minus the printers (gh

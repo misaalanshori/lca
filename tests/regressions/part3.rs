@@ -1007,3 +1007,7 @@ mod private_files_and_tokens;
 // Gh #744: saving one setting changes one key and never drops or replaces another.
 #[path = "744-saving-a-setting-changes-one-key.rs"]
 mod saving_a_setting_changes_one_key;
+
+// Gh #751: saved permission rules can be removed from `/grants`, `/permissions`, and the CLI.
+#[path = "751-rules-can-be-removed.rs"]
+mod rules_can_be_removed;

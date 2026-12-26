@@ -296,6 +296,9 @@ pub struct GrantEntry {
     /// Whether the grants view can revoke it in place (the store's own write
     /// path); the install-consent group names its manual path instead.
     pub revocable: bool,
+    /// The allow/deny rule this row stands for, so that removing it does not
+    /// depend on the text shown.
+    pub rule: Option<lca_permissions::RuleView>,
 }
 
 /// One `/model` picker row: `(raw id, display label)`.

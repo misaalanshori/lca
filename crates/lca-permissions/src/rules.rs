@@ -194,11 +194,16 @@ impl RuleView {
     /// each rule is about, so a `read` rule cannot be mistaken for a broad one).
     #[must_use]
     pub fn label(&self) -> String {
-        ScopedRule {
-            verb: self.verb,
-            pattern: self.pattern.clone(),
+        match (self.verb, self.decision) {
+            // A bare deny covers every kind (`ScopedRule::admits`), so it has no
+            // limit to name.
+            (None, RuleDecision::Deny) => self.pattern.clone(),
+            _ => ScopedRule {
+                verb: self.verb,
+                pattern: self.pattern.clone(),
+            }
+            .label(),
         }
-        .label()
     }
 }
 

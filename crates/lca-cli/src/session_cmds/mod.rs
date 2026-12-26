@@ -192,6 +192,8 @@ pub enum Route {
     },
     /// An extension-management subcommand (FR-DIST-*).
     Ext(ext::ExtCmd),
+    /// The permission-rule listing and removal verbs (gh #751).
+    Permissions(crate::cli_args::PermissionsCmd),
     /// A credential subcommand (gh #72, pi's `auth`).
     Auth(AuthCmd),
     /// The session listing (FR-SESS-2).
@@ -692,6 +694,7 @@ pub fn route_with(cli: &Cli, inv: &Invocation) -> Route {
             session: session.clone(),
         },
         Some(Command::Ext { cmd }) => Route::Ext(cmd.clone()),
+        Some(Command::Permissions { cmd }) => Route::Permissions(cmd.clone()),
         Some(Command::Auth { cmd }) => Route::Auth(cmd.clone()),
         Some(Command::Complete { words }) => Route::Complete {
             words: words.clone(),

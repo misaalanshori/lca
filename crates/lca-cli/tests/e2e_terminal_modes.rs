@@ -148,3 +148,57 @@ fn a_typed_space_advances_the_caret_immediately() {
         "and the next letter keeps the column"
     );
 }
+
+// Verifies: gh #751 - a project deny rule can be removed from `/grants` with
+// Down and Enter, and the saved rule stops applying.
+#[cfg(unix)]
+#[test]
+fn a_project_rule_can_be_removed_from_the_grants_view() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let sandbox = sandbox("grants-remove-rule");
+    let project = std::fs::canonicalize(sandbox.project()).expect("canonical project");
+    std::fs::create_dir_all(sandbox.state_dir()).expect("mkdir state");
+    let path = sandbox.state_dir().join("grants.json");
+    let mut store = lca_permissions::GrantStore::open(&path).expect("open store");
+    let compiled =
+        lca_permissions::rule_entry::compile("shell git push*", &project).expect("compiles");
+    store
+        .add_rule(
+            &project,
+            lca_permissions::RuleScope::Project,
+            lca_permissions::RuleDecision::Deny,
+            compiled,
+        )
+        .expect("add rule");
+    drop(store);
+
+    let session = Tmux::new("grants-rm");
+    session.spawn(&sandbox, None, false, &[], &[]);
+    session.wait_for("no model", std::time::Duration::from_secs(20));
+    session.send(&["/grants", "Enter"]);
+    session.wait_for(
+        "Grants for this project",
+        std::time::Duration::from_secs(20),
+    );
+    session.wait_for("rule [project]", std::time::Duration::from_secs(10));
+    // Row 0 is the trust row; Down selects the rule row.
+    session.send(&["Down", "Enter"]);
+    let pane = session.wait_for(
+        "removed the project rule",
+        std::time::Duration::from_secs(20),
+    );
+    assert!(
+        pane.contains("removed the project rule: deny shell git push*"),
+        "{pane}"
+    );
+    let store = lca_permissions::GrantStore::open(&path).expect("reopen store");
+    assert!(
+        store.rules(&project).is_empty(),
+        "the rule is gone from the store: {:?}",
+        store.rules(&project)
+    );
+    drop(store);
+}

@@ -893,6 +893,7 @@ fn switch_reload_and_revoke_invalidate_the_snapshot() {
         subject: "s".to_string(),
         detail: "d".to_string(),
         revocable: true,
+        rule: None,
     });
     model(&mut chat);
     assert_eq!(calls.load(Ordering::SeqCst), 4, "revoke invalidates");
@@ -1093,4 +1094,42 @@ fn slash_export_snapshots_the_open_cards_and_the_live_theme() {
         vec!["call-2".to_string()],
         "the one card the reader closed is not exported open"
     );
+}
+
+// Verifies: gh #751 - Enter on a rule row in `/grants` calls the remove hook
+// with the rule itself, not just the displayed text.
+#[test]
+fn enter_on_a_rule_row_calls_the_remove_hook() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let rule = lca_permissions::RuleView {
+        scope: lca_permissions::RuleScope::Project,
+        decision: lca_permissions::RuleDecision::Deny,
+        pattern: "git push*".to_string(),
+        verb: Some(lca_permissions::rule_entry::RuleVerb::Shell),
+    };
+    let expected = rule.clone();
+    let mut options = options();
+    options.hooks.grants = Some(Arc::new(move || {
+        vec![crate::state::GrantEntry {
+            install_consent: false,
+            subject: "rule [project]".to_string(),
+            detail: "deny shell git push*".to_string(),
+            revocable: true,
+            rule: Some(rule.clone()),
+        }]
+    }));
+    options.hooks.revoke_grant = Some(Arc::new(move |entry: &crate::state::GrantEntry| {
+        assert_eq!(entry.rule.as_ref(), Some(&expected));
+        counted.fetch_add(1, Ordering::SeqCst);
+        "removed the project rule".to_string()
+    }));
+    let mut chat = Chat::new(options, Arc::new(KeybindingsManager::new()));
+    for c in "/grants".chars() {
+        chat.handle_key(&c.to_string());
+    }
+    chat.handle_key("\r");
+    chat.handle_key("\r");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }

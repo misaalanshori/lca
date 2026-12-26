@@ -133,6 +133,7 @@ pub async fn run(cli: Cli) -> i32 {
         Route::Gc { session, dry_run } => gc_command(&cwd, &session, dry_run),
         Route::Migrate { session } => migrate_command(&cwd, &session),
         Route::Ext(cmd) => ext::run(cmd, flags.offline).await,
+        Route::Permissions(cmd) => crate::permission_rules::run(&crate::data_dir(), &cwd, &cmd),
         Route::Auth(cmd) => auth::run(&cmd, &cli.allow_host),
         // Gh #171 slice 4: the hidden completion query. It assembles the
         // registry only here (on demand from the shell), never for a

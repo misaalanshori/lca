@@ -24,8 +24,10 @@ and anything undeclared is refused and recorded. At runtime:
   trust is refused at load. A project file that sets the permission
   mode, the shell, or an extension catalog is refused at load too
   (gh #760).
-- `/grants` and `/permissions` show what is allowed; `allow`/`deny`
-  rules carve the standing policy per scope and host.
+- `/grants` and `/permissions` show and remove what is allowed; `allow`/`deny`
+  rules carve the standing policy per scope and host. Enter on a rule row in
+  `/grants`, `/permissions ... remove`, and `lca permissions remove` all remove
+  a saved rule; removing a deny removes a refusal, never a boundary.
 - `--yolo` (or `permissions.mode = "yolo"`, or the `/settings` row)
   drops the per-action prompts and says so in the footer (`[YOLO]`); it
   never widens what is granted, only how often you are asked. There is no
@@ -308,9 +310,11 @@ direction that cannot escalate, and this is the deliberate asymmetry:
   approval it came from could have been a read (harmless), a write, or a
   command; the other kinds now prompt once, and *that* prompt stores the verb.
 
-Nothing is dropped and loading rewrites nothing: the rules are still listed (the
-`/permissions` line marks one `(legacy: reads only)`), and the first change you
-make writes the format version 2, where a rule is `{"verb":"read","pattern":…}`.
+Nothing is dropped and loading rewrites nothing: the rules are still listed, and
+the suffix `(legacy: reads only)` marks an **allow** without a verb; a bare
+**deny** is shown as its pattern alone, because it has no limit to name. The
+first change you make writes the format version 2, where a rule is
+`{"verb":"read","pattern":…}`.
 An older LCA reading that file refuses it rather than misreading it, which is the
 fail-closed direction: no grants, and prompts for everything.
 

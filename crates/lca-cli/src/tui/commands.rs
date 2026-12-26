@@ -378,8 +378,8 @@ impl Ui {
     ///
     /// ```text
     /// /permissions                          list rules
-    /// /permissions [session|project|global] allow <glob>
-    /// /permissions [session|project|global] deny  <glob>
+    /// /permissions [session|project|global] allow|deny <rule>
+    /// /permissions [session|project|global] remove allow|deny <rule>
     /// /permissions clear                    drop session rules
     /// ```
     ///
@@ -391,24 +391,15 @@ impl Ui {
         let first = parts.next().unwrap_or("list");
         if first == "list" {
             let store = self.grants.lock().unwrap_or_else(|p| p.into_inner());
-            let rules = store.rules(&self.cwd);
-            if rules.is_empty() {
+            let lines = crate::permission_rules::lines(&store, &self.cwd);
+            if lines.is_empty() {
                 return CommandEffect::ShowWidget(
                     "no permission rules; e.g. `/permissions deny git push*`".to_string(),
                 );
             }
             let mut text = String::from("permission rules (deny beats allow):\n");
-            for rule in rules {
-                let scope = match rule.scope {
-                    RuleScope::Session => "session",
-                    RuleScope::Project => "project",
-                    RuleScope::Global => "global",
-                };
-                let decision = match rule.decision {
-                    RuleDecision::Allow => "allow",
-                    RuleDecision::Deny => "deny",
-                };
-                text.push_str(&format!("  [{scope}] {decision} {}\n", rule.label()));
+            for line in lines {
+                text.push_str(&format!("  {line}\n"));
             }
             return CommandEffect::ShowWidget(text);
         }
@@ -419,16 +410,20 @@ impl Ui {
                 .clear_session_rules();
             return CommandEffect::ShowWidget("cleared session rules".to_string());
         }
-        // `[scope] allow|deny <glob>`; the scope is optional.
-        let (scope, decision_word) = match first {
+        // `[scope] [remove] allow|deny <rule>`; the scope is optional.
+        let (scope, mut decision_word) = match first {
             "session" | "project" | "global" => (Some(first), parts.next().unwrap_or("")),
-            "allow" | "deny" => (None, first),
-            _ => (None, ""),
+            _ => (None, first),
         };
+        let removing = decision_word == "remove";
+        if removing {
+            decision_word = parts.next().unwrap_or("");
+        }
         let pattern: String = parts.collect::<Vec<_>>().join(" ");
         if decision_word.is_empty() || pattern.is_empty() {
             return CommandEffect::ShowWidget(
-                "usage: /permissions [session|project|global] allow|deny <glob>".to_string(),
+                "usage: /permissions [session|project|global] [remove] allow|deny <rule>"
+                    .to_string(),
             );
         }
         let rule_scope = match scope {
@@ -445,6 +440,17 @@ impl Ui {
                 ));
             }
         };
+        if removing {
+            let mut store = self.grants.lock().unwrap_or_else(|p| p.into_inner());
+            return CommandEffect::ShowWidget(
+                match crate::permission_rules::remove(
+                    &mut store, &self.cwd, rule_scope, decision, &pattern,
+                ) {
+                    Ok(text) => text,
+                    Err(err) => err.to_string(),
+                },
+            );
+        }
         // Gh #261: what the user typed is *compiled* into a pattern the matcher
         // can actually compare. `/permissions deny read muffin-recipe.txt` used
         // to store the verb as part of the glob (`read muffin-recipe.txt`), which

@@ -20,7 +20,9 @@ pub(crate) fn lock<T: ?Sized>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<
 /// Split out for the file ceiling (gate 11); everything is re-exported
 /// below, so `lca_cli::Cli` and `crate::Cli` are unchanged.
 mod cli_args;
-pub use cli_args::{AuthCmd, Cli, CliFlags, Command, SessionCmd};
+pub use cli_args::{
+    AuthCmd, Cli, CliFlags, Command, DecisionArg, PermissionsCmd, SessionCmd, StoredScope,
+};
 /// `lca acp`: the Agent Client Protocol stdio server (gh #1).
 mod acp;
 pub use trust::{apply_startup_trust, load_config, load_config_flags, trust_default_fallback};
@@ -55,6 +57,7 @@ pub mod ext;
 mod headless;
 mod invoke;
 mod models;
+pub(crate) mod permission_rules;
 pub(crate) mod persist;
 /// Project-local extensions (gh #138).
 mod project_ext;

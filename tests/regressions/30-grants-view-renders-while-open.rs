@@ -80,6 +80,7 @@ fn entry(install_consent: bool, subject: &str, detail: &str) -> GrantEntry {
         subject: subject.to_string(),
         detail: detail.to_string(),
         revocable: !install_consent,
+        rule: None,
     }
 }
 

@@ -223,6 +223,7 @@ fn lca_ui_entry(install_consent: bool, subject: &str, detail: &str) -> crate::st
         subject: subject.to_string(),
         detail: detail.to_string(),
         revocable: !install_consent,
+        rule: None,
     }
 }
 
