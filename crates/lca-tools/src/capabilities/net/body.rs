@@ -82,7 +82,7 @@ impl Capabilities {
                         if collected.is_empty() {
                             return Ok(None);
                         }
-                        log_response_body_chunk(handle, &collected);
+                        self.log_response_body_chunk(handle, &collected);
                         return Ok(Some(collected));
                     }
                     Ok(Err(_elapsed)) => {
@@ -131,7 +131,7 @@ impl Capabilities {
         if collected.is_empty() {
             Ok(None)
         } else {
-            log_response_body_chunk(handle, &collected);
+            self.log_response_body_chunk(handle, &collected);
             Ok(Some(collected))
         }
     }

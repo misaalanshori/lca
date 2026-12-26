@@ -193,8 +193,9 @@ impl SessionStore {
             .root
             .join("trash")
             .join(format!("{}-{now}", session.id()));
+        lca_permissions::ensure_private_dir(&self.sessions_dir())?;
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
+            lca_permissions::ensure_private_dir(parent)?;
         }
         std::fs::rename(session.dir(), &target)?;
         Ok(target)
@@ -304,7 +305,9 @@ impl SessionStore {
         let id = ids::session_id(now);
         let project_dir = project_dir_of(parent)?;
         let dir = project_dir.join(&id);
-        std::fs::create_dir_all(&dir)?;
+        lca_permissions::ensure_private_dir(&self.sessions_dir())?;
+        lca_permissions::ensure_private_dir(project_dir)?;
+        lca_permissions::ensure_private_dir(&dir)?;
         // Every fallible write below is inside the guard's lifetime: a fork that
         // cannot finish removes its own directory (gh #626).
         let guard = ForkDirGuard::new(dir.clone());

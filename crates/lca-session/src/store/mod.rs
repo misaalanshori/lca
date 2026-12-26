@@ -38,7 +38,7 @@ mod write;
 // The names the crate's other modules name through `crate::store`, unchanged by
 // the split (gh #564): `super::store::x` resolves exactly as it did.
 pub use forks::{GcFile, GcPlan};
-pub(crate) use lines::{project_dir_of, write_atomic};
+pub(crate) use lines::{project_dir_of, write_atomic, write_export};
 pub use read::known_record_types;
 pub use rows::{
     DEFAULT_TITLE, ExportOptions, ReadOutcome, SessionMeta, SessionSummary, display_path, row_label,
@@ -103,6 +103,8 @@ pub struct SessionStore {
     pub(crate) pending: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<String, crate::lazy::PendingSpec>>,
     >,
+    /// Logs this store has already tightened, shared across clones (gh #761).
+    pub(crate) secured: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<PathBuf>>>,
 }
 
 impl SessionStore {
@@ -111,6 +113,7 @@ impl SessionStore {
         SessionStore {
             root,
             pending: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            secured: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
         }
     }
 

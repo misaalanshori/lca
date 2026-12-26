@@ -663,35 +663,12 @@ fn write_json_file(path: &Path, value: &serde_json::Value) -> Result<(), String>
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    let temp = sibling_temp_path(path);
-    std::fs::write(&temp, text).map_err(|err| format!("{err}"))?;
-    // Restrict **before** the rename so there is no window in which the file
-    // exists world-readable. On Unix that is `0600`; on Windows the credential
-    // store's own DACL sequence (`lca_tools::set_owner_only`), so the two
-    // owner-only files in this product agree rather than each rolling its own.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))
-            .map_err(|err| format!("cannot restrict {temp:?}: {err}"))?;
-    }
-    #[cfg(windows)]
-    lca_tools::set_owner_only(&temp).map_err(|err| format!("cannot restrict {temp:?}: {err}"))?;
-    std::fs::rename(&temp, path).map_err(|err| {
-        let _ = std::fs::remove_file(&temp);
-        format!("{err}")
-    })
-}
-
-/// A dot-prefixed sibling of `path`, so a leftover from a crash is not
-/// mistaken for a real config file (the naming rule gh #320 established for
-/// state writes).
-fn sibling_temp_path(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "mcp.json".to_string());
-    path.with_file_name(format!(".{name}.tmp"))
+    // Gh #761: the shared private-file helper creates the temp file owner-only
+    // from birth, syncs it, then renames over the target. A project's `.lca`
+    // folder is not ours to tighten, so only the user file's parent chain is
+    // kept by its existing create_dir_all here.
+    lca_permissions::replace_private(path, text.as_bytes()).map_err(|err| format!("{err}"))?;
+    Ok(())
 }
 
 /// Serialize one entry back to its file shape.

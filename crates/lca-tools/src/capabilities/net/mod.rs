@@ -725,8 +725,11 @@ fn log_http_request(method: &str, url: &str, headers: &[(&str, &str)], body: Opt
         if let Some(b) = body
             && !b.is_empty()
         {
-            let text = String::from_utf8_lossy(b);
-            let redacted = lca_debug::redact::redact_json(&text);
+            let content_type = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                .map(|(_, value)| *value);
+            let redacted = lca_debug::redact::wire_body(content_type, b, true);
             let (head, extra) = truncate_chars(&redacted, 4096);
             let preview = if extra > 0 {
                 format!("{head}... [+{extra} bytes]")
@@ -761,28 +764,37 @@ fn log_http_response(status: u16, elapsed_ms: u128, headers: &[(String, String)]
     }
 }
 
-fn log_response_body_chunk(handle: u32, chunk: &[u8]) {
-    #[cfg(feature = "debug-trace")]
-    {
-        if chunk.is_empty() {
-            return;
+impl Capabilities {
+    /// Log one response body chunk by its handle's stored `content-type`
+    /// (gh #761), masking through the shared wire-body rule.
+    fn log_response_body_chunk(&self, handle: u32, chunk: &[u8]) {
+        #[cfg(feature = "debug-trace")]
+        {
+            if chunk.is_empty() {
+                return;
+            }
+            let content_type = {
+                let table = lock(&self.handles);
+                match table.entries.get(&handle) {
+                    Some(HandleEntry::Response { headers, .. }) => headers
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                        .map(|(_, value)| value.clone()),
+                    _ => None,
+                }
+            };
+            let redacted = lca_debug::redact::wire_body(content_type.as_deref(), chunk, false);
+            let (head, extra) = truncate_chars(&redacted, 2048);
+            let preview = if extra > 0 {
+                format!("{head}... [+{extra} bytes]")
+            } else {
+                head.to_string()
+            };
+            lca_debug::net::event("http.response.body", &format!("handle={handle} {preview}"));
         }
-        let text = String::from_utf8_lossy(chunk);
-        let redacted = if text.trim_start().starts_with('{') {
-            lca_debug::redact::redact_json(&text)
-        } else {
-            text.to_string()
-        };
-        let (head, extra) = truncate_chars(&redacted, 2048);
-        let preview = if extra > 0 {
-            format!("{head}... [+{extra} bytes]")
-        } else {
-            head.to_string()
-        };
-        lca_debug::net::event("http.response.body", &format!("handle={handle} {preview}"));
-    }
-    #[cfg(not(feature = "debug-trace"))]
-    {
-        let _ = (handle, chunk);
+        #[cfg(not(feature = "debug-trace"))]
+        {
+            let _ = (handle, chunk);
+        }
     }
 }

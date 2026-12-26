@@ -63,3 +63,37 @@ fn the_stamp_survives_a_round_trip() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// Verifies: gh #761 - the staged installer lives in a fresh owner-only folder
+// with a random name, the script file is owner-only from creation, and the
+// folder is removed after running.
+#[cfg(unix)]
+#[test]
+fn the_staged_installer_is_private() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = lca_testkit::scratch_path("lca-update-staged");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let receipt = root.join("receipt");
+    let script = format!(
+        "#!/bin/sh\n\
+         mode() {{ stat -c %a \"$1\" 2>/dev/null || stat -f %Lp \"$1\"; }}\n\
+         mode \"$0\" > '{receipt}'\n\
+         mode \"$(dirname \"$0\")\" >> '{receipt}'\n\
+         dirname \"$0\" >> '{receipt}'\n",
+        receipt = receipt.display()
+    );
+    update::run_installer(script.as_bytes()).expect("run installer");
+    let text = std::fs::read_to_string(&receipt).expect("receipt");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "three receipt lines: {text:?}");
+    assert_eq!(lines[0], "600", "the script is owner-only");
+    assert_eq!(lines[1], "700", "the staging folder is owner-only");
+    let staged = std::path::PathBuf::from(lines[2]);
+    assert!(
+        !staged.exists(),
+        "the staging folder is removed: {staged:?}"
+    );
+    let mode = std::fs::metadata(&root).unwrap().permissions().mode();
+    let _ = mode;
+}

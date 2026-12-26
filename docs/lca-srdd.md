@@ -80,7 +80,7 @@ The repository is one Cargo workspace. Each crate has one job and depends downwa
 
 `lca-protocol` holds the shared data types: messages, tool calls, tool results, stream events, session records. Every other crate speaks these types. It has no I/O.
 
-`lca-session` owns session storage, the append-only log, forking, resume, export, and the durable compaction records. It depends on `lca-protocol`.
+`lca-session` owns session storage, the append-only log, forking, resume, export, and the durable compaction records. It depends on `lca-protocol` and `lca-permissions` (the shared owner-only file helper, gh #761).
 
 `lca-tools` implements the built-in tools. It depends on `lca-protocol` and on the permission interface from `lca-permissions`.
 
@@ -684,7 +684,7 @@ NFR-12. The continuous integration pipeline SHALL run the test suite on Linux, m
 
 NFR-13. The agent SHALL deny by default. An action with no explicit grant does not run.
 
-NFR-14. The agent SHALL store credentials with file permissions that restrict access to the owning user.
+NFR-14. The agent SHALL store credentials and session data with file permissions that restrict access to the owning user.
 
 NFR-15. The agent SHALL NOT enable executable memory in builds that target environments which forbid it.
 

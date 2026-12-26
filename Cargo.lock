@@ -1882,6 +1882,7 @@ version = "0.7.0"
 dependencies = [
  "lca-debug",
  "lca-ext-abi",
+ "lca-permissions",
  "lca-protocol",
  "lca-testkit",
  "proptest",

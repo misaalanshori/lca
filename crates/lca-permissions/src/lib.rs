@@ -26,6 +26,7 @@ mod net;
 #[allow(unsafe_code)]
 mod owner_only;
 mod path_text;
+mod private_file;
 mod prompt;
 mod read_filter;
 pub mod rule_entry;
@@ -52,6 +53,10 @@ pub use scope::{
 // module split changed no caller's path.
 pub use read_filter::{ReadFilter, ReadVerdict};
 
+pub use private_file::{
+    create_private, create_private_dir, ensure_private_dir, make_private, open_private_append,
+    replace_private,
+};
 pub use prompt::{
     Answer, AnswerPick, Decision, DialogPrompt, Outcome, PermissionMode, PermissionPrompt,
     Question, SharedDialogs, SharedPrompt,

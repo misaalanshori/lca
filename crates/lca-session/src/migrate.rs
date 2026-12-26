@@ -349,6 +349,7 @@ impl SessionStore {
             }
         };
         std::fs::copy(session.log_path(), &backup)?;
+        lca_permissions::make_private(&backup)?;
         Ok(backup)
     }
 

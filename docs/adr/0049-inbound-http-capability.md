@@ -324,3 +324,15 @@ change (`serve-http`, `command`, `screen`, `credentials` on the manifest; no
 `ui` grant, no new listener authority). Still deferred, unchanged: WebSocket
 bridging, wterm bundling, TLS/remote exposure, TUI output tee, port/bind
 settings, and a root dashboard.
+
+## Addendum (2026-12-26, gh #761)
+
+The token-stripping rule extends from the cookie to every other place the same
+request can carry the gateway token: the query, a matching `Authorization:
+Bearer` header, and the query part of `Referer` (a page opened with
+`?token=` sends its address with every sub-resource; a dangling `?` is dropped
+when nothing remains). An extension's own values under those names stay. The
+shell page at `/` also answers `referrer-policy: no-referrer`, so a linked
+extension page cannot read the gateway-bearing address from
+`document.referrer`. The gate, loopback-only bind, and single-token decision are
+unchanged.

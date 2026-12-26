@@ -40,10 +40,13 @@ pub(super) fn host_response(path: &str, source: &dyn MountSource) -> Option<Http
     match path {
         SHELL_PATH => Some(HttpResponse {
             status: 200,
-            headers: vec![(
-                "content-type".to_string(),
-                "text/html; charset=utf-8".to_string(),
-            )],
+            headers: vec![
+                (
+                    "content-type".to_string(),
+                    "text/html; charset=utf-8".to_string(),
+                ),
+                ("referrer-policy".to_string(), "no-referrer".to_string()),
+            ],
             body: shell_html(&source.mounts()).into_bytes(),
         }),
         SHELL_CSS_PATH => Some(HttpResponse {

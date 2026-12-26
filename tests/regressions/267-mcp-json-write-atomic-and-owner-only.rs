@@ -67,39 +67,40 @@ fn function_body<'a>(source: &'a str, signature: &str) -> &'a str {
     panic!("{signature} has a balanced body");
 }
 
-// Verifies: gh #267 - `write_json_file` writes a sibling temp file, restricts it,
-// then renames. This is the ordering that makes an interrupted write harmless and
-// keeps the file from ever being world-readable.
+// Verifies: gh #267 and gh #761 - `write_json_file` uses the shared
+// `replace_private` helper, which creates the temp file owner-only from birth
+// (create_new before write_all), syncs it, then renames over the target.
 #[test]
 fn the_json_write_restricts_the_temp_file_between_write_and_rename() {
     let source = read("crates/lca-mcp/src/config.rs");
     let body = function_body(&source, "fn write_json_file(");
-
-    let write_at = body
-        .find("std::fs::write(&temp")
-        .unwrap_or_else(|| panic!("the write goes to the temp file: {body}"));
-    let restrict_at = body
-        .find("set_permissions(&temp")
-        .or_else(|| body.find("set_owner_only(&temp"))
-        .unwrap_or_else(|| panic!("the temp file is restricted: {body}"));
-    let rename_at = body
-        .find("std::fs::rename(&temp")
-        .unwrap_or_else(|| panic!("the temp file is renamed over the target: {body}"));
-
     assert!(
-        write_at < restrict_at,
-        "the file exists before it is restricted (otherwise there is nothing to chmod)"
+        body.contains("replace_private"),
+        "the writer goes through the shared helper: {body}"
     );
-    assert!(
-        restrict_at < rename_at,
-        "restriction happens BEFORE the rename - a chmod after it leaves a \
-         world-readable window: {body}"
-    );
-    // And the target itself is never written in place: the only `fs::write` in
-    // the body takes `&temp`.
     assert!(
         !body.contains("std::fs::write(path"),
         "the target is never opened for writing directly: {body}"
+    );
+    let helper = read("crates/lca-permissions/src/private_file.rs");
+    let replace = &helper[helper
+        .find("pub fn replace_private")
+        .expect("replace_private exists")..];
+    let create_at = replace
+        .find("create_new(true)")
+        .unwrap_or_else(|| panic!("the temp file is created exclusively: {replace}"));
+    let write_at = replace
+        .find("write_all(bytes)")
+        .unwrap_or_else(|| panic!("the temp file is written: {replace}"));
+    let sync_at = replace
+        .find("sync_all()")
+        .unwrap_or_else(|| panic!("the temp file is synced: {replace}"));
+    let rename_at = replace
+        .find("rename_private")
+        .unwrap_or_else(|| panic!("the temp file is renamed over the target: {replace}"));
+    assert!(
+        create_at < write_at && write_at < sync_at && sync_at < rename_at,
+        "create privately, write, sync, then publish: {replace}"
     );
 }
 
@@ -147,36 +148,38 @@ fn no_other_in_place_write_of_a_file_target_exists_in_lca_mcp() {
     );
 }
 
-// Verifies: gh #267 - the Windows restriction is real code, not a claim.
-//
-// The gap the earlier fix left: `write_json_file`'s doc said "an owner-only DACL
-// on Windows" while the body had only a `#[cfg(unix)]` branch, so on Windows the
-// file kept whatever ACL the profile directory gave it. A doc comment is not a
-// permission.
+// Verifies: gh #267 and gh #761 - the Windows restriction is real code, not a
+// claim, and lives in the one shared private-file helper.
 #[test]
 fn the_windows_owner_only_call_exists_behind_a_windows_cfg() {
-    let source = read("crates/lca-mcp/src/config.rs");
-    let body = function_body(&source, "fn write_json_file(");
-
-    let windows_at = body
-        .find("#[cfg(windows)]")
-        .unwrap_or_else(|| panic!("there is a Windows branch, not just a doc comment: {body}"));
+    let source = read("crates/lca-permissions/src/private_file.rs");
+    let create = &source[source
+        .find("fn open_private_new(")
+        .expect("open_private_new exists")..];
     assert!(
-        body[windows_at..].contains("set_owner_only"),
-        "and it applies the owner-only ACL: {body}"
+        create.contains("#[cfg(windows)]"),
+        "there is a Windows branch: {create}"
     );
-    // The helper it calls is the credential store's own, so the two owner-only
-    // files in the product cannot drift apart.
-    let tools = read("crates/lca-tools/src/capabilities/mod.rs");
     assert!(
-        tools.contains("pub fn set_owner_only"),
-        "lca-tools re-exports the one DACL implementation: {tools}"
+        create.contains("set_owner_only"),
+        "and it applies the owner-only ACL: {create}"
     );
-    // The credential store still uses it, so this is a shared helper and not a
-    // function added for `lca-mcp` alone.
+    let replace = &source[source
+        .find("pub fn replace_private")
+        .expect("replace_private exists")..];
+    assert!(
+        replace.contains("shared private") || replace.contains("share_mode(0)"),
+        "the Windows temp handle is exclusive: {replace}"
+    );
+    let mcp = read("crates/lca-mcp/src/config.rs");
+    let writer = function_body(&mcp, "fn write_json_file(");
+    assert!(
+        writer.contains("replace_private"),
+        "mcp.json uses the shared helper: {writer}"
+    );
     let store = read("crates/lca-tools/src/capabilities/store.rs");
     assert!(
-        store.contains("set_owner_only(&temp)"),
+        store.contains("replace_private"),
         "the credential store is the other caller: {store}"
     );
 }

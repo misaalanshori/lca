@@ -46,13 +46,30 @@ pub(crate) fn project_dir_of(session: &Session) -> Result<&Path> {
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let temp = path.with_extension("tmp");
+    lca_permissions::replace_private(path, bytes)?;
+    Ok(())
+}
+
+/// Write a user-named export, keeping the process umask: an export is a copy
+/// handed on, not a private store (gh #761). The temp name is unique so two
+/// exports cannot clobber each other.
+pub(crate) fn write_export(path: &Path, bytes: &[u8]) -> Result<()> {
+    static EXPORT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = EXPORT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "export".to_string());
+    let temp = path.with_file_name(format!(".{name}.{}.{sequence}.tmp", std::process::id()));
     {
         let mut file = std::fs::File::create(&temp)?;
         file.write_all(bytes)?;
         file.flush()?;
     }
-    std::fs::rename(&temp, path)?;
+    if let Err(err) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err.into());
+    }
     Ok(())
 }
 

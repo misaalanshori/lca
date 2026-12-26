@@ -278,8 +278,40 @@ async fn install_binary() -> Result<(), String> {
     let script = lca_registry::plain_get(INSTALLER_URL)
         .await
         .map_err(|err| format!("cannot fetch the installer: {err}"))?;
-    let path = std::env::temp_dir().join(format!("lca-update-{}", std::process::id()));
-    std::fs::write(&path, &script).map_err(|err| format!("cannot stage the installer: {err}"))?;
+    run_installer(&script)
+}
+
+/// Stage `script` in a fresh owner-only folder and run it (gh #761).
+///
+/// The folder is created exclusively by `tempfile` with a random name and
+/// `0700` on Unix; the script is created through `create_private`, synced, and
+/// its handle dropped before the shell starts. The temp folder removes itself
+/// on every path.
+pub fn run_installer(script: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("lca-update-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder
+        .tempdir()
+        .map_err(|err| format!("cannot stage the installer: {err}"))?;
+    let path = dir.path().join(if cfg!(windows) {
+        "install.ps1"
+    } else {
+        "install.sh"
+    });
+    {
+        let mut file = lca_permissions::create_private(&path)
+            .map_err(|err| format!("cannot stage the installer: {err}"))?;
+        file.write_all(script)
+            .map_err(|err| format!("cannot stage the installer: {err}"))?;
+        file.sync_all()
+            .map_err(|err| format!("cannot stage the installer: {err}"))?;
+    }
     #[cfg(unix)]
     let status = std::process::Command::new("sh")
         .arg(&path)
@@ -291,7 +323,6 @@ async fn install_binary() -> Result<(), String> {
         .arg(&path)
         .status()
         .map_err(|err| format!("cannot run the installer: {err}"))?;
-    let _ = std::fs::remove_file(&path);
     if status.success() {
         Ok(())
     } else {

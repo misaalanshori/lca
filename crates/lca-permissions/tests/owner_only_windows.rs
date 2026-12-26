@@ -78,3 +78,97 @@ fn set_owner_only_protects_the_file() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn dacl_summary(path: &std::path::Path) -> Result<(u16, u8, u8), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{ACE_HEADER, ACL, DACL_SECURITY_INFORMATION};
+
+    // SAFETY: GetNamedSecurityInfoW allocates the descriptor; GetAce borrows
+    // into it while it is live; LocalFree releases it once after the copy.
+    unsafe {
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut dacl: *mut ACL = ptr::null_mut();
+        let mut sd: *mut core::ffi::c_void = ptr::null_mut();
+        let result = GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut dacl,
+            ptr::null_mut(),
+            &mut sd,
+        );
+        if result != 0 {
+            return Err(format!("GetNamedSecurityInfoW failed: error {result}"));
+        }
+        let count = (*dacl).AceCount;
+        let mut ace: *mut core::ffi::c_void = ptr::null_mut();
+        if windows_sys::Win32::Security::GetAce(dacl, 0, &mut ace) == 0 {
+            LocalFree(sd.cast());
+            return Err("GetAce failed".to_string());
+        }
+        let header = *ace.cast::<ACE_HEADER>();
+        LocalFree(sd.cast());
+        Ok((count, header.AceType, header.AceFlags))
+    }
+}
+
+#[test]
+fn a_private_file_cannot_be_opened_while_it_is_written() {
+    let dir = lca_testkit::scratch_path("lca-private-share");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("secret.json");
+    let handle = lca_permissions::create_private(&path).expect("create_private");
+    let err = std::fs::File::open(&path).expect_err("share mode 0 denies another open");
+    assert!(
+        err.raw_os_error() == Some(32) || err.kind() == std::io::ErrorKind::PermissionDenied,
+        "expected a sharing violation, got {err:?}"
+    );
+    drop(handle);
+    std::fs::File::open(&path).expect("opens after close");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_private_file_has_a_protected_list() {
+    let dir = lca_testkit::scratch_path("lca-private-dacl");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("secret.json");
+    let _handle = lca_permissions::create_private(&path).expect("create_private");
+    assert!(
+        dacl_is_protected(&path).expect("query DACL"),
+        "create_private applies a protected owner-only DACL"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_made_in_a_private_folder_inherits_only_the_owner() {
+    use windows_sys::Win32::Security::INHERITED_ACE;
+    let root = lca_testkit::scratch_path("lca-private-folder");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("mkdir");
+    let folder = root.join("private");
+    lca_permissions::create_private_dir(&folder).expect("create_private_dir");
+    let child = folder.join("child.json");
+    std::fs::write(&child, b"{}").expect("write child");
+    let (count, ace_type, flags) = dacl_summary(&child).expect("query child DACL");
+    assert_eq!(count, 1, "only the owner's ACE is inherited");
+    assert_eq!(ace_type, 0, "an allow ACE");
+    assert_ne!(
+        flags & (INHERITED_ACE as u8),
+        0,
+        "inherited from the folder"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

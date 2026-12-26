@@ -485,9 +485,10 @@ pub fn sign_in_cancellable(
     // listener can refuse a callback that is not this flow's. The pair is
     // therefore minted before the flow exists.
     let (verifier, code_challenge) = pkce_pair().map_err(|err| format!("PKCE failed: {err}"))?;
-    // pi sends the verifier as the state; the equality check then covers both
-    // values at once.
-    let state = verifier.clone();
+    // Independent of the verifier: the state is visible in the address, the
+    // verifier must not be.
+    let state = crate::remote::random_state()
+        .map_err(|err| format!("cannot mint the sign-in state: {err}"))?;
     let (redirect_uri, flow) = caps
         .oauth_begin("/callback", &state)
         .map_err(|err| format!("cannot start the loopback flow: {err}"))?;

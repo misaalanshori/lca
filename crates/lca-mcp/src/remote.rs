@@ -44,6 +44,14 @@ pub fn pkce_pair() -> Result<(String, String), String> {
     Ok((verifier, challenge))
 }
 
+/// Independent random state for an OAuth flow (gh #761): 32 bytes from the
+/// platform CSPRNG, unpadded base64url.
+pub(crate) fn random_state() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|err| format!("the platform CSPRNG failed: {err}"))?;
+    Ok(base64url(&bytes))
+}
+
 /// Unpadded base64url.
 fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

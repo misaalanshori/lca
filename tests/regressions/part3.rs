@@ -999,3 +999,7 @@ mod project_files_cannot_widen_permissions;
 // Gh #721: gc keeps an attachment a fork still shows after its parent compacts.
 #[path = "721-gc-keeps-what-a-fork-shows.rs"]
 mod gc_keeps_what_a_fork_shows;
+
+// Gh #761: private files are owner-only from birth and tokens never reach a guest.
+#[path = "761-private-files-and-tokens.rs"]
+mod private_files_and_tokens;

@@ -968,20 +968,30 @@ fn a_second_save_in_one_process_writes_a_different_temp_file() {
         .expect("second save");
     let reopened = GrantStore::open(&path).expect("reopen");
     assert_eq!(reopened.approved_rules(&project).len(), 2);
-    // And the name shape is the one the docs claim, not a fixed `.tmp`.
-    let source = std::fs::read_to_string(repo_root().join("crates/lca-permissions/src/store.rs"))
-        .expect("store.rs");
-    let at = source
-        .find("fn temp_path")
-        .expect("the temp name's one home");
-    let body = &source[at..at + 700];
+    // And the name shape lives in the one shared private-file helper (gh
+    // #761): a process id plus a counter, created exclusively, never a fixed
+    // `.tmp`.
+    let store_source =
+        std::fs::read_to_string(repo_root().join("crates/lca-permissions/src/store.rs"))
+            .expect("store.rs");
     assert!(
-        body.contains("process::id()") && body.contains(".tmp"),
-        "the temp name carries the process id: {body}"
+        !store_source.contains("fn temp_path")
+            && !store_source.contains(r#".with_extension("json.tmp")"#),
+        "the grant store has no private temp-name copy of its own"
+    );
+    let source =
+        std::fs::read_to_string(repo_root().join("crates/lca-permissions/src/private_file.rs"))
+            .expect("private_file.rs");
+    assert!(
+        source.contains("TEMP_SEQ.fetch_add")
+            && source.contains("std::process::id()")
+            && source.contains(".tmp")
+            && source.contains("create_new(true)"),
+        "the shared helper names temp files uniquely and creates them exclusively"
     );
     assert!(
-        !source.contains(r#".with_extension("json.tmp")"#),
-        "the fixed temp name is gone from the writer"
+        store_source.contains("replace_private"),
+        "the grant store writes through the shared helper"
     );
 }
 

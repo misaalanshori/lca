@@ -131,10 +131,11 @@ impl SessionStore {
         }
         let now = ids::now_ms();
         let dir = session.dir();
+        lca_permissions::ensure_private_dir(&self.sessions_dir())?;
         if let Some(parent) = dir.parent() {
-            std::fs::create_dir_all(parent)?;
+            lca_permissions::ensure_private_dir(parent)?;
         }
-        std::fs::create_dir_all(dir)?;
+        lca_permissions::ensure_private_dir(dir)?;
         let meta = super::store::SessionMeta {
             format_version: lca_protocol::FORMAT_VERSION,
             created_ms: now,

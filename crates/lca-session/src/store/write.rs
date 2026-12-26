@@ -37,9 +37,10 @@ impl SessionStore {
         let now = ids::now_ms();
         let id = id.to_string();
         let project = self.project_dir(project_dir);
-        std::fs::create_dir_all(&project)?;
+        lca_permissions::ensure_private_dir(&self.sessions_dir())?;
+        lca_permissions::ensure_private_dir(&project)?;
         let dir = project.join(&id);
-        std::fs::create_dir_all(&dir)?;
+        lca_permissions::ensure_private_dir(&dir)?;
 
         // R7b: identity and project keys use the canonical (possibly
         // verbatim) path; what lands in `meta.json` and the session-start
@@ -122,11 +123,22 @@ impl SessionStore {
     ) -> Result<()> {
         let mut line = serde_json::to_string(record)?;
         line.push('\n');
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(session.log_path())?;
+        let log = session.log_path();
+        let first = {
+            let mut secured = self
+                .secured
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            secured.insert(log.clone())
+        };
+        if first {
+            let _ = lca_permissions::ensure_private_dir(&self.sessions_dir());
+            if let Some(parent) = log.parent() {
+                let _ = lca_permissions::make_private(parent);
+            }
+            let _ = lca_permissions::make_private(&log);
+        }
+        let mut file = lca_permissions::open_private_append(&log)?;
         let mut buffer = Vec::with_capacity(line.len() + 256);
         match self.heal_tail(session, &mut file)? {
             Tail::Complete => {}
@@ -205,11 +217,11 @@ impl SessionStore {
         let dropped = tail_len;
         if let Ok(bytes) = read_range(file, boundary, tail_len) {
             let backup = session.dir().join("backups");
-            let _ = std::fs::create_dir_all(&backup);
-            let _ = std::fs::write(
-                backup.join(format!("truncated-{}-{boundary}.bin", ids::now_ms())),
-                &bytes,
-            );
+            let _ = lca_permissions::ensure_private_dir(&backup);
+            let path = backup.join(format!("truncated-{}-{boundary}.bin", ids::now_ms()));
+            if let Ok(mut copy) = lca_permissions::create_private(&path) {
+                let _ = copy.write_all(&bytes);
+            }
         }
         Ok(Tail::Torn {
             dropped,

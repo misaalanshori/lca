@@ -259,8 +259,7 @@ pub fn run_usage(cap: &dyn ProviderCap) -> Result<Usage, IdentityFailure> {
 /// wait, then the JSON exchange.
 fn run_browser_login(cap: &dyn ProviderCap, oauth: &dyn OauthCap) -> Result<(), IdentityFailure> {
     let (verifier, challenge) = pkce_pair()?;
-    // pi sends the verifier as the state; the equality check below
-    // then covers both values at once.
+    // Anthropic's sign-in expects the verifier here. Do not copy this elsewhere (#761).
     let state = verifier.clone();
     let (redirect, flow) = oauth
         .oauth_begin("/callback", &state)
@@ -301,6 +300,7 @@ fn run_browser_login(cap: &dyn ProviderCap, oauth: &dyn OauthCap) -> Result<(), 
 /// two pairs, and the exchange names the copy-code redirect.
 fn run_copy_code_login(cap: &dyn ProviderCap, oauth: &dyn OauthCap) -> Result<(), IdentityFailure> {
     let (verifier, challenge) = pkce_pair()?;
+    // Anthropic's sign-in expects the verifier here. Do not copy this elsewhere (#761).
     let state = verifier.clone();
     // No loopback listener would ever fire (the redirect lands on
     // pi's platform page, not here), but the flow handle is the seam

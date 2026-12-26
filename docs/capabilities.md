@@ -335,12 +335,16 @@ must never hold the token. So every authenticated response sets `lca_token`
 (`HttpOnly`, so a page's script cannot read it; `SameSite=Strict`, so no other
 site's page can make the browser send it; `Path=/`, so it reaches the
 namespaces), and the gate accepts it beside `?token=` and the bearer header. The
-gateway's own `lca_token` cookie pair is stripped from the `cookie` header
-before a guest sees the request — a guest that could read it would hold the
-secret that guards its own port. Every other cookie pair is forwarded, so an
-extension can run its own session cookie (as `webcontrol` does) behind the
-gateway's lock: a guest never receives `lca_token`, and a guest cookie is never
-mistaken for it.
+gateway's own `lca_token` copy is stripped before a guest sees the request — a
+guest that could read it would hold the secret that guards its own port. The
+gateway removes its token from the `cookie` header (other pairs stay), from the
+query (any other value under `token=` stays), from an `Authorization: Bearer`
+header that matches, and from the query part of `Referer` (dropping a dangling
+`?`); the shell page answers with `referrer-policy: no-referrer` (gh #761).
+Every other cookie pair and the extension's own values under those names are
+forwarded, so an extension can run its own session cookie (as `webcontrol` does)
+behind the gateway's lock: a guest never receives the gateway token, and a guest
+cookie is never mistaken for it.
 
 Two bounds keep a hostile local client from pinning threads: the request line
 plus headers are capped at 16 KiB, a connection is capped at 30 s of wall clock

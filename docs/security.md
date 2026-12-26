@@ -433,6 +433,27 @@ summary. When no model is configured or available, the flow refuses by name with
 the remedy (`/login`, `/model`, or include the transcript) instead of silently
 falling back to the transcript or writing a bundle.
 
+## Private files and token bounds (gh #761)
+
+Files that carry credentials or conversations are owner-only from the moment
+they exist, not after a chmod window. One helper
+(`lca_permissions::private_file`) writes credentials, extension state, spilled
+tool output, `mcp.json`, the grant store, session logs/metadata/indexes, and the
+staged installer: `0600` files and `0700` folders on Unix, an explicit
+owner-only DACL with exclusive share mode on Windows. Existing session logs and
+folders are tightened when listed or resumed; an export to a folder the user
+names keeps the user's umask because it is a copy to hand on. The installer runs
+from a random `0700` folder that removes itself afterwards.
+
+The wire log masks form-encoded request bodies by sensitive key name and
+`code_verifier`, masks JSON, passes `text/event-stream` through the shared
+redactor, and logs anything else only as `[N bytes, not logged]`, so a partial
+JSON reply cannot leak a refresh token. The `serve-http` gateway strips its own
+token from the guest's query, `Authorization`, `Cookie`, and `Referer`, and the
+shell page sends `referrer-policy: no-referrer`. The MCP sign-in `state` is
+independent of its PKCE verifier, so the visible address carries neither the
+verifier nor anything to derive it from.
+
 ## Isolation
 
 Strongest practical option first: run the agent itself inside a

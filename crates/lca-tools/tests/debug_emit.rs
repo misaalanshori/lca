@@ -82,7 +82,7 @@ fn requests_emit_redacted_responses_emit_status() {
             .net_request(
                 "GET",
                 &format!("{base}/probe?token=hunter2supersecret&page=2"),
-                &[("x-custom", "s3cr3t-value-long-enough")],
+                &[("x-api-key", "s3cr3t-value-long-enough")],
                 Some(b"{\"password\":\"hunter2supersecret\"}"),
             )
             .expect("request");
@@ -94,6 +94,9 @@ fn requests_emit_redacted_responses_emit_status() {
     assert!(wire.contains("http.response"), "responses emit:\n{wire}");
     assert!(wire.contains("status=200"), "status lands:\n{wire}");
     assert!(!wire.contains("hunter2supersecret"), "secrets never emit");
-    assert!(!wire.contains("s3cr3t-value"), "headers never emit");
+    assert!(
+        !wire.contains("s3cr3t-value"),
+        "secret header values never emit"
+    );
     assert!(wire.contains("page=2"), "innocent parameters stay:\n{wire}");
 }

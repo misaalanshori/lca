@@ -74,6 +74,41 @@ fn drive_sign_in(
     }
 }
 
+/// One `name=value` query parameter, raw (PKCE values are base64url-safe).
+fn url_param(text: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=");
+    let at = text.find(&needle)?;
+    let rest = &text[at + needle.len()..];
+    Some(
+        rest.split(['&', ' ', '\r', '\n'])
+            .next()
+            .unwrap_or("")
+            .to_string(),
+    )
+}
+
+fn b64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
+        out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[((n >> 6) & 63) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[(n & 63) as usize] as char);
+        }
+    }
+    out
+}
+
 fn authed_server(mock: &common::Mock) -> lca_mcp::HttpServerConfig {
     let mut server = remote_server(mock, "/mcp");
     server.oauth = Some(lca_mcp::OAuthConfig {
@@ -329,4 +364,39 @@ fn discovery_falls_back_to_the_servers_own_origin() {
     let bridge = lca_mcp::McpBridge::connect_http(caps.clone(), vec![server])
         .expect("the fallback's token opens the server");
     assert_eq!(bridge.tool_specs().expect("specs").len(), 4);
+}
+
+// Verifies: gh #761 - the MCP sign-in address carries an independent state,
+// not the PKCE verifier, and the challenge is not derived from the state.
+#[test]
+fn the_mcp_sign_in_address_does_not_carry_the_verifier() {
+    use sha2::{Digest as _, Sha256};
+    let mock = mock_server();
+    let caps = sandbox("oauth-state", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    drive_sign_in(&caps, &server).expect("sign-in runs");
+
+    let auth_url = caps
+        .oauth_opened()
+        .last()
+        .cloned()
+        .expect("an authorize URL opened");
+    let state = url_param(&auth_url, "state").expect("authorize URL carries state");
+    let challenge =
+        url_param(&auth_url, "code_challenge").expect("authorize URL carries challenge");
+    let exchange = mock
+        .requests_of("/token")
+        .into_iter()
+        .next()
+        .expect("one token exchange");
+    let verifier = url_param(&exchange, "code_verifier").expect("exchange carries verifier");
+    assert_ne!(
+        state, verifier,
+        "the state visible in the address must not be the verifier"
+    );
+    assert_ne!(
+        b64url(&Sha256::digest(state.as_bytes())),
+        challenge,
+        "the challenge must be derived from the verifier, not the visible state"
+    );
 }

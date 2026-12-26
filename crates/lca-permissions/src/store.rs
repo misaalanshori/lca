@@ -8,7 +8,6 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -1028,14 +1027,9 @@ impl GrantStore {
         self.path.with_extension("json.lock")
     }
 
-    /// Write `data` to the store file, atomically (unique temp file, then
-    /// rename), owner-only.
-    ///
-    /// The temp name carries the process id and a counter (gh #630), so two
-    /// writers cannot clobber each other's temp file - which the old fixed
-    /// `grants.json.tmp` allowed, and a clobbered temp is a mangled store. The
-    /// file is created `create_new` and `0o600` on unix (owner-only DACL on
-    /// Windows) before the rename publishes it.
+    /// Write `data` to the store file atomically through the shared
+    /// owner-only helper (gh #761): the temp file is private from creation,
+    /// synced, then renamed over the target.
     fn write(&self, data: &StoreData) -> Result<(), Error> {
         let save_error = |path: PathBuf, source: std::io::Error| Error::Save { path, source };
         if let Some(parent) = self.path.parent() {
@@ -1046,53 +1040,8 @@ impl GrantStore {
             path: self.path.clone(),
             source: std::io::Error::other(err),
         })?;
-        let temp = self.temp_path();
-        let written = (|| -> Result<(), std::io::Error> {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&temp)?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(source) = written {
-            let _ = std::fs::remove_file(&temp);
-            return Err(save_error(temp, source));
-        }
-        // NFR-14 on Windows: the profile directory's inherited ACL is usually
-        // right and is not a guarantee, so the temp file gets an explicit
-        // owner-only DACL before the rename publishes it. Unix got its mode at
-        // creation above, which the rename preserves.
-        #[cfg(windows)]
-        if let Err(err) = crate::set_owner_only(&temp) {
-            let _ = std::fs::remove_file(&temp);
-            return Err(save_error(temp, std::io::Error::other(err)));
-        }
-        if let Err(source) = std::fs::rename(&temp, &self.path) {
-            // A half-written temp file is litter the user did not ask for; the
-            // failure itself is what matters, so the cleanup is best effort.
-            let _ = std::fs::remove_file(&temp);
-            return Err(save_error(self.path.clone(), source));
-        }
-        Ok(())
-    }
-
-    /// A temp path no other writer can be using: `<store>.<pid>.<n>.tmp`.
-    fn temp_path(&self) -> PathBuf {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = self
-            .path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "grants.json".to_string());
-        self.path
-            .with_file_name(format!("{name}.{}.{n}.tmp", std::process::id()))
+        crate::replace_private(&self.path, &bytes)
+            .map_err(|source| save_error(self.path.clone(), source))
     }
 }
 

@@ -129,6 +129,38 @@ Dates are UTC.
   `docs/extension-authoring.md`, `docs/abi-versioning.md`, `wit/CHANGELOG.md`,
   ADR-0049 addendum.
 
+### Security
+- **Private files are owner-only from creation and tokens stay out of guest
+  hands** (gh #761). Credentials, extension state, spilled output, `mcp.json`,
+  the grant store, session logs/metadata/indexes, and the staged installer now
+  write through one safe helper (`0600` files and `0700` folders on Unix,
+  exclusive share mode plus a protected owner-only DACL on Windows); existing
+  session logs and folders tighten on listing or resume, and exports to a
+  folder the user names keep the user's umask. `lca update` stages the
+  installer in a random `0700` folder that removes itself, with the script
+  created privately and synced before running. The wire log masks
+  form-encoded bodies and `code_verifier`, masks JSON, redacts SSE, and logs
+  unknown/partial bodies by length only (no refresh token in clear). The
+  `serve-http` gateway strips its token from the guest's query,
+  `Authorization`, `Cookie`, and `Referer`, and the shell sends
+  `referrer-policy: no-referrer`. The MCP sign-in `state` is independent of
+  the PKCE verifier. Pinned by
+  `a_credential_file_is_private_before_it_holds_a_byte`,
+  `a_failed_credential_save_leaves_no_copy`,
+  `a_new_session_is_readable_by_its_owner_only`,
+  `resuming_a_readable_session_tightens_it`,
+  `a_form_encoded_refresh_is_masked_in_the_wire_log`,
+  `half_a_json_reply_logs_only_its_length`,
+  `an_extension_never_receives_the_gateway_token`,
+  `an_extensions_own_token_parameter_survives`,
+  `a_user_named_export_folder_keeps_the_umask`,
+  `the_staged_installer_is_private`,
+  `the_mcp_sign_in_address_does_not_carry_the_verifier`,
+  `two_writers_never_share_a_temp_file`, and the Windows owner-only rows;
+  docs: `docs/session-log-format.md`, `docs/platform-notes.md`,
+  `docs/capabilities.md`, `docs/security.md`, `docs/lca-srdd.md`, and the
+  ADR-0049 addendum.
+
 ### Fixed
 - **`lca session gc` no longer deletes attachments a fork still shows** (gh
   #721). Reachability is evaluated from each member's own point of view,

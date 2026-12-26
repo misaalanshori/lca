@@ -62,25 +62,13 @@ impl Capabilities {
         data: &serde_json::Value,
     ) -> Result<(), CapabilityError> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            lca_permissions::ensure_private_dir(parent)
+                .map_err(|err| CapabilityError::Io(err.to_string()))?;
         }
         let bytes =
             serde_json::to_vec_pretty(data).map_err(|err| CapabilityError::Io(err.to_string()))?;
-        let temp = unique_temp(path, "json.tmp");
-        std::fs::write(&temp, bytes)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
-        }
-        #[cfg(windows)]
-        {
-            // NFR-14 on Windows: the file would otherwise rely on the
-            // user-profile directory's inherited ACL. Replace it with an
-            // explicit owner-only DACL before the rename publishes the file.
-            lca_permissions::set_owner_only(&temp).map_err(CapabilityError::Io)?;
-        }
-        std::fs::rename(&temp, path)?;
+        lca_permissions::replace_private(path, &bytes)
+            .map_err(|err| CapabilityError::Io(err.to_string()))?;
         Ok(())
     }
 
@@ -265,20 +253,26 @@ impl Capabilities {
             )));
         }
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            lca_permissions::ensure_private_dir(parent)
+                .map_err(|err| CapabilityError::Io(err.to_string()))?;
         }
-        // Publish atomically (gh #320). `std::fs::write` truncates the
-        // destination before it writes, so a crash or a full disk between
-        // those two steps left the reader a shorter value that still parsed
-        // - silent, permanent loss. `write_credentials` in this same file
-        // already did temp-then-rename; state did not.
-        //
-        // The temp name is `.{key}.tmp`, not `path.with_extension("tmp")`:
-        // key `foo.bar` would map to `foo.tmp` under `with_extension`, which
-        // collides with key `foo.tmp` itself.
+        // Publish atomically (gh #320) through an owner-only temp file created
+        // private from birth (gh #761). State writes are frequent, so this does
+        // not sync.
         let temp = unique_temp(&path, "tmp");
-        std::fs::write(&temp, value)?;
-        std::fs::rename(&temp, &path)?;
+        {
+            use std::io::Write as _;
+            let mut file = lca_permissions::create_private(&temp)?;
+            if let Err(err) = file.write_all(value) {
+                drop(file);
+                let _ = std::fs::remove_file(&temp);
+                return Err(CapabilityError::Io(err.to_string()));
+            }
+        }
+        if let Err(err) = std::fs::rename(&temp, &path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(CapabilityError::Io(err.to_string()));
+        }
         Ok(())
     }
 
@@ -403,14 +397,17 @@ impl StoreLock {
     /// holds it; that is the point (a read-modify-write must not interleave).
     fn acquire(path: &Path) -> Result<StoreLock, CapabilityError> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            lca_permissions::ensure_private_dir(parent)
+                .map_err(|err| CapabilityError::Io(err.to_string()))?;
         }
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(path)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).read(true).write(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let file = options.open(path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

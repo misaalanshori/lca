@@ -249,8 +249,9 @@ fn the_temp_file_is_restricted_before_it_is_published() {
          only possible if the mode was set on the temp file before the rename"
     );
 
-    // The source shape: the chmod happens between the write and the rename. A
-    // chmod *after* the rename would leave a world-readable window.
+    // The writer now goes through the shared private-file helper (gh #761):
+    // `replace_private` creates the temp file owner-only from birth, syncs it,
+    // then renames; no chmod-after-write window exists.
     let source =
         std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/config.rs"))
             .expect("read config.rs");
@@ -260,13 +261,29 @@ fn the_temp_file_is_restricted_before_it_is_published() {
         let end = rest.find("\n}\n").expect("its end");
         &rest[..end]
     };
-    let write_at = body.find("std::fs::write(&temp").expect("the temp write");
-    let chmod_at = body.find("set_permissions(&temp").expect("the temp chmod");
-    let rename_at = body.find("std::fs::rename(&temp").expect("the rename");
     assert!(
-        write_at < chmod_at && chmod_at < rename_at,
-        "write, then restrict, then publish - a chmod after the rename is a \
-         world-readable window: {body}"
+        body.contains("replace_private"),
+        "the writer uses the shared private-file helper: {body}"
+    );
+    assert!(
+        !body.contains("std::fs::write(&temp"),
+        "and no longer writes the temp file before restricting it: {body}"
+    );
+    let helper = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../lca-permissions/src/private_file.rs"),
+    )
+    .expect("read private_file.rs");
+    let replace_at = helper
+        .find("pub fn replace_private")
+        .expect("replace_private");
+    let replace = &helper[replace_at..];
+    let create_at = replace.find("create_new(true)").expect("create_new");
+    let write_at = replace.find("write_all(bytes)").expect("write_all");
+    let sync_at = replace.find("sync_all()").expect("sync_all");
+    let rename_at = replace.find("rename_private").expect("rename");
+    assert!(
+        create_at < write_at && write_at < sync_at && sync_at < rename_at,
+        "create_new before write, sync, then rename: {replace}"
     );
 }
 

@@ -507,3 +507,15 @@ tool shipped, and ADR-0060 carries the phase plan). Both
 need an owner decision and a new subsystem, not a slice of an existing one;
 starting either before the two above would repeat the pattern this cycle exists
 to stop — a brief aimed at text rather than at the tree.
+
+## #721 — session gc safety and `--dry-run` (2026-12-26)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `lca session gc` keeps attachments a fork still shows after its parent compacts, collects them once every member compacts, refuses with nothing deleted on missing parent / unreadable meta / damaged log / newer records, ignores stray folders, and plans without writing; `--dry-run` lists what a real run removes with summary lines on stderr | done | `a_fork_keeps_its_attachment_after_the_parent_compacts`, `gc_refuses_a_tree_it_cannot_read_to_the_end`, `gc_refuses_when_a_fork_parent_is_missing`, `gc_refuses_when_a_sessions_metadata_is_unreadable`, `a_folder_that_is_not_a_session_does_not_stop_the_sweep`, `a_dry_run_matches_the_real_run`, `session_gc_dry_run_lists_and_deletes_nothing` | automatic sweep and whole-project sweep remain out of scope |
+
+## #761 — private files and token exposures (2026-12-26)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| Credential/state/spill/mcp/session files are owner-only from creation (`0600`/`0700` Unix, protected DACL Windows); existing sessions tighten on resume; exports to user-named folders keep umask; staged installer uses a random `0700` folder removed afterwards; wire log masks form/SSE/JSON and length-only for anything else; serve-http strips token from query/Authorization/Cookie/Referer and shell sends no-referrer; MCP `state` is independent of the PKCE verifier (Anthropic exception commented) | done | `a_credential_file_is_private_before_it_holds_a_byte`, `a_failed_credential_save_leaves_no_copy`, `a_new_session_is_readable_by_its_owner_only`, `resuming_a_readable_session_tightens_it`, `a_form_encoded_refresh_is_masked_in_the_wire_log`, `half_a_json_reply_logs_only_its_length`, `an_extension_never_receives_the_gateway_token`, `an_extensions_own_token_parameter_survives`, `a_user_named_export_folder_keeps_the_umask`, `the_staged_installer_is_private`, `the_mcp_sign_in_address_does_not_carry_the_verifier`, `two_writers_never_share_a_temp_file`, Windows owner-only rows | #685 shared temp names beyond the centralized helper, encryption/keychain and Windows debug logs stay out of scope |

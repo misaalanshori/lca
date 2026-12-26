@@ -534,6 +534,7 @@ impl SessionStore {
     }
 
     pub(super) fn rebuild_index_from_key(&self, project_dir: &Path) -> Result<Vec<SessionSummary>> {
+        lca_permissions::ensure_private_dir(&self.sessions_dir())?;
         let mut sessions = Vec::new();
         if project_dir.is_dir() {
             for entry in std::fs::read_dir(project_dir)? {
@@ -557,7 +558,7 @@ impl SessionStore {
         // The project directory may not exist yet - a first `lca resume` on
         // a project with no sessions must list an empty set, not fail with
         // ENOENT while writing the index cache (FR-SESS-2).
-        std::fs::create_dir_all(project_dir)?;
+        lca_permissions::ensure_private_dir(project_dir)?;
         write_atomic(
             &project_dir.join("index.json"),
             &serde_json::to_vec_pretty(&index)?,

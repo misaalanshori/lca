@@ -73,11 +73,17 @@ pub fn redact_url(url: &str) -> String {
         return url.to_string();
     };
     let (head, query) = url.split_at(query_start + 1);
-    let masked = query
+    format!("{head}{}", redact_pairs(query))
+}
+
+/// Mask one `name=value&...` sequence for sensitive names (and the PKCE
+/// verifier name, which is not added to the shared tables for #718).
+fn redact_pairs(pairs: &str) -> String {
+    pairs
         .split('&')
         .map(|pair| match pair.split_once('=') {
             Some((key, val)) => {
-                if is_sensitive_key(key) {
+                if is_sensitive_key(key) || key == "code_verifier" {
                     format!("{key}={}", redact_secret(val))
                 } else {
                     pair.to_string()
@@ -86,8 +92,40 @@ pub fn redact_url(url: &str) -> String {
             None => pair.to_string(),
         })
         .collect::<Vec<_>>()
-        .join("&");
-    format!("{head}{masked}")
+        .join("&")
+}
+
+/// What a wire-log body may be logged as (gh #761): the first matching rule
+/// wins, and anything unrecognized is logged by length only.
+///
+/// `whole` is true for a request and false for one read of a response.
+#[must_use]
+pub fn wire_body(content_type: Option<&str>, bytes: &[u8], whole: bool) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(bytes);
+    if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+        return redact_json(&text);
+    }
+    if whole && media_type_is(content_type, "application/x-www-form-urlencoded") {
+        return redact_pairs(&text);
+    }
+    if media_type_is(content_type, "text/event-stream") {
+        return crate::secret::redact(&text).0;
+    }
+    format!("[{} bytes, not logged]", bytes.len())
+}
+
+fn media_type_is(content_type: Option<&str>, expected: &str) -> bool {
+    content_type.is_some_and(|value| {
+        value
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .eq_ignore_ascii_case(expected)
+    })
 }
 
 /// Mask sensitive values in a JSON payload, preserving schema and keys

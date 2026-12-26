@@ -921,7 +921,7 @@ function setAllOpen(rows, open){rows.forEach(function(row){if (row.tagName === "
 
 use std::path::{Path, PathBuf};
 
-use super::store::write_atomic;
+use super::store::{write_atomic, write_export};
 use super::{ExportOptions, Session, SessionStore};
 use crate::Result;
 use crate::view::ViewMode;
@@ -1017,7 +1017,12 @@ impl SessionStore {
         } else {
             "export.json"
         });
-        write_atomic(&out, &serde_json::to_vec_pretty(&document)?)?;
+        let bytes = serde_json::to_vec_pretty(&document)?;
+        if dir == session.dir() {
+            write_atomic(&out, &bytes)?;
+        } else {
+            write_export(&out, &bytes)?;
+        }
         Ok(out)
     }
 
@@ -1089,7 +1094,11 @@ impl SessionStore {
             .unwrap_or_else(|_| session.id().to_string());
         let html = render_html(&title, &records, &images, view);
         let out = dir.join("export.html");
-        write_atomic(&out, html.as_bytes())?;
+        if dir == session.dir() {
+            write_atomic(&out, html.as_bytes())?;
+        } else {
+            write_export(&out, html.as_bytes())?;
+        }
         Ok(out)
     }
 }
