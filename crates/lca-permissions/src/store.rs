@@ -427,16 +427,23 @@ impl GrantStore {
                         return true;
                     }
                 }
-                Action::WritePath { path } | Action::ReadPath { path } => {
+                Action::WritePath { path } => {
+                    // Gh #630: folder trust never covers writing credential
+                    // filenames; gh #760 extends it to the project's own
+                    // `.lca` folder, which decides what LCA runs.
+                    let resolved =
+                        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                    if inside(path)
+                        && !sensitive::is_sensitive(path)
+                        && !sensitive::is_project_settings(&resolved, &root)
+                    {
+                        return true;
+                    }
+                }
+                Action::ReadPath { path } => {
                     // Gh #215: folder trust never covers credential
                     // filenames — a sensitive read falls through to the
                     // prompt (or yolo/log) below, even in-workspace.
-                    //
-                    // Gh #630 extended it to writes, because the asymmetry was
-                    // itself the hole: trusting a folder approved writing
-                    // `.env`/`.envrc`, and a written `.envrc` is *executed* by
-                    // the next shell that enters the directory. The direction
-                    // that leaks is the write, so both kinds ask.
                     if inside(path) && !sensitive::is_sensitive(path) {
                         return true;
                     }

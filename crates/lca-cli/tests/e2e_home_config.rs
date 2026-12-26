@@ -95,6 +95,40 @@ fn a_real_project_config_is_still_refused_from_the_binary() {
     let _ = std::fs::remove_dir_all(&sandbox.root);
 }
 
+// Verifies: gh #760 - a project file that sets `permissions.mode = "yolo"`
+// stops the binary with an error naming the key and the file.
+#[test]
+fn a_project_yolo_line_is_refused_from_the_binary() {
+    let sandbox = sandbox("760-project-yolo");
+    write_user_config(&sandbox, "provider = \"openai-compatible\"\n");
+    let project = sandbox.project();
+    std::fs::create_dir_all(project.join(".lca")).expect("mkdir project .lca");
+    let project_file = project.join(".lca").join("config.toml");
+    std::fs::write(&project_file, "permissions.mode = \"yolo\"\n").expect("write project config");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    let output = sandbox.run(None, &["config"]);
+    let err = stderr(&output);
+    assert!(
+        !output.status.success(),
+        "a project file enabling yolo must be refused:\n{err}"
+    );
+    assert!(
+        err.contains("permissions.mode"),
+        "the error names the key:\n{err}"
+    );
+    assert!(
+        err.contains("--yolo"),
+        "the error says where the setting belongs:\n{err}"
+    );
+    let canonical = std::fs::canonicalize(&project_file).expect("canonical project file");
+    assert!(
+        err.contains(&canonical.display().to_string())
+            || err.contains(&project_file.display().to_string()),
+        "the error names the file:\n{err}"
+    );
+    let _ = std::fs::remove_dir_all(&sandbox.root);
+}
+
 // Verifies: gh #481 - **the `mcp list` half of the sweep.** The user's own server
 // is reported with source `user` (it used to say `project`, because the same file
 // was loaded a second time as a project override of itself).

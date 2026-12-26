@@ -84,3 +84,15 @@ Guards: `tests/regressions/630-trust-and-platform-gates.rs` - two writers keep b
 removal sees a rule another process added, a save whose read or write fails changes nothing in
 memory, a held lock is reported rather than waited out, the file and its lock are `0600`, and a
 successful save leaves no temp file behind.
+
+## Addendum (2026-12-26, gh #760) — keys that decide approvals are not proposals
+
+The Decision says the project file holds proposals with no force. It did not
+say a project file could set the permission mode, the shell interpreter or its
+prefix, the extension catalogs, or the trust default — and those keys did have
+force: `permissions.mode = "yolo"` in a commit approved everything, and a
+catalog URL chose where code came from. A key that decides what runs without a
+question is not a proposal the user reviews; it is a setting only the user may
+set. Those five keys are refused when they come from a project file, with an
+error naming the key, the file and where to set it instead; untrusted project
+files are still never read, and `--no-approve` skips the layer for one run.

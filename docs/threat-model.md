@@ -325,7 +325,7 @@ Partly stopped. Whatever the extension does with the response still passes throu
 
 An attacker adds permission proposals to a repository, and a user pulls the branch.
 
-Stopped by the split permission store. A project file holds proposals with no force. Only the user grant store is consulted at enforcement time. Approving a proposal copies it into the user store behind a prompt, and the user store records a hash of the approved proposal set, so a later edit re-prompts with the difference.
+Stopped by the split permission store. A project file holds proposals with no force. Only the user grant store is consulted at enforcement time. Approving a proposal copies it into the user store behind a prompt, and the user store records a hash of the approved proposal set, so a later edit re-prompts with the difference. A project file also cannot set the keys that decide what runs without a question or where code comes from: `permissions.mode`, `shell.path`, `shell.command_prefix`, `extensions.catalogs`, and `trust.default_project` are refused at load (gh #760).
 
 Also stopped earlier by project trust. An untrusted project has its configuration ignored entirely, including its `.lca/extensions.toml` resource-selection rules and `.lca/prompts` templates (gh #677); only the global selection and user prompts apply until `/trust`.
 

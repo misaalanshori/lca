@@ -126,6 +126,26 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **A project file can no longer widen permissions, and writes into `.lca` ask**
+  (gh #760). `permissions.mode`, `shell.path`, `shell.command_prefix`,
+  `extensions.catalogs`, and `trust.default_project` are user-only: a trusted
+  project file that sets one stops the load with an error naming the key, the
+  file and where to set it (user file, `LCA_*`, `--yolo`); an untrusted project
+  file stays inert and `--no-approve` skips it for a run. Built-in `write` and
+  `edit` into the project's `.lca` folder ask in a trusted folder too (any
+  depth, any case, through a link), and a shell command that touches it asks
+  while `ls -la` and `echo x > notes.txt` stay approved. Reads of `.lca` stay
+  silent and extension data under `.lca` keeps working. Pinned by
+  `a_project_file_cannot_turn_on_yolo`,
+  `a_project_file_cannot_choose_the_shell`,
+  `a_project_file_cannot_add_a_catalog`, `the_same_keys_work_for_the_user`,
+  `every_key_is_either_refused_or_reviewed_for_project_files`,
+  `writing_lca_s_own_project_files_asks_in_a_trusted_folder`,
+  `a_shell_command_that_touches_lca_s_project_files_asks`,
+  `a_project_yolo_line_is_refused_from_the_binary`, and
+  `project_settings_covers_every_file_in_lca_below_the_workspace`; docs:
+  `docs/configuration.md`, `docs/security.md`, `docs/threat-model.md`,
+  `docs/lca-srdd.md`, ADR-0006.
 - **Write rules apply inside the project and to extension writes** (gh #764).
   `/permissions deny write src/generated/*` now refuses LCA's own `write` and
   `edit` inside the project instead of being ignored, with one denied record and

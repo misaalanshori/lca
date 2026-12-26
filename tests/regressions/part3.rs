@@ -991,3 +991,7 @@ mod search_respects_read_rules;
 // Gh #764: write rules apply inside the project and to extension writes.
 #[path = "764-write-rules-apply-everywhere.rs"]
 mod write_rules_apply_everywhere;
+
+// Gh #760: a project file cannot widen permissions, and `.lca` writes ask.
+#[path = "760-project-files-cannot-widen-permissions.rs"]
+mod project_files_cannot_widen_permissions;

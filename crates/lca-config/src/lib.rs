@@ -28,8 +28,8 @@ pub use keys::{
     CACHE_WARMING_MODES, CATALOG_ID_RULE, CODEBLOCK_BORDERS, CustomCatalog, DOUBLE_ESCAPE_ACTIONS,
     FULLSCREEN_EXIT_OUTPUTS, FULLSCREEN_SCROLLBARS, KNOWN_KEYS, MERMAID_MODES, PERMISSION_MODES,
     QUEUE_MODES, SHELL_TOOLS, TABLE_KEYS, THINKING_LEVELS, THINKING_VISIBILITIES,
-    TREE_FILTER_MODES, TRUST_DEFAULTS, TypedValue, is_documented_key, is_section_head,
-    is_valid_catalog_id, parse_typed,
+    TREE_FILTER_MODES, TRUST_DEFAULTS, TypedValue, USER_ONLY_KEYS, is_documented_key,
+    is_section_head, is_valid_catalog_id, parse_typed,
 };
 
 mod keybindings;
@@ -576,15 +576,19 @@ impl Config {
             let (layer, substituted) = read_table(path, "project file", true)?;
             config.apply_toml_layer(&layer, MergeSource::ProjectFile)?;
             config.substituted.extend(substituted);
-            // gh #80 (FR-CFG-7): a project file that granted its own
-            // trust would defeat FR-PERM-9 - refused loudly, like any
-            // other key the host will not honor.
-            if config.sources.get("trust.default_project") == Some(&MergeSource::ProjectFile) {
-                return Err(ConfigError::InvalidValue {
-                    key: "trust.default_project".to_string(),
-                    label: "project file".to_string(),
-                    reason: "can only be set in the user file".to_string(),
-                });
+            // Gh #760: a project file may not set a key that decides what
+            // runs without a question, or where code comes from.
+            for (key, elsewhere) in USER_ONLY_KEYS {
+                if config.sources.get(*key) == Some(&MergeSource::ProjectFile) {
+                    return Err(ConfigError::InvalidValue {
+                        key: (*key).to_string(),
+                        label: format!("project file {}", path.display()),
+                        reason: format!(
+                            "a project cannot set this key, only you can. Remove it there. To use it, \
+                             set it in your user file (~/.lca/config.toml){elsewhere}"
+                        ),
+                    });
+                }
             }
             if let Some(toml::Value::Table(proposals)) =
                 table_value(&layer, "permissions.proposals")

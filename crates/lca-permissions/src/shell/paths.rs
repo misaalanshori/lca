@@ -141,6 +141,7 @@ pub(super) fn looks_like_path_on(token: &str, windows: bool) -> bool {
         || token == "."
         || token == ".."
         || token.contains("..")
+        || token.eq_ignore_ascii_case(".lca")
         || (windows && (token.contains('\\') || token.as_bytes().get(1) == Some(&b':')))
 }
 
@@ -194,6 +195,9 @@ pub(super) fn path_ok(token: &str, cwd: &Path, workspace: &Path, windows: bool) 
     if normalized != workspace && !normalized.starts_with(workspace) {
         return false;
     }
+    if crate::sensitive::is_project_settings(&normalized, workspace) {
+        return false;
+    }
     // Step 2, canonical: only meaningful on a real filesystem. In production
     // the workspace always exists, so this always runs and closes the
     // symlink hole (gh #346): a link inside the workspace pointing outside
@@ -204,6 +208,9 @@ pub(super) fn path_ok(token: &str, cwd: &Path, workspace: &Path, windows: bool) 
     if let Ok(real_root) = std::fs::canonicalize(workspace) {
         let resolved = crate::scope::canonicalize_deepest(&joined);
         if resolved != real_root && !resolved.starts_with(&real_root) {
+            return false;
+        }
+        if crate::sensitive::is_project_settings(&resolved, &real_root) {
             return false;
         }
     }

@@ -105,6 +105,22 @@ pub const CACHE_WARMING_MODES: &[&str] = &["off", "idle"];
 /// a project file that granted its own trust would defeat FR-PERM-9.
 pub const TRUST_DEFAULTS: &[&str] = &["ask", "always", "never"];
 
+/// Keys that only the user may set, each with the other places that work (gh #760). A project file
+/// that holds one stops the load: each decides what runs without a question, or where code comes from.
+pub const USER_ONLY_KEYS: &[(&str, &str)] = &[
+    (
+        "trust.default_project",
+        " or with LCA_TRUST_DEFAULT_PROJECT",
+    ),
+    (
+        "permissions.mode",
+        ", with LCA_PERMISSIONS_MODE or with --yolo",
+    ),
+    ("shell.path", " or with LCA_SHELL_PATH"),
+    ("shell.command_prefix", " or with LCA_SHELL_COMMAND_PREFIX"),
+    ("extensions.catalogs", ""),
+];
+
 /// Every configuration key an `LCA_` environment variable can set.
 /// `docs/configuration.md` documents two more that have no environment
 /// form because they are tables, not single values: `models.thinking_levels`

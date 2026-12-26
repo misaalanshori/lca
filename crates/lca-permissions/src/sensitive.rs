@@ -88,10 +88,47 @@ pub fn is_project_control_file(path: &Path, workspace: &Path) -> bool {
     )
 }
 
+/// Whether `path` is in a `.lca` folder below `workspace`: what LCA itself loads from a trusted
+/// project (gh #760). Both paths are resolved. Any case counts, because `.LCA` is the same folder on macOS and Windows.
+#[must_use]
+pub fn is_project_settings(path: &Path, workspace: &Path) -> bool {
+    path.strip_prefix(workspace).is_ok_and(|rest| {
+        rest.components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".lca"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_project_control_file;
+    use super::{is_project_control_file, is_project_settings};
     use std::path::Path;
+
+    // Verifies: gh #760 - the whole `.lca` folder below the workspace is
+    // protected, in any case, and a workspace inside one is not.
+    #[test]
+    fn project_settings_covers_every_file_in_lca_below_the_workspace() {
+        let workspace = Path::new("/ws");
+        for path in [
+            "/ws/.lca/config.toml",
+            "/ws/.LCA/mcp.json",
+            "/ws/src/.lca/kanban/board.json",
+        ] {
+            assert!(is_project_settings(Path::new(path), workspace), "{path}");
+        }
+        for path in [
+            "/ws/src/main.rs",
+            "/ws/.lca-notes",
+            "/other/.lca/config.toml",
+            "/.lca/config.toml",
+        ] {
+            assert!(!is_project_settings(Path::new(path), workspace), "{path}");
+        }
+        // A workspace that itself sits in a `.lca` folder is unaffected.
+        assert!(!is_project_settings(
+            Path::new("/home/u/.lca/extensions/x/file"),
+            Path::new("/home/u/.lca/extensions/x")
+        ));
+    }
 
     // Verifies: gh #764 - only files that start programs or change configuration
     // are project control files; extension data and the rest of `.lca` are not.

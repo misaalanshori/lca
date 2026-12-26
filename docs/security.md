@@ -21,7 +21,9 @@ and anything undeclared is refused and recorded. At runtime:
   trusts for one run, `--no-approve` untrusts for one run.
   Untrusted means project files cannot enable extensions or loosen
   permissions — and a project file that tries to grant its own
-  trust is refused at load.
+  trust is refused at load. A project file that sets the permission
+  mode, the shell, or an extension catalog is refused at load too
+  (gh #760).
 - `/grants` and `/permissions` show what is allowed; `allow`/`deny`
   rules carve the standing policy per scope and host.
 - `--yolo` (or `permissions.mode = "yolo"`, or the `/settings` row)
@@ -103,6 +105,28 @@ refuses with "leads to a different place than when it was checked" if it now nee
 different permission; what was checked is what is written. The final residual risk is
 named in [threat model](threat-model.md#residual-risks): another process can still swap a
 folder of the path for a link in the microsecond between that check and the open.
+
+## LCA's own files in your project (gh #760)
+
+A trusted project file cannot turn on yolo, choose the shell or its prefix, or
+add an extension catalog. Those five keys are **user-only**:
+`trust.default_project`, `permissions.mode`, `shell.path`,
+`shell.command_prefix`, and `extensions.catalogs`. Each decides what runs
+without a question or where code comes from, so a trusted project file that
+holds one stops the load with an error naming the key, the file and where to
+set it instead. An untrusted project file is not read, so it is inert;
+`lca --no-approve` skips the project file for one run while you remove the
+line.
+
+The same reason protects the folder itself: a write into the project's `.lca`
+folder (any depth below the workspace, in any case of `.lca`, including
+`config.toml`, `mcp.json`, `extensions.toml`, `extensions/`, `skills/`,
+`prompts/`, `SYSTEM.md` and `AGENTS.override.md`) asks in a trusted folder as
+well as an untrusted one, and a shell command that touches it asks too.
+Reading those files does not ask, and extensions keep their own data under
+`.lca` (`kanban/`, project-memory, handoff, skills) without a question; only
+the files that decide what LCA starts or how it is configured ask for an
+extension write.
 
 ## A search follows the rules for reading (gh #759)
 

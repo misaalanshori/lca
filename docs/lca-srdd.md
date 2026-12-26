@@ -370,6 +370,8 @@ FR-TOOL-3. WHEN a tool call writes or edits a path outside the workspace root, t
 
 Annotation, 2026-12-25 (gh #758): the outside test resolves every link in the path, also one whose target does not exist, and the write goes to the path that was tested or not at all.
 
+Annotation, 2026-12-26 (gh #760): a write into the project's `.lca` folder asks too, in a trusted folder as well as an untrusted one; extension writes there use the narrower control-file list.
+
 FR-TOOL-4. WHILE a shell command runs, the agent SHALL stream its output to the interface.
 
 FR-TOOL-5. IF a shell command exceeds its timeout, THEN the agent SHALL stop the command's process tree and return a timeout error.
@@ -643,6 +645,8 @@ Annotation, 2026-10-16 (gh #341): the refusal is by RESOLVED location, not lexic
 FR-CFG-6. WHILE running interactively, the agent SHALL check for a newer version at most once per day and SHALL NOT block startup on the check; headless mode SHALL make no such request unless the user enables it.
 
 FR-CFG-7. `trust.default_project` SHALL accept `ask`/`always`/`never` defaulting to `ask`, and SHALL be refused when set in a project file: only the user file (or environment) may set a trust fallback, since a project file that granted its own trust would defeat FR-PERM-9 (gh #80).
+
+Annotation, 2026-12-26 (gh #760): the refusal covers every user-only key in a project file — `trust.default_project`, `permissions.mode`, `shell.path`, `shell.command_prefix`, and `extensions.catalogs` — because each decides what runs without a question or where code comes from. The load stops with an error naming the key, the file and where to set it; `--no-approve` ignores the project file for one run.
 
 ## Non-functional requirements
 

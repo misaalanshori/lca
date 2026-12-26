@@ -445,5 +445,5 @@ fn ordinary_project_write(path: &Path, project_dir: &Path) -> bool {
     let root = std::fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
     path.starts_with(&root)
         && !sensitive::is_sensitive(path)
-        && !sensitive::is_project_control_file(path, &root)
+        && !sensitive::is_project_settings(path, &root)
 }
