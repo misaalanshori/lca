@@ -615,6 +615,9 @@ pub enum McpCmd {
 pub enum SessionCmd {
     /// Delete attachments that no resolved record list references.
     Gc {
+        /// Show what would be deleted, and delete nothing.
+        #[arg(long)]
+        dry_run: bool,
         /// The session whose fork tree to sweep.
         session: String,
     },

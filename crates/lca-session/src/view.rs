@@ -48,6 +48,15 @@ impl SessionStore {
         Ok(live_path(outcome.records).0)
     }
 
+    /// Everything `session` can still show (gh #721): its own records and the
+    /// history it inherited, abandoned branches included, without the ranges a
+    /// compaction on its displayed path replaced.
+    pub(crate) fn reachable_records(&self, session: &Session) -> Result<Vec<Record>> {
+        let all = self.chain(session)?.records;
+        let displayed = live_path(all.clone()).0;
+        Ok(surviving_records(&all, &displayed))
+    }
+
     /// The records on this session's **active branch**, oldest first, with forks
     /// and `/tree` branch jumps followed and **compaction unsuppressed**
     /// (gh #407 §4.7).

@@ -995,3 +995,7 @@ mod write_rules_apply_everywhere;
 // Gh #760: a project file cannot widen permissions, and `.lca` writes ask.
 #[path = "760-project-files-cannot-widen-permissions.rs"]
 mod project_files_cannot_widen_permissions;
+
+// Gh #721: gc keeps an attachment a fork still shows after its parent compacts.
+#[path = "721-gc-keeps-what-a-fork-shows.rs"]
+mod gc_keeps_what_a_fork_shows;

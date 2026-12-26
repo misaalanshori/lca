@@ -1064,6 +1064,13 @@ bundle in one step for scripts, with no questions or review gate:
 In a `--no-session` run, `/export` and `/export html` write `export.json` /
 `export.html` into the current working directory instead of the volatile session
 directory, and the notice names those durable paths; the files survive the run.
+`lca session gc <id>` deletes unreferenced attachment files in that session's
+fork tree: it lists the removed hashes on stdout and a `removed N file(s), N
+bytes` summary on stderr. `--dry-run` prints the same list plus `would remove N
+file(s), N bytes; nothing was deleted` on stderr and changes nothing. The sweep
+refuses, deleting nothing, when a member's log is damaged, holds records from a
+newer version, a fork's parent session is missing, or a session's `meta.json`
+cannot be read; the error names the session and what to repair.
 `/import` is refused there by name (a `--no-session` run keeps no session after
 exit) and creates nothing — run without `--no-session` to import. Session copies
 (`/fork`, `/clone`, `/jump`) still work on the volatile session, and their

@@ -158,7 +158,7 @@ The parent's records are not copied. A reader follows the fork chain backward to
 
 A record id is therefore resolvable **through the ancestry**, not from one file (gh #625 §3): a `fork-point` names a record in its parent's log, and a fork of a fork names one in a grandparent's. `SessionStore::record_in_chain` walks the same chain the resolver does (nearest first, bounded by its length) and reads each log only until the id is found, so `lca fork <session> <record>` accepts an inherited id. A miss is still `ForkPointMissing`, and its message names the chain it searched (`child <- parent <- root`), which is the difference between "this log is broken" and "the record lives in a parent that is gone". `meta.json` keeps naming the **immediate** parent, because that is the chain edge the walk follows.
 
-Attachments follow the same rule. A forked session's records reference the content the home session wrote, so resolution walks the fork chain to find `attachments/<hash>`, and an export names the ancestor's path (`../<owner>/attachments/<hash>`) rather than copying the bytes. `lca session gc <id>` is the mark-and-sweep: it walks the session's whole fork tree, marks every hash any member's resolved record list references, and deletes the rest. The mark set comes from one shared walker (`lca_session::attachments::referenced_attachments`) that enumerates all three hash-bearing record shapes — `user` message `attachments`, a `tool-result`'s oversized-text `attachment`, and a `tool-result`'s `images` (gh #113) — and the export uses the same walker, so "gc keeps it" and "export resolves it" cannot drift apart (gh #311). Compaction only ever drops references, so an orphan is collected and a referenced attachment is never deleted; the tree-wide scope is what keeps a sibling branch's content safe when one member is swept.
+Attachments follow the same rule. A forked session's records reference the content the home session wrote, so resolution walks the fork chain to find `attachments/<hash>`, and an export names the ancestor's path (`../<owner>/attachments/<hash>`) rather than copying the bytes. `lca session gc <id>` is the mark-and-sweep: it walks the session's whole fork tree, marks every hash any member can still show, and deletes the rest. The mark set comes from one shared walker (`lca_session::attachments::referenced_attachments`) that enumerates all three hash-bearing record shapes — `user` message `attachments`, a `tool-result`'s oversized-text `attachment`, and a `tool-result`'s `images` (gh #113) — and the export uses the same walker, so "gc keeps it" and "export resolves it" cannot drift apart (gh #311). Compaction only ever drops references, so an orphan is collected and a referenced attachment is never deleted; the tree-wide scope is what keeps a sibling branch's content safe when one member is swept.
 
 A parent that is deleted leaves the child with a broken chain. The reader reports a truncated session and shows what it has, which is the same behavior as a corrupt record.
 
@@ -181,12 +181,14 @@ The agent does not call fsync on every record. A crash can lose the last few rec
 ## Reachability and the sweep (gh #625)
 
 `lca session gc` deletes an attachment only when **no record that survives the
-suppression references it**. "Survives" is the displayed path, not the file:
-`view::surviving_records` takes the session's own records and the live ancestry
-(forks and branch jumps followed, unsuppressed) and drops exactly the ranges a
-compaction **on that path** replaced.
+suppression references it**, from each member's own point of view. "Survives" is
+the displayed path, not the file: `view::surviving_records` takes the session's
+own records and the live ancestry (forks and branch jumps followed,
+unsuppressed) and drops exactly the ranges a compaction **on that path**
+replaced. A member's inherited history is included, so a parent's compaction
+does not hide a record its fork still shows (gh #721).
 
-Three consequences, each a rule:
+Four consequences, each a rule:
 
 - a compaction the user branched away from is no longer live, so the records it
   had replaced are reachable again through the branch point and their
@@ -196,7 +198,13 @@ Three consequences, each a rule:
   are resolved in path order by id, never by position in the file, where sibling
   branches interleave;
 - a record that is simply off the live path (an abandoned branch) is *kept*: it
-  is still in the log and branching back makes it live again.
+  is still in the log and branching back makes it live again;
+- the sweep refuses, and deletes nothing, when a member's log is damaged, holds
+  records from a newer version, or was forked from a session that is missing.
+
+A session in the trash is not part of the tree. Restore it before a sweep, or
+its attachments may be collected. Run the sweep while no session of the tree is
+working: output is saved a moment before the record that names it.
 
 **Staged content is never garbage.** An image staged for the next message is
 written into `attachments/` before any record references it, so "nothing

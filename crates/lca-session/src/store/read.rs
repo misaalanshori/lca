@@ -198,6 +198,30 @@ impl SessionStore {
         Ok(chain)
     }
 
+    /// The session directories of one project directory: a legal id with a
+    /// `meta.json` in it. Skips anything else, such as `x copy` or `.stversions`,
+    /// sorts by id, and returns an empty list for a missing directory.
+    pub(super) fn session_dirs(&self, project_key_dir: &Path) -> Result<Vec<Session>> {
+        let mut sessions = Vec::new();
+        if !project_key_dir.is_dir() {
+            return Ok(sessions);
+        }
+        for entry in std::fs::read_dir(project_key_dir)? {
+            let entry = entry?;
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if !crate::valid_session_id(&id) || !dir.join("meta.json").is_file() {
+                continue;
+            }
+            sessions.push(Session::trusted(id, dir));
+        }
+        sessions.sort_by(|left, right| left.id().cmp(right.id()));
+        Ok(sessions)
+    }
+
     /// The last id-bearing record in this session's own log (gh #37):
     /// a short backward scan, so appends link without re-reading the
     /// whole file. A partial crash tail is skipped like the reader

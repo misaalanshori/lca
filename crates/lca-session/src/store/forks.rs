@@ -5,7 +5,7 @@
 //! shape; `resolved` and the ancestor walk are in `read.rs`. The stored form is
 //! `docs/session-log-format.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::ids;
@@ -14,6 +14,55 @@ use crate::{ABI_VERSION, Result};
 
 use super::lines::{project_dir_of, write_atomic};
 use super::{Session, SessionStore};
+
+/// What a sweep would remove (gh #721).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GcPlan {
+    /// Unreferenced files, sorted by hash.
+    pub files: Vec<GcFile>,
+    /// Staging markers whose content is referenced now.
+    markers: Vec<PathBuf>,
+}
+
+/// One unreferenced attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GcFile {
+    /// Content hash (the file name).
+    pub hash: String,
+    /// Path to the file on disk.
+    pub path: PathBuf,
+    /// Size in bytes.
+    pub bytes: u64,
+}
+
+impl GcPlan {
+    /// Total bytes the plan would remove.
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|file| file.bytes).sum()
+    }
+
+    /// Delete the files and the markers. Returns the hashes, sorted.
+    pub fn apply(self) -> Result<Vec<String>> {
+        let GcPlan { files, markers } = self;
+        let mut deleted = Vec::with_capacity(files.len());
+        for file in files {
+            match std::fs::remove_file(&file.path) {
+                Ok(()) => deleted.push(file.hash),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => deleted.push(file.hash),
+                Err(err) => return Err(crate::Error::Io(err)),
+            }
+        }
+        for marker in markers {
+            match std::fs::remove_file(&marker) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(crate::Error::Io(err)),
+            }
+        }
+        deleted.sort();
+        Ok(deleted)
+    }
+}
 
 /// Owns a fork's directory until the clone is committed (gh #626).
 ///
@@ -54,15 +103,57 @@ impl SessionStore {
     /// session, and every descendant in the project. The GC and the export
     /// both need the whole tree, because an attachment in one member's
     /// directory can be referenced by any member's resolved records.
+    ///
+    /// The scan uses `session_dirs` rather than the listing (gh #721): a
+    /// session the listing hides (no messages, or an unreadable log) still
+    /// belongs to the tree. An unreadable `meta.json` anywhere in the project
+    /// is an error, because that session may belong to this tree.
     pub fn fork_tree(&self, session: &Session) -> Result<Vec<Session>> {
-        let ancestors = self.ancestors(session)?;
-        let Some(root) = ancestors.last() else {
-            return Err(crate::Error::Io(std::io::Error::other(
-                "the fork chain is empty",
-            )));
+        let project_dir = project_dir_of(session)?.to_path_buf();
+        let mut current = session.clone();
+        let mut visited = BTreeSet::new();
+        visited.insert(current.id().to_string());
+        let root = loop {
+            let meta = self
+                .meta(&current)
+                .map_err(|err| crate::Error::CannotCollect {
+                    session: current.id().to_string(),
+                    reason: format!("its meta.json cannot be read ({err})"),
+                })?;
+            let Some(parent_id) = meta.parent_session else {
+                break current;
+            };
+            let parent_dir = project_dir.join(&parent_id);
+            if !parent_dir.is_dir() {
+                return Err(crate::Error::CannotCollect {
+                    session: current.id().to_string(),
+                    reason: format!(
+                        "it was forked from {parent_id}, which is missing; move it back from the trash first"
+                    ),
+                });
+            }
+            if !visited.insert(parent_id.clone()) {
+                return Err(crate::Error::ForkCycle { session: parent_id });
+            }
+            current = Session::new(parent_id, parent_dir)?;
         };
-        let project_dir = project_dir_of(root)?.to_path_buf();
-        let summaries = self.rebuild_index_from_key(&project_dir)?;
+        let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut by_id = BTreeMap::new();
+        for member in self.session_dirs(&project_dir)? {
+            let meta = self
+                .meta(&member)
+                .map_err(|err| crate::Error::CannotCollect {
+                    session: member.id().to_string(),
+                    reason: format!("its meta.json cannot be read ({err})"),
+                })?;
+            if let Some(parent) = meta.parent_session {
+                children
+                    .entry(parent)
+                    .or_default()
+                    .push(member.id().to_string());
+            }
+            by_id.insert(member.id().to_string(), member);
+        }
         let mut tree = Vec::new();
         let mut seen = BTreeSet::new();
         let mut queue = vec![root.id().to_string()];
@@ -70,28 +161,24 @@ impl SessionStore {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let dir = project_dir.join(&id);
-            if !dir.is_dir() {
-                continue;
-            }
-            for summary in &summaries {
-                if summary.parent_session.as_deref() == Some(id.as_str()) {
-                    queue.push(summary.id.clone());
+            let handle = match by_id.get(&id) {
+                Some(handle) => handle.clone(),
+                None => {
+                    let dir = project_dir.join(&id);
+                    if !dir.is_dir() {
+                        continue;
+                    }
+                    Session::new(id.clone(), dir)?
                 }
+            };
+            if let Some(kids) = children.get(&id) {
+                queue.extend(kids.iter().cloned());
             }
-            tree.push(Session::new(id, dir)?);
+            tree.push(handle);
         }
         Ok(tree)
     }
 
-    /// Delete attachment files that no resolved record list in `session`'s
-    /// fork tree references (D5, `docs/session-log-format.md`). Returns the
-    /// deleted hashes, sorted.
-    ///
-    /// The mark is the **display** view: a record a compaction replaced is
-    /// gone from what a reader sees, so its attachment is an orphan. As the
-    /// sweep touches every member's directory, asking for any member cleans
-    /// the whole tree (the cascade the plan calls for when children exist).
     /// Move a session directory under a timestamped trash directory
     /// (gh #75): recoverable by moving it back, never `rm`. The
     /// project index rebuilds without it on the next listing.
@@ -113,29 +200,43 @@ impl SessionStore {
         Ok(target)
     }
 
-    /// The tree's reachable set is computed first and deletion second, so
-    /// the sweep never mistakes its own deletions for reachability.
-    // ponytail: manual, whole-tree sweep; an automatic sweep at compaction
-    // and fork-prune can replace the explicit command once disk use matters.
-    pub fn gc(&self, session: &Session) -> Result<Vec<String>> {
+    /// What a sweep would remove (gh #721): holds today's checks, marks what
+    /// each member can still show, and writes nothing.
+    pub fn gc_plan(&self, session: &Session) -> Result<GcPlan> {
         let tree = self.fork_tree(session)?;
+        for member in &tree {
+            let own = self
+                .read(member)
+                .map_err(|err| crate::Error::CannotCollect {
+                    session: member.id().to_string(),
+                    reason: format!("its log cannot be read ({err})"),
+                })?;
+            if own.truncated {
+                let last = own.warnings.last().cloned().unwrap_or_default();
+                return Err(crate::Error::CannotCollect {
+                    session: member.id().to_string(),
+                    reason: format!("its log is damaged ({last}); repair that line first"),
+                });
+            }
+            if own.skipped_unknown > 0 {
+                let first = own.warnings.first().cloned().unwrap_or_default();
+                return Err(crate::Error::CannotCollect {
+                    session: member.id().to_string(),
+                    reason: format!(
+                        "it holds records this version does not know ({first}); update LCA first"
+                    ),
+                });
+            }
+        }
         let mut reachable = BTreeSet::new();
         for member in &tree {
-            // Gh #625 §2: **reachability is the displayed path, not file order.**
-            // The sweep used to suppress `start..=end` over raw audit indices for
-            // every compaction in the file, which deleted an attachment a live
-            // turn still referenced (compact, branch back, `gc`) and let one
-            // branch's compaction suppress another branch's records. The file's
-            // records minus the ranges a *displayed* compaction replaced is what
-            // survives; `surviving_records` is the one place that decides.
-            let own = self.read(member)?.records;
-            let displayed = self.live_records(member)?;
-            crate::attachments::referenced_attachments(
-                &crate::view::surviving_records(&own, &displayed),
-                &mut reachable,
-            );
+            // Gh #721: reachability is from each member's own point of view,
+            // including inherited history a parent's compaction hides.
+            let records = self.reachable_records(member)?;
+            crate::attachments::referenced_attachments(&records, &mut reachable);
         }
-        let mut deleted = Vec::new();
+        let mut files = Vec::new();
+        let mut markers = Vec::new();
         for member in &tree {
             let dir = member.dir().join("attachments");
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -157,19 +258,30 @@ impl SessionStore {
                 let marker = member.dir().join(STAGED_MARKERS).join(&name);
                 if marker.is_file() {
                     if reachable.contains(&name) {
-                        let _ = std::fs::remove_file(&marker);
+                        markers.push(marker);
                     }
                     continue;
                 }
                 if reachable.contains(&name) {
                     continue;
                 }
-                std::fs::remove_file(entry.path())?;
-                deleted.push(name);
+                let bytes = entry.metadata()?.len();
+                files.push(GcFile {
+                    hash: name,
+                    path: entry.path(),
+                    bytes,
+                });
             }
         }
-        deleted.sort();
-        Ok(deleted)
+        files.sort_by(|left, right| left.hash.cmp(&right.hash));
+        Ok(GcPlan { files, markers })
+    }
+
+    /// Delete attachment files that no surviving record in `session`'s fork
+    /// tree references (D5, `docs/session-log-format.md`). Returns the deleted
+    /// hashes, sorted.
+    pub fn gc(&self, session: &Session) -> Result<Vec<String>> {
+        self.gc_plan(session)?.apply()
     }
 
     /// Fork at `record_id`: a new session with `session-start` and

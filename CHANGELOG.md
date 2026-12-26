@@ -7,6 +7,10 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **`lca session gc --dry-run`** (gh #721). Lists the hashes a sweep would
+  remove and the `would remove …` summary on stderr without touching any file;
+  a real sweep now prints `removed N file(s), N bytes` on stderr while stdout
+  stays a plain hash list.
 - **Dynamic `.js` extensions in `js-host`: trust-gated loader, JS tools/hooks/
   commands and `ctx.ui`** (gh #192 P3, ADR-0060). `js-host` now declares the
   `tool`, `tool-catalog`, `command` and `hooks` worlds and discovers single-file
@@ -126,6 +130,22 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **`lca session gc` no longer deletes attachments a fork still shows** (gh
+  #721). Reachability is evaluated from each member's own point of view,
+  including inherited history, so a parent's compaction no longer hides a
+  record its fork still displays, and after every fork compacts past it the
+  file is collected. The sweep scans session directories directly (a hidden
+  session or stray folder no longer drops references), and refuses while
+  naming the session when a fork's parent is missing, a `meta.json` is
+  unreadable, a log is damaged, or it holds records from a newer version.
+  Pinned by `a_fork_keeps_its_attachment_after_the_parent_compacts`,
+  `gc_refuses_a_tree_it_cannot_read_to_the_end`,
+  `gc_refuses_when_a_fork_parent_is_missing`,
+  `gc_refuses_when_a_sessions_metadata_is_unreadable`,
+  `a_folder_that_is_not_a_session_does_not_stop_the_sweep`,
+  `a_dry_run_matches_the_real_run`, and
+  `session_gc_dry_run_lists_and_deletes_nothing`; docs:
+  `docs/session-log-format.md`, `docs/usage.md`.
 - **A project file can no longer widen permissions, and writes into `.lca` ask**
   (gh #760). `permissions.mode`, `shell.path`, `shell.command_prefix`,
   `extensions.catalogs`, and `trust.default_project` are user-only: a trusted

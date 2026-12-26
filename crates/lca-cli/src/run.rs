@@ -130,7 +130,7 @@ pub async fn run(cli: Cli) -> i32 {
             html,
             output,
         } => export_command(&cwd, &session, audit, html, output.as_deref(), &flags),
-        Route::Gc { session } => gc_command(&cwd, &session),
+        Route::Gc { session, dry_run } => gc_command(&cwd, &session, dry_run),
         Route::Migrate { session } => migrate_command(&cwd, &session),
         Route::Ext(cmd) => ext::run(cmd, flags.offline).await,
         Route::Auth(cmd) => auth::run(&cmd, &cli.allow_host),

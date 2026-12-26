@@ -37,6 +37,7 @@ mod write;
 
 // The names the crate's other modules name through `crate::store`, unchanged by
 // the split (gh #564): `super::store::x` resolves exactly as it did.
+pub use forks::{GcFile, GcPlan};
 pub(crate) use lines::{project_dir_of, write_atomic};
 pub use read::known_record_types;
 pub use rows::{

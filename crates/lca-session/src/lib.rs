@@ -30,8 +30,8 @@ pub use lca_protocol::{PermissionDecision, ToolResultStatus, ToolSource};
 pub use migrate::{MigrateReport, VersionState};
 pub use redact::{hidden_note, redact_records, redact_text, redact_tool_result_payload};
 pub use store::{
-    DEFAULT_TITLE, ExportOptions, ReadOutcome, Session, SessionMeta, SessionStore, SessionSummary,
-    display_path, known_record_types, row_label,
+    DEFAULT_TITLE, ExportOptions, GcFile, GcPlan, ReadOutcome, Session, SessionMeta, SessionStore,
+    SessionSummary, display_path, known_record_types, row_label,
 };
 pub use tree::{EntryKind, EntryRow};
 pub use view::ViewMode;
@@ -158,6 +158,14 @@ pub enum Error {
         /// The session refused.
         session: String,
         /// What to fix first.
+        reason: String,
+    },
+    /// A sweep refused because it cannot see every reference (gh #721).
+    #[error("cannot collect attachments: session {session}: {reason}. Nothing was deleted")]
+    CannotCollect {
+        /// The session that blocked the sweep.
+        session: String,
+        /// What to repair first.
         reason: String,
     },
 }

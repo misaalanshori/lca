@@ -81,7 +81,7 @@ pub(super) fn migrate_command(cwd: &Path, id: &str) -> i32 {
 
 /// `lca session gc <id>`: mark-and-sweep over the session's fork tree (D5).
 /// Prints one deleted hash per line, or a line saying nothing was collected.
-pub(super) fn gc_command(cwd: &Path, id: &str) -> i32 {
+pub(super) fn gc_command(cwd: &Path, id: &str, dry_run: bool) -> i32 {
     let Ok((store, _)) = open_store() else {
         return exit::INTERNAL;
     };
@@ -92,15 +92,29 @@ pub(super) fn gc_command(cwd: &Path, id: &str) -> i32 {
             return exit::SESSION;
         }
     };
-    match store.gc(&session) {
+    let plan = match store.gc_plan(&session) {
+        Ok(plan) => plan,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return exit::SESSION;
+        }
+    };
+    let count = plan.files.len();
+    let bytes = plan.bytes();
+    if count == 0 {
+        println!("no unreferenced attachments");
+    } else {
+        for file in &plan.files {
+            println!("{}", file.hash);
+        }
+    }
+    if dry_run {
+        eprintln!("would remove {count} file(s), {bytes} bytes; nothing was deleted");
+        return exit::OK;
+    }
+    match plan.apply() {
         Ok(deleted) => {
-            if deleted.is_empty() {
-                println!("no unreferenced attachments");
-            } else {
-                for hash in deleted {
-                    println!("{hash}");
-                }
-            }
+            eprintln!("removed {} file(s), {} bytes", deleted.len(), bytes);
             exit::OK
         }
         Err(err) => {

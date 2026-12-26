@@ -237,6 +237,8 @@ pub enum Route {
     Gc {
         /// Session id.
         session: String,
+        /// Show what would be deleted, and delete nothing.
+        dry_run: bool,
     },
     /// Forward-migrate a session log (gh #98).
     Migrate {
@@ -681,8 +683,9 @@ pub fn route_with(cli: &Cli, inv: &Invocation) -> Route {
             output: output.clone(),
         },
         Some(Command::Session { cmd }) => match cmd {
-            SessionCmd::Gc { session } => Route::Gc {
+            SessionCmd::Gc { session, dry_run } => Route::Gc {
                 session: session.clone(),
+                dry_run: *dry_run,
             },
         },
         Some(Command::Migrate { session }) => Route::Migrate {

@@ -312,6 +312,47 @@ fn session_gc_reports_when_nothing_is_orphaned() {
     );
 }
 
+// Verifies: gh #721 - `--dry-run` lists exactly what a real run removes, prints
+// the summary on stderr, and deletes nothing.
+#[test]
+fn session_gc_dry_run_lists_and_deletes_nothing() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("stored"))]));
+    let box_ = sandbox("session-gc-dry-run");
+    let output = box_.run(Some(&mock), &["-p", "hi"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let listing = stdout(&box_.run(None, &["resume"]));
+    let id = listing
+        .lines()
+        .next()
+        .expect("one session at least")
+        .split_whitespace()
+        .next()
+        .expect("session id")
+        .to_string();
+    let log = find_session_log(&box_.state_dir()).expect("session log");
+    let session_dir = log.parent().expect("session dir");
+    let hash = "7".repeat(64);
+    let attachments = session_dir.join("attachments");
+    std::fs::create_dir_all(&attachments).expect("mkdir");
+    std::fs::write(attachments.join(&hash), b"orphan").expect("write orphan");
+
+    let output = box_.run(None, &["session", "gc", "--dry-run", &id]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), hash, "stdout is only the hash list");
+    let err = stderr(&output);
+    assert!(err.contains("would remove 1 file(s), 6 bytes"), "{err}");
+    assert!(err.contains("nothing was deleted"), "{err}");
+    assert!(attachments.join(&hash).is_file(), "dry-run deleted nothing");
+
+    let output = box_.run(None, &["session", "gc", &id]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), hash);
+    let err = stderr(&output);
+    assert!(err.contains("removed 1 file(s), 6 bytes"), "{err}");
+    assert!(!attachments.join(&hash).exists(), "real run deletes it");
+}
+
 // Verifies: ADR-0029 - `--attach` stages an image into the session store, the
 // user record carries the content hash, and the model-visible stub rides in
 // the message text (so a provider without vision still sees the image exists).

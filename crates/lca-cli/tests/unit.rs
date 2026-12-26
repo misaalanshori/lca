@@ -223,7 +223,15 @@ fn session_gc_routes_to_the_gc_command() {
     assert_eq!(
         route(&parse(&["session", "gc", "s1"])),
         Route::Gc {
-            session: "s1".into()
+            session: "s1".into(),
+            dry_run: false,
+        }
+    );
+    assert_eq!(
+        route(&parse(&["session", "gc", "--dry-run", "s1"])),
+        Route::Gc {
+            session: "s1".into(),
+            dry_run: true,
         }
     );
 }
