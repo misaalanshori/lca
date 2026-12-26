@@ -79,7 +79,7 @@ pub(crate) fn edit_toml(
             })?;
         change(&mut doc).map_err(|message| prefixed(path, io::ErrorKind::InvalidInput, message))?;
         let mut out = doc.to_string();
-        if text.contains("\r\n") {
+        if text.as_bytes().windows(2).any(|pair| pair == b"\r\n") {
             out = out.replace('\n', "\r\n");
         }
         if out == text {

@@ -146,8 +146,9 @@ fn the_config_manager_ignores_untrusted_project_rules_and_refuses_project_writes
         persist_tail.contains("return Err("),
         "the refusal returns before choosing/writing a file"
     );
+    // Gh #744: the scope match now yields the path and the file owner together.
     let file_select = persist_tail
-        .find("let path = match write.scope")
+        .find("let (path, owner) = match write.scope")
         .expect("write path selection");
     assert!(
         refusal < file_select,
