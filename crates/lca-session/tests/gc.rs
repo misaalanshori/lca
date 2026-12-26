@@ -286,12 +286,12 @@ fn gc_refuses_a_tree_it_cannot_read_to_the_end() {
                 &serde_json::to_string(&attachment_record("after", &hash)).expect("json"),
             );
         }
-        let before = tree(&fork.dir());
+        let before = tree(fork.dir());
         let err = store.gc(&fork).expect_err("gc must refuse").to_string();
         assert!(err.contains(fork.id()), "names the fork: {err}");
         assert!(err.contains("line "), "names the line: {err}");
         assert!(err.contains("Nothing was deleted"), "{err}");
-        assert_eq!(tree(&fork.dir()), before, "refusal deletes nothing");
+        assert_eq!(tree(fork.dir()), before, "refusal deletes nothing");
         assert!(
             fork.dir().join("attachments").join(&hash).is_file(),
             "the referenced file stays"
@@ -312,12 +312,12 @@ fn gc_refuses_when_a_fork_parent_is_missing() {
     let orphan = "c".repeat(64);
     write_attachment(&child, &orphan, "would be deleted");
     std::fs::remove_dir_all(parent.dir()).expect("remove parent");
-    let before = tree(&child.dir());
+    let before = tree(child.dir());
     let err = store.gc(&child).expect_err("gc must refuse").to_string();
     assert!(err.contains(child.id()), "names the child: {err}");
     assert!(err.contains(parent.id()), "names the missing parent: {err}");
     assert!(err.contains("missing"), "{err}");
-    assert_eq!(tree(&child.dir()), before);
+    assert_eq!(tree(child.dir()), before);
 }
 
 // Verifies: gh #721 - an unreadable meta.json anywhere in the project refuses.
