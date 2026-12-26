@@ -385,6 +385,19 @@ opt-level = "z"
 # Revisit with a measurement if the UI cold-start/render numbers move.
 [profile.release.package.lca-ui]
 opt-level = "z"
+# Gh #744/#751/#717: the config writer, permission-rule CLI surface and host
+# lease pushed the CI stub binary 25,376 bytes over NFR-1's 25 MB ceiling
+# (26,239,776 vs 26,214,400). These cold-path parser crates compile for size;
+# startup (clap) and config reads stay well inside the 150 ms / NFR-3 proxy.
+# Measured on the CI stub build: 26,052,744 bytes (161,656 bytes of headroom).
+[profile.release.package.toml_edit]
+opt-level = "z"
+[profile.release.package.toml]
+opt-level = "z"
+[profile.release.package.clap]
+opt-level = "z"
+[profile.release.package.clap_builder]
+opt-level = "z"
 # Gh #192 / ADR-0060: the js-host guest embeds QuickJS; size-optimizing the
 # engine crates matches the ADR's measured ~0.75 MB component (the host binary
 # never links them, so NFR-1 is untouched).

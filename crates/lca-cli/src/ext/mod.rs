@@ -427,7 +427,7 @@ redirect_path = "/callback"
         let root = lca_testkit::scratch_path("ext-config-broken");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".lca")).expect("mkdir");
-        let path = root.join(".lca/extensions.toml");
+        let path = root.join(".lca").join("extensions.toml");
         let broken = "[extensions.pack\nresources = [\"!x\"]\n";
         std::fs::write(&path, broken).expect("seed");
         assert_eq!(
@@ -461,7 +461,7 @@ redirect_path = "/callback"
         let root = lca_testkit::scratch_path("ext-config-comments");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".lca")).expect("mkdir");
-        let path = root.join(".lca/extensions.toml");
+        let path = root.join(".lca").join("extensions.toml");
         std::fs::write(
             &path,
             "# keep this\n[extensions.pack] # header\nresources = [\"+old\"] # note\nother = \"kept\"\n\n[extensions.other]\nresources = [\"-x\"]\n",
@@ -500,10 +500,12 @@ redirect_path = "/callback"
         // Project same as user: reported once.
         let same_root = root.join("same");
         std::fs::create_dir_all(same_root.join(".lca")).expect("mkdir");
-        std::fs::write(same_root.join(".lca/extensions.toml"), "[broken").expect("same file");
+        std::fs::write(same_root.join(".lca").join("extensions.toml"), "[broken")
+            .expect("same file");
         let same = selection_warnings(&same_root.join(".lca"), &same_root, true);
         assert_eq!(same.len(), 1, "{same:?}");
-        std::fs::write(project.join(".lca/extensions.toml"), "[broken").expect("broken project");
+        std::fs::write(project.join(".lca").join("extensions.toml"), "[broken")
+            .expect("broken project");
         let warnings = selection_warnings(&data, &project, false);
         assert_eq!(
             warnings.len(),
