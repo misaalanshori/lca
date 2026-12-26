@@ -66,6 +66,7 @@ pub(crate) mod provider_needs;
 mod rpc;
 mod rpc_ui;
 mod run_policy;
+mod toml_file;
 
 pub use persist::{
     persist_project_setting, persist_setting, persist_setting_list, project_config_file,

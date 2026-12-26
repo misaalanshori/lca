@@ -162,6 +162,31 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Saving one setting changes one key in `config.toml`** (gh #744). The
+  comment-preserving writer now targets only the setting the loader reads, using
+  the quoted dotted form when a setting and a section share a head: saving
+  `/thinking` keeps `[thinking.budgets]`, setting the retry limit keeps a bare
+  `provider = "..."`, and clearing a level keeps its budgets. Inline tables,
+  comments in all four positions and `\r\n` line endings survive; a linked
+  config updates its target without replacing the link; a user file is written
+  owner-only and a project file keeps its permissions. A file that cannot be
+  decoded, parsed or written is left byte-identical and the error names the path
+  instead of replacing the file or panicking. `lca ext config` and `/config`
+  edit `extensions.toml` the same way, keeping comments and other packages, and a
+  broken selection file is reported at startup instead of silently disabling
+  every filter. Pinned by
+  `saving_a_thinking_level_keeps_the_budgets`,
+  `editing_the_retry_limit_keeps_the_provider`,
+  `a_setting_in_an_inline_table_is_updated`,
+  `an_unreadable_config_is_left_alone`, `a_linked_config_stays_a_link`,
+  `saving_any_setting_changes_no_other_key`,
+  `clearing_a_key_that_is_not_there_writes_nothing`,
+  `comments_in_all_four_positions_survive_a_change`,
+  `windows_line_endings_survive`, `a_file_that_changed_meanwhile_is_read_again`,
+  `a_project_file_keeps_its_permissions`,
+  `a_broken_selection_file_is_left_alone`,
+  `a_selection_change_keeps_comments_and_other_keys`, and
+  `a_broken_selection_file_is_named_once`; docs: `docs/configuration.md`.
 - **`lca session gc` no longer deletes attachments a fork still shows** (gh
   #721). Reachability is evaluated from each member's own point of view,
   including inherited history, so a parent's compaction no longer hides a

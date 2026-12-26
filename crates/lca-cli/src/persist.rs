@@ -2,6 +2,8 @@
 //! `/thinking`, and `/settings` surfaces share. One dotted key
 //! walks or creates its TOML tables; `None` removes the leaf.
 
+use crate::toml_file::{FileOwner, edit_toml, remove_path, replace_section, set_path};
+
 /// Persist one setting to the user config file (`~/.lca/config.toml`),
 /// preserving every other key and its comments. `None` removes the key, which
 /// is how the `/thinking` picker's `unset` is written. This is the write path
@@ -23,9 +25,8 @@ fn persist_setting_list_at(
     key: &str,
     values: &[String],
 ) -> std::io::Result<()> {
-    let values = (!values.is_empty())
-        .then(|| toml_edit::Item::Value(toml_edit::Value::Array(values.iter().collect())));
-    persist_item_at(path, key, values)
+    let values = (!values.is_empty()).then(|| toml_edit::Value::Array(values.iter().collect()));
+    persist_item_at(path, FileOwner::User, key, values)
 }
 
 /// The project configuration file for `cwd`: `<cwd>/.lca/config.toml`.
@@ -59,11 +60,16 @@ fn persist_project_setting_at(
     key: &str,
     value: Option<&str>,
 ) -> std::io::Result<()> {
-    persist_item_at(path, key, value.map(|value| typed_item(key, value)))?;
+    persist_item_at(
+        path,
+        FileOwner::Project,
+        key,
+        value.map(|value| typed_item(key, value)),
+    )?;
     // Idempotent clearing: a file that now holds nothing is not a project
     // config, and leaving it would keep the trust prompt alive for a setting
-    // the user just asked to forget.
-    if value.is_none() && file_is_empty(path) {
+    // the user just asked to forget. A link is left where the user put it.
+    if value.is_none() && !path.is_symlink() && file_is_empty(path) {
         std::fs::remove_file(path)?;
         if let Some(parent) = path.parent() {
             // Only if we left it empty; `.lca/` may hold extensions, mcp.json,
@@ -99,37 +105,24 @@ pub(crate) fn persist_setting_at(
     key: &str,
     value: Option<&str>,
 ) -> std::io::Result<()> {
-    persist_item_at(path, key, value.map(|value| typed_item(key, value)))
-}
-
-/// Drop the tables a leaf removal emptied (gh #273), deepest first: the
-/// recursive descent removes a table once its own subtree is gone, so
-/// clearing `models.enabled` takes `[models]` with it instead of leaving an
-/// empty section behind. An empty undocumented table would now be refused by
-/// the unknown-key walk, so this keeps the writer's output loadable.
-fn prune_emptied_tables(table: &mut toml_edit::Table, path: &[String]) -> bool {
-    let Some((head, rest)) = path.split_first() else {
-        return table.is_empty();
-    };
-    let Some(child) = table.get_mut(head).and_then(toml_edit::Item::as_table_mut) else {
-        return false;
-    };
-    if prune_emptied_tables(child, rest) {
-        table.remove(head);
-    }
-    table.is_empty()
+    persist_item_at(
+        path,
+        FileOwner::User,
+        key,
+        value.map(|value| typed_item(key, value)),
+    )
 }
 
 /// Type one string value for a key (gh #82 fix): validated cycle
 /// values persist as their TOML type (bools and numbers unquoted),
 /// so the file reloads. Anything the validator refuses (free-text
 /// rows, unknown keys) persists as a string, exactly as before.
-fn typed_item(key: &str, value: &str) -> toml_edit::Item {
-    use toml_edit::{Item, Value, value as toml_value};
+fn typed_item(key: &str, value: &str) -> toml_edit::Value {
+    use toml_edit::Value;
     match lca_config::parse_typed(key, value, "settings") {
-        Ok(lca_config::TypedValue::Bool(flag)) => Item::Value(Value::from(flag)),
-        Ok(lca_config::TypedValue::Count(count)) => Item::Value(Value::from(count as i64)),
-        Ok(lca_config::TypedValue::Number(number)) => Item::Value(Value::from(number)),
+        Ok(lca_config::TypedValue::Bool(flag)) => Value::from(flag),
+        Ok(lca_config::TypedValue::Count(count)) => Value::from(count as i64),
+        Ok(lca_config::TypedValue::Number(number)) => Value::from(number),
         // `ui.quiet_startup` is `bool | "header"`: the loader reads a TOML
         // **boolean** or the exact string `"header"`, and refuses the string
         // `"true"`. Writing `Text` as a quoted string made `/settings` produce
@@ -138,7 +131,7 @@ fn typed_item(key: &str, value: &str) -> toml_edit::Item {
         Ok(lca_config::TypedValue::Text(text))
             if key == "ui.quiet_startup" && (text == "true" || text == "false") =>
         {
-            Item::Value(Value::from(text == "true"))
+            Value::from(text == "true")
         }
         // Gh #397: a numeric setting the user had as a **number** must not come
         // back as a quoted string. `ui.fullscreen_wheel_lines` parses as `Text`
@@ -154,69 +147,55 @@ fn typed_item(key: &str, value: &str) -> toml_edit::Item {
             if key == "ui.fullscreen_wheel_lines" && text.parse::<i64>().is_ok() =>
         {
             match text.parse::<i64>() {
-                Ok(number) => Item::Value(Value::from(number)),
-                Err(_) => toml_value(value),
+                Ok(number) => Value::from(number),
+                Err(_) => Value::from(value),
             }
         }
-        _ => toml_value(value),
+        _ => Value::from(value),
     }
 }
 
 /// Write one dotted-key item (the shared half of the scalar and list
-/// writers): walk-or-create the tables, set or remove the leaf, publish
-/// atomically.
+/// writers): change the key the loader reads and leave every other key alone.
 fn persist_item_at(
     path: &std::path::Path,
+    owner: FileOwner,
     key: &str,
-    value: Option<toml_edit::Item>,
+    value: Option<toml_edit::Value>,
 ) -> std::io::Result<()> {
-    use toml_edit::DocumentMut;
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let mut doc = text
-        .parse::<DocumentMut>()
-        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
-    // Walk every segment (#155): each leading segment names a table
-    // that is created on the way down, so `a.b.c = v` nests instead of
-    // joining the tail into one flat key. A segment holding a plain
-    // value is replaced by a table - a dotted key claims structure.
-    let mut segments = key.split('.');
-    let leaf = segments.next_back().unwrap_or(key);
-    // The table path above the leaf, in order: what a removal has to prune
-    // if it empties them (gh #273).
-    let structured_path: Vec<String> = segments.clone().map(str::to_string).collect();
-    let mut table = doc.as_table_mut();
-    for segment in segments {
-        let needs_table = !table.get(segment).is_some_and(|item| item.is_table_like());
-        if needs_table {
-            table[segment] = toml_edit::Item::Table(toml_edit::Table::new());
+    edit_toml(path, owner, |doc| {
+        set_setting(doc.as_table_mut(), key, value.clone())
+    })
+}
+
+/// Put one setting where the loader reads it (gh #744).
+fn set_setting(
+    root: &mut toml_edit::Table,
+    key: &str,
+    value: Option<toml_edit::Value>,
+) -> Result<(), String> {
+    let path: Vec<&str> = key.split('.').collect();
+    let quoted = path.len() > 1 && root.contains_key(key);
+    let Some(value) = value else {
+        if quoted {
+            root.remove(key);
         }
-        // toml_edit has no entry API on Item, so the ensured table is
-        // re-borrowed by index.
-        #[allow(clippy::expect_used)] // the segment was just ensured as a table above.
-        {
-            table = table[segment]
-                .as_table_mut()
-                .expect("segment just ensured as a table");
-        }
+        remove_path(root, &path);
+        return Ok(());
+    };
+    if quoted {
+        return set_path(root, &[key], value);
     }
-    match value {
-        Some(value) => table[leaf] = value,
-        None => {
-            table.remove(leaf);
-            // Gh #273: a removal that empties its table leaves `[models]`
-            // behind with no children. Harmless before the unknown-key walk
-            // existed; now an empty table is refused as an unknown key, so a
-            // `/settings` clear would write a file lca then refuses to load.
-            prune_emptied_tables(doc.as_table_mut(), &structured_path);
-        }
+    if path.len() == 1 && root.get(key).is_some_and(toml_edit::Item::is_table_like) {
+        return replace_section(root, key, value);
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    let head_is_a_setting = path.len() > 1
+        && lca_config::is_documented_key(path[0])
+        && root.get(path[0]).is_some_and(|item| !item.is_table_like());
+    if head_is_a_setting {
+        return set_path(root, &[key], value); // `"provider.retry_limit" = 5`
     }
-    // Atomic publish: a sibling temp file, renamed over the target.
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, doc.to_string())?;
-    std::fs::rename(&tmp, path)
+    set_path(root, &path, value)
 }
 
 #[cfg(test)]
@@ -333,23 +312,117 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // Verifies: #155 (review) - a dotted key that collides with a
-    // plain value replaces the value with the structure the key
-    // claims; the flat string does not survive beside the table.
+    // Verifies: gh #744 - a dotted write never replaces a plain value with a
+    // section: the file is unchanged and the refusal explains the conflict.
     #[test]
-    fn persist_setting_replaces_a_plain_value_blocking_a_deep_write() {
+    fn persist_setting_refuses_to_replace_a_plain_value_with_a_section() {
         let root = lca_testkit::scratch_path("lca-persist-collide");
         let path = root.join("config.toml");
         std::fs::create_dir_all(&root).expect("mkdir");
         std::fs::write(&path, "retry = \"flat\"\n").expect("seed");
-        persist_setting_at(&path, "retry.provider.timeoutMs", Some("5000")).expect("write");
-        let text = std::fs::read_to_string(&path).expect("read");
-        let doc = text.parse::<toml_edit::DocumentMut>().expect("parse");
-        assert_eq!(doc["retry"]["provider"]["timeoutMs"].as_str(), Some("5000"));
+        let err = persist_setting_at(&path, "retry.provider.timeoutMs", Some("5000"))
+            .expect_err("refuses to replace a plain value with a section");
         assert!(
-            !text.contains("retry = "),
-            "the blocking flat value is gone: {text}"
+            err.to_string().contains("holds one value"),
+            "the refusal names the conflict: {err}"
         );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "retry = \"flat\"\n",
+            "nothing was written"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Verifies: gh #744 - saving any scalar key changes no other key's value,
+    // across empty, section, dotted, quoted, inline, provider-value,
+    // provider/thinking section, and commented shapes. A new key without a
+    // sample value fails here.
+    #[test]
+    fn saving_any_setting_changes_no_other_key() {
+        fn sample(key: &str) -> String {
+            for candidate in [
+                "true",
+                "1",
+                "5",
+                "auto",
+                "high",
+                "full",
+                "always",
+                "ask",
+                "bash",
+                "none",
+                "transcript",
+                "streaming",
+                "default",
+                "snippet",
+                "kitty",
+                "never",
+                "off",
+            ] {
+                if lca_config::parse_typed(key, candidate, "test").is_ok() {
+                    return candidate.to_string();
+                }
+            }
+            "sample".to_string()
+        }
+        let shapes = [
+            "",
+            "[ui]\ntheme = \"dark\"\ncolor = \"auto\"\n[shell]\ntool = \"bash\"\npath = \"/bin/bash\"\n",
+            "ui.theme = \"dark\"\nui.color = \"auto\"\n",
+            "\"ui.theme\" = \"dark\"\n\"ui.color\" = \"auto\"\n",
+            "ui = { theme = \"dark\", color = \"auto\" }\n",
+            "provider = \"anthropic\"\nui.theme = \"dark\"\n",
+            "[provider]\nretry_limit = 3\n[thinking.budgets]\nhigh = 32000\n",
+            "# above key\nui.theme = \"dark\" # behind value\n# above header\n[shell] # behind header\n# above tool\ntool = \"bash\"\n# below\n",
+        ];
+        let root = lca_testkit::scratch_path("lca-persist-all-keys");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let path = root.join("config.toml");
+        let keys: Vec<&str> = lca_config::KNOWN_KEYS
+            .iter()
+            .copied()
+            .filter(|key| *key != "models.enabled" && *key != "extensions.catalogs")
+            .collect();
+        assert!(keys.len() > 40, "the known-key table is the source");
+        for key in keys {
+            for (index, shape) in shapes.iter().enumerate() {
+                std::fs::write(&path, shape).expect("seed");
+                let before = lca_config::layers::read_layer(&path).expect("before parses");
+                persist_setting_at(&path, key, Some(&sample(key))).expect("write");
+                let after = lca_config::layers::read_layer(&path).expect("after parses");
+                assert!(after.contains_key(key), "{key} missing in shape {index}");
+                for (other, value) in &before {
+                    if other == key {
+                        continue;
+                    }
+                    assert_eq!(
+                        after.get(other),
+                        Some(value),
+                        "{key} changed {other} in shape {index}"
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Verifies: gh #744 - clearing a key that is not there writes nothing,
+    // and a missing file is not created by a clear.
+    #[test]
+    fn clearing_a_key_that_is_not_there_writes_nothing() {
+        let root = lca_testkit::scratch_path("lca-persist-clear-absent");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let path = root.join("config.toml");
+        let text = "# keep me\nprovider = \"anthropic\"\n";
+        std::fs::write(&path, text).expect("seed");
+        persist_setting_at(&path, "provider.retry_limit", None).expect("clear absent");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), text);
+        let missing = root.join("missing.toml");
+        persist_setting_at(&missing, "ui.theme", None).expect("clear missing");
+        assert!(!missing.exists(), "a clear never creates a file");
         let _ = std::fs::remove_dir_all(&root);
     }
 

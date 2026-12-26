@@ -1003,3 +1003,7 @@ mod gc_keeps_what_a_fork_shows;
 // Gh #761: private files are owner-only from birth and tokens never reach a guest.
 #[path = "761-private-files-and-tokens.rs"]
 mod private_files_and_tokens;
+
+// Gh #744: saving one setting changes one key and never drops or replaces another.
+#[path = "744-saving-a-setting-changes-one-key.rs"]
+mod saving_a_setting_changes_one_key;

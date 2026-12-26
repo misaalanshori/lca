@@ -114,63 +114,95 @@ pub(crate) fn scope_selections(
     selections
 }
 
-/// Write one package's resource rule list into one selection file, atomic
-/// temp-then-rename so a partial file never replaces a working one (gh #397).
-/// Rules are validated by the one shared parser before anything is written.
+/// Write one package's resource rule list into one selection file without
+/// replacing any other key (gh #744). The file is edited atomically through
+/// [`crate::toml_file`], and a file that cannot be read or parsed is left
+/// untouched with the reason. Rules are validated by the one shared parser
+/// before anything is written.
 pub(crate) fn write_selection_rules(
     path: &std::path::Path,
+    owner: crate::toml_file::FileOwner,
     name: &str,
     filters: &[String],
 ) -> Result<(), String> {
     lca_tools::skills::parse_resource_selection(filters)?;
-    let mut value: toml::Value = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
-    if !value.is_table() {
-        value = toml::Value::Table(Default::default());
+    let array: toml_edit::Value = toml_edit::Value::Array(filters.iter().collect());
+    crate::toml_file::edit_toml(path, owner, |doc| {
+        crate::toml_file::set_path(
+            doc.as_table_mut(),
+            &["extensions", name, "resources"],
+            array.clone(),
+        )
+    })
+    .map_err(|err| err.to_string())
+}
+
+/// One line for each selection file that exists and cannot be used.
+pub(crate) fn selection_warnings(
+    data: &std::path::Path,
+    project: &std::path::Path,
+    trusted: bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let user = user_selection_path(data);
+    if let Some(line) = selection_warning(&user) {
+        out.push(line);
     }
-    let Some(table) = value.as_table_mut() else {
-        return Err("selection file is not a TOML table".to_string());
+    if trusted
+        && !crate::project_ext::project_file_is_the_user_file(project, data, "extensions.toml")
+        && let Some(line) = selection_warning(&selection_path(project))
+    {
+        out.push(line);
+    }
+    out
+}
+
+fn selection_warning(path: &std::path::Path) -> Option<String> {
+    let first = |err: &dyn std::fmt::Display| {
+        err.to_string()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string()
     };
-    let extensions = table
-        .entry("extensions".to_string())
-        .or_insert_with(|| toml::Value::Table(Default::default()));
-    if !extensions.is_table() {
-        *extensions = toml::Value::Table(Default::default());
-    }
-    let Some(extensions) = extensions.as_table_mut() else {
-        return Err("selection file is not a TOML table".to_string());
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) => {
+            return Some(format!(
+                "{} cannot be used, so every extension loads all of its resources: {}",
+                path.display(),
+                first(&err)
+            ));
+        }
     };
-    extensions.insert(
-        name.to_string(),
-        toml::Value::Table(
-            [(
-                "resources".to_string(),
-                toml::Value::Array(
-                    filters
-                        .iter()
-                        .map(|rule| toml::Value::String(rule.clone()))
-                        .collect(),
-                ),
-            )]
-            .into_iter()
-            .collect(),
-        ),
-    );
-    let text = toml::to_string_pretty(&value).map_err(|err| err.to_string())?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    if text.trim().is_empty() {
+        return None;
     }
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|err| format!("{}: {err}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|err| format!("{}: {err}", path.display()))
+    match text.parse::<toml::Value>() {
+        Ok(toml::Value::Table(_)) => None,
+        Ok(_) => Some(format!(
+            "{} cannot be used, so every extension loads all of its resources: not a TOML table",
+            path.display()
+        )),
+        Err(err) => Some(format!(
+            "{} cannot be used, so every extension loads all of its resources: {}",
+            path.display(),
+            first(&err)
+        )),
+    }
 }
 
 /// Replace one target rule and return the package's new rule list: any
 /// previous rule for the same target (`+`/`-`/`!` text after the sigil) is
 /// dropped before the new rule is appended.
-fn set_rule_at(path: &std::path::Path, name: &str, target: &str, rule: &str) -> Result<(), String> {
+fn set_rule_at(
+    path: &std::path::Path,
+    owner: crate::toml_file::FileOwner,
+    name: &str,
+    target: &str,
+    rule: &str,
+) -> Result<(), String> {
     let mut rules = read_selection_at(path, name);
     rules.retain(|existing| {
         existing
@@ -179,7 +211,7 @@ fn set_rule_at(path: &std::path::Path, name: &str, target: &str, rule: &str) -> 
             != target
     });
     rules.push(rule.to_string());
-    write_selection_rules(path, name, &rules)
+    write_selection_rules(path, owner, name, &rules)
 }
 
 /// Toggle one packaged resource in the owning scope's selection file (gh
@@ -202,11 +234,16 @@ pub(crate) fn persist_resource_rule(
                 .to_string(),
         );
     }
-    let path = match write.scope {
-        lca_ui::ResourceScope::Global => user_selection_path(data),
-        lca_ui::ResourceScope::Project => selection_path(project),
+    let (path, owner) = match write.scope {
+        lca_ui::ResourceScope::Global => {
+            (user_selection_path(data), crate::toml_file::FileOwner::User)
+        }
+        lca_ui::ResourceScope::Project => (
+            selection_path(project),
+            crate::toml_file::FileOwner::Project,
+        ),
     };
-    set_rule_at(&path, &write.package, &write.path, &write.rule)
+    set_rule_at(&path, owner, &write.package, &write.path, &write.rule)
 }
 
 /// Show or set one installed package's resource selection (gh #59):
@@ -257,7 +294,7 @@ pub(crate) fn config_in(project: &std::path::Path, name: &str, filters: &[String
         return crate::exit::USAGE;
     }
     let path = selection_path(project);
-    match write_selection_rules(&path, name, filters) {
+    match write_selection_rules(&path, crate::toml_file::FileOwner::Project, name, filters) {
         Ok(()) => {
             println!(
                 "{name}: {} resource rule{} set",
@@ -267,7 +304,7 @@ pub(crate) fn config_in(project: &std::path::Path, name: &str, filters: &[String
             crate::exit::OK
         }
         Err(err) => {
-            eprintln!("error: cannot write {}: {err}", path.display());
+            eprintln!("error: {err}");
             crate::exit::INTERNAL
         }
     }

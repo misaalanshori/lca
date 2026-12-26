@@ -137,6 +137,10 @@ pub(crate) fn assemble(
         crate::project_ext::project_file_is_the_user_file(cwd, &data, "mcp.json");
     let (mut entries, mgrants, warnings, user_path, project_path) =
         lca_mcp::manager::McpManager::plan(&data, cwd, trusted && !project_mcp_is_the_user_file);
+    let mut warnings = warnings;
+    let mut selection_warnings = crate::ext::selection_warnings(&data, cwd, trusted);
+    selection_warnings.append(&mut warnings);
+    let warnings = selection_warnings;
     if !mcp_enabled {
         // Keep the entries so `/mcp` still lists the servers (as disabled),
         // but no worker starts for one.

@@ -58,7 +58,8 @@ for packaged skill files (`.lca/extensions/<name>/resources/skills/<name>/SKILL.
 the selection never exposes a path the package does not ship. The global
 `~/.lca/extensions.toml` rules apply in both trusted and untrusted folders; the
 project file's rules take effect after `/trust` and stop applying when trust is
-revoked.
+revoked. A file that is not valid is left alone and the change is refused. While
+it is not valid, its choices do not apply, and LCA says so at the start.
 
 `/config` lists project `.lca/themes` rows beside the user's; the loader reads a
 trusted project's `.lca/themes` (project beats the user's themes dir; `--theme`
@@ -255,7 +256,7 @@ under [key bindings](#key-bindings).
 | `permissions.proposals` | table | empty | Project file only. Proposals with no force; see ADR-0006. |
 | `personas` | table: name -> bundle | empty | Named bundles for `/persona` (gh #412): a model, a thinking level, a tool loadout, and optional instructions, applied as one command. See [Personas](#personas). |
 
-One TOML shape rule bites these retry keys: `provider` is both a leaf (`provider = "name"`) and a section head, and TOML forbids using one path as both, so a file that names its provider cannot also carry `provider.retry_limit`/`provider.retry_*_delay_ms`. Use the environment form (`LCA_PROVIDER_RETRY_LIMIT`, `LCA_PROVIDER_RETRY_BASE_DELAY_MS`, `LCA_PROVIDER_RETRY_MAX_DELAY_MS`), which the precedence ladder puts above both files anyway. The same applies to `thinking` beside `[thinking.budgets]`. (Found while implementing gh #273; a pre-existing TOML constraint, not a bug in the loader.)
+`provider` and `thinking` are each a setting and the head of a section, and TOML does not allow both in one file. Write the longer key in quotes at the top of the file: `"provider.retry_limit" = 5` beside `provider = "name"`, and `["thinking.budgets"]` beside `thinking = "high"`. Any dotted key may be written this way, and the quoted form wins over the section form. `/settings` and `/thinking` do this themselves (gh #744), so saving one setting changes one key and leaves every other key, comment, line ending and link in place; a file that cannot be read or parsed is left untouched and the refusal names the reason.
 
 Network and retry inventory (gh #83, pi's "Network and retries"): attempts, base delay, and the max-delay cap are the tunable layer; there is no transport selection (hyper-only, no WebSocket/SSE switch) and no per-request timeout key. The proxy is environment-only by decision — `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`, see Environment above — never a `net.proxy_url` key: a proxy URL carries credentials that must not land in config files, and per-machine routing is what process env is for.
 

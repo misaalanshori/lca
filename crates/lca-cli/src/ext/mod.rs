@@ -21,7 +21,9 @@ mod manage;
 // The per-project resource-selection seam (gh #59): `read_all_selections` is
 // read crate-wide; `config` is dispatched through `install.rs`'s router rather
 // than from here. The test seam is imported by the rows themselves.
-pub(crate) use config::{persist_resource_rule, read_all_selections_scoped, scope_selections};
+pub(crate) use config::{
+    persist_resource_rule, read_all_selections_scoped, scope_selections, selection_warnings,
+};
 pub(crate) use install::OFFLINE_REMOTE_REFUSAL;
 
 /// The `lca ext ...` subcommands (SRDD command-line section).
@@ -143,7 +145,7 @@ pub use manage::{set_extension_enabled, update_all};
 mod tests {
     // Gh #543: the module became a directory; each name is reached through the
     // file that now holds it, and `mod.rs` is still the barrel.
-    use super::config::{config_in, read_selection};
+    use super::config::{config_in, read_selection, selection_warnings};
     use super::install::{installed_environment, parse_manifest_strict};
     use super::manage::{clear_state_in, set_enabled_in, state_bytes, update};
 
@@ -417,5 +419,103 @@ redirect_path = "/callback"
             2,
             "the refused write changed nothing"
         );
+    }
+    // Verifies: gh #744 - a broken selection file is left alone and the write
+    // reports the path; a valid change keeps comments and other packages.
+    #[test]
+    fn a_broken_selection_file_is_left_alone() {
+        let root = lca_testkit::scratch_path("ext-config-broken");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".lca")).expect("mkdir");
+        let path = root.join(".lca/extensions.toml");
+        let broken = "[extensions.pack\nresources = [\"!x\"]\n";
+        std::fs::write(&path, broken).expect("seed");
+        assert_eq!(
+            config_in(&root, "pack", &["+skills".to_string()]),
+            crate::exit::INTERNAL
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            broken,
+            "the broken file is byte-identical afterwards"
+        );
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).expect("mkdir");
+        let warnings = selection_warnings(&data, &root, true);
+        assert_eq!(
+            warnings.len(),
+            1,
+            "one line names the broken file: {warnings:?}"
+        );
+        assert!(
+            warnings[0].contains(&path.display().to_string())
+                && warnings[0].contains("cannot be used"),
+            "{warnings:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Verifies: gh #744 - a selection change keeps comments and other keys.
+    #[test]
+    fn a_selection_change_keeps_comments_and_other_keys() {
+        let root = lca_testkit::scratch_path("ext-config-comments");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".lca")).expect("mkdir");
+        let path = root.join(".lca/extensions.toml");
+        std::fs::write(
+            &path,
+            "# keep this\n[extensions.pack] # header\nresources = [\"+old\"] # note\nother = \"kept\"\n\n[extensions.other]\nresources = [\"-x\"]\n",
+        )
+        .expect("seed");
+        assert_eq!(
+            config_in(&root, "pack", &["+new".to_string()]),
+            crate::exit::OK
+        );
+        let text = std::fs::read_to_string(&path).expect("read");
+        assert!(text.contains("# keep this"), "{text}");
+        assert!(text.contains("# header"), "{text}");
+        assert!(text.contains("other = \"kept\""), "{text}");
+        assert_eq!(read_selection(&root, "other"), vec!["-x".to_string()]);
+        assert_eq!(read_selection(&root, "pack"), vec!["+new".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Verifies: gh #744 - a broken selection file is named once; a project
+    // file only while trusted; missing and blank files give none.
+    #[test]
+    fn a_broken_selection_file_is_named_once() {
+        let root = lca_testkit::scratch_path("ext-config-warnings");
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("data");
+        let project = root.join("project");
+        std::fs::create_dir_all(&data).expect("mkdir");
+        std::fs::create_dir_all(project.join(".lca")).expect("mkdir");
+        assert!(selection_warnings(&data, &project, false).is_empty());
+        std::fs::write(data.join("extensions.toml"), "   \n# blank\n").expect("blank");
+        assert!(selection_warnings(&data, &project, true).is_empty());
+        std::fs::write(data.join("extensions.toml"), "[broken").expect("broken user");
+        let warnings = selection_warnings(&data, &project, false);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("extensions.toml"));
+        // Project same as user: reported once.
+        let same_root = root.join("same");
+        std::fs::create_dir_all(same_root.join(".lca")).expect("mkdir");
+        std::fs::write(same_root.join(".lca/extensions.toml"), "[broken").expect("same file");
+        let same = selection_warnings(&same_root.join(".lca"), &same_root, true);
+        assert_eq!(same.len(), 1, "{same:?}");
+        std::fs::write(project.join(".lca/extensions.toml"), "[broken").expect("broken project");
+        let warnings = selection_warnings(&data, &project, false);
+        assert_eq!(
+            warnings.len(),
+            1,
+            "untrusted project is not read: {warnings:?}"
+        );
+        let warnings = selection_warnings(&data, &project, true);
+        assert_eq!(
+            warnings.len(),
+            2,
+            "two broken files are two lines: {warnings:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
