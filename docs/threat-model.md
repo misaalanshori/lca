@@ -246,7 +246,10 @@ Partially stopped by deny rules, which refuse a matching path in any mode
 and are the mechanism a user has against a specific file; also bounded by
 the fact that the model must still *choose* to make the call, and the
 transcript shows the call and its output as they happen, so the action is
-visible after the fact even when it was not approved before it.
+visible after the fact even when it was not approved before it. Searches
+(`grep`, `glob` and `list`) also apply the read rules to every file they
+would open or name, and `grep` skips credential files without approval and
+names the ones it left out (gh #759).
 
 Not stopped: the read itself. This is an accepted trade - the owner asked
 for the fatigue cut explicitly, and the per-read prompt was the bulk of the

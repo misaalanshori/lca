@@ -35,6 +35,7 @@ mod paths;
 mod process;
 pub mod prompts;
 mod pty;
+mod search;
 mod session_context;
 pub mod shell;
 pub mod skills;
@@ -162,6 +163,8 @@ pub struct ToolExecutor {
     /// The child program for `delegate`; `None` uses this process's own
     /// executable.
     delegate_bin: Option<PathBuf>,
+    /// The read rules `list`, `glob` and `grep` apply to what they find.
+    read_filter: lca_permissions::ReadFilter,
 }
 
 /// A process-wide counter for unique spill temp names (gh #629 §2).
@@ -203,7 +206,14 @@ impl ToolExecutor {
             loaded_instructions: std::collections::HashSet::new(),
             fleet: std::sync::Arc::new(std::sync::Mutex::new(lca_protocol::Fleet::default())),
             delegate_bin: None,
+            read_filter: lca_permissions::ReadFilter::default(),
         }
+    }
+
+    /// The read rules `list`, `glob` and `grep` apply to what they find. The
+    /// turn sets it for each of those calls.
+    pub fn set_read_filter(&mut self, filter: lca_permissions::ReadFilter) {
+        self.read_filter = filter;
     }
 
     /// What the active model can do with images (#39). Unknown by
@@ -423,15 +433,15 @@ impl ToolExecutor {
                 self.write_action(&resolve_target(&self.cwd, Path::new(path)))
             }
             // FR-TOOL-3 reads "a tool call targets a path outside the
-            // workspace root", not just a write; a read/list/grep outside the
-            // workspace asks first too. `glob` walks only the workspace, so it
-            // owns no out-of-workspace path. Gh #215: credential filenames
+            // workspace root", not just a write; a read/list/glob/grep outside
+            // the workspace asks first too. `glob` takes a folder too, so a
+            // deny rule must see it (gh #759). Gh #215: credential filenames
             // ask even in-workspace, or the turn never authorizes and the
             // sensitive escalation never fires. Gh #259: every read routes
             // through `authorize()` for rule matching — the trust fast path
             // and the R3 cut keep the no-rule case exactly as silent as
             // today, while allow/deny rules finally apply in-workspace.
-            "read" | "list" | "grep" => {
+            "read" | "list" | "glob" | "grep" => {
                 let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
                 let target = resolve_target(&self.cwd, Path::new(path));
                 Some(Action::ReadPath { path: target })
@@ -649,277 +659,6 @@ impl ToolExecutor {
             &numbered_window(&lines, offset, wanted_end),
             out,
             truncated,
-            ToolResultStatus::Ok,
-            None,
-        )
-    }
-
-    async fn list(&mut self, call: &ToolCall, args: &serde_json::Value) -> ToolResult {
-        let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(500) as usize;
-        let target = resolve_target(&self.cwd, Path::new(path));
-        let entries = match self.ops.list(&target) {
-            Ok(entries) => entries,
-            Err(err) => {
-                return ToolResult::error(
-                    call.call_id.clone(),
-                    format!("cannot list {path}: {err}"),
-                );
-            }
-        };
-        // pi's `ls` order (gh #120): alphabetical, case-insensitive,
-        // files and directories interleaved, dotfiles in place.
-        let mut entries = entries;
-        entries.sort_by_key(|a| a.rel_path.to_lowercase());
-        let mut out = String::new();
-        for entry in entries.iter().take(limit) {
-            if entry.is_dir {
-                out.push_str(&format!("{}/\n", entry.rel_path));
-            } else {
-                out.push_str(&format!("{}\n", entry.rel_path));
-            }
-        }
-        let capped = entries.len() > limit;
-        if out.is_empty() {
-            out.push_str("(empty directory)\n");
-        }
-        if capped {
-            out.push_str(&format!(
-                "\n[{limit} entries limit reached. Use limit={} for more]\n",
-                limit * 2
-            ));
-        }
-        // Gh #216: balanced head + tail (the spill note below still cites
-        // the attachment; the marker carries counts, the ref when known).
-        let (content, truncated) =
-            truncate::truncate_head_tail(&out, self.result_limit_bytes, READ_MAX_LINES, None);
-        self.spilled(
-            &call.call_id,
-            &out,
-            content,
-            truncated,
-            ToolResultStatus::Ok,
-            None,
-        )
-    }
-
-    async fn glob(&mut self, call: &ToolCall, args: &serde_json::Value) -> ToolResult {
-        let Some(pattern) = args.get("pattern").and_then(|v| v.as_str()) else {
-            return ToolResult::error(call.call_id.clone(), "pattern is required");
-        };
-        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(1000) as usize;
-        let path_arg = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-        let root = resolve_target(&self.cwd, Path::new(path_arg));
-        let matcher = match glob_matcher(pattern) {
-            Ok(matcher) => matcher,
-            Err(err) => {
-                return ToolResult::error(call.call_id.clone(), format!("invalid pattern: {err}"));
-            }
-        };
-        let entries = match self.ops.walk(&root) {
-            Ok(entries) => entries,
-            Err(err) => {
-                return ToolResult::error(call.call_id.clone(), format!("walk failed: {err}"));
-            }
-        };
-        let prefix = root.strip_prefix(&self.workspace).unwrap_or(&root);
-        let mut matches: Vec<String> = entries
-            .iter()
-            .filter(|e| !e.is_dir)
-            .filter(|e| matcher.is_match(&e.rel_path))
-            .map(|e| {
-                if prefix.as_os_str().is_empty() {
-                    e.rel_path.clone()
-                } else {
-                    format!(
-                        "{}/{}",
-                        prefix.to_string_lossy().replace('\\', "/"),
-                        e.rel_path
-                    )
-                }
-            })
-            .collect();
-        matches.sort();
-        if matches.is_empty() {
-            return ToolResult::ok(call.call_id.clone(), format!("No matches for {pattern}"));
-        }
-        let capped = matches.len() > limit;
-        let mut out = matches
-            .into_iter()
-            .take(limit)
-            .collect::<Vec<_>>()
-            .join("\n");
-        out.push('\n');
-        if capped {
-            out.push_str(&format!(
-                "\n[{limit} results limit reached. Use limit={} for more, or refine pattern]\n",
-                limit * 2
-            ));
-        }
-        // Gh #216: balanced head + tail (the spill note below still cites
-        // the attachment; the marker carries counts, the ref when known).
-        let (content, truncated) =
-            truncate::truncate_head_tail(&out, self.result_limit_bytes, READ_MAX_LINES, None);
-        self.spilled(
-            &call.call_id,
-            &out,
-            content,
-            truncated,
-            ToolResultStatus::Ok,
-            None,
-        )
-    }
-
-    async fn grep(&mut self, call: &ToolCall, args: &serde_json::Value) -> ToolResult {
-        let Some(pattern) = args.get("pattern").and_then(|v| v.as_str()) else {
-            return ToolResult::error(call.call_id.clone(), "pattern is required");
-        };
-        let literal = args
-            .get("literal")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let ignore_case = args
-            .get("ignoreCase")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
-        let glob_filter = match args.get("glob").and_then(|v| v.as_str()) {
-            Some(filter) => match glob_matcher(filter) {
-                Ok(matcher) => Some(matcher),
-                Err(err) => {
-                    return ToolResult::error(call.call_id.clone(), format!("invalid glob: {err}"));
-                }
-            },
-            None => None,
-        };
-        let context = args.get("context").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        let path_arg = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
-        let target = resolve_target(&self.cwd, Path::new(path_arg));
-        // A file path greps that one file; walking it as a directory failed
-        // with "Not a directory".
-        let (root, entries) = if target.is_file() {
-            let parent = target
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| self.workspace.clone());
-            let name = target
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let len = target.metadata().map(|meta| meta.len()).unwrap_or(0);
-            (
-                parent,
-                vec![Entry {
-                    rel_path: name,
-                    is_dir: false,
-                    len,
-                }],
-            )
-        } else {
-            match self.ops.walk(&target) {
-                Ok(entries) => (target, entries),
-                Err(err) => {
-                    return ToolResult::error(call.call_id.clone(), format!("walk failed: {err}"));
-                }
-            }
-        };
-
-        let effective = if literal {
-            regex::escape(pattern)
-        } else {
-            pattern.to_string()
-        };
-        let regex = {
-            let mut builder = regex::RegexBuilder::new(&effective);
-            builder.case_insensitive(ignore_case);
-            match builder.build() {
-                Ok(regex) => regex,
-                Err(err) => {
-                    return ToolResult::error(
-                        call.call_id.clone(),
-                        format!("invalid pattern: {err}"),
-                    );
-                }
-            }
-        };
-
-        let prefix = root.strip_prefix(&self.workspace).unwrap_or(&root);
-        let mut matches: Vec<String> = Vec::new();
-        let mut match_count = 0usize;
-        let mut truncated = false;
-        'files: for entry in entries.iter().filter(|e| !e.is_dir) {
-            if let Some(filter) = &glob_filter
-                && !filter.is_match(&entry.rel_path)
-            {
-                continue;
-            }
-            let full = root.join(&entry.rel_path);
-            let bytes = match self.ops.read(&full) {
-                Ok(bytes) => bytes,
-                Err(_) => continue,
-            };
-            if bytes.contains(&0) {
-                continue; // binary
-            }
-            let text = String::from_utf8_lossy(&bytes);
-            let display_path = if prefix.as_os_str().is_empty() {
-                entry.rel_path.clone()
-            } else {
-                format!(
-                    "{}/{}",
-                    prefix.to_string_lossy().replace('\\', "/"),
-                    entry.rel_path
-                )
-            };
-            let lines: Vec<&str> = text.lines().collect();
-            let mut hits: Vec<usize> = Vec::new();
-            for (index, line) in lines.iter().enumerate() {
-                if !regex.is_match(line) {
-                    continue;
-                }
-                if match_count >= limit {
-                    truncated = true;
-                    break 'files;
-                }
-                match_count += 1;
-                hits.push(index);
-            }
-            // pi's context-block shape: `path:line:` marks the hit,
-            // `path-line-` marks context. Adjacent hits repeat their
-            // shared context lines, exactly like pi's per-match blocks.
-            for hit in &hits {
-                let start = hit.saturating_sub(context);
-                let end = (*hit + context).min(lines.len().saturating_sub(1));
-                for (lineno, line) in lines.iter().enumerate().take(end + 1).skip(start) {
-                    let rendered = truncate_line(line, 500);
-                    if lineno == *hit {
-                        matches.push(format!("{display_path}:{}: {rendered}", lineno + 1));
-                    } else {
-                        matches.push(format!("{display_path}-{}- {rendered}", lineno + 1));
-                    }
-                }
-            }
-        }
-        if matches.is_empty() {
-            return ToolResult::ok(
-                call.call_id.clone(),
-                format!("No matches for pattern `{pattern}`"),
-            );
-        }
-        let mut out = matches.join("\n");
-        out.push('\n');
-        if truncated {
-            out.push_str(&format!(
-                "\n[Match limit of {limit} reached. Narrow the pattern or the path.]\n"
-            ));
-        }
-        let (content, bytes_truncated) =
-            truncate::truncate_head_tail(&out, self.result_limit_bytes, READ_MAX_LINES, None);
-        self.spilled(
-            &call.call_id,
-            &out,
-            content,
-            truncated || bytes_truncated,
             ToolResultStatus::Ok,
             None,
         )

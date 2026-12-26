@@ -95,6 +95,32 @@ different permission; what was checked is what is written. The final residual ri
 named in [threat model](threat-model.md#residual-risks): another process can still swap a
 folder of the path for a link in the microsecond between that check and the open.
 
+## A search follows the rules for reading (gh #759)
+
+`read` asked before it opened `.env` or `.netrc`, and refused a path covered by
+a deny rule, while `grep` over the folder printed those files and `glob` listed
+a denied folder outside the workspace with no check. A search now applies the
+same read rules to every file it would open or name:
+
+| Call | Before | After |
+|---|---|---|
+| `read .env` | asks | asks |
+| `grep` over a folder with `.env` or `secrets/key.txt` | prints their lines | skips them and says so |
+| `grep` with `path: ".env"` | asks | asks, then searches it |
+| `glob **/*` | lists `secrets/key.txt` | leaves it out and says so |
+| `glob **/*` with a denied folder as `path` | lists it | refused by the rule |
+| `list secrets` with a deny rule | lists it | leaves it out and says so |
+
+A credential file skipped by `grep` is named in the note under the result, at
+most ten names, with a pointer to open it through `read` to ask for it; a
+denied path is counted, never named. A credential file named directly with
+`path` was already decided by the permission check for that path, so a yes
+searches it without filtering it again. "Always" on `read .env` or an allow
+rule brings it back into searches. Yolo changes nothing here: a search still
+skips a credential file, while an explicit `read` approved by yolo leaves the
+usual record. `glob` and `list` keep a credential file's name visible, as
+before; only a deny rule hides it.
+
 ## What runs without a question in a trusted folder (gh #756)
 
 In a trusted folder a shell command runs without a question only when the analyzer can prove

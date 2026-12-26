@@ -110,7 +110,7 @@ impl ToolExecutor {
             ),
             spec(
                 "grep",
-                "Search file contents with a regular expression. Returns path:line:match lines, with path-line- context lines when context is set. Honors .gitignore; skips .git, target, and node_modules.",
+                "Search file contents with a regular expression. Returns path:line:match lines, with path-line- context lines when context is set. Honors .gitignore; skips .git, target, and node_modules. Files that need approval, such as .env, are skipped and named.",
                 serde_json::json!({
                     "pattern": {"type": "string", "description": "Regular expression, or literal text when literal is true"},
                     "path": {"type": "string", "description": "Directory or file to search (default: workspace root)"},

@@ -639,6 +639,18 @@ impl Agent<'_> {
                 TurnStep::End(outcome) => return TurnStep::End(outcome),
             }
         }
+        // Gh #759: the read rules a search applies to every file it would open
+        // or name are taken after the question, so an answer or a rule given
+        // while the prompt was open counts. The store lock is released before
+        // the search starts.
+        if matches!(call.name.as_str(), "list" | "glob" | "grep") {
+            let filter = self
+                .grants
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .read_filter(self.tools.workspace());
+            self.tools.set_read_filter(filter);
+        }
 
         // Deferred discovery (gh #77): search, activate the hits, and
         // report them. The next request declares the newly active.

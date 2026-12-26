@@ -283,6 +283,26 @@ impl<'a> Compared<'a> {
     }
 }
 
+/// Whether a stored approval, or an approved proposal set, covers this value.
+pub(crate) fn approves(
+    patterns: &BTreeSet<ScopedRule>,
+    proposals: &BTreeSet<String>,
+    kind: ActionKind,
+    value: &str,
+) -> bool {
+    let compared = Compared::new(kind, value);
+    // gh #630: an approval is about the kind it was approved for.
+    // `Always` on a read stores a read rule, so the same path can no
+    // longer be written, and no command whose text ends in it runs.
+    // The user approved this text, not a pattern: a `*` in it is a `*` (gh #757).
+    let approved = patterns
+        .iter()
+        .any(|rule| rule.admits(kind, RuleDecision::Allow) && rule.pattern == value);
+    // A proposal set is approved as a set, notes and all: it keeps
+    // the broad meaning it has always had (see the field's docs).
+    approved || proposals.iter().any(|pattern| compared.matches(pattern))
+}
+
 /// Shell-style matching: `*` matches any run of characters, everything else
 /// is exact. Exact patterns stay exact, so `git status` never becomes
 /// `git push` (threat model: broad patterns are the weak point).

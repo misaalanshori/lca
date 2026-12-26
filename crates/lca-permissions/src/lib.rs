@@ -27,6 +27,7 @@ mod net;
 mod owner_only;
 mod path_text;
 mod prompt;
+mod read_filter;
 pub mod rule_entry;
 mod rules;
 mod scope;
@@ -49,6 +50,8 @@ pub use scope::{
 
 // The store and its prompt seam (ADR-0006, ADR-0042): re-exported so the
 // module split changed no caller's path.
+pub use read_filter::{ReadFilter, ReadVerdict};
+
 pub use prompt::{
     Answer, AnswerPick, Decision, DialogPrompt, Outcome, PermissionMode, PermissionPrompt,
     Question, SharedDialogs, SharedPrompt,

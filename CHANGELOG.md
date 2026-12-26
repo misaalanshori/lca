@@ -126,6 +126,23 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Searches respect the read rules** (gh #759). `grep` skips a credential
+  file such as `.env` or `.netrc` without an approval — in ask mode, a trusted
+  folder and yolo alike — and names it (with a pointer to `read` to ask for
+  it); `grep`, `glob` and `list` leave out anything a read deny rule covers and
+  count it. `glob` now surfaces its folder to the permission check, so a deny
+  rule on an outside path refuses it; a credential file named directly with
+  `path` still asks once and is searched on a yes, and an `Always` approval
+  brings it back into searches. Pinned by
+  `grep_over_a_directory_skips_credential_files_and_says_so`,
+  `a_read_deny_rule_covers_grep_over_the_parent_directory`,
+  `a_read_deny_rule_hides_names_from_glob_and_list`,
+  `glob_with_an_outside_path_is_subject_to_read_deny_rules`,
+  `a_credential_file_named_directly_is_searched_after_a_yes`,
+  `an_always_answer_brings_the_file_back_into_searches`,
+  `the_note_counts_names_and_stops_at_ten`, and
+  `a_deny_rule_beats_an_approval_and_a_credential_name_needs_one`; docs:
+  `docs/security.md`, `docs/threat-model.md`, `docs/lca-srdd.md`.
 - **Permission rules for paths match on every platform** (gh #762). Path rules
   and actions compare without the Windows `\\?\` prefix, with `/` and `\`
   equivalent on Windows, and case-folded on Windows and macOS; absolute rules

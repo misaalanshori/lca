@@ -415,9 +415,16 @@ fn permission_surface_matches_the_requirement() {
         exec.required_permission(&grep_out),
         Some(Action::ReadPath { .. })
     ));
-    // `glob` only ever walks the workspace.
+    // Gh #759: `glob` takes a folder too, so its permission surface is a
+    // ReadPath for that folder and a deny rule can see it.
     let glob = call("glob", serde_json::json!({"pattern": "**/*.rs"}));
-    assert!(exec.required_permission(&glob).is_none());
+    assert!(
+        matches!(
+            exec.required_permission(&glob),
+            Some(Action::ReadPath { .. })
+        ),
+        "glob surfaces a ReadPath for its folder"
+    );
 }
 
 // Verifies: FR-TOOL-4 (output streams to the interface while running)

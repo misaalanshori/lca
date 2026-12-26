@@ -983,3 +983,7 @@ mod always_means_this_command;
 // Gh #762: a path rule matches the file it names, on every system.
 #[path = "762-path-rules-match.rs"]
 mod path_rules_match_762;
+
+// Gh #759: searches respect read rules and skip credential files with a note.
+#[path = "759-search-respects-read-rules.rs"]
+mod search_respects_read_rules;

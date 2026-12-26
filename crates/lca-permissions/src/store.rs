@@ -247,6 +247,24 @@ impl GrantStore {
             .is_some_and(|entry| entry.trusted)
     }
 
+    /// The read rules of this project as an owned copy, for a search that
+    /// visits many files (gh #759). Trust is left out on purpose: folder trust
+    /// never covers a credential file.
+    pub fn read_filter(&self, project_dir: &Path) -> crate::ReadFilter {
+        let entry = self.data.projects.get(&canonical_key(project_dir));
+        crate::ReadFilter {
+            session: self.session.rules.clone(),
+            project: entry.map(|entry| entry.rules.clone()).unwrap_or_default(),
+            global: self.data.rules.clone(),
+            patterns: entry
+                .map(|entry| entry.patterns.clone())
+                .unwrap_or_default(),
+            proposals: entry
+                .map(|entry| entry.proposal_patterns.clone())
+                .unwrap_or_default(),
+        }
+    }
+
     /// The rule decision for one action: deny first, then allow, across
     /// session, project, and global scopes (ADR-0039).
     pub(crate) fn rule_decision(&self, project_dir: &Path, action: &Action) -> RuleMatch {
@@ -437,24 +455,12 @@ impl GrantStore {
                 .iter()
                 .filter_map(|pattern| parse_net_pattern(pattern).ok())
                 .any(|pattern| pattern.matches_host(host)),
-            _ => {
-                let value = action.match_value();
-                let kind = action.kind();
-                // gh #630: an approval is about the kind it was approved for.
-                // `Always` on a read stores a read rule, so the same path can no
-                // longer be written, and no command whose text ends in it runs.
-                let approved = entry.patterns.iter().any(|rule| {
-                    // The user approved this text, not a pattern: a `*` in it is a `*` (gh #757).
-                    rule.admits(kind, RuleDecision::Allow) && rule.pattern == value
-                });
-                // A proposal set is approved as a set, notes and all: it keeps
-                // the broad meaning it has always had (see the field's docs).
-                approved
-                    || entry
-                        .proposal_patterns
-                        .iter()
-                        .any(|pattern| crate::rules::Compared::new(kind, &value).matches(pattern))
-            }
+            _ => crate::rules::approves(
+                &entry.patterns,
+                &entry.proposal_patterns,
+                action.kind(),
+                &action.match_value(),
+            ),
         }
     }
 
