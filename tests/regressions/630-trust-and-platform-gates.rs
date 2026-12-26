@@ -437,9 +437,14 @@ fn an_ordinary_in_workspace_write_still_does_not_ask() {
     let exec = executor(&project);
     for name in ["notes.txt", "src/main.rs", "docs/.env.d/readme.md"] {
         let write = call("write", serde_json::json!({"path": name, "content": "x"}));
+        // Gh #764: every write surfaces for rule matching; the ordinary-write
+        // cut in `authorize` is what keeps it silent.
         assert!(
-            exec.required_permission(&write).is_none(),
-            "{name} is an ordinary in-workspace write"
+            matches!(
+                exec.required_permission(&write),
+                Some(Action::WritePath { .. })
+            ),
+            "{name} surfaces as a WritePath for rule matching"
         );
         let mut store = open(&root);
         store.trust_for_session(&project);

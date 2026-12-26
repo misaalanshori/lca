@@ -126,6 +126,24 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Write rules apply inside the project and to extension writes** (gh #764).
+  `/permissions deny write src/generated/*` now refuses LCA's own `write` and
+  `edit` inside the project instead of being ignored, with one denied record and
+  no question; an ordinary in-workspace write stays silent and unrecorded. An
+  extension's `fs_write` and `fs_delete` in the workspace now obey deny rules
+  and ask before touching a credential file (`.env`, `.envrc`) or one of LCA's
+  project control files (`.lca/config.toml`, `.lca/mcp.json`,
+  `.lca/extensions.toml`, a project extension manifest or component); extension
+  data under `.lca` and its private/temp/home-config folders stay silent. A
+  native `patch` whose second file is declined names the file and rolls back
+  the earlier change. Pinned by
+  `a_deny_rule_refuses_a_write_and_an_edit_inside_the_project`,
+  `a_deny_rule_refuses_a_new_file`, `an_ordinary_write_stays_silent`,
+  `an_allowed_write_is_recorded`, `an_extension_write_follows_the_rules`,
+  `a_patch_with_a_declined_file_changes_nothing`, and
+  `only_files_that_start_something_are_control_files`; docs:
+  `docs/capabilities.md`, `docs/security.md`, `docs/usage.md`,
+  `docs/extension-authoring.md`, `docs/lca-srdd.md`, ADR-0039.
 - **Searches respect the read rules** (gh #759). `grep` skips a credential
   file such as `.env` or `.netrc` without an approval — in ask mode, a trusted
   folder and yolo alike — and names it (with a pointer to `read` to ask for

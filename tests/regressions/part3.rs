@@ -987,3 +987,7 @@ mod path_rules_match_762;
 // Gh #759: searches respect read rules and skip credential files with a note.
 #[path = "759-search-respects-read-rules.rs"]
 mod search_respects_read_rules;
+
+// Gh #764: write rules apply inside the project and to extension writes.
+#[path = "764-write-rules-apply-everywhere.rs"]
+mod write_rules_apply_everywhere;

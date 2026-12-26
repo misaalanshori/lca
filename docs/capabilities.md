@@ -229,6 +229,8 @@ credential filenames (`.env`, private keys, tokens) prompt even
 in-workspace. Extension scope reads carry the install-time grant as
 before.
 
+Extension **writes and deletions** are different (gh #764): in the workspace, a deny rule refuses them, and a credential file or one of LCA's own project files (`.lca/mcp.json`, `config.toml`, `extensions.toml`, a project extension) asks first.
+
 On denial: the call returns a permission error. A path escape attempt is recorded separately from an ordinary denial, because it indicates either a defect or an attack.
 
 Beyond the four scopes, a user can attach an **exact path** (a file or a directory) to one extension as an ad hoc path grant, outside the fixed vocabulary entirely (gh #5). The manifest cannot request, declare, or widen this - it is something the user adds deliberately, through the CLI or the grants view, when a specific extension needs a specific path the fixed vocabulary does not name:

@@ -494,3 +494,16 @@ follow the checkout; `./*` and `./` anchor to the project folder, `../x` beside
 it, `~/x` in the home folder, and a folder ending in `/` means what is in it.
 Shell rules are not paths and still compare command text exactly as typed.
 Matching with `*` and the order "deny first" are unchanged.
+
+## Addendum (2026-12-26, gh #764) — every write is checked
+
+Write rules are asked for every write, including one inside the project and
+one an extension makes through its workspace `fs` grant. The silent ordinary
+in-workspace write moved from "not asked at all" to "asked, no rule matches,
+ordinary file": a deny rule at any scope refuses it without a prompt, an allow
+rule records the allowance, a credential file or a file that decides what LCA
+runs in the project still asks, and an ordinary file inside an untrusted
+project takes the ordinary-write cut with no question and no record. Extension
+writes to their own `private`/`temp`/`home-config` folders and to their own
+data under `.lca` stay silent; a path the user attached by hand obeys deny
+rules only.

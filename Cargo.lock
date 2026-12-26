@@ -1847,6 +1847,7 @@ dependencies = [
  "meta",
  "openai-compatible",
  "openrouter",
+ "patch",
  "project-memory",
  "question",
  "serde",

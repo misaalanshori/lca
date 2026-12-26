@@ -265,6 +265,23 @@ pub fn authorize_until(
             auto_approved: false,
         });
     }
+    // An ordinary write inside the project never prompts either. It gets here
+    // only so that a deny rule can refuse it above (gh #764).
+    if let Action::WritePath { path } = action
+        && ordinary_project_write(path, project_dir)
+    {
+        lca_debug::permissions::event("write.cut", &action.display());
+        return Ok(Outcome {
+            allowed: true,
+            prompted: false,
+            reviewed,
+            stored_pattern: None,
+            denied_by_rule: false,
+            allowed_by_rule: false,
+            yolo: false,
+            auto_approved: false,
+        });
+    }
     // Gh #258: the escalation itself is the event (the prompt's answer lands
     // below as a prompt.* event).
     if matches!(action, Action::ReadPath { .. }) {
@@ -420,4 +437,13 @@ pub fn authorize_until(
         &action.display(),
     );
     Ok(outcome)
+}
+
+/// A write below the project folder that needs no answer: not a credential file.
+/// `path` is resolved already.
+fn ordinary_project_write(path: &Path, project_dir: &Path) -> bool {
+    let root = std::fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
+    path.starts_with(&root)
+        && !sensitive::is_sensitive(path)
+        && !sensitive::is_project_control_file(path, &root)
 }

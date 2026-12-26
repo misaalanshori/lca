@@ -36,20 +36,12 @@ pub(crate) fn masked_overwrite(path: &str, existing: Option<&[u8]>, new: &[u8]) 
 }
 
 impl crate::ToolExecutor {
-    /// The permission a write to `target` needs. `None` means it runs without a question.
+    /// The permission surface for a write to `target`.
+    ///
+    /// Every write is checked, so a deny rule applies inside the project too
+    /// (gh #764). `authorize` keeps an ordinary in-workspace write silent and
+    /// asks for a credential file or a path outside (gh #630).
     pub(crate) fn write_action(&self, target: &Path) -> Option<Action> {
-        let inside = crate::is_inside(target, &self.workspace);
-        if inside && !lca_permissions::sensitive::is_sensitive(target) {
-            return None;
-        }
-        // Gh #630: a credential filename asks even in-workspace. The
-        // workspace exemption is about the folder's own code, and a
-        // written `.envrc`/`.env` is not code the folder already had -
-        // `.envrc` is executed by the next shell that enters the
-        // directory, and `.env` is read by everything that starts
-        // there. `store::is_allowed` refuses the trust fast path for
-        // the same paths, so this Some is a real prompt and not a
-        // silently-granted action.
         Some(Action::WritePath {
             path: target.to_path_buf(),
         })

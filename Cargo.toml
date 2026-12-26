@@ -111,6 +111,9 @@ anthropic = { path = "extensions/anthropic" }
 # gh #285: the hash-edit guard drives the real annotate/apply_edits loop and
 # the handle's world declaration, so the read -> edit path is observable.
 hash-edit = { path = "extensions/hash-edit" }
+# Gh #764: the write-rules guard drives the native patch handle's declined-file
+# rollback through the real capabilities fs layer.
+patch = { path = "extensions/patch" }
 openai-compatible = { path = "extensions/openai-compatible" }
 # Gh #633 §3: the per-provider SSE conformance table drives every provider's own
 # `run_provider_stream`, so each crate is a dev-dependency of that target.

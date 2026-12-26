@@ -1042,7 +1042,7 @@ anything is worse than no rule — the whole reason this is documented:
   rather than silently becoming a bare glob that matches no read;
 - a path of only wildcards (`read *`), which would be every file on the machine.
 
-Deny beats allow at any scope, and a deny never prompts.
+Deny beats allow at any scope, and a deny never prompts. This holds inside the project too, and for files that extension tools write.
 
 **"Always" approves exactly the command or path you saw.** The text is stored literally and compared for equality, never as a glob: a `*` in an approved command is a `*`. A typed `/permissions allow shell <glob>` rule is still a pattern and matches commands as usual. `--yolo` answers prompts for this run only and saves nothing; each approval is recorded in the session log as `auto_once` with no pattern. Old approvals containing `*` stay, each limited to its exact text; `/grants` lists and removes them.
 

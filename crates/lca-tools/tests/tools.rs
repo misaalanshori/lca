@@ -370,8 +370,11 @@ fn permission_surface_matches_the_requirement() {
         serde_json::json!({"path": "ok.txt", "content": "x"}),
     );
     assert!(
-        exec.required_permission(&write_in).is_none(),
-        "workspace writes are ungated"
+        matches!(
+            exec.required_permission(&write_in),
+            Some(Action::WritePath { .. })
+        ),
+        "in-workspace writes surface for rule matching"
     );
 
     let write_out = call(

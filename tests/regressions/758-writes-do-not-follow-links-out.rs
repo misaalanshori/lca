@@ -172,13 +172,13 @@ async fn a_link_inside_the_workspace_still_writes_without_asking() {
         "write",
         serde_json::json!({"path": "a.txt", "content": "first"}),
     );
-    assert_eq!(
-        exec.required_permission(&write),
-        None,
-        "missing target asks nothing"
+    let approved = exec.required_permission(&write);
+    assert!(
+        matches!(&approved, Some(Action::WritePath { path }) if path == &target),
+        "the resolved target surfaces for rule matching: {approved:?}"
     );
     let result = exec
-        .execute_approved(&write, None, &mut |_| {}, &CancelFlag::new())
+        .execute_approved(&write, approved.as_ref(), &mut |_| {}, &CancelFlag::new())
         .await;
     assert_eq!(result.status, ToolResultStatus::Ok, "{}", result.content);
     assert_eq!(std::fs::read_to_string(&target).expect("target"), "first");
@@ -199,13 +199,13 @@ async fn a_link_inside_the_workspace_still_writes_without_asking() {
         "write",
         serde_json::json!({"path": "a.txt", "content": "second"}),
     );
-    assert_eq!(
-        exec.required_permission(&write),
-        None,
-        "present target asks nothing"
+    let approved = exec.required_permission(&write);
+    assert!(
+        matches!(&approved, Some(Action::WritePath { path }) if path == &target),
+        "the resolved target surfaces for rule matching: {approved:?}"
     );
     let result = exec
-        .execute_approved(&write, None, &mut |_| {}, &CancelFlag::new())
+        .execute_approved(&write, approved.as_ref(), &mut |_| {}, &CancelFlag::new())
         .await;
     assert_eq!(result.status, ToolResultStatus::Ok, "{}", result.content);
     assert_eq!(std::fs::read_to_string(&target).expect("target"), "second");
@@ -232,7 +232,10 @@ async fn a_file_that_became_a_link_after_the_check_is_not_followed() {
         serde_json::json!({"path": "a.txt", "content": "after"}),
     );
     let approved = exec.required_permission(&write);
-    assert_eq!(approved, None);
+    assert!(
+        matches!(&approved, Some(Action::WritePath { path }) if path == &file),
+        "the resolved target surfaces for rule matching: {approved:?}"
+    );
     std::fs::remove_file(&file).expect("remove");
     let escaped = outside.join("new.txt");
     std::os::unix::fs::symlink(&escaped, &file).expect("symlink");
@@ -264,7 +267,10 @@ async fn a_link_loop_is_refused_with_the_named_message() {
         serde_json::json!({"path": "a.txt", "content": "x"}),
     );
     let approved = exec.required_permission(&write);
-    assert_eq!(approved, None, "the loop stays inside the workspace");
+    assert!(
+        matches!(&approved, Some(Action::WritePath { .. })),
+        "the loop's target surfaces for rule matching: {approved:?}"
+    );
     let result = exec
         .execute_approved(&write, approved.as_ref(), &mut |_| {}, &CancelFlag::new())
         .await;

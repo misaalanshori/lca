@@ -64,3 +64,65 @@ pub fn is_sensitive(path: &Path) -> bool {
         .iter()
         .any(|pattern| wildcard_match(pattern, &name))
 }
+
+/// Whether `path` is a file below `workspace` that decides what LCA itself runs
+/// in this project: its configuration, its MCP servers, or a project extension.
+/// Both paths are resolved. Case does not count, as for credential names.
+#[must_use]
+pub fn is_project_control_file(path: &Path, workspace: &Path) -> bool {
+    let Ok(rest) = path.strip_prefix(workspace) else {
+        return false;
+    };
+    let parts: Vec<String> = rest
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let Some(at) = parts.iter().position(|part| part == ".lca") else {
+        return false;
+    };
+    let below: Vec<&str> = parts[at + 1..].iter().map(String::as_str).collect();
+    matches!(
+        below.as_slice(),
+        ["config.toml" | "mcp.json" | "extensions.toml"]
+            | ["extensions", _, "extension.toml" | "component.wasm"]
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_project_control_file;
+    use std::path::Path;
+
+    // Verifies: gh #764 - only files that start programs or change configuration
+    // are project control files; extension data and the rest of `.lca` are not.
+    #[test]
+    fn only_files_that_start_something_are_control_files() {
+        let workspace = Path::new("/ws");
+        for path in [
+            "/ws/.lca/config.toml",
+            "/ws/.lca/mcp.json",
+            "/ws/.lca/extensions.toml",
+            "/ws/.lca/extensions/demo/extension.toml",
+            "/ws/.lca/extensions/demo/component.wasm",
+            "/ws/.LCA/MCP.json",
+            "/ws/sub/.lca/config.toml",
+        ] {
+            assert!(
+                is_project_control_file(Path::new(path), workspace),
+                "{path} decides what LCA runs"
+            );
+        }
+        for path in [
+            "/ws/.lca/kanban/board.json",
+            "/ws/.lca/extensions/project-memory/MEMORY.md",
+            "/ws/.lca/skills/demo/SKILL.md",
+            "/ws/src/main.rs",
+            "/other/.lca/config.toml",
+        ] {
+            assert!(
+                !is_project_control_file(Path::new(path), workspace),
+                "{path} is not a control file"
+            );
+        }
+    }
+}

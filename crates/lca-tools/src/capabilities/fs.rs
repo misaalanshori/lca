@@ -19,6 +19,60 @@ impl Capabilities {
         Ok(bytes)
     }
 
+    /// The user's own say over a file an extension is about to change (gh #764).
+    ///
+    /// The grant covers the scope. It does not cover what the user forbade with a
+    /// rule, a credential file, or a file that decides what LCA runs here. The
+    /// extension's own folders (`private`, `temp`, `home-config`) are not asked about.
+    fn admit_change(
+        &self,
+        scope: &str,
+        path: &str,
+        resolved: &Path,
+    ) -> Result<(), CapabilityError> {
+        if matches!(scope, "private" | "temp" | "home-config") {
+            return Ok(());
+        }
+        let action = Action::WritePath {
+            path: resolved.to_path_buf(),
+        };
+        let parameter = format!("{scope}:{path}");
+        let refuse = |detail: String| {
+            Err(self.refused("fs", &parameter, CapabilityError::Permission(detail)))
+        };
+        let root = std::fs::canonicalize(&self.project).unwrap_or_else(|_| self.project.clone());
+        let asks = scope == "workspace"
+            && (lca_permissions::sensitive::is_sensitive(resolved)
+                || lca_permissions::sensitive::is_project_control_file(resolved, &root));
+        if !asks {
+            if lock(&self.store).rule_denied(&self.project, &action) {
+                return refuse(format!("a permission rule denies writing {path}"));
+            }
+            return Ok(());
+        }
+        // The same gate a program start passes: the interface's own thread must not
+        // wait for a question the interface has to show (gh #627).
+        if crate::dialogs::dialogs_forbidden() {
+            return refuse(crate::dialogs::LOOP_THREAD_DENIAL.to_string());
+        }
+        let mut prompt = lock(&self.prompt);
+        match authorize(
+            &self.store,
+            &self.project,
+            &action,
+            self.proposals.as_ref(),
+            &mut *prompt,
+            None,
+        ) {
+            Ok(outcome) if outcome.allowed => Ok(()),
+            Ok(outcome) if outcome.denied_by_rule => {
+                refuse(format!("a permission rule denies writing {path}"))
+            }
+            Ok(_) => refuse(format!("the user declined writing {path}")),
+            Err(err) => refuse(err.to_string()),
+        }
+    }
+
     /// Write a file inside a granted scope, creating its parent.
     ///
     /// **FR-TOOL-2 applies here too** (gh #436): when the operator turned on
@@ -31,6 +85,7 @@ impl Capabilities {
             return Err(self.undeclared("fs"));
         }
         let resolved = self.resolve(scope, path, true)?;
+        self.admit_change(scope, path, &resolved)?;
         // A new file has nothing to be stale against, so only an overwrite is
         // gated; reading the target first also gives the check the bytes it
         // compares. Gh #628: the rule is the session tracker's, shared with the
@@ -65,6 +120,7 @@ impl Capabilities {
             return Err(self.undeclared("fs"));
         }
         let resolved = self.resolve(scope, path, true)?;
+        self.admit_change(scope, path, &resolved)?;
         let meta = std::fs::metadata(&resolved).map_err(CapabilityError::from)?;
         if meta.is_dir() {
             return Err(CapabilityError::Invalid(format!(
