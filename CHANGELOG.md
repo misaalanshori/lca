@@ -181,6 +181,32 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Anthropic offers current Claude models, adaptive thinking, and live
+  `/v1/models`** (gh #732). The four retired Claude 3 rows are replaced by the
+  current Opus/Sonnet/Fable/Haiku table with Claude Opus 5.6 first and Claude
+  Haiku 4.5 as the budget-taking older row; a signed-in account reads
+  `GET /v1/models` once a day (cached per base, ten-minute failed-retry
+  backoff, cleared on sign-in/logout) with the table as fallback. Adaptive
+  models send `thinking.type: adaptive`, `display`, `block_binding.drop_block`,
+  and `output_config.effort` from the turn's level instead of `budget_tokens`;
+  empty thinking blocks replay as signed `thinking`; message requests drop the
+  retired cache/thinking betas and add `thinking-binding-controls-2026-08-01`
+  for adaptive bodies; a 404 `not_found_error` says this model isn't available
+  and points at `/model` without retrying or editing config. Prices for every
+  offered model are in `models_stub.json`; extension version 0.1.1. Pinned by
+  `the_model_table_is_grounded`, `the_model_list_comes_from_the_api_and_is_cached`,
+  `a_failed_list_keeps_the_old_one_and_waits_ten_minutes`,
+  `signing_out_forgets_the_list`, `a_list_of_another_address_is_not_used`,
+  `an_adaptive_model_gets_effort_and_no_budget`,
+  `an_older_model_still_gets_a_budget`,
+  `an_unknown_model_is_treated_as_a_current_one`,
+  `an_empty_thinking_block_goes_back_as_thinking`,
+  `a_redacted_block_still_goes_back_as_redacted`,
+  `thinking_off_leaves_earlier_blocks_out`,
+  `the_fallback_table_lists_no_retired_model`,
+  `a_retired_model_fails_with_a_hint_and_no_retry`,
+  `every_offered_model_has_a_price_in_the_stub`; docs:
+  `docs/providers/anthropic.md`, `docs/release-policy.md`.
 - **Codex and Grok get past tool-call arguments as a JSON string** (gh #731).
   The Responses wire defines `function_call.arguments` as a string holding
   JSON; LCA sent the parsed object and silently turned invalid JSON into `{}`.

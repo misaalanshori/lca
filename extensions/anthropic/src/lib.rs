@@ -11,7 +11,7 @@
 
 use lca_protocol::{
     CompletionRequest, ContentBlock, IdentityOutcome, LoginAnswer, LoginOption, MessageRole,
-    ModelInfo, OauthCap, ProviderCap, ResponseGuard, StreamEvent, Usage,
+    OauthCap, ProviderCap, ResponseGuard, StreamEvent, Usage,
 };
 use lca_subscription::{
     AttemptFailure, Credentials, IdentityFailure, percent_encode, pkce_pair, post_json,
@@ -37,8 +37,9 @@ pub const API_BASE_DEFAULT: &str = "https://api.anthropic.com";
 pub const MESSAGES_PATH: &str = "/v1/messages";
 /// The API version header every request carries (the issue's shape).
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
-/// The cache + thinking betas (the issue's shape).
-pub const ANTHROPIC_BETAS: &str = "prompt-caching-2024-07-31,thinking-2025-02-19";
+/// The adaptive-thinking prefix-binding beta (gh #732): sends the
+/// `drop_block` rule that lets a compaction rewrite history without a 400.
+pub const THINKING_BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 /// pi's OAuth-identity betas: a subscription token must prove it is
 /// Claude Code talking, or the gateway refuses the call.
 pub const OAUTH_BETAS: &str = "claude-code-20250219,oauth-2025-04-20";
@@ -207,6 +208,8 @@ pub fn login_submit(
             // The pre-record slot, if this store still has one: it is now a
             // second answer to "which credential is this".
             let _ = cap.credentials_delete("api_key");
+            // Gh #732: a new sign-in gets the account's own model list.
+            models::forget_stored(cap);
             Ok(Vec::new())
         }
         CHOICE_COPY_CODE => run_copy_code_login(cap, oauth)
@@ -232,6 +235,8 @@ pub fn run_login(
 pub fn run_logout(cap: &dyn ProviderCap) -> IdentityOutcome {
     Credentials::clear(cap);
     let _ = cap.credentials_delete("api_key");
+    // Gh #732: the cached model list belongs to the account that just left.
+    models::forget_stored(cap);
     IdentityOutcome::Ok
 }
 
@@ -479,6 +484,10 @@ fn store_tokens(
     // an API-key login appeared to do nothing, because `access_token` reads the
     // key first. Landing a subscription login retires the key (gh #633).
     let _ = cap.credentials_delete("api_key");
+    // Gh #732: fresh sign-in, fresh account model list. A refresh keeps it.
+    if previous.is_none() {
+        models::forget_stored(cap);
+    }
     Ok(access)
 }
 
@@ -608,24 +617,29 @@ fn force_refresh(cap: &dyn ProviderCap) -> Result<String, IdentityFailure> {
 }
 
 /// The request headers: the key (an API key or the subscription access
-/// token — pi sends both as `x-api-key`), the version, and the betas
-/// (plus pi's OAuth-identity pair on a subscription token).
-fn headers(token: &str, oauth: bool) -> Vec<(String, String)> {
-    let betas = if oauth {
-        format!("{ANTHROPIC_BETAS},{OAUTH_BETAS}")
-    } else {
-        ANTHROPIC_BETAS.to_string()
-    };
+/// token — pi sends both as `x-api-key`), the version, the OAuth-identity
+/// pair on a subscription token, and the adaptive-thinking binding beta when
+/// the body uses adaptive thinking (gh #732). Neither old beta is sent.
+fn headers(token: &str, oauth: bool, adaptive: bool) -> Vec<(String, String)> {
+    let mut betas = Vec::new();
+    if oauth {
+        betas.push(OAUTH_BETAS);
+    }
+    if adaptive {
+        betas.push(THINKING_BINDING_BETA);
+    }
     let mut h = vec![
         ("x-api-key".to_string(), token.to_string()),
         (
             "anthropic-version".to_string(),
             ANTHROPIC_VERSION.to_string(),
         ),
-        ("anthropic-beta".to_string(), betas),
-        ("content-type".to_string(), "application/json".to_string()),
-        ("accept".to_string(), "text/event-stream".to_string()),
     ];
+    if !betas.is_empty() {
+        h.push(("anthropic-beta".to_string(), betas.join(",")));
+    }
+    h.push(("content-type".to_string(), "application/json".to_string()));
+    h.push(("accept".to_string(), "text/event-stream".to_string()));
     if oauth {
         h.push(("user-agent".to_string(), "claude-cli/0.2.29".to_string()));
         h.push(("x-app".to_string(), "cli".to_string()));
@@ -650,15 +664,69 @@ fn max_tokens(cap: &dyn ProviderCap, request: &CompletionRequest) -> u32 {
     {
         return budget;
     }
-    if let Some(ceiling) = list_models(cap)
-        .iter()
-        .find(|model| model.id == request.model)
-        .map(|model| model.max_tokens)
-        .filter(|ceiling| *ceiling > 0)
-    {
-        return ceiling;
+    let output = models::model(cap, &request.model).output;
+    if output > 0 {
+        return output;
     }
     8192
+}
+
+/// How the turn's level maps to the model's thinking shape (gh #732): adaptive
+/// models get adaptive thinking with effort, budget models keep the old
+/// `enabled`/budget form, and `off` disables it where the model allows that.
+fn thinking_for<'a>(
+    request: &'a CompletionRequest,
+    model: &crate::models::Model,
+) -> lca_wire_anthropic::Thinking<'a> {
+    use lca_wire_anthropic::Thinking;
+    if !model.adaptive {
+        return Thinking::Budget;
+    }
+    let level = request.extras.get("reasoning-effort").map(String::as_str);
+    match level {
+        None => {
+            if request.extras.contains_key("max-tokens") {
+                Thinking::Adaptive {
+                    effort: Some("low"),
+                    show: false,
+                }
+            } else {
+                Thinking::Adaptive {
+                    effort: None,
+                    show: true,
+                }
+            }
+        }
+        Some("off") => {
+            if model.can_turn_off {
+                Thinking::Off
+            } else {
+                Thinking::Adaptive {
+                    effort: Some("low"),
+                    show: false,
+                }
+            }
+        }
+        Some("minimal" | "low") => Thinking::Adaptive {
+            effort: Some("low"),
+            show: true,
+        },
+        Some(level @ ("medium" | "high" | "xhigh" | "max")) => {
+            let effort = if model.levels.iter().any(|listed| listed == level) {
+                level
+            } else {
+                "high"
+            };
+            Thinking::Adaptive {
+                effort: Some(effort),
+                show: true,
+            }
+        }
+        Some(_) => Thinking::Adaptive {
+            effort: Some("high"),
+            show: true,
+        },
+    }
 }
 
 /// The wire parts of one call: the URL, the headers, the body, and
@@ -695,26 +763,28 @@ pub fn build_request(
         });
     }
     let budget = max_tokens(cap, request);
-    let body =
-        lca_wire_anthropic::build_messages_body(request, &system, &request.model, budget, true);
+    let model = models::model(cap, &request.model);
+    let thinking = thinking_for(request, &model);
+    let body = lca_wire_anthropic::build_messages_body_with(
+        request,
+        &system,
+        &request.model,
+        budget,
+        true,
+        thinking,
+    );
     let body_bytes = serde_json::to_vec(&body).map_err(|err| StreamFailure {
         message: format!("cannot build request: {err}"),
         class: "invalid",
         retryable: false,
     })?;
-    let base = endpoint(cap, "api_base", API_BASE_DEFAULT);
-    #[cfg(not(target_arch = "wasm32"))]
-    let base = std::env::var("ANTHROPIC_BASE_URL")
-        .map(|value| {
-            if value.trim().is_empty() {
-                base.clone()
-            } else {
-                value
-            }
-        })
-        .unwrap_or(base);
+    let base = models::inference_base(cap);
     let url = format!("{}{MESSAGES_PATH}", base.trim_end_matches('/'));
-    let headers = headers(&token, oauth);
+    let headers = headers(
+        &token,
+        oauth,
+        matches!(thinking, lca_wire_anthropic::Thinking::Adaptive { .. }),
+    );
     Ok((url, headers, body_bytes, oauth))
 }
 
@@ -834,6 +904,24 @@ impl<'a> MessagesDriver<'a> {
             // rides the error text (the WIT boundary is string-only):
             // `retry-after: <secs>` or the raw HTTP-date, verbatim.
             let mut message = format!("provider returned HTTP {status}: {}", error_line(&text));
+            // Gh #732 §5: a model the endpoint no longer has says what to do;
+            // the config is never rewritten behind the user's back.
+            let missing_model = status == 404
+                && serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .and_then(|body| {
+                        body.get("error")
+                            .and_then(|error| error.get("type"))
+                            .and_then(|kind| kind.as_str())
+                            .map(str::to_string)
+                    })
+                    .as_deref()
+                    == Some("not_found_error");
+            if missing_model {
+                message = format!(
+                    "this model isn't available on this endpoint; run /model to pick another                      ({message})"
+                );
+            }
             if matches!(status, 429 | 500 | 502 | 503 | 529)
                 && let Some(headers) = headers
                 && let Some(value) = headers.iter().find_map(|(key, value)| {
@@ -965,42 +1053,10 @@ impl<'a> MessagesDriver<'a> {
 // closes the handle, and one owner is the point - a second close would be a counted
 // double close rather than "closed exactly once".
 
-/// The static model table (the issue's catalog): every row's window is
-/// Anthropic's documented 200k context for the Claude 3 generation;
-/// the ceilings are its documented max-output per model. The table
-/// grows with livedata, never guesses.
-pub fn list_models(_cap: &dyn ProviderCap) -> Vec<ModelInfo> {
-    vec![
-        ModelInfo {
-            id: "claude-3-7-sonnet".to_string(),
-            name: "Claude 3.7 Sonnet".to_string(),
-            context_window: 200000,
-            max_tokens: 64000,
-            extras: Default::default(),
-        },
-        ModelInfo {
-            id: "claude-3-5-sonnet".to_string(),
-            name: "Claude 3.5 Sonnet".to_string(),
-            context_window: 200000,
-            max_tokens: 8192,
-            extras: Default::default(),
-        },
-        ModelInfo {
-            id: "claude-3-5-haiku".to_string(),
-            name: "Claude 3.5 Haiku".to_string(),
-            context_window: 200000,
-            max_tokens: 8192,
-            extras: Default::default(),
-        },
-        ModelInfo {
-            id: "claude-3-opus".to_string(),
-            name: "Claude 3 Opus".to_string(),
-            context_window: 200000,
-            max_tokens: 4096,
-            extras: Default::default(),
-        },
-    ]
-}
+/// The model catalog (table + live list cache) lives in [`models`] (gh #732).
+mod models;
+
+pub use models::list_models;
 
 /// The outcome alias identity returns on the success path.
 pub type IdentityOutcomeAlias = IdentityOutcome;

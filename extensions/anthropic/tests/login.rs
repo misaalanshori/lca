@@ -349,7 +349,7 @@ fn logging_in_with_oauth_after_an_api_key_uses_the_oauth_credential() {
             extras: Default::default(),
         }],
         tools: Vec::new(),
-        model: "claude-3-5-sonnet".to_string(),
+        model: "claude-sonnet-5-6".to_string(),
         stable_prefix: 0,
         extras: Default::default(),
     };

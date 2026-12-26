@@ -16,8 +16,8 @@ mod body;
 mod stream;
 
 pub use body::{
-    DEFERRED_PLACEHOLDER, INLINE_TOOLS_BETA, build_messages_body, frozen_tools,
-    tool_addition_block, tool_removal_block,
+    DEFERRED_PLACEHOLDER, INLINE_TOOLS_BETA, Thinking, build_messages_body,
+    build_messages_body_with, frozen_tools, tool_addition_block, tool_removal_block,
 };
 pub use stream::{AnthropicStream, message_usage, parse_sse};
 

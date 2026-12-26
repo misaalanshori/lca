@@ -56,6 +56,43 @@ pub fn build_messages_body(
     max_tokens: u32,
     cache_breakpoints: bool,
 ) -> serde_json::Value {
+    build_messages_body_with(
+        request,
+        system,
+        model,
+        max_tokens,
+        cache_breakpoints,
+        Thinking::Budget,
+    )
+}
+
+/// How a model is told to think (gh #732).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Thinking<'a> {
+    /// `enabled` with the host's token budget: Claude 4.5.
+    Budget,
+    /// `adaptive`: `display: summarized` or `omitted`, with the binding rule
+    /// that drops a stale thinking block after a client-side rewrite.
+    Adaptive {
+        /// Effort level (`low`..`max`); `None` leaves the model's default.
+        effort: Option<&'a str>,
+        /// Whether the API returns summarized thinking text.
+        show: bool,
+    },
+    /// `disabled`; earlier thinking blocks are left out of the request.
+    Off,
+}
+
+/// [`build_messages_body`] with an explicit [`Thinking`] mode (gh #732).
+pub fn build_messages_body_with(
+    request: &CompletionRequest,
+    system: &str,
+    model: &str,
+    max_tokens: u32,
+    cache_breakpoints: bool,
+    thinking: Thinking<'_>,
+) -> serde_json::Value {
+    let replay_thinking = !matches!(thinking, Thinking::Off);
     let system_value = if system.is_empty() {
         serde_json::Value::Null
     } else if cache_breakpoints {
@@ -68,7 +105,7 @@ pub fn build_messages_body(
         match message.role {
             MessageRole::System => {}
             MessageRole::User => {
-                let blocks = content_blocks(&message.content);
+                let blocks = content_blocks(&message.content, replay_thinking);
                 if blocks.is_empty() {
                     continue;
                 }
@@ -78,7 +115,7 @@ pub fn build_messages_body(
                 turns.push(Role::User, blocks);
             }
             MessageRole::Assistant => {
-                let mut blocks = content_blocks(&message.content);
+                let mut blocks = content_blocks(&message.content, replay_thinking);
                 for call in &message.tool_calls {
                     let input: serde_json::Value =
                         serde_json::from_str(&call.arguments).unwrap_or(serde_json::json!({}));
@@ -176,34 +213,51 @@ pub fn build_messages_body(
     if !tools.is_empty() {
         body["tools"] = serde_json::Value::Array(tools);
     }
-    // gh #41: the host resolves the turn's level to a token budget
-    // (`thinking-budget-tokens` extra); budget-taking vendors send it
-    // as `thinking.enabled`, clamped so at least 1024 tokens remain
-    // for the answer under the shared ceiling (pi's `MIN_ANSWER_TOKENS`
-    // rule). No budget extra means no `thinking` key.
-    //
-    // gh #641: the vendor's own floor is 1024, so a request whose ceiling left
-    // less room than that (`max_tokens < 2048`) used to send `budget_tokens` of
-    // 0..1023 and be rejected. The budget now never drops below the API floor,
-    // and the ceiling is raised to the smallest legal thinking request (2048)
-    // when the caller's was smaller - the answer keeps its 1024-token room, and
-    // a legal budget is never silently dropped.
-    if let Some(budget) = request
-        .extras
-        .get("thinking-budget-tokens")
-        .and_then(|value| value.parse::<u64>().ok())
-    {
-        const MIN_THINKING_BUDGET: u64 = 1024;
-        const MIN_ANSWER_TOKENS: u64 = 1024;
-        let ceiling = u64::from(max_tokens).max(MIN_THINKING_BUDGET + MIN_ANSWER_TOKENS);
-        let budget = budget
-            .max(MIN_THINKING_BUDGET)
-            .min(ceiling - MIN_ANSWER_TOKENS);
-        body["max_tokens"] = serde_json::json!(ceiling);
-        body["thinking"] = serde_json::json!({
-            "type": "enabled",
-            "budget_tokens": budget,
-        });
+    match thinking {
+        Thinking::Budget => {
+            // gh #41: the host resolves the turn's level to a token budget
+            // (`thinking-budget-tokens` extra); budget-taking vendors send it
+            // as `thinking.enabled`, clamped so at least 1024 tokens remain
+            // for the answer under the shared ceiling (pi's `MIN_ANSWER_TOKENS`
+            // rule). No budget extra means no `thinking` key.
+            //
+            // gh #641: the vendor's own floor is 1024, so a request whose ceiling left
+            // less room than that (`max_tokens < 2048`) used to send `budget_tokens` of
+            // 0..1023 and be rejected. The budget now never drops below the API floor,
+            // and the ceiling is raised to the smallest legal thinking request (2048)
+            // when the caller's was smaller - the answer keeps its 1024-token room, and
+            // a legal budget is never silently dropped.
+            if let Some(budget) = request
+                .extras
+                .get("thinking-budget-tokens")
+                .and_then(|value| value.parse::<u64>().ok())
+            {
+                const MIN_THINKING_BUDGET: u64 = 1024;
+                const MIN_ANSWER_TOKENS: u64 = 1024;
+                let ceiling = u64::from(max_tokens).max(MIN_THINKING_BUDGET + MIN_ANSWER_TOKENS);
+                let budget = budget
+                    .max(MIN_THINKING_BUDGET)
+                    .min(ceiling - MIN_ANSWER_TOKENS);
+                body["max_tokens"] = serde_json::json!(ceiling);
+                body["thinking"] = serde_json::json!({
+                    "type": "enabled",
+                    "budget_tokens": budget,
+                });
+            }
+        }
+        Thinking::Adaptive { effort, show } => {
+            body["thinking"] = serde_json::json!({
+                "type": "adaptive",
+                "display": if show { "summarized" } else { "omitted" },
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            });
+            if let Some(effort) = effort {
+                body["output_config"] = serde_json::json!({"effort": effort});
+            }
+        }
+        Thinking::Off => {
+            body["thinking"] = serde_json::json!({"type": "disabled"});
+        }
     }
     body
 }
@@ -292,36 +346,51 @@ impl Turns {
 /// blocks". So reasoning is emitted first (relative order preserved,
 /// signatures verbatim), then the merged text, then images. The merged
 /// text shape is kept: only the *ordering* is the API's requirement.
-fn content_blocks(content: &[ContentBlock]) -> Vec<serde_json::Value> {
+fn content_blocks(content: &[ContentBlock], replay_thinking: bool) -> Vec<serde_json::Value> {
     let mut blocks = Vec::new();
-    for block in content {
-        if let ContentBlock::Reasoning {
-            reasoning,
-            signature,
-        } = block
-        {
-            // gh #41: replay resends the thinking verbatim with its
-            // signature; a signature over redacted (empty) text
-            // travels as `redacted_thinking`, pi's shape, so the
-            // vendor accepts the transcript.
-            match signature {
-                Some(signature) if reasoning.is_empty() => {
-                    blocks.push(serde_json::json!({
-                        "type": "redacted_thinking",
-                        "data": signature,
-                    }));
+    if replay_thinking {
+        for block in content {
+            if let ContentBlock::Reasoning {
+                reasoning,
+                signature,
+            } = block
+            {
+                // gh #41: replay resends the thinking verbatim with its
+                // signature; a signature over redacted (empty) text
+                // travels as `redacted_thinking`, pi's shape, so the
+                // vendor accepts the transcript.
+                //
+                // Gh #732: a thinking block that closed with no text carries
+                // `empty-thinking:` in front of its signature; that replays as
+                // an empty signed `thinking` block, while a stored redacted
+                // block (no prefix) keeps its old shape.
+                match signature {
+                    Some(signature) if reasoning.is_empty() => {
+                        if let Some(real) = signature.strip_prefix("empty-thinking:") {
+                            blocks.push(serde_json::json!({
+                                "type": "thinking",
+                                "thinking": "",
+                                "signature": real,
+                            }));
+                        } else {
+                            blocks.push(serde_json::json!({
+                                "type": "redacted_thinking",
+                                "data": signature,
+                            }));
+                        }
+                    }
+                    Some(signature) => {
+                        blocks.push(serde_json::json!({
+                            "type": "thinking",
+                            "thinking": reasoning,
+                            "signature": signature,
+                        }));
+                    }
+                    // Unsigned reasoning never goes back on the wire:
+                    // resending thinking without its signature is what
+                    // signature-requiring vendors reject.
+                    None => {}
                 }
-                Some(signature) => {
-                    blocks.push(serde_json::json!({
-                        "type": "thinking",
-                        "thinking": reasoning,
-                        "signature": signature,
-                    }));
-                }
-                // Unsigned reasoning never goes back on the wire:
-                // resending thinking without its signature is what
-                // signature-requiring vendors reject.
-                None => {}
             }
         }
     }

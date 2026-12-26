@@ -1025,3 +1025,8 @@ mod cancel_reaches_mcp;
 // arguments go back unchanged rather than as `{}`.
 #[path = "731-responses-arguments-are-a-string.rs"]
 mod responses_arguments_are_a_string;
+
+// Gh #732: the Anthropic provider offers current models with a priced stub,
+// live list cache, adaptive thinking, and a /model hint on a retired model.
+#[path = "732-anthropic-models-are-current.rs"]
+mod anthropic_models_are_current;

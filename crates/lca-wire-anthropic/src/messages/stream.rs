@@ -24,6 +24,9 @@ struct OpenBlock {
     /// replayable thinking, so the signature travels back as `redacted_thinking`
     /// (`data`) rather than as a signed `thinking` block (gh #641).
     redacted: bool,
+    /// Whether any thinking text arrived for this block (gh #732): a block
+    /// that closes with none replays as empty signed thinking, not redacted.
+    saw_text: bool,
 }
 
 /// The Messages SSE mapper: feed decoded `data:` payloads, collect
@@ -103,6 +106,7 @@ impl AnthropicStream {
                             call_id: String::new(),
                             signature,
                             redacted: false,
+                            saw_text: !thinking.is_empty(),
                         });
                     }
                     (Some(index), Some("redacted_thinking")) => {
@@ -127,6 +131,7 @@ impl AnthropicStream {
                             call_id: String::new(),
                             signature,
                             redacted: true,
+                            saw_text: true,
                         });
                     }
                     (Some(index), Some("tool_use")) => {
@@ -142,6 +147,7 @@ impl AnthropicStream {
                                 call_id: id.to_string(),
                                 signature: String::new(),
                                 redacted: false,
+                                saw_text: false,
                             });
                             out.push(StreamEvent::ToolCallStart {
                                 call_id: id.to_string(),
@@ -169,12 +175,17 @@ impl AnthropicStream {
                             });
                         }
                     }
-                    (Some(_), Some("thinking_delta")) => {
+                    (Some(index), Some("thinking_delta")) => {
                         if let Some(thinking) = delta
                             .and_then(|d| d.get("thinking"))
                             .and_then(|t| t.as_str())
                             && !thinking.is_empty()
                         {
+                            if let Some(open) =
+                                self.open.iter_mut().find(|open| open.index == index)
+                            {
+                                open.saw_text = true;
+                            }
                             out.push(StreamEvent::ReasoningDelta {
                                 delta: thinking.to_string(),
                             });
@@ -220,11 +231,21 @@ impl AnthropicStream {
                         // Gh #641: always close the block, even unsigned, so the
                         // host's run ends where the vendor's block does. The index
                         // is what pairs a signature with its text.
+                        //
+                        // Gh #732: a non-redacted block that closed with no text
+                        // gets a non-base64 marker before its signature, so the
+                        // request builder replays it as empty `thinking` rather
+                        // than `redacted_thinking`.
+                        let signature = if open.redacted || open.saw_text {
+                            open.signature
+                        } else {
+                            format!("empty-thinking:{}", open.signature)
+                        };
                         out.push(StreamEvent::VendorEvent {
                             kind: THINKING_SIGNATURE_KIND.to_string(),
                             payload: serde_json::json!({
                                 "index": open.index,
-                                "signature": open.signature,
+                                "signature": signature,
                                 "redacted": open.redacted,
                             }),
                         });

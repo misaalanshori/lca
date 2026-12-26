@@ -68,6 +68,9 @@ Annotation, 2026-10-13 (gh #257), on extension tags: stable extension releases p
 the tag exists; tags are created once and never moved. The release smoke runs
 against the built artifacts, not against `main`.
 
+Compare the table in `extensions/anthropic/src/models.rs` with Anthropic's
+model deprecations page.
+
 **A line move adds an extension publish between the tag and the announcement.**
 The catalog is embedded in the binary and names its own line's extension tag
 (`abi-0.7`), so a first-party install against a registry that has no such tag

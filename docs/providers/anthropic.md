@@ -10,8 +10,8 @@ Either an `sk-ant-...` API key (stored, or `ANTHROPIC_API_KEY` in the native for
 
 ```toml
 name = "anthropic"
-version = "0.1.0"
-abi = "0.6"
+version = "0.1.1"
+abi = "0.7"
 worlds = ["provider"]
 description = "Anthropic Claude models via API key or Claude Pro/Max subscription."
 
@@ -31,7 +31,18 @@ Two notes against the September spec this replaces: `worlds` is `provider` only 
 
 ## Requests
 
-Messages bodies over `POST {api_base}/v1/messages` with cache breakpoints on: `x-api-key` (the key or the subscription access token — pi sends both as `x-api-key`), `anthropic-version: 2023-06-01`, and the cache + thinking betas (plus pi's `claude-code-20250219,oauth-2025-04-20` pair on a subscription token). The token budget is the turn's explicit budget, then the model's table ceiling. Thinking signatures and budgets ride the shared wire kit (P5A); the frozen tool list from #201 stays future work (no turn-state store yet — the betas above do not include it).
+Messages bodies over `POST {api_base}/v1/messages` with cache breakpoints on: `x-api-key` (the key or the subscription access token — pi sends both as `x-api-key`), `anthropic-version: 2023-06-01`. The OAuth-identity pair `claude-code-20250219,oauth-2025-04-20` rides on a subscription token, and `thinking-binding-controls-2026-08-01` rides when the body uses adaptive thinking (gh #732). No older cache/thinking beta is sent, and an API-key non-adaptive request carries no `anthropic-beta` header at all. The token budget is the turn's explicit budget, then the model's output ceiling (128,000 for current models). Thinking signatures and budgets ride the shared wire kit (P5A); the frozen tool list from #201 stays future work.
+
+The thinking shape follows the model and the turn's level (gh #732). Adaptive models send `thinking: {"type": "adaptive", ...}` plus `output_config.effort`:
+
+| Level | Adaptive body | Effort |
+|---|---|---|
+| not set | adaptive, shown | none; for a summary request with its own `max-tokens`, `low` and not shown |
+| `off` | `disabled` when the model allows turning off, else adaptive and not shown | `low` |
+| `minimal`, `low` | adaptive, shown | `low` |
+| `medium`, `high`, `xhigh`, `max` | adaptive, shown | the same, or `high` when the model does not list it |
+
+`display` is always sent (`summarized`/`omitted`), and every adaptive body carries `block_binding: {"prefix_mismatch_behavior": "drop_block"}`. Anthropic names `drop_block` for a planned rewrite such as our own compaction: without it a thinking block left before a summary fails the prefix-binding check with a 400; with it the affected block is dropped and the prompt cache misses only from that point. Budget-taking models (Claude Haiku 4.5) keep `thinking: {"type": "enabled", "budget_tokens": n}`. An empty thinking block replays as signed `thinking` with empty text; only a stored redacted block or a block without the empty marker replays as `redacted_thinking`.
 
 A response with more than one thinking block resends **one `thinking` block per block, in order**, each with the signature that arrived with it (gh #641); a redacted block replays its opaque bytes as `redacted_thinking`, never its display marker as signed thinking. The wire kit opens a block with `thinking-start` and closes it with `thinking-signature`, both carrying the vendor's block index, so the host pairs text and signature by identity rather than by arrival order.
 
@@ -61,4 +72,4 @@ is zero. A cache-only turn is then priced from the model catalog like any other
 
 ## Limits
 
-The static table names the issue's four models (windows and ceilings from Anthropic's documented Claude 3 generation); it grows with livedata, never guesses. Subscription turns never run in CI — the suite drives the mock gateway, and the live smoke skips without an operator-provided key (NFR-23).
+The model list comes from `GET /v1/models` once a day (cached per base under `model_list`, ten-minute retry after a failure, cleared on sign-in/logout). Without a sign-in or a connection LCA shows a built-in table, checked against Anthropic's deprecation page on 2026-12-25: Claude Opus/Sonnet/Fable/Haiku 5.x and 4.6-4.8, with Claude Opus 5.6 first and Claude Haiku 4.5 as the older budget-taking row. A retired model named explicitly fails with a message that points to `/model` and is never retried; the config file is never rewritten behind the user's back. Prices come from the bundled catalog, so a current model shows a cost; Claude Haiku 5.5 costs five times as much for a prompt above 100,000 tokens, which the catalog cannot express, so its displayed cost is then too low. Subscription turns never run in CI — the suite drives the mock gateway, and the live smoke skips without an operator-provided key (NFR-23).

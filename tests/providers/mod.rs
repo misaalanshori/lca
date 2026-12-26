@@ -221,7 +221,7 @@ fn rows() -> Vec<Row> {
         Row {
             provider: "anthropic",
             seed: &[("api_key", "sk-ant-test")],
-            model: "claude-3-5-sonnet",
+            model: "claude-sonnet-5-6",
             encoding: Encoding::Messages,
             run: anthropic::run_provider_stream,
         },

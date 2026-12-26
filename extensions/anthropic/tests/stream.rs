@@ -56,7 +56,7 @@ fn user_request(model: &str) -> lca_protocol::CompletionRequest {
 fn a_turn_streams_typed_events_over_the_messages_shape() {
     let mock = mock_server();
     let cap = live_cap(&mock, "stream");
-    let request = user_request("claude-3-5-sonnet");
+    let request = user_request("claude-sonnet-5-6");
     let mut events = Vec::new();
     anthropic::run_provider_stream(cap.as_ref(), &request, &mut |event| {
         events.push(event);
@@ -133,8 +133,12 @@ fn a_turn_streams_typed_events_over_the_messages_shape() {
     );
     assert!(call.contains("2023-06-01"), "the API version rides: {call}");
     assert!(
-        call.contains("prompt-caching-2024-07-31"),
-        "the cache beta rides: {call}"
+        !call.contains("prompt-caching-2024-07-31") && !call.contains("thinking-2025-02-19"),
+        "the retired betas are gone: {call}"
+    );
+    assert!(
+        call.contains("thinking-binding-controls-2026-08-01"),
+        "the adaptive-thinking binding beta rides: {call}"
     );
     assert!(
         call.contains("oauth-2025-04-20"),
@@ -157,7 +161,7 @@ fn an_api_key_turn_carries_no_subscription_identity() {
     let mock = mock_server();
     let cap = sandbox("anthropic", "keyturn", &mock, anthropic::manifest_grants());
     cap.credentials_set("api_key", "sk-ant-test").expect("seed");
-    let request = user_request("claude-3-5-haiku");
+    let request = user_request("claude-haiku-5-5");
     let mut events = Vec::new();
     anthropic::run_provider_stream(cap.as_ref(), &request, &mut |event| {
         events.push(event);
@@ -201,7 +205,7 @@ fn a_401_refreshes_and_retries_exactly_once() {
         ),
     );
     let cap = live_cap(&mock, "retry-401");
-    let request = user_request("claude-3-5-sonnet");
+    let request = user_request("claude-sonnet-5-6");
     let mut events = Vec::new();
     anthropic::run_provider_stream(cap.as_ref(), &request, &mut |event| {
         events.push(event);
@@ -250,7 +254,7 @@ fn a_second_401_asks_the_user_to_sign_in_again_and_keeps_the_credential() {
         );
     }
     let cap = live_cap(&mock, "retry-401-twice");
-    let request = user_request("claude-3-5-sonnet");
+    let request = user_request("claude-sonnet-5-6");
     let err = anthropic::run_provider_stream(cap.as_ref(), &request, &mut |_| true)
         .expect_err("refused twice");
     assert_eq!(err.class, "auth");
@@ -278,7 +282,7 @@ fn a_401_on_an_api_key_call_does_not_refresh() {
     );
     let cap = sandbox("anthropic", "key-401", &mock, anthropic::manifest_grants());
     cap.credentials_set("api_key", "sk-ant-test").expect("seed");
-    let request = user_request("claude-3-5-sonnet");
+    let request = user_request("claude-sonnet-5-6");
     let err = anthropic::run_provider_stream(cap.as_ref(), &request, &mut |_| true)
         .expect_err("the refusal surfaces");
     assert!(err.message.contains("bad key"), "got: {}", err.message);
@@ -554,7 +558,7 @@ fn an_expired_api_key_still_reports_the_right_remedy() {
         401,
         Some(r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#),
     );
-    let request = user_request("claude-3-5-sonnet");
+    let request = user_request("claude-sonnet-5-6");
     let err = anthropic::run_provider_stream(cap.as_ref(), &request, &mut |_| true)
         .expect_err("a revoked key cannot authenticate");
     assert!(
@@ -579,4 +583,189 @@ fn an_expired_api_key_still_reports_the_right_remedy() {
             .expect("record")
             .is_api_key()
     );
+}
+
+fn built(
+    cap: &std::sync::Arc<lca_tools::Capabilities>,
+    request: &lca_protocol::CompletionRequest,
+) -> (serde_json::Value, String) {
+    let (_url, headers, bytes, _oauth) =
+        anthropic::build_request(cap.as_ref(), request, "tok", false).expect("request builds");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("body JSON");
+    let header_text = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (body, header_text)
+}
+
+// Verifies: gh #732 §3 - every level mapping of an adaptive model sends
+// `adaptive`, the expected effort/display, and never a budget.
+#[test]
+fn an_adaptive_model_gets_effort_and_no_budget() {
+    let mock = mock_server();
+    let cap = sandbox(
+        "anthropic",
+        "adaptive-levels",
+        &mock,
+        anthropic::manifest_grants(),
+    );
+    let cases: [(&str, Option<&str>, Option<&str>, &str); 9] = [
+        ("claude-opus-5-6", None, None, "summarized"),
+        ("claude-opus-5-6", Some("off"), Some("low"), "omitted"),
+        (
+            "claude-opus-5-6",
+            Some("minimal"),
+            Some("low"),
+            "summarized",
+        ),
+        ("claude-opus-5-6", Some("low"), Some("low"), "summarized"),
+        (
+            "claude-opus-5-6",
+            Some("medium"),
+            Some("medium"),
+            "summarized",
+        ),
+        ("claude-opus-5-6", Some("high"), Some("high"), "summarized"),
+        (
+            "claude-opus-5-6",
+            Some("xhigh"),
+            Some("xhigh"),
+            "summarized",
+        ),
+        ("claude-opus-5-6", Some("max"), Some("max"), "summarized"),
+        ("claude-opus-4-6", Some("xhigh"), Some("high"), "summarized"),
+    ];
+    for (model, level, effort, display) in cases {
+        let mut request = user_request(model);
+        if let Some(level) = level {
+            request
+                .extras
+                .insert("reasoning-effort".to_string(), level.to_string());
+            request
+                .extras
+                .insert("thinking-budget-tokens".to_string(), "8192".to_string());
+        }
+        let (body, headers) = built(&cap, &request);
+        assert_eq!(body["thinking"]["type"], "adaptive", "{model} {level:?}");
+        assert_eq!(
+            body["thinking"]["display"], display,
+            "{model} {level:?} display"
+        );
+        assert_eq!(
+            body["thinking"]["block_binding"]["prefix_mismatch_behavior"], "drop_block",
+            "{model} {level:?} binding"
+        );
+        match effort {
+            Some(effort) => assert_eq!(
+                body["output_config"]["effort"], effort,
+                "{model} {level:?} effort"
+            ),
+            None => assert!(
+                body.get("output_config").is_none(),
+                "{model} {level:?} sends no effort so the model default applies"
+            ),
+        }
+        assert!(
+            body.pointer("/thinking/budget_tokens").is_none(),
+            "{model} {level:?} never contains budget_tokens"
+        );
+        assert!(
+            headers.contains("anthropic-beta: thinking-binding-controls-2026-08-01"),
+            "{model} {level:?} header: {headers}"
+        );
+        assert!(!headers.contains("prompt-caching-2024-07-31"));
+        assert!(!headers.contains("thinking-2025-02-19"));
+        assert_eq!(body["max_tokens"], 128_000, "current model ceiling");
+    }
+
+    // A summary request carrying its own `max-tokens` uses low and hides text.
+    let mut summary = user_request("claude-opus-5-6");
+    summary
+        .extras
+        .insert("max-tokens".to_string(), "2048".to_string());
+    let (body, _) = built(&cap, &summary);
+    assert_eq!(body["thinking"]["display"], "omitted");
+    assert_eq!(body["output_config"]["effort"], "low");
+    assert_eq!(body["max_tokens"], 2048);
+
+    // `off` turns thinking off only where the model allows it.
+    let mut off = user_request("claude-haiku-5-5");
+    off.extras
+        .insert("reasoning-effort".to_string(), "off".to_string());
+    let (body, headers) = built(&cap, &off);
+    assert_eq!(body["thinking"]["type"], "disabled");
+    assert!(body.get("output_config").is_none());
+    assert!(
+        !headers.contains("anthropic-beta"),
+        "no adaptive body, no beta header: {headers}"
+    );
+}
+
+// Verifies: gh #732 §3 - an older budget model still gets `enabled` and its
+// token budget, including through an undated alias.
+#[test]
+fn an_older_model_still_gets_a_budget() {
+    let mock = mock_server();
+    let cap = sandbox(
+        "anthropic",
+        "budget-model",
+        &mock,
+        anthropic::manifest_grants(),
+    );
+    for model in ["claude-haiku-4-5-20251001", "claude-haiku-4-5"] {
+        let mut request = user_request(model);
+        request
+            .extras
+            .insert("reasoning-effort".to_string(), "high".to_string());
+        request
+            .extras
+            .insert("thinking-budget-tokens".to_string(), "8192".to_string());
+        let (body, headers) = built(&cap, &request);
+        assert_eq!(body["thinking"]["type"], "enabled", "{model}");
+        assert_eq!(body["thinking"]["budget_tokens"], 8192, "{model}");
+        assert!(
+            !headers.contains("thinking-binding-controls-2026-08-01"),
+            "budget body carries no adaptive beta: {headers}"
+        );
+    }
+}
+
+// Verifies: gh #732 §2 - an id in neither the list nor the table is treated as
+// a current adaptive model, except a `-4-5` id which takes a budget.
+#[test]
+fn an_unknown_model_is_treated_as_a_current_one() {
+    let mock = mock_server();
+    let cap = sandbox(
+        "anthropic",
+        "unknown-model",
+        &mock,
+        anthropic::manifest_grants(),
+    );
+    let mut current = user_request("claude-future-99");
+    current
+        .extras
+        .insert("reasoning-effort".to_string(), "high".to_string());
+    current
+        .extras
+        .insert("thinking-budget-tokens".to_string(), "8192".to_string());
+    let (body, headers) = built(&cap, &current);
+    assert_eq!(body["thinking"]["type"], "adaptive");
+    assert_eq!(body["output_config"]["effort"], "high");
+    assert!(body.pointer("/thinking/budget_tokens").is_none());
+    assert!(headers.contains("thinking-binding-controls-2026-08-01"));
+    assert_eq!(body["max_tokens"], 64_000, "unknown output ceiling");
+
+    let mut older = user_request("claude-opus-4-5-20990101");
+    older
+        .extras
+        .insert("reasoning-effort".to_string(), "high".to_string());
+    older
+        .extras
+        .insert("thinking-budget-tokens".to_string(), "8192".to_string());
+    let (body, headers) = built(&cap, &older);
+    assert_eq!(body["thinking"]["type"], "enabled");
+    assert_eq!(body["thinking"]["budget_tokens"], 8192);
+    assert!(!headers.contains("thinking-binding-controls-2026-08-01"));
 }

@@ -55,7 +55,7 @@ fn anthropic_live_smoke() {
             extras: Default::default(),
         }],
         tools: Vec::new(),
-        model: "claude-3-5-haiku".to_string(),
+        model: "claude-haiku-5-5".to_string(),
         stable_prefix: 0,
         extras: Default::default(),
     };

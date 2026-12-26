@@ -159,7 +159,7 @@ fn an_anthropic_stream_does_not_drop_the_final_completion() {
         )])),
         ..ChunkCap::one_byte(body)
     };
-    let text = text_of(anthropic::run_provider_stream, &cap, "claude-3-5-sonnet");
+    let text = text_of(anthropic::run_provider_stream, &cap, "claude-sonnet-5-6");
     assert_eq!(
         text, "héllo 🌍",
         "the completion the old parser dropped must arrive in full"
