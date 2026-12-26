@@ -141,7 +141,9 @@ impl ToolExecutor {
                 return ToolResult::error(call.call_id.clone(), format!("walk failed: {err}"));
             }
         };
-        let prefix = root.strip_prefix(&self.workspace).unwrap_or(&root);
+        let canonical_workspace =
+            std::fs::canonicalize(&self.workspace).unwrap_or_else(|_| self.workspace.clone());
+        let prefix = root.strip_prefix(&canonical_workspace).unwrap_or(&root);
         let mut skipped = Skipped::default();
         let mut matches: Vec<String> = Vec::new();
         for entry in entries.iter().filter(|e| !e.is_dir) {
@@ -279,7 +281,9 @@ impl ToolExecutor {
             }
         };
 
-        let prefix = root.strip_prefix(&self.workspace).unwrap_or(&root);
+        let canonical_workspace =
+            std::fs::canonicalize(&self.workspace).unwrap_or_else(|_| self.workspace.clone());
+        let prefix = root.strip_prefix(&canonical_workspace).unwrap_or(&root);
         let mut matches: Vec<String> = Vec::new();
         let mut match_count = 0usize;
         let mut truncated = false;
