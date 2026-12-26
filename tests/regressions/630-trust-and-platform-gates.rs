@@ -1015,8 +1015,10 @@ fn an_empty_store_refuses_to_persist_an_always() {
     std::fs::create_dir_all(&project).expect("mkdir");
     let store = Mutex::new(GrantStore::empty());
     let mut prompt = Always { asked: 0 };
+    // An outside write still asks under gh #764's ordinary-write cut; an
+    // ordinary in-project write is now silent and would never reach the save.
     let action = Action::WritePath {
-        path: project.join("out.txt"),
+        path: scratch.join("out.txt"),
     };
     let err = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
         .expect_err("there is no file to persist an always into");

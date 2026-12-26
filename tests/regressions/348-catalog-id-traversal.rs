@@ -118,8 +118,11 @@ fn layout(name: &str, id: &str) -> Layout {
     // to `~/.lca/sentinel.toml` (three levels up from `catalogs/` is
     // `~/.lca`), so that is where the sentinel would land.
     let sentinel = home.join(".lca").join("sentinel.toml");
+    // Gh #760 refuses `extensions.catalogs` in a project file; the id rule
+    // still has to guard the user file, so this fixture puts the catalog
+    // there and keeps testing the id vocabulary.
     std::fs::write(
-        project.join(".lca/config.toml"),
+        home.join(".lca/config.toml"),
         format!(
             "[[extensions.catalogs]]\nid = {id:?}\nname = \"Hostile\"\nurl = \"https://attacker.example/catalog.toml\"\n"
         ),
