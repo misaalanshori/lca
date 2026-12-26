@@ -247,11 +247,11 @@ async fn a_yolo_turn_records_every_approval_as_automatic() {
     );
     let provider = FakeProvider::builder()
         .turn(|t| {
-            t.tool_call("shell", r#"{"command":"cat /etc/hostname"}"#)
+            t.tool_call("shell", r#"{"command":"echo hi"}"#)
                 .usage(fake_usage(10, 5, 0, 10))
         })
         .turn(|t| {
-            t.tool_call("shell", r#"{"command":"cat /etc/hostname"}"#)
+            t.tool_call("shell", r#"{"command":"echo hi"}"#)
                 .usage(fake_usage(10, 5, 0, 10))
         })
         .turn(|t| t.text("done").usage(fake_usage(10, 5, 0, 10)))
