@@ -908,7 +908,7 @@ their own `/`-commands to the same menu.
 | `/reload` | re-run discovery without restarting |
 | `/rename <name>` | rename this session (`/name` is pi's spelling) |
 | `/resume` | search and reopen a session |
-| `/revert [latest\|start\|to-turn <N>\|to-turn-record <ID>]` | restore workspace changes from a snapshot; `to-turn N` restores the code state before branch-local turn N (and `to-turn-record <ID>` takes a session-log record id); no argument opens the selection modal (revert extension) |
+| `/revert [latest [--force]\|start\|to-turn <N>\|to-turn-record <ID>\|undo [--force]]` | restore workspace changes from a snapshot; `latest` checks hand edits and `--force` skips the check; `undo` reverts the last restore; `to-turn N` restores the code state before branch-local turn N (and `to-turn-record <ID>` takes a session-log record id); no argument opens the selection modal (revert extension) |
 | `/scoped-models` | choose the quick-cycle rotation (`Ctrl+P`) |
 | `/session` | show this session's tokens, cache, and cost |
 | `/settings` | show the merged configuration and where each value came from |
@@ -1232,21 +1232,30 @@ boundary, so it captures changes from built-in `edit`/`write`, `hash-edit`,
 `/diff`, and running `/revert` never touch the developer's `.git/index`, `HEAD`
 or refs.
 
-- **Lifecycle.** The first pre-turn of a session records the session-start
+- **Lifecycle.** One turn runs from the `pre-turn` hook to the
+  `post-turn-end` hook: one prompt, with all its tool calls and all messages
+  steered into it. A queued follow-up is a turn of its own; cancelled and
+  failed turns count. The first pre-turn of a session records the session-start
   baseline. Every pre-turn records the pre-turn snapshot and stamps the turn's
   stable identity: the session-log record id of the turn's non-steer user
   record (`turn_record_id`, from the shared active-branch `session-turns`
   resolver) and its branch-local `turn` number; a legacy/no-source host keeps
   the old state-bag counter and `seq`/`turn` behavior. `post-turn-end` compares
   the physical tree and records a checkpoint **only when the tree changed**, so
-  a turn that changed nothing records nothing. Each checkpoint JSON carries
-  `turn_record_id` and `turn` (a pre-existing checkpoint with neither reads at
-  `seq` order and remains valid). Each session's store is keyed by session id;
-  the last 8 checkpoints and the session-start baseline are kept, and
-  unreferenced snapshots/blobs are pruned on every checkpoint. Pruning writes
-  one fixed-size `retention.json` counter (`pruned_count`) so retention has a
-  bounded record of eviction without keeping old snapshots or bloating the
-  store.
+  a turn that changed nothing records nothing. When no pre-turn snapshot exists
+  (the workspace tracks more than 2,000 files, the scan failed, or the hook was
+  skipped or interrupted), the turn is recorded as a **refused checkpoint**
+  carrying the reason instead of reusing an earlier turn's snapshot; `/revert
+  latest` then says there is no checkpoint for that turn and changes nothing
+  (the user is told once per cause). Each checkpoint JSON carries
+  `turn_record_id`, `turn` and, when refused, `refused` (a pre-existing
+  checkpoint with none of them reads at `seq` order and remains valid). Each
+  session's store is keyed by session id; the last 8 checkpoints (refused ones
+  included) and the session-start baseline are kept, and unreferenced
+  snapshots/blobs are pruned on every checkpoint, except the blobs the undo
+  record names. Pruning writes one fixed-size `retention.json` counter
+  (`pruned_count`) so retention has a bounded record of eviction without
+  keeping old snapshots or bloating the store.
 - **`/diff`.** Compare the current workspace against the **session-start**
   baseline: per-file `--- a/path` / `+++ b/path` headers, `@@` hunks with three
   lines of context, `+`/`-` lines, added and deleted files against `/dev/null`,
@@ -1257,11 +1266,14 @@ or refs.
   `Revert the latest turn` (the files that turn changed go back to their
   pre-turn bytes; files it added are removed), `Revert everything since the
   session start`, or `Select specific files…` (a multi-select questionnaire
-  restoring the picked files to the session-start snapshot). Only the selected
-  files are touched; unrelated user edits stay. `/revert latest`,
-  `/revert start`, `/revert to-turn <N>`, and `/revert to-turn-record <ID>`
-  (and the registered CLI verb `lca revert.revert ...`) run the same restores
-  without a dialog. `to-turn N` resolves `N` through the **active-branch**
+  restoring the picked files to the session-start snapshot). Files the turn did
+  not change are left alone. If you changed one of its files afterwards,
+  `/revert latest` stops and lists it; `--force` goes ahead. Every restore can
+  be undone once with `/revert undo`. `/revert latest [--force]`,
+  `/revert start`, `/revert to-turn <N>`, `/revert to-turn-record <ID>`, and
+  `/revert undo [--force]` (and the registered CLI verb
+  `lca revert.revert ...`) run the same restores without a dialog. `to-turn N`
+  resolves `N` through the **active-branch**
   turn resolver `/tree` uses (the N-th non-steer user record along the current
   branch, never an abandoned branch's count); `to-turn-record <ID>` names the
   selected row's record id directly (the same active-branch resolver maps an
@@ -1278,6 +1290,32 @@ or refs.
   refuses by name. The extensions' one `command`-world leaf is
   `revert.revert`; the interface offers `/diff` and `/revert` as aliases for
   it.
+- **Conflicts and undo.** Before restoring, `/revert latest` compares the files
+  as they are now with the state the turn's end snapshot recorded (whole-file
+  SHA-256, never times or sizes). A conflict stops everything and lists the
+  files with the command that skips the check:
+
+  | At the end of the turn | Now | Result |
+  |---|---|---|
+  | file | same bytes | restored |
+  | file, text or binary | other bytes | conflict: `edited` |
+  | file | gone, also after a rename | conflict: `deleted or moved` |
+  | deleted by the turn | a file is there again | conflict: `created again` |
+  | anything | already as before the turn | left alone, no conflict |
+  | any | over 1 MiB | conflict: `too large to compare` |
+  | any | a folder | conflict: `is a folder now` |
+
+  A file the turn created and you renamed has nothing at its old path, which
+  is how it was before the turn: no conflict, and the renamed copy stays.
+  `--force` replaces conflicting files too, but still refuses a folder or a
+  file over 1 MiB at the path it would replace. Every restore writes
+  `undo.json` (with the bytes it replaced stored as blobs) before touching the
+  workspace, so `/revert undo` brings back the state before the last revert
+  (and a second `/revert undo` does the revert again); it refuses with the
+  same conflict list when you edited a file since the revert, unless
+  `--force` is given. `/revert start`, `to-turn`, `to-turn-record` and the
+  file picker promise the state of an earlier moment for everything, so they
+  do not check for later edits and can still be undone.
 - **Branching back in `/tree`.** Selecting an older row (anything older than
   the live leaf) opens a two-option choice before the branch happens:
   `Restore code to that turn's checkpoint` sends

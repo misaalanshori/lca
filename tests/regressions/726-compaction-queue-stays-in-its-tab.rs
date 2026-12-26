@@ -310,13 +310,21 @@ fn closing_a_tab_keeps_the_compaction_owner() {
     f.start_compaction();
     f.chat.click_tab_close(0); // close tab 0, to the left
     assert_eq!(f.chat.tabs_len(), 2, "tab 0 closed");
+    // Look at the other remaining tab while the compaction finishes.
+    f.chat.handle_key("\x1b2");
     f.finish_compaction(CompactOutcome::Failed(
         "COMPACTION-FAILED-IN-THE-OWNER".to_string(),
     ));
-    let frame = f.chat.rendered_frame();
+    let other = f.chat.rendered_frame();
     assert!(
-        frame.contains("COMPACTION-FAILED-IN-THE-OWNER"),
-        "the outcome lands in the tab that started it, not its right neighbour:\n{frame}"
+        !other.contains("COMPACTION-FAILED-IN-THE-OWNER"),
+        "the neighbouring tab does not receive the outcome:\n{other}"
+    );
+    f.chat.handle_key("\x1b1");
+    let owner = f.chat.rendered_frame();
+    assert!(
+        owner.contains("COMPACTION-FAILED-IN-THE-OWNER"),
+        "the outcome lands in the tab that started it:\n{owner}"
     );
 }
 

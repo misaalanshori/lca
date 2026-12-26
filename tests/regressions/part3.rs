@@ -1036,3 +1036,8 @@ mod anthropic_models_are_current;
 // the owner.
 #[path = "726-compaction-queue-stays-in-its-tab.rs"]
 mod compaction_queue_stays_in_its_tab;
+
+// Gh #728: `/revert latest` undoes one turn or refuses with a reason, and every
+// restore can be undone once without discarding hand edits.
+#[path = "728-revert-undoes-one-turn.rs"]
+mod revert_undoes_one_turn;

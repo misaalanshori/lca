@@ -25,6 +25,7 @@
 
 pub mod commands;
 pub mod diff;
+pub mod restore;
 pub mod store;
 
 /// The manifest this form ships with.
@@ -162,6 +163,21 @@ mod wasm_mode {
                     record_id,
                 ) {
                     log::warn(&format!("revert: pre-turn snapshot refused: {err}"));
+                    // Gh #728: tell the user once per cause. A workspace that is
+                    // always too large would otherwise notify on every turn.
+                    let last_refused =
+                        super::super::store::latest_checkpoint(&WasmFs, session.as_deref())
+                            .ok()
+                            .flatten()
+                            .and_then(|checkpoint| checkpoint.refused);
+                    if last_refused.as_deref() != Some(err.as_str()) {
+                        ui_dialogs::notify(
+                            &format!(
+                                "revert: no snapshot before this turn: {err}; /revert latest cannot undo it"
+                            ),
+                            "error",
+                        );
+                    }
                 }
                 None
             }
@@ -188,7 +204,18 @@ mod wasm_mode {
                     TurnStatus::Ok => "ok",
                     TurnStatus::Error => "error",
                 };
-                match super::super::store::take_post_turn(&WasmFs, session.as_deref(), label) {
+                let identity = session_turns::current_turn().map(|identity| {
+                    super::super::store::TurnIdentity {
+                        number: identity.number,
+                        record_id: identity.record_id,
+                    }
+                });
+                match super::super::store::take_post_turn_for(
+                    &WasmFs,
+                    session.as_deref(),
+                    label,
+                    identity.as_ref(),
+                ) {
                     Ok(_) => {}
                     Err(err) => {
                         log::warn(&format!("revert: end-of-turn checkpoint refused: {err}"));
@@ -382,7 +409,8 @@ mod wasm_mode {
             fn get_spec() -> Spec {
                 Spec {
                     name: "revert".to_string(),
-                    hint: "[latest|start|to-turn <N>|to-turn-record <ID>]".to_string(),
+                    hint: "[latest [--force]|start|to-turn <N>|to-turn-record <ID>|undo [--force]]"
+                        .to_string(),
                     completion: Completion::None,
                     // Gh #224: the command may call ui-dialogs; the interface
                     // runs it off its own thread so the modal can be answered.

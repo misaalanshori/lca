@@ -72,3 +72,10 @@ Rows: `the_pre_turn_hook_answers_the_level_this_turn_runs_at` (the extension's o
 answer), `a_pre_turn_override_reaches_only_that_turns_request` (the request's extras
 and the per-turn budget), `an_unknown_override_is_dropped_and_reported`, and the
 conformance diff's cross-mode agreement on the observer's `none`.
+
+## Addendum (2026-12-26)
+
+Every extension's `pre-turn` hook now runs; the first non-empty answer still
+wins and an empty answer means "no override" (gh #728). The loop used to return
+at the first extension that answered a level, which skipped the rest - for some
+extensions (the `revert` snapshot) the hook is the only sign that a turn began.

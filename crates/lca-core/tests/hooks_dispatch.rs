@@ -717,6 +717,96 @@ async fn a_pre_turn_override_reaches_only_that_turns_request() {
     );
 }
 
+/// A hook that counts its pre-turn calls and answers a fixed level. Unlike
+/// `Booster`, the name is per instance so two can be registered together.
+struct CountingBooster {
+    name: &'static str,
+    level: &'static str,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ExtensionDispatch for CountingBooster {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn delivery(&self) -> lca_ext_abi::DeliveryMode {
+        lca_ext_abi::DeliveryMode::Native
+    }
+    fn worlds(&self) -> Vec<lca_ext_abi::World> {
+        vec![lca_ext_abi::World::Hooks]
+    }
+    fn tool_specs(&self) -> Result<Vec<lca_protocol::ToolSpec>, DispatchError> {
+        Err(DispatchError::MissingWorld {
+            extension: self.name.to_string(),
+            world: "tool",
+        })
+    }
+    fn execute_tool<'a>(
+        &'a self,
+        _call: &'a lca_protocol::ToolCall,
+    ) -> lca_ext_abi::DispatchFuture<'a, Result<lca_protocol::ToolResult, DispatchError>> {
+        Box::pin(std::future::ready(Err(DispatchError::MissingWorld {
+            extension: self.name.to_string(),
+            world: "tool",
+        })))
+    }
+    fn on_pre_turn(
+        &self,
+        _prompt: &str,
+    ) -> lca_ext_abi::DispatchFuture<'static, Result<Option<String>, DispatchError>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let level = Some(self.level.to_string());
+        Box::pin(std::future::ready(Ok(level)))
+    }
+    fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, DispatchError> {
+        Ok(Vec::new())
+    }
+    fn invoke_command(
+        &self,
+        _name: &str,
+        _argument: &str,
+    ) -> Result<Vec<lca_protocol::CommandEffect>, DispatchError> {
+        Ok(vec![lca_protocol::CommandEffect::None])
+    }
+}
+
+// Verifies: gh #728 - every enabled extension's `pre-turn` runs, so an
+// extension that uses the hook as "a turn began" (the revert snapshot) is not
+// skipped when an earlier extension answers a thinking level; the first
+// non-empty answer still wins (ADR-0057).
+#[tokio::test]
+async fn every_pre_turn_hook_runs_and_the_first_level_wins() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let first = Arc::new(AtomicUsize::new(0));
+    let second = Arc::new(AtomicUsize::new(0));
+    let mut registry = ExtensionRegistry::new();
+    registry.register(Arc::new(CountingBooster {
+        name: "first",
+        level: "high",
+        calls: first.clone(),
+    }));
+    registry.register(Arc::new(CountingBooster {
+        name: "second",
+        level: "low",
+        calls: second.clone(),
+    }));
+    assert_eq!(
+        registry.on_pre_turn("a prompt").await.as_deref(),
+        Some("high"),
+        "the first answer wins"
+    );
+    assert_eq!(
+        first.load(Ordering::SeqCst),
+        1,
+        "the first extension was asked"
+    );
+    assert_eq!(
+        second.load(Ordering::SeqCst),
+        1,
+        "and the later extension was asked too"
+    );
+}
+
 // Verifies: gh #198 - a hook naming a level outside the vocabulary is not
 // forwarded to a provider (a nonsense `reasoning-effort` is worse than no
 // override), and the turn says so instead of silently ignoring it.

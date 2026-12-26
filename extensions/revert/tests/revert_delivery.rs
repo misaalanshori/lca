@@ -69,6 +69,7 @@ struct ScriptedDialogs {
     select_titles: Vec<String>,
     answers: Option<Vec<Answer>>,
     questions: Vec<Question>,
+    notifications: Vec<(String, String)>,
 }
 
 impl DialogPrompt for ScriptedDialogs {
@@ -83,7 +84,10 @@ impl DialogPrompt for ScriptedDialogs {
     fn input(&mut self, _label: &str, _placeholder: Option<&str>) -> Option<String> {
         None
     }
-    fn notify(&mut self, _message: &str, _level: &str) {}
+    fn notify(&mut self, message: &str, level: &str) {
+        self.notifications
+            .push((message.to_string(), level.to_string()));
+    }
     fn questionnaire(&mut self, _title: &str, questions: &[Question]) -> Option<Vec<Answer>> {
         self.questions = questions.to_vec();
         self.answers.clone()
@@ -594,4 +598,85 @@ fn the_wasm_revert_guest_records_turns_and_restores_before_a_turn() {
     assert_eq!(sb.ws_text("a.txt").as_deref(), Some("one\n"));
     let refused = command_text(&handle, "to-turn");
     assert!(refused.contains("usage:"), "{refused}");
+}
+
+// Verifies: gh #728 - through the committed guest, `/revert latest` refuses a
+// hand edit to a file the turn changed, `--force` goes ahead, and `/revert
+// undo` brings the hand edit back and `/revert undo` again redoes the revert.
+#[test]
+fn the_wasm_guest_refuses_a_conflict_and_undoes_a_forced_revert() {
+    let sb = sandbox("conflict-undo");
+    sb.ws("a.txt", "old\n");
+    let handle = sb.load(MANIFEST);
+    let rt = runtime();
+    pre_turn(&handle, &rt);
+    sb.ws("a.txt", "turn\n");
+    post_turn(&handle, &rt);
+    sb.ws("a.txt", "user edit\n");
+
+    let out = command_text(&handle, "latest");
+    assert!(
+        out.contains("1 file(s) changed after the latest turn")
+            && out.contains("a.txt (edited)")
+            && out.contains("/revert latest --force replaces them"),
+        "the conflict is listed with the way forward: {out}"
+    );
+    assert_eq!(sb.ws_text("a.txt").as_deref(), Some("user edit\n"));
+
+    let out = command_text(&handle, "latest --force");
+    assert!(out.contains("reverted 1 file(s)"), "{out}");
+    assert_eq!(sb.ws_text("a.txt").as_deref(), Some("old\n"));
+
+    let out = command_text(&handle, "undo");
+    assert!(
+        out.contains("brought back 1 file(s) from before the last revert"),
+        "{out}"
+    );
+    assert_eq!(sb.ws_text("a.txt").as_deref(), Some("user edit\n"));
+
+    let out = command_text(&handle, "undo");
+    assert!(
+        out.contains("brought back 1 file(s) from before the last revert"),
+        "{out}"
+    );
+    assert_eq!(
+        sb.ws_text("a.txt").as_deref(),
+        Some("old\n"),
+        "the second undo redoes the forced revert"
+    );
+}
+
+// Verifies: gh #728 - a refused pre-turn snapshot tells the user once per
+// cause: the second turn with the same over-cap workspace stays quiet.
+#[test]
+fn a_refused_snapshot_is_reported_once_per_cause() {
+    let sb = sandbox("refused-notice");
+    let handle = sb.load(MANIFEST);
+    let rt = runtime();
+    for index in 0..2001 {
+        sb.ws(&format!("pad/f{index:04}.txt"), "x");
+    }
+    pre_turn(&handle, &rt);
+    let notices = sb.dialogs.lock().unwrap().notifications.clone();
+    assert_eq!(
+        notices.len(),
+        1,
+        "one notice for the first refusal: {notices:?}"
+    );
+    assert!(
+        notices[0]
+            .0
+            .contains("revert: no snapshot before this turn")
+            && notices[0].0.contains("more than 2000 files")
+            && notices[0].0.contains("/revert latest cannot undo it"),
+        "the notice names the cause and the consequence: {notices:?}"
+    );
+    post_turn(&handle, &rt);
+    pre_turn(&handle, &rt);
+    let after = sb.dialogs.lock().unwrap().notifications.clone();
+    assert_eq!(
+        after.len(),
+        1,
+        "the same cause on the next turn is not repeated: {after:?}"
+    );
 }

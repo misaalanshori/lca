@@ -149,10 +149,8 @@ impl TurnState {
         // turn (gh #462). The session total is per session, so a background
         // turn's spend must land on its own tab, not on whatever the reader is
         // looking at when the worker happens to finish.
-        let _ = chat.with_tab_state(owner, |chat| {
-            chat.separator.idle();
-            chat.fold_turn_usage(&outcome.usage);
-        });
+        let _ = chat.with_tab_state(owner, |chat| chat.separator.idle());
+        let _ = chat.with_tab_state(owner, |chat| chat.fold_turn_usage(&outcome.usage));
         // Gh #590: the turn's paint flag is spent; the next `begin_turn` clears
         // it again. Clearing here as well keeps a settled interface from reading
         // a finished turn's flag as if it belonged to whatever runs next.

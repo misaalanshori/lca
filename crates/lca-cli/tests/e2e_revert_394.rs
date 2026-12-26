@@ -319,3 +319,106 @@ fn a_real_branch_then_continue_then_branch_back_restores_the_branch_local_pre_st
     session.send(&["/exit", "Enter"]);
     wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
 }
+
+// Verifies: gh #728 - in a real pane, `/revert latest` refuses a hand edit to a
+// file the turn changed (listing it), `/revert latest --force` restores it, and
+// `/revert undo` brings the hand edit back.
+#[cfg(unix)]
+#[test]
+fn a_forced_revert_can_be_undone() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_tool_call(
+            "write",
+            r#"{"path":"a.txt","content":"turn\n"}"#,
+        )),
+        Reply::Sse(sse_text_with_usage("answer one", 20, 0)),
+    ]));
+    let sandbox = sandbox("revert-394-undo");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    install_revert(&sandbox);
+    let project = sandbox.project();
+    std::fs::write(project.join("a.txt"), "old\n").expect("a.txt");
+
+    let session = Tmux::new("revert-394-undo");
+    session.spawn(&sandbox, Some(&mock), true, &[], &["--yolo"]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(30),
+    );
+    session.wait_for_input_ready(std::time::Duration::from_secs(20));
+    session.send(&["change a", "Enter"]);
+    session.wait_for("answer one", std::time::Duration::from_secs(45));
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "turn\n"
+    );
+    // Wait for the end-of-turn checkpoint hook to land.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        let mut found = false;
+        let mut stack = vec![sandbox.state_dir().join("private")];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.to_string_lossy().contains("/ckpt/") {
+                    found = true;
+                }
+            }
+        }
+        if found {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    std::fs::write(project.join("a.txt"), "hand edit\n").expect("hand edit");
+
+    session.send(&["/revert latest", "Enter"]);
+    let pane = session.wait_for(
+        "changed after the latest turn",
+        std::time::Duration::from_secs(30),
+    );
+    assert!(
+        pane.contains("a.txt (edited)") && pane.contains("/revert latest --force"),
+        "the conflict is listed:\n{pane}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "hand edit\n",
+        "the refused revert changed nothing"
+    );
+
+    session.send(&["/revert latest --force", "Enter"]);
+    let pane = session.wait_for(
+        "reverted 1 file(s) to the state before the latest turn",
+        std::time::Duration::from_secs(30),
+    );
+    assert!(pane.contains("/revert undo"), "{pane}");
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "old\n"
+    );
+
+    session.send(&["/revert undo", "Enter"]);
+    session.wait_for(
+        "brought back 1 file(s) from before the last revert",
+        std::time::Duration::from_secs(30),
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "hand edit\n",
+        "undo brought the hand edit back"
+    );
+
+    session.send(&["/exit", "Enter"]);
+    wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
+}

@@ -123,15 +123,17 @@ impl ExtensionRegistry {
     /// not need to reason about, and the earlier registration is the documented
     /// order. Errors are skipped (FR-EXT-3 disables the extension inside the
     /// host); an empty answer means "no override", so a handler that only
-    /// observes costs nothing.
+    /// observes costs nothing. The remaining handlers still run: for some, the
+    /// hook is the only sign that a turn began (gh #728).
     pub async fn on_pre_turn(&self, prompt: &str) -> Option<String> {
+        let mut answer = None;
         for handle in self
             .enabled()
             .filter(|h| h.worlds().contains(&World::Hooks))
         {
             match handle.on_pre_turn(prompt).await {
-                Ok(Some(level)) if !level.trim().is_empty() => {
-                    return Some(level.trim().to_string());
+                Ok(Some(level)) if answer.is_none() && !level.trim().is_empty() => {
+                    answer = Some(level.trim().to_string());
                 }
                 Ok(_) => {}
                 Err(err) => {
@@ -143,7 +145,7 @@ impl ExtensionRegistry {
                 }
             }
         }
-        None
+        answer
     }
 
     /// Run the `pre-tool-use` hook across enabled extensions in

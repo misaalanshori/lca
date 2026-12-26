@@ -93,6 +93,9 @@ session-query = { path = "extensions/session-query" }
 # gh #296: the memory-freeze guard drives the real `ProjectMemory` handle
 # through its whole learn/transform lifecycle.
 project-memory = { path = "extensions/project-memory" }
+# Gh #728: the revert safety rows drive the extension's store, restore and
+# command code over the shared in-memory fake.
+revert = { path = "extensions/revert" }
 # gh #357: the shipped-defect guard drives the extension's real walker and
 # command surface over a fabricated tree (same pattern as `skills` above).
 formatter = { path = "extensions/formatter" }

@@ -10,6 +10,7 @@
 //! restored to the session-start baseline.
 
 use crate::diff;
+use crate::restore::{self, Expected, FileState};
 use crate::store::{
     self, LegacyTurns, Manifest, ManifestIndex, PathState, RevertFs, Summary, TurnIdentity,
     TurnLookup,
@@ -83,7 +84,7 @@ fn describe(summary: &Summary, target: &str) -> String {
         summary.paths.join(", ")
     };
     format!(
-        "reverted {total} file(s) to {target} ({} restored, {} removed): {shown}",
+        "reverted {total} file(s) to {target} ({} restored, {} removed): {shown}; /revert undo brings the previous files back",
         summary.restored, summary.removed
     )
 }
@@ -224,12 +225,38 @@ pub fn diff_output(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<String
 ///
 /// No checkpoint yet, a malformed store file, or a refused path/blob.
 pub fn revert_latest(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<String, String> {
+    revert_latest_with_force(fs, session_id, false)
+}
+
+/// [`revert_latest`], optionally skipping the hand-edit check (`--force`,
+/// gh #728).
+///
+/// # Errors
+///
+/// No checkpoint, an unfinished turn, a refused checkpoint, a hand-edit
+/// conflict listing the files, or a refused path/blob.
+pub fn revert_latest_with_force(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    force: bool,
+) -> Result<String, String> {
+    if let Some((_, reason)) = store::unfinished(fs, session_id)? {
+        return Err(format!(
+            "the latest turn has no checkpoint ({reason}); nothing was changed"
+        ));
+    }
     let Some(checkpoint) = store::latest_checkpoint(fs, session_id)? else {
         return Err(
             "no recorded turn checkpoint yet; a checkpoint is recorded after a turn changes files"
                 .to_string(),
         );
     };
+    if let Some(reason) = &checkpoint.refused {
+        return Err(format!(
+            "the latest turn has no checkpoint ({reason}); nothing was changed. /revert to-turn <N> \
+             restores the state before an earlier turn"
+        ));
+    }
     let pre = store::read_snapshot(fs, session_id, &checkpoint.pre)?;
     let end = store::read_snapshot(fs, session_id, &checkpoint.end)?;
     let changed = store::changed_paths(&pre, &end);
@@ -237,8 +264,48 @@ pub fn revert_latest(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<Stri
         return Ok("the latest checkpoint recorded no file changes; nothing reverted".to_string());
     }
     let actions = store::plan_restore(fs, session_id, &pre, &changed)?;
-    let summary = store::apply_plan(fs, &actions)?;
+    let expected = if force {
+        None
+    } else {
+        let index = ManifestIndex::new(&end);
+        let mut states = std::collections::BTreeMap::new();
+        for path in &changed {
+            let state = match index.state(path) {
+                PathState::Present(entry) => FileState::File {
+                    hash: entry.hash.clone(),
+                    size: entry.size,
+                },
+                PathState::Absent => FileState::Absent,
+                PathState::Omitted(_) => FileState::TooLarge,
+            };
+            states.insert(path.clone(), state);
+        }
+        Some(Expected {
+            states,
+            since: "after the latest turn",
+            force: "/revert latest --force",
+        })
+    };
+    let summary = restore::restore(fs, session_id, actions, expected.as_ref())?;
     Ok(describe(&summary, "the state before the latest turn"))
+}
+
+/// `/revert undo [--force]` (gh #728).
+///
+/// # Errors
+///
+/// No undo record, an unreadable record, a conflict, or an apply refusal.
+pub fn revert_undo(
+    fs: &dyn RevertFs,
+    session_id: Option<&str>,
+    force: bool,
+) -> Result<String, String> {
+    restore::revert_undo(fs, session_id, force)
+}
+
+fn no_snapshot_refusal(turn: u32, reason: Option<&str>) -> String {
+    let reason = reason.unwrap_or("no snapshot was recorded");
+    format!("turn {turn} has no snapshot ({reason}); nothing restored")
 }
 
 /// What the user asked to restore before: a branch-local ordinal (the
@@ -299,17 +366,26 @@ fn choose_legacy_snapshot(
         return Err("turn numbers start at 1; nothing restored".to_string());
     }
     let checkpoints = store::checkpoints(fs, session_id)?;
-    let before = checkpoints
+    let exact = checkpoints
         .iter()
-        .find(|checkpoint| checkpoint.turn_number() == turn)
-        .map(|checkpoint| checkpoint.pre.as_str())
-        .or_else(|| {
-            checkpoints
-                .iter()
-                .filter(|checkpoint| checkpoint.turn_number() < turn)
-                .max_by_key(|checkpoint| checkpoint.turn_number())
-                .map(|checkpoint| checkpoint.end.as_str())
-        });
+        .find(|checkpoint| checkpoint.turn_number() == turn);
+    let earlier = checkpoints
+        .iter()
+        .filter(|checkpoint| checkpoint.turn_number() < turn)
+        .max_by_key(|checkpoint| checkpoint.turn_number());
+    let before = if let Some(checkpoint) = exact {
+        if checkpoint.pre.trim().is_empty() {
+            return Err(no_snapshot_refusal(turn, checkpoint.refused.as_deref()));
+        }
+        Some(checkpoint.pre.as_str())
+    } else if let Some(checkpoint) = earlier {
+        if checkpoint.end.trim().is_empty() {
+            return Err(no_snapshot_refusal(turn, checkpoint.refused.as_deref()));
+        }
+        Some(checkpoint.end.as_str())
+    } else {
+        None
+    };
     if let Some(hash) = before {
         return resolution_from_hash(fs, session_id, hash, turn);
     }
@@ -349,6 +425,12 @@ fn choose_identity_snapshot(
         })
         .max_by_key(|checkpoint| checkpoint.seq)
     {
+        if checkpoint.pre.trim().is_empty() {
+            return Err(no_snapshot_refusal(
+                identity.number,
+                checkpoint.refused.as_deref(),
+            ));
+        }
         return resolution_from_hash(fs, session_id, &checkpoint.pre, identity.number);
     }
     // No exact checkpoint: find the nearest earlier surviving checkpoint on
@@ -370,7 +452,10 @@ fn choose_identity_snapshot(
             earlier = Some((active.number, checkpoint));
         }
     }
-    if let Some((_, checkpoint)) = earlier {
+    if let Some((number, checkpoint)) = earlier {
+        if checkpoint.end.trim().is_empty() {
+            return Err(no_snapshot_refusal(number, checkpoint.refused.as_deref()));
+        }
         // Pruning removes the oldest sequences (FIFO). Since this earlier
         // checkpoint survived, every checkpoint written after it survived
         // too, so no evicted checkpoint can lie between it and the target:
@@ -446,6 +531,12 @@ fn resolve_snapshot(
                         "no recorded checkpoint for turn record `{record_id}`; nothing restored"
                     ));
                 };
+                if checkpoint.pre.trim().is_empty() {
+                    return Err(no_snapshot_refusal(
+                        checkpoint.turn_number(),
+                        checkpoint.refused.as_deref(),
+                    ));
+                }
                 resolution_from_hash(fs, session_id, &checkpoint.pre, checkpoint.turn_number())
             }
         }
@@ -466,7 +557,7 @@ fn restore_resolved(
         ));
     }
     let actions = store::plan_restore(fs, session_id, &resolution.snapshot, &changed)?;
-    let summary = store::apply_plan(fs, &actions)?;
+    let summary = restore::restore(fs, session_id, actions, None)?;
     Ok(describe(
         &summary,
         &format!("the state before turn {}", resolution.turn),
@@ -580,7 +671,7 @@ pub fn revert_since_start(fs: &dyn RevertFs, session_id: Option<&str>) -> Result
         return Ok("no changes since the session start snapshot; nothing reverted".to_string());
     }
     let actions = store::plan_restore(fs, session_id, &baseline, &changed)?;
-    let summary = store::apply_plan(fs, &actions)?;
+    let summary = restore::restore(fs, session_id, actions, None)?;
     Ok(describe(&summary, "the session start"))
 }
 
@@ -624,7 +715,7 @@ fn revert_picked(
         return Ok("no files selected; nothing changed".to_string());
     }
     let actions = store::plan_restore(fs, session_id, baseline, &selected)?;
-    let summary = store::apply_plan(fs, &actions)?;
+    let summary = restore::restore(fs, session_id, actions, None)?;
     Ok(describe(&summary, "the session start"))
 }
 
@@ -673,11 +764,22 @@ pub fn run_command_with_turns(
 ) -> Result<String, String> {
     let mut words = argument.split_whitespace();
     let head = words.next().unwrap_or("");
-    let usage = "usage: /revert [latest | start | to-turn <N> | to-turn-record <ID>] (no argument opens the selection modal)";
+    let usage = "usage: /revert [latest [--force] | start | to-turn <N> | to-turn-record <ID> | undo [--force]] (no argument opens the selection modal)";
     match head {
         "diff" => diff_output(fs, session_id),
         "" => interactive(fs, dialogs, session_id),
-        "latest" if words.next().is_none() => revert_latest(fs, session_id),
+        "latest" => match words.next() {
+            None => revert_latest_with_force(fs, session_id, false),
+            Some("--force") if words.next().is_none() => {
+                revert_latest_with_force(fs, session_id, true)
+            }
+            Some(_) => Err(usage.to_string()),
+        },
+        "undo" => match words.next() {
+            None => revert_undo(fs, session_id, false),
+            Some("--force") if words.next().is_none() => revert_undo(fs, session_id, true),
+            Some(_) => Err(usage.to_string()),
+        },
         "start" if words.next().is_none() => revert_since_start(fs, session_id),
         "to-turn" => {
             let Some(raw) = words.next() else {

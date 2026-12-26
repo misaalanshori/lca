@@ -181,6 +181,35 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **`/revert latest` undoes one turn or refuses with a reason, and never drops
+  hand edits** (gh #728). Every extension's `pre-turn` hook now runs (the first
+  thinking level still wins, ADR-0057), so a skipped revert snapshot cannot
+  inherit an earlier turn's baseline; a missing, refused or interrupted
+  snapshot is recorded as a refused checkpoint carrying its reason, and
+  `/revert latest` says there is no checkpoint for that turn and changes
+  nothing (the user is told once per cause). Before restoring, `/revert latest`
+  compares current whole-file SHA-256 with the turn's end snapshot and stops
+  all-or-nothing listing any edited, deleted/moved, re-created, user-filled,
+  too-large or now-folder file; `--force` restores over the conflict, and
+  `/revert undo` brings the replaced files back (a second undo redoes the
+  revert). Every restore kind writes an undo record before touching the
+  workspace; `undo.json`'s blobs survive garbage collection. New forms:
+  `/revert latest [--force]` and `/revert undo [--force]`. Pinned by
+  `every_pre_turn_hook_runs_and_the_first_level_wins`,
+  `a_refused_snapshot_never_reuses_an_earlier_baseline`,
+  `a_turn_without_a_start_hook_is_not_paired_with_an_older_one`,
+  `an_interrupted_turn_is_not_skipped_over`,
+  `reverting_refuses_to_drop_later_edits_to_the_same_file`,
+  `a_later_edit_to_another_file_is_left_alone`,
+  `a_forced_revert_can_be_undone_and_redone`,
+  `every_kind_of_restore_can_be_undone`,
+  `undo_refuses_to_drop_edits_made_since_the_revert`,
+  `revert_latest_never_undoes_more_than_one_turn_when_a_snapshot_was_skipped`,
+  `revert_latest_refuses_to_discard_hand_edits_after_the_turn`,
+  `the_wasm_guest_refuses_a_conflict_and_undoes_a_forced_revert`,
+  `a_refused_snapshot_is_reported_once_per_cause`, and the real-tmux
+  `a_forced_revert_can_be_undone`; docs: `docs/usage.md`, ADR-0057,
+  `extensions/revert/fixtures/component.wasm` rebuilt.
 - **Work belongs to the tab that started it** (gh #726). Each open tab gets
   a number that survives a close to its left and a session change, and every
   stored owner names it instead of a bar position or the interface-wide

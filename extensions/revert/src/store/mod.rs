@@ -9,11 +9,17 @@
 //! revert/v1/sessions/<key>/pre                the current turn's pre-turn hash
 //! revert/v1/sessions/<key>/pre_turn           the current turn's 1-based turn number
 //! revert/v1/sessions/<key>/pre_turn_record    the current turn's user record id (gh #667)
+//! revert/v1/sessions/<key>/pre_refused        why no pre snapshot exists for this turn (gh #728)
+//! revert/v1/sessions/<key>/undo.json          the last revert's undo record (gh #728)
 //! revert/v1/sessions/<key>/retention.json     fixed-size pruning count (gh #676)
 //! revert/v1/sessions/<key>/snap/<hash>.json   one manifest per distinct tree
 //! revert/v1/sessions/<key>/blob/<hash>        file bytes, content-addressed
 //! revert/v1/sessions/<key>/ckpt/<seq>.json    recorded end-of-turn checkpoints
 //! ```
+//!
+//! A checkpoint may carry `refused` (gh #728): why that turn cannot be undone.
+//! `pre` or `end` is empty when that snapshot does not exist, and a refused
+//! checkpoint still counts for the retention limit of 8.
 //!
 //! Checkpoints written before gh #394 AC4 carry no `turn` field. Such a
 //! checkpoint is read at its sequence number (`seq`), the old store's only
@@ -41,6 +47,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+mod turns;
+pub use turns::{
+    PostTurn, begin_turn, current_turn, retention, take_post_turn, take_post_turn_for,
+    take_pre_turn, take_pre_turn_for_turn, take_pre_turn_with_turn, turn_state_key, unfinished,
+};
+use turns::{checkpoint_path, checkpoint_seqs};
 
 /// Per-file snapshot cap: one mebibyte.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -184,6 +197,10 @@ pub struct Checkpoint {
     /// absent on legacy checkpoints written before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_record_id: Option<String>,
+    /// Why this turn cannot be undone (gh #728). `None` for an ordinary
+    /// checkpoint. Such a checkpoint counts for the limit of 8 like any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 impl Checkpoint {
@@ -632,289 +649,6 @@ pub fn read_blob(
     hash: &str,
 ) -> Result<Vec<u8>, String> {
     read_blob_at(fs, &session_base(session_id), hash)
-}
-
-fn checkpoint_path(base: &str, seq: u32) -> String {
-    format!("{base}/ckpt/{seq:04}.json")
-}
-
-fn checkpoint_seqs(fs: &dyn RevertFs, base: &str) -> Result<Vec<u32>, String> {
-    let mut seqs: Vec<u32> = fs
-        .list("private", &format!("{base}/ckpt"))?
-        .into_iter()
-        .filter_map(|name| {
-            name.strip_suffix(".json")
-                .and_then(|stem| stem.parse::<u32>().ok())
-        })
-        .collect();
-    seqs.sort_unstable();
-    Ok(seqs)
-}
-
-/// The state-bag key holding one session's turn counter.
-#[must_use]
-pub fn turn_state_key(session_id: Option<&str>) -> String {
-    format!("turn.{}", session_key(session_id))
-}
-
-fn parse_turn_bytes(bytes: &[u8]) -> Option<u32> {
-    std::str::from_utf8(bytes)
-        .ok()?
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|turn| *turn > 0)
-}
-
-fn pre_turn_marker(base: &str) -> String {
-    format!("{base}/pre_turn")
-}
-
-fn pre_turn_record_marker(base: &str) -> String {
-    format!("{base}/pre_turn_record")
-}
-
-fn retention_file(base: &str) -> String {
-    format!("{base}/retention.json")
-}
-
-/// The session's retention metadata; absence is a fresh/unpruned store.
-///
-/// # Errors
-///
-/// A malformed retention file.
-pub fn retention(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<Retention, String> {
-    let base = session_base(session_id);
-    let Some(text) = read_text(fs, &retention_file(&base))? else {
-        return Ok(Retention::default());
-    };
-    serde_json::from_str(&text)
-        .map_err(|err| format!("revert retention metadata is unreadable: {err}"))
-}
-
-/// The highest turn recorded in the private store, from the pending pre-turn
-/// marker and every checkpoint (whose missing `turn` reads as `seq`). Used to
-/// seed the state-bag counter when an older store is upgraded.
-fn recorded_turn(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<u32, String> {
-    let base = session_base(session_id);
-    let mut highest = read_text(fs, &pre_turn_marker(&base))?
-        .and_then(|text| text.trim().parse::<u32>().ok())
-        .unwrap_or(0);
-    highest = highest.max(
-        checkpoints(fs, session_id)?
-            .iter()
-            .map(Checkpoint::turn_number)
-            .max()
-            .unwrap_or(0),
-    );
-    Ok(highest)
-}
-
-/// Increment and return the per-session turn number in the `state` bag.
-///
-/// The read is compared with the private store's recorded turn so a store
-/// written before the state counter existed continues from its last recorded
-/// checkpoint instead of restarting at 1. A state write failure is ignored
-/// here: the turn still gets its number and its snapshot.
-pub fn begin_turn(fs: &dyn RevertFs, state: &dyn StateBag, session_id: Option<&str>) -> u32 {
-    let key = turn_state_key(session_id);
-    let counter = state
-        .read_state(&key)
-        .and_then(|bytes| parse_turn_bytes(&bytes))
-        .unwrap_or(0);
-    let recorded = recorded_turn(fs, session_id).unwrap_or(0);
-    let next = counter.max(recorded).saturating_add(1);
-    let _ = state.write_state(&key, next.to_string().as_bytes());
-    next
-}
-
-/// The current turn number recorded by [`begin_turn`] for this session, when
-/// one exists.
-#[must_use]
-pub fn current_turn(state: &dyn StateBag, session_id: Option<&str>) -> Option<u32> {
-    state
-        .read_state(&turn_state_key(session_id))
-        .and_then(|bytes| parse_turn_bytes(&bytes))
-}
-
-/// Persist a pre-turn snapshot and point the turn's `pre` marker at it. The
-/// first pre-turn of a session also writes the session-start baseline.
-///
-/// This old two-argument entry point keeps the store's own turn sequence for
-/// tests and callers without a state bag; the extension hooks use
-/// [`begin_turn`] plus [`take_pre_turn_with_turn`].
-///
-/// # Errors
-///
-/// A named refusal from the scan or the store write.
-pub fn take_pre_turn(fs: &dyn RevertFs, session_id: Option<&str>) -> Result<(), String> {
-    let next = recorded_turn(fs, session_id)?.saturating_add(1);
-    take_pre_turn_with_turn(fs, session_id, next)
-}
-
-/// Persist a pre-turn snapshot for a known turn number and point the turn's
-/// `pre` and `pre_turn` markers at it (legacy entry point without a record id).
-///
-/// # Errors
-///
-/// A named refusal from the scan or the store write.
-pub fn take_pre_turn_with_turn(
-    fs: &dyn RevertFs,
-    session_id: Option<&str>,
-    turn: u32,
-) -> Result<(), String> {
-    take_pre_turn_for_turn(fs, session_id, turn, None)
-}
-
-/// Persist a pre-turn snapshot for a known turn number and optional stable
-/// turn record id (gh #667). A stale `pre_turn_record` marker from an older
-/// turn is deleted when the new turn has no record id, so no turn inherits a
-/// previous identity.
-///
-/// # Errors
-///
-/// A named refusal from the scan or the store write.
-pub fn take_pre_turn_for_turn(
-    fs: &dyn RevertFs,
-    session_id: Option<&str>,
-    turn: u32,
-    turn_record_id: Option<&str>,
-) -> Result<(), String> {
-    let base = session_base(session_id);
-    let scanned = scan_workspace(fs)?;
-    persist_scanned(fs, &base, &scanned)?;
-    write_text(fs, &format!("{base}/pre"), &scanned.hash)?;
-    write_text(fs, &pre_turn_marker(&base), &turn.to_string())?;
-    let record_marker = pre_turn_record_marker(&base);
-    match turn_record_id.filter(|id| !id.is_empty()) {
-        Some(record_id) => write_text(fs, &record_marker, record_id)?,
-        None => fs.delete("private", &record_marker)?,
-    }
-    if read_text(fs, &format!("{base}/start"))?.is_none() {
-        write_text(fs, &format!("{base}/start"), &scanned.hash)?;
-    }
-    Ok(())
-}
-
-/// What [`take_post_turn`] decided.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PostTurn {
-    /// No pre-turn snapshot existed for this session (the pre-turn hook was
-    /// refused or skipped).
-    NoBaseline,
-    /// The physical tree equals the pre-turn snapshot: no checkpoint recorded.
-    Unchanged,
-    /// A checkpoint was recorded at this sequence number.
-    Recorded {
-        /// Sequence number of the checkpoint.
-        seq: u32,
-    },
-}
-
-/// Record an end-of-turn checkpoint only when the physical tree changed.
-///
-/// # Errors
-///
-/// A named refusal from the scan or the store write.
-pub fn take_post_turn(
-    fs: &dyn RevertFs,
-    session_id: Option<&str>,
-    status: &str,
-) -> Result<PostTurn, String> {
-    let base = session_base(session_id);
-    let Some(pre) = read_text(fs, &format!("{base}/pre"))? else {
-        return Ok(PostTurn::NoBaseline);
-    };
-    let pre = pre.trim().to_string();
-    let scanned = scan_workspace(fs)?;
-    if scanned.hash == pre {
-        return Ok(PostTurn::Unchanged);
-    }
-    persist_scanned(fs, &base, &scanned)?;
-    let seq = checkpoint_seqs(fs, &base)?.last().copied().unwrap_or(0) + 1;
-    let turn = read_text(fs, &pre_turn_marker(&base))?
-        .and_then(|text| text.trim().parse::<u32>().ok())
-        .filter(|turn| *turn > 0);
-    let turn_record_id = read_text(fs, &pre_turn_record_marker(&base))?
-        .map(|text| text.trim().to_string())
-        .filter(|id| !id.is_empty());
-    let checkpoint = Checkpoint {
-        seq,
-        pre,
-        end: scanned.hash,
-        status: status.to_string(),
-        turn,
-        turn_record_id,
-    };
-    let bytes = serde_json::to_vec(&checkpoint)
-        .map_err(|err| format!("cannot serialize checkpoint: {err}"))?;
-    fs.write("private", &checkpoint_path(&base, seq), &bytes)?;
-    prune_and_gc(fs, &base)?;
-    Ok(PostTurn::Recorded { seq })
-}
-
-/// Drop checkpoints beyond [`MAX_CHECKPOINTS`] and delete snapshots and blobs
-/// no surviving checkpoint, the session-start baseline, or the pending pre-turn
-/// snapshot references.
-fn prune_and_gc(fs: &dyn RevertFs, base: &str) -> Result<(), String> {
-    let seqs = checkpoint_seqs(fs, base)?;
-    let mut pruned = 0u64;
-    if seqs.len() > MAX_CHECKPOINTS {
-        for seq in seqs.iter().take(seqs.len() - MAX_CHECKPOINTS) {
-            fs.delete("private", &checkpoint_path(base, *seq))?;
-            pruned = pruned.saturating_add(1);
-        }
-    }
-    if pruned > 0 {
-        let path = retention_file(base);
-        let mut current = match read_text(fs, &path)? {
-            Some(text) => serde_json::from_str::<Retention>(&text)
-                .map_err(|err| format!("revert retention metadata is unreadable: {err}"))?,
-            None => Retention::default(),
-        };
-        current.pruned_count = current.pruned_count.saturating_add(pruned);
-        let bytes = serde_json::to_vec(&current)
-            .map_err(|err| format!("cannot serialize retention metadata: {err}"))?;
-        fs.write("private", &path, &bytes)?;
-    }
-    let surviving = checkpoint_seqs(fs, base)?;
-    let mut referenced: BTreeSet<String> = BTreeSet::new();
-    if let Some(start) = read_text(fs, &format!("{base}/start"))? {
-        referenced.insert(start.trim().to_string());
-    }
-    if let Some(pre) = read_text(fs, &format!("{base}/pre"))? {
-        referenced.insert(pre.trim().to_string());
-    }
-    for seq in surviving {
-        if let Some(bytes) = fs.read("private", &checkpoint_path(base, seq))? {
-            let checkpoint: Checkpoint = serde_json::from_slice(&bytes)
-                .map_err(|err| format!("checkpoint {seq} is unreadable: {err}"))?;
-            referenced.insert(checkpoint.pre);
-            referenced.insert(checkpoint.end);
-        }
-    }
-    for name in fs.list("private", &format!("{base}/snap"))? {
-        let hash = name.strip_suffix(".json").unwrap_or(&name);
-        if !referenced.contains(hash) {
-            fs.delete("private", &format!("{base}/snap/{name}"))?;
-        }
-    }
-    let mut blobs: BTreeSet<String> = BTreeSet::new();
-    for hash in &referenced {
-        let Some(bytes) = fs.read("private", &snap_path(base, hash))? else {
-            continue;
-        };
-        let manifest = parse_manifest(&bytes)?;
-        for entry in manifest.entries {
-            blobs.insert(entry.hash);
-        }
-    }
-    for name in fs.list("private", &format!("{base}/blob"))? {
-        if !blobs.contains(&name) {
-            fs.delete("private", &format!("{base}/blob/{name}"))?;
-        }
-    }
-    Ok(())
 }
 
 /// Read one snapshot manifest by hash.
