@@ -21,6 +21,7 @@
 
 mod action;
 mod authorize;
+mod host_lease;
 mod net;
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -39,6 +40,7 @@ mod trust;
 
 pub use action::{Action, ActionKind};
 pub use authorize::{authorize, authorize_until};
+pub use host_lease::HostLease;
 use rules::RuleMatch;
 pub use rules::{RuleDecision, RuleScope, RuleSet, RuleView, ScopedRule, wildcard_match};
 // The `fs` vocabulary and its path resolution (ADR-0005), which is its own

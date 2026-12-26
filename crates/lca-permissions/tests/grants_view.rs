@@ -587,3 +587,39 @@ fn the_approved_proposal_set_is_the_proposal_patterns_view() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// Verifies: gh #717 - removing a session host in `/grants` ends it at once.
+#[test]
+fn revoking_a_session_host_ends_it_at_once() {
+    let root = scratch("lca-717-session-revoke");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    let path = root.join("grants.json");
+    let store = std::sync::Mutex::new(GrantStore::open(&path).expect("open"));
+    store
+        .lock()
+        .unwrap()
+        .attach_session_net_pattern(&project, "session.example.com")
+        .expect("attach");
+    assert_eq!(
+        store.lock().unwrap().net_patterns(&project),
+        vec!["session.example.com".to_string()]
+    );
+    store
+        .lock()
+        .unwrap()
+        .revoke_net_pattern(&project, "session.example.com")
+        .expect("revoke");
+    assert!(
+        !store
+            .lock()
+            .unwrap()
+            .session_net_pattern(&project, "session.example.com"),
+        "the session entry is gone"
+    );
+    assert!(
+        store.lock().unwrap().net_patterns(&project).is_empty(),
+        "and the capability layer no longer sees it"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

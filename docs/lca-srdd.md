@@ -448,6 +448,19 @@ FR-PERM-17. The host SHALL normalize IPv4-mapped IPv6 addresses before any range
 
 FR-PERM-18. WHEN the user attaches an ad hoc grant during a session, the agent SHALL honor it for subsequent calls in that session without requiring a restart.
 
+Annotation, 2026-12-26 (gh #717): every approving answer is applied to the store as it is at the answer, and a refusal that landed while the question was open wins over every answer. For `Action::Net`:
+
+| answer | what is granted | how long |
+|---|---|---|
+| once (`o`) | the host in the session set | this process |
+| always (`a`) | the host in `grants.json` | every later session, for this project |
+| trust folder (`t`) | the host in the session set, plus session folder trust | this process, this host only |
+| 30-second countdown | nothing stored; the request carries the pattern | that one request (the provider's endpoint question: that one turn) |
+| yolo (`--yolo` / `permissions.mode`) | the host in the session set | this process |
+| deny (`d` / `Esc`) | nothing | refused |
+
+A countdown approval opens nothing for a parallel request and a host removed in `/grants` asks again on the next request.
+
 FR-PERM-19. The agent SHALL store project trust state, per-project extension enablement, and ad hoc grants in the user grant store, keyed by the canonical path of the current project.
 
 FR-PERM-28. The agent SHALL accept `-a`/`--approve` (trust this project for the process) and `-na`/`--no-approve` (treat this project as untrusted for the process) with session-scoped semantics onto ADR-0039, refusing both together; without flags the stored trust decides, else `trust.default_project` (`ask`/`always`/`never`, default `ask`) is the fallback, and an explicit trust answer mid-run overrides the startup default (gh #80).

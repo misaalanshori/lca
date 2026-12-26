@@ -107,7 +107,7 @@ impl Capabilities {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_with(method, url, headers, body, Ask::DENY, Some(flow))
+        self.net_request_with(method, url, headers, body, Ask::DENY, Some(flow), None)
     }
 
     /// The host patterns reachable for one flow (empty outside one).
@@ -233,13 +233,14 @@ impl Capabilities {
         ask: Ask,
         flow: Option<FlowId>,
     ) -> Result<u32, CapabilityError> {
-        self.net_request_with(method, url, headers, body, ask, flow)
+        self.net_request_with(method, url, headers, body, ask, flow, None)
     }
 
     /// The real dispatch. `flow` names the one flow whose host set is admitted
     /// (gh #418 Phase D); every other caller passes `None`, which is what keeps a
     /// discovered host out of ordinary traffic - and what keeps one flow's hosts
     /// out of another's (gh #632).
+    #[allow(clippy::too_many_arguments)] // one dispatch seam: the approved pattern rides the retry (gh #717).
     fn net_request_with(
         &self,
         method: &str,
@@ -248,6 +249,7 @@ impl Capabilities {
         body: Option<&[u8]>,
         ask: Ask,
         flow: Option<FlowId>,
+        approved: Option<&lca_permissions::NetPattern>,
     ) -> Result<u32, CapabilityError> {
         // Gh #302: "declared with no hosts" is the consent-first shape
         // (webfetch ships exactly that), so declaration is the gate here,
@@ -305,6 +307,11 @@ impl Capabilities {
                     adhoc.push(pattern);
                 }
             }
+        }
+        if let Some(approved) = approved
+            && !adhoc.contains(approved)
+        {
+            adhoc.push(approved.clone());
         }
         let adhoc_hit = adhoc.iter().find(|p| p.matches_host(&host));
         if let Some(pattern) = declared_hit.or(adhoc_hit) {
@@ -393,14 +400,16 @@ impl Capabilities {
                     // An ad hoc grant naming a literal local address
                     // consented to that address (FR-PERM-16): host match
                     // only, exactly like tier1's ad hoc local rule.
-                    && self.live_adhoc_net().iter().any(|p| p.matches_host(&host)))
+                    && adhoc.iter().any(|p| p.matches_host(&host)))
             {
                 return self.http_exchange(method, url, headers, body);
             }
             // Gh #302: consent covers an ungranted local target too -
             // it is the same "nothing covers this" case as tier 1's tail,
             // reached by a different route.
-            if ask.may_ask && self.consent_to_host(&host, port, ask) {
+            if ask.may_ask
+                && let Some(approved) = self.consent_to_host(&host, port, ask)
+            {
                 // The retry keeps the same admission set: an approval must not
                 // silently narrow an OAuth flow's reach (gh #418 Phase D).
                 return self.net_request_with(
@@ -413,6 +422,7 @@ impl Capabilities {
                         ..ask
                     },
                     flow,
+                    Some(&approved),
                 );
             }
             return Err(self.refused(
@@ -454,8 +464,10 @@ impl Capabilities {
         // this is where the user gets to attach it (FR-PERM-16) instead of
         // reading a dead end; headless and deny-rule paths answer "no" and
         // fall through to exactly the refusal above.
-        if ask.may_ask && self.consent_to_host(&host, port, ask) {
-            return self.net_request_once(
+        if ask.may_ask
+            && let Some(approved) = self.consent_to_host(&host, port, ask)
+        {
+            return self.net_request_with(
                 method,
                 url,
                 headers,
@@ -464,7 +476,8 @@ impl Capabilities {
                     may_ask: false,
                     ..ask
                 },
-                None,
+                flow,
+                Some(&approved),
             );
         }
         Err(self.refused(
@@ -479,21 +492,25 @@ impl Capabilities {
     /// precedence, yolo answer and session-pattern semantics every other
     /// approval uses, so this builds no second prompt path.
     ///
-    /// Returns whether the host is now granted. `false` covers a decline,
-    /// an unreachable prompt (headless answers denied), a deny rule, and
-    /// a store failure - each of which leaves the caller on the refusal
-    /// path with its own honest message.
-    fn consent_to_host(&self, host: &str, port: u16, ask: Ask) -> bool {
+    /// The pattern the user (or the countdown) just approved, or `None` when
+    /// the request stays refused.
+    fn consent_to_host(
+        &self,
+        host: &str,
+        port: u16,
+        ask: Ask,
+    ) -> Option<lca_permissions::NetPattern> {
         // Gh #634: a call that has already given up asks nothing. Without this
         // check an abandoned worker could still raise a modal **after** its
         // deadline - the ask would be waiting on a human for a fetch nobody is
         // waiting for, which is the orphan this deadline exists to remove.
         if past(ask.deadline) {
             self.record("net", host, ABANDONED_CONSENT);
-            return false;
+            return None;
         }
+        let pattern = self.consent_pattern(host, port);
         let action = Action::Net {
-            host: self.consent_pattern(host, port),
+            host: pattern.clone(),
         };
         // Gh #627: a guest on the TUI's own thread must not wait for a modal the
         // TUI is waiting for - the same gate the `ui-dialogs` import passes, now
@@ -501,7 +518,7 @@ impl Capabilities {
         // every other one.
         if crate::dialogs::dialogs_forbidden() {
             self.record("net", host, crate::dialogs::LOOP_THREAD_DENIAL);
-            return false;
+            return None;
         }
         let decision = {
             // Gh #630: `authorize` takes the store's lock itself and releases it
@@ -521,14 +538,15 @@ impl Capabilities {
             )
         };
         match decision {
-            Ok(outcome) => outcome.allowed,
+            Ok(outcome) if outcome.allowed => lca_permissions::parse_net_pattern(&pattern).ok(),
+            Ok(_) => None,
             Err(err) => {
                 // A store that cannot persist must not silently become a
                 // grant: refuse and let the caller report the denial.
                 // No tracing dependency in this crate: the refusal the
                 // caller reports carries the store failure's own text.
                 let _ = &err;
-                false
+                None
             }
         }
     }

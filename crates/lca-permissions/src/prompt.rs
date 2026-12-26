@@ -398,7 +398,8 @@ pub struct Outcome {
     /// Whether the interface's auto-approve countdown answered instead of a
     /// human (FR-UI-18, gh #636 §3). Set only by [`Decision::AutoOnce`]; the
     /// caller records it as an auto-approve, so the log cannot mistake an
-    /// unanswered prompt for a decision.
+    /// unanswered prompt for a decision. For `Action::Net` the store holds
+    /// nothing, and the caller must carry the approval.
     pub auto_approved: bool,
 }
 

@@ -330,8 +330,10 @@ to draw, by the turn loop to decide, and by every capability engine to check, so
 the authorize flow locks it three times and never across the modal: decide,
 release, ask, re-lock, record. That is also what makes two answers safe to
 interleave: an answer is applied to the store as it is *now*, a refusal that
-landed while the modal was open wins over the answer, and a grant that landed
-makes the answer a no-op instead of a duplicate rule.
+landed while the modal was open wins over the answer for every action kind and
+every answer (once, always, trust folder and the countdown), and a grant that
+landed makes the answer a no-op instead of a duplicate rule. A countdown answer
+stores nothing for a network host and is carried by the one request it approved.
 
 A decision that cannot be written is not applied at all: the store stages the
 change, writes it, and only then swaps, so a failed save leaves the process

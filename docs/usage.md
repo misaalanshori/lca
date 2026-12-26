@@ -1006,6 +1006,12 @@ expanded; a name that matches nothing removes nothing and lists what exists).
 The command line opens the store itself, so its change applies to the next
 session; a running interface keeps its own copy until it saves something.
 
+Network host prompts use the same answers: `o` allows once for this session,
+`a` persists the host for this project, `t` trusts the folder and grants that
+host for this session, the 30-second countdown approves that one request (for
+the provider's endpoint, that one turn), and `d`/`Esc` refuses. Removing a host
+in `/grants` makes the next request ask again (gh #717).
+
 A rule is either **verb-qualified** — `read <path>`, `write <path>` or
 `shell <glob>` — or a **bare glob**. The verb is the bound: `read` never approves
 a write or a command, `write` never approves a read, and `shell` never approves a

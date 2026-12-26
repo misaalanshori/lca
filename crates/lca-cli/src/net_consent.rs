@@ -43,6 +43,9 @@ pub enum EndpointConsent {
     /// The prompt allowed it, persisted per project (FR-PERM-18/19): no
     /// later turn and no later process asks about this host again.
     Allowed,
+    /// The countdown approved it. The caller opens a `HostLease` for the work
+    /// it is about to do.
+    AllowedOnce,
     /// A rule or the answer refuses it. The caller must not proceed.
     Denied,
 }
@@ -79,12 +82,8 @@ pub fn endpoint_consent(
             return EndpointConsent::Denied;
         }
         // Covered already: a grant this project holds (including this run's
-        // `--allow-host`, which `net_patterns` reports with the persisted set).
-        if guard
-            .net_patterns(cwd)
-            .iter()
-            .any(|pattern| pattern == host)
-        {
+        // `--allow-host`, which `net_host_granted` checks with the session set).
+        if guard.net_host_granted(cwd, host) {
             return EndpointConsent::Granted;
         }
     }
@@ -107,7 +106,11 @@ pub fn endpoint_consent(
                 record(store, session, &action, decision, outcome.stored_pattern);
             }
             if outcome.allowed {
-                EndpointConsent::Allowed
+                if outcome.auto_approved {
+                    EndpointConsent::AllowedOnce
+                } else {
+                    EndpointConsent::Allowed
+                }
             } else {
                 EndpointConsent::Denied
             }

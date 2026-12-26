@@ -1011,3 +1011,7 @@ mod saving_a_setting_changes_one_key;
 // Gh #751: saved permission rules can be removed from `/grants`, `/permissions`, and the CLI.
 #[path = "751-rules-can-be-removed.rs"]
 mod rules_can_be_removed;
+
+// Gh #717: every approving answer lets the approved host request out.
+#[path = "717-approved-host-is-reachable.rs"]
+mod approved_host_is_reachable;

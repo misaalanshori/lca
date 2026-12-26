@@ -142,27 +142,36 @@ fn turn_worker(
         // same prompt the model's tool commands ask through - before the
         // stream starts, so the modal lands while the turn is running.
         let registry = ui.registry();
+        let mut _lease = None;
         if let Some(host) = crate::net_consent::env_configured_host(
             &ui.data,
             &ui.live_name(),
             Some(registry.as_ref()),
         ) && crate::provider_ready(&ui.live_name(), &ui.data)
-            && crate::net_consent::endpoint_consent(
+        {
+            match crate::net_consent::endpoint_consent(
                 &host,
                 &ui.grants,
                 &ui.cwd,
                 &mut prompt,
                 &ui.store,
                 &session,
-            ) == crate::net_consent::EndpointConsent::Denied
-        {
-            return lca_core::TurnOutcome {
-                status: TurnStatus::Error,
-                stop_reason: lca_core::StopReason::Error,
-                usage: Default::default(),
-                error: Some(crate::net_consent::denied_message(&host)),
-                error_class: None,
-            };
+            ) {
+                crate::net_consent::EndpointConsent::Denied => {
+                    return lca_core::TurnOutcome {
+                        status: TurnStatus::Error,
+                        stop_reason: lca_core::StopReason::Error,
+                        usage: Default::default(),
+                        error: Some(crate::net_consent::denied_message(&host)),
+                        error_class: None,
+                    };
+                }
+                crate::net_consent::EndpointConsent::AllowedOnce => {
+                    _lease = lca_permissions::HostLease::open(&ui.grants, &ui.cwd, &host).ok();
+                }
+                crate::net_consent::EndpointConsent::Granted
+                | crate::net_consent::EndpointConsent::Allowed => {}
+            }
         }
         // gh #418 Phase E: the first turn waits (bounded) for servers whose
         // tools are declared to the model, so they appear in the first

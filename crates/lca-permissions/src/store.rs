@@ -39,6 +39,9 @@ pub(crate) struct SessionGrants {
     /// project like the persisted set. Never written to `path`, so the flag
     /// dies with the run that set it (gh #29, QA-004).
     net_patterns: BTreeMap<String, BTreeSet<String>>,
+    /// Hosts opened for one piece of work after an automatic approval
+    /// (gh #717), keyed by project then host with a lease count.
+    pub(crate) leased: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 /// The difference between the approved proposal set and the project's
@@ -588,7 +591,32 @@ impl GrantStore {
                 }
             }
         }
+        if let Some(leased) = self.session.leased.get(&key) {
+            for pattern in leased.keys() {
+                if parse_net_pattern(pattern).is_ok() && !patterns.contains(pattern) {
+                    patterns.push(pattern.clone());
+                }
+            }
+        }
         patterns
+    }
+
+    /// Whether a stored or session grant names this host. A lease does not
+    /// count.
+    pub fn net_host_granted(&self, project_dir: &Path, host: &str) -> bool {
+        let key = canonical_key(project_dir);
+        if let Some(entry) = self.data.projects.get(&key)
+            && entry
+                .net_patterns
+                .iter()
+                .any(|pattern| pattern == host && parse_net_pattern(pattern).is_ok())
+        {
+            return true;
+        }
+        self.session
+            .net_patterns
+            .get(&key)
+            .is_some_and(|patterns| patterns.contains(host))
     }
 
     /// Attach an ad hoc `net` grant for this process only: `--allow-host`
@@ -702,17 +730,24 @@ impl GrantStore {
         })
     }
 
-    /// Remove one ad hoc `net` pattern (the grants view's revoke path, S8).
+    /// Remove one ad hoc `net` pattern (the grants view's revoke path, S8),
+    /// including a session entry after the file was written (gh #717).
     pub fn revoke_net_pattern(&mut self, project_dir: &Path, pattern: &str) -> Result<(), Error> {
         let key = canonical_key(project_dir);
         let pattern = pattern.to_string();
+        let apply_key = key.clone();
+        let apply_pattern = pattern.clone();
         self.mutate(move |data| {
             data.projects
-                .entry(key)
+                .entry(apply_key)
                 .or_default()
                 .net_patterns
-                .remove(&pattern);
-        })
+                .remove(&apply_pattern);
+        })?;
+        if let Some(session) = self.session.net_patterns.get_mut(&key) {
+            session.remove(&pattern);
+        }
+        Ok(())
     }
 
     // --- ad hoc filesystem path grants (gh #5) ----------------------------

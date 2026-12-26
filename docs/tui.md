@@ -156,7 +156,8 @@ strand a turn. Its rules:
   and the transcript prints *"no answer in 30s - this action was auto-approved
   once; nothing was clicked, and the session log records it as an automatic
   approval, not a decision you made"*. An approval nobody gave must never read
-  like one somebody gave.
+  like one somebody gave. For a network host it covers that one request, and
+  for the provider's endpoint that one turn. The next one asks again (gh #717).
 
 **Two deadlines can be on screen, and both are printed.** The caption carries the
 countdown ("auto-approves in 27s") and, when the caller set one, the moment the

@@ -95,3 +95,41 @@ fn gh24_typing_y_without_enter_leaves_the_capability_prompt_unanswered() {
     let after_lock = std::fs::read_to_string(&lock).expect("lockfile after Enter");
     assert!(after_lock.contains("openai-compatible"), "{after_lock}");
 }
+
+// Verifies: gh #717 - choosing "trust this folder" at the provider endpoint
+// question lets the turn run against the endpoint.
+#[cfg(unix)]
+#[test]
+fn trusting_the_folder_at_the_endpoint_question_lets_the_turn_run() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal rows are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("trusted-turn-ok"))]));
+    let sandbox = sandbox("endpoint-trust-folder");
+    sandbox.write_grants(false);
+    let endpoint = mock.url();
+    let session = Tmux::new("trust-folder");
+    session.spawn(
+        &sandbox,
+        Some(&mock),
+        true,
+        &[("OPENAI_BASE_URL", &endpoint)],
+        &[],
+    );
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(25),
+    );
+    session.wait_for_input_ready(std::time::Duration::from_secs(15));
+    session.send(&["hello", "Enter"]);
+    session.wait_for("permission required", std::time::Duration::from_secs(20));
+    session.send(&["t"]);
+    let pane = session.wait_for("trusted-turn-ok", std::time::Duration::from_secs(45));
+    assert!(pane.contains("trusted-turn-ok"), "{pane}");
+    assert!(
+        !pane.contains("matches no granted"),
+        "the turn was not refused after trusting the folder:\n{pane}"
+    );
+}

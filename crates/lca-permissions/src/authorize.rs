@@ -333,6 +333,36 @@ pub fn authorize_until(
     // Gh #258: the prompt's answer, whatever it was - the one event per
     // evaluation that always fires when a human (or yolo) decides.
     let decision = prompt.ask_until(action, annotations, deadline);
+    // Phase 3: apply the answer to the store as it is now. `Always` has its own path (`record_always`).
+    if matches!(
+        decision,
+        Decision::Once | Decision::AutoOnce | Decision::TrustFolder
+    ) {
+        let mut guard = lock(store);
+        if decision == Decision::TrustFolder {
+            guard.trust_for_session(project_dir);
+        }
+        if guard.rule_denied(project_dir, action) {
+            lca_debug::permissions::event("prompt.superseded", &action.display());
+            return Ok(Outcome {
+                allowed: false,
+                prompted: true,
+                reviewed,
+                stored_pattern: None,
+                denied_by_rule: true,
+                allowed_by_rule: false,
+                yolo: false,
+                auto_approved: false,
+            });
+        }
+        // A host answer is a session allowance (gh #31), for "trust folder" too. Not for the countdown:
+        // nobody saw that question, so its caller carries the approval for the one request (gh #717).
+        if decision != Decision::AutoOnce
+            && let Action::Net { host } = action
+        {
+            guard.attach_session_net_pattern(project_dir, host)?;
+        }
+    }
     let outcome = match decision {
         Decision::Denied => Outcome {
             allowed: false,
@@ -344,29 +374,16 @@ pub fn authorize_until(
             yolo: false,
             auto_approved: false,
         },
-        Decision::Once => {
-            // A host consent's `once` is a *session* allowance (gh #31
-            // review): host requests are per call, so a one-call answer would
-            // re-prompt on every turn and leave the work it was given for
-            // denied - and persisting would make `once` identical to `always`.
-            // It joins the same session set `--allow-host` uses: this run only,
-            // a fresh process asks again. Every other action's `once` stays
-            // what it was - this call only.
-            if let Action::Net { host } = action {
-                let mut guard = lock(store);
-                guard.attach_session_net_pattern(project_dir, host)?;
-            }
-            Outcome {
-                allowed: true,
-                prompted: true,
-                reviewed,
-                stored_pattern: None,
-                denied_by_rule: false,
-                allowed_by_rule: false,
-                yolo: false,
-                auto_approved: false,
-            }
-        }
+        Decision::Once => Outcome {
+            allowed: true,
+            prompted: true,
+            reviewed,
+            stored_pattern: None,
+            denied_by_rule: false,
+            allowed_by_rule: false,
+            yolo: false,
+            auto_approved: false,
+        },
         // Gh #636 §3: the interface's countdown answered with no human there.
         // The allowance is `Once`'s (it must not persist anything), and the
         // outcome carries the fact so the record and the transcript can say it.
@@ -380,20 +397,16 @@ pub fn authorize_until(
             yolo: false,
             auto_approved: true,
         },
-        Decision::TrustFolder => {
-            let mut guard = lock(store);
-            guard.trust_for_session(project_dir);
-            Outcome {
-                allowed: true,
-                prompted: true,
-                reviewed,
-                stored_pattern: None,
-                denied_by_rule: false,
-                allowed_by_rule: false,
-                yolo: false,
-                auto_approved: false,
-            }
-        }
+        Decision::TrustFolder => Outcome {
+            allowed: true,
+            prompted: true,
+            reviewed,
+            stored_pattern: None,
+            denied_by_rule: false,
+            allowed_by_rule: false,
+            yolo: false,
+            auto_approved: false,
+        },
         Decision::Always => {
             let pattern = action.suggested_pattern();
             // Gh #630: the approval records the kind it was given for, against

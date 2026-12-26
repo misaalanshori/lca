@@ -664,6 +664,7 @@ impl Ui {
             let mut prompt = super::SessionPrompt {
                 slot: ui.prompt_slot.clone(),
             };
+            let mut _lease: Option<lca_permissions::HostLease> = None;
             let outcome = crate::net_consent::endpoint_consent(
                 &host,
                 &ui.grants,
@@ -679,21 +680,12 @@ impl Ui {
             let ungranted = format!(
                 "the endpoint {host} is not granted for this project - approve it or run /login"
             );
+            let allowed_once = outcome == crate::net_consent::EndpointConsent::AllowedOnce;
+            if allowed_once {
+                _lease = lca_permissions::HostLease::open(&ui.grants, &ui.cwd, &host).ok();
+            }
             let message = match outcome {
                 crate::net_consent::EndpointConsent::Denied => Some(ungranted),
-                // `trust folder` answers "allowed" but attaches no host
-                // - it is not a host's grant to give - so the discovery
-                // request that follows would be refused anyway.
-                _ if crate::ungranted_host_in(
-                    &ui.grants,
-                    &ui.cwd,
-                    Some(host.clone()),
-                    &declared_local,
-                )
-                .is_some() =>
-                {
-                    Some(ungranted)
-                }
                 _ => {
                     // The grant landed: discovery (the extension's live
                     // `GET /models`) now runs inside `list_models`, and
@@ -716,9 +708,15 @@ impl Ui {
                             *ui.pending_models.lock().unwrap_or_else(|p| p.into_inner()) =
                                 Some(rows);
                         }
-                        session_only.then(|| {
-                            format!("{host} allowed for this session - a new run asks again")
-                        })
+                        if allowed_once {
+                            Some(format!(
+                                "{host} was allowed for this request only - the next one asks again"
+                            ))
+                        } else {
+                            session_only.then(|| {
+                                format!("{host} allowed for this session - a new run asks again")
+                            })
+                        }
                     }
                 }
             };

@@ -181,6 +181,26 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Every network approval lets the approved request out** (gh #717). "Trust
+  this folder" and the 30-second automatic approval now record the host the
+  question approved: trust folder adds it to the session set (and trusts the
+  folder), while the countdown stores nothing and carries the approved pattern
+  on that one request only (for the provider endpoint question, one turn via a
+  host lease). A deny rule that lands while the question is open wins for every
+  action kind and every answer; removing a session host in `/grants` drops its
+  session entry immediately. The in-memory repair keeps yolo's session-only
+  branch: yolo still answers without storing an approval. Pinned by
+  `every_approval_lets_the_request_out`,
+  `an_automatic_approval_covers_one_request_only`,
+  `trusting_the_folder_grants_the_host_for_this_session`,
+  `a_deny_rule_added_during_the_question_beats_every_answer`,
+  `an_automatic_answer_allows_this_turn_only` (gh #29),
+  `a_lease_opens_a_host_and_closes_it_on_drop`,
+  `two_leases_keep_the_host_until_both_end`,
+  `revoking_a_session_host_ends_it_at_once`, and the real-tmux
+  `trusting_the_folder_at_the_endpoint_question_lets_the_turn_run`; docs:
+  `docs/tui.md`, `docs/capabilities.md`, `docs/security.md`,
+  `docs/lca-srdd.md`, `docs/usage.md`.
 - **Saving one setting changes one key in `config.toml`** (gh #744). The
   comment-preserving writer now targets only the setting the loader reads, using
   the quoted dotted form when a setting and a section share a head: saving

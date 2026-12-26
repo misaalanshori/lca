@@ -18,8 +18,8 @@ use std::sync::{Arc, Mutex};
 
 use lca_cli::net_consent::{EndpointConsent, attach_allow_hosts, denied_message, endpoint_consent};
 use lca_permissions::{
-    Action, Decision, GrantStore, PermissionMode, PermissionPrompt, ProposalDiff, RuleDecision,
-    RuleScope,
+    Action, Decision, GrantStore, HostLease, PermissionMode, PermissionPrompt, ProposalDiff,
+    RuleDecision, RuleScope,
 };
 use lca_protocol::{PermissionDecision, Record};
 use lca_session::SessionStore;
@@ -425,5 +425,66 @@ fn the_headless_denial_names_the_host_and_the_fix() {
     assert!(
         message.contains("interactively"),
         "the message names the interactive fix: {message}"
+    );
+}
+
+// Verifies: gh #717 (with gh #29) - the 30-second countdown approves the
+// endpoint host for this request only, records `auto_once`, stores nothing,
+// and a lease opened for the turn closes it again on drop.
+#[test]
+fn an_automatic_answer_allows_this_turn_only() {
+    let world = World::new("gh29-auto");
+    let mut prompt = ScriptedPrompt::answering(Decision::AutoOnce);
+
+    let consent = world.consent("auto.example", &mut prompt);
+    assert_eq!(consent, EndpointConsent::AllowedOnce);
+    assert_eq!(prompt.asked.len(), 1, "the question was shown once");
+    assert!(
+        world.persisted().is_empty(),
+        "the countdown stored no host: {:?}",
+        world.persisted()
+    );
+    assert!(
+        world
+            .grants
+            .lock()
+            .unwrap()
+            .net_patterns(&world.project)
+            .is_empty(),
+        "nothing is granted before a lease"
+    );
+    assert!(
+        world
+            .permissions()
+            .iter()
+            .any(|(action, decision, pattern)| {
+                action == "connect to auto.example"
+                    && matches!(decision, PermissionDecision::AutoOnce)
+                    && pattern.is_none()
+            }),
+        "the countdown is recorded as auto_once: {:?}",
+        world.permissions()
+    );
+
+    let lease = HostLease::open(&world.grants, &world.project, "auto.example").expect("lease");
+    assert!(
+        world
+            .grants
+            .lock()
+            .unwrap()
+            .net_patterns(&world.project)
+            .iter()
+            .any(|pattern| pattern == "auto.example"),
+        "the lease opens the host for the turn"
+    );
+    drop(lease);
+    assert!(
+        world
+            .grants
+            .lock()
+            .unwrap()
+            .net_patterns(&world.project)
+            .is_empty(),
+        "the store is empty after the lease ends"
     );
 }
