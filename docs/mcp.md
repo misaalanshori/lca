@@ -380,6 +380,16 @@ it, so a 60-second `tools/call` costs one blocking thread and nothing else: the
 responsive. A retry backoff is slept in short slices, so a cancel is observed
 within the cancellation budget instead of after the delay.
 
+**Esc stops a running call** (gh #730). A cancel tells LCA's bridge to release
+the waiting call at once; on both stdio and HTTP the transport also sends the
+server a `notifications/cancelled` notice naming the request id (except for
+`initialize`), carrying the same session id and token headers. The server
+process keeps running, other calls stay usable, a late answer is dropped, and
+the tool result the model sees is `cancelled by the user` rather than an
+extension error. A server that ignores the notice may still finish its work;
+the protocol allows that, and the documentation says so rather than claiming
+the work is undone.
+
 ### The prompt section
 
 Enabled servers whose exposure is not `direct` (and not `hidden`) get one line each

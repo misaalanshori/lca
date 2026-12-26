@@ -100,13 +100,17 @@ const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(250), Duration::from_
 /// backoff and well inside NFR-29's 50 ms budget.
 fn sleep_unless_cancelled(
     caps: &Arc<lca_tools::Capabilities>,
+    cancel: Option<&lca_tools::CancelFlag>,
     delay: Duration,
 ) -> Result<(), String> {
     const SLICE: Duration = Duration::from_millis(25);
     let deadline = std::time::Instant::now() + delay;
     loop {
+        if cancel.is_some_and(lca_tools::CancelFlag::is_cancelled) {
+            return Err(crate::cancel::CANCELLED.to_string());
+        }
         if caps.is_cancelled() {
-            return Err("MCP request cancelled by the user".to_string());
+            return Err(crate::cancel::CANCELLED.to_string());
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
@@ -124,27 +128,67 @@ const REFRESH_SKEW_MS: u64 = 30_000;
 /// Fallback lifetime when the server sends no `expires_in`.
 pub(crate) const DEFAULT_TOKEN_LIFETIME_SECS: u64 = 3600;
 
+/// Whether a bounded wait finished, or a call cancelled it (gh #730).
+pub(crate) enum Waited<T> {
+    /// The work answered (or failed on its own).
+    Done(Result<T, String>),
+    /// The per-call cancel flag fired while waiting.
+    Cancelled,
+}
+
 /// Run `work` on a thread and wait at most `timeout`: the `net`
 /// engine bounds body reads but not the head wait, so the bridge
 /// bounds the whole exchange itself. An expiry abandons the exchange
 /// (the engine owns the in-flight handle); the error names the wait.
+/// With a per-call flag the wait checks it every `CANCEL_POLL` so a cancel
+/// releases the session lock without waiting out the timeout (gh #730).
+pub(crate) fn wait_for<T: Send + 'static>(
+    timeout: Duration,
+    what: &str,
+    cancel: Option<&lca_tools::CancelFlag>,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Waited<T> {
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(work());
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if cancel.is_some_and(lca_tools::CancelFlag::is_cancelled) {
+            return Waited::Cancelled;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        let slice = match cancel {
+            Some(_) => remaining.min(crate::cancel::CANCEL_POLL),
+            None => remaining,
+        };
+        match done_rx.recv_timeout(slice) {
+            Ok(outcome) => return Waited::Done(outcome),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if std::time::Instant::now() >= deadline {
+                    return Waited::Done(Err(format!(
+                        "{what} timed out after {}s",
+                        timeout.as_secs()
+                    )));
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Waited::Done(Err(format!("{what} went away before answering")));
+            }
+        }
+    }
+}
+
+/// [`wait_for`] without a cancel flag, for the OAuth and notice calls that
+/// always finish on their own window.
 pub(crate) fn with_timeout<T: Send + 'static>(
     timeout: Duration,
     what: &str,
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = done_tx.send(work());
-    });
-    match done_rx.recv_timeout(timeout) {
-        Ok(outcome) => outcome,
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            Err(format!("{what} timed out after {}s", timeout.as_secs()))
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err(format!("{what} went away before answering"))
-        }
+    match wait_for(timeout, what, None, work) {
+        Waited::Done(outcome) => outcome,
+        Waited::Cancelled => Err(crate::cancel::CANCELLED.to_string()),
     }
 }
 
@@ -371,7 +415,14 @@ pub(crate) fn post_attempt(
     headers: &[(String, String)],
     body: &[u8],
     expected_id: Option<u64>,
+    cancel: Option<lca_tools::CancelFlag>,
 ) -> AttemptOutcome {
+    if cancel
+        .as_ref()
+        .is_some_and(lca_tools::CancelFlag::is_cancelled)
+    {
+        return AttemptOutcome::Retryable(crate::cancel::CANCELLED.to_string());
+    }
     let refs: Vec<(&str, &str)> = headers
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -409,6 +460,13 @@ pub(crate) fn post_attempt(
     let mut answered = false;
     let mut over_budget = false;
     loop {
+        if cancel
+            .as_ref()
+            .is_some_and(lca_tools::CancelFlag::is_cancelled)
+        {
+            let _ = caps.net_close_response(handle);
+            return AttemptOutcome::Retryable(crate::cancel::CANCELLED.to_string());
+        }
         match caps.net_read_body(handle, 64 * 1024) {
             Ok(Some(chunk)) => {
                 body.extend_from_slice(&chunk);
@@ -546,6 +604,8 @@ pub struct HttpSession {
     server: HttpServerConfig,
     session_id: Option<String>,
     next_id: u64,
+    /// The per-call cancel flag the current exchange observes (gh #730).
+    pub(crate) cancel: Option<lca_tools::CancelFlag>,
 }
 
 impl HttpSession {
@@ -557,6 +617,7 @@ impl HttpSession {
             server,
             session_id: None,
             next_id: 1,
+            cancel: None,
         }
     }
 
@@ -617,6 +678,30 @@ impl HttpSession {
         }
     }
 
+    /// Tell the server one request is no longer wanted (gh #730). The notice
+    /// reuses the cancelled request's headers (session id, token) and has its
+    /// own 2 s window; its result is ignored, and `initialize` is never
+    /// cancelled by a notice.
+    fn announce_cancel(&self, method: &str, id: u64, headers: &[(String, String)]) {
+        if method == "initialize" {
+            return;
+        }
+        let Ok(body) = serde_json::to_vec(&crate::cancel::cancel_notice(id)) else {
+            return;
+        };
+        let caps = self.caps.clone();
+        let url = self.server.url.clone();
+        let headers = headers.to_vec();
+        let _ = with_timeout(
+            crate::cancel::CANCEL_NOTICE_TIMEOUT,
+            "the MCP cancel notice",
+            move || {
+                let _ = post_attempt(&caps, None, &url, &headers, &body, None, None);
+                Ok(())
+            },
+        );
+    }
+
     /// POST one envelope: auth, the 401 refresh-and-retry, transient
     /// retries for idempotent reads, the per-request timeout, and the
     /// JSON-or-SSE decode.
@@ -635,6 +720,15 @@ impl HttpSession {
         let mut reinitialized = false;
         let mut attempt = 0;
         loop {
+            // A call that waited behind another one and is cancelled before its
+            // turn to write must not send anything (gh #730).
+            if self
+                .cancel
+                .as_ref()
+                .is_some_and(lca_tools::CancelFlag::is_cancelled)
+            {
+                return Err(crate::cancel::CANCELLED.to_string());
+            }
             let id = self.next_id;
             self.next_id += 1;
             let body = serde_json::to_vec(&serde_json::json!({
@@ -650,22 +744,60 @@ impl HttpSession {
             let url = self.server.url.clone();
             let timeout = self.server.timeout();
             let caps = self.caps.clone();
-            let outcome = with_timeout(timeout, &format!("MCP {method}"), move || {
-                Ok(post_attempt(&caps, None, &url, &headers, &body, Some(id)))
-            });
+            let attempt_headers = headers.clone();
+            let cancel = self.cancel.clone();
+            let waited = wait_for(
+                timeout,
+                &format!("MCP {method}"),
+                self.cancel.as_ref(),
+                move || {
+                    Ok(post_attempt(
+                        &caps,
+                        None,
+                        &url,
+                        &attempt_headers,
+                        &body,
+                        Some(id),
+                        cancel,
+                    ))
+                },
+            );
+            if matches!(waited, Waited::Cancelled)
+                || self
+                    .cancel
+                    .as_ref()
+                    .is_some_and(lca_tools::CancelFlag::is_cancelled)
+            {
+                self.announce_cancel(method, id, &headers);
+                return Err(crate::cancel::CANCELLED.to_string());
+            }
+            let outcome = match waited {
+                Waited::Done(outcome) => outcome,
+                Waited::Cancelled => {
+                    return Err(crate::cancel::CANCELLED.to_string());
+                }
+            };
             match outcome {
                 Ok(AttemptOutcome::Denied(detail)) => return Err(detail),
                 Err(_) if idempotent && attempt + 1 < attempts => {
                     // Gh #554: the backoff is a cancellable slice, not one
                     // uninterruptible sleep. `Ctrl+C` used to wait out the whole
                     // delay before the turn could stop.
-                    sleep_unless_cancelled(&self.caps, RETRY_DELAYS[attempt])?;
+                    sleep_unless_cancelled(
+                        &self.caps,
+                        self.cancel.as_ref(),
+                        RETRY_DELAYS[attempt],
+                    )?;
                     attempt += 1;
                     continue;
                 }
                 Err(transport) => return Err(transport),
                 Ok(AttemptOutcome::Retryable(_)) if idempotent && attempt + 1 < attempts => {
-                    sleep_unless_cancelled(&self.caps, RETRY_DELAYS[attempt])?;
+                    sleep_unless_cancelled(
+                        &self.caps,
+                        self.cancel.as_ref(),
+                        RETRY_DELAYS[attempt],
+                    )?;
                     attempt += 1;
                     continue;
                 }
@@ -683,7 +815,11 @@ impl HttpSession {
                     }
                     if is_transient_status(exchange.status) {
                         if idempotent && attempt + 1 < attempts {
-                            sleep_unless_cancelled(&self.caps, RETRY_DELAYS[attempt])?;
+                            sleep_unless_cancelled(
+                                &self.caps,
+                                self.cancel.as_ref(),
+                                RETRY_DELAYS[attempt],
+                            )?;
                             attempt += 1;
                             continue;
                         }
@@ -789,7 +925,7 @@ impl HttpSession {
             let body = body.clone();
             let outcome = with_timeout(timeout, &format!("MCP {method}"), move || {
                 Ok(
-                    match post_attempt(&caps, None, &url, &headers, &body, None) {
+                    match post_attempt(&caps, None, &url, &headers, &body, None, None) {
                         AttemptOutcome::Exchanged(exchange) => exchange,
                         AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => {
                             return Err(detail);

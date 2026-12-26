@@ -20,6 +20,10 @@
 //!   a turn awaits this from a Tokio worker. Embedders may run a current-thread
 //!   runtime, where `block_in_place` panics, so `spawn_blocking` is the only
 //!   answer that is correct in both.
+//! * **A cancel releases the call and tells the server** (gh #730). It does not
+//!   kill the server process or tear down its session: the wait observes the
+//!   bridge's cancel generation, the transport stops waiting and sends
+//!   `notifications/cancelled`, and the call returns a cancelled tool result.
 //!
 //! A server removed from the table mid-call (a concurrent edit, `land`, or
 //! `shutdown`) is fine: the cloned `Arc` keeps the session alive for the
@@ -38,13 +42,14 @@ use crate::native::{LiveServer, McpBridge};
 /// lets a long call run with the table unlocked.
 #[derive(Clone)]
 pub(crate) enum SessionHandle {
-    Stdio(Arc<crate::Session<crate::native::ChildPipe>>),
+    Stdio(crate::Session<crate::native::ChildPipe>),
     /// The session plus the row's "still mine" flag (gh #632 §3): a call that
     /// was resolved before a `/mcp disable` must refuse rather than reach a
     /// server the user just switched off.
     Http(
         Arc<Mutex<crate::remote::HttpSession>>,
         Arc<std::sync::atomic::AtomicBool>,
+        lca_tools::CancelFlag,
     ),
 }
 
@@ -63,12 +68,11 @@ impl SessionHandle {
     ) -> Result<crate::ToolOutcome, String> {
         match self {
             SessionHandle::Stdio(session) => session.call(name, arguments),
-            SessionHandle::Http(session, active) => {
+            SessionHandle::Http(session, active, cancel) => {
                 Self::still_active(active)?;
-                session
-                    .lock()
-                    .map_err(|_| Self::poisoned())?
-                    .call(name, arguments)
+                let mut held = session.lock().map_err(|_| Self::poisoned())?;
+                held.cancel = Some(cancel.clone());
+                held.call(name, arguments)
             }
         }
     }
@@ -103,12 +107,11 @@ impl SessionHandle {
     ) -> Result<(Vec<crate::McpResource>, Option<String>), String> {
         match self {
             SessionHandle::Stdio(session) => session.resource_list(cursor),
-            SessionHandle::Http(session, active) => {
+            SessionHandle::Http(session, active, cancel) => {
                 Self::still_active(active)?;
-                session
-                    .lock()
-                    .map_err(|_| Self::poisoned())?
-                    .resource_list(cursor)
+                let mut held = session.lock().map_err(|_| Self::poisoned())?;
+                held.cancel = Some(cancel.clone());
+                held.resource_list(cursor)
             }
         }
     }
@@ -116,12 +119,11 @@ impl SessionHandle {
     fn resource_templates(&self) -> Result<Vec<crate::McpResourceTemplate>, String> {
         match self {
             SessionHandle::Stdio(session) => session.resource_templates(),
-            SessionHandle::Http(session, active) => {
+            SessionHandle::Http(session, active, cancel) => {
                 Self::still_active(active)?;
-                session
-                    .lock()
-                    .map_err(|_| Self::poisoned())?
-                    .resource_templates()
+                let mut held = session.lock().map_err(|_| Self::poisoned())?;
+                held.cancel = Some(cancel.clone());
+                held.resource_templates()
             }
         }
     }
@@ -129,28 +131,30 @@ impl SessionHandle {
     fn resource_read(&self, uri: &str) -> Result<Vec<crate::ResourceContent>, String> {
         match self {
             SessionHandle::Stdio(session) => session.resource_read(uri),
-            SessionHandle::Http(session, active) => {
+            SessionHandle::Http(session, active, cancel) => {
                 Self::still_active(active)?;
-                session
-                    .lock()
-                    .map_err(|_| Self::poisoned())?
-                    .resource_read(uri)
+                let mut held = session.lock().map_err(|_| Self::poisoned())?;
+                held.cancel = Some(cancel.clone());
+                held.resource_read(uri)
             }
         }
     }
 }
 
 impl LiveServer {
-    /// The session behind this server, cloned so the caller can hold it with
-    /// the server table unlocked (gh #554). Cheap: an `Arc` clone, and the
+    /// The session behind this server, bound to this call's cancel flag
+    /// (gh #730), cloned so the caller can hold it with the server table
+    /// unlocked (gh #554). Cheap: an `Arc` clone and a cloned flag; the
     /// per-server lock inside still serialises one exchange at a time.
     #[allow(clippy::wrong_self_convention)] // it returns a handle, not a session
-    pub(crate) fn session(&self) -> SessionHandle {
+    pub(crate) fn session(&self, cancel: &lca_tools::CancelFlag) -> SessionHandle {
         match self {
-            LiveServer::Stdio { session, .. } => SessionHandle::Stdio(Arc::clone(session)),
+            LiveServer::Stdio { session, .. } => {
+                SessionHandle::Stdio(session.with_cancel(cancel.clone()))
+            }
             LiveServer::Http {
                 session, active, ..
-            } => SessionHandle::Http(Arc::clone(session), Arc::clone(active)),
+            } => SessionHandle::Http(Arc::clone(session), Arc::clone(active), cancel.clone()),
         }
     }
 }
@@ -182,6 +186,7 @@ impl McpBridge {
         // Step 1: a lookup, under the lock, that ends when the guard drops.
         // The **row** name travels with the handle so a runtime terminal error
         // can move the row it belongs to (gh #632 §3).
+        let cancel = lca_tools::CancelFlag::new();
         let (row_name, name, session) = {
             let servers = self.locked();
             let (row, live) = servers
@@ -196,7 +201,7 @@ impl McpBridge {
             (
                 row.entry.name.clone(),
                 live.calls()[&call.name].clone(),
-                live.session(),
+                live.session(&cancel),
             )
         };
         let arguments: serde_json::Value = serde_json::from_str(&call.arguments)
@@ -207,28 +212,33 @@ impl McpBridge {
         // copy so a runtime terminal error can be classified after the exchange
         // (gh #632 §3).
         let call_session = session.clone();
-        let outcome =
-            match run_blocking("tools/call", move || call_session.call(&name, &arguments)).await {
-                Ok(outcome) => outcome,
-                Err(err) => {
-                    // Gh #632 §3: a runtime terminal error is a **state change**, not
-                    // only a failed call. The stdio session names its own terminal
-                    // error; an HTTP 401 is the transport's `requires sign-in` text.
-                    let detail = match &err {
-                        lca_protocol::DispatchError::Failed(detail) => detail.clone(),
-                        other => other.to_string(),
-                    };
-                    let classified = session.terminal_state().or_else(|| {
-                        detail
-                            .contains(crate::remote::NEEDS_AUTH_MARKER)
-                            .then(|| crate::ServerStateKind::NeedsSignIn(detail.clone()))
-                    });
-                    if let Some(state) = classified {
-                        self.mark_terminal(&row_name, state);
-                    }
-                    return Err(err);
+        let outcome = match self
+            .run_blocking("tools/call", &cancel, move || {
+                call_session.call(&name, &arguments)
+            })
+            .await
+        {
+            Ok(Some(outcome)) => outcome,
+            Ok(None) => return Ok(cancelled_result(&call.call_id)),
+            Err(err) => {
+                // Gh #632 §3: a runtime terminal error is a **state change**, not
+                // only a failed call. The stdio session names its own terminal
+                // error; an HTTP 401 is the transport's `requires sign-in` text.
+                let detail = match &err {
+                    lca_protocol::DispatchError::Failed(detail) => detail.clone(),
+                    other => other.to_string(),
+                };
+                let classified = session.terminal_state().or_else(|| {
+                    detail
+                        .contains(crate::remote::NEEDS_AUTH_MARKER)
+                        .then(|| crate::ServerStateKind::NeedsSignIn(detail.clone()))
+                });
+                if let Some(state) = classified {
+                    self.mark_terminal(&row_name, state);
                 }
-            };
+                return Err(err);
+            }
+        };
         Ok(if outcome.error {
             lca_protocol::ToolResult::error(call.call_id.clone(), outcome.text)
         } else {
@@ -248,6 +258,7 @@ impl McpBridge {
         call: &lca_protocol::ToolCall,
     ) -> Result<lca_protocol::ToolResult, lca_protocol::DispatchError> {
         let failed = |detail: String| lca_protocol::DispatchError::Failed(detail);
+        let cancel = lca_tools::CancelFlag::new();
         let args: serde_json::Value = serde_json::from_str(&call.arguments)
             .map_err(|err| lca_protocol::DispatchError::Failed(format!("bad arguments: {err}")))?;
         let text = |key: &str| {
@@ -268,67 +279,73 @@ impl McpBridge {
                 let targets = {
                     let locked = self.locked();
                     match server {
-                        Some(server) => vec![Self::resource_target(&locked, &server)?],
+                        Some(server) => vec![Self::resource_target(&locked, &server, &cancel)?],
                         None if cursor.is_some() => {
                             return Err(failed("a cursor needs its server".to_string()));
                         }
-                        None => Self::resource_targets(&locked),
+                        None => Self::resource_targets(&locked, &cancel),
                     }
                 };
                 let call_id = call.call_id.clone();
-                let rows = run_blocking("resources/list", move || {
-                    let mut rows = Vec::new();
-                    let mut next = None;
-                    for target in &targets {
-                        let (resources, page) = target
-                            .session
-                            .resource_list(cursor.as_deref())
-                            .map_err(|err| format!("MCP server {:?}: {err}", target.name))?;
-                        for resource in resources {
-                            rows.push(crate::native::resource_row(&target.name, &resource));
+                let rows = self
+                    .run_blocking("resources/list", &cancel, move || {
+                        let mut rows = Vec::new();
+                        let mut next = None;
+                        for target in &targets {
+                            let (resources, page) = target
+                                .session
+                                .resource_list(cursor.as_deref())
+                                .map_err(|err| format!("MCP server {:?}: {err}", target.name))?;
+                            for resource in resources {
+                                rows.push(crate::native::resource_row(&target.name, &resource));
+                            }
+                            if targets.len() == 1 {
+                                next = page.map(|page| format!("{}:{page}", target.name));
+                            }
                         }
-                        if targets.len() == 1 {
-                            next = page.map(|page| format!("{}:{page}", target.name));
+                        let mut answer = serde_json::json!({ "resources": rows });
+                        if let Some(cursor) = next {
+                            answer["nextCursor"] = cursor.into();
                         }
-                    }
-                    let mut answer = serde_json::json!({ "resources": rows });
-                    if let Some(cursor) = next {
-                        answer["nextCursor"] = cursor.into();
-                    }
-                    Ok::<_, String>((answer, call_id))
-                })
-                .await?;
-                let (answer, call_id) = rows;
+                        Ok::<_, String>((answer, call_id))
+                    })
+                    .await?;
+                let Some((answer, call_id)) = rows else {
+                    return Ok(cancelled_result(&call.call_id));
+                };
                 Ok(lca_protocol::ToolResult::ok(call_id, answer.to_string()))
             }
             crate::LIST_TEMPLATES_TOOL => {
                 let targets = {
                     let locked = self.locked();
                     match text("server") {
-                        Some(server) => vec![Self::resource_target(&locked, &server)?],
-                        None => Self::resource_targets(&locked),
+                        Some(server) => vec![Self::resource_target(&locked, &server, &cancel)?],
+                        None => Self::resource_targets(&locked, &cancel),
                     }
                 };
                 let call_id = call.call_id.clone();
-                let rows = run_blocking("resources/templates/list", move || {
-                    let mut rows = Vec::new();
-                    for target in &targets {
-                        let templates = target
-                            .session
-                            .resource_templates()
-                            .map_err(|err| format!("MCP server {:?}: {err}", target.name))?;
-                        for template in templates {
-                            rows.push(serde_json::json!({
-                                "server": target.name,
-                                "uri_template": template.uri_template,
-                                "name": template.name,
-                            }));
+                let rows = self
+                    .run_blocking("resources/templates/list", &cancel, move || {
+                        let mut rows = Vec::new();
+                        for target in &targets {
+                            let templates = target
+                                .session
+                                .resource_templates()
+                                .map_err(|err| format!("MCP server {:?}: {err}", target.name))?;
+                            for template in templates {
+                                rows.push(serde_json::json!({
+                                    "server": target.name,
+                                    "uri_template": template.uri_template,
+                                    "name": template.name,
+                                }));
+                            }
                         }
-                    }
-                    Ok::<_, String>((rows, call_id))
-                })
-                .await?;
-                let (rows, call_id) = rows;
+                        Ok::<_, String>((rows, call_id))
+                    })
+                    .await?;
+                let Some((rows, call_id)) = rows else {
+                    return Ok(cancelled_result(&call.call_id));
+                };
                 Ok(lca_protocol::ToolResult::ok(
                     call_id,
                     serde_json::json!({ "templates": rows }).to_string(),
@@ -342,21 +359,25 @@ impl McpBridge {
                 };
                 let target = {
                     let locked = self.locked();
-                    Self::resource_target(&locked, &server)?
+                    Self::resource_target(&locked, &server, &cancel)?
                 };
                 let call_id = call.call_id.clone();
                 let caps = self.caps.clone();
-                let result = run_blocking("resources/read", move || {
-                    let contents = target
-                        .session
-                        .resource_read(&uri)
-                        .map_err(|err| format!("MCP server {:?}: {err}", target.name))?;
-                    // Staging a binary payload writes a file through the temp
-                    // scope, so this is blocking work too - and it must not run
-                    // with the table held, which it no longer is.
-                    crate::native::read_result(&caps, &call_id, &server, contents)
-                })
-                .await?;
+                let result = self
+                    .run_blocking("resources/read", &cancel, move || {
+                        let contents = target
+                            .session
+                            .resource_read(&uri)
+                            .map_err(|err| format!("MCP server {:?}: {err}", target.name))?;
+                        // Staging a binary payload writes a file through the temp
+                        // scope, so this is blocking work too - and it must not run
+                        // with the table held, which it no longer is.
+                        crate::native::read_result(&caps, &call_id, &server, contents)
+                    })
+                    .await?;
+                let Some(result) = result else {
+                    return Ok(cancelled_result(&call.call_id));
+                };
                 Ok(result)
             }
             other => Err(failed(format!("unknown MCP tool {other:?}"))),
@@ -364,7 +385,10 @@ impl McpBridge {
     }
 
     /// Every server offering resources, resolved under the table lock.
-    fn resource_targets(servers: &[crate::native::ManagedServer]) -> Vec<ResourceTarget> {
+    fn resource_targets(
+        servers: &[crate::native::ManagedServer],
+        cancel: &lca_tools::CancelFlag,
+    ) -> Vec<ResourceTarget> {
         servers
             .iter()
             .filter_map(|server| {
@@ -372,7 +396,7 @@ impl McpBridge {
                 (live.offers_resources() && live.exposure() != lca_protocol::ToolExposure::Hidden)
                     .then(|| ResourceTarget {
                         name: server.entry.name.clone(),
-                        session: live.session(),
+                        session: live.session(cancel),
                     })
             })
             .collect()
@@ -382,8 +406,9 @@ impl McpBridge {
     fn resource_target(
         servers: &[crate::native::ManagedServer],
         name: &str,
+        cancel: &lca_tools::CancelFlag,
     ) -> Result<ResourceTarget, lca_protocol::DispatchError> {
-        Self::resource_targets(servers)
+        Self::resource_targets(servers, cancel)
             .into_iter()
             .find(|target| target.name == name)
             .ok_or_else(|| {
@@ -392,27 +417,50 @@ impl McpBridge {
     }
 }
 
-/// Run blocking MCP work on the blocking pool and map a panic in it to a named
-/// dispatch failure (gh #554).
-///
-/// Not `block_in_place`: the turn is awaited from a Tokio worker, and an
-/// embedder may run a current-thread runtime where `block_in_place` panics.
-/// `spawn_blocking` is correct under both, which is why it is the only shape
-/// here.
-async fn run_blocking<T: Send + 'static>(
-    what: &'static str,
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, lca_protocol::DispatchError> {
-    match tokio::task::spawn_blocking(work).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(detail)) => Err(lca_protocol::DispatchError::Failed(detail)),
-        Err(join) => Err(lca_protocol::DispatchError::Failed(format!(
-            "MCP {what} failed: {}",
-            if join.is_panic() {
-                "the worker panicked"
-            } else {
-                "the worker did not finish"
+/// A cancelled call's result: a tool error the model reads, not a
+/// `DispatchError` (which the host records as an extension error, gh #730).
+fn cancelled_result(call_id: &str) -> lca_protocol::ToolResult {
+    lca_protocol::ToolResult::error(call_id.to_string(), crate::cancel::CANCELLED.to_string())
+}
+
+impl McpBridge {
+    /// Run blocking MCP work on the blocking pool and map a panic in it to a
+    /// named dispatch failure (gh #554). A bridge cancel releases the caller at
+    /// once and sets the per-call flag so the transport stops waiting and tells
+    /// the server (gh #730); `Ok(None)` is that cancelled result.
+    ///
+    /// Not `block_in_place`: the turn is awaited from a Tokio worker, and an
+    /// embedder may run a current-thread runtime where `block_in_place` panics.
+    /// `spawn_blocking` is correct under both, which is why it is the only
+    /// shape here.
+    async fn run_blocking<T: Send + 'static>(
+        &self,
+        what: &'static str,
+        flag: &lca_tools::CancelFlag,
+        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<Option<T>, lca_protocol::DispatchError> {
+        if self.cancels.is_cancelled() {
+            return Ok(None);
+        }
+        let task = tokio::task::spawn_blocking(work);
+        tokio::select! {
+            biased;
+            () = self.cancels.cancelled() => {
+                flag.cancel();
+                Ok(None)
             }
-        ))),
+            joined = task => match joined {
+                Ok(Ok(value)) => Ok(Some(value)),
+                Ok(Err(detail)) => Err(lca_protocol::DispatchError::Failed(detail)),
+                Err(join) => Err(lca_protocol::DispatchError::Failed(format!(
+                    "MCP {what} failed: {}",
+                    if join.is_panic() {
+                        "the worker panicked"
+                    } else {
+                        "the worker did not finish"
+                    }
+                ))),
+            },
+        }
     }
 }

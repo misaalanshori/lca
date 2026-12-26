@@ -322,6 +322,9 @@ pub struct McpBridge {
     /// value it started under, and only the placeholder of that same value
     /// accepts its landing.
     generation: std::sync::atomic::AtomicU64,
+    /// Which calls of this bridge a turn cancel has reached (gh #730). A turn
+    /// records its starting generation, and a call sees the difference.
+    pub(crate) cancels: crate::cancel::CallCancels,
 }
 
 /// Qualify one server's listed tools and build its call routing.
@@ -543,6 +546,7 @@ impl McpBridge {
             servers_version: std::sync::atomic::AtomicU64::new(0),
             generation: std::sync::atomic::AtomicU64::new(1),
             caps,
+            cancels: crate::cancel::CallCancels::default(),
         }
     }
 
@@ -632,6 +636,7 @@ impl McpBridge {
             servers_version: std::sync::atomic::AtomicU64::new(0),
             generation: std::sync::atomic::AtomicU64::new(generation),
             caps: caps.clone(),
+            cancels: crate::cancel::CallCancels::default(),
         }
         .starting(caps, work, done)
     }
@@ -1042,6 +1047,18 @@ impl lca_ext_abi::ExtensionDispatch for McpBridge {
         Result<lca_protocol::ToolResult, lca_protocol::DispatchError>,
     > {
         Box::pin(McpBridge::execute_tool(self, call))
+    }
+
+    /// A turn cancel reaches running MCP calls (gh #730): it bumps the
+    /// generation their waits observe.
+    fn interrupt(&self) {
+        self.cancels.interrupt();
+    }
+
+    /// A fresh turn forgets the previous turn's cancel, so its first call is
+    /// not refused by a generation it never observed.
+    fn turn_started(&self) {
+        self.cancels.turn_started();
     }
 
     fn command_specs(&self) -> Result<Vec<lca_protocol::CommandSpec>, lca_protocol::DispatchError> {

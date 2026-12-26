@@ -123,7 +123,7 @@ Argument accumulation belongs to the core, not the provider. The provider emits 
 
 The permission check runs after the hook, not before. A hook that denies a call stops it without ever prompting the user, which is what makes a policy extension useful. A hook cannot approve something the permission layer would deny.
 
-Cancellation can arrive at any point. The core aborts the in-flight provider call, writes whatever records are complete, and returns to the prompt. A tool already running is stopped through its own cancellation path, and a shell child process is killed.
+Cancellation can arrive at any point. The core aborts the in-flight provider call, writes whatever records are complete, and returns to the prompt. A tool already running is stopped through its own cancellation path, and a shell child process is killed. A running MCP call is released and its server is sent `notifications/cancelled`; the server process and its session keep running for the next call (gh #730).
 
 The loop between tool result and the next completion is where a turn spends most of its wall clock time in practice, and it is bounded by a configured maximum iteration count to stop a model from looping on a failing tool (FR-CORE-9).
 

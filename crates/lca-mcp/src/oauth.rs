@@ -365,6 +365,7 @@ fn register_client(
             &headers,
             &body,
             None,
+            None,
         ) {
             AttemptOutcome::Exchanged(attempt) => Ok(attempt),
             AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => Err(detail),
@@ -704,6 +705,7 @@ fn token_post(
             &token_url,
             &headers,
             encoded.as_bytes(),
+            None,
             None,
         ) {
             AttemptOutcome::Exchanged(attempt) => Ok(attempt),

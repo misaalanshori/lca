@@ -95,6 +95,7 @@ fn placeholders_bridge(entries: Vec<crate::config::ServerEntry>, generation: u64
         servers_version: std::sync::atomic::AtomicU64::new(0),
         generation: std::sync::atomic::AtomicU64::new(generation),
         caps: capabilities("native-lifecycle"),
+        cancels: crate::cancel::CallCancels::default(),
     }
 }
 
@@ -275,7 +276,7 @@ fn a_disabled_http_session_refuses_a_queued_call() {
         exposure: lca_protocol::ToolExposure::Direct,
         resources: false,
     };
-    let handle = live.session();
+    let handle = live.session(&lca_tools::CancelFlag::new());
     live.shutdown();
     let err = handle
         .call("echo", &serde_json::json!({}))

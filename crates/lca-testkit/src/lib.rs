@@ -26,6 +26,8 @@ pub(crate) fn lock<T: ?Sized>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<
 }
 
 pub mod fixture;
+pub mod loopback;
+pub use loopback::{LoopbackRequest, LoopbackResponse, LoopbackServer};
 
 use std::collections::VecDeque;
 use std::sync::Mutex;

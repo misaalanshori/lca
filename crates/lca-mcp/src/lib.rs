@@ -32,6 +32,7 @@
 //! `wire` is the pure wire-protocol kit (SSE envelope, JSON-RPC classification,
 //! base64).
 
+mod cancel;
 pub mod cli;
 pub mod config;
 

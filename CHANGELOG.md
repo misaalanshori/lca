@@ -181,6 +181,22 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **Esc stops a running MCP tool call** (gh #730). Cancelling a turn releases
+  the waiting call within a second on both stdio and HTTP, sends the server
+  `notifications/cancelled` with the request id and the original session/token
+  headers (never for `initialize`), records `cancelled by the user` as the tool
+  result instead of an extension error, and leaves the server and session usable
+  for the next call; a call queued behind a cancelled one is not sent. Pinned by
+  `cancelling_a_turn_ends_a_running_mcp_call`,
+  `the_next_call_works_after_a_cancelled_one`,
+  `cancelling_one_session_leaves_the_other_ones_call_running`,
+  `a_cancel_leaves_a_connecting_server_alone`,
+  `a_call_that_waits_behind_a_cancelled_one_is_not_sent`,
+  `a_stdio_call_is_released_by_an_interrupt`, and the session rows
+  `a_cancelled_request_tells_the_server_and_frees_the_session`,
+  `a_late_answer_to_a_cancelled_call_is_dropped`,
+  `an_initialize_request_is_never_cancelled_by_a_notice`; docs: `docs/mcp.md`,
+  `docs/flows.md`.
 - **Every network approval lets the approved request out** (gh #717). "Trust
   this folder" and the 30-second automatic approval now record the host the
   question approved: trust folder adds it to the session set (and trusts the

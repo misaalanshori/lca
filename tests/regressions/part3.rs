@@ -1015,3 +1015,8 @@ mod rules_can_be_removed;
 // Gh #717: every approving answer lets the approved host request out.
 #[path = "717-approved-host-is-reachable.rs"]
 mod approved_host_is_reachable;
+
+// Gh #730: cancelling a turn stops a running MCP tool call, notifies the
+// server, and leaves the bridge usable for the next call.
+#[path = "730-cancel-reaches-mcp.rs"]
+mod cancel_reaches_mcp;

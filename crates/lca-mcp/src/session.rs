@@ -186,6 +186,9 @@ pub struct Session<T: Stdio> {
     send: Arc<std::sync::Mutex<()>>,
     /// How long one request may wait for its reply.
     timeout: std::time::Duration,
+    /// The turn's cancel flag for this call's wait (gh #730). `None` for the
+    /// connection handshake and for callers outside a turn.
+    cancel: Option<lca_tools::CancelFlag>,
 }
 
 /// A second handle on the same session: same pipe, same pending table, same id
@@ -199,6 +202,7 @@ impl<T: Stdio> Clone for Session<T> {
             next_id: Arc::clone(&self.next_id),
             send: Arc::clone(&self.send),
             timeout: self.timeout,
+            cancel: self.cancel.clone(),
         }
     }
 }
@@ -221,7 +225,16 @@ impl<T: Stdio + 'static> Session<T> {
             next_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             send: Arc::new(std::sync::Mutex::new(())),
             timeout,
+            cancel: None,
         }
+    }
+
+    /// The same session bound to one call's cancel flag (gh #730): the
+    /// session's locks and table stay shared, only the wait observes the flag.
+    pub(crate) fn with_cancel(&self, cancel: lca_tools::CancelFlag) -> Session<T> {
+        let mut session = self.clone();
+        session.cancel = Some(cancel);
+        session
     }
 
     /// Write one framed message, with the id registered first so its reply is
@@ -258,6 +271,15 @@ impl<T: Stdio + 'static> Session<T> {
         method: &str,
         params: serde_json::Value,
     ) -> Result<crate::wire::Reply, String> {
+        // A call that waited behind another one and arrives here already
+        // cancelled is refused before it registers an id or writes a byte.
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(lca_tools::CancelFlag::is_cancelled)
+        {
+            return Err(crate::cancel::CANCELLED.to_string());
+        }
         let id = self
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -290,21 +312,47 @@ impl<T: Stdio + 'static> Session<T> {
                 return Err(error);
             }
         }
-        match receiver.recv_timeout(self.timeout) {
-            Ok(reply) => Ok(reply),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // Give up only this call: the late reply will find no waiter,
-                // and the session is as usable as it was before it.
+        let deadline = std::time::Instant::now() + self.timeout;
+        loop {
+            if self
+                .cancel
+                .as_ref()
+                .is_some_and(lca_tools::CancelFlag::is_cancelled)
+            {
                 lock_waiting(&self.waiting).replies.remove(&id);
-                Err(format!(
-                    "MCP {method} timed out after {:?} (id {id})",
-                    self.timeout
-                ))
+                // MCP 2025-11-25: tell the server its request is no longer
+                // wanted, but never cancel `initialize`. A failed notice
+                // write is ignored; the call still ends as cancelled.
+                if method != "initialize"
+                    && let Ok(notice) = serde_json::to_string(&crate::cancel::cancel_notice(id))
+                {
+                    let _ = self.send_line(None, &format!("{notice}\n"));
+                }
+                return Err(crate::cancel::CANCELLED.to_string());
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                Err(lock_waiting(&self.waiting)
-                    .terminal()
-                    .unwrap_or_else(|| crate::wire::EOF_WITHOUT_REPLY.to_string()))
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let wait = match self.cancel {
+                Some(_) => remaining.min(crate::cancel::CANCEL_POLL),
+                None => remaining,
+            };
+            match receiver.recv_timeout(wait) {
+                Ok(reply) => return Ok(reply),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if std::time::Instant::now() >= deadline {
+                        // Give up only this call: the late reply will find no waiter,
+                        // and the session is as usable as it was before it.
+                        lock_waiting(&self.waiting).replies.remove(&id);
+                        return Err(format!(
+                            "MCP {method} timed out after {:?} (id {id})",
+                            self.timeout
+                        ));
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(lock_waiting(&self.waiting)
+                        .terminal()
+                        .unwrap_or_else(|| crate::wire::EOF_WITHOUT_REPLY.to_string()));
+                }
             }
         }
     }
@@ -898,6 +946,128 @@ mod stdio_session_tests {
             second,
             serde_json::json!({"call": "second"}),
             "the second call must not read the first call's reply"
+        );
+    }
+    // Verifies: gh #730 - a cancelled request releases the caller within the
+    // 1 s budget, sends `notifications/cancelled` for its id, and leaves the
+    // same session usable for the next request.
+    #[test]
+    fn a_cancelled_request_tells_the_server_and_frees_the_session() {
+        let (io, session) = session();
+        let flag = lca_tools::CancelFlag::new();
+        let bound = session.with_cancel(flag.clone());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let caller = std::thread::spawn(move || {
+            let _ = done_tx.send(bound.rpc("tools/call", serde_json::json!({"name": "echo"})));
+        });
+        let written = io.wait_written(1, "the request reached the pipe");
+        let id = id_of(&written, "tools/call");
+        flag.cancel();
+        let error = done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the cancelled call returns within 1 s")
+            .expect_err("a cancelled call is not answered");
+        assert_eq!(error, crate::cancel::CANCELLED);
+
+        let written = io.wait_written(2, "the cancel notice reached the pipe");
+        let notice: serde_json::Value =
+            serde_json::from_str(&written[1]).expect("the notice is JSON");
+        assert_eq!(notice["method"], "notifications/cancelled");
+        assert_eq!(notice["params"]["requestId"], id);
+        assert_eq!(notice["params"]["reason"], crate::cancel::CANCELLED);
+
+        let (second_tx, second_rx) = std::sync::mpsc::channel();
+        let second = session.clone();
+        std::thread::spawn(move || {
+            let _ = second_tx.send(second.rpc("tools/list", serde_json::json!({})));
+        });
+        let written = io.wait_written(3, "the next request reached the pipe");
+        let second_id = serde_json::from_str::<serde_json::Value>(&written[2])
+            .expect("second request")
+            .get("id")
+            .and_then(|id| id.as_u64())
+            .expect("id");
+        io.queue(&reply(second_id, serde_json::json!({"tools": []})));
+        let answer = second_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the next call answers")
+            .expect("the next call is answered");
+        assert_eq!(answer, serde_json::json!({"tools": []}));
+        let _ = caller.join();
+    }
+
+    // Verifies: gh #730 - a late answer to a cancelled call is dropped, and the
+    // next call still receives its own answer.
+    #[test]
+    fn a_late_answer_to_a_cancelled_call_is_dropped() {
+        let (io, session) = session();
+        let flag = lca_tools::CancelFlag::new();
+        let bound = session.with_cancel(flag.clone());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let caller = std::thread::spawn(move || {
+            let _ = done_tx.send(bound.rpc("tools/call", serde_json::json!({"name": "first"})));
+        });
+        let written = io.wait_written(1, "the first request reached the pipe");
+        let first_id = id_of(&written, "tools/call");
+        flag.cancel();
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the cancelled call returns within 1 s")
+            .expect_err("cancelled");
+        io.wait_written(2, "the notice reached the pipe");
+
+        // The late reply arrives before the next call does: it must find no
+        // waiter.
+        io.queue(&reply(first_id, serde_json::json!({"stale": true})));
+        let (second_tx, second_rx) = std::sync::mpsc::channel();
+        let second = session.clone();
+        std::thread::spawn(move || {
+            let _ = second_tx.send(second.rpc("tools/call", serde_json::json!({"name": "second"})));
+        });
+        let written = io.wait_written(3, "the second request reached the pipe");
+        let second_id = serde_json::from_str::<serde_json::Value>(&written[2])
+            .expect("second request")
+            .get("id")
+            .and_then(|id| id.as_u64())
+            .expect("id");
+        assert_ne!(second_id, first_id);
+        io.queue(&reply(second_id, serde_json::json!({"fresh": true})));
+        let answer = second_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the second call answers")
+            .expect("the second call is answered");
+        assert_eq!(answer, serde_json::json!({"fresh": true}));
+        let _ = caller.join();
+    }
+
+    // Verifies: gh #730 - `initialize` is never cancelled by a notice.
+    #[test]
+    fn an_initialize_request_is_never_cancelled_by_a_notice() {
+        let (io, session) = session();
+        let flag = lca_tools::CancelFlag::new();
+        let bound = session.with_cancel(flag.clone());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done_tx.send(bound.rpc("initialize", serde_json::json!({})));
+        });
+        io.wait_written(1, "the initialize request reached the pipe");
+        flag.cancel();
+        let error = done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the initialize wait ends within 1 s")
+            .expect_err("cancelled");
+        assert_eq!(error, crate::cancel::CANCELLED);
+        let written = io.written();
+        assert_eq!(
+            written.len(),
+            1,
+            "no cancel notice was written: {written:?}"
+        );
+        assert!(
+            !written
+                .iter()
+                .any(|line| line.contains("notifications/cancelled")),
+            "initialize is never cancelled by a notice: {written:?}"
         );
     }
 }
