@@ -2,6 +2,9 @@
 # `lca:host/resources`. The host never parses this; the extension answers
 # the host's picker query from it. Shape stolen from pi's provider
 # registry; `auth = "none"` is a local endpoint with no key step.
+#
+# `models` is only for a service that cannot list its own (gh #766). A name
+# written here is offered to users until somebody deletes it.
 
 [[preset]]
 id = "openai"
@@ -9,7 +12,7 @@ name = "OpenAI"
 base_url = "https://api.openai.com/v1"
 env = ["OPENAI_API_KEY"]
 auth = "bearer"
-models = ["gpt-4o", "gpt-4o-mini", "o3-mini"]
+models = []
 
 [[preset]]
 id = "openrouter"
@@ -17,7 +20,7 @@ name = "OpenRouter"
 base_url = "https://openrouter.ai/api/v1"
 env = ["OPENROUTER_API_KEY"]
 auth = "bearer"
-models = ["openai/gpt-4o", "anthropic/claude-3.5-sonnet", "google/gemini-2.0-flash"]
+models = []
 
 [[preset]]
 id = "deepseek"
@@ -25,7 +28,7 @@ name = "DeepSeek"
 base_url = "https://api.deepseek.com/v1"
 env = ["DEEPSEEK_API_KEY"]
 auth = "bearer"
-models = ["deepseek-chat", "deepseek-reasoner"]
+models = []
 
 [[preset]]
 id = "groq"
@@ -33,7 +36,7 @@ name = "Groq"
 base_url = "https://api.groq.com/openai/v1"
 env = ["GROQ_API_KEY"]
 auth = "bearer"
-models = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+models = []
 
 [[preset]]
 id = "cerebras"
@@ -41,7 +44,7 @@ name = "Cerebras"
 base_url = "https://api.cerebras.ai/v1"
 env = ["CEREBRAS_API_KEY"]
 auth = "bearer"
-models = ["llama-3.3-70b", "llama3.1-8b"]
+models = []
 
 [[preset]]
 id = "fireworks"
@@ -49,7 +52,7 @@ name = "Fireworks"
 base_url = "https://api.fireworks.ai/inference/v1"
 env = ["FIREWORKS_API_KEY"]
 auth = "bearer"
-models = ["accounts/fireworks/models/llama-v3p3-70b-instruct"]
+models = []
 
 [[preset]]
 id = "together"
@@ -57,7 +60,7 @@ name = "Together"
 base_url = "https://api.together.xyz/v1"
 env = ["TOGETHER_API_KEY"]
 auth = "bearer"
-models = ["meta-llama/Llama-3.3-70B-Instruct-Turbo"]
+models = []
 
 [[preset]]
 id = "xai"
@@ -65,7 +68,7 @@ name = "xAI"
 base_url = "https://api.x.ai/v1"
 env = ["XAI_API_KEY"]
 auth = "bearer"
-models = ["grok-2-latest", "grok-3"]
+models = []
 
 [[preset]]
 id = "mistral"
@@ -73,7 +76,7 @@ name = "Mistral"
 base_url = "https://api.mistral.ai/v1"
 env = ["MISTRAL_API_KEY"]
 auth = "bearer"
-models = ["mistral-large-latest", "codestral-latest"]
+models = []
 
 [[preset]]
 id = "moonshot"
@@ -81,7 +84,7 @@ name = "Moonshot"
 base_url = "https://api.moonshot.ai/v1"
 env = ["MOONSHOT_API_KEY"]
 auth = "bearer"
-models = ["kimi-k2-0711-preview", "moonshot-v1-128k"]
+models = []
 
 [[preset]]
 id = "minimax"
@@ -89,7 +92,7 @@ name = "MiniMax"
 base_url = "https://api.minimax.io/v1"
 env = ["MINIMAX_API_KEY"]
 auth = "bearer"
-models = ["MiniMax-M2", "abab6.5s-chat"]
+models = []
 
 [[preset]]
 id = "nvidia"
@@ -97,7 +100,7 @@ name = "NVIDIA"
 base_url = "https://integrate.api.nvidia.com/v1"
 env = ["NVIDIA_API_KEY"]
 auth = "bearer"
-models = ["meta/llama-3.3-70b-instruct"]
+models = []
 
 [[preset]]
 id = "baseten"
@@ -105,7 +108,7 @@ name = "Baseten"
 base_url = "https://inference.baseten.co/v1"
 env = ["BASETEN_API_KEY"]
 auth = "bearer"
-models = ["moonshotai/Kimi-K2-Instruct"]
+models = []
 
 [[preset]]
 id = "huggingface"
@@ -113,15 +116,7 @@ name = "Hugging Face"
 base_url = "https://router.huggingface.co/v1"
 env = ["HF_TOKEN"]
 auth = "bearer"
-models = ["meta-llama/Llama-3.3-70B-Instruct"]
-
-[[preset]]
-id = "github-models"
-name = "GitHub Models"
-base_url = "https://models.inference.ai.azure.com"
-env = ["GITHUB_TOKEN"]
-auth = "bearer"
-models = ["gpt-4o", "Phi-3.5-MoE-instruct"]
+models = []
 
 [[preset]]
 id = "opencode-go"
@@ -143,6 +138,7 @@ name = "Perplexity"
 base_url = "https://api.perplexity.ai"
 env = ["PERPLEXITY_API_KEY"]
 auth = "bearer"
+# The one service whose address has no `GET /models` beside its chat address.
 models = ["sonar-pro", "sonar"]
 
 # Vercel AI Gateway (gh #182): a preset, not an extension. The gateway
@@ -157,8 +153,8 @@ env = ["AI_GATEWAY_API_KEY"]
 auth = "bearer"
 models = []
 
-# Local endpoints: no key step, model discovery over `GET /models` or the
-# curated list. The "provider you can try in thirty seconds" path (D3).
+# Local endpoints: no key step, model discovery over `GET /models`.
+# The "provider you can try in thirty seconds" path (D3).
 
 [[preset]]
 id = "ollama"
@@ -166,7 +162,7 @@ name = "Ollama (local)"
 base_url = "http://localhost:11434/v1"
 env = []
 auth = "none"
-models = ["qwen2.5-coder:7b", "llama3.2"]
+models = []
 
 [[preset]]
 id = "lmstudio"
@@ -174,7 +170,7 @@ name = "LM Studio (local)"
 base_url = "http://localhost:1234/v1"
 env = []
 auth = "none"
-models = ["local-model"]
+models = []
 
 # The custom endpoint (gh #188): the host's old synthetic `__custom__`
 # entry, now declared by the extension that speaks the protocol. No

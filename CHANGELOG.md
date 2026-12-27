@@ -177,6 +177,11 @@ Dates are UTC.
   `docs/extension-authoring.md`, `docs/abi-versioning.md`, `wit/CHANGELOG.md`,
   ADR-0049 addendum.
 
+### Removed
+- **The GitHub Models preset** (gh #766): the service closed on July 30, 2026.
+  A stored `github-models` profile keeps its credentials; remove it with
+  `/logout`.
+
 ### Security
 - **Private files are owner-only from creation and tokens stay out of guest
   hands** (gh #761). Credentials, extension state, spilled output, `mcp.json`,
@@ -219,6 +224,24 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **`/model` no longer offers models that a service has retired** (gh #766).
+  Preset model lists are empty except Perplexity's (the one service whose
+  address has no `GET /models` beside its chat address); every other service
+  offers its live `/models` answer, and a sign-in replaces that profile's old
+  list while leaving other profiles intact. OpenRouter and GitHub Copilot
+  drop their static curated tables; GitHub Copilot's windows come from the
+  endpoint's declared limit; a signed-in provider with no list says so, and
+  `/model <id>` accepts a name unchecked with an unknown window. Sign in again
+  once to a service you use through a preset, and its old names disappear.
+  Pinned by `a_first_sign_in_stores_only_what_the_service_lists`,
+  `a_new_list_drops_models_the_service_has_retired`,
+  `a_sign_in_without_an_answer_keeps_the_stored_list`,
+  `only_a_service_without_a_list_has_names_in_its_preset`,
+  `a_signed_in_provider_without_a_list_says_so`,
+  `a_name_is_accepted_when_there_is_no_list_to_check_it`, and
+  `a_name_outside_the_list_is_still_refused`; docs:
+  `docs/providers/README.md`, `docs/providers/openrouter.md`,
+  `docs/providers/github-copilot.md`, `docs/extension-authoring.md`.
 - **Codex, Grok and Antigravity honour the server's `retry-after`** (gh #750).
   All ten providers share one `ResponseGuard::refuse` path that reads the error
   body (bounded), reads `retry-after` before closing the handle, and appends it

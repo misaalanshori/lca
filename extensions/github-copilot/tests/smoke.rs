@@ -47,6 +47,14 @@ fn copilot_live_smoke() {
     cap.credentials_set("access", &token).expect("seed");
     cap.credentials_set("expires", &format!("{}", u64::MAX - 60))
         .expect("seed");
+    let Some(model) = github_copilot::list_models(cap.as_ref())
+        .into_iter()
+        .map(|model| model.id)
+        .find(|id| !id.is_empty())
+    else {
+        eprintln!("skipping: the service listed no models for this token (NFR-23)");
+        return;
+    };
     let request = lca_protocol::CompletionRequest {
         messages: vec![lca_protocol::ChatMessage {
             role: lca_protocol::MessageRole::User,
@@ -59,7 +67,7 @@ fn copilot_live_smoke() {
             extras: Default::default(),
         }],
         tools: Vec::new(),
-        model: "gpt-4o".to_string(),
+        model,
         stable_prefix: 0,
         extras: Default::default(),
     };

@@ -257,7 +257,7 @@ fn every_preset_that_declares_a_variable_resolves_it() {
         .filter(|preset| !preset.env.is_empty())
         .collect();
     assert!(
-        declaring.len() >= 18,
+        declaring.len() >= 17,
         "the table declares variables for most presets: {}",
         declaring.len()
     );

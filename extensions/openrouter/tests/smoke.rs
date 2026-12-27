@@ -43,6 +43,14 @@ fn openrouter_live_smoke() {
         None,
     ));
     cap.credentials_set("access", &key).expect("seed");
+    let Some(model) = openrouter::list_models(cap.as_ref())
+        .into_iter()
+        .map(|model| model.id)
+        .find(|id| !id.is_empty())
+    else {
+        eprintln!("skipping: the service listed no models for this key (NFR-23)");
+        return;
+    };
     let request = lca_protocol::CompletionRequest {
         messages: vec![lca_protocol::ChatMessage {
             role: lca_protocol::MessageRole::User,
@@ -55,7 +63,7 @@ fn openrouter_live_smoke() {
             extras: Default::default(),
         }],
         tools: Vec::new(),
-        model: "openai/gpt-4o-mini".to_string(),
+        model,
         stable_prefix: 0,
         extras: Default::default(),
     };

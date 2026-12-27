@@ -855,7 +855,12 @@ mod tests {
     // human).
     #[test]
     fn the_model_picker_lists_every_offered_model_and_marks_the_active_one() {
-        let text = model_picker_text(&models(&["alpha", "beta"]), "beta", "openai-compatible");
+        let text = model_picker_text(
+            &models(&["alpha", "beta"]),
+            "beta",
+            "openai-compatible",
+            false,
+        );
         assert!(text.contains("alpha"), "first model listed:\n{text}");
         assert!(text.contains("beta"), "second model listed:\n{text}");
         assert!(
@@ -894,7 +899,7 @@ mod tests {
             rows[1].label, "home-model (openai-compatible)",
             "the home row keeps the old fallback label"
         );
-        let text = model_picker_text(&offered, "home-model", "openai-compatible");
+        let text = model_picker_text(&offered, "home-model", "openai-compatible", false);
         assert!(
             !text.contains("gpt-5.4-mini (active)"),
             "active marks the current model, not the foreign one:\n{text}"
@@ -920,6 +925,7 @@ mod tests {
             None,
             None,
             None,
+            false,
         );
         let CommandEffect::ShowWidget(text) = effect else {
             panic!("an unknown model answers with text, not an action")

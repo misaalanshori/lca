@@ -1078,3 +1078,6 @@ mod login_failure_after_consent_is_shown;
 // Gh #750: Codex, Grok and Antigravity honour the server's `retry-after`.
 #[path = "750-retry-after-everywhere.rs"]
 mod retry_after_everywhere;
+// Gh #766: a service's model list replaces every name LCA had for it.
+#[path = "766-no-invented-model-names.rs"]
+mod no_invented_model_names;

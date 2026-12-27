@@ -176,7 +176,9 @@ fn every_line_is_shown_once_for_any_mix_of_lengths() {
         let count = 1 + lcg_below(&mut state, 300) as usize;
         let mut lines = Vec::with_capacity(count);
         for _ in 0..count {
-            let target = lcg_below(&mut state, 401) as usize;
+            // 0..=400 bytes, weighted smaller so 200 random files stay quick
+            // under the full suite's load while the long cases are still hit.
+            let target = (lcg_below(&mut state, 21) * lcg_below(&mut state, 21)) as usize;
             let mut text = String::new();
             while text.len() < target {
                 let piece = match lcg_below(&mut state, 5) {

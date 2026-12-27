@@ -47,7 +47,7 @@ capabilities = ["net", "oauth", "credentials"]
 
 [[extension]]
 name = "github-copilot"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 category = "provider"
 description = "GitHub Copilot subscription provider."
@@ -92,7 +92,7 @@ capabilities = ["net", "credentials"]
 
 [[extension]]
 name = "openrouter"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 category = "provider"
 description = "OpenRouter multi-model provider with one-click browser OAuth sign-in."

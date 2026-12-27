@@ -15,8 +15,14 @@ pub(super) fn model_picker_text(
     models: &[lca_protocol::ModelInfo],
     current: &str,
     provider: &str,
+    signed_in: bool,
 ) -> String {
     if models.is_empty() {
+        if signed_in {
+            return format!(
+                "{provider} did not list its models. Check the connection and try /model again, or name one: /model <id>"
+            );
+        }
         return "no models are offered - no provider is ready; run /login".to_string();
     }
     let active = if current.is_empty() { "none" } else { current };
@@ -122,6 +128,7 @@ pub(super) fn model_label(
 /// unknown one refuses with the real alternatives. The cells are
 /// optional only so the listing and refusal paths stay testable
 /// without a live session.
+#[allow(clippy::too_many_arguments)] // one extra fact (signed_in) keeps the pure helper testable without a Ui.
 pub(super) fn model_effect_on(
     models: &[lca_protocol::ModelInfo],
     provider_name: &str,
@@ -130,6 +137,7 @@ pub(super) fn model_effect_on(
     model_cell: Option<&Arc<Mutex<ModelChoice>>>,
     label_cell: Option<&Arc<Mutex<String>>>,
     backend: Option<&Arc<lca_core::ext_provider::ProviderBackend>>,
+    signed_in: bool,
 ) -> CommandEffect {
     let argument = argument.trim();
     if argument.is_empty() {
@@ -141,7 +149,12 @@ pub(super) fn model_effect_on(
                     .clone()
             })
             .unwrap_or_default();
-        return CommandEffect::ShowWidget(model_picker_text(models, &current, active_provider));
+        return CommandEffect::ShowWidget(model_picker_text(
+            models,
+            &current,
+            active_provider,
+            signed_in,
+        ));
     }
     // EFG-041: `/model <arg>` resolves like `--model` does - exact id,
     // `profile/id`, then a fuzzy substring (gh #8's `resolve_pattern`,
@@ -151,6 +164,25 @@ pub(super) fn model_effect_on(
     let target = crate::models::resolve_pattern(argument, models)
         .map(|resolved| resolved.id)
         .unwrap_or_else(|_| argument.to_string());
+    // A signed-in provider with no list cannot check a name: accept it with an
+    // unknown window and say it was not checked (gh #766).
+    if models.is_empty() && signed_in {
+        if let Some(cell) = model_cell {
+            let mut current = cell.lock().unwrap_or_else(|err| err.into_inner());
+            current.id = target.clone();
+            current.window = 0;
+        }
+        if let Some(label) = label_cell {
+            *label.lock().unwrap_or_else(|err| err.into_inner()) =
+                format!("{provider_name}/{target}");
+        }
+        if let Some(backend) = backend {
+            backend.set_model(target.clone());
+        }
+        return CommandEffect::ShowWidget(format!(
+            "model for this session: {provider_name}/{target} (not checked: {provider_name} did not list its models)"
+        ));
+    }
     match models.iter().find(|model| model.id == target) {
         Some(model) => {
             if let Some(cell) = model_cell {
@@ -185,6 +217,93 @@ pub(super) fn model_effect_on(
                 "no model named `{argument}` for {provider_name}; offered: {}",
                 offered.join(", ")
             ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{model_effect_on, model_picker_text};
+    use crate::tui::ModelChoice;
+    use lca_protocol::CommandEffect;
+    use std::sync::{Arc, Mutex};
+
+    // Verifies: gh #766 - an empty list says why it is empty depending on
+    // whether the provider is signed in.
+    #[test]
+    fn a_signed_in_provider_without_a_list_says_so() {
+        let anonymous = model_picker_text(&[], "", "openrouter", false);
+        assert!(
+            anonymous.contains("no provider is ready; run /login"),
+            "{anonymous}"
+        );
+        let signed = model_picker_text(&[], "", "openrouter", true);
+        assert!(
+            signed.contains("openrouter did not list its models"),
+            "{signed}"
+        );
+        assert!(signed.contains("/model <id>"), "{signed}");
+    }
+
+    // Verifies: gh #766 - a signed-in provider with no list accepts a named
+    // model as unknown-window and says it was not checked.
+    #[test]
+    fn a_name_is_accepted_when_there_is_no_list_to_check_it() {
+        let cell = Arc::new(Mutex::new(ModelChoice {
+            id: "old".to_string(),
+            window: 999,
+        }));
+        let label = Arc::new(Mutex::new("openrouter/old".to_string()));
+        let effect = model_effect_on(
+            &[],
+            "openrouter",
+            "openrouter",
+            "new-model",
+            Some(&cell),
+            Some(&label),
+            None,
+            true,
+        );
+        let CommandEffect::ShowWidget(text) = effect else {
+            panic!("accepted name answers with text");
+        };
+        assert_eq!(
+            text,
+            "model for this session: openrouter/new-model (not checked: openrouter did not list its models)"
+        );
+        let model = cell.lock().expect("model").clone();
+        assert_eq!(model.id, "new-model");
+        assert_eq!(model.window, 0, "an unchecked window is unknown");
+        assert_eq!(*label.lock().expect("label"), "openrouter/new-model");
+    }
+
+    // Verifies: gh #766 - a name outside a non-empty list is still refused with
+    // the models that are offered.
+    #[test]
+    fn a_name_outside_the_list_is_still_refused() {
+        let offered = vec![lca_protocol::ModelInfo {
+            id: "listed".to_string(),
+            name: "listed".to_string(),
+            context_window: 1000,
+            max_tokens: 0,
+            extras: Default::default(),
+        }];
+        for signed_in in [false, true] {
+            let effect = model_effect_on(
+                &offered,
+                "openrouter",
+                "openrouter",
+                "missing",
+                None,
+                None,
+                None,
+                signed_in,
+            );
+            let CommandEffect::ShowWidget(text) = effect else {
+                panic!("unknown name is refused");
+            };
+            assert!(text.contains("no model named `missing`"), "{text}");
+            assert!(text.contains("listed"), "{text}");
         }
     }
 }

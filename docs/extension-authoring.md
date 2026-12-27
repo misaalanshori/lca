@@ -1613,7 +1613,8 @@ takes the capability and returns your driver). That is the point of the seam: a
 guest path that differs from the native one is how the two modes drifted apart
 before, and no provider in the tree has one. The one 401 rule
 (`lca_subscription::with_401_retry`) lives in that function, not in the
-declaration, because it needs the status the driver reports.
+declaration, because it needs the status the driver reports. Do not carry a
+list of names as a fallback. Return an empty list; LCA explains it (gh #766).
 
 **Do not write the shell yourself.** `tests/regressions/633-one-adapter.rs` fails on
 a guest file that generates its own `wit_bindgen` bindings, implements

@@ -295,16 +295,16 @@ mod discovery {
         );
     }
 
-    // D2's fallback: an unreachable endpoint means the curated short list,
-    // not an empty picker and not an error.
+    // D2 (gh #766): an unreachable endpoint offers no models; the picker says
+    // why, and the view can still be named explicitly.
     #[test]
-    fn login_submit_falls_back_to_the_curated_list_when_the_endpoint_is_unreachable() {
+    fn login_submit_offers_nothing_when_the_endpoint_is_unreachable() {
         let cap = cap_with(None);
         let settings = login_submit(&cap, &answer()).expect("submit");
-        let models = setting(&settings, "models").expect("a list either way");
-        assert!(
-            models.contains("openai/gpt-4o"),
-            "the preset's curated ids: {models}"
+        assert_eq!(
+            setting(&settings, "models"),
+            None,
+            "no invented fallback names: {settings:?}"
         );
     }
 
@@ -366,11 +366,8 @@ mod discovery {
             let settings = login_submit(&cap, &answer()).expect("submit");
             assert_eq!(
                 setting(&settings, "models"),
-                Some(
-                    "openai/gpt-4o@openrouter,anthropic/claude-3.5-sonnet@openrouter,\
-                 google/gemini-2.0-flash@openrouter",
-                ),
-                "the curated list is the fallback"
+                None,
+                "an unusable answer offers no invented names"
             );
         }
     }

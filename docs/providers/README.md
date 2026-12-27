@@ -126,7 +126,7 @@ votes get counted against this table.
 | pi `vercel-ai-gateway` | preset | `vercel` row, `AI_GATEWAY_API_KEY` (gh #182: preset, not an extension). |
 | pi `openai-codex` | extension | `codex`: ChatGPT subscription OAuth + responses gateway. |
 | `xai` (API key) | preset + extension | `xai` row for the key; `grok` for the SuperGrok subscription OAuth + responses proxy. |
-| pi `github-copilot` | extension | `github-copilot`: device flow, token mint, Copilot headers; the `github-models` preset still covers only the Models endpoint. |
+| pi `github-copilot` | extension | `github-copilot`: device flow, token mint, Copilot headers. |
 | pi `kimi-coding` | extension | `kimi-coding`: device flow, token triple, retrying refresh. |
 | pi `meta` | extension | `meta`: device flow splitting identity from the minted day-key. |
 | pi `google` (Gemini API) | absent | Gemini's own API shape; no preset yet. |
@@ -155,7 +155,9 @@ Every capability line in a provider's manifest should be traceable to something 
 the extension takes the list with it; a user's own entries live at
 `<config>/provider-presets.toml` and are merged into the same picker.
 
-21 presets ship today:
+Presets carry no model names; the list comes from the service (gh #766).
+
+20 presets ship today:
 
 | id | Name | Base URL | Auth |
 |---|---|---|---|
@@ -173,7 +175,6 @@ the extension takes the list with it; a user's own entries live at
 | `nvidia` | NVIDIA | `https://integrate.api.nvidia.com/v1` | `bearer` |
 | `baseten` | Baseten | `https://inference.baseten.co/v1` | `bearer` |
 | `huggingface` | Hugging Face | `https://router.huggingface.co/v1` | `bearer` |
-| `github-models` | GitHub Models | `https://models.inference.ai.azure.com` | `bearer` |
 | `opencode-go` | OpenCode Go | `https://opencode.ai/zen/go/v1` | `bearer` |
 | `perplexity` | Perplexity | `https://api.perplexity.ai` | `bearer` |
 | `vercel` | Vercel AI Gateway | `https://ai-gateway.vercel.sh/v1` | `bearer` |
@@ -193,7 +194,7 @@ id = "my-proxy"              # stable; `/login my-proxy` selects it directly
 name = "My Proxy"            # what the picker shows
 base_url = "https://llm.example.com/v1"
 auth = "bearer"              # "bearer" asks for a key; "none" has no key step
-models = ["a", "b"]          # curated fallback; the live list wins if reachable
+models = []                  # only for a service that cannot list its own models
 ```
 
 `auth = "none"` is the local-endpoint shape (Ollama, LM Studio): choosing

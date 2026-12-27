@@ -300,45 +300,13 @@ pub fn run_provider_stream(
     Ok(())
 }
 
-/// The curated fallback table: the `openai-compatible` preset's three
-/// rows, with windows from the endpoint's own `/models` answer where
-/// livedata exists (`openai/gpt-4o` read 128000 live, 2026-10-03) and
-/// the vendors' documented contexts otherwise. Discovery answers when
-/// the gateway is reachable; this table is the offline floor.
-pub const CURATED_MODELS: [(&str, &str, u32); 3] = [
-    ("openai/gpt-4o", "GPT-4o (OpenRouter)", 128000),
-    (
-        "anthropic/claude-3.5-sonnet",
-        "Claude 3.5 Sonnet (OpenRouter)",
-        200000,
-    ),
-    (
-        "google/gemini-2.0-flash",
-        "Gemini 2.0 Flash (OpenRouter)",
-        1048576,
-    ),
-];
-
 /// The model catalog: the gateway's own `/models` when it answers
 /// (every entry's `context_length` rides, the field OpenRouter
-/// publishes and the preset discovery already reads), the curated
-/// floor otherwise.
+/// publishes and the preset discovery already reads), nothing otherwise
+/// — `/model` says why (gh #766).
 pub fn list_models(cap: &dyn ProviderCap) -> Vec<lca_protocol::ModelInfo> {
     let (live, dropped) = discover_report(cap);
-    let mut rows = if !live.is_empty() {
-        live
-    } else {
-        CURATED_MODELS
-            .iter()
-            .map(|(id, name, window)| lca_protocol::ModelInfo {
-                id: (*id).to_string(),
-                name: (*name).to_string(),
-                context_window: *window,
-                max_tokens: 0,
-                extras: Default::default(),
-            })
-            .collect()
-    };
+    let mut rows = live;
     // Gh #295: a partial catalog must never look complete on screen. The
     // notice rides the documented `ModelInfo.extras` channel, on the first
     // row only (one notice, not one per row), so it crosses the ABI to the
@@ -393,10 +361,9 @@ pub fn skip_message(dropped: usize, kept: usize) -> String {
 /// Returns the rows it could use and how many it had to drop, so a
 /// partial answer is never silent (gh #295's reporting rule). `None`
 /// means the read itself failed — unreachable gateway, non-2xx status,
-/// unparseable body, or no `data` array — and the caller takes the
-/// curated fallback. A payload that parses but yields no usable row is
-/// `Some((vec![], dropped))`: the caller still falls back, and it can
-/// say why.
+/// unparseable body, or no `data` array — and the caller returns
+/// nothing. A payload that parses but yields no usable row is
+/// `Some((vec![], dropped))`.
 fn discover_models(cap: &dyn ProviderCap) -> Option<(Vec<lca_protocol::ModelInfo>, usize)> {
     let key = access_key(cap).ok()?;
     let base = endpoint(cap, "api_base", API_BASE_DEFAULT);

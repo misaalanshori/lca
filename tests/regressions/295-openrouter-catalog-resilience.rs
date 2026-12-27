@@ -157,31 +157,23 @@ fn every_non_conforming_id_shape_is_skipped() {
     }
 }
 
-/// The degradation row: a payload where every entry is bad still takes the
-/// documented curated fallback. "Resilient" must not mean "empty picker",
-/// and this is the row that keeps the fix from overshooting.
+/// The degradation row: a payload where every entry is bad returns no models
+/// (gh #766: no invented names), and the drop is still accounted for.
 #[test]
-fn a_wholly_malformed_catalog_still_falls_back() {
+fn a_wholly_malformed_catalog_returns_no_models() {
     let cap = CatalogCap::serving(r#"{"data":[{"id":null},{"message":"no"},{"id":""}]}"#);
     let (models, dropped) = openrouter::discover_report(&cap);
     assert!(models.is_empty(), "nothing usable: {models:?}");
     assert_eq!(dropped, 3, "all three are accounted for");
-    // And `list_models` still answers with the curated floor.
-    let listed = openrouter::list_models(&cap);
-    assert_eq!(
-        ids(&listed),
-        vec![
-            "openai/gpt-4o",
-            "anthropic/claude-3.5-sonnet",
-            "google/gemini-2.0-flash",
-        ],
-        "the fallback is unchanged"
+    assert!(
+        openrouter::list_models(&cap).is_empty(),
+        "no invented fallback list"
     );
 }
 
-/// A non-array `data` and a failing status both keep the pre-fix
-/// behaviour: no rows, no skip count, fallback. These are read failures,
-/// not partial answers, and must not be reported as skips.
+/// A non-array `data` and a failing status return no rows and no skip count
+/// (gh #766: no fallback list). These are read failures, not partial answers,
+/// and must not be reported as skips.
 #[test]
 fn a_read_failure_is_not_reported_as_a_skip() {
     for cap in [
@@ -193,7 +185,10 @@ fn a_read_failure_is_not_reported_as_a_skip() {
         let (models, dropped) = openrouter::discover_report(&cap);
         assert!(models.is_empty(), "{models:?}");
         assert_eq!(dropped, 0, "a failed read skipped nothing");
-        assert_eq!(openrouter::list_models(&cap).len(), 3, "curated floor");
+        assert!(
+            openrouter::list_models(&cap).is_empty(),
+            "no model list when the catalog failed"
+        );
     }
 }
 

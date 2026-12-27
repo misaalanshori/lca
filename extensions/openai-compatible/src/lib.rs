@@ -973,33 +973,27 @@ pub fn login_submit(
         profiles::credential_key(&profile, profiles::BASE_URL_FIELD),
         base_url.clone(),
     )];
-    // D2: the endpoint's own model list when it answers, the preset's
-    // curated short list otherwise. The host persists whatever comes back
-    // and never interprets it; each entry carries its profile id and, when
-    // the endpoint reported one, its window (`id@profile=window`, which
-    // parses exactly as `id=window` did - gh #34, gh #31).
-    let discovered = discovery.unwrap_or_else(|| {
-        preset
-            .map(|preset| {
-                preset
-                    .models
-                    .iter()
-                    .map(|model| (model.clone(), None))
-                    .collect()
-            })
-            .unwrap_or_default()
+    // D2: the endpoint's own model list. A service that cannot list its models
+    // has them in its preset (gh #766).
+    let listed = discovery.or_else(|| {
+        let names = &preset?.models;
+        (!names.is_empty()).then(|| names.iter().map(|model| (model.clone(), None)).collect())
     });
-    // Merge into the list already stored, so logging into a second
-    // service keeps the first one's models instead of replacing them.
+    // An answer is the whole truth about this profile: what it does not name is
+    // gone. Without an answer the stored list stays, because a sign-in without a
+    // network must not empty it. Other profiles are never touched (gh #31).
     let mut entries = profiles::model_entries(&cap.credentials_get("models").unwrap_or_default());
-    for (model, window) in discovered {
-        entries
-            .retain(|entry| !(entry.id == model && entry.profile.as_deref() == profile.as_deref()));
-        entries.push(profiles::ModelEntry {
-            id: model,
-            profile: profile.clone(),
-            window,
-        });
+    if let Some(listed) = listed {
+        entries.retain(|entry| entry.profile.as_deref() != profile.as_deref());
+        entries.extend(
+            listed
+                .into_iter()
+                .map(|(model, window)| profiles::ModelEntry {
+                    id: model,
+                    profile: profile.clone(),
+                    window,
+                }),
+        );
     }
     if !entries.is_empty() {
         settings.push(("models".to_string(), profiles::serialize_entries(&entries)));

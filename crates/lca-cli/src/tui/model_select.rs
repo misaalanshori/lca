@@ -116,8 +116,10 @@ impl Ui {
         suffix_level: Option<String>,
     ) -> CommandEffect {
         let argument = argument.as_str();
+        let signed_in = crate::provider_ready(&self.live_name(), &self.data);
         let resolves = crate::models::resolve_pattern(argument, &models)
-            .is_ok_and(|resolved| models.iter().any(|model| model.id == resolved.id));
+            .is_ok_and(|resolved| models.iter().any(|model| model.id == resolved.id))
+            || (models.is_empty() && signed_in && !argument.trim().is_empty());
         // An empty list with an env-configured endpoint means live
         // discovery is about to happen (gh #31 review): consent first,
         // off this thread so the modal can render. The list arrives
@@ -185,6 +187,7 @@ impl Ui {
             Some(&self.model_cell),
             Some(&self.label_cell),
             current_backend.as_ref(),
+            signed_in,
         );
         // Keep the footer's window in step with the choice.
         let chosen = self
@@ -645,6 +648,7 @@ mod memo_tests {
                 Some(&model_cell),
                 Some(&label_cell),
                 None,
+                false,
             );
             let text = match effect {
                 lca_protocol::CommandEffect::ShowWidget(text) => text,

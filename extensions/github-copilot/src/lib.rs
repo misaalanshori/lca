@@ -751,26 +751,13 @@ fn parse_models(text: &str) -> Vec<LiveRow> {
     rows
 }
 
-/// The static fallback table (the issue's rows): vendor-documented
-/// windows, no guesses. Live rows carry no window (the catalog
-/// publishes none) and win when the gateway answers.
-pub const CURATED_MODELS: [(&str, &str, u32); 5] = [
-    ("gpt-4o", "GPT-4o (Copilot)", 128000),
-    ("claude-3.5-sonnet", "Claude 3.5 Sonnet (Copilot)", 200000),
-    ("claude-3.7-sonnet", "Claude 3.7 Sonnet (Copilot)", 200000),
-    ("o1", "o1 (Copilot)", 200000),
-    ("o3-mini", "o3-mini (Copilot)", 200000),
-];
-
 /// The model catalog: the gateway's own `/models` when the token is
-/// live (per-account policies included), the curated floor otherwise.
+/// live (per-account policies included), nothing otherwise.
 ///
 /// Gh #283: a live row's numbers come from `resolve_row`, not from a
 /// hardcoded zero. A zero window means the footer shows `ctx ?` and the
 /// FR-SESS-4 threshold falls back to `docs/compaction.md`'s 128k
-/// estimate - right only for a model whose real window is 128k. Copilot's
-/// curated figures are 200k, so stamping zero on every row gave those
-/// sessions a threshold far below the real one.
+/// estimate.
 pub fn list_models(cap: &dyn ProviderCap) -> Vec<lca_protocol::ModelInfo> {
     if let Ok(token) = access_token(cap)
         && let Some(live) = discover_models(cap, &token)
@@ -778,34 +765,17 @@ pub fn list_models(cap: &dyn ProviderCap) -> Vec<lca_protocol::ModelInfo> {
     {
         return live.into_iter().map(resolve_row).collect();
     }
-    CURATED_MODELS
-        .iter()
-        .map(|(id, name, window)| lca_protocol::ModelInfo {
-            id: (*id).to_string(),
-            name: (*name).to_string(),
-            context_window: *window,
-            max_tokens: 0,
-            extras: Default::default(),
-        })
-        .collect()
+    Vec::new()
 }
 
-/// One discovered row, with its numbers resolved (gh #283).
+/// One discovered row, with its numbers resolved (gh #283, gh #766).
 ///
-/// Precedence, mirroring `docs/providers/openai-compatible.md`'s
-/// four-source order adapted to what this gateway publishes:
-///
-/// 1. **The curated table** wins for an id it knows. Its figures are
-///    vendor-documented; the endpoint's are the account's own view and
-///    can be a narrower tier. A wrong denominator silently mis-triggers
-///    compaction, which that page calls out as worse than a missing one.
-/// 2. **The endpoint's declared window** when the table does not know the
-///    id - `capabilities.limits.max_context_window_tokens`, falling back
-///    to `max_prompt_tokens` when only that is present (opencode's
-///    decoder reads the pair the same way).
-/// 3. **`0`** otherwise, honestly. The footer renders `ctx ?` and the
-///    compaction estimate governs; a fabricated number is the one thing
-///    this must never do.
+/// The endpoint's declared window is the one source:
+/// `capabilities.limits.max_context_window_tokens`, falling back to
+/// `max_prompt_tokens` when only that is present (opencode's decoder reads
+/// the pair the same way); **`0`** otherwise, honestly. The footer renders
+/// `ctx ?` and the compaction estimate governs; a fabricated number is the
+/// one thing this must never do.
 ///
 /// Everything non-structural (display name, modality hints) rides
 /// `extras` under the vocabulary the tree already reads, so no ABI
@@ -813,11 +783,7 @@ pub fn list_models(cap: &dyn ProviderCap) -> Vec<lca_protocol::ModelInfo> {
 /// `thinking_levels` from `capabilities.supports.reasoning_effort`.
 /// A hint the endpoint omits stays *absent* (unknown), never `false`.
 fn resolve_row(row: LiveRow) -> lca_protocol::ModelInfo {
-    let curated = CURATED_MODELS.iter().find(|(id, _, _)| *id == row.id);
-    let window = curated
-        .map(|(_, _, window)| *window)
-        .or_else(|| row.declared_window())
-        .unwrap_or(0);
+    let window = row.declared_window().unwrap_or(0);
     let mut extras = std::collections::BTreeMap::new();
     if let Some(vision) = row.vision {
         extras.insert(
@@ -831,13 +797,9 @@ fn resolve_row(row: LiveRow) -> lca_protocol::ModelInfo {
             row.reasoning_effort.join(","),
         );
     }
+    let name = row.name.unwrap_or_else(|| row.id.clone());
     lca_protocol::ModelInfo {
-        name: match (curated, row.name) {
-            (Some((_, curated_name, _)), _) => (*curated_name).to_string(),
-            (None, Some(name)) if !name.is_empty() => name,
-            // No name from either source: the id, never a blank row.
-            (None, _) => row.id.clone(),
-        },
+        name,
         id: row.id,
         context_window: window,
         max_tokens: row.max_output_tokens.unwrap_or(0),

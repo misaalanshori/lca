@@ -30,10 +30,10 @@ fn discovery_reads_the_gateway_catalog() {
     );
 }
 
-// Verifies: gh #185 - an unreachable catalog falls back to the curated
-// floor (the preset's rows), never an empty picker.
+// Verifies: gh #766 - an unreachable catalog returns no models: no invented
+// names are offered as a fallback, and `/model` says why.
 #[test]
-fn an_unreachable_catalog_falls_back_to_curated() {
+fn an_unreachable_catalog_returns_no_models() {
     let mock = mock_server();
     mock.fail_once("/models", 500, Some("{}"));
     let cap = sandbox(
@@ -44,15 +44,7 @@ fn an_unreachable_catalog_falls_back_to_curated() {
     );
     lca_protocol::ProviderCap::credentials_set(&*cap, "access", "sk-or-mock").expect("seed");
     let models = openrouter::list_models(cap.as_ref());
-    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        vec![
-            "openai/gpt-4o",
-            "anthropic/claude-3.5-sonnet",
-            "google/gemini-2.0-flash",
-        ]
-    );
+    assert!(models.is_empty(), "no invented names: {models:?}");
 }
 
 // Verifies: gh #185 - the manifest file and the native grants agree,
@@ -173,31 +165,20 @@ fn a_non_string_id_is_skipped() {
     assert_eq!(models.len(), 3, "{models:?}");
 }
 
-// Verifies: gh #295's degradation row - a payload where *every* entry
-// is malformed still takes the documented curated fallback. Resilience
-// must not turn into an empty picker.
+// Verifies: gh #295 + gh #766 - a payload where *every* entry is malformed
+// returns no models rather than invented names.
 #[test]
-fn a_wholly_malformed_catalog_still_falls_back_to_curated() {
+fn a_wholly_malformed_catalog_returns_no_models() {
     let body = r#"{"data":[{"id":null},{"message":"nope"},{"id":""}]}"#;
     let models = discover(body, "all-bad");
-    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        vec![
-            "openai/gpt-4o",
-            "anthropic/claude-3.5-sonnet",
-            "google/gemini-2.0-flash",
-        ],
-        "an empty discovery falls back, as before: {ids:?}"
-    );
+    assert!(models.is_empty(), "nothing usable: {models:?}");
 }
 
-// Verifies: gh #295 - `data` not being an array at all is still the
-// fallback, unchanged (the shape half of the degradation row).
+// Verifies: gh #295 + gh #766 - `data` not being an array returns no models.
 #[test]
-fn a_non_array_catalog_still_falls_back_to_curated() {
+fn a_non_array_catalog_returns_no_models() {
     let models = discover(r#"{"data":{"id":"openai/gpt-4o"}}"#, "not-array");
-    assert_eq!(models.len(), 3, "{models:?}");
+    assert!(models.is_empty(), "{models:?}");
 }
 
 // Verifies: gh #295 - order is preserved. A skipped entry must not

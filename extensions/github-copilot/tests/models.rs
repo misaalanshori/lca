@@ -1,5 +1,6 @@
 //! The Copilot catalog + dispatch surface (gh #184): live policy
-//! parsing, the curated floor, and the manifest/grants agreement.
+//! parsing, the endpoint's declared windows, and the manifest/grants
+//! agreement.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 use std::sync::Arc;
@@ -96,46 +97,29 @@ fn a_discovered_model_keeps_its_context_window() {
     );
 }
 
-// Verifies: gh #283 - the curated table wins over the endpoint's number
-// for the same id. Rule: curated is a vendor-documented figure, and the
-// endpoint's is the account's own view of it; openai-compatible's
-// precedence puts the curated catalog above the endpoint for exactly
-// this reason (a wrong denominator silently mis-triggers compaction,
-// which is worse than a missing one). The fixture's `gpt-4o` is the
-// witness: curated 128000, endpoint 64000.
+// Verifies: gh #766 - the endpoint's declared window is used for every id,
+// including one a retired table used to override. The fixture's `gpt-4o` is the
+// witness: endpoint 64000.
 #[test]
-fn the_curated_table_wins_over_the_endpoint_for_the_same_id() {
+fn the_endpoints_declared_window_is_used_for_every_id() {
     let mock = mock_server();
     let cap = live_cap(&mock, "precedence");
     let models = github_copilot::list_models(cap.as_ref());
-    let curated = github_copilot::CURATED_MODELS
-        .iter()
-        .find(|(id, _, _)| *id == "gpt-4o")
-        .map(|(_, _, window)| *window)
-        .expect("gpt-4o is curated");
-    assert_eq!(curated, 128_000, "the curated figure this row pins");
     assert_eq!(
         model(&models, "gpt-4o").context_window,
-        curated,
-        "the curated window beats the endpoint's smaller one: {:?}",
+        64_000,
+        "the endpoint's declared window is the one source: {:?}",
         model(&models, "gpt-4o")
     );
 }
 
-// Verifies: gh #283 - an id the curated table does not know still gets a
-// number when the endpoint declares one. Dropping it would leave a real
-// window on the floor for every new model the account is offered.
+// Verifies: gh #283 + gh #766 - an uncatalogued id still gets a number when the
+// endpoint declares one.
 #[test]
 fn an_uncatalogued_id_uses_the_endpoints_declared_window() {
     let mock = mock_server();
     let cap = live_cap(&mock, "endpoint-window");
     let models = github_copilot::list_models(cap.as_ref());
-    assert!(
-        !github_copilot::CURATED_MODELS
-            .iter()
-            .any(|(id, _, _)| *id == "mock/new-model"),
-        "the witness must be uncatalogued for this row to mean anything"
-    );
     assert_eq!(
         model(&models, "mock/new-model").context_window,
         150_000,
@@ -241,36 +225,15 @@ fn the_endpoints_display_name_reaches_the_picker() {
     );
 }
 
-// Verifies: gh #184 - an unreachable gateway falls back to the
-// issue's curated rows, never an empty picker.
+// Verifies: gh #766 - an unreachable gateway returns no models: the session's
+// model keeps working and `/model` says why there is no list.
 #[test]
-fn an_unreachable_gateway_falls_back_to_curated() {
+fn an_unreachable_gateway_returns_no_models() {
     let mock = mock_server();
     mock.fail_once("/models", 500, Some("{}"));
     let cap = live_cap(&mock, "fallback");
     let models = github_copilot::list_models(cap.as_ref());
-    let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        vec![
-            "gpt-4o",
-            "claude-3.5-sonnet",
-            "claude-3.7-sonnet",
-            "o1",
-            "o3-mini"
-        ]
-    );
-    // Gh #283: the floor is the one path that always had real windows, and
-    // it must keep them - every row 0 here would mean an offline user's
-    // Compaction never fires, the same failure in a different branch.
-    assert!(
-        models.iter().all(|model| model.context_window > 0),
-        "the curated floor is fully sized: {:?}",
-        models
-            .iter()
-            .map(|m| (m.id.as_str(), m.context_window))
-            .collect::<Vec<_>>()
-    );
+    assert!(models.is_empty(), "no invented names: {models:?}");
 }
 
 // Verifies: gh #184 - the manifest file and the native grants agree

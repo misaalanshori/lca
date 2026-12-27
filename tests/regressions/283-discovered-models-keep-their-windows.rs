@@ -60,15 +60,14 @@ fn the_shipped_component_forwards_a_rows_extras() {
     );
 }
 
-/// The window resolution must consult the curated table and the endpoint's
-/// declared limit, and must never invent a number.
+/// The window resolution must use the endpoint's declared limit and must never
+/// invent a number (gh #766 removes the retired curated table).
 ///
 /// Pinned at the source level because the *shape* is the contract here:
 /// the bug was a hardcoded literal sitting where a lookup belonged, and a
-/// future edit could reintroduce one without failing any behavioural row
-/// (an all-curated fixture would still read correctly).
+/// future edit could reintroduce one without failing any behavioural row.
 #[test]
-fn the_resolver_keeps_the_curated_table_and_the_endpoint_fields() {
+fn the_resolver_uses_the_endpoint_fields_and_never_invents() {
     let source = include_str!("../../extensions/github-copilot/src/lib.rs");
     let start = source
         .find("fn resolve_row(row: LiveRow)")
@@ -77,12 +76,12 @@ fn the_resolver_keeps_the_curated_table_and_the_endpoint_fields() {
     let end = body.find("\n/// ").unwrap_or(body.len());
     let resolver = &body[..end];
     assert!(
-        resolver.contains("CURATED_MODELS"),
-        "the curated table is a source of windows: {resolver}"
+        !resolver.contains("CURATED_MODELS") && !source.contains("CURATED_MODELS"),
+        "no retired curated table remains: {resolver}"
     );
     assert!(
         resolver.contains("declared_window()"),
-        "the endpoint's declared limit is the second source: {resolver}"
+        "the endpoint's declared limit is the source: {resolver}"
     );
     assert!(
         !resolver.contains("128_000") && !resolver.contains("128000"),
