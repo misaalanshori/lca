@@ -333,22 +333,27 @@ fn fs_refuses_a_named_pipe_instead_of_blocking() {
         .expect("run mkfifo");
     assert!(status.success(), "mkfifo created the pipe");
     grant_dir(&h, "docs", &attached, FsMode::ReadWrite);
+    let root = h.root.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let read = h.cap.fs_read("docs", "queue");
+        let write = h.cap.fs_write("docs", "queue", b"x");
+        let _ = tx.send((read, write));
+    });
+    let (read, write) = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the fs calls answered within 5 s instead of blocking");
+    handle.join().expect("thread");
 
-    let read = h
-        .cap
-        .fs_read("docs", "queue")
-        .expect_err("read of a pipe is refused");
+    let read = read.expect_err("read of a pipe is refused");
     assert!(
         matches!(&read, CapabilityError::Io(text) if text == "it is a named pipe, not a regular file"),
         "{read:?}"
     );
-    let write = h
-        .cap
-        .fs_write("docs", "queue", b"x")
-        .expect_err("write of a pipe is refused");
+    let write = write.expect_err("write of a pipe is refused");
     assert!(
         matches!(&write, CapabilityError::Io(text) if text == "it is a named pipe, not a regular file"),
         "{write:?}"
     );
-    let _ = std::fs::remove_dir_all(&h.root);
+    let _ = std::fs::remove_dir_all(&root);
 }
