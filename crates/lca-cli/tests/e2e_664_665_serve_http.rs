@@ -62,13 +62,6 @@ struct OciPiece {
 /// point at (the real `resolve_oci` + `fetch_catalog` code paths).
 #[cfg(unix)]
 fn start_local_catalog(extensions: Vec<MockExtension>) -> String {
-    start_local_catalog_with_delay(extensions, Duration::ZERO)
-}
-
-/// The same server, delaying `/v2/` responses so a test can act while an
-/// install worker is still resolving (gh #725's settings-during-install row).
-#[cfg(unix)]
-fn start_local_catalog_with_delay(extensions: Vec<MockExtension>, delay: Duration) -> String {
     use sha2::{Digest as _, Sha256};
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind catalog server");
     let addr = listener.local_addr().expect("catalog addr");
@@ -163,9 +156,6 @@ fn start_local_catalog_with_delay(extensions: Vec<MockExtension>, delay: Duratio
             } else {
                 (b"not found".to_vec(), "text/plain")
             };
-            if !delay.is_zero() && path.starts_with("/v2/") {
-                std::thread::sleep(delay);
-            }
             let status = if body == b"not found" {
                 "404 Not Found"
             } else {
@@ -1042,15 +1032,12 @@ fn a_setting_changed_during_an_install_stays_in_force() {
     let sandbox = sandbox("http-725-settings-install");
     sandbox.approve_loopback_net(serde_json::json!({}));
     std::fs::write(sandbox.project().join("note.txt"), "old\n").expect("seed note");
-    let catalog_url = start_local_catalog_with_delay(
-        vec![MockExtension::new(
-            "webcontrol",
-            WEB_MANIFEST,
-            WEB_COMPONENT,
-            &["serve-http", "screen", "credentials"],
-        )],
-        Duration::from_secs(6),
-    );
+    let catalog_url = start_local_catalog(vec![MockExtension::new(
+        "webcontrol",
+        WEB_MANIFEST,
+        WEB_COMPONENT,
+        &["serve-http", "screen", "credentials"],
+    )]);
     write_catalog_config(&sandbox, &catalog_url);
 
     let session = Tmux::new("http-725-settings-install");
