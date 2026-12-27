@@ -10,7 +10,7 @@ use std::path::Path;
 use crate::scope::canonicalize_deepest;
 
 /// `path` as text, without the prefix Windows puts in front of a resolved path.
-pub(crate) fn plain(path: &Path) -> String {
+pub fn plain(path: &Path) -> String {
     strip_verbatim(&path.display().to_string()).into_owned()
 }
 

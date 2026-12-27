@@ -245,14 +245,7 @@ impl ToolExecutor {
                 return ToolResult::error(call.call_id.clone(), format!("invalid pattern: {err}"));
             }
         };
-        let canonical_workspace =
-            std::fs::canonicalize(&self.workspace).unwrap_or_else(|_| self.workspace.clone());
-        let prefix = root.strip_prefix(&canonical_workspace).unwrap_or(&root);
-        let prefix = if prefix.as_os_str().is_empty() {
-            String::new()
-        } else {
-            format!("{}/", prefix.to_string_lossy().replace('\\', "/"))
-        };
+        let prefix = crate::paths::shown_prefix(&root, &self.workspace);
         let ops = Arc::clone(&self.ops);
         let filter = self.read_filter.clone();
         let done = off_thread(cancel, move |flag| -> Result<Found, String> {
@@ -365,6 +358,15 @@ impl ToolExecutor {
         // A file path greps that one file; walking it as a directory failed
         // with "Not a directory".
         let named_file = target.is_file();
+        let root = if named_file {
+            target
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| self.workspace.clone())
+        } else {
+            target.clone()
+        };
+        let prefix = crate::paths::shown_prefix(&root, &self.workspace);
         let effective = if literal {
             regex::escape(pattern)
         } else {
@@ -383,43 +385,27 @@ impl ToolExecutor {
                 }
             }
         };
-        let canonical_workspace =
-            std::fs::canonicalize(&self.workspace).unwrap_or_else(|_| self.workspace.clone());
-        let prefix = target.strip_prefix(&canonical_workspace).unwrap_or(&target);
-        let prefix = if prefix.as_os_str().is_empty() {
-            String::new()
-        } else {
-            format!("{}/", prefix.to_string_lossy().replace('\\', "/"))
-        };
         let ops = Arc::clone(&self.ops);
         let filter = self.read_filter.clone();
-        let workspace = self.workspace.clone();
         let done = off_thread(cancel, move |flag| -> Result<Found, String> {
-            let (root, walk) = if named_file {
-                let parent = target
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| workspace.clone());
+            let walk = if named_file {
                 let name = target
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 let len = target.metadata().map(|meta| meta.len()).unwrap_or(0);
-                (
-                    parent,
-                    Walk {
-                        entries: vec![Entry {
-                            rel_path: name,
-                            is_dir: false,
-                            len,
-                        }],
-                        unreadable: 0,
-                    },
-                )
+                Walk {
+                    entries: vec![Entry {
+                        rel_path: name,
+                        is_dir: false,
+                        len,
+                    }],
+                    unreadable: 0,
+                }
             } else {
                 let mut keep = || keep_going(flag);
                 match ops.walk(&target, &mut keep) {
-                    Ok(walk) => (target.clone(), walk),
+                    Ok(walk) => walk,
                     Err(err) => return Err(walk_failed(err)),
                 }
             };

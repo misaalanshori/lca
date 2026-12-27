@@ -5,6 +5,21 @@ use std::path::{Path, PathBuf};
 
 use unicode_normalization::UnicodeNormalization;
 
+/// How a search names the folder it looked in, ready to put a name behind:
+/// nothing for the workspace, `src/` for a folder in it, the full path for one
+/// outside. Always with `/`, and without the prefix of a resolved Windows path.
+pub(crate) fn shown_prefix(root: &Path, workspace: &Path) -> String {
+    // `root` is resolved and the workspace is what the user opened. A link in it,
+    // or Windows itself, makes the two spellings differ (gh #763).
+    let workspace = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let shown = root.strip_prefix(&workspace).unwrap_or(root);
+    let shown = lca_permissions::plain_path(shown).replace('\\', "/");
+    if shown.is_empty() || shown.ends_with('/') {
+        return shown;
+    }
+    format!("{shown}/")
+}
+
 /// Resolve a tool's path against `cwd`: every link expanded, every `..` folded.
 pub fn resolve_target(cwd: &Path, path: &Path) -> PathBuf {
     let joined = if path.is_absolute() {

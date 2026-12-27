@@ -1066,3 +1066,6 @@ mod allow_all_public_sites;
 // Gh #740: a search stops on cancel, never waits on a pipe, and survives an unreadable folder.
 #[path = "740-search-is-interruptible.rs"]
 mod search_is_interruptible;
+// Gh #763: a search shows paths below the project, however it was opened.
+#[path = "763-search-shows-relative-paths.rs"]
+mod search_shows_relative_paths_763;

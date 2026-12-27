@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use crate::path_text::plain;
+
 /// The kind of an [`Action`], without its payload: what a rule's verb is
 /// checked against (gh #630).
 ///
@@ -74,9 +76,9 @@ impl Action {
     /// Exactly what the interface shows while waiting (FR-UI-4).
     pub fn display(&self) -> String {
         match self {
-            Action::Shell { command, cwd } => format!("{command} (in {})", cwd.display()),
-            Action::WritePath { path } => format!("write {}", path.display()),
-            Action::ReadPath { path } => format!("read {}", path.display()),
+            Action::Shell { command, cwd } => format!("{command} (in {})", plain(cwd)),
+            Action::WritePath { path } => format!("write {}", plain(path)),
+            Action::ReadPath { path } => format!("read {}", plain(path)),
             Action::Net { host, .. } => format!("connect to {host}"),
         }
     }
@@ -138,5 +140,20 @@ impl Action {
     /// never as a glob; gh #757).
     pub fn suggested_pattern(&self) -> String {
         self.match_value()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Action;
+    use std::path::PathBuf;
+
+    // Verifies: gh #763 - a question shows a Windows path without its verbatim prefix.
+    #[test]
+    fn a_question_shows_a_plain_path() {
+        let action = Action::WritePath {
+            path: PathBuf::from(r"\\?\C:\x\y"),
+        };
+        assert_eq!(action.display(), r"write C:\x\y");
     }
 }

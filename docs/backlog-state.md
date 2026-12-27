@@ -581,3 +581,9 @@ to stop — a brief aimed at text rather than at the tree.
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
 | `list`, `glob` and `grep` run their blocking work on the blocking pool and stop promptly on the turn's cancel flag; `grep` checks between files and the walker every 64 entries; pipes, sockets and devices are skipped in the walk and refused by name by `read`, `write`, `edit`, `grep`, `fs_read` and `fs_write`; an unreadable folder or file is counted under the result, an unreadable starting folder still errors; `grep` skips files over 10 MB unless named in `path`; notes use one/many wording | done | `cancelling_a_turn_stops_a_running_grep`, `cancelling_a_walk_stops_it_at_the_next_check`, `grep_skips_a_named_pipe_instead_of_blocking`, `an_unreadable_directory_does_not_hide_matches_elsewhere`, `grep_skips_a_huge_file_unless_it_is_named`, `the_note_uses_the_right_number_for_each_kind` (`lca-regressions`/`lca-tools`) | — |
+
+## #763 — search and question paths without the Windows verbatim prefix (2026-12-27)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `grep` and `glob` show workspace-relative paths even when the project was opened through a link or on Windows carries a verbatim prefix; an outside folder keeps its plain full path without `\\?\`; permission questions show plain paths; approval matching and resolved paths are unchanged | done | `a_search_shows_paths_below_the_project`, `a_project_opened_through_a_link_shows_the_same_paths`, `a_question_shows_a_plain_path` (`lca-regressions`/`lca-permissions`), `lca_permissions::plain_path`, `paths::shown_prefix` | paths outside the project are not shortened to `~`; OS error text keeps its spelling |

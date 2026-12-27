@@ -210,6 +210,16 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **On Windows, and in a project opened through a link, `grep` and `glob` show
+  paths relative to the project again** (gh #763). `canonicalize` carries the
+  `\\?\` verbatim prefix, which used to defeat the workspace prefix and make
+  every result start with the full resolved path; search results and permission
+  questions now strip it (`lca_permissions::plain_path`), and a workspace opened
+  through a link resolves against the canonical workspace for display only.
+  Pinned by `a_search_shows_paths_below_the_project`,
+  `a_project_opened_through_a_link_shows_the_same_paths`, and
+  `a_question_shows_a_plain_path`; the read-back of a shown outside path stays
+  unchanged.
 - **`glob` and `grep` can be cancelled, do not hang on a named pipe, and no
   longer fail because of one unreadable folder** (gh #740). `list`, `glob` and
   `grep` run their blocking work off the turn's task and stop on the cancel

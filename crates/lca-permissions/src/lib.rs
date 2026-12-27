@@ -28,6 +28,7 @@ mod net_grants;
 #[allow(unsafe_code)]
 mod owner_only;
 mod path_text;
+pub use path_text::plain as plain_path;
 mod private_file;
 mod prompt;
 mod public_sites;
