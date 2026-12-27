@@ -682,7 +682,23 @@ mod live_mount_rows {
         assert!(http.notice().is_none(), "nothing to serve is silent");
 
         source.add(mount("webcontrol", "s1"));
-        let notice = http.reconcile().expect("reconcile starts the listener");
+        // Sibling test processes in the same workspace share the default
+        // 8080..8089 fallback range; retry briefly past a transient grab
+        // instead of failing the row on another process's listener.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let notice = loop {
+            if let Some(notice) = http.reconcile()
+                && notice.contains("http://127.0.0.1:")
+            {
+                break notice;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "reconcile starts the listener: {}",
+                http.notice().unwrap_or("no notice")
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
         assert!(notice.contains("http://127.0.0.1:"), "URL notice: {notice}");
         let listener = http.listener().expect("started");
         let addr = listener.bound().addr;
