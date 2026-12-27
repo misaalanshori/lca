@@ -20,6 +20,11 @@ pub struct LockEntry {
     /// `sha256:<hex>` of the component bytes; every later load uses it
     /// and never re-resolves a moving tag (FR-DIST-8).
     pub digest: String,
+    /// `sha256:<hex>` over the whole package: manifest, component digest and
+    /// resources (gh #727). `ext update` compares it. Empty in an entry
+    /// written by a version that did not record it.
+    #[serde(default)]
+    pub package_digest: String,
     /// What it was resolved from: an OCI reference, an HTTPS URL, a
     /// local path, or a `git+...` source (ADR-0010: same machinery,
     /// different string).

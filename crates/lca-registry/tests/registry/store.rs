@@ -603,3 +603,114 @@ fn an_install_leaves_no_staging_files() {
         "the previous version's component went with its directory"
     );
 }
+
+// Verifies: gh #727 - the package digest covers the manifest text, the
+// component digest, and every resource's path and bytes; resource order does
+// not change it.
+#[test]
+fn the_package_digest_covers_manifest_component_and_resources() {
+    let make = |manifest: &str, component: &[u8], resources: Vec<(String, Vec<u8>)>| {
+        lca_registry::Resolved {
+            manifest: manifest.to_string(),
+            component: component.to_vec(),
+            digest: lca_registry::Resolved::digest_of(component),
+            source: "https://example.invalid/word-count.zip".to_string(),
+            commit: String::new(),
+            resources,
+        }
+    };
+    let a = ("presets/a.toml".to_string(), b"a".to_vec());
+    let b = ("presets/b.toml".to_string(), b"b".to_vec());
+    let base = make(MANIFEST, &component(), vec![a.clone(), b.clone()]);
+    let digest = base.package_digest();
+    assert!(digest.starts_with("sha256:"));
+
+    let reordered = make(MANIFEST, &component(), vec![b.clone(), a.clone()]);
+    assert_eq!(
+        reordered.package_digest(),
+        digest,
+        "resource order is not part of the identity"
+    );
+
+    let manifest_changed = make(
+        &format!("{MANIFEST}\n# changed\n"),
+        &component(),
+        vec![a.clone(), b.clone()],
+    );
+    assert_ne!(
+        manifest_changed.package_digest(),
+        digest,
+        "a manifest-only change changes the package digest"
+    );
+    assert_eq!(
+        manifest_changed.digest, base.digest,
+        "the component digest stays what it is"
+    );
+
+    let component_changed = make(MANIFEST, b"other-bytes", vec![a.clone(), b.clone()]);
+    assert_ne!(
+        component_changed.package_digest(),
+        digest,
+        "a component change changes the package digest"
+    );
+
+    let resource_changed = make(
+        MANIFEST,
+        &component(),
+        vec![
+            a.clone(),
+            ("presets/b.toml".to_string(), b"changed".to_vec()),
+        ],
+    );
+    assert_ne!(
+        resource_changed.package_digest(),
+        digest,
+        "a resource-only change changes the package digest"
+    );
+
+    let added_resource = make(
+        MANIFEST,
+        &component(),
+        vec![a, b, ("presets/c.toml".to_string(), b"c".to_vec())],
+    );
+    assert_ne!(
+        added_resource.package_digest(),
+        digest,
+        "a new resource changes the package digest"
+    );
+}
+
+// Verifies: gh #727 - a lockfile written before `package_digest` existed still
+// loads (empty field), and its installed identity is computed from the files.
+#[test]
+fn a_lockfile_without_package_digests_still_loads() {
+    let t = tree("old-lockfile");
+    let installed = install(&t, MANIFEST_WITH_RESOURCES, &component());
+    let mut entry = serde_json::to_value(&installed).expect("entry json");
+    entry
+        .as_object_mut()
+        .expect("entry object")
+        .remove("package_digest");
+    std::fs::write(
+        t.lockfile_path(),
+        serde_json::json!({
+            "version": 1,
+            "extensions": { "word-count": entry }
+        })
+        .to_string(),
+    )
+    .expect("old lockfile");
+
+    let loaded = t
+        .entry("word-count")
+        .expect("load old lockfile")
+        .expect("installed");
+    assert!(loaded.package_digest.is_empty(), "absent field loads empty");
+    assert_eq!(loaded.digest, installed.digest);
+    assert_eq!(
+        t.installed_package_digest("word-count", &loaded)
+            .expect("computed from files"),
+        installed.package_digest,
+        "an old entry's identity is the one of the files on disk"
+    );
+}

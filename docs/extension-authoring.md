@@ -1895,6 +1895,9 @@ This directory is *only* read when it is genuinely project-local. Launching `lca
 
 ## What an update re-asks about
 
+A new `extension.toml` or a new file in `resources/` is enough for an
+update; the component may stay the same (gh #727).
+
 The user's approval covers your manifest's **declared authority**, and it is
 compared fact by fact after an update (gh #631). What counts as authority: a
 grant in `[capabilities]`, a kind in `resources`, an entry in `worlds`. What

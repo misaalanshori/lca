@@ -181,6 +181,26 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **`lca ext update` notices a manifest-only or resource-only release**
+  (gh #727). The lockfile now records a `package_digest` over the whole package
+  - manifest text, component digest and resources - beside the component
+  digest that names the loaded blob, and `ext update` compares it plus the
+  grant integrity. A new `extension.toml` or a changed file under `resources/`
+  installs even when the `.wasm` is unchanged, and a wider manifest reaches the
+  permission question; an old lockfile without the field compares the installed
+  files, so unchanged v0.7.0 extensions stay up to date. The update line names
+  the changed parts and both versions, a damaged tree is never "up to date",
+  and `ext info` prints the recorded `package:` line. Pinned by
+  `the_package_digest_covers_manifest_component_and_resources`,
+  `a_lockfile_without_package_digests_still_loads`,
+  `every_source_kind_sees_a_manifest_only_change`,
+  `an_update_that_changes_only_the_manifest_is_applied`,
+  `an_update_that_changes_only_a_resource_is_applied`,
+  `an_entry_without_a_package_digest_is_compared_by_its_files`,
+  `a_wider_manifest_asks_even_when_the_component_is_unchanged`, and
+  `a_damaged_tree_with_the_same_component_asks_again`; docs:
+  `docs/lca-srdd.md` (FR-DIST-7 annotation), ADR-0009 and ADR-0010
+  annotations, `docs/glossary.md`, `docs/extension-authoring.md`.
 - **A registry rebuild keeps the session's provider and model** (gh #725).
   Installing an extension from `/extensions` no longer moves the session back
   to the provider in the configuration file, and `/reload` keeps the provider

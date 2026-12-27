@@ -38,6 +38,8 @@ A custom archive format with its own extension, distinct from a plain zip. It wo
 
 Requiring OCI for every install, with local path as the only alternative. Smallest possible surface. It also means an author who does not want to run a registry, or a user on a network that blocks registry traffic but allows plain HTTPS, has no path at all. The additional source kind costs one resolver function and removes a real barrier.
 
+**Annotation 2026-12-27 (gh #727): "compares the resulting digest" means the digest of the whole package.** The lockfile's `package_digest` covers the manifest, component digest and resources, so an archive, OCI artifact, git repository or local path that changes only the manifest or a resource is seen as an update and reaches the consent check. An OCI artifact carries no resources, so its identity covers the manifest and component.
+
 ## Consequences
 
 `lca-registry` gains a second resolver alongside the OCI one. Both produce the same pair, verified bytes and a parsed manifest, so nothing downstream of resolution needs to know which kind supplied them.

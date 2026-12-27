@@ -8,7 +8,7 @@
 //! (ADR-0030), listing it, and toggling it per project. Nothing here writes a
 //! newly resolved component - that is `install.rs`.
 
-use lca_registry::InstallTree;
+use lca_registry::{InstallTree, LockEntry, Resolved};
 
 use super::install::{confirm, error_code, parse_manifest_strict, short_digest};
 
@@ -272,6 +272,80 @@ pub async fn update_all(tree: &InstallTree) -> i32 {
     update(tree, None, true, true).await
 }
 
+fn resources_match(installed: &[(String, Vec<u8>)], incoming: &[(String, Vec<u8>)]) -> bool {
+    let mut left: Vec<&(String, Vec<u8>)> = installed.iter().collect();
+    let mut right: Vec<&(String, Vec<u8>)> = incoming.iter().collect();
+    left.sort_by(|a, b| a.0.cmp(&b.0));
+    right.sort_by(|a, b| a.0.cmp(&b.0));
+    left.len() == right.len() && left.iter().zip(right.iter()).all(|(a, b)| a == b)
+}
+
+fn manifest_version(manifest: &str) -> String {
+    manifest
+        .parse::<toml::Value>()
+        .ok()
+        .and_then(|value| {
+            value
+                .get("version")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(|| "?".to_string())
+}
+
+/// The line naming which parts of the package changed (gh #727).
+fn describe_change(
+    tree: &InstallTree,
+    name: &str,
+    entry: &LockEntry,
+    installed_manifest: &str,
+    resolved: &Resolved,
+) -> String {
+    let component_changed = !resolved.component.is_empty() && resolved.digest != entry.digest;
+    let manifest_changed = resolved.manifest != installed_manifest;
+    let resources_changed = match tree.resources(name) {
+        Ok(installed) => !resources_match(&installed, &resolved.resources),
+        Err(_) => true,
+    };
+    let mut parts = Vec::new();
+    if component_changed {
+        parts.push("component");
+    }
+    if manifest_changed {
+        parts.push("manifest");
+    }
+    if resources_changed {
+        parts.push("resources");
+    }
+    if parts.is_empty() {
+        return format!("{name}: the installed files changed since the install");
+    }
+    let old = if entry.version.trim().is_empty() {
+        "?"
+    } else {
+        entry.version.trim()
+    };
+    let new = manifest_version(&resolved.manifest);
+    let versions = if new != old {
+        format!("{old} -> {new}")
+    } else {
+        format!("still {old}")
+    };
+    let mut list = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            if index + 1 == parts.len() {
+                list.push_str(" and ");
+            } else {
+                list.push_str(", ");
+            }
+        }
+        list.push_str(part);
+    }
+    format!("{name}: {list} changed ({versions})")
+}
+
 pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, yes: bool) -> i32 {
     let names: Vec<String> = if all {
         match tree.list() {
@@ -348,17 +422,29 @@ pub(super) async fn update(tree: &InstallTree, name: Option<String>, all: bool, 
                 continue;
             }
         }
-        if resolved.digest == entry.digest {
+        // A tree that no longer matches its approval is never "up to date"
+        // (gh #631, #727).
+        let installed_manifest = tree.manifest(&name).unwrap_or_default();
+        let intact = lca_registry::grant_hash(&installed_manifest)
+            .is_ok_and(|hash| hash == entry.grant_hash);
+        let same = tree
+            .installed_package_digest(&name, &entry)
+            .is_ok_and(|digest| digest == resolved.package_digest());
+        if same && intact {
             println!("{name}: up to date ({})", short_digest(&entry.digest));
             continue;
         }
+        println!(
+            "{}",
+            describe_change(tree, &name, &entry, &installed_manifest, &resolved)
+        );
         // The approval is the lockfile's recorded hash, never the on-disk
         // manifest's own (gh #631): comparing the manifest to itself always
         // agrees, which is how a torn install applied widened grants without
         // asking. `update_consent` reads the tree, checks it against the
         // recorded approval, and only then asks whether the new version adds a
         // fact (FR-DIST-7).
-        let approved = tree.manifest(&name).unwrap_or_default();
+        let approved = installed_manifest;
         match lca_registry::update_consent(&approved, &entry.grant_hash, &resolved.manifest) {
             Ok(lca_registry::Consent::Covered) => {
                 println!(
@@ -433,6 +519,9 @@ pub(super) fn info(tree: &InstallTree, query: &str) -> i32 {
                 println!("commit:   {}", entry.commit);
             }
             println!("digest:   {}", entry.digest);
+            if !entry.package_digest.is_empty() {
+                println!("package:  {}", entry.package_digest);
+            }
             println!("grants:   {}", entry.grant_hash);
             match lca_registry::consent_lines(&manifest) {
                 Ok(lines) if lines.is_empty() => println!("consent:  (no capabilities)"),

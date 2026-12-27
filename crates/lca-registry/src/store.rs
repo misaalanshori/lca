@@ -100,6 +100,7 @@ impl InstallTree {
         validate_extension_name(&name)?;
         let entry = LockEntry {
             digest: resolved.digest.clone(),
+            package_digest: resolved.package_digest(),
             source: resolved.source.clone(),
             commit: resolved.commit.clone(),
             grant_hash: grant_hash(&manifest)?,
@@ -262,6 +263,22 @@ impl InstallTree {
     pub fn manifest(&self, name: &str) -> Result<String, Error> {
         std::fs::read_to_string(self.manifest_path(name))
             .map_err(|err| Error::Io(format!("{}: {err}", self.manifest_path(name).display())))
+    }
+
+    /// Read an installed package's `resources/` bag, sorted by path.
+    pub fn resources(&self, name: &str) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        super::read_resource_dir(&self.root.join(name).join("resources"))
+    }
+
+    /// The identity of what is installed: the recorded one, or for an older
+    /// entry the one of the files on disk (gh #727).
+    pub fn installed_package_digest(&self, name: &str, entry: &LockEntry) -> Result<String, Error> {
+        if !entry.package_digest.is_empty() {
+            return Ok(entry.package_digest.clone());
+        }
+        let manifest = self.manifest(name)?;
+        let resources = self.resources(name)?;
+        Ok(super::package_digest(&manifest, &entry.digest, &resources))
     }
 
     /// Forget one extension: tree and lockfile record.

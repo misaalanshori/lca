@@ -1046,3 +1046,8 @@ mod revert_undoes_one_turn;
 // still exist; only a changed configuration or a removed provider moves them.
 #[path = "725-install-keeps-the-provider.rs"]
 mod install_keeps_the_provider;
+
+// Gh #727: `ext update` sees a changed manifest or resource behind an
+// unchanged component.
+#[path = "727-update-sees-manifest-changes.rs"]
+mod update_sees_manifest_changes;

@@ -177,3 +177,103 @@ fn a_torn_tree_asks_again_instead_of_trusting_itself() {
         "info names the disagreement: {out}"
     );
 }
+
+// Verifies: gh #727 - a manifest that widens access is an update and asks even
+// when the component bytes are unchanged; declining keeps both files, accepting
+// installs it and a second update says up to date.
+#[test]
+fn a_wider_manifest_asks_even_when_the_component_is_unchanged() {
+    let sandbox = sandbox("ext-update-727-wider");
+    let component = package(&sandbox, V1, b"same-component-bytes");
+    let install = sandbox.run_with_stdin(
+        None,
+        &["ext", "install", &component.to_string_lossy()],
+        "y\n",
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    let before = lockfile(&sandbox);
+
+    package(&sandbox, V2_WIDENED, b"same-component-bytes");
+    let declined = sandbox.run_with_stdin(None, &["ext", "update", "word-count"], "n\n");
+    let out = stdout(&declined);
+    assert!(
+        out.contains("manifest changed (1.0.0 -> 2.0.0)"),
+        "the output names the changed part and both versions: {out}"
+    );
+    assert!(
+        out.contains("asks for MORE than you approved"),
+        "a wider manifest reaches the permission question: {out}"
+    );
+    assert_eq!(installed_manifest(&sandbox), V1, "declining keeps v1");
+    assert_eq!(lockfile(&sandbox), before, "the lockfile is untouched");
+
+    let accepted = sandbox.run_with_stdin(None, &["ext", "update", "word-count"], "y\n");
+    let out = stdout(&accepted);
+    assert!(out.contains("updated word-count"), "{out}");
+    assert_eq!(installed_manifest(&sandbox), V2_WIDENED);
+    let after = lockfile(&sandbox);
+    assert_eq!(
+        after["extensions"]["word-count"]["digest"], before["extensions"]["word-count"]["digest"],
+        "the component digest is the same"
+    );
+    assert_ne!(
+        after["extensions"]["word-count"]["package_digest"],
+        before["extensions"]["word-count"]["package_digest"],
+        "the package digest changed with the manifest"
+    );
+
+    let info = sandbox.run(None, &["ext", "info", "word-count"]);
+    let out = stdout(&info);
+    assert!(
+        out.lines()
+            .any(|line| line.starts_with("package:  sha256:")),
+        "ext info prints the recorded package digest: {out}"
+    );
+
+    let again = sandbox.run_with_stdin(None, &["ext", "update", "word-count"], "y\n");
+    let out = stdout(&again);
+    assert!(
+        out.contains("up to date"),
+        "second update says up to date: {out}"
+    );
+    assert_eq!(installed_manifest(&sandbox), V2_WIDENED);
+}
+
+// Verifies: gh #727 - a damaged tree is not "up to date" even when the
+// component and the source are unchanged; the update asks again about a tree
+// that no longer matches its recorded approval.
+#[test]
+fn a_damaged_tree_with_the_same_component_asks_again() {
+    let sandbox = sandbox("ext-update-727-damaged");
+    let component = package(&sandbox, V1, b"same-component-bytes");
+    let install = sandbox.run_with_stdin(
+        None,
+        &["ext", "install", &component.to_string_lossy()],
+        "y\n",
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    std::fs::write(
+        sandbox.extensions_root().join("word-count/extension.toml"),
+        V3_WIDENED,
+    )
+    .expect("damage the manifest");
+
+    let output = sandbox.run_with_stdin(None, &["ext", "update", "word-count"], "n\n");
+    let out = stdout(&output);
+    assert!(
+        !out.contains("up to date"),
+        "a damaged tree is never up to date: {out}"
+    );
+    assert!(
+        out.contains("do not match what you approved"),
+        "the damaged tree asks again with its state named: {out}"
+    );
+    assert!(
+        out.contains("manifest changed"),
+        "the changed part is named: {out}"
+    );
+    assert!(
+        out.contains("kept the installed version"),
+        "declining keeps the tree: {out}"
+    );
+}

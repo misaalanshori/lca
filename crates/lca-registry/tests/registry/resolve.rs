@@ -6,7 +6,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 
-use super::support::{MANIFEST, component, mock_oci, mock_oci_pinned, mock_oci_two_layer};
+use super::support::{
+    MANIFEST, MANIFEST_COMMENTED, component, mock_oci, mock_oci_pinned, mock_oci_serving,
+    mock_oci_two_layer,
+};
 use lca_registry::{resolve, resolve_archive, resolve_local, resolve_oci};
 
 // Verifies: FR-DIST-5 - a local path install reads both files and
@@ -859,4 +862,142 @@ async fn the_refusal_names_every_ref_it_tried() {
         "the refusal stays actionable: {text}"
     );
     server.abort();
+}
+
+/// A loopback server handing out two archive bodies at `/v1.zip` and `/v2.zip`.
+async fn serve_two_archives(first: Vec<u8>, second: Vec<u8>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let first = first.clone();
+            let second = second.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let mut read = 0usize;
+                while read < buf.len() {
+                    match stream.read(&mut buf[read..]).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            read += n;
+                            if buf[..read].windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf[..read]);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                let body = if path == "/v1.zip" { first } else { second };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/zip\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+            });
+        }
+    });
+    addr.to_string()
+}
+
+// Verifies: gh #727 - every source kind sees a manifest-only change behind the
+// same component bytes: the component digest stays equal while the package
+// digest differs.
+#[tokio::test]
+async fn every_source_kind_sees_a_manifest_only_change() {
+    let wasm = b"same-wasm-bytes";
+
+    // Local path.
+    let dir = lca_testkit::scratch_path("lca-registry-727-sources");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("component.wasm"), wasm).expect("component");
+    std::fs::write(dir.join("extension.toml"), MANIFEST).expect("manifest v1");
+    let local_v1 = resolve_local(&dir.join("component.wasm"), None).expect("local v1");
+    std::fs::write(dir.join("extension.toml"), MANIFEST_COMMENTED).expect("manifest v2");
+    let local_v2 = resolve_local(&dir.join("component.wasm"), None).expect("local v2");
+    assert_eq!(local_v1.digest, local_v2.digest);
+    assert_ne!(local_v1.package_digest(), local_v2.package_digest());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Archive URL.
+    let archive_v1 = lca_registry::pack_archive(MANIFEST, wasm).expect("pack v1");
+    let archive_v2 = lca_registry::pack_archive(MANIFEST_COMMENTED, wasm).expect("pack v2");
+    let host = serve_two_archives(archive_v1, archive_v2).await;
+    let a1 = resolve_archive(&format!("http://{host}/v1.zip"))
+        .await
+        .expect("archive v1");
+    let a2 = resolve_archive(&format!("http://{host}/v2.zip"))
+        .await
+        .expect("archive v2");
+    assert_eq!(a1.digest, a2.digest);
+    assert_ne!(a1.package_digest(), a2.package_digest());
+
+    // OCI reference, from the fixture registry serving the same component.
+    let (reference_v1, server_v1) = mock_oci_serving(MANIFEST, false).await;
+    let o1 = resolve_oci(&format!("{reference_v1}:abi-0.4"))
+        .await
+        .expect("oci v1");
+    server_v1.abort();
+    let (reference_v2, server_v2) = mock_oci_serving(MANIFEST_COMMENTED, false).await;
+    let o2 = resolve_oci(&format!("{reference_v2}:abi-0.4"))
+        .await
+        .expect("oci v2");
+    server_v2.abort();
+    assert_eq!(o1.digest, o2.digest);
+    assert_ne!(o1.package_digest(), o2.package_digest());
+
+    // Local git repository: two commits, same component bytes, changed manifest.
+    if std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("skip git half: git is not installed");
+        return;
+    }
+    let repo_root = lca_testkit::scratch_path("lca-registry-727-git");
+    let _ = std::fs::remove_dir_all(&repo_root);
+    let repo = repo_root.join("repo");
+    std::fs::create_dir_all(&repo).expect("mkdir");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.join("extension.toml"), MANIFEST).expect("manifest v1");
+    std::fs::write(repo.join("word-count.wasm"), wasm).expect("component");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "v1"]);
+    let sha1 = git(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("extension.toml"), MANIFEST_COMMENTED).expect("manifest v2");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "v2"]);
+    let sha2 = git(&["rev-parse", "HEAD"]);
+    let g1 = lca_registry::resolve(&format!("git+{}#{sha1}", repo.display()), None)
+        .await
+        .expect("git v1");
+    let g2 = lca_registry::resolve(&format!("git+{}#{sha2}", repo.display()), None)
+        .await
+        .expect("git v2");
+    assert_eq!(g1.digest, g2.digest);
+    assert_ne!(g1.package_digest(), g2.package_digest());
+    let _ = std::fs::remove_dir_all(&repo_root);
 }

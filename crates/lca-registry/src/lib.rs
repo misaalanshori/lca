@@ -172,6 +172,30 @@ impl Resolved {
         }
         format!("sha256:{:x}", hasher.finalize())
     }
+
+    /// The identity of the whole package (gh #727): manifest text, component
+    /// and resources. `digest` stays what it is, the name a component is
+    /// loaded by.
+    pub fn package_digest(&self) -> String {
+        package_digest(&self.manifest, &self.digest, &self.resources)
+    }
+}
+
+/// The identity of a whole package (gh #727): the component digest plus the
+/// manifest and resources digest. For a package without a component `digest`
+/// already covers manifest and resources; the same formula applies.
+pub(crate) fn package_digest(
+    manifest: &str,
+    digest: &str,
+    resources: &[(String, Vec<u8>)],
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"lca-package-2\0");
+    hasher.update(digest.as_bytes());
+    hasher.update(b"\0");
+    // Length-prefixed and sorted already.
+    hasher.update(Resolved::digest_of_package(manifest, resources).as_bytes());
+    format!("sha256:{:x}", hasher.finalize())
 }
 
 /// Everything that can go wrong resolving or installing.
