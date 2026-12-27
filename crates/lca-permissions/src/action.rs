@@ -63,6 +63,10 @@ pub enum Action {
     Net {
         /// The exact host being added.
         host: String,
+        /// An extension's request to a public website. Only these are covered by
+        /// "all public sites". False for local hosts, for a provider's endpoint and
+        /// for a sign-in.
+        public_site: bool,
     },
 }
 
@@ -73,7 +77,7 @@ impl Action {
             Action::Shell { command, cwd } => format!("{command} (in {})", cwd.display()),
             Action::WritePath { path } => format!("write {}", path.display()),
             Action::ReadPath { path } => format!("read {}", path.display()),
-            Action::Net { host } => format!("connect to {host}"),
+            Action::Net { host, .. } => format!("connect to {host}"),
         }
     }
 
@@ -126,7 +130,7 @@ impl Action {
             Action::Shell { command, .. } => command.clone(),
             Action::WritePath { path } => path.display().to_string(),
             Action::ReadPath { path } => path.display().to_string(),
-            Action::Net { host } => host.clone(),
+            Action::Net { host, .. } => host.clone(),
         }
     }
 

@@ -333,6 +333,7 @@ mod deadline_tests {
     fn request() -> lca_permissions::Action {
         lca_permissions::Action::Net {
             host: "example.com".to_string(),
+            public_site: false,
         }
     }
 

@@ -360,6 +360,7 @@ fn a_deny_rule_added_during_the_question_beats_every_answer() {
             &sandbox.project(),
             &Action::Net {
                 host: "127.0.0.1".to_string(),
+                public_site: false,
             },
             None,
             &mut direct_prompt,

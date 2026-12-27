@@ -493,6 +493,7 @@ fn yolo_records_a_net_approval_in_the_net_group() {
     let mut prompt = Deny;
     let action = Action::Net {
         host: "api.example.com:443".to_string(),
+        public_site: false,
     };
     let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut prompt, None)
         .expect("authorize");

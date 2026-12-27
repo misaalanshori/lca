@@ -105,6 +105,7 @@ fn a_yolo_run_leaves_no_approvals() {
         },
         Action::Net {
             host: "yolo.example".to_string(),
+            public_site: false,
         },
     ];
     for action in &actions {

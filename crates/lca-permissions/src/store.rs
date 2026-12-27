@@ -459,7 +459,7 @@ impl GrantStore {
         match action {
             // The ad hoc `net` vocabulary is its own, host-shaped set
             // (ADR-0022); it never consults the shell/path wildcards.
-            Action::Net { host } => entry
+            Action::Net { host, .. } => entry
                 .net_patterns
                 .iter()
                 .filter_map(|pattern| parse_net_pattern(pattern).ok())

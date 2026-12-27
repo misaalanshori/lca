@@ -68,6 +68,7 @@ pub fn endpoint_consent(
 ) -> EndpointConsent {
     let action = Action::Net {
         host: host.to_string(),
+        public_site: false,
     };
     // Two fast checks under one short lock, then the flow: gh #630 keeps the
     // store's guard out of the human's way, so it is released before the prompt
@@ -141,7 +142,10 @@ pub fn attach_allow_hosts(
         guard
             .attach_session_net_pattern(cwd, host)
             .map_err(|err| err.to_string())?;
-        let action = Action::Net { host: host.clone() };
+        let action = Action::Net {
+            host: host.clone(),
+            public_site: false,
+        };
         // The `once` shape: allowed for this run, nothing persisted.
         record(store, session, &action, PermissionDecision::Once, None);
     }

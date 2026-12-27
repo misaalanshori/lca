@@ -22,6 +22,24 @@ pub(super) fn past(deadline: Option<std::time::Instant>) -> bool {
     deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
 }
 
+/// Whether a host names the local machine or local network: an address the
+/// canonical local ranges cover, `localhost`, or a name under `.localhost` /
+/// `.local`. Shared by the consent question's pattern and its `public_site`
+/// flag so a local host can never be treated as a public website (gh #777).
+fn is_local_name(host: &str) -> bool {
+    let lower = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    lower
+        .parse::<IpAddr>()
+        .map(is_local_address)
+        .unwrap_or(false)
+        || lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+}
+
 /// How one request may ask for consent: the two facts that travel together.
 ///
 /// `may_ask` is a property of the *call* (gh #302) and `deadline` is the caller's
@@ -321,14 +339,7 @@ impl Capabilities {
             // that, a loopback IdP reached as `http://[::1]:PORT` was refused
             // plain http even though `localhost` was granted (gh #418 Phase D,
             // found by the portable-host fallback in the two-host test).
-            let local_named = host
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse::<IpAddr>()
-                .map(is_local_address)
-                .unwrap_or(false)
-                || host == "localhost"
-                || host.ends_with(".local");
+            let local_named = is_local_name(&host);
             let adhoc_local = is_adhoc && local_named;
             if scheme != "https" && !adhoc_local {
                 return Err(self.refused(
@@ -509,8 +520,10 @@ impl Capabilities {
             return None;
         }
         let pattern = self.consent_pattern(host, port);
+        let public_site = !is_local_name(host) && host.contains('.');
         let action = Action::Net {
             host: pattern.clone(),
+            public_site,
         };
         // Gh #627: a guest on the TUI's own thread must not wait for a modal the
         // TUI is waiting for - the same gate the `ui-dialogs` import passes, now
@@ -557,13 +570,7 @@ impl Capabilities {
     /// port because the ad hoc local branch in the tier-1 rule matches
     /// on the host alone (FR-PERM-16's literal-address shape).
     fn consent_pattern(&self, host: &str, port: u16) -> String {
-        let local_named = host
-            .parse::<IpAddr>()
-            .map(is_local_address)
-            .unwrap_or(false)
-            || host == "localhost"
-            || host.ends_with(".local");
-        if local_named || port == 443 {
+        if is_local_name(host) || port == 443 {
             host.to_string()
         } else {
             format!("{host}:{port}")

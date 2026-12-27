@@ -309,7 +309,7 @@ pub fn authorize_until(
             let mut guard = lock(store);
             // A refusal that landed since phase 1 still wins.
             let denied = guard.rule_denied(project_dir, action);
-            if !denied && let Action::Net { host } = action {
+            if !denied && let Action::Net { host, .. } = action {
                 // The request path reads the granted hosts, so a host needs an
                 // entry. For this process only.
                 guard.attach_session_net_pattern(project_dir, host)?;
@@ -358,7 +358,7 @@ pub fn authorize_until(
         // A host answer is a session allowance (gh #31), for "trust folder" too. Not for the countdown:
         // nobody saw that question, so its caller carries the approval for the one request (gh #717).
         if decision != Decision::AutoOnce
-            && let Action::Net { host } = action
+            && let Action::Net { host, .. } = action
         {
             guard.attach_session_net_pattern(project_dir, host)?;
         }

@@ -578,6 +578,7 @@ fn an_always_net_approval_persists_as_an_adhoc_grant() {
     let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("store"));
     let action = Action::Net {
         host: "llm.example.com".to_string(),
+        public_site: false,
     };
 
     let outcome = lca_permissions::authorize(&store, &project, &action, None, &mut Always, None)
