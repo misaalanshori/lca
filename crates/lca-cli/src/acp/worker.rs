@@ -322,7 +322,7 @@ fn open_session(
             if yolo {
                 Decision::Always
             } else {
-                prompt_bridge.ask(&display)
+                prompt_bridge.ask(&display, false)
             }
         })
         .with_agent_config(move |cfg| {

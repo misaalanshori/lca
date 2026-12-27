@@ -302,7 +302,7 @@ pub struct Cli {
     #[arg(long = "models", value_name = "PATTERNS")]
     pub models: Option<String>,
     // gh #29 (QA-004): the friction path for a scripted run.
-    /// Allow an endpoint host for this run only, never persisted (repeatable).
+    /// Allow a host for this run only, or `public-sites` for all public websites (repeatable).
     #[arg(long = "allow-host", value_name = "HOST", value_parser = crate::net_consent::parse_allow_host)]
     pub allow_host: Vec<String>,
     #[command(subcommand)]

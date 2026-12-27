@@ -55,7 +55,12 @@ const TOOL_TIMEOUT_SECS: u64 = 120;
 
 /// The host's approval callback (gh #14): the action verbatim as the
 /// TUI modal would show it in, the host's verdict out - once, always,
-/// or deny, the same vocabulary the grant store persists.
+/// deny, or [`Decision::PublicSites`] (gh #777), the same vocabulary the
+/// grant store persists.
+///
+/// `Decision::PublicSites` counts only when the action is an extension's
+/// request to a public website; on any other question the permission layer
+/// treats it as a denial and stores nothing.
 pub type PermissionCallback = Arc<dyn Fn(String) -> Decision + Send + Sync>;
 
 /// One embedding session: handle, stream, and input in one value.

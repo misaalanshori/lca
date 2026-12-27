@@ -844,3 +844,55 @@ fn acp_stream_masks_live_output() {
     let (status, _) = client.finish();
     assert!(status.success(), "stderr: {}", client.stderr_text());
 }
+
+// Verifies: gh #777 - the fourth `allow_public_sites` option is offered only
+// for a public-site question; an ordinary shell question carries the three
+// original options. (The public-site option's id/name/kind is unit-pinned in
+// `acp/permission.rs`; here the real wire for a non-public question is checked.)
+#[test]
+fn the_option_is_offered_for_public_sites_only() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_tool_call("shell", r#"{"command":"echo $HOME"}"#)),
+        Reply::Sse(sse_text("done")),
+    ]));
+    let box_ = sandbox("acp-777-public-sites-option");
+    box_.approve_loopback_net(json!({}));
+    let mut client = AcpClient::spawn(&box_, &mock, &[]);
+    client.initialize();
+    let session_id = client.new_session(&box_);
+    let prompt = client.request(
+        "session/prompt",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": "ask once"}]
+        }),
+    );
+    let permission = client
+        .wait_for(|record| record.get("method") == Some(&json!("session/request_permission")));
+    let options = permission["params"]["options"]
+        .as_array()
+        .expect("options array");
+    let ids: Vec<&str> = options
+        .iter()
+        .filter_map(|option| option["optionId"].as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["allow-once", "allow-always", "reject-once"],
+        "a shell question has no allow_public_sites option: {permission}"
+    );
+    assert!(
+        !ids.contains(&"allow_public_sites"),
+        "no public-sites option for a non-public question"
+    );
+    client.write(&json!({
+        "jsonrpc": "2.0",
+        "id": permission["id"],
+        "result": {"outcome": {"outcome": "selected", "optionId": "reject-once"}}
+    }));
+    let done = client.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let (status, _) = client.finish();
+    assert!(status.success(), "stderr: {}", client.stderr_text());
+}

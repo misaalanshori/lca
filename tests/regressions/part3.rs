@@ -1059,3 +1059,7 @@ mod windows_update_runs;
 // Gh #745: every build offers only extensions that are published for it.
 #[path = "745-catalog-matches-what-is-published.rs"]
 mod catalog_matches_what_is_published;
+
+// Gh #777: allow all public sites with one answer, for this project or everywhere.
+#[path = "777-allow-all-public-sites.rs"]
+mod allow_all_public_sites;

@@ -389,3 +389,51 @@ fn a_role_preset_still_wins_under_a_yolo_parent() {
         "the reviewer refusal names the role:\n{log}"
     );
 }
+
+// Verifies: gh #777 / gh #663 - `--allow-host public-sites` reaches the
+// delegated worker with the other run-scoped flags.
+#[test]
+fn a_delegated_worker_inherits_allow_host_public_sites() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        delegate_reply("worker", "no public work needed"),
+        Reply::Sse(sse_text("child done")),
+        Reply::Sse(sse_text("parent done")),
+    ]));
+    let box_ = sandbox("delegate-policy-663-public-sites");
+    write_empty_grants(&box_);
+    let output = box_.run(
+        Some(&mock),
+        &[
+            "--allow-host",
+            "public-sites",
+            "--allow-host",
+            "127.0.0.1",
+            "--yolo",
+            "--tools",
+            "delegate",
+            "-p",
+            "delegate now",
+            "--mode",
+            "json",
+        ],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "public-sites parent stderr: {}",
+        stderr(&output)
+    );
+    let child = child_log(&box_.state_dir(), "You are a worker");
+    assert!(
+        child.contains("\"action\":\"connect to public-sites\"")
+            && child.contains("\"decision\":\"once\""),
+        "the worker inherited --allow-host public-sites: {child}"
+    );
+    let grants =
+        std::fs::read_to_string(box_.state_dir().join("grants.json")).expect("grants readable");
+    assert!(
+        !grants.contains("\"public-sites\""),
+        "the inherited flag saved nothing: {grants}"
+    );
+}

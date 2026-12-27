@@ -102,3 +102,80 @@ fn allow_host_passes_the_gate_records_once_and_persists_nothing() {
         "the second run stopped at the gate too"
     );
 }
+
+// Verifies: FR-PERM-32 (gh #777) - `--allow-host public-sites` is accepted,
+// recorded as one-run approval, and saves nothing to the grant store; a run
+// without it keeps only the persisted grants.
+#[test]
+fn the_flag_allows_public_sites_for_one_run() {
+    assert_eq!(
+        lca_cli::net_consent::parse_allow_host("public-sites"),
+        Ok("public-sites".to_string()),
+        "the flag parser accepts the word"
+    );
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_text("Hello from mock")),
+        Reply::Sse(sse_text("never")),
+    ]));
+    let box_ = sandbox("gh777-public-sites-flag");
+    // The loopback provider endpoint grant stays in the store; public-sites
+    // comes only from the flag.
+    box_.write_grants(true);
+    let output = box_.run(Some(&mock), &["--allow-host", "public-sites", "-p", "hi"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert!(
+        stdout(&output).contains("Hello from mock"),
+        "stdout: {}",
+        stdout(&output)
+    );
+    let log = find_session_log(&box_.state_dir()).expect("a session log");
+    let text = std::fs::read_to_string(log).expect("read log");
+    assert!(
+        text.contains("\"t\":\"permission\"")
+            && text.contains("\"action\":\"connect to public-sites\"")
+            && text.contains("\"decision\":\"once\""),
+        "the flag records a once-shaped permission answer: {text}"
+    );
+    let grants = std::fs::read_to_string(box_.state_dir().join("grants.json")).expect("grants");
+    assert!(
+        !grants.contains("\"public-sites\""),
+        "--allow-host public-sites writes no grant: {grants}"
+    );
+    let again = box_.run(Some(&mock), &["-p", "hi"]);
+    assert_eq!(
+        again.status.code(),
+        Some(0),
+        "the persisted loopback grant still works: {}",
+        stderr(&again)
+    );
+}
+
+// Verifies: FR-PERM-34 (gh #777) - a project's `.lca/config.toml` has no key
+// that can turn the choice on; the load refuses the unknown key by name.
+#[test]
+fn a_project_file_cannot_allow_public_sites() {
+    let box_ = sandbox("gh777-project-file");
+    box_.write_grants(true);
+    let project_config = box_.project().join(".lca").join("config.toml");
+    std::fs::create_dir_all(project_config.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&project_config, "permissions.public_sites = true\n").expect("write");
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("never"))]));
+    let output = box_.run(Some(&mock), &["-p", "hi"]);
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "a project file cannot switch public questions off"
+    );
+    let err = stderr(&output);
+    assert!(
+        err.contains("permissions.public_sites"),
+        "the refusal names the refused key: {err}"
+    );
+    assert_eq!(
+        mock.request_count(),
+        0,
+        "the run stops at the configuration refusal"
+    );
+}

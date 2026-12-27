@@ -21,6 +21,7 @@ use super::{Out, json_str};
 /// The option ids this server offers in `session/request_permission`.
 pub(crate) const ALLOW_ONCE: &str = "allow-once";
 pub(crate) const ALLOW_ALWAYS: &str = "allow-always";
+pub(crate) const ALLOW_PUBLIC_SITES: &str = "allow_public_sites";
 pub(crate) const REJECT_ONCE: &str = "reject-once";
 
 /// Process-wide request id mint: one id sequence across every session so a
@@ -78,7 +79,10 @@ impl PermissionBridge {
 
     /// Ask the client about one action and block until it answers, the turn is
     /// cancelled, or the connection closes. A closed bridge denies at once.
-    pub(crate) fn ask(&self, display: &str) -> Decision {
+    ///
+    /// Gh #777: a public-site question offers the fourth option
+    /// `allow_public_sites`; no option exists for "everywhere".
+    pub(crate) fn ask(&self, display: &str, public_site: bool) -> Decision {
         if self.closed.load(Ordering::SeqCst) {
             return Decision::Denied;
         }
@@ -90,14 +94,15 @@ impl PermissionBridge {
         });
         let session_id = lock(&self.session_id).clone();
         let request = format!(
-            r#"{{"jsonrpc":"2.0","id":{},"method":"session/request_permission","params":{{"sessionId":{},"toolCall":{{"toolCallId":{},"title":{},"kind":"other","status":"pending","rawInput":null}},"options":[{{"optionId":"{}","name":"Allow once","kind":"allow_once"}},{{"optionId":"{}","name":"Always allow this pattern","kind":"allow_always"}},{{"optionId":"{}","name":"Deny","kind":"reject_once"}}]}}}}"#,
+            r#"{{"jsonrpc":"2.0","id":{},"method":"session/request_permission","params":{{"sessionId":{},"toolCall":{{"toolCallId":{},"title":{},"kind":"other","status":"pending","rawInput":null}},"options":[{{"optionId":"{}","name":"Allow once","kind":"allow_once"}},{{"optionId":"{}","name":"Always allow this pattern","kind":"allow_always"}},{{"optionId":"{}","name":"Deny","kind":"reject_once"}}{}]}}}}"#,
             json_str(&id),
             json_str(&session_id),
             json_str(&id),
             json_str(display),
             ALLOW_ONCE,
             ALLOW_ALWAYS,
-            REJECT_ONCE
+            REJECT_ONCE,
+            options_extra(public_site)
         );
         self.out.line(request);
         let cancel = lock(&self.active_cancel).clone().unwrap_or_default();
@@ -144,10 +149,13 @@ impl PermissionBridge {
                 let decision = match option {
                     ALLOW_ONCE => Decision::Once,
                     ALLOW_ALWAYS => Decision::Always,
+                    ALLOW_PUBLIC_SITES => {
+                        Decision::PublicSites(lca_permissions::PublicSitesScope::Project)
+                    }
                     REJECT_ONCE => Decision::Denied,
                     other => {
                         return Err(format!(
-                            "unknown permission option `{other}`; expected one of `{ALLOW_ONCE}`, `{ALLOW_ALWAYS}`, `{REJECT_ONCE}`"
+                            "unknown permission option `{other}`; expected one of `{ALLOW_ONCE}`, `{ALLOW_ALWAYS}`, `{ALLOW_PUBLIC_SITES}`, `{REJECT_ONCE}`"
                         ));
                     }
                 };
@@ -205,16 +213,60 @@ impl BridgePrompt {
     }
 }
 
+/// The extra fourth option JSON for a public-site question (gh #777): a
+/// leading comma makes it append cleanly to the three-option list.
+fn options_extra(public_site: bool) -> String {
+    if public_site {
+        format!(
+            r#",{{"optionId":"{}","name":"Allow all public sites in this project","kind":"allow_always"}}"#,
+            ALLOW_PUBLIC_SITES
+        )
+    } else {
+        String::new()
+    }
+}
+
 impl PermissionPrompt for BridgePrompt {
     fn ask(&mut self, action: &Action) -> Decision {
         if self.yolo {
             Decision::Always
         } else {
-            self.bridge.ask(&action.display())
+            let public_site = matches!(
+                action,
+                Action::Net {
+                    public_site: true,
+                    ..
+                }
+            );
+            self.bridge.ask(&action.display(), public_site)
         }
     }
 
     fn review_proposals(&mut self, _diff: &ProposalDiff) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Verifies: gh #777 - the fourth option is offered only for a public-site
+    // question, with the documented id, name and kind; no option exists for
+    // "everywhere".
+    #[test]
+    fn the_option_is_offered_for_public_sites_only() {
+        let public = options_extra(true);
+        assert!(public.contains(ALLOW_PUBLIC_SITES), "{public}");
+        assert!(
+            public.contains("Allow all public sites in this project"),
+            "{public}"
+        );
+        assert!(public.contains("\"kind\":\"allow_always\""), "{public}");
+        assert!(!public.contains("everywhere") && !public.contains("Everywhere"));
+        assert!(
+            options_extra(false).is_empty(),
+            "other questions have three options"
+        );
     }
 }

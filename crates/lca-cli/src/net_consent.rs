@@ -231,6 +231,11 @@ fn host_from_base(
 /// grant store validates, so a bad pattern is a usage error (clap exits 2)
 /// rather than a surprise at request time.
 pub fn parse_allow_host(text: &str) -> Result<String, String> {
+    // Gh #777: the word is not a host pattern, it is the open-ended choice
+    // for this run only (`allow_public_sites`, session scope).
+    if text == lca_permissions::PUBLIC_SITES {
+        return Ok(text.to_string());
+    }
     lca_permissions::parse_net_pattern(text)
         .map(|_| text.to_string())
         .map_err(|err| err.to_string())
