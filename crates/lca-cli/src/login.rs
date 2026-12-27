@@ -291,6 +291,89 @@ impl LoginFlow {
         Step::Next(self.next_prompt())
     }
 
+    /// Start again at the secret fields, keeping every other answer.
+    ///
+    /// Used after a sign-in attempt fails (either the first try or the check
+    /// after an endpoint-host approval): the option is found among the offered
+    /// ones, its masked answers are removed and made pending again, and the
+    /// failure reason is shown above the first secret field with any repeated
+    /// secret hidden.
+    pub fn retry(
+        &mut self,
+        provider: &str,
+        choice: &str,
+        values: BTreeMap<String, String>,
+        why: &str,
+    ) -> LoginNext {
+        let found = self
+            .options
+            .iter()
+            .find(|(owner, option)| {
+                (provider.is_empty() || owner == provider) && option.id == choice
+            })
+            .or_else(|| {
+                if provider.is_empty() {
+                    self.options.iter().find(|(_, option)| option.id == choice)
+                } else {
+                    None
+                }
+            })
+            .map(|(owner, option)| (owner.clone(), option.clone()));
+        let Some((owner, option)) = found else {
+            self.pending = None;
+            return LoginNext::Message(why.to_string());
+        };
+        let target = if owner.is_empty() {
+            provider.to_string()
+        } else {
+            owner
+        };
+        let masked_fields: Vec<String> = option
+            .fields
+            .iter()
+            .filter(|field| field_prompt(field).1)
+            .cloned()
+            .collect();
+        if masked_fields.is_empty() {
+            self.pending = None;
+            return LoginNext::Message(why.to_string());
+        }
+        // Mask any secret answer repeated in the endpoint's message before the
+        // text is shown; longest first so a secret inside a longer one cannot
+        // leave a tail visible.
+        let mut secrets: Vec<String> = masked_fields
+            .iter()
+            .filter_map(|field| values.get(field))
+            .filter(|value| value.chars().count() >= 4)
+            .cloned()
+            .collect();
+        secrets.sort_by_key(|secret| std::cmp::Reverse(secret.chars().count()));
+        let mut shown = why.to_string();
+        for secret in &secrets {
+            shown = shown.replace(secret, "<hidden>");
+        }
+        let cut: String = shown.chars().take(300).collect();
+        let shown = lca_ui::sanitize_text(&cut);
+        let mut answers = values;
+        for field in &masked_fields {
+            answers.remove(field);
+        }
+        let (label, masked) = field_prompt(&masked_fields[0]);
+        self.pending = Some(Pending {
+            provider: target.clone(),
+            choice: option.id.clone(),
+            kind: option.kind.clone(),
+            fields: masked_fields,
+            answers,
+        });
+        LoginNext::AskAgain {
+            why: shown,
+            provider: target,
+            label,
+            masked,
+        }
+    }
+
     /// One value arrived from the prompt. Returns the next prompt, or the
     /// completed answers for the caller to submit.
     pub fn push(&mut self, _provider: &str, value: &str) -> Step {
@@ -1106,3 +1189,7 @@ mod identity_row_hint_tests {
         assert_eq!(options[0].hint, "keys.example.com", "the host is the hint");
     }
 }
+
+#[cfg(test)]
+#[path = "login_retry_tests.rs"]
+mod retry_tests;

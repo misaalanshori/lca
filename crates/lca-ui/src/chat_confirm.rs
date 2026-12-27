@@ -4,6 +4,7 @@
 
 use super::chat::Chat;
 use crate::state::Action;
+use crate::state::LoginNext;
 use crate::state::{CommandConfirm, GrantPrompt, SwitchPrompt};
 
 impl Chat {
@@ -12,11 +13,11 @@ impl Chat {
         let prompt = self.world.overlays.take::<GrantPrompt>()?;
         match key {
             Some("y" | "Y" | "enter") => {
-                let message = self.world.options.confirm_login_grant.as_ref().map_or_else(
-                    || "nothing was changed".to_string(),
+                let next = self.world.options.confirm_login_grant.as_ref().map_or_else(
+                    || LoginNext::Message("nothing was changed".to_string()),
                     |confirm| confirm(&prompt.provider, &prompt.host),
                 );
-                self.end_login_with(&crate::state::sanitize_block(&message));
+                self.apply_login_next(next);
             }
             Some("n" | "N" | "escape") => {
                 self.end_login_with(&format!("kept {} without the ad hoc grant", prompt.host));

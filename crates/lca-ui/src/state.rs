@@ -137,6 +137,17 @@ pub enum LoginNext {
         /// The consent text naming the host.
         prompt: String,
     },
+    /// The provider refused the sign-in: show why, and ask for the secret again.
+    AskAgain {
+        /// The reason shown above the field (and added to the trail).
+        why: String,
+        /// The provider the value belongs to.
+        provider: String,
+        /// The prompt to show, e.g. "API key (input hidden)".
+        label: String,
+        /// Render as asterisks (a secret) or as typed (a URL, a model id).
+        masked: bool,
+    },
     /// A background step is running (R4): the interface shows a
     /// cancellable waiting state and polls [`LoginPoll`] each frame, so a
     /// slow OAuth callback can never freeze the app. `label` names the

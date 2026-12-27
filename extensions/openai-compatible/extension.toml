@@ -1,5 +1,5 @@
 name = "openai-compatible"
-version = "1.0.0"
+version = "1.0.1"
 abi = "0.7"
 worlds = ["provider"]
 description = "Any OpenAI-compatible chat completions endpoint. Configurable base URL and key."

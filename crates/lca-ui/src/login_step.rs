@@ -74,6 +74,23 @@ pub fn apply_login_next(state: &mut UiState, next: LoginNext) -> Option<String> 
             });
             None
         }
+        LoginNext::AskAgain {
+            why,
+            provider,
+            label,
+            masked,
+        } => {
+            state
+                .login_history
+                .push(LoginHistoryEntry::Message(sanitize_block(&why)));
+            state.overlays.set(SecretPrompt {
+                provider,
+                label,
+                input: String::new(),
+                masked,
+            });
+            None
+        }
         LoginNext::Picker { options } => {
             if options.is_empty() {
                 Some("nothing to sign in to".to_string())

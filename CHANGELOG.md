@@ -210,6 +210,24 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **A failed sign-in after approving a provider's host now reports the error
+  and asks for the key again** (gh #742). `openai-compatible` checks the key
+  against `GET /models` at sign-in and treats a `401` as a refused key (its own
+  message, with the key removed from the credential store); `403`, other
+  failures and an unapproved host still sign in with the built-in list. The
+  endpoint-grant check runs on the background step, shows the failure above the
+  secret field with any repeated key hidden, preserves the other answers, and
+  stops saving on Esc or a failed write (naming the credential file). Pinned by
+  `a_rejected_key_after_the_host_was_approved_is_reported`,
+  `a_401_from_the_model_list_refuses_the_sign_in`,
+  `a_403_still_signs_in_with_the_built_in_list`,
+  `a_failed_check_asks_for_the_key_again`, `a_failed_save_names_the_file`,
+  `a_cancelled_check_saves_nothing`,
+  `the_reason_stands_above_the_field_that_asks_again`,
+  `an_approval_that_leads_to_a_check_keeps_the_trail`,
+  `a_retry_keeps_every_answer_but_the_secret`, and
+  `a_retry_without_a_secret_field_ends_with_the_reason`; docs:
+  `docs/providers/openai-compatible.md`, `docs/usage.md`.
 - **`read` no longer skips the middle of large files** (gh #739). A page is
   whole lines from the requested offset within both the 2,000-line and byte
   budgets, and its note names the last line actually shown and the next offset,

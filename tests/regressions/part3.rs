@@ -1072,3 +1072,6 @@ mod search_shows_relative_paths_763;
 // Gh #739: following the offsets `read` prints shows every line of a file once.
 #[path = "739-read-offsets-are-contiguous.rs"]
 mod read_offsets_are_contiguous;
+// Gh #742: a failed sign-in after a host approval reports its error and asks for the key again.
+#[path = "742-login-failure-after-consent-is-shown.rs"]
+mod login_failure_after_consent_is_shown;

@@ -19,7 +19,10 @@ here? Install first ([installation](installation.md)), then come back.
    extension's own credential namespace, never in the session log.
 3. If the endpoint is not covered by the extension's manifest, a
    consent prompt names the exact host and asks once; allowing it
-   persists an ad hoc grant for the project.
+   persists an ad hoc grant for the project. After the approval LCA
+   checks the sign-in against the endpoint's model list: a refused key
+   is reported with the endpoint's message and the key is asked for
+   again, keeping the base URL and model already entered (gh #742).
 4. **A multi-step login keeps its trail.** Each finished step stays on
    the modal above the next one, and a value you typed is shown as
    input (`> value`) rather than as prose — so if a step fails you can

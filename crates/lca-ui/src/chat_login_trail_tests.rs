@@ -17,6 +17,7 @@
 use super::*;
 use super::{chat, strip};
 use crate::state::SecretPrompt;
+use std::sync::Arc;
 
 /// A URL long enough to wrap several rows at 80 columns.
 fn sign_in_url() -> String {
@@ -570,5 +571,78 @@ fn a_multi_step_login_keeps_the_url_and_prior_answers_on_screen_through_completi
     assert!(
         transcript.contains("signed in ok"),
         "completion message shown: {transcript}"
+    );
+}
+
+// Verifies: gh #742 - a refusal reason stands above the field that asks for
+// the secret again.
+#[test]
+fn the_reason_stands_above_the_field_that_asks_again() {
+    let mut chat = chat();
+    chat.apply_login_next(LoginNext::AskAgain {
+        why: "endpoint may now reach api.example.test, but signing in failed: bad key".into(),
+        provider: "example".into(),
+        label: "API key (input hidden)".into(),
+        masked: true,
+    });
+    let modal = frame(&mut chat, 80, 24);
+    let flat = modal.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("signing in"), "the reason start is on screen");
+    let reason_at = flat
+        .find("failed: bad key")
+        .expect("the reason is on screen");
+    let field_at = flat
+        .find("API key (input hidden)")
+        .expect("the secret field is on screen");
+    assert!(
+        reason_at < field_at,
+        "the reason stands above the field that asks again:\n{modal}"
+    );
+}
+
+// Verifies: gh #742 - an approval that leads to a background check keeps the
+// trail that led to it when the check fails and the key is asked for again.
+#[test]
+fn an_approval_that_leads_to_a_check_keeps_the_trail() {
+    let mut chat = chat();
+    let url = sign_in_url();
+    waiting(&mut chat, &url);
+    ask_for_code(&mut chat, false);
+    for character in "https://api.example.test/v1".chars() {
+        chat.handle_key(&character.to_string());
+    }
+    chat.handle_key("\r");
+    chat.apply_login_next(LoginNext::Grant {
+        provider: "example".into(),
+        host: "api.example.test".into(),
+        prompt: "add it as an ad hoc grant?".into(),
+    });
+    chat.world.options.confirm_login_grant = Some(Arc::new(|_, host| LoginNext::Waiting {
+        label: format!("checking the sign-in at {host}… (esc cancels)"),
+    }));
+    chat.handle_key("y");
+    chat.apply_login_next(LoginNext::AskAgain {
+        why: "example may now reach api.example.test, but signing in failed: bad key".into(),
+        provider: "example".into(),
+        label: "API key (input hidden)".into(),
+        masked: true,
+    });
+    let modal = frame(&mut chat, 80, 32);
+    let flat = modal.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        modal.contains("accounts.example.test"),
+        "the original URL is still on the trail:\n{modal}"
+    );
+    assert!(
+        modal.contains("https://api.example.test/v1"),
+        "the endpoint answer is still on the trail:\n{modal}"
+    );
+    assert!(
+        flat.contains("signing in") && flat.contains("failed: bad key"),
+        "the failed check reason is shown:\n{modal}"
+    );
+    assert!(
+        modal.contains("API key (input hidden)"),
+        "and the key field is back:\n{modal}"
     );
 }

@@ -122,6 +122,8 @@ impl Default for Settings {
     }
 }
 
+mod discovery;
+pub use discovery::{DiscoveryError, discover_models, try_discover_models};
 /// Provider profiles: per-profile credentials, routing, and the labels
 /// the picker rows show (gh #31).
 pub mod models_override;
@@ -944,77 +946,6 @@ pub fn host_of(base_url: &str) -> String {
         .to_string()
 }
 
-/// D2: ask the endpoint for its model list, with each model's own context
-/// limit when the response carries one (gh #34). `None` on any failure - a
-/// wrong key, a down endpoint, or a host with no `net` grant yet (the ad
-/// hoc grant is offered *after* submit, so a first login often cannot
-/// reach the network here) - and the caller falls back to the preset's
-/// curated short list.
-/// Public because gh #294's guard drives the real discovery path against a
-/// loopback mock to prove the manifest's own grant is enough - a row that built
-/// its own request would not have caught the defect.
-pub fn discover_models(
-    cap: &dyn ProviderCap,
-    base_url: &str,
-    key: Option<&str>,
-) -> Option<Vec<(String, Option<u32>)>> {
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let mut headers = vec![("accept", "application/json")];
-    let auth = key.map(|key| format!("Bearer {key}"));
-    if let Some(auth) = &auth {
-        headers.push(("authorization", auth.as_str()));
-    }
-    // Gh #577: the guard goes on the line after the request, so the optional reads
-    // below (`.ok()?`) cannot leave the handle open when model discovery bails.
-    let handle = cap.net_request("GET", &url, &headers, None).ok()?;
-    let guard = lca_protocol::ResponseGuard::new(cap, handle);
-    let status = cap.net_response_status(guard.handle()).ok();
-    let mut body = Vec::new();
-    // One megabyte and one hundred chunks: discovery is a convenience, and
-    // a response that never ends must not pin the login flow.
-    for _ in 0..100 {
-        match cap.net_read_body(guard.handle(), 64 * 1024) {
-            Ok(Some(chunk)) => {
-                body.extend_from_slice(&chunk);
-                if body.len() > 1024 * 1024 {
-                    break;
-                }
-            }
-            _ => break,
-        }
-    }
-    guard.close();
-    if !matches!(status, Some(200..=299)) {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&body).ok()?;
-    let mut found: Vec<(String, Option<u32>)> = json
-        .get("data")?
-        .as_array()?
-        .iter()
-        .filter_map(|entry| {
-            let model = entry.get("id")?.as_str()?.to_string();
-            // The one limit field an OpenAI-shaped `GET /models` actually
-            // carries: OpenRouter's answer reads `context_length`
-            // (`openai/gpt-4o` -> 128000, checked live 2026-10-03, and
-            // matching the catalog below), which is the field pi's own
-            // catalog generator reads. The endpoint gh #34 reports
-            // against sends no limit at all - id/object/created/owned_by
-            // only - so absence is the normal case and reads as "no
-            // window", never as a guess (gh #34's ground-truth rule).
-            let window = entry
-                .get("context_length")
-                .and_then(|value| value.as_u64())
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|value| *value > 0);
-            Some((model, window))
-        })
-        .collect();
-    found.sort_by(|left, right| left.0.cmp(&right.0));
-    found.dedup_by(|left, right| left.0 == right.0);
-    (!found.is_empty()).then_some(found)
-}
-
 /// Consume one login answer (ADR-0033): store the secret in the extension's
 /// own credentials namespace, return opaque settings for the host.
 pub fn login_submit(
@@ -1039,6 +970,19 @@ pub fn login_submit(
     } else {
         Some(answer.choice.clone())
     };
+    let discovery = match try_discover_models(cap, &base_url, answer.value("api-key")) {
+        Ok(models) => Some(models),
+        Err(DiscoveryError::KeyRefused(message)) => {
+            if let Some(refused) = answer.value("api-key") {
+                let stored = profiles::credential_key(&profile, profiles::API_KEY_FIELD);
+                if cap.credentials_get(&stored).as_deref() == Some(refused) {
+                    let _ = cap.credentials_delete(&stored);
+                }
+            }
+            return Err(format!("{base_url} refused the key: {message}"));
+        }
+        Err(DiscoveryError::Unavailable) => None,
+    };
     if let Some(key) = answer.value("api-key")
         && !key.is_empty()
     {
@@ -1059,18 +1003,17 @@ pub fn login_submit(
     // and never interprets it; each entry carries its profile id and, when
     // the endpoint reported one, its window (`id@profile=window`, which
     // parses exactly as `id=window` did - gh #34, gh #31).
-    let discovered =
-        discover_models(cap, &base_url, answer.value("api-key")).unwrap_or_else(|| {
-            preset
-                .map(|preset| {
-                    preset
-                        .models
-                        .iter()
-                        .map(|model| (model.clone(), None))
-                        .collect()
-                })
-                .unwrap_or_default()
-        });
+    let discovered = discovery.unwrap_or_else(|| {
+        preset
+            .map(|preset| {
+                preset
+                    .models
+                    .iter()
+                    .map(|model| (model.clone(), None))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
     // Merge into the list already stored, so logging into a second
     // service keeps the first one's models instead of replacing them.
     let mut entries = profiles::model_entries(&cap.credentials_get("models").unwrap_or_default());
@@ -1128,7 +1071,7 @@ fn with_retry_after(message: String, retry_after: Option<&str>) -> String {
     }
 }
 
-fn error_message(body: &str, status: u16) -> String {
+pub(crate) fn error_message(body: &str, status: u16) -> String {
     let text = body.trim();
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(text) {
         for pointer in ["/error/message", "/error", "/message", "/detail", "/type"] {

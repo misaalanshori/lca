@@ -310,7 +310,14 @@ impl Ui {
         let mut settings =
             match lca_core::drive_blocking(async move { handle.login_submit(answer).await }) {
                 Ok(settings) => settings,
-                Err(err) => return LoginNext::Message(format!("could not sign in: {err}")),
+                Err(err) => {
+                    let why = format!(
+                        "could not sign in: {}",
+                        super::login_grant::dispatch_error_text(err)
+                    );
+                    let mut flow = self.flow.lock().unwrap_or_else(|p| p.into_inner());
+                    return flow.retry(&target, &choice, values, &why);
+                }
             };
         // E5: the footer names the preset (`opencode-go`), not the extension.
         // A `custom`-kind option has no preset, so the extension name
@@ -830,22 +837,6 @@ impl Ui {
         }
     }
 
-    /// Persists an ad hoc `net` grant the user approved at login.
-    pub(super) fn login_confirm(self: &Arc<Self>) -> lca_ui::LoginConfirm {
-        let ui = self.clone();
-        Arc::new(move |provider: &str, host: &str| -> String {
-            match crate::store_ad_hoc_grant(&ui.grants, &ui.cwd, host) {
-                Ok(()) => {
-                    // The endpoint is reachable now; discover the model list
-                    // the submit's pre-grant attempt could not fetch (#4).
-                    ui.refresh_models_after_grant(provider);
-                    format!("{provider} may now reach {host}")
-                }
-                Err(err) => format!("could not store the ad hoc grant: {err}"),
-            }
-        })
-    }
-
     /// Take pending consent rows for the model picker (gh #31 review).
     /// Login-adjacent: the endpoint consent's second step runs through
     /// the login grant flow, so the picker helper lives here.
@@ -855,46 +846,6 @@ impl Ui {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take()
             .unwrap_or_default()
-    }
-
-    /// Re-run the login's model discovery now that the endpoint's ad-hoc
-    /// grant is stored, persist the discovered list, and hand it to the live
-    /// settings cell so `/model` sees it without a restart. Best-effort: a
-    /// failure leaves the configured model as the only choice, as before.
-    fn refresh_models_after_grant(&self, provider: &str) {
-        let answer = self
-            .login_answer
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take();
-        let Some((target, choice, values)) = answer else {
-            return;
-        };
-        if target != provider {
-            return;
-        }
-        let Some(handle) = self.registry().provider(provider).cloned() else {
-            return;
-        };
-        let answer = lca_protocol::LoginAnswer { choice, values };
-        let Ok(settings) =
-            lca_core::drive_blocking(async move { handle.login_submit(answer).await })
-        else {
-            return;
-        };
-        for (key, value) in &settings {
-            let _ = crate::store_provider_secret(
-                &self.data,
-                &self.cwd,
-                &target,
-                key,
-                value,
-                &self.grants,
-            );
-        }
-        let mut cell = self.settings_cell.lock().unwrap_or_else(|p| p.into_inner());
-        cell.clear();
-        cell.extend(settings);
     }
 }
 

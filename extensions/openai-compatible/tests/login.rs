@@ -308,13 +308,58 @@ mod discovery {
         );
     }
 
-    // A live but wrong answer (401, or a body that is not the expected
-    // shape) is a fall-back, never a panic and never a bogus list.
+    // Verifies: gh #742 - a 401 from the model list refuses the sign-in with
+    // the endpoint's own message and does not leave the refused key stored.
+    #[test]
+    fn a_401_from_the_model_list_refuses_the_sign_in() {
+        let cap = cap_with(Some((
+            401,
+            br#"{"error":{"message":"bad key sk-test-12345"}}"#.to_vec(),
+        )));
+        let answer = LoginAnswer {
+            choice: "openrouter".to_string(),
+            values: [("api-key".to_string(), "sk-test-12345".to_string())]
+                .into_iter()
+                .collect(),
+        };
+        cap.credentials_set("profile.openrouter.api_key", "sk-test-12345")
+            .expect("seed old key");
+        let err = login_submit(&cap, &answer).expect_err("401 refuses the key");
+        assert!(
+            err.contains("https://openrouter.ai/api/v1 refused the key: bad key sk-test-12345"),
+            "{err}"
+        );
+        assert!(
+            cap.credentials_get("profile.openrouter.api_key").is_none(),
+            "the refused key is not left stored"
+        );
+    }
+
+    // Verifies: gh #742 - a 403 says the key may not list models, not that the
+    // key is wrong: sign-in still succeeds.
+    #[test]
+    fn a_403_still_signs_in_with_the_built_in_list() {
+        let cap = cap_with(Some((
+            403,
+            br#"{"error":{"message":"model list forbidden"}}"#.to_vec(),
+        )));
+        let settings = login_submit(&cap, &answer()).expect("403 still signs in");
+        assert_eq!(
+            setting(&settings, "profile.openrouter.base_url"),
+            Some("https://openrouter.ai/api/v1")
+        );
+        assert_eq!(
+            cap.credentials_get("profile.openrouter.api_key").as_deref(),
+            Some("sk-x")
+        );
+    }
+
+    // A live but wrong answer (a body that is not the expected shape) is a
+    // fall-back, never a panic and never a bogus list.
     #[test]
     fn login_submit_treats_an_unexpected_answer_as_no_discovery() {
         for body in [
-            (401u16, br#"{"error":{"message":"bad key"}}"#.to_vec()),
-            (200, br#"{"not":"a model list"}"#.to_vec()),
+            (200u16, br#"{"not":"a model list"}"#.to_vec()),
             (200, br#"{"data":[]}"#.to_vec()),
         ] {
             let cap = cap_with(Some(body));

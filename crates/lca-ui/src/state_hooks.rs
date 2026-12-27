@@ -70,8 +70,9 @@ pub type LoginPick = Arc<dyn Fn(&str, &str) -> LoginNext + Send + Sync>;
 pub type LoginComplete = Arc<dyn Fn(&str, &str) -> LoginNext + Send + Sync>;
 
 /// Persist an ad hoc `net` grant the user approved at login; returns the
-/// message to show.
-pub type LoginConfirm = Arc<dyn Fn(&str, &str) -> String + Send + Sync>;
+/// next login step (a message, or a background check after which the secret
+/// may be asked for again).
+pub type LoginConfirm = Arc<dyn Fn(&str, &str) -> LoginNext + Send + Sync>;
 
 /// Switch this session to a freshly signed-in provider; returns the
 /// message to show.
