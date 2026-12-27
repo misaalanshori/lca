@@ -163,9 +163,37 @@ fn byte_window_tail(content: &str, budget: usize) -> String {
     content[content.ceil_char_boundary(start)..].to_string()
 }
 
+/// The last line of a page that starts at line `offset`: whole lines only, at most
+/// `max_lines` of them and `max_bytes` of numbered text (gh #739). `offset - 1` when
+/// not even the first line fits. `offset` is 1-based and inside `lines`.
+pub(crate) fn page_end(
+    lines: &[&str],
+    offset: usize,
+    wanted_end: usize,
+    max_bytes: usize,
+    max_lines: usize,
+) -> usize {
+    let mut used = 0usize;
+    let mut end = offset - 1;
+    for (index, line) in lines[offset - 1..wanted_end]
+        .iter()
+        .take(max_lines)
+        .enumerate()
+    {
+        let number = offset + index;
+        // `numbered_window` writes the number at least six wide, a tab, the line, a newline.
+        used += number.to_string().len().max(6) + 1 + line.len() + 1;
+        if used > max_bytes {
+            break;
+        }
+        end = number;
+    }
+    end
+}
+
 #[cfg(test)]
 mod tests {
-    use super::truncate_head_tail;
+    use super::{page_end, truncate_head_tail};
 
     /// The gh #321 shape: two 100 KiB lines against a 10 KiB budget used to
     /// emit both lines whole.
@@ -199,5 +227,36 @@ mod tests {
             assert!(out.len() <= max);
             assert!(!out.contains('\u{fffd}'));
         }
+    }
+
+    // Verifies: gh #739 - a page's byte cost is exactly what `numbered_window`
+    // writes, including when the line number grows past six digits.
+    #[test]
+    fn a_page_costs_what_the_numbered_window_writes() {
+        let lines = vec!["abcd"; 8];
+        // One line costs 6 + 1 + 4 + 1 = 12 bytes.
+        let end = page_end(&lines, 1, 8, 12, 10);
+        assert_eq!(end, 1, "one line fits 12 bytes");
+        assert_eq!(crate::numbered_window(&lines, 1, end).len(), 12);
+        let end = page_end(&lines, 1, 8, 24, 10);
+        assert_eq!(end, 2, "two lines fit 24 bytes");
+        assert_eq!(crate::numbered_window(&lines, 1, end).len(), 24);
+
+        let wide: Vec<&str> = vec![""; 1_000_001];
+        // Line 999_999 costs 6 + 1 + 0 + 1 = 8 bytes; line 1_000_000 costs 9.
+        assert_eq!(page_end(&wide, 999_999, 1_000_001, 8, 10), 999_999);
+        assert_eq!(page_end(&wide, 999_999, 1_000_001, 17, 10), 1_000_000);
+        assert_eq!(page_end(&wide, 1_000_000, 1_000_001, 9, 10), 1_000_000);
+        assert_eq!(page_end(&wide, 1_000_000, 1_000_001, 8, 10), 999_999);
+    }
+
+    // Verifies: gh #739 - whichever budget is reached first ends the page.
+    #[test]
+    fn a_page_stops_at_whichever_limit_comes_first() {
+        let lines = vec!["abcd"; 10];
+        assert_eq!(page_end(&lines, 1, 10, 10_000, 3), 3, "line budget");
+        assert_eq!(page_end(&lines, 1, 10, 12, 10), 1, "byte budget");
+        assert_eq!(page_end(&lines, 1, 10, 0, 10), 0, "nothing fits");
+        assert_eq!(page_end(&lines, 4, 6, 10_000, 10), 6, "wanted end");
     }
 }

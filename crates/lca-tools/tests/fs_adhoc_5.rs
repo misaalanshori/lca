@@ -318,3 +318,37 @@ fn a_read_write_attachment_marks_the_engine_as_mutating() {
     );
     let _ = std::fs::remove_dir_all(&h.root);
 }
+
+// Verifies: gh #740 - the fs capability refuses a named pipe by name instead
+// of blocking on it, for both read and write.
+#[cfg(unix)]
+#[test]
+fn fs_refuses_a_named_pipe_instead_of_blocking() {
+    let h = harness("pipe", empty_fs_declared());
+    let attached = h.root.join("attached");
+    std::fs::create_dir_all(&attached).expect("mkdir");
+    let status = std::process::Command::new("mkfifo")
+        .arg(attached.join("queue"))
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo created the pipe");
+    grant_dir(&h, "docs", &attached, FsMode::ReadWrite);
+
+    let read = h
+        .cap
+        .fs_read("docs", "queue")
+        .expect_err("read of a pipe is refused");
+    assert!(
+        matches!(&read, CapabilityError::Io(text) if text == "it is a named pipe, not a regular file"),
+        "{read:?}"
+    );
+    let write = h
+        .cap
+        .fs_write("docs", "queue", b"x")
+        .expect_err("write of a pipe is refused");
+    assert!(
+        matches!(&write, CapabilityError::Io(text) if text == "it is a named pipe, not a regular file"),
+        "{write:?}"
+    );
+    let _ = std::fs::remove_dir_all(&h.root);
+}

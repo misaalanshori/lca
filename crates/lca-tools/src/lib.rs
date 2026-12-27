@@ -572,57 +572,48 @@ impl ToolExecutor {
             .get("limit")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize);
-        let end = match limit {
-            Some(limit) => (offset.saturating_sub(1)).saturating_add(limit).min(total),
-            None => total,
-        };
-        // #39: pi's line budget rides on top of the byte budget,
-        // whichever hits first. A user `limit` smaller than both keeps
-        // its own continuation note below, unchanged.
-        let line_capped_end = (offset.saturating_sub(1))
-            .saturating_add(READ_MAX_LINES)
-            .min(total);
-        let line_capped = line_capped_end < end;
-        // The spill holds the whole requested window: the line budget
-        // cuts the display, never the recoverable record.
-        let wanted_end = end;
-        let end = end.min(line_capped_end);
-        // #39: pi's first-line advice. One line over the whole budget is
-        // not content to truncate; point at the shell instead.
-        if lines[offset - 1].len() > self.result_limit_bytes {
-            let size = format_bytes(lines[offset - 1].len());
-            let limit = format_bytes(self.result_limit_bytes);
-            let out = format!(
-                "[Line {offset} is {size}, exceeds {limit} limit. Use shell: sed -n '{offset}p' {path} | head -c {limit}]"
+        if limit == Some(0) {
+            return ToolResult::error(call.call_id.clone(), "limit must be at least 1");
+        }
+        let wanted_end = limit.map_or(total, |limit| (offset - 1).saturating_add(limit).min(total));
+        let budget = self.result_limit_bytes;
+        let end = truncate::page_end(&lines, offset, wanted_end, budget, READ_MAX_LINES);
+        // The spill holds the whole requested window: the page cuts the
+        // display, never the recoverable record.
+        let window = numbered_window(&lines, offset, wanted_end);
+        if end < offset {
+            // #39: one line over the whole budget is not content to cut.
+            let mut out = format!(
+                "[Line {offset} is {}, exceeds {} limit. Use shell: sed -n '{offset}p' {path} | head -c {budget}]",
+                format_bytes(lines[offset - 1].len()),
+                format_bytes(budget),
             );
+            if offset < total {
+                out.push_str(&format!(
+                    "\n[Use offset={} to continue after it.]",
+                    offset + 1
+                ));
+            }
             return self.spilled(
                 &call.call_id,
-                &numbered_window(&lines, offset, wanted_end),
+                &window,
                 out,
                 true,
                 ToolResultStatus::Ok,
                 None,
             );
         }
-        let numbered = numbered_window(&lines, offset, end);
-        let (content, byte_truncated) =
-            truncate::truncate_head_tail(&numbered, self.result_limit_bytes, READ_MAX_LINES, None);
-        let mut out = content;
-        let truncated = line_capped || byte_truncated;
-        if line_capped {
-            let shown_lines = out.lines().count();
-            let last = (offset.saturating_sub(1)).saturating_add(shown_lines);
+        let truncated = end < wanted_end;
+        let mut out = numbered_window(&lines, offset, end);
+        if truncated {
+            let reason = if end + 1 - offset == READ_MAX_LINES {
+                format!("{READ_MAX_LINES}-line")
+            } else {
+                format_bytes(budget)
+            };
             out.push_str(&format!(
-                "\n[Showing lines {offset}-{last} of {total} ({READ_MAX_LINES}-line limit). Use offset={} to continue.]",
-                last + 1
-            ));
-        } else if byte_truncated {
-            let shown_lines = out.lines().count();
-            let last = (offset.saturating_sub(1)).saturating_add(shown_lines);
-            out.push_str(&format!(
-                "\n[Showing lines {offset}-{last} of {total} ({} limit). Use offset={} to continue.]",
-                format_bytes(self.result_limit_bytes),
-                last + 1
+                "\n[Showing lines {offset}-{end} of {total} ({reason} limit). Use offset={} to continue.]",
+                end + 1
             ));
         } else if end < total {
             out.push_str(&format!(
@@ -637,7 +628,7 @@ impl ToolExecutor {
         self.freshness.observe(&target, &bytes);
         self.spilled(
             &call.call_id,
-            &numbered_window(&lines, offset, wanted_end),
+            &window,
             out,
             truncated,
             ToolResultStatus::Ok,

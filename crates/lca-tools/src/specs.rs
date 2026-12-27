@@ -57,7 +57,7 @@ impl ToolExecutor {
                 serde_json::json!({
                     "path": {"type": "string", "description": "File to read, relative to the workspace or absolute"},
                     "offset": {"type": "integer", "description": "1-indexed line to start at"},
-                    "limit": {"type": "integer", "description": "Maximum number of lines"},
+                    "limit": {"type": "integer", "description": "Maximum number of lines (at least 1)"},
                 }),
                 &["path"],
             ),

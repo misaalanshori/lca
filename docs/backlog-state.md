@@ -587,3 +587,9 @@ to stop — a brief aimed at text rather than at the tree.
 | behaviour | state | evidence | what is left |
 |---|---|---|---|
 | `grep` and `glob` show workspace-relative paths even when the project was opened through a link or on Windows carries a verbatim prefix; an outside folder keeps its plain full path without `\\?\`; permission questions show plain paths; approval matching and resolved paths are unchanged | done | `a_search_shows_paths_below_the_project`, `a_project_opened_through_a_link_shows_the_same_paths`, `a_question_shows_a_plain_path` (`lca-regressions`/`lca-permissions`), `lca_permissions::plain_path`, `paths::shown_prefix` | paths outside the project are not shortened to `~`; OS error text keeps its spelling |
+
+## #739 — `read` offsets are contiguous (2026-12-27)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| `read` pages whole lines from the requested offset within both the 2,000-line and byte budgets, names the last line shown and the next offset, and following the notes reads a 5,000-line file once in nine calls; any mix of lengths, CRLF, final newline and limits visits every line once; a line over budget is named with a working numeric `head -c` and the offset after it; `limit: 0` is an error; command output keeps head+tail | done | `following_the_continue_offset_reads_every_line_of_a_large_file`, `every_line_is_shown_once_for_any_mix_of_lengths`, `a_line_over_the_limit_is_named_and_the_next_one_follows`, `a_limit_of_zero_is_an_error`, `a_page_costs_what_the_numbered_window_writes`, `a_page_stops_at_whichever_limit_comes_first` (`lca-regressions`/`lca-tools`), existing `gh39_*`, `read_truncates_over_the_limit_and_marks_it` and regression 321 rows stay green | showing part of an over-limit line, and reading only the needed part of a large file from disk, remain out of scope |

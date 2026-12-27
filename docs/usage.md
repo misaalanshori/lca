@@ -205,6 +205,17 @@ opened through a link; `list` shows names as given. Searches still follow
 `#759`'s read rules: a deny rule hides an entry and a credential file that needs
 approval is skipped and named under the result.
 
+## Reading large files
+
+`read` returns at most 2,000 lines or the result size limit, whichever comes
+first, starting at the requested `offset` (or the file's start). A page keeps
+whole lines from the beginning of the window, and its note names the last line
+shown and the next `offset` to use, so following the notes visits every line of
+a file exactly once. A single line larger than the whole limit is named
+instead of shown, with a `shell` `sed`/`head -c` command that prints its first
+bytes and the offset to continue after it. `limit` accepts a positive number;
+`limit: 0` is refused.
+
 ## Run a batch of tool calls
 
 The optional `batch` extension lets the model run several tool calls in one

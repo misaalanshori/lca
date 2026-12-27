@@ -1069,3 +1069,6 @@ mod search_is_interruptible;
 // Gh #763: a search shows paths below the project, however it was opened.
 #[path = "763-search-shows-relative-paths.rs"]
 mod search_shows_relative_paths_763;
+// Gh #739: following the offsets `read` prints shows every line of a file once.
+#[path = "739-read-offsets-are-contiguous.rs"]
+mod read_offsets_are_contiguous;

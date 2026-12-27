@@ -210,6 +210,18 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **`read` no longer skips the middle of large files** (gh #739). A page is
+  whole lines from the requested offset within both the 2,000-line and byte
+  budgets, and its note names the last line actually shown and the next offset,
+  so following the notes visits every line once. A single line over the whole
+  budget is named with a `shell` command whose `head -c` takes the numeric
+  budget, followed by the offset after it; `limit: 0` is now an error. Pinned
+  by `following_the_continue_offset_reads_every_line_of_a_large_file`,
+  `every_line_is_shown_once_for_any_mix_of_lengths`,
+  `a_line_over_the_limit_is_named_and_the_next_one_follows`,
+  `a_limit_of_zero_is_an_error`,
+  `a_page_costs_what_the_numbered_window_writes`, and
+  `a_page_stops_at_whichever_limit_comes_first`.
 - **On Windows, and in a project opened through a link, `grep` and `glob` show
   paths relative to the project again** (gh #763). `canonicalize` carries the
   `\\?\` verbatim prefix, which used to defeat the workspace prefix and make
