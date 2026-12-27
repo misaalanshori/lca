@@ -188,6 +188,23 @@ LCA does not ask before every tool call. Watch the transcript,
 review diffs, and keep credentials out of the room (see
 [Security](security.md)).
 
+## Search tools
+
+The model searches the workspace with `list`, `glob` and `grep`. `Esc`/`Ctrl+C`
+cancels a running search along with the rest of the turn; the search runs off
+the turn's own task, so the cancel is read while it works and the answer says
+`Search cancelled`. Searches cover folders and regular files only: pipes,
+sockets and devices are left out, and `read`, `write`, `edit` and `grep` on one
+refuse it by name instead of waiting. An unreadable folder or file no longer
+ends the search; the others are searched and the result carries a counted note
+(`[1 folder could not be read]`, `[1 file could not be read]`). `grep` skips
+files over 10 MB while walking a tree and says `[1 file over 10 MB was skipped]`;
+a file named directly in `path` is searched whatever its size. Search results
+show paths relative to the workspace, including on Windows and in a project
+opened through a link; `list` shows names as given. Searches still follow
+`#759`'s read rules: a deny rule hides an entry and a credential file that needs
+approval is skipped and named under the result.
+
 ## Run a batch of tool calls
 
 The optional `batch` extension lets the model run several tool calls in one

@@ -210,6 +210,19 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **`glob` and `grep` can be cancelled, do not hang on a named pipe, and no
+  longer fail because of one unreadable folder** (gh #740). `list`, `glob` and
+  `grep` run their blocking work off the turn's task and stop on the cancel
+  flag; pipes, sockets and devices are never opened (and `read`, `write`,
+  `edit`, `fs_read` and `fs_write` refuse them by name); an unreadable folder
+  or file is counted under the result instead of ending the search; and `grep`
+  skips files over 10 MB unless they are named in `path`. Pinned by
+  `cancelling_a_turn_stops_a_running_grep`,
+  `cancelling_a_walk_stops_it_at_the_next_check`,
+  `grep_skips_a_named_pipe_instead_of_blocking`,
+  `an_unreadable_directory_does_not_hide_matches_elsewhere`,
+  `grep_skips_a_huge_file_unless_it_is_named`, and
+  `the_note_uses_the_right_number_for_each_kind`.
 - **The extension hub offers only what the running version can install**
   (gh #745). A release reads `extensions/catalog-next.toml` at its own tag and
   hides rows whose `min_host` is newer; the unstable channel reads `main`.

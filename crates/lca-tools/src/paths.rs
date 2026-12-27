@@ -267,6 +267,11 @@ pub fn screenshot_or_literal(target: PathBuf) -> (PathBuf, Option<ScreenshotMiss
     if target.is_file() {
         return (target, None);
     }
+    // A folder, pipe, socket or device exists but is not a missing screenshot
+    // (gh #740: the refusal names the file's kind, with no screenshot miss).
+    if std::fs::metadata(&target).is_ok() {
+        return (target, None);
+    }
     match home_screenshot_lookup().resolve_detailed(&target) {
         Ok(found) => (found, None),
         Err(miss) => (target, Some(miss)),

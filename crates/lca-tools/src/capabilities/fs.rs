@@ -11,6 +11,7 @@ impl Capabilities {
             return Err(self.undeclared("fs"));
         }
         let resolved = self.resolve(scope, path, false)?;
+        crate::ops::refuse_special(&resolved)?;
         let bytes = std::fs::read(&resolved)?;
         // Gh #628: an extension's read is an observation like any other. It was
         // recorded in **neither** table before, so `fs_read` then `fs_write` on
@@ -85,6 +86,7 @@ impl Capabilities {
             return Err(self.undeclared("fs"));
         }
         let resolved = self.resolve(scope, path, true)?;
+        crate::ops::refuse_special(&resolved)?;
         self.admit_change(scope, path, &resolved)?;
         // A new file has nothing to be stale against, so only an overwrite is
         // gated; reading the target first also gives the check the bytes it

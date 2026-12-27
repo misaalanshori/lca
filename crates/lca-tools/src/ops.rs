@@ -16,6 +16,15 @@ use std::time::Duration;
 
 use crate::CancelFlag;
 
+/// Everything one walk found.
+#[derive(Debug, Clone, Default)]
+pub struct Walk {
+    /// Folders and regular files, in walk order.
+    pub entries: Vec<Entry>,
+    /// Folders that could not be opened. Their contents are missing.
+    pub unreadable: usize,
+}
+
 /// One directory entry as the tools see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -63,7 +72,10 @@ pub trait ToolOps: Send + Sync {
     fn list(&self, dir: &Path) -> std::io::Result<Vec<Entry>>;
     /// Recursive walk of `root`, symlinked entries skipped, emitting paths
     /// relative with `/` separators.
-    fn walk(&self, root: &Path) -> std::io::Result<Vec<Entry>>;
+    ///
+    /// Calls `keep_going` before every 64th entry, the first included. `false`
+    /// ends the walk with `ErrorKind::Interrupted`.
+    fn walk(&self, root: &Path, keep_going: &mut dyn FnMut() -> bool) -> std::io::Result<Walk>;
     /// Run a command, streaming output chunks to `on_output` as they arrive
     /// (FR-TOOL-4), stopping on timeout or cancellation (FR-TOOL-5).
     /// `None` runs until the command exits or the turn is cancelled.
@@ -247,12 +259,42 @@ impl Default for NativeOps {
 /// names them in every project that has them.
 pub const SKIP_DIRS: &[&str] = &[".git", "target", "node_modules"];
 
+/// Refuse what can block on open or never end. A missing path and a folder pass:
+/// the caller's own call reports those.
+pub(crate) fn refuse_special(path: &Path) -> std::io::Result<()> {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Ok(());
+    };
+    let kind = meta.file_type();
+    if kind.is_file() || kind.is_dir() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    let what = {
+        use std::os::unix::fs::FileTypeExt as _;
+        if kind.is_fifo() {
+            "a named pipe"
+        } else if kind.is_socket() {
+            "a socket"
+        } else {
+            "a device"
+        }
+    };
+    #[cfg(not(unix))]
+    let what = "a device";
+    Err(std::io::Error::other(format!(
+        "it is {what}, not a regular file"
+    )))
+}
+
 impl ToolOps for NativeOps {
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        refuse_special(path)?;
         std::fs::read(path)
     }
 
     fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        refuse_special(path)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -281,7 +323,7 @@ impl ToolOps for NativeOps {
         Ok(entries)
     }
 
-    fn walk(&self, root: &Path) -> std::io::Result<Vec<Entry>> {
+    fn walk(&self, root: &Path, keep_going: &mut dyn FnMut() -> bool) -> std::io::Result<Walk> {
         // ripgrep's walker (gh #118, #119): `.gitignore`, global and
         // parent excludes, and negations are honored; hidden files are
         // still walked (pi passes `--hidden`), symlinks never followed.
@@ -295,19 +337,42 @@ impl ToolOps for NativeOps {
                 root.display()
             )));
         }
-        let mut out = Vec::new();
+        let mut found = Walk::default();
         let walker = ignore::WalkBuilder::new(root)
             .hidden(false)
             .require_git(false)
             .filter_entry(|entry| {
+                if cfg!(target_os = "linux")
+                    && [Path::new("/proc"), Path::new("/sys")].contains(&entry.path())
+                {
+                    return false;
+                }
                 entry
                     .file_name()
                     .to_str()
                     .is_none_or(|name| !SKIP_DIRS.contains(&name))
             })
             .build();
-        for entry in walker {
-            let entry = entry.map_err(std::io::Error::other)?;
+        for (seen, entry) in walker.enumerate() {
+            if seen % 64 == 0 && !keep_going() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "search cancelled",
+                ));
+            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) => match err.depth() {
+                    // An error that names no folder, such as an ignore file it cannot use.
+                    // Nothing is missing from the search.
+                    None => continue,
+                    Some(0) => return Err(std::io::Error::other(err)),
+                    Some(_) => {
+                        found.unreadable += 1;
+                        continue;
+                    }
+                },
+            };
             let path = entry.path();
             if path == root {
                 continue;
@@ -319,13 +384,15 @@ impl ToolOps for NativeOps {
             else {
                 continue;
             };
-            let file_type = entry
-                .file_type()
-                .ok_or_else(|| std::io::Error::other(format!("cannot stat {}", path.display())))?;
-            if file_type.is_symlink() {
-                continue; // never follow a link out of the workspace
+            let Some(file_type) = entry.file_type() else {
+                continue;
+            };
+            // Links lead out of the workspace. A pipe, a socket or a device can block for
+            // ever or never end (gh #740).
+            if !(file_type.is_dir() || file_type.is_file()) {
+                continue;
             }
-            out.push(Entry {
+            found.entries.push(Entry {
                 rel_path: rel,
                 is_dir: file_type.is_dir(),
                 len: if file_type.is_dir() {
@@ -335,7 +402,7 @@ impl ToolOps for NativeOps {
                 },
             });
         }
-        Ok(out)
+        Ok(found)
     }
 
     fn exec<'a>(

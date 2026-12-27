@@ -78,7 +78,8 @@ pub use dialogs::{LOOP_THREAD_DENIAL, dialog_gate, dialogs_forbidden, without_di
 pub use freshness::{FileFreshnessTracker, StaleRead, stale_read_refusal};
 pub use open::{UrlLauncher, open_url, url_launchers, windows_url_launcher};
 pub use ops::{
-    DelegatePolicy, Entry, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat, ToolOps,
+    DelegatePolicy, Entry, ExecFuture, ExecOutcome, NativeOps, SKIP_DIRS, SessionEnv, Stat,
+    ToolOps, Walk,
 };
 pub use paths::{
     ScreenshotLookup, ScreenshotMiss, is_inside, resolve_target, screenshot_candidates, sha256_hex,

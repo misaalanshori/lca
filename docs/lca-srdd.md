@@ -362,6 +362,8 @@ Annotation, 2026-10-14 (gh #217): mid-session instruction edits append unified d
 
 FR-TOOL-1. The agent SHALL provide built-in tools for read, write, edit, list, glob, grep, shell, and skill. (Amended 2026-10-06, gh #43: the `skill` tool loads one skill's full instructions by name for model invocation; the catalog advertises, bodies lazy-load.)
 
+Annotation, 2026-12-27 (gh #740): a search covers folders and regular files. Pipes, sockets and devices are left out, and a folder or file that cannot be read is counted under the result (gh #740).
+
 FR-TOOL-2. IF an edit call targets a file that changed after the last read in this session, THEN the agent SHALL reject the call and return an error to the model.
 
 Annotation, 2026-12-03 (gh #628): "an edit call" now covers `write` as well, when the target already exists — a whole-file clobber destroys more than an edit and used to bypass the rule entirely. The read it demands is **one session-scoped record** shared by the built-in tools, an extension's `fs_read`/`fs_write`, and a post-`tool_result` hook's rewrite (a formatter's subprocess write is recorded by the host), so a read through one path authorises a write through another and two sessions never share. "Read" means the file's contents were **presented to the model**: an extension's or a formatter's own read does not count, which is why `read` records only after its offset and line-cap checks (a `read(offset: 99999)` shows nothing and leaves the file unread).
@@ -648,6 +650,8 @@ FR-CONC-1. WHEN the user cancels a turn, the agent SHALL interrupt any running W
 FR-CONC-2. The agent SHALL execute the tool calls within a single turn sequentially rather than concurrently.
 
 FR-CONC-3. WHEN a turn is cancelled, the agent SHALL stop the in-flight provider stream, any running extension call, and any running shell command concurrently rather than in sequence, and SHALL retain whatever session records are already complete.
+
+Annotation, 2026-12-27 (gh #740): a running `list`, `glob` or `grep` stops too (gh #740). They run on the blocking pool, so a cancel is read while they work.
 
 ### Configuration and privacy
 

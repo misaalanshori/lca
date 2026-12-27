@@ -1063,3 +1063,6 @@ mod catalog_matches_what_is_published;
 // Gh #777: allow all public sites with one answer, for this project or everywhere.
 #[path = "777-allow-all-public-sites.rs"]
 mod allow_all_public_sites;
+// Gh #740: a search stops on cancel, never waits on a pipe, and survives an unreadable folder.
+#[path = "740-search-is-interruptible.rs"]
+mod search_is_interruptible;
