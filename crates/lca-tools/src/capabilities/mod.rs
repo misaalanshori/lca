@@ -101,6 +101,9 @@ pub use net::OAuthHostScope;
 
 type HttpClient = Client<hyper_rustls::HttpsConnector<proxy::ProxyTcp>, Full<hyper::body::Bytes>>;
 
+/// A test-only hostname resolver (gh #771/#777's `set_test_resolver`).
+type TestResolver = Arc<dyn Fn(&str, u16) -> Result<Vec<IpAddr>, String> + Send + Sync>;
+
 /// A resolver that returns the address [`Capabilities::net_request`] already
 /// checked for a hostname, so hyper cannot re-resolve to a different address
 /// between the rebinding check and the connect (FR-PERM-13, ADR-0011). A name
@@ -412,8 +415,7 @@ pub struct Capabilities {
     freshness: Arc<crate::freshness::FileFreshnessTracker>,
     /// A test-only hostname resolver (gh #771's `set_test_resolver`): `None`
     /// uses the platform lookup, `Some` replaces it for this engine.
-    test_resolver:
-        Arc<Mutex<Option<Arc<dyn Fn(&str, u16) -> Result<Vec<IpAddr>, String> + Send + Sync>>>>,
+    test_resolver: Arc<Mutex<Option<TestResolver>>>,
 }
 
 /// A completion backend behind a type-free boundary (#49): the
