@@ -1055,3 +1055,7 @@ mod update_sees_manifest_changes;
 // Gh #729: `lca update` runs the installer it staged, on every platform.
 #[path = "729-windows-update-runs.rs"]
 mod windows_update_runs;
+
+// Gh #745: every build offers only extensions that are published for it.
+#[path = "745-catalog-matches-what-is-published.rs"]
+mod catalog_matches_what_is_published;

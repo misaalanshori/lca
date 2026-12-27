@@ -1,0 +1,25 @@
+name: catalog
+
+# Installed v0.7.0 binaries read extensions/catalog.toml from main. No commit can
+# show whether the registry still holds what it names, so ask the registry (gh #745).
+on:
+  push:
+    branches: [main]
+    paths: [extensions/catalog.toml, scripts/catalog-check.py, .github/workflows/catalog.yml]
+  pull_request:
+    paths: [extensions/catalog.toml, scripts/catalog-check.py, .github/workflows/catalog.yml]
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  released:
+    name: every row of the v0.7.0 list can be installed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/catalog-check.py extensions/catalog.toml

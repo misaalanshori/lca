@@ -147,7 +147,7 @@ fn catalog_abi_filtering_follows_the_host_window() {
 // catalog drift fails here instead of in the hub.
 #[test]
 fn shipped_catalog_parses_with_every_row_loadable() {
-    let text = include_str!("../../../../extensions/catalog.toml");
+    let text = include_str!("../../../../extensions/catalog-next.toml");
     let entries = lca_registry::parse_catalog(text).expect("shipped catalog parses");
     // SANCTIONED CHANGE (gh #418 Phase A): the floor was 13. `mcp` left the
     // catalog because it is now a first-class internal subsystem
@@ -162,6 +162,12 @@ fn shipped_catalog_parses_with_every_row_loadable() {
             "{} names an installable line: {}",
             entry.name,
             entry.abi
+        );
+        assert_eq!(
+            entry.abi,
+            lca_ext_abi::ABI_VERSION,
+            "{} names the current ABI line",
+            entry.name
         );
         assert!(
             entry.oci_ref.starts_with("ghcr.io/misaalanshori/lca/"),
@@ -191,6 +197,7 @@ fn shipped_catalog_parses_with_every_row_loadable() {
         "compaction-default",
         "patch",
         "batch",
+        "js-host",
         "skills",
         "webkanban",
         "webcontrol",

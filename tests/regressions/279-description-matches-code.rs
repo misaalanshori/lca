@@ -61,7 +61,7 @@ fn manifest_description() -> String {
 
 /// The description string this extension's catalog row advertises.
 fn catalog_description() -> String {
-    let catalog = read("extensions/catalog.toml");
+    let catalog = read("extensions/catalog-next.toml");
     let mut in_row = false;
     for line in catalog.lines() {
         let trimmed = line.trim();
@@ -134,7 +134,7 @@ fn no_surface_claims_image_generation() {
             "extensions/antigravity/extension.toml",
             manifest_description(),
         ),
-        ("extensions/catalog.toml", catalog_description()),
+        ("extensions/catalog-next.toml", catalog_description()),
     ] {
         assert!(
             !text.to_ascii_lowercase().contains("image"),

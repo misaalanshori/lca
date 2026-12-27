@@ -1,0 +1,211 @@
+# What the next release and the unstable channel offer. A release reads this
+# file at its own tag. Add a row together with the name in `EXTENSIONS` of
+# `unstable.yml` and of `publish.yml` or `publish-extensions.yml` (gh #745).
+# The first-party extension catalog (#227): what the `/extensions` hub lists
+# under Official provenance, and what `lca ext search` queries. Versions track
+# the manifests; refs name the `abi-0.7` line tags (the host filters by its own
+# ABI window at read time, so a stale entry never offers).
+
+[version]
+format = 1
+
+[[extension]]
+name = "openai-compatible"
+version = "1.0.0"
+abi = "0.7"
+category = "provider"
+description = "Any OpenAI-compatible chat completions endpoint. Configurable base URL and key."
+oci_ref = "ghcr.io/misaalanshori/lca/openai-compatible:abi-0.7"
+capabilities = ["net", "net-local", "env", "credentials"]
+
+[[extension]]
+name = "anthropic"
+version = "0.1.0"
+abi = "0.7"
+category = "provider"
+description = "Anthropic Claude models via API key or Claude Pro/Max subscription."
+oci_ref = "ghcr.io/misaalanshori/lca/anthropic:abi-0.7"
+capabilities = ["net", "oauth", "credentials"]
+
+[[extension]]
+name = "antigravity"
+version = "1.0.1"
+abi = "0.7"
+category = "provider"
+description = "Google Antigravity's Gemini and Claude models, via subscription login."
+oci_ref = "ghcr.io/misaalanshori/lca/antigravity:abi-0.7"
+capabilities = ["net", "oauth", "credentials"]
+
+[[extension]]
+name = "codex"
+version = "0.1.0"
+abi = "0.7"
+category = "provider"
+description = "OpenAI Codex models via ChatGPT subscription login."
+oci_ref = "ghcr.io/misaalanshori/lca/codex:abi-0.7"
+capabilities = ["net", "oauth", "credentials"]
+
+[[extension]]
+name = "github-copilot"
+version = "0.1.0"
+abi = "0.7"
+category = "provider"
+description = "GitHub Copilot subscription provider."
+oci_ref = "ghcr.io/misaalanshori/lca/github-copilot:abi-0.7"
+capabilities = ["net", "credentials"]
+
+[[extension]]
+name = "grok"
+version = "0.1.0"
+abi = "0.7"
+category = "provider"
+description = "xAI Grok models via SuperGrok / X subscription."
+oci_ref = "ghcr.io/misaalanshori/lca/grok:abi-0.7"
+capabilities = ["net", "oauth", "credentials"]
+
+[[extension]]
+name = "kimi-coding"
+version = "0.1.0"
+abi = "0.7"
+category = "provider"
+description = "Moonshot Kimi models via Kimi Code subscription."
+oci_ref = "ghcr.io/misaalanshori/lca/kimi-coding:abi-0.7"
+capabilities = ["net", "credentials"]
+
+[[extension]]
+name = "llama"
+version = "0.1.0"
+abi = "0.7"
+category = "provider"
+description = "Local llama-server router models via chat completions and load/unload commands."
+oci_ref = "ghcr.io/misaalanshori/lca/llama:abi-0.7"
+capabilities = ["net-local", "credentials"]
+
+[[extension]]
+name = "meta"
+version = "0.1.0"
+abi = "0.7"
+category = "provider"
+description = "Meta Llama and Muse models via Meta account subscription."
+oci_ref = "ghcr.io/misaalanshori/lca/meta:abi-0.7"
+capabilities = ["net", "credentials"]
+
+[[extension]]
+name = "openrouter"
+version = "0.1.0"
+abi = "0.7"
+category = "provider"
+description = "OpenRouter multi-model provider with one-click browser OAuth sign-in."
+oci_ref = "ghcr.io/misaalanshori/lca/openrouter:abi-0.7"
+capabilities = ["net", "oauth", "credentials"]
+
+[[extension]]
+name = "compaction-default"
+version = "1.0.0"
+abi = "0.7"
+category = "compaction"
+description = "The default compaction strategy: summarize the old range through the active provider, with a mechanical fallback."
+oci_ref = "ghcr.io/misaalanshori/lca/compaction-default:abi-0.7"
+capabilities = ["completion"]
+
+# `mcp` is deliberately absent: it is a first-class internal subsystem
+# (`crates/lca-mcp`), not an installable extension (gh #418, ADR-0047).
+
+[[extension]]
+name = "patch"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Applies atomic multi-file Add/Update/Delete envelopes to the workspace."
+oci_ref = "ghcr.io/misaalanshori/lca/patch:abi-0.7"
+capabilities = ["fs"]
+min_host = "0.8.0"
+
+[[extension]]
+name = "batch"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Runs a JSON list of tool calls in one round and returns a filtered, budgeted summary."
+oci_ref = "ghcr.io/misaalanshori/lca/batch:abi-0.7"
+capabilities = ["tools"]
+min_host = "0.8.0"
+
+[[extension]]
+name = "js-host"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Sandboxed JavaScript runtime extension (gh #192, ADR-0060): codemode scripts over nested tool dispatch and trust-gated dynamic .js extensions (tools, hooks, /js commands)."
+oci_ref = "ghcr.io/misaalanshori/lca/js-host:abi-0.7"
+capabilities = ["tools", "fs"]
+min_host = "0.8.0"
+
+[[extension]]
+name = "revert"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Non-destructive workspace snapshots: /diff shows unified hunks, /revert restores a turn, the session start, or picked files."
+oci_ref = "ghcr.io/misaalanshori/lca/revert:abi-0.7"
+capabilities = ["fs"]
+min_host = "0.8.0"
+
+[[extension]]
+name = "webkanban"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Visual browser Kanban board with a compact agent tool, stored at .lca/kanban/board.json."
+oci_ref = "ghcr.io/misaalanshori/lca/webkanban:abi-0.7"
+capabilities = ["fs", "serve-http"]
+min_host = "0.8.0"
+
+[[extension]]
+name = "webcontrol"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Browser mirror of the session screen with a Termux-style key bar and a view-only toggle."
+oci_ref = "ghcr.io/misaalanshori/lca/webcontrol:abi-0.7"
+capabilities = ["serve-http", "screen", "credentials"]
+min_host = "0.8.0"
+
+[[extension]]
+name = "time-aware"
+version = "0.1.0"
+abi = "0.7"
+category = "hooks"
+description = "Experimental time awareness: appends end-of-message timestamps and tool-duration notices at the end of content."
+oci_ref = "ghcr.io/misaalanshori/lca/time-aware:abi-0.7"
+capabilities = []
+min_host = "0.8.0"
+
+[[extension]]
+name = "claude-plugins"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Ingests Claude Code plugin catalogs: extracts skills into .lca/skills and merges MCP servers into .lca/mcp.json."
+oci_ref = "ghcr.io/misaalanshori/lca/claude-plugins:abi-0.7"
+capabilities = ["fs", "net"]
+min_host = "0.8.0"
+
+[[extension]]
+name = "skills"
+version = "1.0.0"
+abi = "0.7"
+category = "context-transform"
+description = "Match a project skill against the latest user message and inject its instructions before the model sees the turn."
+oci_ref = "ghcr.io/misaalanshori/lca/skills:abi-0.7"
+capabilities = ["fs"]
+
+[[extension]]
+name = "session-query"
+version = "0.1.0"
+abi = "0.7"
+category = "tool"
+description = "Lists, reads, and searches prior session logs through a user-attached fs path scope."
+oci_ref = "ghcr.io/misaalanshori/lca/session-query:abi-0.7"
+capabilities = ["fs"]
+min_host = "0.8.0"
