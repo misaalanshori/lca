@@ -32,6 +32,8 @@ Four commitments, each of which the others depend on.
 
 The PATH edit is an idempotent marked block in the user's rc file, never a rewrite of the file and never a PATH that lives only in the installing shell's environment. On Windows the same rule is the user `Path` registry value, appended without clobbering and with the original value kind preserved.
 
+**Annotation 2026-12-27 (gh #729): `lca update` stages the script in a private folder and runs it; the script is still the updater.** Three Windows faults were fixed without changing that decision. The staged script keeps its `.ps1` extension (Windows PowerShell runs a file only with `.ps1`), the PowerShell child does not inherit PowerShell 7's `PSModulePath` (Windows PowerShell 5.1 cannot load those modules, `Get-FileHash` among them), and the installer replaces a running `lca.exe` by copying the new file beside it, renaming the old one to `lca.exe.old-<id>`, then renaming the new one into place; the old file is removed on the next run when it is no longer running, and a failed second rename restores the old file. A failing staged script reports its exit code and the documented one-liner. Windows users on 0.7.0 or older still have the broken updater in the installed binary and need the one-liner once.
+
 ## Alternatives considered
 
 A package manager per platform, above. It is the right long-term channel and it is not the first channel.

@@ -104,7 +104,7 @@ One base, two patterns, for asset `A` and optional version `V`:
 2. Create a temporary directory (`mktemp -d`); download `artifacts.sha256` and the asset into it.
 3. **Verify**: find the asset's line in `artifacts.sha256` and compare hashes — `sha256sum` on Linux, `shasum -a 256` on macOS, `Get-FileHash -Algorithm SHA256` on Windows. No checksum tool found is a hard failure, not a skip. Mismatch: delete the download, print the expected and actual digest, exit **1** (FR-INSTALL-2).
 4. `chmod 755` the asset in the temp directory (Windows: nothing to chmod).
-5. **Atomic install**: `mv` the verified file onto `<install-dir>/lca` (`lca.exe` on Windows), falling back to copy+remove across filesystems. Because the move is last, a failure anywhere above leaves an existing binary untouched (FR-INSTALL-1).
+5. **Atomic install**: `mv` the verified file onto `<install-dir>/lca` (`lca.exe` on Windows), falling back to copy+remove across filesystems. Because the move is last, a failure anywhere above leaves an existing binary untouched (FR-INSTALL-1). On Windows the new file is copied beside the old one, the old one is renamed to `lca.exe.old-<id>`, and the new one gets its name. So an update works while `lca` runs. The next run of the installer deletes old files that are no longer in use.
 6. macOS only, best effort: `xattr -d com.apple.quarantine <bin> || true` (see "Security stance" below).
 7. PATH management unless `--no-path`/`-NoPath` (FR-INSTALL-3).
 8. Print what was installed, where, and the source rc file to `source` — or, on an update, `lca <old> -> <new>` (FR-INSTALL-4).

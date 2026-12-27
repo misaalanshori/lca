@@ -621,6 +621,7 @@ FR-INSTALL-7. IF the detected platform and architecture pair names no release as
 FR-INSTALL-8. WHEN `--version`/`-Version` names a release, the installer SHALL install that release's assets rather than the latest release's.
 
 FR-INSTALL-9. The Windows installer SHALL run unmodified on Windows PowerShell 5.1 and on pwsh, SHALL verify with `Get-FileHash -Algorithm SHA256`, SHALL replace the installed binary atomically, and SHALL append its directory to the user PATH without duplicating an existing entry or clobbering entries it did not write.
+**Annotation, 2026-12-27 (gh #729).** The replacement is two renames in one folder, undone when the second fails, because Windows cannot overwrite a running program. `lca update` stages the installer script in a private folder with its `.ps1`/`.sh` extension and removes `PSModulePath` from the PowerShell child so Windows PowerShell 5.1 finds its own `Get-FileHash` when started from PowerShell 7.
 
 FR-INSTALL-10. WHEN `--unstable`/`-Unstable` is given, the installer SHALL install the unstable line's assets and their `artifacts.sha256` from the unstable release directory, SHALL verify them exactly as it verifies the stable line, and SHALL otherwise behave as it does without the flag; WHERE `--unstable`/`-Unstable` is combined with `--version`/`-Version`, the installer SHALL exit with code 2 naming the conflict, because the rolling line has no pinned form (ADR-0043).
 

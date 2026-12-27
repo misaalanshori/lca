@@ -181,6 +181,20 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **`lca update` works on Windows** (gh #729). The staged installer keeps
+  its `.ps1` extension, the PowerShell child drops an inherited PowerShell 7
+  `PSModulePath` so Windows PowerShell 5.1 finds its own `Get-FileHash`, and
+  the installer replaces a running `lca.exe` by renaming the old file aside
+  (removed on the next run) and putting the new one in its place, restoring
+  the old file if that fails. A failing script reports its exit code and the
+  one-liner. Pinned by `the_staged_installer_runs`,
+  `a_failing_installer_reports_its_code_and_leaves_nothing_behind`,
+  `two_updates_do_not_share_a_file`, the `#[cfg(windows)]`
+  `the_installer_does_not_inherit_module_folders`, and the PowerShell suite's
+  `an update replaces a running lca.exe and the next one cleans up`; docs:
+  `docs/installation.md`, `docs/usage.md`, `docs/lca-srdd.md` (FR-INSTALL-9
+  annotation), ADR-0040 addendum. On Windows, `lca update` of 0.7.0 and older
+  cannot install this version. Run once: `irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1 | iex`.
 - **`lca ext update` notices a manifest-only or resource-only release**
   (gh #727). The lockfile now records a `package_digest` over the whole package
   - manifest text, component digest and resources - beside the component

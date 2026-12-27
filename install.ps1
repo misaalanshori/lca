@@ -154,6 +154,41 @@ function Read-Version {
   return $null
 }
 
+# Put the verified binary in place. Windows lets a running program be renamed,
+# but not overwritten or deleted, and `lca update` runs from the file it
+# replaces (gh #729). Returns the old file's path when it had to stay.
+function Set-LcaBinary {
+  param([Parameter(Mandatory = $true)][string]$Source, [Parameter(Mandatory = $true)][string]$Destination)
+  $id = [Guid]::NewGuid().ToString('N')
+  $staged = "$Destination.new-$id"
+  $old = "$Destination.old-$id"
+  # Copy first: the temp folder can be on another drive, and a full disk must
+  # show here, while the installed file is untouched.
+  try { Copy-Item -LiteralPath $Source -Destination $staged -Force -ErrorAction Stop }
+  catch { Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue; throw }
+  $had = Test-Path -LiteralPath $Destination
+  try {
+    if ($had) { [IO.File]::Move($Destination, $old) }
+    [IO.File]::Move($staged, $Destination)
+  } catch {
+    if ($had -and -not (Test-Path -LiteralPath $Destination)) { [IO.File]::Move($old, $Destination) }
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    throw
+  }
+  Remove-OldBinary -Destination $Destination
+  if (Test-Path -LiteralPath $old) { return $old }
+}
+
+# Delete what earlier updates had to leave. A file that still runs stays.
+function Remove-OldBinary {
+  param([Parameter(Mandatory = $true)][string]$Destination)
+  $folder = Split-Path -Parent $Destination
+  $name = Split-Path -Leaf $Destination
+  if (-not (Test-Path -LiteralPath $folder)) { return }
+  Get-ChildItem -LiteralPath $folder -Filter "$name.old-*" -File -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
 # One base, two patterns: <base>/latest/download/<name> and
 # <base>/download/v<V>/<name> (FR-INSTALL-6, FR-INSTALL-8).
 function Get-ReleaseItem {
@@ -257,6 +292,7 @@ function Invoke-LcaInstall {
         Write-Output "removed binary: $bin"
         $removed = $true
       }
+      Remove-OldBinary -Destination $bin
       if (-not $NoPath) {
         $state = Get-UserPathState
         if ($state.Raw) {
@@ -343,17 +379,13 @@ function Invoke-LcaInstall {
     $old = Read-Version $bin
 
     New-Item -ItemType Directory -Force -Path $install | Out-Null
+    $kept = $null
     try {
-      Move-Item -LiteralPath $assetFile -Destination $bin -Force
+      $kept = Set-LcaBinary -Source $assetFile -Destination $bin
     } catch {
-      try {
-        Copy-Item -LiteralPath $assetFile -Destination $bin -Force
-        Remove-Item -LiteralPath $assetFile -Force -ErrorAction SilentlyContinue
-      } catch {
-        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Err "cannot place the binary at $bin"
-        Complete-Install 1; return
-      }
+      Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+      Write-Err "cannot place the binary at ${bin}: $($_.Exception.Message)"
+      Complete-Install 1; return
     }
     Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -362,6 +394,7 @@ function Invoke-LcaInstall {
 
     Write-Output "installed lca $new to $bin"
     if ($old) { Write-Output "lca $old -> $new" }
+    if ($kept) { Write-Output "The old version is still running and was kept as $kept. The next update removes it." }
 
     if ($NoPath) {
       Write-Output "PATH: left alone (-NoPath). Open a new terminal, or add $install to PATH."

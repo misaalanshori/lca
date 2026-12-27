@@ -179,6 +179,23 @@ const INSTALLER_URL: &str = "https://raw.githubusercontent.com/misaalanshori/lca
 #[cfg(windows)]
 const INSTALLER_URL: &str = "https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1";
 
+/// What to run when the updater script cannot be executed (gh #729).
+#[cfg(unix)]
+const ONE_LINER: &str =
+    "curl -fsSL https://raw.githubusercontent.com/misaalanshori/lca/main/install.sh | sh";
+/// What to run when the updater script cannot be executed (gh #729).
+#[cfg(windows)]
+const ONE_LINER: &str =
+    "irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1 | iex";
+
+/// The script's name on disk. Windows PowerShell runs a file only when it ends
+/// in `.ps1` (gh #729).
+const INSTALLER_NAME: &str = if cfg!(windows) {
+    "install.ps1"
+} else {
+    "install.sh"
+};
+
 /// The latest release's tag and notes body (the check and the
 /// condensed changelog read the same answer).
 async fn latest_release() -> Result<(String, String), String> {
@@ -281,7 +298,8 @@ async fn install_binary() -> Result<(), String> {
     run_installer(&script)
 }
 
-/// Stage `script` in a fresh owner-only folder and run it (gh #761).
+/// Run the installer from a new folder that only this user can read, and
+/// remove the folder afterwards (gh #761, gh #729).
 ///
 /// The folder is created exclusively by `tempfile` with a random name and
 /// `0700` on Unix; the script is created through `create_private`, synced, and
@@ -289,6 +307,7 @@ async fn install_binary() -> Result<(), String> {
 /// on every path.
 pub fn run_installer(script: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
+    let stage = |err: std::io::Error| format!("cannot stage the installer: {err}");
     let mut builder = tempfile::Builder::new();
     builder.prefix("lca-update-");
     #[cfg(unix)]
@@ -296,43 +315,46 @@ pub fn run_installer(script: &[u8]) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt as _;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let dir = builder
-        .tempdir()
-        .map_err(|err| format!("cannot stage the installer: {err}"))?;
-    let path = dir.path().join(if cfg!(windows) {
-        "install.ps1"
-    } else {
-        "install.sh"
-    });
+    let dir = builder.tempdir().map_err(stage)?;
+    let path = dir.path().join(INSTALLER_NAME);
     {
-        let mut file = lca_permissions::create_private(&path)
-            .map_err(|err| format!("cannot stage the installer: {err}"))?;
+        let mut file = lca_permissions::create_private(&path).map_err(stage)?;
         file.write_all(script)
-            .map_err(|err| format!("cannot stage the installer: {err}"))?;
-        file.sync_all()
-            .map_err(|err| format!("cannot stage the installer: {err}"))?;
+            .and_then(|()| file.sync_all())
+            .map_err(stage)?;
     }
-    #[cfg(unix)]
-    let status = std::process::Command::new("sh")
-        .arg(&path)
+    let status = installer_command(&path)
         .status()
         .map_err(|err| format!("cannot run the installer: {err}"))?;
-    #[cfg(windows)]
-    let status = std::process::Command::new("powershell")
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(code) => Err(format!(
+            "the installer exited with code {code}. To run it yourself: {ONE_LINER}"
+        )),
+        None => Err(format!(
+            "the installer was stopped by a signal. To run it yourself: {ONE_LINER}"
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn installer_command(script: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new("sh");
+    command.arg(script);
+    command
+}
+
+#[cfg(windows)]
+fn installer_command(script: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new("powershell");
+    command
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&path)
-        .status()
-        .map_err(|err| format!("cannot run the installer: {err}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "the installer exited {}",
-            status
-                .code()
-                .map_or("?".to_string(), |code| code.to_string())
-        ))
-    }
+        .arg(script)
+        // Started from PowerShell 7, lca inherits that version's module folders.
+        // Windows PowerShell then finds modules it cannot load, Get-FileHash
+        // among them. Without the variable it uses its own (gh #729).
+        .env_remove("PSModulePath");
+    command
 }
 
 async fn run_extensions() -> i32 {
@@ -450,5 +472,24 @@ mod tests {
                 "offline refuses the update plan"
             );
         }
+    }
+
+    // Verifies: gh #729 - starting the Windows updater from PowerShell 7 does
+    // not hand Windows PowerShell 5.1 that version's module folders, so
+    // Get-FileHash resolves to the shell's own module.
+    #[cfg(windows)]
+    #[test]
+    fn the_installer_does_not_inherit_module_folders() {
+        let mut found = false;
+        for (key, value) in super::installer_command(Path::new("install.ps1")).get_envs() {
+            if key.to_string_lossy().eq_ignore_ascii_case("PSModulePath") {
+                assert!(value.is_none(), "PSModulePath is removed for the child");
+                found = true;
+            }
+        }
+        assert!(
+            found,
+            "the installer command names PSModulePath for removal"
+        );
     }
 }

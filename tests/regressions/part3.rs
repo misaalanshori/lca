@@ -1051,3 +1051,7 @@ mod install_keeps_the_provider;
 // unchanged component.
 #[path = "727-update-sees-manifest-changes.rs"]
 mod update_sees_manifest_changes;
+
+// Gh #729: `lca update` runs the installer it staged, on every platform.
+#[path = "729-windows-update-runs.rs"]
+mod windows_update_runs;

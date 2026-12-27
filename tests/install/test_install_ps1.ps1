@@ -233,6 +233,48 @@ try {
   } finally { }
 
   #############################################################################
+  # gh #729: an update replaces a running lca.exe and the next one cleans up.
+  #############################################################################
+  Setup
+  try {
+    $ping = $null
+    if ($env:WINDIR) { $ping = Join-Path $env:WINDIR 'System32\PING.EXE' }
+    if (-not $ping -or -not (Test-Path -LiteralPath $ping)) {
+      Skip 'an update replaces a running lca.exe and the next one cleans up' 'PING.EXE is not present'
+      Teardown
+    } else {
+      $bin = Join-Path $script:InstallDir 'lca.exe'
+      New-Item -ItemType Directory -Force -Path $script:InstallDir | Out-Null
+      Copy-Item -LiteralPath $ping -Destination $bin -Force
+      $running = Start-Process -FilePath $bin -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
+      try {
+        Start-Sleep -Milliseconds 300
+        Invoke-Installer @{ BaseUrl = $script:BaseUrl; InstallDir = $script:InstallDir; NoPath = $true }
+        Assert ($script:LastCode -eq 0) "running-binary update: exit $($script:LastCode)`n$($script:LastOutput)"
+        Assert (-not $running.HasExited) 'running-binary update: the running process exited'
+        $asset = Join-Path $script:BaseUrl 'latest\download\lca-x86_64-pc-windows-msvc.exe'
+        $expected = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash
+        $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $bin).Hash
+        Assert ($actual -eq $expected) 'running-binary update: lca.exe is not the new fixture'
+        $olds = @(Get-ChildItem -LiteralPath $script:InstallDir -Filter 'lca.exe.old-*' -File -ErrorAction SilentlyContinue)
+        Assert ($olds.Count -eq 1) "running-binary update: expected one old file, got $($olds.Count)"
+        Assert ($script:LastOutput -match 'was kept as') "running-binary update: no kept-as line:`n$($script:LastOutput)"
+      } finally {
+        if (-not $running.HasExited) {
+          Stop-Process -Id $running.Id -Force -ErrorAction SilentlyContinue
+          try { [void]$running.WaitForExit(5000) } catch { }
+        }
+      }
+      Invoke-Installer @{ BaseUrl = $script:BaseUrl; InstallDir = $script:InstallDir; NoPath = $true }
+      Assert ($script:LastCode -eq 0) "cleanup update: exit $($script:LastCode)`n$($script:LastOutput)"
+      $olds = @(Get-ChildItem -LiteralPath $script:InstallDir -Filter 'lca.exe.old-*' -File -ErrorAction SilentlyContinue)
+      Assert ($olds.Count -eq 0) "cleanup update: expected no old files, got $($olds.Count)"
+      Pass 'an update replaces a running lca.exe and the next one cleans up'
+      Teardown
+    }
+  } finally { }
+
+  #############################################################################
   # FR-INSTALL-8: -Version installs the pinned release, not the latest.
   #############################################################################
   Setup
