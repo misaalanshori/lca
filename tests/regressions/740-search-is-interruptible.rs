@@ -9,8 +9,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+#[cfg(unix)]
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use lca_protocol::{ToolCall, ToolResult, ToolResultStatus};
@@ -45,6 +47,7 @@ async fn run(exec: &mut ToolExecutor, call: &ToolCall) -> ToolResult {
 
 /// Run one call on its own thread with a 10 s bound, so a hang is a failure
 /// instead of a stuck test.
+#[cfg(unix)]
 fn bounded_run(workspace: PathBuf, call: ToolCall) -> ToolResult {
     let (tx, rx) = mpsc::channel();
     let handle = std::thread::spawn(move || {

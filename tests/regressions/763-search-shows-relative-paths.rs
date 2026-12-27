@@ -69,6 +69,7 @@ fn row(content: &str) -> &str {
 #[tokio::test]
 async fn a_search_shows_paths_below_the_project() {
     let f = fixture("paths");
+    assert!(f.project.starts_with(&f.root));
     // The workspace is the path as built, never resolved.
     let mut exec = executor(&f.project);
 
