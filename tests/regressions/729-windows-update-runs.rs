@@ -41,6 +41,17 @@ fn one_liner() -> &'static str {
     }
 }
 
+/// Read the staged path the marker script wrote (PowerShell's Set-Content
+/// ends the file with CRLF, which is not part of the path).
+fn read_marker(path: &Path) -> PathBuf {
+    PathBuf::from(
+        std::fs::read_to_string(path)
+            .expect("marker written")
+            .trim()
+            .to_string(),
+    )
+}
+
 // Verifies: gh #729 - the staged installer keeps its `.ps1`/`.sh` extension,
 // runs, and its temporary folder is removed afterwards.
 #[test]
@@ -51,7 +62,7 @@ fn the_staged_installer_runs() {
     let marker = root.join("marker");
     let script = marker_script(&marker, 0, None);
     lca_cli::update::run_installer(script.as_bytes()).expect("the staged script runs");
-    let staged = PathBuf::from(std::fs::read_to_string(&marker).expect("marker written"));
+    let staged = read_marker(&marker);
     let name = staged
         .file_name()
         .and_then(|name| name.to_str())
@@ -92,7 +103,7 @@ fn a_failing_installer_reports_its_code_and_leaves_nothing_behind() {
         err.contains(one_liner()),
         "the fallback one-liner is named: {err}"
     );
-    let staged = PathBuf::from(std::fs::read_to_string(&marker).expect("marker written"));
+    let staged = read_marker(&marker);
     assert!(
         !staged.parent().expect("parent").exists(),
         "the staging folder is removed on failure"
@@ -115,8 +126,8 @@ fn two_updates_do_not_share_a_file() {
     let t2 = std::thread::spawn(move || lca_cli::update::run_installer(s2.as_bytes()));
     t1.join().expect("thread one").expect("first update");
     t2.join().expect("thread two").expect("second update");
-    let p1 = PathBuf::from(std::fs::read_to_string(&first).expect("first marker"));
-    let p2 = PathBuf::from(std::fs::read_to_string(&second).expect("second marker"));
+    let p1 = read_marker(&first);
+    let p2 = read_marker(&second);
     assert_ne!(
         p1.parent().expect("first folder"),
         p2.parent().expect("second folder"),
