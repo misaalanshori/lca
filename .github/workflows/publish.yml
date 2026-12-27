@@ -13,23 +13,40 @@ name: publish
 on:
   release:
     types: [published]
+  # By hand: gh workflow run publish.yml --ref vX.Y.Z (gh #746). The run has to be
+  # on the tag, because the attestation records the commit of the run.
   workflow_dispatch:
     inputs:
-      release-tag:
-        description: The release tag to attach assets to
-        required: true
+      replace:
+        description: Replace the files of a release that is already public
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
 
 # A release is deliberate: queue a second publish rather than cancel one
-# mid-upload and leave partial assets on the tag.
+# mid-upload and leave partial assets on the tag. `github.ref` is the tag for
+# both triggers, so a second run for one tag waits for the first.
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  check:
+    name: check the tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: This run may publish this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLACE: ${{ inputs.replace }}
+        run: bash scripts/release-check.sh ci
   publish:
+    needs: check
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -42,7 +59,7 @@ jobs:
           fetch-depth: 0
       - name: Check the regression backfill
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release-tag }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           prev=$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)
@@ -101,10 +118,11 @@ jobs:
       - name: Upload the archive to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release-tag }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           gh release upload "${RELEASE_TAG}" "skills-abi-${SKILLS_ABI}.zip" --clobber
       - name: Publish the OCI artifacts (abi line tag + version tag)
+        if: ${{ inputs.replace != true }}
         env:
           GH_TOKEN: ${{ github.token }}
           LCA_OCI_USER: ${{ github.actor }}
@@ -131,6 +149,7 @@ jobs:
       # Best effort: repo-scoped packages follow the public repo's
       # visibility, this just makes it explicit when the API allows.
       - name: Ensure the packages are public
+        if: ${{ inputs.replace != true }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -146,6 +165,7 @@ jobs:
   # them from Linux with zig never found one (the Phase 0 matrix's
   # receipt shows the same wall).
   artifacts:
+    needs: check
     strategy:
       fail-fast: false
       matrix:
@@ -292,7 +312,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: artifacts
+    needs: [artifacts, check]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -313,9 +333,21 @@ jobs:
         with:
           subject-path: |
             dist/*
+      - name: The tag has not moved
+        run: bash scripts/release-check.sh tag
       - name: Attach everything to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release-tag }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          REPLACE: ${{ inputs.replace }}
         run: |
+          set -euo pipefail
           gh release upload "$RELEASE_TAG" dist/* --clobber
+          if [ "$REPLACE" = true ]; then
+            {
+              gh release view "$RELEASE_TAG" --json body --jq .body
+              printf '\nFiles replaced on %s, built from the tag at commit `%s` ([run %s](%s/%s/actions/runs/%s)).\n' \
+                "$(date -u +%F)" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            } > notes.md
+            gh release edit "$RELEASE_TAG" --notes-file notes.md
+          fi

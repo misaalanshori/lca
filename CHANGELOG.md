@@ -181,6 +181,21 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **A release's files are always built from its tag, and finished releases are
+  not overwritten** (gh #746). `scripts/release-check.sh` refuses a run started
+  on a branch, a tag that disagrees with `Cargo.toml`, a release that already
+  carries `artifacts.sha256` without `replace=true`, and a tag that moved
+  during the build; `publish.yml` runs it first and before upload, takes the
+  tag from the run itself, skips registry writes when replacing, and records
+  the replacement in the release notes. The notes of `phase5-0.1.0`, `v0.2.0`,
+  `v0.3.0` and `v0.4.0` now say which commit their files come from. Pinned by
+  `a_publish_run_on_a_branch_is_refused`,
+  `a_tag_that_is_not_the_crate_version_is_refused`,
+  `a_finished_release_is_not_overwritten_without_replace`,
+  `a_tag_that_moved_during_the_build_stops_the_upload`,
+  `publish_takes_the_tag_from_the_run_and_not_from_an_input`, and
+  `every_publish_job_waits_for_the_tag_check`; docs:
+  `docs/release-policy.md`.
 - **`lca update` works on Windows** (gh #729). The staged installer keeps
   its `.ps1` extension, the PowerShell child drops an inherited PowerShell 7
   `PSModulePath` so Windows PowerShell 5.1 finds its own `Get-FileHash`, and

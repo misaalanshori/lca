@@ -82,6 +82,15 @@ bytes under the new tag, which is why the workflow's input must name the release
 the line moved in. A patch release on an already-published line does not move the
 catalog and does not need this step.
 
+**A publish run is always on its tag** (gh #746). To repeat a failed one, use
+"Re-run failed jobs", or `gh workflow run publish.yml --ref vX.Y.Z`. A run on a
+branch is refused, because the attestation records the commit of the run. A
+release that already has `artifacts.sha256` is refused too; `-f replace=true`
+overrides that, leaves the registry alone, and adds a line to the release notes.
+A failed build is never repaired by moving the tag: fix it on `main` and release
+the next patch version. `v0.2.0`, `v0.3.0` and `v0.4.0` were moved, and their
+notes say so. A tag ruleset now blocks it.
+
 ## Artifact matrix
 
 Every release builds six native targets. The seventh row is deferred with NFR-11 (`scripts/deferred-requirements.txt`): until the web target ships, a release publishes no npm package.

@@ -433,3 +433,7 @@ mod persona_tool_loadout_662;
 // process boundary; role presets still win and a volatile parent refuses.
 #[path = "663-delegate-policy.rs"]
 mod delegate_policy_663;
+
+// Gh #746: a publish run is on its release tag, and finished files stay.
+#[path = "746-publish-builds-the-tag.rs"]
+mod publish_builds_the_tag_746;
