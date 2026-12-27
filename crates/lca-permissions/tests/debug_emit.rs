@@ -123,3 +123,40 @@ fn yolo_approvals_emit() {
     });
     assert!(log.contains("yolo.approve"), "yolo emits:\n{log}");
 }
+
+// Verifies: gh #777 - a public-site question covered by the saved choice
+// records `public_sites.allow`, naming the open-ended answer rather than a
+// host pattern.
+#[test]
+fn public_sites_allow_is_the_debug_event() {
+    let root = lca_testkit::scratch_path("debug-perm-public-sites");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    let (log, _) = capture("lca_permissions=trace", || {
+        let store =
+            std::sync::Mutex::new(GrantStore::open(&root.join("grants.json")).expect("open"));
+        store
+            .lock()
+            .unwrap()
+            .allow_public_sites(&project, lca_permissions::RuleScope::Global)
+            .expect("allow");
+        let mut prompt = QuietPrompt;
+        let outcome = lca_permissions::authorize(
+            &store,
+            &project,
+            &Action::Net {
+                host: "docs.example.com".to_string(),
+                public_site: true,
+            },
+            None,
+            &mut prompt,
+            None,
+        )
+        .expect("authorize");
+        assert!(outcome.allowed && !outcome.prompted);
+    });
+    assert!(
+        log.contains("public_sites.allow"),
+        "the debug log names the public-sites path:\n{log}"
+    );
+}

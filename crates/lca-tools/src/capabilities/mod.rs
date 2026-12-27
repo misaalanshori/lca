@@ -410,6 +410,10 @@ pub struct Capabilities {
     /// [`Self::set_freshness`], so `fs_read` and `fs_write` obey the same rule
     /// as the built-in `edit`.
     freshness: Arc<crate::freshness::FileFreshnessTracker>,
+    /// A test-only hostname resolver (gh #771's `set_test_resolver`): `None`
+    /// uses the platform lookup, `Some` replaces it for this engine.
+    test_resolver:
+        Arc<Mutex<Option<Arc<dyn Fn(&str, u16) -> Result<Vec<IpAddr>, String> + Send + Sync>>>>,
 }
 
 /// A completion backend behind a type-free boundary (#49): the
@@ -479,7 +483,41 @@ impl Capabilities {
             session_control: Arc::new(Mutex::new(None)),
             screen: Arc::new(Mutex::new(None)),
             freshness: Arc::new(crate::freshness::FileFreshnessTracker::new(false)),
+            test_resolver: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Replace hostname resolution for this engine (tests only, gh #771/#777):
+    /// a test that needs a public name to resolve to a local address cannot
+    /// rely on the platform DNS.
+    #[doc(hidden)]
+    pub fn set_test_resolver(
+        &self,
+        resolver: impl Fn(&str, u16) -> Result<Vec<IpAddr>, String> + Send + Sync + 'static,
+    ) {
+        *self
+            .test_resolver
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(resolver));
+    }
+
+    /// Resolve through the test override when one is installed, else the
+    /// platform resolver.
+    pub(crate) fn resolve_addrs(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> Result<Vec<IpAddr>, CapabilityError> {
+        let resolver = self
+            .test_resolver
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(resolver) = resolver {
+            return resolver(host, port)
+                .map_err(|err| CapabilityError::Io(format!("cannot resolve {host}: {err}")));
+        }
+        resolve_addrs(host, port)
     }
 
     /// Whether these grants can change the workspace or the system (gh

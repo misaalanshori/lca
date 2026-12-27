@@ -57,12 +57,24 @@ pub enum Decision {
     AutoOnce,
     /// Allow this call and persist its pattern.
     Always,
+    /// Allow this call and every public website from now on, in this project
+    /// or everywhere. Only for a question about a public website.
+    PublicSites(PublicSitesScope),
     /// Allow this call and trust the project folder for this session:
     /// later commands that provably stay inside the workspace run without a
     /// prompt (permission-UX plan §3.1). Never persisted.
     TrustFolder,
     /// Refuse the call.
     Denied,
+}
+
+/// Where an "allow all public sites" answer applies (gh #777).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicSitesScope {
+    /// This project only.
+    Project,
+    /// Every project.
+    Everywhere,
 }
 
 /// The approval prompts. The TUI implements this with modals; headless mode

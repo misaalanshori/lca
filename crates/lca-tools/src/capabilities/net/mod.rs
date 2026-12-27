@@ -367,7 +367,7 @@ impl Capabilities {
                 // An ad hoc grant naming a literal local address consented
                 // to that address (FR-PERM-16); a hostname grant gets the
                 // rebinding check (FR-PERM-13), recorded distinctly.
-                let addrs = resolve_addrs(&host, port)?;
+                let addrs = self.resolve_addrs(&host, port)?;
                 if addrs.iter().any(|addr| is_local_address(*addr)) {
                     return Err(self.refused(
                         "net",
@@ -445,7 +445,7 @@ impl Capabilities {
         if !self.grants.net_local.is_empty() {
             // A name that will not resolve inside the local space is a
             // plain denial, not an I/O failure (FR-PERM-5).
-            let addrs = resolve_addrs(&host, port).unwrap_or_default();
+            let addrs = self.resolve_addrs(&host, port).unwrap_or_default();
             if addrs.is_empty() {
                 return Err(self.refused(
                     capability,

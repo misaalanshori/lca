@@ -489,3 +489,115 @@ fn a_consent_asked_after_its_deadline_is_refused_without_a_prompt() {
     );
     server.join().expect("server");
 }
+
+// Verifies: FR-PERM-33 (gh #777) - with all public sites allowed, a public
+// site needs no answer: the prompt is never called, and the failure is the
+// honest name lookup for a reserved `.invalid` name, not a permission refusal.
+#[test]
+fn a_public_site_needs_no_answer_when_all_are_allowed() {
+    let sandbox = Sandbox::new("public-sites-allowed");
+    let mut store = sandbox.grants();
+    store
+        .allow_public_sites(&sandbox.project(), lca_permissions::RuleScope::Global)
+        .expect("allow all public sites");
+    let (prompt, asked) = Recording::new(Decision::Denied);
+    let caps = sandbox.caps_on(
+        webfetch_grants(),
+        Arc::new(Mutex::new(prompt)) as Arc<Mutex<dyn PermissionPrompt>>,
+        store,
+    );
+    let err = caps
+        .net_request_asking("GET", "https://docs.invalid/", &[], None)
+        .expect_err("the name does not exist, so the lookup fails");
+    assert!(
+        asked.lock().expect("asked").is_empty(),
+        "no question is asked for a public site once all are allowed"
+    );
+    let text = err.to_string();
+    assert!(
+        matches!(err, CapabilityError::Io(_)),
+        "the failure is the name lookup, not a refusal: {err:?}"
+    );
+    assert!(text.contains("cannot resolve"), "name lookup error: {text}");
+    assert!(
+        !text.contains("matches no granted"),
+        "not a permission refusal: {text}"
+    );
+}
+
+// Verifies: FR-PERM-33 (gh #777) - local hosts still ask while all public
+// sites are allowed.
+#[test]
+fn local_hosts_still_ask() {
+    for (index, host) in [
+        "localhost",
+        "127.0.0.1",
+        "192.168.1.1",
+        "printer.local",
+        "[::1]",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let sandbox = Sandbox::new(&format!("local-still-asks-{index}"));
+        let mut store = sandbox.grants();
+        store
+            .allow_public_sites(&sandbox.project(), lca_permissions::RuleScope::Global)
+            .expect("allow all public sites");
+        let (prompt, asked) = Recording::new(Decision::Denied);
+        let caps = sandbox.caps_on(
+            webfetch_grants(),
+            Arc::new(Mutex::new(prompt)) as Arc<Mutex<dyn PermissionPrompt>>,
+            store,
+        );
+        let url = format!("http://{host}/resource");
+        let err = caps
+            .net_request_asking("GET", &url, &[], None)
+            .expect_err("a local host is not covered by public sites");
+        let asks = asked.lock().expect("asked");
+        let bare = host.trim_matches(['[', ']']);
+        assert!(
+            !asks.is_empty(),
+            "{host}: the question is still asked: {err}"
+        );
+        assert!(
+            asks.iter().any(|ask| ask.contains(bare)),
+            "{host}: the question names the host: {asks:?}"
+        );
+    }
+}
+
+// Verifies: FR-PERM-33 (gh #777) - a public name that resolves to a local
+// address is still refused after the public-sites choice lets it through.
+#[test]
+fn a_public_name_with_a_local_address_is_still_refused() {
+    let sandbox = Sandbox::new("public-sites-rebinding");
+    let mut store = sandbox.grants();
+    store
+        .allow_public_sites(&sandbox.project(), lca_permissions::RuleScope::Global)
+        .expect("allow all public sites");
+    let (prompt, asked) = Recording::new(Decision::Denied);
+    let caps = sandbox.caps_on(
+        webfetch_grants(),
+        Arc::new(Mutex::new(prompt)) as Arc<Mutex<dyn PermissionPrompt>>,
+        store,
+    );
+    caps.set_test_resolver(|host, _port| {
+        if host == "rebind.example" {
+            Ok(vec!["127.0.0.1".parse().expect("loopback address")])
+        } else {
+            Err(format!("unknown test host {host}"))
+        }
+    });
+    let err = caps
+        .net_request_asking("GET", "https://rebind.example/", &[], None)
+        .expect_err("a public name resolving locally is refused");
+    assert!(
+        err.to_string().contains("rebinding"),
+        "refused as rebinding: {err}"
+    );
+    assert!(
+        asked.lock().expect("asked").is_empty(),
+        "public sites allowed, so no prompt"
+    );
+}

@@ -38,7 +38,7 @@ pub(crate) struct SessionGrants {
     /// Ad hoc `net` grants for this process only (`--allow-host`), keyed by
     /// project like the persisted set. Never written to `path`, so the flag
     /// dies with the run that set it (gh #29, QA-004).
-    net_patterns: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) net_patterns: BTreeMap<String, BTreeSet<String>>,
     /// Hosts opened for one piece of work after an automatic approval
     /// (gh #717), keyed by project then host with a lease count.
     pub(crate) leased: BTreeMap<String, BTreeMap<String, usize>>,
@@ -71,12 +71,17 @@ pub(crate) struct StoreData {
     /// (which is what the derived `Default` produced, making the field's own
     /// migration key read as "older than any format").
     #[serde(default = "store_version")]
-    version: u32,
+    pub(crate) version: u32,
     /// Global rules, the user's defaults across every project.
     #[serde(default)]
     rules: RuleSet,
+    /// Global ad hoc `net` patterns (`public-sites` for "allow all public
+    /// sites everywhere", gh #777). Absent in older files; skipped when empty
+    /// so a store that never uses it is byte-identical to v0.7.0's.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) net_patterns: BTreeSet<String>,
     #[serde(default)]
-    projects: BTreeMap<String, ProjectEntry>,
+    pub(crate) projects: BTreeMap<String, ProjectEntry>,
 }
 
 impl Default for StoreData {
@@ -84,6 +89,7 @@ impl Default for StoreData {
         StoreData {
             version: store_version(),
             rules: RuleSet::default(),
+            net_patterns: BTreeSet::new(),
             projects: BTreeMap::new(),
         }
     }
@@ -102,7 +108,7 @@ fn store_version() -> u32 {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct ProjectEntry {
+pub(crate) struct ProjectEntry {
     #[serde(default)]
     trusted: bool,
     /// Actions approved with "Always", each with its kind (gh #630) and its
@@ -135,7 +141,7 @@ struct ProjectEntry {
     /// (FR-PERM-16, ADR-0022): host-pattern vocabulary only, never an
     /// fs path, never a bare wildcard.
     #[serde(default)]
-    net_patterns: BTreeSet<String>,
+    pub(crate) net_patterns: BTreeSet<String>,
     /// Ad hoc filesystem path grants attached by the user (gh #5): keyed by
     /// extension name, then by the guest-facing scope name, each naming one
     /// exact canonical path and its mode. Absent in older stores and never
@@ -170,7 +176,7 @@ pub struct GrantStore {
     /// (gh #756). Process state; never saved.
     shell: Option<shell::Reading>,
     path: PathBuf,
-    data: StoreData,
+    pub(crate) data: StoreData,
     /// Session-only grants (never written to `path`). `pub(crate)` so
     /// `trust.rs` can reach the distrust set and `prompt`-side code cannot;
     /// this is the reach the field had as a private field of the crate root.
@@ -403,9 +409,13 @@ impl GrantStore {
         out
     }
 
-    /// Drop every session rule (not trust).
+    /// Drop every session rule (not trust), including a session
+    /// "allow all public sites" choice (gh #777).
     pub fn clear_session_rules(&mut self) {
         self.session.rules = RuleSet::default();
+        for patterns in self.session.net_patterns.values_mut() {
+            patterns.remove(crate::public_sites::PUBLIC_SITES);
+        }
     }
 
     /// Whether an action is already granted for this project: a rule, the
@@ -453,24 +463,38 @@ impl GrantStore {
                 Action::Net { .. } => {}
             }
         }
-        let Some(entry) = self.data.projects.get(&canonical_key(project_dir)) else {
-            return false;
-        };
+        let key = canonical_key(project_dir);
         match action {
             // The ad hoc `net` vocabulary is its own, host-shaped set
             // (ADR-0022); it never consults the shell/path wildcards.
-            Action::Net { host, .. } => entry
+            Action::Net { host, public_site } => {
+                self.net_host_saved(&key, host)
+                    || (*public_site && !self.public_sites(project_dir).is_empty())
+            }
+            _ => {
+                let Some(entry) = self.data.projects.get(&key) else {
+                    return false;
+                };
+                crate::rules::approves(
+                    &entry.patterns,
+                    &entry.proposal_patterns,
+                    action.kind(),
+                    &action.match_value(),
+                )
+            }
+        }
+    }
+
+    /// Whether a persisted host pattern covers this hostname (the `net` half
+    /// of [`Self::is_allowed`], without the public-sites choice).
+    pub(crate) fn net_host_saved(&self, key: &str, host: &str) -> bool {
+        self.data.projects.get(key).is_some_and(|entry| {
+            entry
                 .net_patterns
                 .iter()
                 .filter_map(|pattern| parse_net_pattern(pattern).ok())
-                .any(|pattern| pattern.matches_host(host)),
-            _ => crate::rules::approves(
-                &entry.patterns,
-                &entry.proposal_patterns,
-                action.kind(),
-                &action.match_value(),
-            ),
-        }
+                .any(|pattern| pattern.matches_host(host))
+        })
     }
 
     /// Whether a deny rule refuses this action (no prompt).
@@ -579,21 +603,30 @@ impl GrantStore {
                 entry
                     .net_patterns
                     .iter()
-                    .filter(|pattern| parse_net_pattern(pattern).is_ok())
+                    .filter(|pattern| {
+                        *pattern != crate::public_sites::PUBLIC_SITES
+                            && parse_net_pattern(pattern).is_ok()
+                    })
                     .cloned()
                     .collect()
             })
             .unwrap_or_default();
         if let Some(session) = self.session.net_patterns.get(&key) {
             for pattern in session {
-                if parse_net_pattern(pattern).is_ok() && !patterns.contains(pattern) {
+                if *pattern != crate::public_sites::PUBLIC_SITES
+                    && parse_net_pattern(pattern).is_ok()
+                    && !patterns.contains(pattern)
+                {
                     patterns.push(pattern.clone());
                 }
             }
         }
         if let Some(leased) = self.session.leased.get(&key) {
             for pattern in leased.keys() {
-                if parse_net_pattern(pattern).is_ok() && !patterns.contains(pattern) {
+                if *pattern != crate::public_sites::PUBLIC_SITES
+                    && parse_net_pattern(pattern).is_ok()
+                    && !patterns.contains(pattern)
+                {
                     patterns.push(pattern.clone());
                 }
             }
@@ -604,6 +637,9 @@ impl GrantStore {
     /// Whether a stored or session grant names this host. A lease does not
     /// count.
     pub fn net_host_granted(&self, project_dir: &Path, host: &str) -> bool {
+        if host == crate::public_sites::PUBLIC_SITES {
+            return false;
+        }
         let key = canonical_key(project_dir);
         if let Some(entry) = self.data.projects.get(&key)
             && entry
@@ -628,7 +664,9 @@ impl GrantStore {
         project_dir: &Path,
         pattern: &str,
     ) -> Result<(), Error> {
-        parse_net_pattern(pattern).map_err(|err| Error::Pattern(err.to_string()))?;
+        if pattern != crate::public_sites::PUBLIC_SITES {
+            parse_net_pattern(pattern).map_err(|err| Error::Pattern(err.to_string()))?;
+        }
         self.session
             .net_patterns
             .entry(canonical_key(project_dir))
@@ -981,7 +1019,7 @@ impl GrantStore {
     ///    exactly as it was and `is_allowed` keeps answering what it answered
     ///    before the attempt - a mutation the user was told failed must never
     ///    grant anything.
-    fn mutate(&mut self, apply: impl FnOnce(&mut StoreData)) -> Result<(), Error> {
+    pub(crate) fn mutate(&mut self, apply: impl FnOnce(&mut StoreData)) -> Result<(), Error> {
         // A store that started without a file (`GrantStore::empty()`, the
         // fail-closed path) has nothing to write to, and this is the one place
         // that can say so *before* creating anything: a lock file derived from

@@ -35,9 +35,10 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::rule_entry::RuleVerb;
+use crate::store::canonical_key;
 use crate::{
     Action, Decision, Error, GrantStore, Outcome, PermissionMode, PermissionPrompt, Proposals,
-    RuleMatch, ScopedRule, sensitive,
+    PublicSitesScope, RuleMatch, RuleScope, ScopedRule, sensitive,
 };
 
 /// The store's lock, tolerating a poisoned mutex the way the rest of the tree
@@ -74,6 +75,16 @@ fn decide(store: &GrantStore, project_dir: &Path, action: &Action) -> Early {
             "rule.allow"
         } else if store.is_trusted_here(project_dir) {
             "trust.allow"
+        } else if let Action::Net {
+            host,
+            public_site: true,
+        } = action
+            && !store.net_host_saved(&canonical_key(project_dir), host)
+            && !store.public_sites(project_dir).is_empty()
+        {
+            // Gh #777: the open-ended choice covered this host, not a saved
+            // pattern naming it.
+            "public_sites.allow"
         } else {
             "pattern.allow"
         };
@@ -407,6 +418,66 @@ pub fn authorize_until(
             yolo: false,
             auto_approved: false,
         },
+        Decision::PublicSites(scope) => {
+            let scope = match scope {
+                PublicSitesScope::Project => RuleScope::Project,
+                PublicSitesScope::Everywhere => RuleScope::Global,
+            };
+            if !matches!(
+                action,
+                Action::Net {
+                    public_site: true,
+                    ..
+                }
+            ) {
+                // Only a faulty caller sends this answer to another question.
+                Outcome {
+                    allowed: false,
+                    prompted: true,
+                    reviewed,
+                    stored_pattern: None,
+                    denied_by_rule: false,
+                    allowed_by_rule: false,
+                    yolo: false,
+                    auto_approved: false,
+                }
+            } else {
+                // Apply to the store as it is now: a refusal that landed
+                // during the modal still wins.
+                let refused = {
+                    let mut guard = lock(store);
+                    if guard.rule_denied(project_dir, action) {
+                        true
+                    } else {
+                        guard.allow_public_sites(project_dir, scope)?;
+                        false
+                    }
+                };
+                if refused {
+                    Outcome {
+                        allowed: false,
+                        prompted: true,
+                        reviewed,
+                        stored_pattern: None,
+                        denied_by_rule: true,
+                        allowed_by_rule: false,
+                        yolo: false,
+                        auto_approved: false,
+                    }
+                } else {
+                    Outcome {
+                        allowed: true,
+                        prompted: true,
+                        reviewed,
+                        stored_pattern: Some(crate::PUBLIC_SITES.to_string()),
+                        denied_by_rule: false,
+                        allowed_by_rule: false,
+                        yolo: false,
+                        auto_approved: false,
+                    }
+                }
+            }
+        }
         Decision::Always => {
             let pattern = action.suggested_pattern();
             // Gh #630: the approval records the kind it was given for, against

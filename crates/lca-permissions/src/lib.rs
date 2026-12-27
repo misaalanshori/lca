@@ -29,6 +29,7 @@ mod owner_only;
 mod path_text;
 mod private_file;
 mod prompt;
+mod public_sites;
 mod read_filter;
 pub mod rule_entry;
 mod rules;
@@ -61,8 +62,9 @@ pub use private_file::{
 };
 pub use prompt::{
     Answer, AnswerPick, Decision, DialogPrompt, Outcome, PermissionMode, PermissionPrompt,
-    Question, SharedDialogs, SharedPrompt,
+    PublicSitesScope, Question, SharedDialogs, SharedPrompt,
 };
+pub use public_sites::PUBLIC_SITES;
 pub use store::{Error, GrantStore, ProposalDiff, Proposals, canonical_key, proposal_hash};
 // The one per-project trust state (gh #630): a caller that needs *why* a folder
 // is trusted asks for this rather than combining the old booleans.
