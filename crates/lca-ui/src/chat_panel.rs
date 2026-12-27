@@ -208,6 +208,13 @@ impl Chat {
             format!("  {}", modal.action),
             String::new(),
         ];
+        // Gh #777: only a question about an extension's public website offers
+        // the open-ended answers; the key line at the bottom stays as it is.
+        if modal.public_site {
+            body.push("  p  all public sites, in this project".to_string());
+            body.push("  e  all public sites, everywhere".to_string());
+            body.push("     (undo in /grants; your local network still asks)".to_string());
+        }
         // Gh #215: a sensitive read names its security boundary — allowing it
         // exposes the file's contents to the active model provider.
         if let Some(name) = sensitive_read_name(&modal.action) {

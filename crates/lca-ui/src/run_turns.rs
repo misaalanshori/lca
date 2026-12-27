@@ -305,6 +305,7 @@ impl TurnState {
         {
             chat.world.overlays.set(PermissionModal {
                 action: request.action,
+                public_site: request.public_site,
                 respond: Some(request.respond),
                 // FR-UI-18: an auto-approve countdown, visible and
                 // keyboard-interruptible. Gh #636 §3: it is armed with **time

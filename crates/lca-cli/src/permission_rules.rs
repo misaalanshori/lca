@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use lca_permissions::rule_entry::RuleVerb;
-use lca_permissions::{GrantStore, RuleDecision, RuleScope, RuleView, ScopedRule};
+use lca_permissions::{GrantStore, PUBLIC_SITES, RuleDecision, RuleScope, RuleView, ScopedRule};
 
 /// Remove one rule that was named by the user but could not be found or saved.
 #[derive(Debug)]
@@ -41,9 +41,11 @@ pub(crate) fn decision_word(decision: RuleDecision) -> &'static str {
     }
 }
 
-/// `[global] deny shell git push*`, one per rule, in the store's order.
+/// `[global] deny shell git push*`, one per rule, in the store's order; a
+/// scope's "allow all public sites" choice follows as `[global] allow public-sites`
+/// (gh #777).
 pub(crate) fn lines(store: &GrantStore, cwd: &Path) -> Vec<String> {
-    store
+    let mut out: Vec<String> = store
         .rules(cwd)
         .into_iter()
         .map(|rule| {
@@ -54,7 +56,65 @@ pub(crate) fn lines(store: &GrantStore, cwd: &Path) -> Vec<String> {
                 rule.label()
             )
         })
+        .collect();
+    for scope in store.public_sites(cwd) {
+        out.push(format!(
+            "[{}] {} {}",
+            scope_word(scope),
+            decision_word(RuleDecision::Allow),
+            PUBLIC_SITES
+        ));
+    }
+    out
+}
+
+/// The refusal for `deny public-sites` (gh #777): the word is an open-ended
+/// allowance, not a host or a rule pattern.
+pub(crate) const PUBLIC_SITES_DENY_REFUSAL: &str =
+    "public-sites can be allowed or removed. To refuse one site: /permissions deny HOST";
+
+/// The confirmation for `allow public-sites` (gh #777).
+pub(crate) fn allow_public_sites(
+    store: &mut GrantStore,
+    cwd: &Path,
+    scope: RuleScope,
+) -> Result<String, lca_permissions::Error> {
+    store.allow_public_sites(cwd, scope)?;
+    Ok(format!(
+        "allow rule `{PUBLIC_SITES}` (all public sites, {} scope; your local network still asks)",
+        scope_word(scope)
+    ))
+}
+
+/// The `/grants` rows for the "allow all public sites" choice (gh #777): one
+/// removable row per scope where it is on.
+pub(crate) fn public_sites_rows(store: &GrantStore, cwd: &Path) -> Vec<lca_ui::state::GrantEntry> {
+    store
+        .public_sites(cwd)
+        .into_iter()
+        .map(|scope| lca_ui::state::GrantEntry {
+            install_consent: false,
+            subject: "public sites".to_string(),
+            detail: format!("[{}]", scope_word(scope)),
+            revocable: true,
+            rule: None,
+        })
         .collect()
+}
+
+/// Revoke one public-sites row from `/grants` (gh #777).
+pub(crate) fn revoke_public_sites(store: &mut GrantStore, cwd: &Path, detail: &str) -> String {
+    let scope = match detail {
+        "[session]" => RuleScope::Session,
+        "[project]" => RuleScope::Project,
+        "[global]" => RuleScope::Global,
+        _ => return format!("could not revoke public sites: unreadable grant {detail}"),
+    };
+    match store.remove_public_sites(cwd, scope) {
+        Ok(true) => "revoked allow public-sites - the next public site will ask again".to_string(),
+        Ok(false) => "allow public-sites was already off for that scope".to_string(),
+        Err(err) => format!("could not revoke public sites: {err}"),
+    }
 }
 
 fn listed_rule(text: &str) -> (Option<RuleVerb>, String) {
@@ -124,6 +184,22 @@ pub(crate) fn remove(
     typed: &str,
 ) -> Result<String, RemoveError> {
     let typed = typed.trim();
+    if typed == PUBLIC_SITES {
+        if decision == RuleDecision::Deny {
+            return Err(RemoveError::NotFound(PUBLIC_SITES_DENY_REFUSAL.to_string()));
+        }
+        return match store.remove_public_sites(cwd, scope) {
+            Ok(true) => Ok(format!(
+                "removed the {} choice: allow {PUBLIC_SITES} - public sites will ask again",
+                scope_word(scope)
+            )),
+            Ok(false) => Err(RemoveError::NotFound(format!(
+                "no {} allow {PUBLIC_SITES} choice to remove",
+                scope_word(scope)
+            ))),
+            Err(err) => Err(RemoveError::Store(err)),
+        };
+    }
     let mut candidates = vec![listed_rule(typed)];
     if let Ok(compiled) = lca_permissions::rule_entry::compile(typed, cwd) {
         candidates.push((compiled.verb, compiled.pattern));
@@ -361,6 +437,75 @@ mod tests {
         let left = store.rules(&project);
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].verb, Some(RuleVerb::Write));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Verifies: FR-PERM-32, gh #777 - "allow all public sites" lists as
+    // `[scope] allow public-sites`, removes per scope, is refused as a deny,
+    // and shows as a removable `/grants` row.
+    #[test]
+    fn public_sites_are_listed_and_removed_in_each_scope() {
+        let (root, project, mut store) = scratch("public-sites");
+        for scope in [RuleScope::Session, RuleScope::Project, RuleScope::Global] {
+            allow_public_sites(&mut store, &project, scope).expect("allow");
+            let row = format!("[{}] allow {}", scope_word(scope), PUBLIC_SITES);
+            let list = lines(&store, &project);
+            assert!(list.iter().any(|line| line == &row), "{row}: {list:?}");
+            let text = remove(
+                &mut store,
+                &project,
+                scope,
+                RuleDecision::Allow,
+                PUBLIC_SITES,
+            )
+            .expect("remove");
+            assert!(
+                text.contains("removed") && text.contains(PUBLIC_SITES),
+                "{text}"
+            );
+            assert!(
+                !lines(&store, &project)
+                    .iter()
+                    .any(|line| line.contains(PUBLIC_SITES)),
+                "the {scope:?} row is gone"
+            );
+            assert!(
+                remove(
+                    &mut store,
+                    &project,
+                    scope,
+                    RuleDecision::Allow,
+                    PUBLIC_SITES
+                )
+                .is_err(),
+                "a second remove reports nothing to remove"
+            );
+            let deny = remove(
+                &mut store,
+                &project,
+                scope,
+                RuleDecision::Deny,
+                PUBLIC_SITES,
+            )
+            .expect_err("deny public-sites is refused");
+            assert!(
+                deny.to_string()
+                    .contains("public-sites can be allowed or removed"),
+                "{deny}"
+            );
+        }
+        allow_public_sites(&mut store, &project, RuleScope::Project).expect("allow");
+        let rows = public_sites_rows(&store, &project);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].subject, "public sites");
+        assert_eq!(rows[0].detail, "[project]");
+        assert!(rows[0].revocable);
+        let report = revoke_public_sites(&mut store, &project, "[project]");
+        assert!(
+            report.contains("the next public site will ask again"),
+            "{report}"
+        );
+        assert!(store.public_sites(&project).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -76,6 +76,7 @@ fn cancelling_the_countdown_keeps_the_responder() {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     chat.world.overlays.set(PermissionModal {
         action: "rm -rf /tmp/x".into(),
+        public_site: false,
         respond: Some(tx),
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
         countdown_seen: None,

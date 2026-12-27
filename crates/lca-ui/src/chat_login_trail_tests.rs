@@ -404,6 +404,7 @@ fn the_permission_countdown_is_untouched() {
     let mut chat = chat();
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "net: connect to example.test".into(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
         countdown_seen: None,

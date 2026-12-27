@@ -193,6 +193,7 @@ fn picker_up(chat: &mut Chat) {
 fn permission_up(chat: &mut Chat, action: &str) {
     chat.world.overlays.set(crate::state::PermissionModal {
         action: action.to_string(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: None,
         countdown_seen: None,
@@ -447,6 +448,7 @@ fn a_countdown_dialog_shows_its_remaining_time() {
     let mut chat = chat();
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "connect to example.com".into(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: Some(std::time::Duration::from_secs(27)),
         countdown_seen: None,
@@ -475,6 +477,7 @@ fn a_question_without_an_asker_deadline_shows_one_pill() {
     let mut chat = chat();
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "connect to example.com".into(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: Some(std::time::Duration::from_secs(12)),
         countdown_seen: None,

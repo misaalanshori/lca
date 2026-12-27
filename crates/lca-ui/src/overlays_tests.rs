@@ -103,6 +103,7 @@ fn the_pointer_and_the_keyboard_agree_on_the_top_surface() {
     // The prompt is the answer for both, and it is above the picker for both.
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "write a.txt".to_string(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: None,
         countdown_seen: None,
@@ -556,6 +557,7 @@ fn closing_the_top_surface_restores_the_one_below() {
     });
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "write a.txt".to_string(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: None,
         countdown_seen: None,

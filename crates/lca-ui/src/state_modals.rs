@@ -241,6 +241,9 @@ pub struct DialogModal {
 pub struct PermissionModal {
     /// The exact command or path (FR-UI-4).
     pub action: String,
+    /// Whether the question is about an extension's public website request
+    /// (gh #777); only then do the two "all public sites" lines and keys appear.
+    pub public_site: bool,
     /// The worker waiting for the decision, when live.
     pub respond: Option<SyncSender<lca_permissions::Decision>>,
     /// How much of the auto-approve countdown is **left** (FR-UI-18), if one is

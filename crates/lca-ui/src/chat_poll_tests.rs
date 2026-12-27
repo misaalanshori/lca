@@ -34,6 +34,7 @@ fn chat_with_modal(
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "connect to example.com".to_string(),
+        public_site: false,
         respond: Some(tx),
         remaining_auto_approve: countdown,
         countdown_seen: None,

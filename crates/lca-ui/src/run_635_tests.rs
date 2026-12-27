@@ -381,6 +381,7 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
     let (respond, response) = sync_channel(1);
     chat.world.overlays.set(PermissionModal {
         action: "run `cat /etc/hostname`".to_string(),
+        public_site: false,
         respond: Some(respond),
         remaining_auto_approve: None,
         countdown_seen: None,
@@ -419,6 +420,7 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
     tx.send(PromptRequest {
         action: "run `cat /etc/hostname`".to_string(),
         respond,
+        public_site: false,
         ask_deadline: None,
     })
     .expect("the request is queued");

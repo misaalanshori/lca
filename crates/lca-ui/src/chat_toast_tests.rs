@@ -70,6 +70,7 @@ fn the_permission_modal_badges_sensitive_reads() {
         let mut chat = chat();
         chat.world.overlays.set(crate::state::PermissionModal {
             action: action.into(),
+            public_site: false,
             respond: None,
             remaining_auto_approve: None,
             countdown_seen: None,

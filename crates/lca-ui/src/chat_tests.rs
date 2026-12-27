@@ -378,6 +378,7 @@ fn modal_focus_returns_to_the_editor_and_keeps_the_responder() {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "rm -rf /tmp/x".into(),
+        public_site: false,
         respond: Some(tx),
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
         countdown_seen: None,
@@ -559,6 +560,7 @@ fn permission_modal_shows_a_countdown() {
     let mut chat = chat();
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "rm -rf /tmp/x".into(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
         countdown_seen: None,

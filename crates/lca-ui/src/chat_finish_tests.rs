@@ -73,6 +73,7 @@ fn an_escape_then_the_countdown_keeps_the_users_answer() {
     let (respond, decisions) = std::sync::mpsc::sync_channel(1);
     chat.world.overlays.set(PermissionModal {
         action: "run `ls`".into(),
+        public_site: false,
         respond: Some(respond),
         remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
         countdown_seen: None,
@@ -217,6 +218,7 @@ fn questioning_chat(
     let (respond, decisions) = std::sync::mpsc::sync_channel(1);
     chat.world.overlays.set(PermissionModal {
         action: "run `rm -rf build`".into(),
+        public_site: false,
         respond: Some(respond),
         remaining_auto_approve: Some(left),
         countdown_seen: None,

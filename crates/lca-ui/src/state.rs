@@ -1092,6 +1092,9 @@ pub struct PromptRequest {
     pub action: String,
     /// Where the decision goes.
     pub respond: SyncSender<lca_permissions::Decision>,
+    /// Whether the question is about an extension's request to a public
+    /// website (gh #777): only those offer "allow all public sites".
+    pub public_site: bool,
     /// When the **asker** stops waiting (gh #634). Past it the worker has
     /// already refused and dismissed the question, so the modal is withdrawn
     /// unanswered: a call that gave up must not leave a prompt on screen.

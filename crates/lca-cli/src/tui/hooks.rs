@@ -846,6 +846,7 @@ impl Ui {
                 revocable: false,
                 rule: None,
             });
+            out.extend(crate::permission_rules::public_sites_rows(&store, &cwd));
             for rule in store.rules(&cwd) {
                 let scope = match rule.scope {
                     lca_permissions::RuleScope::Session => "session",
@@ -937,6 +938,13 @@ impl Ui {
             let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(rule) = &entry.rule {
                 return crate::permission_rules::remove_row(&mut store, &cwd, rule);
+            }
+            if entry.subject == "public sites" {
+                return crate::permission_rules::revoke_public_sites(
+                    &mut store,
+                    &cwd,
+                    &entry.detail,
+                );
             }
             let result = if entry.subject == "ad hoc net" {
                 store.revoke_net_pattern(&cwd, &entry.detail)

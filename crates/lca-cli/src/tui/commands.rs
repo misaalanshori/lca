@@ -440,6 +440,11 @@ impl Ui {
                 ));
             }
         };
+        if pattern == lca_permissions::PUBLIC_SITES && decision == RuleDecision::Deny {
+            return CommandEffect::ShowWidget(
+                crate::permission_rules::PUBLIC_SITES_DENY_REFUSAL.to_string(),
+            );
+        }
         if removing {
             let mut store = self.grants.lock().unwrap_or_else(|p| p.into_inner());
             return CommandEffect::ShowWidget(
@@ -448,6 +453,18 @@ impl Ui {
                 ) {
                     Ok(text) => text,
                     Err(err) => err.to_string(),
+                },
+            );
+        }
+        // Gh #777: the open-ended choice is not a rule pattern, so it is
+        // handled before `rule_entry::compile` can turn it into a dead glob.
+        if pattern == lca_permissions::PUBLIC_SITES {
+            let mut store = self.grants.lock().unwrap_or_else(|p| p.into_inner());
+            return CommandEffect::ShowWidget(
+                match crate::permission_rules::allow_public_sites(&mut store, &self.cwd, rule_scope)
+                {
+                    Ok(text) => text,
+                    Err(err) => format!("could not allow public sites: {err}"),
                 },
             );
         }

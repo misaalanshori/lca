@@ -78,6 +78,7 @@ fn closing_the_top_surface_restores_the_one_below() {
     // A higher kind: the permission prompt is the top by design.
     stack.push(PermissionModal {
         action: "run shell".to_string(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: None,
         countdown_seen: None,

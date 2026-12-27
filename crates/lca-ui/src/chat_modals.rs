@@ -217,6 +217,7 @@ impl Chat {
         }
         let crate::state::PermissionModal {
             action,
+            public_site,
             respond,
             remaining_auto_approve,
             countdown_seen,
@@ -229,6 +230,14 @@ impl Chat {
             // Trust the folder for this session: later in-workspace commands
             // run without a prompt (ADR-0039).
             Some("t") => Some(Decision::TrustFolder),
+            // Gh #777: the two open-ended answers exist only on a public-site
+            // question; elsewhere p/e are unknown keys (countdown only).
+            Some("p") if public_site => Some(Decision::PublicSites(
+                lca_permissions::PublicSitesScope::Project,
+            )),
+            Some("e") if public_site => Some(Decision::PublicSites(
+                lca_permissions::PublicSitesScope::Everywhere,
+            )),
             Some("d" | "escape" | "enter") => Some(Decision::Denied),
             _ => None,
         };
@@ -237,6 +246,15 @@ impl Chat {
                 if let Some(respond) = respond {
                     let _ = respond.send(decision);
                 }
+                if let Decision::PublicSites(scope) = decision {
+                    let place = match scope {
+                        lca_permissions::PublicSitesScope::Project => "in this project",
+                        lca_permissions::PublicSitesScope::Everywhere => "everywhere",
+                    };
+                    self.say(format!(
+                        "Public sites no longer ask {place}. Undo in /grants."
+                    ));
+                }
             }
             None => {
                 // Any other key cancels the countdown but keeps the modal -
@@ -244,6 +262,7 @@ impl Chat {
                 // waiting worker (R11).
                 self.world.overlays.set(crate::state::PermissionModal {
                     action,
+                    public_site,
                     respond,
                     // Any key cancels the countdown (FR-UI-18). The clock is
                     // cleared with it so re-arming a countdown starts clean.

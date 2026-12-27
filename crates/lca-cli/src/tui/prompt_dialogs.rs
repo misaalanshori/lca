@@ -68,10 +68,18 @@ impl PermissionPrompt for SessionPrompt {
             return Decision::Denied;
         };
         let (respond, response) = std::sync::mpsc::sync_channel(1);
+        let public_site = matches!(
+            action,
+            lca_permissions::Action::Net {
+                public_site: true,
+                ..
+            }
+        );
         if sender
             .send(lca_ui::PromptRequest {
                 action: action.display_annotated(annotations),
                 respond,
+                public_site,
                 ask_deadline: deadline,
             })
             .is_err()

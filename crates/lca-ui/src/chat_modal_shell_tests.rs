@@ -144,6 +144,7 @@ fn extension_modal(chat: &mut Chat) {
 fn permission(chat: &mut Chat) {
     chat.world.overlays.set(PermissionModal {
         action: "run `ls`".into(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: None,
         countdown_seen: None,
@@ -794,4 +795,104 @@ fn the_painter_draws_the_side_rules_for_a_bare_body() {
         last.starts_with("│ esc closes") && last.ends_with('│'),
         "the legend is the **last** row inside the frame, not a body row: {last:?}"
     );
+}
+
+fn public_site_modal(
+    chat: &mut Chat,
+    public_site: bool,
+    respond: Option<std::sync::mpsc::SyncSender<lca_permissions::Decision>>,
+) {
+    chat.world.overlays.set(PermissionModal {
+        action: "connect to docs.rs".into(),
+        public_site,
+        respond,
+        remaining_auto_approve: Some(std::time::Duration::from_secs(30)),
+        countdown_seen: None,
+        ask_deadline: None,
+    });
+}
+
+// Verifies: gh #777 - the two extra lines appear only for a public-site
+// question, and the key line at the bottom stays as it was.
+#[test]
+fn the_two_lines_appear_only_for_a_public_site() {
+    let mut chat = chat();
+    public_site_modal(&mut chat, true, None);
+    let text = strip(&chat.viewport(120, 30, 0)).join("\n");
+    assert!(
+        text.contains("p  all public sites, in this project"),
+        "project line: {text}"
+    );
+    assert!(
+        text.contains("e  all public sites, everywhere"),
+        "everywhere line: {text}"
+    );
+    assert!(
+        text.contains("(undo in /grants; your local network still asks)"),
+        "underscore line: {text}"
+    );
+    assert!(
+        text.contains("o once") && text.contains("a always exactly this"),
+        "the legend is unchanged: {text}"
+    );
+
+    let mut ordinary = super::tests_support::chat();
+    public_site_modal(&mut ordinary, false, None);
+    let text = strip(&ordinary.viewport(120, 30, 0)).join("\n");
+    assert!(
+        !text.contains("all public sites"),
+        "an ordinary question has no public-sites lines: {text}"
+    );
+}
+
+// Verifies: gh #777 - p/e answer a public-site question with the two scopes
+// and print the transcript line; on any other question they are unknown keys
+// (the modal stays and only the countdown stops).
+#[test]
+fn p_and_e_answer_and_other_questions_ignore_them() {
+    for (key, scope, transcript) in [
+        (
+            "p",
+            lca_permissions::PublicSitesScope::Project,
+            "Public sites no longer ask in this project. Undo in /grants.",
+        ),
+        (
+            "e",
+            lca_permissions::PublicSitesScope::Everywhere,
+            "Public sites no longer ask everywhere. Undo in /grants.",
+        ),
+    ] {
+        let mut chat = chat();
+        let (respond, response) = std::sync::mpsc::sync_channel(1);
+        public_site_modal(&mut chat, true, Some(respond));
+        chat.handle_key(key);
+        assert_eq!(
+            response.try_recv().ok(),
+            Some(lca_permissions::Decision::PublicSites(scope)),
+            "{key} answers the scope"
+        );
+        assert!(!chat.world.overlays.has::<PermissionModal>());
+        assert_eq!(chat.last_notice().as_deref(), Some(transcript));
+    }
+
+    for key in ["p", "e"] {
+        let mut ordinary = super::tests_support::chat();
+        let (respond, response) = std::sync::mpsc::sync_channel(1);
+        public_site_modal(&mut ordinary, false, Some(respond));
+        ordinary.handle_key(key);
+        assert!(
+            response.try_recv().is_err(),
+            "{key} does not answer an ordinary question"
+        );
+        let modal = ordinary
+            .world
+            .overlays
+            .get::<PermissionModal>()
+            .expect("the question stays open");
+        assert!(!modal.public_site);
+        assert!(
+            modal.remaining_auto_approve.is_none(),
+            "{key} stops the countdown"
+        );
+    }
 }

@@ -267,11 +267,19 @@ impl PermissionPrompt for UiPrompt {
         deadline: Option<std::time::Instant>,
     ) -> Decision {
         let (respond, response) = std::sync::mpsc::sync_channel(1);
+        let public_site = matches!(
+            action,
+            lca_permissions::Action::Net {
+                public_site: true,
+                ..
+            }
+        );
         if self
             .tx
             .send(PromptRequest {
                 action: action.display_annotated(annotations),
                 respond,
+                public_site,
                 ask_deadline: deadline,
             })
             .is_err()
@@ -300,6 +308,7 @@ impl PermissionPrompt for UiPrompt {
             .send(PromptRequest {
                 action: display,
                 respond,
+                public_site: false,
                 // A proposal review is not the timed path: the only caller with a
                 // deadline (`webfetch`) declares no proposals, so no review modal
                 // can precede its ask (gh #634).

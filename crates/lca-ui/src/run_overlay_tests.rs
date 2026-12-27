@@ -43,6 +43,7 @@ fn a_click_does_not_toggle_a_tool_card_behind_a_permission_modal() {
     ));
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "write a.txt".to_string(),
+        public_site: false,
         respond: None,
         remaining_auto_approve: None,
         countdown_seen: None,

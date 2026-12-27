@@ -165,6 +165,7 @@ impl UiState {
     pub fn show_permission(&mut self, action: String) {
         self.overlays.set(PermissionModal {
             action,
+            public_site: false,
             respond: None,
             remaining_auto_approve: None,
             countdown_seen: None,

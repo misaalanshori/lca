@@ -235,6 +235,7 @@ fn the_permission_modal_can_trust_the_folder() {
     let (respond, response) = std::sync::mpsc::sync_channel(1);
     chat.world.overlays.set(crate::state::PermissionModal {
         action: "cargo build".into(),
+        public_site: false,
         respond: Some(respond),
         remaining_auto_approve: None,
         countdown_seen: None,
