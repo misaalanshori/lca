@@ -36,9 +36,9 @@ fn read(path: &str) -> String {
 // reported rather than stored.
 #[test]
 fn the_command_compiles_before_storing() {
-    let commands = read("crates/lca-cli/src/tui/commands.rs");
+    let commands = read("crates/lca-cli/src/permission_rules.rs");
     assert!(
-        commands.contains("lca_permissions::rule_entry::compile(&pattern, &self.cwd)"),
+        commands.contains("lca_permissions::rule_entry::compile(&pattern, cwd)"),
         "`/permissions` compiles the typed rule"
     );
     assert!(
@@ -50,11 +50,11 @@ fn the_command_compiles_before_storing() {
     // strengthened the claim: the whole compiled rule travels, so the verb is
     // stored with the pattern instead of being dropped between the two calls.
     assert!(
-        commands.contains("add_rule(&self.cwd, rule_scope, decision, compiled.clone())"),
+        commands.contains("add_rule(cwd, rule_scope, decision, compiled.clone())"),
         "`add_rule` receives the compiled rule, verb included"
     );
     assert!(
-        !commands.contains("store.add_rule(&self.cwd, rule_scope, decision, pattern.clone())"),
+        !commands.contains("store.add_rule(cwd, rule_scope, decision, pattern.clone())"),
         "the raw typed text must no longer be stored as the pattern - that is the bug"
     );
     // And the confirmation says what will be matched.

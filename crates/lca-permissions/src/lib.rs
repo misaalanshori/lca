@@ -23,6 +23,7 @@ mod action;
 mod authorize;
 mod host_lease;
 mod net;
+mod net_grants;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod owner_only;

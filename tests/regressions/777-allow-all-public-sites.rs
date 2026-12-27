@@ -436,7 +436,7 @@ fn allow_host_public_sites_covers_public_sites_for_the_run_only() {
         asked: asked.clone(),
     }));
     let launch = |store: GrantStore, project: &Path| {
-        let caps = lca_tools::Capabilities::new(
+        lca_tools::Capabilities::new(
             "webfetch",
             lca_tools::CapabilityGrants {
                 net_declared: true,
@@ -453,8 +453,7 @@ fn allow_host_public_sites_covers_public_sites_for_the_run_only() {
             Arc::new(Mutex::new(store)),
             project.to_path_buf(),
             None,
-        );
-        caps
+        )
     };
     let caps = launch(store, &project);
     let err = caps

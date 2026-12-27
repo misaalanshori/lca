@@ -489,39 +489,6 @@ impl Capabilities {
         }
     }
 
-    /// Replace hostname resolution for this engine (tests only, gh #771/#777):
-    /// a test that needs a public name to resolve to a local address cannot
-    /// rely on the platform DNS.
-    #[doc(hidden)]
-    pub fn set_test_resolver(
-        &self,
-        resolver: impl Fn(&str, u16) -> Result<Vec<IpAddr>, String> + Send + Sync + 'static,
-    ) {
-        *self
-            .test_resolver
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(resolver));
-    }
-
-    /// Resolve through the test override when one is installed, else the
-    /// platform resolver.
-    pub(crate) fn resolve_addrs(
-        &self,
-        host: &str,
-        port: u16,
-    ) -> Result<Vec<IpAddr>, CapabilityError> {
-        let resolver = self
-            .test_resolver
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        if let Some(resolver) = resolver {
-            return resolver(host, port)
-                .map_err(|err| CapabilityError::Io(format!("cannot resolve {host}: {err}")));
-        }
-        resolve_addrs(host, port)
-    }
-
     /// Whether these grants can change the workspace or the system (gh
     /// #409 §4.1): a write-capable `fs` scope, process or pty execution, or
     /// the `tools` capability (which can call a mutating tool of its own).

@@ -553,8 +553,7 @@ fn the_arrow_chords_jump_between_prompts() {
 // tree and selecting a row branches there in place (gh #37 phase 3:
 // record rows replace the fork-directory rows; fork switching lives
 
-// Verifies: FR-UI-18 - a permission prompt shows a visible,
-// keyboard-interruptible auto-approve countdown.
+// Verifies: FR-UI-18 - a permission prompt shows a visible, keyboard-interruptible countdown.
 #[test]
 fn permission_modal_shows_a_countdown() {
     let mut chat = chat();

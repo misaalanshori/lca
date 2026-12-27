@@ -779,8 +779,9 @@ fn a_failed_save_leaves_the_store_answering_what_it_did_before() {
 // the three kinds named in the message a user reads.
 #[test]
 fn the_command_refuses_an_allowance_that_names_no_verb() {
-    let commands = std::fs::read_to_string(repo_root().join("crates/lca-cli/src/tui/commands.rs"))
-        .expect("commands.rs");
+    let commands =
+        std::fs::read_to_string(repo_root().join("crates/lca-cli/src/permission_rules.rs"))
+            .expect("permission_rules.rs");
     let at = commands
         .find("if decision == RuleDecision::Allow && compiled.verb.is_none()")
         .expect("the refusal exists, and reads as one condition");
@@ -800,9 +801,7 @@ fn the_command_refuses_an_allowance_that_names_no_verb() {
         "and says the bare-glob shape is still right for a refusal: {refusal}"
     );
     // The refusal is before the store call, so nothing can be stored first.
-    let add_at = commands
-        .find("store.add_rule(&self.cwd")
-        .expect("the store call");
+    let add_at = commands.find("store.add_rule(cwd").expect("the store call");
     assert!(
         at < add_at,
         "the refusal sits between the compile and the store call"

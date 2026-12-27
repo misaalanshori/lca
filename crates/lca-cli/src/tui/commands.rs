@@ -55,127 +55,6 @@ fn missing_extension_notice(full: &str) -> String {
     }
 }
 
-/// The `/permissions` command's pure half (gh #261, gh #777): parses one
-/// argument line against the shared grant store and working directory, with no
-/// interface state, so the parsing and the public-sites handling are testable.
-fn permission_command(
-    grants: &Arc<std::sync::Mutex<lca_permissions::GrantStore>>,
-    cwd: &std::path::Path,
-    argument: &str,
-) -> CommandEffect {
-    use lca_permissions::{RuleDecision, RuleScope};
-    let mut parts = argument.split_whitespace();
-    let first = parts.next().unwrap_or("list");
-    if first == "list" {
-        let store = grants.lock().unwrap_or_else(|p| p.into_inner());
-        let lines = crate::permission_rules::lines(&store, cwd);
-        if lines.is_empty() {
-            return CommandEffect::ShowWidget(
-                "no permission rules; e.g. `/permissions deny git push*`".to_string(),
-            );
-        }
-        let mut text = String::from("permission rules (deny beats allow):\n");
-        for line in lines {
-            text.push_str(&format!("  {line}\n"));
-        }
-        return CommandEffect::ShowWidget(text);
-    }
-    if first == "clear" {
-        grants
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clear_session_rules();
-        return CommandEffect::ShowWidget("cleared session rules".to_string());
-    }
-    // `[scope] [remove] allow|deny <rule>`; the scope is optional.
-    let (scope, mut decision_word) = match first {
-        "session" | "project" | "global" => (Some(first), parts.next().unwrap_or("")),
-        _ => (None, first),
-    };
-    let removing = decision_word == "remove";
-    if removing {
-        decision_word = parts.next().unwrap_or("");
-    }
-    let pattern: String = parts.collect::<Vec<_>>().join(" ");
-    if decision_word.is_empty() || pattern.is_empty() {
-        return CommandEffect::ShowWidget(
-            "usage: /permissions [session|project|global] [remove] allow|deny <rule>".to_string(),
-        );
-    }
-    let rule_scope = match scope {
-        Some("session") => RuleScope::Session,
-        Some("global") => RuleScope::Global,
-        _ => RuleScope::Project,
-    };
-    let decision = match decision_word {
-        "allow" => RuleDecision::Allow,
-        "deny" => RuleDecision::Deny,
-        other => {
-            return CommandEffect::ShowWidget(format!(
-                "unknown decision `{other}`; use allow or deny"
-            ));
-        }
-    };
-    if pattern == lca_permissions::PUBLIC_SITES && decision == RuleDecision::Deny {
-        return CommandEffect::ShowWidget(
-            crate::permission_rules::PUBLIC_SITES_DENY_REFUSAL.to_string(),
-        );
-    }
-    if removing {
-        let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
-        return CommandEffect::ShowWidget(
-            match crate::permission_rules::remove(&mut store, cwd, rule_scope, decision, &pattern) {
-                Ok(text) => text,
-                Err(err) => err.to_string(),
-            },
-        );
-    }
-    // Gh #777: the open-ended choice is not a rule pattern, so it is handled
-    // before `rule_entry::compile` can turn it into a dead glob.
-    if pattern == lca_permissions::PUBLIC_SITES {
-        let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
-        return CommandEffect::ShowWidget(
-            match crate::permission_rules::allow_public_sites(&mut store, cwd, rule_scope) {
-                Ok(text) => text,
-                Err(err) => format!("could not allow public sites: {err}"),
-            },
-        );
-    }
-    // Gh #261: what the user typed is *compiled* into a pattern the matcher
-    // can actually compare. `/permissions deny read muffin-recipe.txt` used
-    // to store the verb as part of the glob (`read muffin-recipe.txt`), which
-    // no action value ever equals, so the rule matched nothing and the read
-    // ran while the confirmation said it had worked.
-    let compiled = match lca_permissions::rule_entry::compile(&pattern, cwd) {
-        Ok(compiled) => compiled,
-        // A rule that cannot match anything is refused *here*, with the
-        // accepted forms named - storing a dead rule is how this bug happened.
-        Err(rejection) => return CommandEffect::ShowWidget(rejection.to_string()),
-    };
-    // Gh #630: an allowance names the kind it grants, because a rule with no
-    // verb is a read at most (and a version-1 store's are exactly that). A
-    // bare glob is still the right shape for a *refusal*, which stays broad;
-    // silently storing it as an allowance would be a rule that never matches
-    // a command - the silent no-op #261 removed, from the other side.
-    if decision == RuleDecision::Allow && compiled.verb.is_none() {
-        return CommandEffect::ShowWidget(
-            "`allow` needs an action kind - `read`, `write` or `shell`, e.g. \
-             `/permissions allow shell git push*`. A bare glob keeps its broad \
-             meaning for `deny`, which is why `/permissions deny git push*` \
-             still works."
-                .to_string(),
-        );
-    }
-    let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
-    // Gh #630: the whole compiled rule, verb included. Passing only
-    // `compiled.pattern` was the erasure: `allow read *.py` became the bare
-    // glob `*.py`, which then approved writes and shell commands.
-    match store.add_rule(cwd, rule_scope, decision, compiled.clone()) {
-        Ok(()) => CommandEffect::ShowWidget(confirm_rule(decision_word, &compiled)),
-        Err(err) => CommandEffect::ShowWidget(format!("could not add rule: {err}")),
-    }
-}
-
 impl Ui {
     /// Every model this session offers: every enabled provider's list
     /// (each across its profiles, gh #31), cut to the enabled scope
@@ -507,7 +386,7 @@ impl Ui {
     /// The scope defaults to project; global rules are the user's defaults
     /// across every project, session rules vanish on exit.
     fn command_permissions(&self, argument: &str) -> CommandEffect {
-        permission_command(&self.grants, &self.cwd, argument)
+        crate::permission_rules::permission_command(&self.grants, &self.cwd, argument)
     }
 
     /// `/attach <path>`: stage an image for the next turn (ADR-0029). The
@@ -1082,39 +961,9 @@ mod subst_tests {
     }
 }
 
-/// The `/permissions` confirmation line (gh #261).
-///
-/// This line is the only feedback the user gets, and the old one was ambiguous:
-/// `deny rule read muffin-recipe.txt` read as though the whole string were the
-/// pattern. It now states the pattern that will actually be matched, and - when
-/// compiling changed the text - also what happens for the action kind, so a user
-/// can see the promise and the form together.
-fn confirm_rule(
-    decision_word: &str,
-    compiled: &lca_permissions::rule_entry::CompiledRule,
-) -> String {
-    let scope_note = match compiled.verb {
-        None => String::new(),
-        Some(verb) => {
-            format!(" for {} actions", verb.word())
-        }
-    };
-    if compiled.pattern == compiled.typed {
-        // Nothing was rewritten: say it once.
-        format!("{decision_word} rule `{}`{scope_note}", compiled.pattern)
-    } else {
-        // The stored form differs from what was typed: say both, so the user is
-        // never surprised later by a pattern they did not literally write.
-        format!(
-            "{decision_word} rule `{}`{scope_note} (from `{}`)",
-            compiled.pattern, compiled.typed
-        )
-    }
-}
-
 #[cfg(test)]
 mod rule_entry_tests {
-    use super::confirm_rule;
+    use crate::permission_rules::confirm_rule;
 
     // Verifies: gh #261 - the confirmation names the pattern that will actually
     // be matched, and says so unambiguously when it differs from what was typed.
@@ -1151,109 +1000,5 @@ mod rule_entry_tests {
         // A bare shell rule is stated once, with no action-kind note.
         let shell = lca_permissions::rule_entry::compile("git push*", cwd).expect("compiles");
         assert_eq!(confirm_rule("allow", &shell), "allow rule `git push*`");
-    }
-}
-
-#[cfg(test)]
-mod public_sites_command_tests {
-    use super::permission_command;
-    use lca_permissions::{GrantStore, RuleScope};
-    use lca_protocol::CommandEffect;
-    use std::sync::{Arc, Mutex};
-
-    fn setup(
-        name: &str,
-    ) -> (
-        std::path::PathBuf,
-        std::path::PathBuf,
-        Arc<Mutex<GrantStore>>,
-    ) {
-        let root = lca_testkit::scratch_path(&format!("lca-cmd-public-sites-{name}"));
-        let _ = std::fs::remove_dir_all(&root);
-        let project = root.join("project");
-        std::fs::create_dir_all(&project).expect("mkdir");
-        let grants = Arc::new(Mutex::new(
-            GrantStore::open(&root.join("grants.json")).expect("store"),
-        ));
-        (root, project, grants)
-    }
-
-    fn text(effect: CommandEffect) -> String {
-        match effect {
-            CommandEffect::ShowWidget(text) => text,
-            other => panic!("expected a ShowWidget notice, got {other:?}"),
-        }
-    }
-
-    // Verifies: FR-PERM-32, gh #777 - `/permissions` adds, lists and removes
-    // public-sites per scope, clears a session choice, and refuses deny with
-    // the named sentence.
-    #[test]
-    fn permissions_public_sites_commands_work_per_scope() {
-        let (root, project, grants) = setup("scopes");
-        let allow = text(permission_command(&grants, &project, "allow public-sites"));
-        assert!(
-            allow.contains("public-sites") && allow.contains("project"),
-            "{allow}"
-        );
-        let _ = text(permission_command(
-            &grants,
-            &project,
-            "session allow public-sites",
-        ));
-        let _ = text(permission_command(
-            &grants,
-            &project,
-            "global allow public-sites",
-        ));
-        let listed = text(permission_command(&grants, &project, "list"));
-        for expected in [
-            "[session] allow public-sites",
-            "[project] allow public-sites",
-            "[global] allow public-sites",
-        ] {
-            assert!(listed.contains(expected), "missing {expected:?}: {listed}");
-        }
-        let denied = text(permission_command(&grants, &project, "deny public-sites"));
-        assert_eq!(
-            denied,
-            "public-sites can be allowed or removed. To refuse one site: /permissions deny HOST"
-        );
-        let denied_remove = text(permission_command(
-            &grants,
-            &project,
-            "remove deny public-sites",
-        ));
-        assert_eq!(
-            denied_remove,
-            "public-sites can be allowed or removed. To refuse one site: /permissions deny HOST"
-        );
-        let removed = text(permission_command(
-            &grants,
-            &project,
-            "remove allow public-sites",
-        ));
-        assert!(
-            removed.contains("removed") && removed.contains("public-sites"),
-            "{removed}"
-        );
-        let scopes = grants.lock().expect("store").public_sites(&project);
-        assert_eq!(scopes, vec![RuleScope::Session, RuleScope::Global]);
-        let _ = text(permission_command(&grants, &project, "clear"));
-        let scopes = grants.lock().expect("store").public_sites(&project);
-        assert_eq!(scopes, vec![RuleScope::Global]);
-        let _ = text(permission_command(
-            &grants,
-            &project,
-            "global remove allow public-sites",
-        ));
-        assert!(
-            grants
-                .lock()
-                .expect("store")
-                .public_sites(&project)
-                .is_empty()
-        );
-        let _ = std::fs::remove_dir_all(&root);
     }
 }
