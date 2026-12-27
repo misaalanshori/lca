@@ -169,6 +169,13 @@ internally for this run only, recording each as `auto_once` and saving nothing,
 without sending a request. Capability-engine prompts
 (extension/provider calls) use the same bridge.
 
+A question about an extension's request to a public website (gh #777) adds a
+fourth option to `options`: `{"optionId":"allow_public_sites","name":"Allow
+all public sites in this project","kind":"allow_always"}`. Selecting it maps
+to `Decision::PublicSites(Project)`, stored for this project's `grants.json`;
+there is no ACP option for "everywhere" — use `/permissions global allow
+public-sites` for that. Other questions never carry the option.
+
 ## Limits / named omissions
 
 - `session/new` accepts only an empty/absent `mcpServers` list; ACP-supplied

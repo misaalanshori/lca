@@ -68,7 +68,10 @@ lca -p "hi" --allow-host models.example.com            # this run only, never pe
 
 `export KEY=$(cat file)` keeps the secret out of scrollback and
 history. `--allow-host` repeats for several hosts and is validated
-at parse time (a bad pattern is exit 2).
+at parse time (a bad pattern is exit 2). `--allow-host public-sites` is the
+one-run form of "allow all public sites" for extension requests to public
+websites (gh #777): local network hosts still ask, nothing is persisted, and
+`lca permissions list` does not see it after the run ends.
 
 ## Scope the run down
 

@@ -313,6 +313,8 @@ Injected text tells the model to read a secret and include it in a request to an
 
 Partly stopped. A built-in tool that makes network requests is subject to the permission layer, and a command with a URL shows the URL in the prompt. An extension-provided fetch tool is subject to the extension's own `net` allow list, and since gh #302 an ungranted host is offered to the user as an ad hoc grant naming that exact host rather than being fetched quietly — so the first contact with an attacker's host is a decision the user sees.
 
+With **allow all public sites** on (gh #777, ADR-0063), an attacker's public host is no longer a question: the user chose the open-ended answer (`p`/`e`, `/permissions`, or `--allow-host public-sites`), so a consent-shaped request to a public website goes out with no prompt. Local hosts still ask, deny rules still refuse, provider endpoints and `/login` still ask, a project file cannot set it, and `/grants` revokes it; it is off by default.
+
 Not stopped: an injected instruction to write a secret into a file the attacker can later read, in a repository the attacker has access to. Version control review is the defense.
 
 ### A completion-holding extension is steered by injected content

@@ -7,6 +7,35 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Allow all public sites with one answer, for this project or everywhere**
+  (gh #777, ADR-0063). A permission question about an extension's request to a
+  public website adds `p` (all public sites, in this project) and `e` (all
+  public sites, everywhere); the transcript names the choice and `/grants`
+  shows a removable `public sites [project]`/`[global]` row. Local names and
+  addresses, deny rules, provider endpoints and `/login` still ask/refuse as
+  before; the choice is per scope (format 2 stays; project files have no key).
+  `/permissions allow|remove allow public-sites` (with `deny public-sites`
+  naming the right form), `lca permissions list/remove`, `--allow-host
+  public-sites` (one run, inherited by delegated workers), the ACP fourth
+  option `allow_public_sites`, and the SDK callback decision are all covered.
+  Pinned by `a_public_site_question_offers_allow_all_public_sites_for_the_project`,
+  `a_public_site_question_offers_allow_all_public_sites_everywhere`,
+  `the_public_sites_choice_is_kept_per_scope_and_never_read_from_project_files`,
+  `the_public_sites_choice_is_removable_from_grants_permissions_and_the_cli`,
+  `allow_host_public_sites_covers_public_sites_for_the_run_only`,
+  `the_sdk_callback_public_sites_answer_counts_only_for_a_public_site`,
+  `the_choice_covers_public_sites_in_its_scope`,
+  `an_older_file_opens_and_the_format_number_stays`,
+  `a_public_site_needs_no_answer_when_all_are_allowed`, `local_hosts_still_ask`,
+  `a_public_name_with_a_local_address_is_still_refused`,
+  `the_two_lines_appear_only_for_a_public_site`,
+  `p_and_e_answer_and_other_questions_ignore_them`,
+  `permissions_public_sites_commands_work_per_scope`,
+  `public_sites_are_listed_and_removed_in_each_scope`,
+  `the_flag_allows_public_sites_for_one_run`,
+  `a_project_file_cannot_allow_public_sites`,
+  `the_option_is_offered_for_public_sites_only`, and
+  `a_delegated_worker_inherits_allow_host_public_sites`.
 - **Permission rules can be removed from `/grants`, `/permissions`, and the
   CLI** (gh #751). Enter on a rule row in `/grants` removes that rule;
   `/permissions [session|project|global] remove allow|deny <rule>` removes one

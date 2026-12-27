@@ -1028,6 +1028,19 @@ host for this session, the 30-second countdown approves that one request (for
 the provider's endpoint, that one turn), and `d`/`Esc` refuses. Removing a host
 in `/grants` makes the next request ask again (gh #717).
 
+When the question is about an extension's request to a **public website**, two
+more answers are offered: `p` allows all public sites in this project and `e`
+allows all public sites everywhere. The transcript names the choice and says
+to undo it in `/grants`, where it appears as a removable `public sites
+[project]` or `[global]` row. Local names and addresses (`localhost`, `.local`,
+private ranges) still ask, a deny rule still wins, a public name that resolves
+locally is still refused, and the provider's endpoint and `/login` still ask as
+before. The same choice is available as `/permissions [session|project|global]
+allow public-sites` (with `remove allow public-sites`; `deny public-sites`
+answers with the right form), `lca permissions list` / `remove [--scope
+project|global] allow public-sites`, and `--allow-host public-sites` for one
+run. A project's `.lca/config.toml` has no key for it (gh #777).
+
 A rule is either **verb-qualified** — `read <path>`, `write <path>` or
 `shell <glob>` — or a **bare glob**. The verb is the bound: `read` never approves
 a write or a command, `write` never approves a read, and `shell` never approves a

@@ -38,6 +38,16 @@ A first request to an undeclared host offers a one-time ad hoc
 grant (`allow` persists it for the project); headless runs exit 4
 naming the host instead (see [CLI integration](cli-integration.md)).
 
+**Allow all public sites** (gh #777, ADR-0063) is a deliberate trade of
+friction for breadth. Once you choose `p`/`e` on an extension's public-host
+question, or add the word through `/permissions`, `/grants` or `--allow-host
+public-sites`, nothing asks before a request carries project data to a public
+website — for example when a page tricks the model into sending it. It is off
+by default, local network hosts still ask, deny rules still refuse, the
+resolved-address check still refuses a public name that resolves locally, the
+provider's own endpoint and `/login` still ask, a project's `.lca/config.toml`
+cannot set it, and `/grants` removes it in one row.
+
 ## The platform's own names are still names (gh #630)
 
 Every gate below was written for POSIX and then trusted on Windows and macOS, where the same

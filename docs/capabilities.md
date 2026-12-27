@@ -106,6 +106,8 @@ The ask belongs to the call, not to the capability. A convenience request — a 
 
 Headless runs are unchanged: with no prompt installed the ask answers denied, so the error copy names the host and the two fixes (`lca` interactively once, or `--allow-host <host>` for one run) exactly as before.
 
+**Allow all public sites** (gh #777, ADR-0063). Alongside the per-host answers, a question about an extension's request to a public website offers `p` (all public sites, in this project) and `e` (all public sites, everywhere). While the choice is on, a `net` request to a public host the extension may reach by consent needs no prompt; local names and addresses (`localhost`, `.localhost`, `.local`, and the canonical local ranges) still ask, a deny rule still wins, the resolved-address rebinding check still refuses a public name that resolves locally, and a provider's own endpoint or `/login` is never covered (`public_site` is false for those questions). `--allow-host public-sites` gives the session choice for one run, and `/permissions` and `/grants` add and remove it per scope. A project file cannot set it (FR-PERM-34).
+
 #### The text `webfetch` returns, and what its bounds promise (gh #634)
 
 The tool that consumes `net` bounds the text it hands the model, and every bound
