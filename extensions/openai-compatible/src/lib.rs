@@ -258,61 +258,36 @@ impl<'a, C: ProviderCap + ?Sized> StreamDriver<'a, C> {
         let handle = guard.handle();
         let status = cap.net_response_status(handle)?;
         if !(200..300).contains(&status) {
-            let mut detail = Vec::new();
-            while let Some(chunk) = cap.net_read_body(handle, 64 * 1024)? {
-                detail.extend_from_slice(&chunk);
-                if detail.len() > 1024 * 1024 {
-                    break;
-                }
-            }
-            // Gh #278: headers before close. The host drops a response from
-            // its handle table on close, so a read afterwards is `NotFound`;
-            // this path used to never read them at all, which lost the
-            // server's `retry-after` on a 429 just as surely.
-            let retry_after = cap.net_response_headers(handle).ok().and_then(|headers| {
-                headers.iter().find_map(|(key, value)| {
-                    key.eq_ignore_ascii_case("retry-after")
-                        .then(|| value.trim().to_string())
-                        .filter(|value| !value.is_empty())
+            return Err(guard
+                .refuse(status, |body| {
+                    let message = error_message(body, status);
+                    // Issue #3: a model the endpoint does not offer reads as a legible
+                    // "pick another with /model", not a bare HTTP 400.
+                    let lower = message.to_lowercase();
+                    let model_problem = (status == 400 || status == 404)
+                        && lower.contains("model")
+                        && (lower.contains("unavailable")
+                            || lower.contains("not found")
+                            || lower.contains("does not exist")
+                            || lower.contains("invalid")
+                            || lower.contains("no such"));
+                    let message = if model_problem {
+                        format!(
+                            "this model isn't available on this endpoint; run /model to pick another ({message})"
+                        )
+                    } else {
+                        format!("provider returned HTTP {status}: {message}")
+                    };
+                    // The kit classifies the status; this extension only shapes
+                    // the message (the model hint above stays local UX, never
+                    // double-prefixed by the kit's envelope).
+                    let classified = lca_wire_openai::failure_for_status(status, &message);
+                    StreamFailure {
+                        message,
+                        ..classified
+                    }
                 })
-            });
-            // The guard closes it here, before the failure is built; `close`
-            // consumes the guard, so `Drop` cannot close it a second time.
-            guard.close();
-            let text = String::from_utf8_lossy(&detail);
-            let message = error_message(&text, status);
-            // Issue #3: a model the endpoint does not offer reads as a legible
-            // "pick another with /model", not a bare HTTP 400.
-            let lower = message.to_lowercase();
-            let model_problem = (status == 400 || status == 404)
-                && lower.contains("model")
-                && (lower.contains("unavailable")
-                    || lower.contains("not found")
-                    || lower.contains("does not exist")
-                    || lower.contains("invalid")
-                    || lower.contains("no such"));
-            let message = if model_problem {
-                format!(
-                    "this model isn't available on this endpoint; run /model to pick another ({message})"
-                )
-            } else {
-                format!("provider returned HTTP {status}: {message}")
-            };
-            // The kit classifies the status; this extension only shapes
-            // the message (the model hint above stays local UX, never
-            // double-prefixed by the kit's envelope).
-            let classified = lca_wire_openai::failure_for_status(status, &message);
-            return Err(StreamFailure {
-                // Only a throttle carries the token: a 401's answer is to
-                // re-authenticate, not to wait.
-                message: if matches!(status, 429 | 500 | 502 | 503 | 529) {
-                    with_retry_after(message, retry_after.as_deref())
-                } else {
-                    message
-                },
-                class: classified.class,
-                retryable: classified.retryable,
-            });
+                .failure);
         }
         Ok(StreamDriver {
             cap,
@@ -1061,16 +1036,6 @@ mod wasm_mode;
 /// OpenCode Go rejection of a dangling tool call is
 /// `{"model":"deepseek-v4.1-flash"}`). Fall back to a short raw body so a
 /// failure is never reported as just "unknown error".
-/// Append the gh #52 token the host's retry engine reads (gh #278). Absent or
-/// empty is silence, never a zero delay: a garbled header must fall back to
-/// the exponential schedule, not to "retry immediately".
-fn with_retry_after(message: String, retry_after: Option<&str>) -> String {
-    match retry_after.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) => format!("{message} retry-after: {value}"),
-        None => message,
-    }
-}
-
 pub(crate) fn error_message(body: &str, status: u16) -> String {
     let text = body.trim();
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(text) {

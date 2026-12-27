@@ -288,7 +288,7 @@ FR-CORE-4. WHILE a model response is streaming, the agent SHALL render partial c
 
 FR-CORE-5. WHEN the user sends the cancel key during a turn, the agent SHALL stop the in-flight request and keep the session history intact.
 
-FR-CORE-6. IF a provider call fails with a retryable transport error, THEN the agent SHALL retry up to the configured limit with exponential backoff.
+FR-CORE-6. IF a provider call fails with a retryable transport error, THEN the agent SHALL retry up to the configured limit with exponential backoff. A delay that the server asks for replaces the backoff. IF that delay is longer than `provider.retry_max_delay_ms`, THEN the agent SHALL fail the call at once and name the delay.
 
 FR-CORE-7. IF a provider call fails after the retry limit, THEN the agent SHALL show the error, keep the session open, and return control to the user.
 

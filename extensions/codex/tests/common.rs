@@ -115,7 +115,7 @@ pub fn mock_server() -> Mock {
                     "data: {\"type\":\"response.output_item.added\",\"output_index\":0,",
                     "\"item\":{\"type\":\"function_call\",\"call_id\":\"call-1\",\"name\":\"read\"}}\n\n",
                     "data: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,",
-                    "\"delta\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}}\n\n",
+                    "\"delta\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}\n\n",
                     "data: {\"type\":\"response.function_call_arguments.done\",\"output_index\":0,",
                     "\"arguments\":\"{\\\"path\\\":\\\"a.txt\\\"}\"}\n\n",
                     "data: {\"type\":\"response.completed\",",

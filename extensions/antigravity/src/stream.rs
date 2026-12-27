@@ -826,19 +826,9 @@ impl<'a> StreamDriver<'a> {
             ));
         };
         if !(200..300).contains(&status) {
-            let mut detail = Vec::new();
-            while let Some(chunk) = cap.net_read_body(guard.handle(), 64 * 1024)? {
-                detail.extend_from_slice(&chunk);
-                if detail.len() > 1024 * 1024 {
-                    break;
-                }
-            }
-            guard.close();
-            let text = String::from_utf8_lossy(&detail);
-            return Err(lca_subscription::AttemptFailure::answered(
-                status,
-                failure_for_status(status, &json_error_message(&text)),
-            ));
+            return Err(guard.refuse(status, |body| {
+                failure_for_status(status, &json_error_message(body))
+            }));
         }
         Ok(StreamDriver {
             cap,

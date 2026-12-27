@@ -39,3 +39,15 @@ pub fn truncated_tail_event(tail: &str) -> StreamEvent {
         retryable: false,
     }
 }
+
+/// The event for a `data:` payload that is not JSON: received bytes are never dropped silently.
+pub fn unreadable_frame_event(payload: &str, err: &serde_json::Error) -> StreamEvent {
+    let preview: String = payload.chars().take(120).collect();
+    StreamEvent::Error {
+        message: format!(
+            "the provider's stream carried a frame that is not JSON ({err}); \
+             it was not parsed: {preview:?}"
+        ),
+        retryable: false,
+    }
+}

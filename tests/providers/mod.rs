@@ -19,6 +19,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lca_protocol::{CapabilityError, CompletionRequest, ProviderCap, StreamEvent, StreamFailure};
 
@@ -547,17 +548,12 @@ fn a_truncated_stream_is_a_truncation_for_every_provider() {
     }
 }
 
-// Verifies: gh #633 §3 - **a throttle's delay reaches the failure for every
-// Chat-Completions provider.** Five providers each carried a copy of its driver, and
-// `meta`'s copy had already lost the `retry-after` the kit appends (gh #278's fix
-// landed in the copy that had a row). One driver, one place for the token, and this
-// row is the proof that all five reach it.
+// Verifies: gh #750 - **a throttle's delay reaches the failure for every
+// provider.** All ten share one guard that reads `retry-after` before closing
+// the answer, so Codex, Grok and Antigravity reach it too.
 #[test]
-fn a_throttled_failure_carries_the_servers_delay_for_every_chat_provider() {
+fn a_throttled_failure_carries_the_servers_delay_for_every_provider() {
     for (provider, open) in openers() {
-        if !matches!(encoding_for(provider), Encoding::Chat) {
-            continue;
-        }
         let cap = ThrottleCap::seeded(Some("5"), seed_for(provider));
         let request = request(model_for(provider));
         let err = match open(&cap, &request) {
@@ -581,6 +577,8 @@ struct ThrottleCap {
     credentials: Mutex<HashMap<String, String>>,
     /// Whether the error envelope has been served (one bounded read, then EOF).
     served: Mutex<bool>,
+    /// Whether the response was closed; headers after that are `NotFound`.
+    closed: AtomicBool,
 }
 
 impl ThrottleCap {
@@ -594,6 +592,7 @@ impl ThrottleCap {
                     .collect(),
             ),
             served: Mutex::new(false),
+            closed: AtomicBool::new(false),
         }
     }
 }
@@ -629,9 +628,13 @@ impl ProviderCap for ThrottleCap {
     }
     fn net_close_response(&self, handle: u32) -> Result<(), CapabilityError> {
         let _ = handle;
+        self.closed.store(true, Ordering::SeqCst);
         Ok(())
     }
     fn net_response_headers(&self, _handle: u32) -> Result<Vec<(String, String)>, CapabilityError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CapabilityError::NotFound("response is closed".to_string()));
+        }
         Ok(self
             .retry_after
             .map(|value| vec![("retry-after".to_string(), value.to_string())])

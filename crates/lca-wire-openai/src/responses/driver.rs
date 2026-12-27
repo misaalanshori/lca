@@ -66,21 +66,9 @@ impl<'a> ResponseStreamDriver<'a> {
         let handle = guard.handle();
         let status = cap.net_response_status(handle)?;
         if !(200..300).contains(&status) {
-            let mut detail = Vec::new();
-            while let Some(chunk) = cap.net_read_body(handle, 64 * 1024)? {
-                detail.extend_from_slice(&chunk);
-                if detail.len() > 1024 * 1024 {
-                    break;
-                }
-            }
-            // The guard closes it here, before the failure is built: the manual
-            // close was on this path only, which is why an `Err` above leaked.
-            guard.close();
-            let text = String::from_utf8_lossy(&detail);
-            return Err(lca_protocol::AttemptFailure::answered(
-                status,
-                failure_for_status(status, &json_error_message(&text)),
-            ));
+            return Err(guard.refuse(status, |body| {
+                failure_for_status(status, &json_error_message(body))
+            }));
         }
         Ok(ResponseStreamDriver {
             cap,
@@ -138,8 +126,14 @@ impl<'a> ResponseStreamDriver<'a> {
         if payload.is_empty() || payload == "[DONE]" {
             return;
         }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
-            return;
+        let value = match serde_json::from_str::<serde_json::Value>(payload) {
+            Ok(value) => value,
+            Err(err) => {
+                self.saw_frame = true;
+                self.pending
+                    .push_back(crate::sse::unreadable_frame_event(payload, &err));
+                return;
+            }
         };
         self.saw_frame = true;
         if let Some(event) = single_error(&value) {

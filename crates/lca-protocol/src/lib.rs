@@ -25,6 +25,8 @@ pub mod provider;
 pub mod record;
 /// The one owner of a host response handle (gh #577).
 pub mod response_guard;
+/// The delay a throttled provider asks for, inside its failure message (gh #750).
+pub mod retry_after;
 pub mod skills;
 /// One SSE frame parser, shared by every wire consumer (gh #624 §2).
 pub mod sse;
@@ -65,6 +67,7 @@ pub use record::{
     session_info_record,
 };
 pub use response_guard::ResponseGuard;
+pub use retry_after::{append_retry_after, requested_delay};
 pub use stream::{
     StreamEvent, THINKING_SIGNATURE_KIND, THINKING_START_KIND, TOOL_CALL_ARGS_REPLACE_KIND,
     TRUNCATED_KIND,

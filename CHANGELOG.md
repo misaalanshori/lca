@@ -209,7 +209,31 @@ Dates are UTC.
   `docs/capabilities.md`, `docs/security.md`, `docs/lca-srdd.md`, and the
   ADR-0049 addendum.
 
+### Changed
+- **A server's `Retry-After` longer than `provider.retry_max_delay_ms` now ends
+  the turn at once and names the time** (gh #750), instead of retrying after
+  the shortened maximum and failing later. `provider.retry_max_delay_ms = 0`
+  means no maximum and follows the server as told (gh #52). Pinned by
+  `a_retry_after_past_the_maximum_fails_at_once_and_names_the_time` and
+  `a_maximum_of_zero_waits_as_long_as_the_server_says`; docs:
+  `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
+
 ### Fixed
+- **Codex, Grok and Antigravity honour the server's `retry-after`** (gh #750).
+  All ten providers share one `ResponseGuard::refuse` path that reads the error
+  body (bounded), reads `retry-after` before closing the handle, and appends it
+  only to retryable failures; a broken body read keeps the status and the
+  delay. The Responses driver reports a non-JSON frame instead of dropping it,
+  and the delay parser reads the last `retry-after` token in a message. Pinned
+  by `a_rate_limited_codex_turn_waits_for_the_servers_delay`,
+  `a_broken_error_body_keeps_the_status_and_the_delay`,
+  `a_responses_frame_that_is_not_json_is_reported`,
+  `a_throttled_failure_carries_the_servers_delay_for_every_provider`,
+  `a_refused_answer_is_closed_once_after_its_headers_were_read`,
+  `a_failure_that_is_not_retryable_carries_no_delay`,
+  `the_last_retry_after_in_a_message_wins`, and `a_blank_header_adds_nothing`;
+  versions: `antigravity` 1.0.2 (`anthropic` already 0.1.1 for this line,
+  `openai-compatible` 1.0.1).
 - **A failed sign-in after approving a provider's host now reports the error
   and asks for the key again** (gh #742). `openai-compatible` checks the key
   against `GET /models` at sign-in and treats a `401` as a refused key (its own

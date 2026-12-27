@@ -24,9 +24,9 @@
 //! All three now read the header while the handle is live, before the close,
 //! and forward the value verbatim as the trailing `retry-after: <value>`
 //! token the host's retry engine parses (gh #52). The host accepts seconds
-//! (including a float) and an IMF-fixdate, and clamps the result with
-//! `provider.retry_max_delay_ms` — so a hostile `retry-after: 86400` cannot
-//! wedge a session, and that half needed no change.
+//! (including a float) and an IMF-fixdate, and judges the result against
+//! `provider.retry_max_delay_ms` (gh #750: a delay past it fails at once and
+//! names the time instead of retrying early).
 //!
 //! **Why the pre-existing anthropic test did not catch this:** its
 //! `ThrottledCap` double returned headers unconditionally, so reading them
@@ -282,18 +282,18 @@ fn an_http_date_form_is_forwarded_not_reinterpreted() {
 }
 
 /// Design rule 4's input half: an absurd value is passed through unchanged and
-/// the **host** clamps it with `provider.retry_max_delay_ms`
-/// (`crates/lca-core/src/turn/stream.rs`, `delay.min(retry_max_delay)`). The
-/// extension must not pre-clamp, or the configured cap would stop being the one
-/// knob.
+/// the **host** judges it against `provider.retry_max_delay_ms`
+/// (`crates/lca-protocol/src/retry_after.rs` + `crates/lca-core/src/turn/stream.rs`).
+/// The extension must not pre-judge it, or the configured limit would stop being
+/// the one knob.
 #[test]
-fn an_absurd_delay_is_forwarded_for_the_host_to_clamp() {
+fn an_absurd_delay_is_forwarded_for_the_host_to_judge() {
     for target in TARGETS {
         let cap = LifecycleCap::throttled(Some("86400"));
         let message = target.open(&cap);
         assert!(
             message.contains("retry-after: 86400"),
-            "{}: the raw value reaches the host, which clamps it: {message}",
+            "{}: the raw value reaches the host, which judges it: {message}",
             target.name()
         );
     }

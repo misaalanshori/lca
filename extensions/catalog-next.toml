@@ -20,7 +20,7 @@ capabilities = ["net", "net-local", "env", "credentials"]
 
 [[extension]]
 name = "anthropic"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 category = "provider"
 description = "Anthropic Claude models via API key or Claude Pro/Max subscription."
@@ -29,7 +29,7 @@ capabilities = ["net", "oauth", "credentials"]
 
 [[extension]]
 name = "antigravity"
-version = "1.0.1"
+version = "1.0.2"
 abi = "0.7"
 category = "provider"
 description = "Google Antigravity's Gemini and Claude models, via subscription login."

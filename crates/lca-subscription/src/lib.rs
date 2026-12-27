@@ -33,9 +33,7 @@ pub use lca_protocol::IdentityOutcome;
 /// The kit's error helpers, still used by the token calls below.
 pub use lca_wire_openai::json_error_message;
 
-pub use chat_driver::{
-    ChatDriver, ResponsesParams, responses_open, retry_after_of, with_retry_after,
-};
+pub use chat_driver::{ChatDriver, ResponsesParams, responses_open};
 pub use credentials::{CredentialKind, Credentials, REFRESH_SKEW_SECS, RotationNotStored};
 pub use crypto::{percent_encode, pkce_pair};
 pub use device::{

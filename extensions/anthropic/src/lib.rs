@@ -882,59 +882,27 @@ impl<'a> MessagesDriver<'a> {
         let handle = guard.handle();
         let status = cap.net_response_status(handle)?;
         if !(200..300).contains(&status) {
-            let mut detail = Vec::new();
-            while let Some(chunk) = cap.net_read_body(handle, 64 * 1024)? {
-                detail.extend_from_slice(&chunk);
-                if detail.len() > 1024 * 1024 {
-                    break;
+            return Err(guard.refuse(status, |body| {
+                let mut message =
+                    format!("provider returned HTTP {status}: {}", error_line(body));
+                // Gh #732 §5: a model the endpoint no longer has says what to do;
+                // the config is never rewritten behind the user's back.
+                let missing_model = status == 404
+                    && serde_json::from_str::<serde_json::Value>(body)
+                        .ok()
+                        .and_then(|body| {
+                            body.get("error")
+                                .and_then(|error| error.get("type"))
+                                .and_then(|kind| kind.as_str())
+                                .map(str::to_string)
+                        })
+                        .as_deref()
+                        == Some("not_found_error");
+                if missing_model {
+                    message = format!(
+                        "this model isn't available on this endpoint; run /model to pick another ({message})"
+                    );
                 }
-            }
-            // Gh #278: read the headers BEFORE closing. `net_close_response`
-            // drops the response from the host's handle table, so a read
-            // afterwards is `NotFound` - which is exactly how the server's
-            // `retry-after` used to be lost on a 429/529. Body first, then
-            // headers, then close: the body read must precede the close too,
-            // and the header read costs nothing extra in between.
-            let headers = cap.net_response_headers(handle).ok();
-            // The guard closes it here, before the failure is built. `close`
-            // consumes the guard, so `Drop` cannot close it a second time.
-            guard.close();
-            let text = String::from_utf8_lossy(&detail);
-            // Gh #52: the host's retry honors the server's delay, which
-            // rides the error text (the WIT boundary is string-only):
-            // `retry-after: <secs>` or the raw HTTP-date, verbatim.
-            let mut message = format!("provider returned HTTP {status}: {}", error_line(&text));
-            // Gh #732 §5: a model the endpoint no longer has says what to do;
-            // the config is never rewritten behind the user's back.
-            let missing_model = status == 404
-                && serde_json::from_str::<serde_json::Value>(&text)
-                    .ok()
-                    .and_then(|body| {
-                        body.get("error")
-                            .and_then(|error| error.get("type"))
-                            .and_then(|kind| kind.as_str())
-                            .map(str::to_string)
-                    })
-                    .as_deref()
-                    == Some("not_found_error");
-            if missing_model {
-                message = format!(
-                    "this model isn't available on this endpoint; run /model to pick another                      ({message})"
-                );
-            }
-            if matches!(status, 429 | 500 | 502 | 503 | 529)
-                && let Some(headers) = headers
-                && let Some(value) = headers.iter().find_map(|(key, value)| {
-                    key.eq_ignore_ascii_case("retry-after")
-                        .then(|| value.trim())
-                        .filter(|value| !value.is_empty())
-                })
-            {
-                message.push_str(" retry-after: ");
-                message.push_str(value);
-            }
-            return Err(AttemptFailure::answered(
-                status,
                 StreamFailure {
                     message,
                     class: match status {
@@ -943,8 +911,8 @@ impl<'a> MessagesDriver<'a> {
                         _ => "transport",
                     },
                     retryable: matches!(status, 429 | 500 | 502 | 503 | 529),
-                },
-            ));
+                }
+            }));
         }
         Ok(MessagesDriver {
             cap,
