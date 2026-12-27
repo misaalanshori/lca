@@ -1041,3 +1041,8 @@ mod compaction_queue_stays_in_its_tab;
 // restore can be undone once without discarding hand edits.
 #[path = "728-revert-undoes-one-turn.rs"]
 mod revert_undoes_one_turn;
+
+// Gh #725: a rebuild keeps the session's live provider and model while they
+// still exist; only a changed configuration or a removed provider moves them.
+#[path = "725-install-keeps-the-provider.rs"]
+mod install_keeps_the_provider;

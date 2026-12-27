@@ -76,7 +76,15 @@ impl Ui {
             None => "compaction strategy: automatic".to_string(),
         };
         match saved {
-            Ok(()) => chosen,
+            Ok(()) => {
+                // Gh #725: the next rebuild reads the merged config cell, so a
+                // strategy saved to the file must reach memory now.
+                if let Err(err) = self.refresh_config_cell() {
+                    format!("{chosen} (saved, but not applied to the live config: {err})")
+                } else {
+                    chosen
+                }
+            }
             Err(reason) => format!("{chosen} (not saved: {reason})"),
         }
     }

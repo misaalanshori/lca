@@ -181,6 +181,25 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **A registry rebuild keeps the session's provider and model** (gh #725).
+  Installing an extension from `/extensions` no longer moves the session back
+  to the provider in the configuration file, and `/reload` keeps the provider
+  and model picked with `/model` unless the configuration's provider changed
+  since the session last followed it, the live provider is gone (removed or
+  disabled), or `/reload` sees a changed configured model the live provider
+  does not offer. A legitimate provider/model change prints the transition
+  notice and appends a `model-change` record for installs too; a removed
+  provider prints why the session fell back to the configured one. Settings
+  and the `/ext` compaction strategy changed while an install loads stay in
+  force, and two concurrent changes cannot cross. Pinned by
+  `installing_an_extension_keeps_the_model_chosen_from_another_provider`,
+  `installing_an_extension_keeps_a_provider_picked_with_model`,
+  `a_changed_configured_model_is_taken_from_the_live_provider_when_it_offers_it`,
+  `a_missing_live_provider_falls_back_to_the_configured_model`,
+  `a_provider_picked_in_the_session_survives_reload`,
+  `a_removed_provider_falls_back_and_is_recorded`,
+  `a_hub_install_keeps_the_picked_provider`, and
+  `a_setting_changed_during_an_install_stays_in_force`; docs: `docs/usage.md`.
 - **`/revert latest` undoes one turn or refuses with a reason, and never drops
   hand edits** (gh #728). Every extension's `pre-turn` hook now runs (the first
   thinking level still wins, ADR-0057), so a skipped revert snapshot cannot

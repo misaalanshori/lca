@@ -98,6 +98,9 @@ pub(in crate::tui) use cells::{
 // The regression suite's read of the interface's own application site (gh
 // #594): the wiring row drives the call the interface makes, then reads back
 // what the backend carries.
+/// The rebuild rule table for the gh #725 regression rows.
+#[doc(hidden)]
+pub use cells::provider_after_rebuild;
 #[doc(hidden)]
 pub use cells::summarization_budget_site_for_tests as apply_summarization_budget_for_tests;
 // Was `pub(super)` in this file, which is `pub(crate)`; see `cells.rs`.
@@ -161,6 +164,32 @@ pub(crate) struct ModelChoice {
     pub(crate) window: u32,
 }
 
+/// The provider and model the configuration named when the session last
+/// followed it (gh #725).
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Followed {
+    /// The configured provider extension name.
+    pub provider: String,
+    /// The configured model id, when one is named.
+    pub model: Option<String>,
+}
+
+impl Followed {
+    /// The provider and model `config` names, normalized the way the
+    /// config cell reads them.
+    pub(crate) fn from_config(config: &Config) -> Self {
+        Self {
+            provider: config.provider().to_string(),
+            model: config
+                .model()
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .map(str::to_string),
+        }
+    }
+}
+
 /// The composition root's wiring state. Every field was a `run` local a
 /// closure captured; the closures are methods now.
 pub(crate) struct Ui {
@@ -208,6 +237,17 @@ pub(crate) struct Ui {
     /// A turn clones this whole; the compaction backend is stable (its
     /// own `set_provider` follows the switch in place).
     live: Arc<Mutex<LiveTarget>>,
+    /// The provider and model the configuration named when the session last
+    /// followed it (gh #725): at start and at each `/reload`. Comparing with
+    /// the previous config cell is not enough because every `/settings` save
+    /// re-reads the file.
+    followed: Mutex<Followed>,
+    /// One registry rebuild at a time. Held from loading to the swap.
+    rebuild: Mutex<()>,
+    /// The live provider, model, agent config and registry change together.
+    /// Held for a moment, never while extension code runs. Take it after
+    /// `rebuild`, before any single cell.
+    live_change: Mutex<()>,
     /// The loaded extension registry, behind a lock so `/reload` (gh
     /// #130) can swap in a fresh discovery while turns hold their own
     /// clone - a swap never disturbs a running turn.
@@ -694,7 +734,7 @@ impl Ui {
         // model list from the one place `complete` already reads it.
         let settings_cell: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
         let (provider_name, provider, provider_found) =
-            cells::resolve_provider(&registry, &config, &settings_cell);
+            cells::resolve_provider(&registry, config.provider(), &settings_cell);
         let missing_provider = !provider_found;
         if missing_provider {
             // The first frame says what is wrong and how to leave this state;
@@ -893,6 +933,7 @@ impl Ui {
         // (the struct moves the session, so the clone happens here).
         let staged_attachments =
             stage_initial_attachments(&store, &Arc::clone(&current_session), initial_attachments);
+        let followed = Followed::from_config(&config);
         Ok(Ui {
             cwd: cwd.to_path_buf(),
             data,
@@ -919,6 +960,9 @@ impl Ui {
                 provider,
                 agent_config,
             })),
+            followed: Mutex::new(followed),
+            rebuild: Mutex::new(()),
+            live_change: Mutex::new(()),
             registry: registry_cell,
             session_http: Mutex::new(session_http),
             early_input: Mutex::new(Some(early_input)),

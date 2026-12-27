@@ -208,3 +208,182 @@ fn a_reload_rebuilds_the_provider_adapter_and_name_from_the_new_config() {
         "the pre-reload openai-compatible model was not used:\n{bodies}"
     );
 }
+
+#[cfg(unix)]
+fn write_provider_config(sandbox: &Sandbox) {
+    std::fs::write(
+        sandbox.state_dir().join("config.toml"),
+        "provider = \"openai-compatible\"\nmodel = \"test-model\"\n",
+    )
+    .expect("write config");
+}
+
+#[cfg(unix)]
+fn model_changes(log: &str) -> Vec<(Option<String>, String, String)> {
+    log.lines()
+        .filter(|line| line.contains(r#""t":"model-change""#))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .map(|change| {
+            (
+                change
+                    .get("from")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                change
+                    .get("to")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                change
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn remove_installed_extension(sandbox: &Sandbox, name: &str) {
+    let root = sandbox.state_dir().join("extensions");
+    let _ = std::fs::remove_dir_all(root.join(name));
+    let lock_path = root.join("lockfile.json");
+    let text = std::fs::read_to_string(&lock_path).expect("read lockfile");
+    let mut lock: serde_json::Value = serde_json::from_str(&text).expect("lockfile json");
+    if let Some(extensions) = lock
+        .get_mut("extensions")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        extensions.remove(name);
+    }
+    std::fs::write(
+        &lock_path,
+        serde_json::to_vec_pretty(&lock).expect("lockfile serialize"),
+    )
+    .expect("write lockfile");
+}
+
+// Verifies: gh #725 - a provider picked with `/model` in the session survives
+// `/reload` while it still exists, prints unchanged, records no extra change,
+// and the next turn routes to it.
+#[cfg(unix)]
+#[test]
+fn a_provider_picked_in_the_session_survives_reload() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(responses_text(
+        "codex after reload",
+    ))]));
+    let sandbox = sandbox("reload-725-keep");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    sandbox.install_component("codex", CODEX_MANIFEST, CODEX_COMPONENT);
+    seed_codex_ready(&sandbox, &mock);
+    write_provider_config(&sandbox);
+
+    let session = Tmux::new("gh725-keep");
+    session.spawn(&sandbox, Some(&mock), true, &[], &[]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(30),
+    );
+    session.send(&["/model gpt-5.4-mini", "Enter"]);
+    session.wait_for(
+        "model for this session: codex/gpt-5.4-mini",
+        std::time::Duration::from_secs(15),
+    );
+    session.send(&["/reload", "Enter"]);
+    session.wait_for(
+        "provider/model unchanged: codex/gpt-5.4-mini",
+        std::time::Duration::from_secs(30),
+    );
+    assert!(
+        !session
+            .capture_with_history()
+            .contains("provider/model: codex/"),
+        "reload printed no provider change:\n{}",
+        session.capture_with_history()
+    );
+    session.wait_for_input_ready(std::time::Duration::from_secs(20));
+    session.send(&["hello", "Enter"]);
+    session.wait_for("codex after reload", std::time::Duration::from_secs(30));
+    session.wait_settled_for("codex after reload", std::time::Duration::from_secs(20));
+    let bodies = mock.bodies().join("\n");
+    assert!(
+        bodies.contains("\"model\":\"gpt-5.4-mini\""),
+        "the turn after reload stayed on the picked provider/model:\n{bodies}"
+    );
+    session.send(&["/exit", "Enter"]);
+    let log = wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
+    let changes = model_changes(&log);
+    assert_eq!(
+        changes,
+        vec![(
+            Some("test-model".to_string()),
+            "gpt-5.4-mini".to_string(),
+            "codex".to_string()
+        )],
+        "the unchanged reload appended no model-change record"
+    );
+}
+
+// Verifies: gh #725 - when the live provider was removed, `/reload` falls
+// back to the configured provider/model, prints both notice lines, and records
+// the model change.
+#[cfg(unix)]
+#[test]
+fn a_removed_provider_falls_back_and_is_recorded() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(Vec::new()));
+    let sandbox = sandbox("reload-725-removed");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    sandbox.install_component("codex", CODEX_MANIFEST, CODEX_COMPONENT);
+    seed_codex_ready(&sandbox, &mock);
+    write_provider_config(&sandbox);
+
+    let session = Tmux::new("gh725-removed");
+    session.spawn(&sandbox, Some(&mock), true, &[], &[]);
+    session.wait_for(
+        "openai-compatible/test-model",
+        std::time::Duration::from_secs(30),
+    );
+    session.send(&["/model gpt-5.4-mini", "Enter"]);
+    session.wait_for(
+        "model for this session: codex/gpt-5.4-mini",
+        std::time::Duration::from_secs(15),
+    );
+    remove_installed_extension(&sandbox, "codex");
+    session.send(&["/reload", "Enter"]);
+    session.wait_for(
+        "provider/model: codex/gpt-5.4-mini -> openai-compatible/test-model",
+        std::time::Duration::from_secs(30),
+    );
+    let pane = session.wait_for(
+        "codex is no longer available, so the session uses the provider from your configuration",
+        std::time::Duration::from_secs(15),
+    );
+    assert!(
+        pane.contains("openai-compatible/test-model"),
+        "the footer agrees on the fallback provider/model:\n{pane}"
+    );
+    session.send(&["/exit", "Enter"]);
+    let log = wait_for_session_end(&sandbox.state_dir(), std::time::Duration::from_secs(15));
+    let changes = model_changes(&log);
+    let last = changes.last().expect("a model-change record");
+    assert_eq!(
+        last,
+        &(
+            Some("gpt-5.4-mini".to_string()),
+            "test-model".to_string(),
+            "openai-compatible".to_string()
+        ),
+        "the fallback change was recorded in the session log: {changes:?}"
+    );
+}

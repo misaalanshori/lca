@@ -152,14 +152,14 @@ pub(crate) fn apply_models_scope(config: &Mutex<Config>, ids: Vec<String>) {
     crate::lock(config).set_models_enabled(ids);
 }
 
-/// Resolve `config.provider()` against `registry` and build its live adapter
-/// (or the zero-provider stand-in). Shared by startup and `/reload`.
+/// Resolve `name` against `registry` and build its live adapter (or the
+/// zero-provider stand-in). Shared by startup and `/reload` (gh #725).
 pub(super) fn resolve_provider(
     registry: &ExtensionRegistry,
-    config: &Config,
+    name: &str,
     settings_cell: &Arc<Mutex<Vec<(String, String)>>>,
 ) -> (String, Arc<dyn Provider>, bool) {
-    let name = config.provider().to_string();
+    let name = name.to_string();
     match registry.provider(&name) {
         Some(handle) => {
             let provider = Arc::new(lca_core::ExtensionProvider::new_with_settings(
@@ -175,15 +175,52 @@ pub(super) fn resolve_provider(
     }
 }
 
-/// Re-resolve the session's model after `/reload` against the freshly resolved
+/// Which provider a rebuilt registry uses (gh #725), first match:
+/// 1. `/reload`, and the configured provider differs from the one the session
+///    last followed: the configured one;
+/// 2. the live provider is not in the new registry (removed or disabled): the
+///    configured one;
+/// 3. `/reload`, the configured model changed, and the live provider does not
+///    offer it: the configured one;
+/// 4. otherwise: the live one.
+/// `live_offers_configured` is asked only for rule 3.
+#[doc(hidden)]
+pub fn provider_after_rebuild(
+    reload: bool,
+    configured: &super::Followed,
+    followed: &super::Followed,
+    live: &str,
+    live_registered: bool,
+    live_offers_configured: impl FnOnce() -> bool,
+) -> String {
+    if reload && configured.provider != followed.provider {
+        return configured.provider.clone();
+    }
+    if !live_registered {
+        return configured.provider.clone();
+    }
+    if reload
+        && configured.model != followed.model
+        && configured
+            .model
+            .as_deref()
+            .is_some_and(|model| !model.trim().is_empty())
+        && !live_offers_configured()
+    {
+        return configured.provider.clone();
+    }
+    live.to_string()
+}
+
+/// Re-resolve the session's model after a rebuild against the freshly resolved
 /// provider and config. Keeps the session's current model while the provider
-/// offers it, adopts a changed configured model, and enters the zero-model
-/// state with a recovery notice when the provider is absent or no longer offers
-/// the current model.
+/// offers it, adopts a changed configured model on `/reload`, and enters the
+/// zero-model state with a recovery notice when the provider is absent or no
+/// longer offers the current model.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reload_model_choice(
-    old_config: &Config,
     config: &Config,
+    configured_model_changed: bool,
     old_provider: &str,
     old_model: &str,
     provider_name: &str,
@@ -202,10 +239,8 @@ pub(super) fn reload_model_choice(
         );
     }
     let configured = config.model().unwrap_or("").trim();
-    let old_configured = old_config.model().unwrap_or("").trim();
-    let configured_changed = configured != old_configured;
     let current = old_model.trim();
-    let preferred = if configured_changed && !configured.is_empty() {
+    let preferred = if configured_model_changed && !configured.is_empty() {
         configured.to_string()
     } else if !current.is_empty() {
         current.to_string()
@@ -324,3 +359,7 @@ pub(super) fn agent_config_for(
         ..AgentConfig::default()
     })
 }
+
+#[cfg(test)]
+#[path = "cells_tests.rs"]
+mod cells_tests;

@@ -62,6 +62,13 @@ struct OciPiece {
 /// point at (the real `resolve_oci` + `fetch_catalog` code paths).
 #[cfg(unix)]
 fn start_local_catalog(extensions: Vec<MockExtension>) -> String {
+    start_local_catalog_with_delay(extensions, Duration::ZERO)
+}
+
+/// The same server, delaying `/v2/` responses so a test can act while an
+/// install worker is still resolving (gh #725's settings-during-install row).
+#[cfg(unix)]
+fn start_local_catalog_with_delay(extensions: Vec<MockExtension>, delay: Duration) -> String {
     use sha2::{Digest as _, Sha256};
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind catalog server");
     let addr = listener.local_addr().expect("catalog addr");
@@ -156,6 +163,9 @@ fn start_local_catalog(extensions: Vec<MockExtension>) -> String {
             } else {
                 (b"not found".to_vec(), "text/plain")
             };
+            if !delay.is_zero() && path.starts_with("/v2/") {
+                std::thread::sleep(delay);
+            }
             let status = if body == b"not found" {
                 "404 Not Found"
             } else {
@@ -885,4 +895,251 @@ fn reload_picks_up_a_newly_installed_serve_http_extension_and_starts_the_listene
     assert_eq!(status, 200, "the reloaded extension's page answers: {body}");
     assert!(body.contains("id=\"screen\""), "{body}");
     exit_session(&session, &sandbox);
+}
+
+#[cfg(unix)]
+fn seed_codex_ready(sandbox: &Sandbox, mock: &Mock) {
+    let expires = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+        + 3600;
+    sandbox.write_credentials(
+        "codex",
+        serde_json::json!({
+            "access": "seeded-token",
+            "expires": expires.to_string(),
+            "account_id": "seeded-account",
+            "api_base": mock.url(),
+        }),
+    );
+}
+
+#[cfg(unix)]
+fn write_provider_and_catalog_config(sandbox: &Sandbox, catalog_url: &str) {
+    write_catalog_config(sandbox, catalog_url);
+    std::fs::write(
+        sandbox.state_dir().join("config.toml"),
+        format!(
+            "provider = \"openai-compatible\"\nmodel = \"test-model\"\n\n[[extensions.catalogs]]\nid = \"local\"\nname = \"Local catalog\"\nurl = \"{catalog_url}\"\n"
+        ),
+    )
+    .expect("write user config");
+}
+
+#[cfg(unix)]
+fn model_changes(log: &str) -> Vec<(Option<String>, String, String)> {
+    log.lines()
+        .filter(|line| line.contains(r#""t":"model-change""#))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .map(|change| {
+            (
+                change
+                    .get("from")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                change
+                    .get("to")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                change
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+// Verifies: gh #725 - a hub install keeps the provider and model picked from
+// another provider in the running session, prints no provider change, and
+// appends no extra model-change record.
+#[cfg(unix)]
+#[test]
+fn a_hub_install_keeps_the_picked_provider() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(Vec::new()));
+    let sandbox = sandbox("http-725-hub-provider");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    sandbox.install_component("codex", CODEX_MANIFEST, CODEX_COMPONENT);
+    seed_codex_ready(&sandbox, &mock);
+    let catalog_url = start_local_catalog(vec![MockExtension::new(
+        "webcontrol",
+        WEB_MANIFEST,
+        WEB_COMPONENT,
+        &["serve-http", "screen", "credentials"],
+    )]);
+    write_provider_and_catalog_config(&sandbox, &catalog_url);
+
+    let session = Tmux::new("http-725-hub-provider");
+    session.spawn(&sandbox, Some(&mock), true, &[], &[]);
+    session.wait_for("openai-compatible/test-model", Duration::from_secs(90));
+    session.wait_for_input_ready(Duration::from_secs(20));
+    session.send(&["/model gpt-5.4-mini", "Enter"]);
+    session.wait_for(
+        "model for this session: codex/gpt-5.4-mini",
+        Duration::from_secs(15),
+    );
+
+    hub_install(&session, "webcontrol");
+    let pane = session.capture_with_history();
+    assert!(
+        pane.contains("codex/gpt-5.4-mini"),
+        "the session stayed on the picked provider/model:\n{pane}"
+    );
+    assert!(
+        !pane.contains("provider/model: codex/gpt-5.4-mini ->"),
+        "an install that changes nothing prints no provider change:\n{pane}"
+    );
+
+    session.send(&["Escape"]);
+    wait_until(
+        &session,
+        "the hub to close",
+        Duration::from_secs(15),
+        |pane| !pane.contains("filter:"),
+    );
+    exit_session(&session, &sandbox);
+    let log = wait_for_session_end(&sandbox.state_dir(), Duration::from_secs(15));
+    let changes = model_changes(&log);
+    assert_eq!(
+        changes,
+        vec![(
+            Some("test-model".to_string()),
+            "gpt-5.4-mini".to_string(),
+            "codex".to_string()
+        )],
+        "the install appended no second model-change record"
+    );
+}
+
+// Verifies: gh #725 - a setting switched in `/settings` while a hub install is
+// still loading stays in force when the rebuld swaps, so the next turn's edit
+// without a read is refused.
+#[cfg(unix)]
+#[test]
+fn a_setting_changed_during_an_install_stays_in_force() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed");
+        return;
+    }
+    let runtime = rt();
+    let edit_args = serde_json::to_string(&serde_json::json!({
+        "path": "note.txt",
+        "edits": [{"oldText": "old", "newText": "new"}]
+    }))
+    .expect("edit args json");
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_tool_call("edit", &edit_args)),
+        Reply::Sse(sse_text("edit finished")),
+    ]));
+    let sandbox = sandbox("http-725-settings-install");
+    sandbox.approve_loopback_net(serde_json::json!({}));
+    std::fs::write(sandbox.project().join("note.txt"), "old\n").expect("seed note");
+    let catalog_url = start_local_catalog_with_delay(
+        vec![MockExtension::new(
+            "webcontrol",
+            WEB_MANIFEST,
+            WEB_COMPONENT,
+            &["serve-http", "screen", "credentials"],
+        )],
+        Duration::from_secs(6),
+    );
+    write_catalog_config(&sandbox, &catalog_url);
+
+    let session = Tmux::new("http-725-settings-install");
+    session.spawn(&sandbox, Some(&mock), true, &[], &[]);
+    session.wait_for("openai-compatible/test-model", Duration::from_secs(90));
+    session.wait_for_input_ready(Duration::from_secs(20));
+
+    session.send(&["/extensions", "Enter"]);
+    wait_until(
+        &session,
+        "the hub with the catalog row",
+        Duration::from_secs(30),
+        |pane| pane.contains("filter:") && pane.contains("webcontrol"),
+    );
+    session.send(&["webcontrol"]);
+    wait_until(
+        &session,
+        "the filtered hub row",
+        Duration::from_secs(10),
+        |pane| pane.contains("filter: ") && pane.contains("webcontrol") && pane.contains("> "),
+    );
+    session.send(&["Enter"]);
+    wait_until(
+        &session,
+        "the install consent modal",
+        Duration::from_secs(10),
+        |pane| pane.contains("Approve and install?"),
+    );
+    session.send(&["y"]);
+    wait_until(
+        &session,
+        "the consent modal to close",
+        Duration::from_secs(10),
+        |pane| !pane.contains("Approve and install?"),
+    );
+    session.send(&["Escape"]);
+    wait_until(
+        &session,
+        "the hub to close",
+        Duration::from_secs(10),
+        |pane| !pane.contains("filter:"),
+    );
+
+    session.send(&["/settings", "Enter"]);
+    session.wait_for("key = value [source]", Duration::from_secs(20));
+    session.send_literal("Edit needs read");
+    let row = session.wait_for("> Edit needs read = ", Duration::from_secs(20));
+    assert!(
+        row.contains("> Edit needs read = off"),
+        "the setting starts off:\n{row}"
+    );
+    session.send(&["Enter"]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let pane = session.capture();
+        if pane
+            .lines()
+            .any(|line| line.contains("> Edit needs read = on") && line.contains("user file"))
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the setting did not turn on in /settings:\n{pane}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    session.send(&["Escape"]);
+    session.wait_for_gone("search: ", Duration::from_secs(15));
+    session.send(&["Escape"]);
+    session.wait_for_gone("key = value [source]", Duration::from_secs(15));
+    session.wait_for_input_ready(Duration::from_secs(20));
+
+    session.wait_for("installed webcontrol", Duration::from_secs(90));
+    session.wait_for_input_ready(Duration::from_secs(20));
+    session.send(&["edit note", "Enter"]);
+    session.wait_for("edit finished", Duration::from_secs(30));
+    session.wait_settled_for("edit finished", Duration::from_secs(20));
+
+    let content = std::fs::read_to_string(sandbox.project().join("note.txt")).expect("note");
+    assert_eq!(
+        content, "old\n",
+        "the edit without a read was refused after the install"
+    );
+    exit_session(&session, &sandbox);
+    let log_path = find_session_log(&sandbox.state_dir()).expect("session log");
+    let log = std::fs::read_to_string(&log_path).expect("read log");
+    assert!(
+        log.contains("Read it again before editing"),
+        "the tool result names the read-before-edit rule:\n{log}"
+    );
 }

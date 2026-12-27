@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use lca_config::Config;
 
-use super::Ui;
+use super::{Followed, Ui};
 
 /// Why the live registry is changing (gh #664).
 pub(super) enum RegistryChange {
@@ -69,6 +69,14 @@ impl Ui {
     /// provider or registry (gh #669/#679): used after `/settings` and `/config`
     /// writes so the next turn sees the fresh config loadout/prompt state.
     pub(super) fn refresh_live_agent_config(&self) -> Result<(), String> {
+        let _live_change = crate::lock(&self.live_change);
+        self.refresh_live_agent_config_locked()
+    }
+
+    /// The body of [`Self::refresh_live_agent_config`] for callers that already
+    /// hold `live_change` (the `/ext` toggle path), because the lock cannot be
+    /// taken twice (gh #725).
+    fn refresh_live_agent_config_locked(&self) -> Result<(), String> {
         let config = crate::lock(&self.config).clone();
         let registry = self.registry();
         let (provider, live_name, model_id) = {
@@ -111,14 +119,16 @@ impl Ui {
     /// A `/ext` toggle already persisted by the caller: flip the live handle
     /// and reconcile the listener without recompiling every component.
     fn apply_toggle_change(&self, name: &str, enabled: bool) -> RegistryChangeReport {
-        self.registry().set_enabled(name, enabled);
+        let _live_change = crate::lock(&self.live_change);
+        let registry = self.registry();
+        registry.set_enabled(name, enabled);
         self.offered_cache
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .clear();
-        if let Err(err) = self.refresh_live_agent_config() {
+        if let Err(err) = self.refresh_live_agent_config_locked() {
             return RegistryChangeReport {
-                extensions: self.registry().registered_names().len(),
+                extensions: registry.registered_names().len(),
                 warnings: Vec::new(),
                 notices: Vec::new(),
                 error: Some(err),
@@ -126,7 +136,7 @@ impl Ui {
         }
         let notices = self.reconcile_http_notice();
         RegistryChangeReport {
-            extensions: self.registry().registered_names().len(),
+            extensions: registry.registered_names().len(),
             warnings: Vec::new(),
             notices,
             error: None,
@@ -135,24 +145,47 @@ impl Ui {
 
     /// Rebuild the registry from disk with `config` (or the current cell when
     /// `None`), swap it in, and run the complete activation step (gh #668):
-    /// re-apply the run's tool selection, resolve the configured provider and
-    /// model against the fresh registry/config, rebuild the adapter/cells and
-    /// compaction backend, install handle sources, then reconcile the listener.
+    /// keep the session's live provider/model while they still exist (gh #725),
+    /// re-apply the run's tool selection/persona loadout, rebuild the
+    /// adapter/cells and compaction backend, install handle sources, then
+    /// reconcile the listener.
     fn rebuild_registry_change(
         &self,
         config: Option<Config>,
         installed_name: Option<&str>,
     ) -> RegistryChangeReport {
-        let old_config = crate::lock(&self.config).clone();
-        let (config, update_config) = match config {
-            Some(config) => (config, true),
-            None => (old_config.clone(), false),
+        let reload = config.is_some();
+        let rebuild_guard = if reload {
+            match self.rebuild.try_lock() {
+                Ok(guard) => guard,
+                Err(std::sync::TryLockError::Poisoned(poison)) => poison.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return RegistryChangeReport {
+                        extensions: self.registry().registered_names().len(),
+                        warnings: Vec::new(),
+                        notices: Vec::new(),
+                        error: Some(
+                            "an extension is still being installed; try /reload again when it is done"
+                                .to_string(),
+                        ),
+                    };
+                }
+            }
+        } else {
+            self.rebuild
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+        };
+        let disabled_before = crate::lock(&self.grants).disabled_extensions(&self.cwd);
+        let config_for_load = match &config {
+            Some(config) => config.clone(),
+            None => crate::lock(&self.config).clone(),
         };
         let temp_dir = self.temp_dir();
         let freshness = self.freshness.clone();
         let (mut fresh, mcp_manager, mcp_warnings) = super::startup::load_registry(
             &self.cwd,
-            &config,
+            &config_for_load,
             self.shared_prompt.clone(),
             self.shared_dialogs.clone(),
             self.shared_ui.clone(),
@@ -164,154 +197,283 @@ impl Ui {
             Some(freshness),
         );
         let mut warnings = mcp_warnings;
-        warnings.extend(crate::invoke::apply_tool_selection(&fresh, &self.flags));
-        // Gh #662: a persona loadout lives in the ActiveSet, not in persisted
-        // extension enablement; a fresh registry must reapply it or `/reload`
-        // would resurrect the run's full tool set.
-        if let Some(tools) = crate::lock(&self.tool_loadout).clone() {
-            let (selection, _unknown) = crate::invoke::select_tool_allowlist(&fresh, &tools);
-            crate::invoke::apply_tool_selection_to_registry(&fresh, &selection);
-        }
-        // Enablement was already swept by `assemble`; `register_compaction`
-        // gates its own late handle through `register_gated` (gh #266).
-        let (provider_name, provider, provider_found) =
-            super::cells::resolve_provider(&fresh, &config, &self.settings_cell);
-        let old_name = self.live_name();
-        let old_model = crate::lock(&self.model_cell).id.clone();
-        let session_id = crate::lock(&self.current_session).id().to_string();
-        let provider_is_ready = crate::provider_ready(&provider_name, &self.data);
-        let listed = provider.list_models();
-        let (model_id, model_notice) = super::cells::reload_model_choice(
-            &old_config,
-            &config,
-            &old_name,
-            &old_model,
-            &provider_name,
-            provider_found,
-            provider_is_ready,
-            &listed,
-        );
-        let window = listed
-            .iter()
-            .find(|model| model.id == model_id)
-            .map(|model| model.context_window)
-            .unwrap_or(0);
-        let max_output = listed
-            .iter()
-            .find(|model| model.id == model_id)
-            .map(|model| model.max_tokens)
-            .unwrap_or(0);
-        let image_policy = crate::models::image_policy_for(&listed, &model_id);
-        crate::registry::register_compaction(
-            &mut fresh,
-            &self.backend,
-            &provider,
-            &model_id,
-            &session_id,
-            &self.cwd,
-            self.shared_prompt.clone(),
-            &self.grants,
-            &temp_dir,
-        );
-        let fresh = Arc::new(fresh);
-        super::startup::install_handle_sources(
-            &fresh,
-            &self.store,
-            &self.cwd,
-            &self.current_session,
-            &self.session_control,
-            &self.screen,
-        );
-        if let Some(backend) = self.backend.current() {
-            super::apply_summarization_budget(&backend, &config, window, max_output);
-        }
-        let completion_backend: Option<Arc<dyn lca_tools::CompletionBackend>> = self
-            .backend
-            .current()
-            .map(|_| Arc::new(self.backend.clone()) as Arc<dyn lca_tools::CompletionBackend>);
-        let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
-        let delegate_policy = self.delegate_policy(&config);
-        let agent_config = match super::agent_config_for(
-            &config,
-            &provider_name,
-            &model_id,
-            window,
-            image_policy,
-            &fresh,
-            completion_backend,
-            &self.cwd,
-            &self.flags,
-            trusted,
-            delegate_policy,
-        ) {
-            Ok(agent_config) => agent_config,
-            Err(err) => {
-                return RegistryChangeReport {
-                    extensions: fresh.registered_names().len(),
-                    warnings,
-                    notices: Vec::new(),
-                    error: Some(err),
-                };
+
+        let outcome = loop {
+            let (live_name, live_model, snapshot_config, followed) = {
+                let _live_change = crate::lock(&self.live_change);
+                (
+                    self.live_name(),
+                    crate::lock(&self.model_cell).id.clone(),
+                    match &config {
+                        Some(config) => config.clone(),
+                        None => crate::lock(&self.config).clone(),
+                    },
+                    crate::lock(&self.followed).clone(),
+                )
+            };
+            let configured = Followed::from_config(&snapshot_config);
+            let live_registered = fresh.provider(&live_name).is_some();
+            let configured_model_changed = reload && configured.model != followed.model;
+            let configured_model_for_offer = configured.model.clone();
+            let live_name_for_offer = live_name.clone();
+            let settings_cell = self.settings_cell.clone();
+            let provider_name = super::cells::provider_after_rebuild(
+                reload,
+                &configured,
+                &followed,
+                &live_name,
+                live_registered,
+                || {
+                    let Some(model) = configured_model_for_offer.as_deref() else {
+                        return false;
+                    };
+                    if !crate::provider_ready(&live_name_for_offer, &self.data) {
+                        return false;
+                    }
+                    let (_, provider, found) = super::cells::resolve_provider(
+                        &fresh,
+                        &live_name_for_offer,
+                        &settings_cell,
+                    );
+                    found
+                        && provider
+                            .list_models()
+                            .iter()
+                            .any(|listed| listed.id == model)
+                },
+            );
+            let (provider_name, provider, provider_found) =
+                super::cells::resolve_provider(&fresh, &provider_name, &self.settings_cell);
+            let provider_is_ready = crate::provider_ready(&provider_name, &self.data);
+            let listed = provider.list_models();
+            let (model_id, model_notice) = super::cells::reload_model_choice(
+                &snapshot_config,
+                configured_model_changed,
+                &live_name,
+                &live_model,
+                &provider_name,
+                provider_found,
+                provider_is_ready,
+                &listed,
+            );
+            let window = listed
+                .iter()
+                .find(|model| model.id == model_id)
+                .map(|model| model.context_window)
+                .unwrap_or(0);
+            let max_output = listed
+                .iter()
+                .find(|model| model.id == model_id)
+                .map(|model| model.max_tokens)
+                .unwrap_or(0);
+            let image_policy = crate::models::image_policy_for(&listed, &model_id);
+
+            let live_change = crate::lock(&self.live_change);
+            let now_live_name = self.live_name();
+            let now_live_model = crate::lock(&self.model_cell).id.clone();
+            let now_config = match &config {
+                Some(config) => config.clone(),
+                None => crate::lock(&self.config).clone(),
+            };
+            let now_configured = Followed::from_config(&now_config);
+            if now_live_name != live_name
+                || now_live_model != live_model
+                || now_configured.provider != configured.provider
+                || now_configured.model != configured.model
+            {
+                drop(live_change);
+                continue;
             }
-        };
-        let identity = crate::stored_provider_preset(&self.data, &provider_name)
-            .unwrap_or_else(|| provider_name.clone());
-        {
-            let mut live = crate::lock(&self.live);
-            live.name = provider_name.clone();
-            live.provider = provider;
-            live.agent_config = agent_config;
-        }
-        *crate::lock(&self.model_cell) = super::ModelChoice {
-            id: model_id.clone(),
-            window,
-        };
-        *crate::lock(&self.context_window_cell) = u64::from(window);
-        *crate::lock(&self.label_cell) = if model_id.is_empty() {
-            String::new()
-        } else {
-            format!("{identity}/{model_id}")
-        };
-        *crate::lock(&self.identity_cell) = identity;
-        if !model_id.is_empty() && model_id != old_model {
-            let current_thinking = crate::lock(&self.thinking_cell).clone();
-            let effective = config.switch_thinking(current_thinking.as_deref(), &model_id);
-            *crate::lock(&self.thinking_cell) = effective;
-        }
-        *crate::lock(&self.registry) = fresh.clone();
-        *crate::lock(&self.mcp) = mcp_manager;
-        if update_config {
-            *crate::lock(&self.config) = config.clone();
-        }
-        self.offered_cache
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clear();
-        let mut notices = Vec::new();
-        if update_config && installed_name.is_none() {
-            if old_name != provider_name || old_model != model_id {
-                notices.push(format!(
-                    "provider/model: {old_name}/{old_model} -> {provider_name}/{model_id}"
-                ));
+            // Gh #724's reread_grants call sits here, before everything below.
+            let disabled_now = crate::lock(&self.grants).disabled_extensions(&self.cwd);
+            for name in &disabled_before {
+                if !disabled_now.contains(name) {
+                    fresh.set_enabled(name, true);
+                }
+            }
+            for name in &disabled_now {
+                if !disabled_before.contains(name) {
+                    fresh.set_enabled(name, false);
+                }
+            }
+            fresh.set_preferred_compaction(now_config.compaction_strategy().map(str::to_string));
+            warnings.extend(crate::invoke::apply_tool_selection(&fresh, &self.flags));
+            // Gh #662: a persona loadout lives in the ActiveSet, not in persisted
+            // extension enablement; a fresh registry must reapply it or `/reload`
+            // would resurrect the run's full tool set.
+            if let Some(tools) = crate::lock(&self.tool_loadout).clone() {
+                let (selection, _unknown) = crate::invoke::select_tool_allowlist(&fresh, &tools);
+                crate::invoke::apply_tool_selection_to_registry(&fresh, &selection);
+            }
+            let session_id = crate::lock(&self.current_session).id().to_string();
+            crate::registry::register_compaction(
+                &mut fresh,
+                &self.backend,
+                &provider,
+                &model_id,
+                &session_id,
+                &self.cwd,
+                self.shared_prompt.clone(),
+                &self.grants,
+                &temp_dir,
+            );
+            let fresh = Arc::new(fresh);
+            super::startup::install_handle_sources(
+                &fresh,
+                &self.store,
+                &self.cwd,
+                &self.current_session,
+                &self.session_control,
+                &self.screen,
+            );
+            if let Some(backend) = self.backend.current() {
+                super::apply_summarization_budget(&backend, &now_config, window, max_output);
+            }
+            let completion_backend: Option<Arc<dyn lca_tools::CompletionBackend>> = self
+                .backend
+                .current()
+                .map(|_| Arc::new(self.backend.clone()) as Arc<dyn lca_tools::CompletionBackend>);
+            let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
+            let delegate_policy = self.delegate_policy(&now_config);
+            let agent_config = match super::agent_config_for(
+                &now_config,
+                &provider_name,
+                &model_id,
+                window,
+                image_policy,
+                &fresh,
+                completion_backend,
+                &self.cwd,
+                &self.flags,
+                trusted,
+                delegate_policy,
+            ) {
+                Ok(agent_config) => agent_config,
+                Err(err) => {
+                    return RegistryChangeReport {
+                        extensions: fresh.registered_names().len(),
+                        warnings,
+                        notices: Vec::new(),
+                        error: Some(err),
+                    };
+                }
+            };
+            let identity = crate::stored_provider_preset(&self.data, &provider_name)
+                .unwrap_or_else(|| provider_name.clone());
+            {
+                let mut live = crate::lock(&self.live);
+                live.name = provider_name.clone();
+                live.provider = provider;
+                live.agent_config = agent_config;
+            }
+            *crate::lock(&self.model_cell) = super::ModelChoice {
+                id: model_id.clone(),
+                window,
+            };
+            *crate::lock(&self.context_window_cell) = u64::from(window);
+            *crate::lock(&self.label_cell) = if model_id.is_empty() {
+                String::new()
             } else {
+                format!("{identity}/{model_id}")
+            };
+            *crate::lock(&self.identity_cell) = identity;
+            if !model_id.is_empty() && model_id != live_model {
+                let current_thinking = crate::lock(&self.thinking_cell).clone();
+                let effective = now_config.switch_thinking(current_thinking.as_deref(), &model_id);
+                *crate::lock(&self.thinking_cell) = effective;
+            }
+            *crate::lock(&self.registry) = fresh.clone();
+            *crate::lock(&self.mcp) = mcp_manager;
+            if reload {
+                *crate::lock(&self.config) = now_config.clone();
+                *crate::lock(&self.followed) = Followed::from_config(&now_config);
+            }
+            self.offered_cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .clear();
+            let profile = listed
+                .iter()
+                .find(|model| model.id == model_id)
+                .and_then(|model| model.extras.get("profile").cloned());
+            let rule2_applied =
+                !live_registered && !(reload && configured.provider != followed.provider);
+            let provider_installed =
+                installed_name.is_some_and(|name| fresh.provider(name).is_some());
+            drop(live_change);
+            break (
+                live_name,
+                live_model,
+                provider_name,
+                model_id,
+                model_notice,
+                profile,
+                rule2_applied,
+                provider_installed,
+            );
+        };
+        drop(rebuild_guard);
+
+        let (
+            old_name,
+            old_model,
+            provider_name,
+            model_id,
+            model_notice,
+            profile,
+            rule2_applied,
+            provider_installed,
+        ) = outcome;
+        let changed = old_name != provider_name || old_model != model_id;
+        let mut change_notice = changed.then(|| {
+            format!("provider/model: {old_name}/{old_model} -> {provider_name}/{model_id}")
+        });
+        if changed && !model_id.is_empty() {
+            let session = self.session();
+            let record = crate::models::model_change_record(
+                Some(&old_model),
+                &model_id,
+                &provider_name,
+                profile.as_deref(),
+            );
+            if let Err(err) = self.store.append(&session, record) {
+                if let Some(notice) = change_notice.as_mut() {
+                    notice.push_str(&format!(" - not recorded: {err}"));
+                }
+            } else if let Err(err) =
+                self.store
+                    .record_model_used(&session, &provider_name, &model_id)
+                && let Some(notice) = change_notice.as_mut()
+            {
+                notice.push_str(&format!(" - not recorded: {err}"));
+            }
+        }
+        let mut notices = Vec::new();
+        if changed {
+            if let Some(notice) = change_notice {
+                notices.push(notice);
+            }
+            if rule2_applied {
                 notices.push(format!(
-                    "provider/model unchanged: {provider_name}/{model_id}"
+                    "{old_name} is no longer available, so the session uses the provider from your configuration"
                 ));
             }
+        } else if reload {
+            notices.push(format!(
+                "provider/model unchanged: {provider_name}/{model_id}"
+            ));
         }
         if let Some(notice) = model_notice {
             notices.push(notice);
         }
         if let Some(name) = installed_name
-            && fresh.provider(name).is_some()
+            && provider_installed
         {
-            // Provider adapters are bound to the live login/settings cell;
-            // tools/commands/HTTP all activate now, a provider needs a reload.
             notices.push(format!("run /reload to use {name}"));
         }
         notices.extend(self.reconcile_http_notice());
         RegistryChangeReport {
-            extensions: fresh.registered_names().len(),
+            extensions: self.registry().registered_names().len(),
             warnings,
             notices,
             error: None,

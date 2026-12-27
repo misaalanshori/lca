@@ -812,13 +812,14 @@ everyday set:
 - `/mcp`, `/ext`, `/skill` — servers, extensions, and skills.
 
 `/reload` composes the same run wiring startup does: it re-applies
-`--tools`/`--exclude-tools`/`--no-builtin-tools`/`--no-tools`, resolves
-the configured provider and model against the fresh registry/config
-(reporting the zero-model state with recovery hints if the provider is
-missing or no longer offers the current model), and refreshes `/help`,
-`/` completion, dialog-capable dispatch, and the next turn's skill
-loadout. `/config` toggling a packaged skill changes the next turn
-immediately; no manual reload is needed.
+`--tools`/`--exclude-tools`/`--no-builtin-tools`/`--no-tools`, keeps the
+provider and model of the session unless you changed them in the
+configuration since it last read them, or the provider is gone (reporting
+the zero-model state with recovery hints if the provider is missing or no
+longer offers the current model), and refreshes `/help`, `/` completion,
+dialog-capable dispatch, and the next turn's skill loadout. An install from
+`/extensions` keeps them too. `/config` toggling a packaged skill changes
+the next turn immediately; no manual reload is needed.
 
 **An untrusted project's `.lca` readers stay unread** (gh #677). `/config`'s
 Project scope shows the untrusted banner, ignores `.lca/extensions.toml`

@@ -158,6 +158,10 @@ impl Ui {
                 Some(picked.clone()),
             );
         }
+        // Gh #725: the pick and a rebuild's swap move the same generation;
+        // take the lock after the cross-provider branch (which takes it in
+        // `apply_provider_switch`) and hold it for the cells and the record.
+        let _live_change = crate::lock(&self.live_change);
         // E5: the label keeps the preset identity across a model switch.
         let identity = self
             .identity_cell
@@ -301,13 +305,6 @@ impl Ui {
         let Some(handle) = self.registry().provider(target).cloned() else {
             return Err(format!("no provider named `{target}`"));
         };
-        let previous = self
-            .model_cell
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .id
-            .clone();
-        let previous_provider = self.live_name();
         let provider = Arc::new(lca_core::ExtensionProvider::new_with_settings(
             handle,
             self.settings_cell.clone(),
@@ -316,29 +313,43 @@ impl Ui {
         // memoized enumeration — re-listing here was the second WASM
         // call on every selection. Unverified callers (login switch)
         // still verify; the memo never reaches them.
-        let image_policy = match cached {
-            Some(ref entry) => {
-                crate::models::image_policy_for(std::slice::from_ref(entry), model_id)
-            }
+        // Gh #594: the output ceiling travels with the choice, so the budget
+        // derivation has it without re-listing.
+        let (image_policy, max_output) = match cached {
+            Some(ref entry) => (
+                crate::models::image_policy_for(std::slice::from_ref(entry), model_id),
+                entry.max_tokens,
+            ),
             None => {
                 let listed = provider.list_models();
                 if !listed.iter().any(|model| model.id == model_id) {
                     return Err(format!("no model named `{model_id}` for {target}"));
                 }
-                crate::models::image_policy_for(&listed, model_id)
+                (
+                    crate::models::image_policy_for(&listed, model_id),
+                    listed
+                        .iter()
+                        .find(|model| model.id == model_id)
+                        .map(|model| model.max_tokens)
+                        .unwrap_or(0),
+                )
             }
         };
+        // Gh #725: taken after `list_models` (extension code never runs under
+        // `live_change`), then held for the whole generation swap and record.
+        let _live_change = crate::lock(&self.live_change);
+        let previous = self
+            .model_cell
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .id
+            .clone();
+        let previous_provider = self.live_name();
         // The new generation's identity reads like startup's (E5): the
         // stored login preset when one is known, else the extension.
         let identity =
             crate::stored_provider_preset(&self.data, target).unwrap_or_else(|| target.to_string());
         super::adopt_login_identity(&self.identity_cell, &identity);
-        // Gh #594: the output ceiling travels with the choice, so the budget
-        // derivation has it without re-listing.
-        let max_output = match cached {
-            Some(ref entry) => entry.max_tokens,
-            None => super::model_max_output(provider.as_ref(), model_id),
-        };
         *self.model_cell.lock().unwrap_or_else(|p| p.into_inner()) = super::ModelChoice {
             id: model_id.to_string(),
             window,

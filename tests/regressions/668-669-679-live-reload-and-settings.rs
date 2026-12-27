@@ -34,7 +34,7 @@ fn reload_recomposes_tool_selection_provider_and_identity() {
         "the fresh reload registry re-applies the run's tool selection"
     );
     assert!(
-        activation.contains("resolve_provider(&fresh, &config, &self.settings_cell)")
+        activation.contains("cells::resolve_provider(&fresh, &provider_name, &self.settings_cell)")
             && activation.contains("reload_model_choice("),
         "the reload resolves the configured provider/model against the fresh registry"
     );
@@ -49,7 +49,7 @@ fn reload_recomposes_tool_selection_provider_and_identity() {
     );
     let mod_rs = production("crates/lca-cli/src/tui/mod.rs");
     assert!(
-        mod_rs.contains("cells::resolve_provider(&registry, &config, &settings_cell)"),
+        mod_rs.contains("cells::resolve_provider(&registry, config.provider(), &settings_cell)"),
         "startup shares the same provider resolution helper"
     );
 }
