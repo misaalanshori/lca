@@ -695,7 +695,7 @@ mod live_mount_rows {
             assert!(
                 std::time::Instant::now() < deadline,
                 "reconcile starts the listener: {}",
-                http.notice().unwrap_or("no notice")
+                http.notice().unwrap_or_else(|| "no notice".to_string())
             );
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
