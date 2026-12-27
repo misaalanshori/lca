@@ -181,6 +181,29 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Fixed
+- **The extension hub offers only what the running version can install**
+  (gh #745). A release reads `extensions/catalog-next.toml` at its own tag and
+  hides rows whose `min_host` is newer; the unstable channel reads `main`.
+  `extensions/catalog.toml` is back to the 12 rows v0.7.0 can install, with
+  `openai-compatible` naming `net-local` and `env`; the unstable and stable
+  workflows take their extension lists from one `EXTENSIONS` line each, and
+  `scripts/catalog-check.py` verifies every row against the registry from
+  `catalog.yml`, `publish.yml`, `publish-extensions.yml` and `unstable.yml`.
+  The hub's cache file is per version, accepts an image newer than its row, and
+  refuses a manifest declaring any capability the row does not name. Pinned by
+  `the_released_list_names_only_the_line_it_serves`,
+  `every_catalog_entry_is_in_a_publish_list_for_each_channel`,
+  `an_entry_for_a_newer_host_is_hidden`,
+  `the_check_names_every_row_a_user_cannot_install`,
+  `the_release_and_channel_workflows_run_the_catalog_check`,
+  `a_release_reads_the_list_at_its_own_tag`, `only_three_numbers_are_a_version`,
+  `each_release_and_channel_keeps_its_own_cached_list`,
+  `a_min_host_that_is_no_version_refuses_the_file`,
+  `an_image_newer_than_its_row_installs`,
+  `every_row_of_the_next_list_passes_its_own_install_check`, and
+  `a_row_must_name_every_capability`; docs: `docs/release-policy.md`,
+  `docs/usage.md`, `docs/extension-authoring.md`, `docs/configuration.md`,
+  ADR-0043 addendum.
 - **A release's files are always built from its tag, and finished releases are
   not overwritten** (gh #746). `scripts/release-check.sh` refuses a run started
   on a branch, a tag that disagrees with `Cargo.toml`, a release that already

@@ -8,20 +8,17 @@ use std::sync::{Arc, Mutex};
 
 use lca_registry::{CatalogEntry, CatalogSource, MergedEntry};
 
-/// The official first-party catalog document URL: the in-repo
-/// `extensions/catalog.toml` served raw. The binary never bakes the
-/// catalog in (issue #227's no-bloat rule); the TTL cache covers
+/// The official source for a running app (gh #745): a release reads the list
+/// at its own tag, the unstable channel the one on `main`. The binary never
+/// bakes the catalog in (issue #227's no-bloat rule); the TTL cache covers
 /// offline opens.
-pub const OFFICIAL_CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/misaalanshori/lca/main/extensions/catalog.toml";
-
-/// The official source for a running app: the URL above (the in-repo
-/// file is the published document, not a runtime read).
 pub fn official_source() -> CatalogSource {
     CatalogSource {
         id: "official".to_string(),
         name: "Official (misaalanshori/lca)".to_string(),
-        url: Some(OFFICIAL_CATALOG_URL.to_string()),
+        url: Some(lca_registry::official_catalog_url(
+            lca_registry::product_version(),
+        )),
     }
 }
 
@@ -65,10 +62,9 @@ pub fn assemble_rows(
                 lca_registry::Channel::current(),
             ),
             source_name: row.source_name.clone(),
-            source_url: row
-                .source_url
-                .clone()
-                .unwrap_or_else(|| OFFICIAL_CATALOG_URL.to_string()),
+            source_url: row.source_url.clone().unwrap_or_else(|| {
+                lca_registry::official_catalog_url(lca_registry::product_version())
+            }),
             official: row.official,
             installed: installed_names.contains(entry.name.as_str()),
         }
@@ -111,6 +107,33 @@ pub fn manifest_capability_names(manifest: &lca_ext_host::Manifest) -> Vec<Strin
     if !manifest.ui_regions.is_empty() {
         names.push("ui".to_string());
     }
+    if manifest.env_declared {
+        names.push("env".to_string());
+    }
+    if manifest.serve_http.is_some() {
+        names.push("serve-http".to_string());
+    }
+    if manifest.screen {
+        names.push("screen".to_string());
+    }
+    if !manifest.tool_cards.is_empty() {
+        names.push("tool-renderer".to_string());
+    }
+    if manifest.editor_component {
+        names.push("editor-component".to_string());
+    }
+    if manifest.cli {
+        names.push("cli".to_string());
+    }
+    if manifest.session_control {
+        names.push("session-control".to_string());
+    }
+    if manifest.autocomplete_trigger {
+        names.push("autocomplete.trigger".to_string());
+    }
+    if manifest.stream_guard {
+        names.push("stream-guard".to_string());
+    }
     names.sort();
     names
 }
@@ -139,13 +162,22 @@ pub fn verify_against_row(
             manifest.name
         ));
     }
-    if manifest.version != row_version
-        && !(channel == lca_registry::Channel::Unstable
-            && manifest
-                .version
-                .strip_prefix(row_version)
-                .is_some_and(|rest| rest.starts_with("-unstable.b")))
-    {
+    // The unstable stamp is a prerelease of the version it names (gh #615).
+    let resolved = match channel {
+        lca_registry::Channel::Unstable => manifest
+            .version
+            .split("-unstable.b")
+            .next()
+            .unwrap_or_default(),
+        lca_registry::Channel::Release => manifest.version.as_str(),
+    };
+    // Gh #745: between two releases the `abi-*` tags move to newer images,
+    // and the row at the tag cannot follow; the capability check below still
+    // refuses a manifest that reaches past what the row named.
+    let newer = lca_registry::version_triple(resolved)
+        .zip(lca_registry::version_triple(row_version))
+        .is_some_and(|(resolved, row)| resolved > row);
+    if resolved != row_version && !newer {
         return Err(format!(
             "catalog entry is stale: resolved {} but the hub offered {row_version}",
             manifest.version
@@ -253,7 +285,8 @@ fn install_row(
     }
     match registry.install(resolved) {
         Ok(entry) => format!(
-            "installed {row_name} {row_version} ({})",
+            "installed {row_name} {} ({})",
+            manifest.version,
             entry.digest.chars().take(12).collect::<String>()
         ),
         Err(err) => format!("could not install {row_name}: {err}"),
@@ -285,7 +318,7 @@ pub fn fetch_all(
         // Gh #348: an invalid catalog id refuses before any path is
         // built; the hub lists it as a failed source rather than
         // silently dropping the user's configuration.
-        let cache = match lca_registry::cache_path(data_dir, &source.id) {
+        let cache = match lca_registry::source_cache_path(data_dir, source) {
             Ok(cache) => cache,
             Err(_) => {
                 if !offline {
@@ -314,9 +347,13 @@ pub fn fetch_all(
         // Gh #256: merge through the shared helper — officialness is
         // the source id, and hand-rolling it here once misclassified
         // every official row (the runtime source carries a fetch URL).
+        let product_version = lca_registry::product_version();
         let entries: Vec<_> = entries
             .into_iter()
-            .filter(lca_registry::abi_supported)
+            .filter(|entry| {
+                lca_registry::abi_supported(entry)
+                    && lca_registry::host_supported(entry, product_version)
+            })
             .collect();
         merged.extend(lca_registry::merge_catalogs(&[(source.clone(), entries)]));
     }
@@ -593,8 +630,9 @@ mod tests {
     fn online_fetch_still_uses_the_catalog_url() {
         let spy = catalog_spy("spy-ext");
         let data = scratch_hub("online");
-        // Fresh official cache keeps the test off the hardcoded official URL.
-        let official = lca_registry::cache_path(&data, "official").expect("official path");
+        // Fresh official cache keeps the test off the network.
+        let official =
+            lca_registry::source_cache_path(&data, &official_source()).expect("official path");
         std::fs::create_dir_all(official.parent().expect("dir")).expect("mkdir");
         std::fs::write(&official, cached_catalog("official-ext")).expect("write official cache");
         let customs = vec![lca_config::CustomCatalog::new(
@@ -624,6 +662,7 @@ mod tests {
                 description: format!("{name} does things."),
                 oci_ref: format!("ghcr.io/example/{name}:abi-0.6"),
                 capabilities: caps.iter().map(|cap| cap.to_string()).collect(),
+                min_host: None,
             },
             source_id: source.to_string(),
             source_url: None,
@@ -721,5 +760,112 @@ mod tests {
             .is_err(),
             "only the stamp this repo produces is accepted"
         );
+    }
+
+    /// Verifies: gh #745 - an image newer than its row installs on either
+    /// channel (the `abi-*` tag moves between releases), while an older one is
+    /// still refused.
+    #[test]
+    fn an_image_newer_than_its_row_installs() {
+        let manifest = |version: &str| {
+            let text = format!(
+                "name = \"probe\"\nversion = \"{version}\"\nabi = \"0.6\"\nworlds = [\"tool\"]\n"
+            );
+            lca_ext_host::Manifest::parse(&text).expect("test manifest parses")
+        };
+        let release = lca_registry::Channel::Release;
+        let unstable = lca_registry::Channel::Unstable;
+        assert!(
+            verify_against_row(&manifest("1.0.1"), "probe", "1.0.0", &[], release).is_ok(),
+            "a newer release image installs"
+        );
+        assert!(
+            verify_against_row(
+                &manifest("1.0.1-unstable.b9653a3"),
+                "probe",
+                "1.0.0",
+                &[],
+                unstable
+            )
+            .is_ok(),
+            "a newer unstable image installs on the unstable channel"
+        );
+        assert!(
+            verify_against_row(&manifest("0.9.9"), "probe", "1.0.0", &[], release).is_err(),
+            "an older image is refused"
+        );
+        assert!(
+            verify_against_row(&manifest("0.9.9"), "probe", "1.0.0", &[], unstable).is_err(),
+            "an older unstable image is refused"
+        );
+    }
+
+    /// Verifies: gh #745 - every row of the next list matches the manifest it
+    /// offers: same version (or a newer image accepted by the release rule)
+    /// and no capability the row leaves out.
+    #[test]
+    fn every_row_of_the_next_list_passes_its_own_install_check() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join("extensions/catalog-next.toml"))
+            .expect("read extensions/catalog-next.toml");
+        let entries = lca_registry::parse_catalog(&text).expect("catalog-next parses");
+        assert!(!entries.is_empty(), "the next list has rows");
+        for entry in &entries {
+            let manifest_path = root
+                .join("extensions")
+                .join(&entry.name)
+                .join("extension.toml");
+            let manifest_text = std::fs::read_to_string(&manifest_path)
+                .unwrap_or_else(|err| panic!("read {}: {err}", manifest_path.display()));
+            let manifest = lca_ext_host::Manifest::parse(&manifest_text)
+                .unwrap_or_else(|err| panic!("{} manifest parses: {err}", entry.name));
+            assert!(
+                verify_against_row(
+                    &manifest,
+                    &entry.name,
+                    &entry.version,
+                    &entry.capabilities,
+                    lca_registry::Channel::current()
+                )
+                .is_ok(),
+                "{} passes its own catalog row check",
+                entry.name
+            );
+        }
+    }
+
+    /// Verifies: gh #745 - the capability check finds the newly enumerated
+    /// capabilities (`env`, `serve-http`, `screen`) and names the one a row
+    /// leaves out.
+    #[test]
+    fn a_row_must_name_every_capability() {
+        let manifest = |cap_toml: &str| {
+            let text = format!(
+                "name = \"probe\"\nversion = \"1.0.0\"\nabi = \"0.7\"\nworlds = [\"tool\"]\n{cap_toml}"
+            );
+            lca_ext_host::Manifest::parse(&text).expect("test manifest parses")
+        };
+        let release = lca_registry::Channel::Release;
+        let env = manifest(
+            "[capabilities.env]\nkeys = [\"LCA_PROBE\"]\nreason = \"Reads the probe variable for consent.\"\n",
+        );
+        assert!(
+            verify_against_row(&env, "probe", "1.0.0", &[], release).is_err(),
+            "a row without env is refused"
+        );
+        assert!(
+            verify_against_row(&env, "probe", "1.0.0", &["env".to_string()], release).is_ok(),
+            "a row naming env passes"
+        );
+        let serve =
+            manifest("[capabilities.serve-http]\nreason = \"Serves a probe page for the test.\"\n");
+        let err = verify_against_row(&serve, "probe", "1.0.0", &[], release)
+            .expect_err("serve-http is named");
+        assert!(err.contains("serve-http"), "error names capability: {err}");
+        let screen =
+            manifest("[capabilities.screen]\nreason = \"Reads the screen for the probe test.\"\n");
+        let err = verify_against_row(&screen, "probe", "1.0.0", &[], release)
+            .expect_err("screen is named");
+        assert!(err.contains("screen"), "error names capability: {err}");
     }
 }

@@ -380,11 +380,7 @@ async fn run_models() -> i32 {
             return crate::exit::INTERNAL;
         }
     };
-    let mut sources = vec![lca_registry::CatalogSource {
-        id: "official".to_string(),
-        name: "Official".to_string(),
-        url: Some(crate::tui::OFFICIAL_CATALOG_URL.to_string()),
-    }];
+    let mut sources = vec![crate::tui::official_source()];
     sources.extend(customs.iter().map(|custom| lca_registry::CatalogSource {
         id: custom.id.clone(),
         name: custom.name.clone(),
@@ -394,7 +390,7 @@ async fn run_models() -> i32 {
     for source in &sources {
         // Gh #348: the id is untrusted configuration; an invalid one is
         // reported and skipped, never joined onto a path.
-        let cache = match lca_registry::cache_path(&data, &source.id) {
+        let cache = match lca_registry::source_cache_path(&data, source) {
             Ok(cache) => cache,
             Err(err) => {
                 eprintln!("error: {}: {err}", source.name);

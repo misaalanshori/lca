@@ -52,10 +52,13 @@ pub(crate) use archive::manifest_declares_resources;
 pub use archive::{pack_archive, pack_archive_with_resources, read_archive};
 pub use catalog::{
     CATALOG_FORMAT, CATALOG_TTL, CatalogEntry, CatalogSource, MergedEntry, abi_supported,
-    cache_fresh, cache_path, fetch_catalog, is_valid_catalog_id, merge_catalogs, official_source,
-    parse_catalog, read_cache, write_cache,
+    cache_fresh, cache_path, fetch_catalog, host_supported, is_valid_catalog_id, merge_catalogs,
+    official_source, parse_catalog, read_cache, source_cache_path, write_cache,
 };
-pub use channel::{Channel, catalog_ref_for_channel, default_refs, expand_shorthand_with};
+pub use channel::{
+    Channel, catalog_ref_for_channel, default_refs, expand_shorthand_with, official_catalog_url,
+    product_version, version_triple,
+};
 pub use consent::{
     Consent, authority, consent_lines, fs_path_grant_line, grant_hash, update_consent,
     update_widens_grants, validate_extension_name,

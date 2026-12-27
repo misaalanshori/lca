@@ -655,7 +655,7 @@ fn an_explicit_tag_is_never_rewritten() {
 
 /// The hub's path: a catalog ref is authored in its release form, so the line
 /// tag is the catalog's *default* and moves to the channel - but only in our
-/// own namespace, and only that one tag. `extensions/catalog.toml` is the
+/// own namespace, and only that one tag. `extensions/catalog-next.toml` is the
 /// authored form this rule reads.
 #[test]
 fn a_catalog_ref_dated_to_the_line_moves_with_the_channel() {
@@ -706,6 +706,7 @@ fn the_unstable_ref_keeps_the_catalog_line_filter() {
         description: "Not for this host.".to_string(),
         oci_ref: "ghcr.io/misaalanshori/lca/outside:abi-999".to_string(),
         capabilities: Vec::new(),
+        min_host: None,
     };
     // The hub applies the window rule to every source's rows (see
     // `crates/lca-cli/src/tui/hub.rs`); the channel rule must not reach it.

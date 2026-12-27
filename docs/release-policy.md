@@ -71,16 +71,30 @@ against the built artifacts, not against `main`.
 Compare the table in `extensions/anthropic/src/models.rs` with Anthropic's
 model deprecations page.
 
-**A line move adds an extension publish between the tag and the announcement.**
-The catalog is embedded in the binary and names its own line's extension tag
-(`abi-0.7`), so a first-party install against a registry that has no such tag
-fails even though the binary is correct. When the ABI line moves, run
-`publish-extensions` with the new release tag **after the tag exists and before
-the installers are announced**, then verify that every catalog entry resolves at
-the line tag. Publishing from the previous release tag would ship the old line's
-bytes under the new tag, which is why the workflow's input must name the release
-the line moved in. A patch release on an already-published line does not move the
-catalog and does not need this step.
+**The images come before the release.** Each binary reads its list of
+extensions from `extensions/catalog-next.toml` at its own tag. After pushing the
+tag, start `gh workflow run publish-extensions.yml -f release-tag=vX.Y.Z` when
+the ABI line moved, or when an extension in its list is new or has a new
+version. `publish.yml` checks every row without signing in before the release
+becomes public. If that step fails, repair what it names and run
+`gh run rerun <run id> --failed`.
+
+**The list of v0.7.0** is `extensions/catalog.toml` on `main`. It changes only
+after its images have changed; `catalog.yml` checks it every day.
+
+**A package that is not public.** When `catalog-check.py` prints "is missing or
+private" for an extension that was just pushed, the maintainer does this once,
+in the browser:
+
+1. Open the address from the message. By hand: profile, Packages, `lca/<name>`,
+   Package settings.
+2. Under "Danger Zone" click "Change visibility" and select "Public".
+3. Type the package name and confirm. A public package cannot be made private
+   again.
+4. Run the failed job again.
+
+If the page does not exist, the package was never pushed: look for the name in
+`EXTENSIONS` and for an error in the publish step.
 
 **A publish run is always on its tag** (gh #746). To repeat a failed one, use
 "Re-run failed jobs", or `gh workflow run publish.yml --ref vX.Y.Z`. A run on a

@@ -4,6 +4,7 @@
 //! workspace file ceiling (gate 11). Fetch honors a TTL cache on
 //! disk; offline falls back to cache, never crashes the hub.
 
+use super::channel::{Channel, product_version, version_triple};
 use super::{Error, http};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -32,6 +33,9 @@ pub struct CatalogEntry {
     pub oci_ref: String,
     /// Capability names (`net`, `credentials`, ...).
     pub capabilities: Vec<String>,
+    /// The first host version that may show this row (`0.8.0`); `None` means
+    /// every host.
+    pub min_host: Option<String>,
 }
 
 /// Where an entry was discovered: the official catalog or a named
@@ -48,7 +52,7 @@ pub struct CatalogSource {
     pub url: Option<String>,
 }
 
-/// The official first-party source: `extensions/catalog.toml`.
+/// The official first-party source: `extensions/catalog-next.toml`.
 pub fn official_source() -> CatalogSource {
     CatalogSource {
         id: "official".to_string(),
@@ -97,6 +101,17 @@ pub fn parse_catalog(text: &str) -> Result<Vec<CatalogEntry>, Error> {
                         .collect()
                 })
                 .unwrap_or_default(),
+            min_host: match entry.get("min_host") {
+                None => None,
+                Some(value) => match value.as_str() {
+                    Some(text) if version_triple(text).is_some() => Some(text.to_string()),
+                    _ => {
+                        return Err(Error::Invalid(
+                            "catalog entry `min_host` must be a version such as 0.8.0".to_string(),
+                        ));
+                    }
+                },
+            },
         });
     }
     // Gh #258: the parse (entry count, never catalog text).
@@ -258,6 +273,23 @@ pub(crate) fn catalog_id_rule() -> &'static str {
     "a catalog id may use only ASCII letters, digits, `-`, and `_`"
 }
 
+/// Whether this build is new enough for the entry (gh #745).
+///
+/// An unstable build carries the number of the last release but newer code,
+/// and a prerelease such as `0.8.0-rc.1` has everything its release has.
+#[must_use]
+pub fn host_supported(entry: &CatalogEntry, product_version: &str) -> bool {
+    let Some(min) = entry.min_host.as_deref() else {
+        return true;
+    };
+    if Channel::from_product_version(product_version) == Channel::Unstable {
+        return true;
+    }
+    let host = product_version.split('-').next().and_then(version_triple);
+    host.zip(version_triple(min))
+        .is_some_and(|(host, min)| host >= min)
+}
+
 /// The cache file for one catalog under a data directory
 /// (`~/.lca/catalogs/<id>.toml`).
 ///
@@ -273,6 +305,29 @@ pub fn cache_path(data_dir: &Path, id: &str) -> Result<PathBuf, Error> {
         )));
     }
     Ok(data_dir.join("catalogs").join(format!("{id}.toml")))
+}
+
+/// The cache file for a catalog source (gh #745): the official list is
+/// versioned per release (or `official-next.toml` on the unstable channel), so
+/// a release never shows for up to an hour what another build stored. Custom
+/// ids keep their one cache file.
+pub fn source_cache_path(data_dir: &Path, source: &CatalogSource) -> Result<PathBuf, Error> {
+    source_cache_path_for(data_dir, source, product_version())
+}
+
+fn source_cache_path_for(
+    data_dir: &Path,
+    source: &CatalogSource,
+    product_version: &str,
+) -> Result<PathBuf, Error> {
+    if source.id != "official" {
+        return cache_path(data_dir, &source.id);
+    }
+    let file = match Channel::from_product_version(product_version) {
+        Channel::Unstable => "official-next.toml".to_string(),
+        Channel::Release => format!("official-{}.toml", product_version.replace('.', "-")),
+    };
+    Ok(data_dir.join("catalogs").join(file))
 }
 
 fn required_str(entry: &toml::Value, key: &str) -> Result<String, Error> {
@@ -296,6 +351,7 @@ mod tests {
             description: format!("{name} does things."),
             oci_ref: format!("ghcr.io/example/{name}:abi-0.6"),
             capabilities: Vec::new(),
+            min_host: None,
         }
     }
 
@@ -411,5 +467,76 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert!(merged[0].official, "official id stays official with a URL");
         assert!(!merged[1].official, "custom id stays custom");
+    }
+
+    /// Verifies: gh #745 - a release and the unstable channel never share a
+    /// cache file, each release has its own, and custom ids keep their one.
+    #[test]
+    fn each_release_and_channel_keeps_its_own_cached_list() {
+        let data = Path::new("/data");
+        let official = CatalogSource {
+            id: "official".to_string(),
+            name: "Official (misaalanshori/lca)".to_string(),
+            url: Some("https://example.invalid/catalog-next.toml".to_string()),
+        };
+        assert_eq!(
+            source_cache_path_for(data, &official, "0.8.0").expect("release"),
+            Path::new("/data/catalogs/official-0-8-0.toml")
+        );
+        assert_eq!(
+            source_cache_path_for(data, &official, "0.8.0.b1234567").expect("unstable"),
+            Path::new("/data/catalogs/official-next.toml")
+        );
+        let current = source_cache_path(data, &official).expect("current build");
+        assert_ne!(
+            current,
+            cache_path(data, "official").expect("old v0.7.0 cache"),
+            "the old shared file is not reused"
+        );
+        let custom = CatalogSource {
+            id: "acme".to_string(),
+            name: "Acme Corp".to_string(),
+            url: None,
+        };
+        assert_eq!(
+            source_cache_path(data, &custom).expect("custom"),
+            cache_path(data, "acme").expect("custom cache")
+        );
+    }
+
+    /// Verifies: gh #745 - `min_host` must be `X.Y.Z`; a missing key is `None`,
+    /// and a mistyped one refuses the whole file.
+    #[test]
+    fn a_min_host_that_is_no_version_refuses_the_file() {
+        let text = r#"
+[version]
+format = 1
+
+[[extension]]
+name = "probe"
+version = "1.0.0"
+abi = "0.7"
+category = "tool"
+description = "Probe."
+oci_ref = "ghcr.io/example/probe:abi-0.7"
+capabilities = []
+min_host = "0.8.0"
+"#;
+        let entries = parse_catalog(text).expect("min_host parses");
+        assert_eq!(entries[0].min_host.as_deref(), Some("0.8.0"));
+        for bad in ["0.8", "next", "0.8.0-rc.1", "v0.8.0"] {
+            let broken = text.replace("\"0.8.0\"", &format!("\"{bad}\""));
+            let err = parse_catalog(&broken).expect_err("bad min_host refuses");
+            assert!(
+                err.to_string()
+                    .contains("catalog entry `min_host` must be a version such as 0.8.0"),
+                "{bad:?}: {err}"
+            );
+        }
+        let missing = text.replace("min_host = \"0.8.0\"\n", "");
+        assert_eq!(
+            parse_catalog(&missing).expect("missing min_host is None")[0].min_host,
+            None
+        );
     }
 }

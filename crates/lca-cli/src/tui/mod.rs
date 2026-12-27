@@ -44,7 +44,7 @@ mod extman;
 mod hooks;
 mod hooks_mcp;
 mod hub;
-pub(crate) use hub::OFFICIAL_CATALOG_URL;
+pub(crate) use hub::official_source;
 mod label_hooks;
 pub mod login;
 mod model_rows;

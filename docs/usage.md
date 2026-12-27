@@ -825,6 +825,13 @@ dialog-capable dispatch, and the next turn's skill loadout. An install from
 `/extensions` keeps them too. `/config` toggling a packaged skill changes
 the next turn immediately; no manual reload is needed.
 
+**`/extensions` offers only what the running version can install** (gh #745).
+A release reads its catalog at its own tag and hides rows whose `min_host` is
+newer, so a later commit cannot change what a released version shows; the
+unstable channel reads `main` and publishes every row of its list. The hub
+refuses an image whose manifest reaches past the capabilities its row names,
+and accepts an image newer than its row when no capability widens.
+
 **An untrusted project's `.lca` readers stay unread** (gh #677). `/config`'s
 Project scope shows the untrusted banner, ignores `.lca/extensions.toml`
 overrides (the global `~/.lca/extensions.toml` rules still apply), and refuses

@@ -176,10 +176,11 @@ fn start_local_catalog(extensions: Vec<MockExtension>) -> String {
 /// the hub never reaches the network.
 #[cfg(unix)]
 fn write_catalog_config(sandbox: &Sandbox, catalog_url: &str) {
-    let catalogs = sandbox.state_dir().join("catalogs");
-    std::fs::create_dir_all(&catalogs).expect("mkdir catalogs");
-    std::fs::write(catalogs.join("official.toml"), "[version]\nformat = 1\n")
-        .expect("write official cache");
+    let official =
+        lca_registry::source_cache_path(&sandbox.state_dir(), &lca_registry::official_source())
+            .expect("official cache path");
+    std::fs::create_dir_all(official.parent().expect("cache dir")).expect("mkdir catalogs");
+    std::fs::write(&official, "[version]\nformat = 1\n").expect("write official cache");
     let config = format!(
         "[[extensions.catalogs]]\nid = \"local\"\nname = \"Local catalog\"\nurl = \"{catalog_url}\"\n"
     );

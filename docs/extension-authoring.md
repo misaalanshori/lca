@@ -1852,9 +1852,11 @@ this binary's ABI, and a release must install release artifacts or say it
 cannot. The binary knows which it is from its own version
 (`X.Y.Z.b<sha7>` iff the unstable workflow built it), so nothing is
 configured. Same rule for the `/extensions` hub, whose catalog is
-authored in the release form. If a tag is simply not published yet (a
-fresh ABI line, before the release that publishes it), `lca ext install`
-says so and names the channel's tag as the way through.
+authored in the release form. A row may carry `min_host = "0.8.0"`;
+releases older than that do not show it. v0.7.0 ignores the key. If a tag
+is simply not published yet (a fresh ABI line, before the release that
+publishes it), `lca ext install` says so and names the channel's tag as
+the way through.
 
 An OCI registry is not the only option. Any HTTPS host works: zip the component and `extension.toml` together with nothing else added, publish two URLs the same way, one for the fixed version and one that always points at the current release, and a user installs with `lca ext install https://yourhost.example/word-count-abi-0.7.zip`. The update mechanics are identical either way; see ADR-0010.
 

@@ -2,7 +2,7 @@
 //! actually offers.
 //!
 //! The defect: `extensions/antigravity/extension.toml` and
-//! `extensions/catalog.toml` both described the extension as *"Google Antigravity
+//! `extensions/catalog-next.toml` both described the extension as *"Google Antigravity
 //! models, **including image generation**, via subscription login"*, while
 //! `is_selectable` (`extensions/antigravity/src/models.rs`) refused every model
 //! whose id contains `image`. A user reads the manifest description before
@@ -93,7 +93,7 @@ fn the_filter_refuses_image_models() -> bool {
 // Verifies: gh #279 - the three advertised surfaces say the same thing.
 //
 // `extension.toml` is the consent surface (what a user reads before installing),
-// `catalog.toml` is the hub listing (how the claim propagates), and
+// `catalog-next.toml` is the hub listing (how the claim propagates), and
 // `docs/providers/antigravity.md` is the reference. A fix that corrected two of
 // three would have moved the drift rather than removed it, which is exactly what
 // this row exists to prevent.

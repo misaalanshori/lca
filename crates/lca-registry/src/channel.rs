@@ -63,6 +63,43 @@ impl Channel {
     }
 }
 
+/// The version this build reports: `X.Y.Z`, or `X.Y.Z.b<sha7>` on the unstable line.
+#[must_use]
+pub fn product_version() -> &'static str {
+    env!("LCA_PRODUCT_VERSION")
+}
+
+/// Where a build reads the official catalog (gh #745). A release reads the file
+/// at its own tag, so nothing that lands on `main` later can change its list.
+#[must_use]
+pub fn official_catalog_url(product_version: &str) -> String {
+    const RAW: &str = "https://raw.githubusercontent.com/misaalanshori/lca";
+    match Channel::from_product_version(product_version) {
+        Channel::Release => format!("{RAW}/v{product_version}/extensions/catalog-next.toml"),
+        Channel::Unstable => format!("{RAW}/main/extensions/catalog-next.toml"),
+    }
+}
+
+/// `X.Y.Z` as numbers. Anything else, a suffix included, is `None`.
+#[must_use]
+pub fn version_triple(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.split('.');
+    let major = number(parts.next()?)?;
+    let minor = number(parts.next()?)?;
+    let patch = number(parts.next()?)?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn number(part: &str) -> Option<u64> {
+    if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    part.parse().ok()
+}
+
 /// Expand a **user-supplied** source for `channel` (gh #252's shorthand).
 ///
 /// A bare name gains the channel's tag; a source that names a tag - any tag,
@@ -98,7 +135,7 @@ pub fn expand_shorthand_with(source: &str, channel: Channel) -> String {
 /// `channel`.
 ///
 /// Catalogs are authored in their release form (`:abi-<line>`, see
-/// `extensions/catalog.toml`), so that tag is the catalog's *default*, not a
+/// `extensions/catalog-next.toml`), so that tag is the catalog's *default*, not a
 /// user's choice: on the unstable channel it names `:unstable`. Every other tag
 /// (a version, a `:b<sha7>` pin, another line) is returned as written, and so is
 /// any reference outside the first-party namespace: we know our own channel's
@@ -241,5 +278,44 @@ mod channel_tests {
             format!("abi-{}", lca_ext_abi::ABI_VERSION)
         );
         assert_eq!(Channel::Unstable.tag(), "unstable");
+    }
+
+    /// Verifies: gh #745 - a release reads the catalog at its own tag (so a
+    /// later commit cannot change its list), while the unstable channel reads
+    /// the one on `main`.
+    #[test]
+    fn a_release_reads_the_list_at_its_own_tag() {
+        const RAW: &str = "https://raw.githubusercontent.com/misaalanshori/lca";
+        assert_eq!(
+            official_catalog_url("0.8.0"),
+            format!("{RAW}/v0.8.0/extensions/catalog-next.toml")
+        );
+        assert_eq!(
+            official_catalog_url("0.8.0-rc.1"),
+            format!("{RAW}/v0.8.0-rc.1/extensions/catalog-next.toml")
+        );
+        assert_eq!(
+            official_catalog_url("0.8.0.b1234567"),
+            format!("{RAW}/main/extensions/catalog-next.toml")
+        );
+    }
+
+    /// Verifies: gh #745 - only a bare `X.Y.Z` is a version triple; a suffix,
+    /// a missing part or a decoration is `None`.
+    #[test]
+    fn only_three_numbers_are_a_version() {
+        assert_eq!(version_triple("0.8.0"), Some((0, 8, 0)));
+        assert_eq!(version_triple("1.2.3"), Some((1, 2, 3)));
+        for bad in [
+            "0.8",
+            "0.8.0-rc.1",
+            "0.8.0.b1234567",
+            "v0.8.0",
+            "0.8.0.1",
+            "",
+            "0.x.0",
+        ] {
+            assert_eq!(version_triple(bad), None, "{bad:?} is not X.Y.Z");
+        }
     }
 }

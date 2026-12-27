@@ -185,3 +185,24 @@ Not adopted: falling back to the previous line's tag when the current one is
 missing. A 0.6 component cannot link on a 0.7 host (gh #407's own link rows), so a
 fallback would install something that refuses to load - a worse failure than the
 sentence that says "not published yet".
+
+## Addendum 2026-12-27 (gh #745): each build reads its own list, and the hub accepts newer images
+
+A released build and the unstable channel read different catalogs. A release
+reads `extensions/catalog-next.toml` at its own tag, so a later commit on `main`
+cannot change what a released version offers; the unstable channel reads the
+file on `main`. The cache file is per build too (`official-<version>.toml` for a
+release, `official-next.toml` for unstable), so two versions never share one.
+
+The unstable channel now publishes every extension in its list (`EXTENSIONS` in
+`unstable.yml`, 21 rows at this writing), and `scripts/catalog-check.py` checks
+the registry from each channel's workflows. A row may carry `min_host`; a
+release older than that hides it, while an unstable build shows it because its
+version number lags its code.
+
+The hub accepts an image whose version is newer than the catalog row - the
+`abi-*` tags move between releases and the row at the tag cannot follow - while
+still refusing an image whose manifest declares a capability the row did not
+name (gh #745 also enumerates every capability the manifest schema can carry:
+`env`, `serve-http`, `screen`, `tool-renderer`, `editor-component`, `cli`,
+`session-control`, `autocomplete.trigger`, `stream-guard`).

@@ -24,6 +24,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # One line: scripts and tests read it.
+  EXTENSIONS: openai-compatible skills compaction-default antigravity codex grok
 
 # A release is deliberate: queue a second publish rather than cancel one
 # mid-upload and leave partial assets on the tag. `github.ref` is the tag for
@@ -94,9 +96,7 @@ jobs:
       - name: Build the first-party components
         run: |
           export WASI_SDK="$(bash scripts/wasi-sdk.sh)"
-          cargo build --release --target wasm32-wasip2 \
-            -p openai-compatible -p skills -p compaction-default -p antigravity \
-            -p codex -p grok
+          cargo build --release --target wasm32-wasip2 $(printf -- '-p %s ' $EXTENSIONS)
       - name: Refresh the committed fixtures
         run: |
           cp target/wasm32-wasip2/release/openai_compatible.wasm extensions/openai-compatible/fixtures/component.wasm
@@ -140,21 +140,18 @@ jobs:
             # clients default to :latest, which 404'd before this line.
             bash scripts/publish-oci.sh "misaalanshori/lca/${image}" "latest" "$wasm" "$manifest"
           }
-          publish openai-compatible extensions/openai-compatible/fixtures/component.wasm extensions/openai-compatible/extension.toml
-          publish skills extensions/skills/fixtures/component.wasm extensions/skills/extension.toml
-          publish compaction-default target/wasm32-wasip2/release/compaction_default.wasm extensions/compaction-default/extension.toml
-          publish antigravity target/wasm32-wasip2/release/antigravity.wasm extensions/antigravity/extension.toml
-          publish codex target/wasm32-wasip2/release/codex.wasm extensions/codex/extension.toml
-          publish grok target/wasm32-wasip2/release/grok.wasm extensions/grok/extension.toml
-      # Best effort: repo-scoped packages follow the public repo's
-      # visibility, this just makes it explicit when the API allows.
+          for name in $EXTENSIONS; do
+            publish "$name" "target/wasm32-wasip2/release/${name//-/_}.wasm" "extensions/$name/extension.toml"
+          done
+      # Has no effect: GitHub offers no call for this and answers 404.
+      # catalog-check.py is what notices a private package (gh #745).
       - name: Ensure the packages are public
         if: ${{ inputs.replace != true }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for image in openai-compatible skills compaction-default antigravity codex grok; do
+          for image in $EXTENSIONS; do
             gh api --method PATCH "/user/packages/container/lca%2F${image}" -f visibility=public || true
           done
 
@@ -312,7 +309,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [artifacts, check]
+    needs: [artifacts, check, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -333,6 +330,9 @@ jobs:
         with:
           subject-path: |
             dist/*
+      - name: Every row of this release can be installed
+        if: ${{ inputs.replace != true }}
+        run: python3 scripts/catalog-check.py extensions/catalog-next.toml --host "${GITHUB_REF_NAME#v}"
       - name: The tag has not moved
         run: bash scripts/release-check.sh tag
       - name: Attach everything to the release

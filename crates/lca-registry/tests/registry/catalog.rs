@@ -63,6 +63,7 @@ fn catalog_merging_marks_every_provenance() {
         description: String::new(),
         oci_ref: String::new(),
         capabilities: Vec::new(),
+        min_host: None,
     };
     let merged = lca_registry::merge_catalogs(&[
         (official, vec![entry("a"), entry("shared")]),
@@ -118,6 +119,7 @@ fn catalog_abi_filtering_follows_the_host_window() {
         description: String::new(),
         oci_ref: String::new(),
         capabilities: Vec::new(),
+        min_host: None,
     };
     let (major, minor) = lca_ext_abi::ABI_VERSION
         .split_once('.')

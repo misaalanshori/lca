@@ -134,3 +134,145 @@ fn the_check_names_every_row_a_user_cannot_install() {
         "the installable row is reported:\n{stdout}"
     );
 }
+
+fn catalog_names(path: &str) -> std::collections::BTreeSet<String> {
+    let text = read(path);
+    let value: toml::Value = toml::from_str(&text).expect("catalog parses");
+    value["extension"]
+        .as_array()
+        .expect("[[extension]] rows")
+        .iter()
+        .map(|row| row["name"].as_str().expect("row name").to_string())
+        .collect()
+}
+
+fn workflow_extensions(path: &str) -> std::collections::BTreeSet<String> {
+    let text = read(path);
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("  EXTENSIONS: "))
+        .collect();
+    assert_eq!(lines.len(), 1, "{path} has one EXTENSIONS line: {lines:?}");
+    lines[0]
+        .trim_start_matches("  EXTENSIONS: ")
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+}
+
+// Verifies: gh #745 - the three publish lists name exactly the rows they
+// offer: unstable publishes every row of the next list, and the stable
+// workflows together publish every row too.
+#[test]
+fn every_catalog_entry_is_in_a_publish_list_for_each_channel() {
+    let next = catalog_names("extensions/catalog-next.toml");
+    let released = catalog_names("extensions/catalog.toml");
+    let publish = workflow_extensions(".github/workflows/publish.yml");
+    let extensions = workflow_extensions(".github/workflows/publish-extensions.yml");
+    let unstable = workflow_extensions(".github/workflows/unstable.yml");
+    assert_eq!(
+        next, unstable,
+        "every next-list row is in unstable.yml's EXTENSIONS"
+    );
+    let union: std::collections::BTreeSet<String> = publish.union(&extensions).cloned().collect();
+    assert_eq!(
+        next, union,
+        "the next list is the union of the publish and publish-extensions lists"
+    );
+    assert!(
+        released.is_subset(&union),
+        "every released row is in a stable publish list"
+    );
+}
+
+fn entry_with_min(min: Option<&str>) -> lca_registry::CatalogEntry {
+    lca_registry::CatalogEntry {
+        name: "probe".to_string(),
+        version: "1.0.0".to_string(),
+        abi: "0.7".to_string(),
+        category: "tool".to_string(),
+        description: "probe".to_string(),
+        oci_ref: "ghcr.io/misaalanshori/lca/probe:abi-0.7".to_string(),
+        capabilities: Vec::new(),
+        min_host: min.map(str::to_string),
+    }
+}
+
+// Verifies: gh #745 - a row whose `min_host` is newer than the running
+// release is hidden, a prerelease and an unstable build see it, and a row
+// without `min_host` is visible everywhere.
+#[test]
+fn an_entry_for_a_newer_host_is_hidden() {
+    let row = entry_with_min(Some("0.8.0"));
+    for host in ["0.7.1", "0.7.10"] {
+        assert!(
+            !lca_registry::host_supported(&row, host),
+            "{host} must not show a 0.8.0 row"
+        );
+    }
+    for host in ["0.8.0", "0.8.0-rc.1", "0.10.0", "0.7.0.b1234567"] {
+        assert!(
+            lca_registry::host_supported(&row, host),
+            "{host} must show a 0.8.0 row"
+        );
+    }
+    let unrestricted = entry_with_min(None);
+    for host in ["0.1.0", "0.8.0", "9.9.9"] {
+        assert!(
+            lca_registry::host_supported(&unrestricted, host),
+            "{host} shows a row without min_host"
+        );
+    }
+}
+
+// Verifies: gh #745 - the registry check runs where the issue names it: in a
+// release between signing and the tag-unmoved guard (skipped when replacing),
+// at the end of the unstable extensions job, and after the extensions push.
+#[test]
+fn the_release_and_channel_workflows_run_the_catalog_check() {
+    let publish = read(".github/workflows/publish.yml");
+    let sign = publish
+        .find("Sign the artifacts (provenance attestation)")
+        .expect("publish signs artifacts");
+    let check = publish
+        .find("python3 scripts/catalog-check.py extensions/catalog-next.toml --host")
+        .expect("publish checks the release's rows");
+    let moved = publish
+        .find("The tag has not moved")
+        .expect("publish checks the tag");
+    assert!(
+        sign < check && check < moved,
+        "the catalog check sits between signing and the tag guard"
+    );
+    let release_check = "      - name: Every row of this release can be installed\n        if: ${{ inputs.replace != true }}\n        run: python3 scripts/catalog-check.py extensions/catalog-next.toml --host \"${GITHUB_REF_NAME#v}\"";
+    assert!(
+        publish.contains(release_check),
+        "the release check is skipped when replacing old files"
+    );
+
+    let unstable = read(".github/workflows/unstable.yml");
+    let prune = unstable
+        .find("Prune old unstable versions on GHCR")
+        .expect("unstable prunes old images");
+    let unstable_check = unstable
+        .find("python3 scripts/catalog-check.py extensions/catalog-next.toml --tag unstable")
+        .expect("unstable checks its channel images");
+    assert!(
+        unstable_check > prune,
+        "the unstable check is the last step of the extensions job"
+    );
+
+    let extensions = read(".github/workflows/publish-extensions.yml");
+    let pushed = extensions
+        .find("Publish the OCI artifacts (abi line tag + version tag)")
+        .expect("extensions publishes images");
+    let pushed_check = extensions
+        .find(
+            "python3 scripts/catalog-check.py extensions/catalog-next.toml --only \"$EXTENSIONS\"",
+        )
+        .expect("publish-extensions checks what it pushed");
+    assert!(
+        pushed_check > pushed,
+        "the extensions check runs after the push"
+    );
+}
