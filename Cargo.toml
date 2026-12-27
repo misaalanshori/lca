@@ -353,6 +353,27 @@ panic = "abort"
 # stay at opt-level 3.)
 [profile.release.package.lca-mcp]
 opt-level = "z"
+# Gh #742/#750/#766: the agent loop and TUI engine joined the size diet at `s`
+# to keep the 25 MB binary gate; measured with the size gate after this change.
+[profile.release.package.lca-core]
+opt-level = "s"
+[profile.release.package.lca-tui]
+opt-level = "s"
+# Gh #742/#750/#766: the provider wire kits, subscription flow, protocol and
+# debug redaction are cold path at startup; compiling them for size keeps the
+# 25 MB binary gate with headroom.
+[profile.release.package.lca-protocol]
+opt-level = "z"
+[profile.release.package.lca-provider]
+opt-level = "z"
+[profile.release.package.lca-wire-openai]
+opt-level = "z"
+[profile.release.package.lca-wire-anthropic]
+opt-level = "z"
+[profile.release.package.lca-subscription]
+opt-level = "z"
+[profile.release.package.lca-debug]
+opt-level = "z"
 [profile.release.package.lca-session]
 opt-level = "z"
 # Gh #1: `lca acp` links `lca-sdk` into the binary for the first time and adds

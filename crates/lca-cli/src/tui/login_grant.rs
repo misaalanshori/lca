@@ -357,7 +357,8 @@ mod tests {
         assert!(
             err.contains(
                 &data
-                    .join("credentials/openai-compatible.json")
+                    .join("credentials")
+                    .join("openai-compatible.json")
                     .display()
                     .to_string()
             ),
