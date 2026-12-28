@@ -372,6 +372,11 @@ fn a_rebuild_that_differs_is_refused_and_both_files_are_kept() {
     write_cargo_stub(&bin, WRITE_PWD_CARGO);
     let target = "x86_64-apple-darwin";
     let first = root.join("first");
+    // Keep the rebuild worktree out of the runner's HOME: a path under HOME
+    // would trip release-build's own build-machine-path refusal first.
+    let runner_temp = root.join("runner-temp");
+    std::fs::create_dir_all(&runner_temp).expect("runner temp");
+    let runner_temp = runner_temp.display().to_string();
     let build = run_script(
         &root.join("scripts/release-build.sh"),
         &[target, first.to_str().expect("utf8")],
@@ -389,15 +394,19 @@ fn a_rebuild_that_differs_is_refused_and_both_files_are_kept() {
         &[target, first.to_str().expect("utf8")],
         root,
         &bin,
-        &[],
+        &[("RUNNER_TEMP", &runner_temp)],
     );
     assert_eq!(
         rebuild.status.code(),
         Some(1),
-        "a differing rebuild is refused"
+        "a differing rebuild is refused: {}",
+        String::from_utf8_lossy(&rebuild.stderr)
     );
     let stderr = String::from_utf8_lossy(&rebuild.stderr);
-    assert!(stderr.contains("differs when it is built in another folder"));
+    assert!(
+        stderr.contains("differs when it is built in another folder"),
+        "the refusal names the reason: {stderr}"
+    );
     let differs = root.join("differs");
     let kept = std::fs::read_dir(&differs).expect("differs folder").count();
     assert_eq!(kept, 2, "both builds are kept in differs/");
@@ -417,7 +426,7 @@ fn a_rebuild_that_differs_is_refused_and_both_files_are_kept() {
         &[target, second.to_str().expect("utf8")],
         root,
         &bin,
-        &[("STUB_CONSTANT", "constant")],
+        &[("STUB_CONSTANT", "constant"), ("RUNNER_TEMP", &runner_temp)],
     );
     assert!(
         rebuild.status.success(),
