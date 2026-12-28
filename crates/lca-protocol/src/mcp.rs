@@ -5,6 +5,104 @@
 //! decode identically (gh #645 phase 2 moved it here from `lca-mcp`, which a
 //! WASM guest cannot link).
 
+/// The revision LCA offers in `initialize` (gh #734).
+pub const OFFERED_VERSION: &str = "2025-11-25";
+/// The revisions LCA has been written against (gh #734).
+pub const KNOWN_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// The version in an `initialize` result. `None` when it is missing, not text,
+/// empty, longer than 32 characters, or has a character outside visible ASCII:
+/// it goes into a header.
+pub fn negotiated_version(result: &serde_json::Value) -> Option<String> {
+    let version = result.get("protocolVersion")?.as_str()?;
+    if version.is_empty() || version.len() > 32 || !version.chars().all(|ch| ch.is_ascii_graphic())
+    {
+        return None;
+    }
+    Some(version.to_string())
+}
+
+/// The answer to a request from the server (gh #734): a ping gets an empty
+/// result, and every other method is refused as method not found.
+pub fn server_reply(id: &serde_json::Value, method: &str) -> serde_json::Value {
+    if method == "ping" {
+        return serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {},
+        });
+    }
+    let shown: String = method.chars().take(100).collect();
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32601,
+            "message": format!("Method not found: {shown}"),
+        },
+    })
+}
+
+/// The most list pages one client reads before saying the list was cut (gh #734).
+pub const MAX_LIST_PAGES: usize = 50;
+
+/// A paged list read to its end or its stop (gh #734).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pages {
+    /// Every page that was read, in order.
+    pub pages: Vec<serde_json::Value>,
+    /// Why the list stopped early, when it did.
+    pub cut: Option<String>,
+}
+
+/// Read a paged list (gh #734). `page` gets the cursor to send; `None` is the
+/// first page. An error on the first page is the error of the whole list; an
+/// error on a later page keeps what was read and names the page in `cut`.
+pub fn read_pages(
+    mut page: impl FnMut(Option<&str>) -> Result<serde_json::Value, String>,
+) -> Result<Pages, String> {
+    let mut pages = Vec::new();
+    let mut used = std::collections::BTreeSet::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let result = match page(cursor.as_deref()) {
+            Ok(result) => result,
+            Err(err) if pages.is_empty() => return Err(err),
+            Err(err) => {
+                let page_number = pages.len() + 1;
+                let detail: String = err.chars().take(200).collect();
+                return Ok(Pages {
+                    pages,
+                    cut: Some(format!("page {page_number} failed: {detail}")),
+                });
+            }
+        };
+        let next = result
+            .get("nextCursor")
+            .and_then(|cursor| cursor.as_str())
+            .filter(|cursor| !cursor.is_empty())
+            .map(str::to_string);
+        pages.push(result);
+        let Some(next) = next else {
+            return Ok(Pages { pages, cut: None });
+        };
+        if used.contains(&next) {
+            return Ok(Pages {
+                pages,
+                cut: Some("the server repeated a page marker".to_string()),
+            });
+        }
+        if pages.len() >= MAX_LIST_PAGES {
+            return Ok(Pages {
+                pages,
+                cut: Some("stopped after 50 pages".to_string()),
+            });
+        }
+        used.insert(next.clone());
+        cursor = Some(next);
+    }
+}
+
 /// The `initialize` params both transports send (gh #596).
 ///
 /// One function, because a capability declared by one transport and not the
@@ -15,7 +113,7 @@
 /// `tests/regressions/596-mcp-prompts-not-surfaced.rs` pins its absence.
 pub fn initialize_params() -> serde_json::Value {
     serde_json::json!({
-        "protocolVersion": "2025-11-25",
+        "protocolVersion": OFFERED_VERSION,
         "capabilities": {},
         "clientInfo": {"name": "lca", "version": env!("CARGO_PKG_VERSION")},
     })
@@ -50,7 +148,7 @@ pub fn select_response(
     let mut unattributed: Option<String> = None;
     for message in messages {
         match dispatch(message) {
-            Dispatch::Notification | Dispatch::Foreign => continue,
+            Dispatch::Notification | Dispatch::Foreign | Dispatch::Request { .. } => continue,
             // A null-id error is a *fallback* answer, not a competitor: if our
             // own reply is in the same envelope, that reply is the answer and the
             // unattributable error is somebody else's noise. Scanning for it
@@ -78,10 +176,10 @@ pub fn select_response(
 }
 
 /// Whether a JSON-RPC message is a server notification (an ordinary
-/// `method`-bearing message with no `id`), which every MCP server is
-/// free to interleave with replies.
+/// `method`-bearing message with no `id`, or a null one, gh #734), which every
+/// MCP server is free to interleave with replies.
 pub fn is_notification(message: &serde_json::Value) -> bool {
-    message.get("method").is_some() && message.get("id").is_none()
+    message.get("method").is_some() && message.get("id").is_none_or(serde_json::Value::is_null)
 }
 
 /// A reply for our id: either the result, or the JSON-RPC error the
@@ -110,8 +208,16 @@ pub enum Reply {
 /// lived twice would be a rule that could drift.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Dispatch {
-    /// `method`, no `id`: server chatter, belongs to nobody.
+    /// `method`, with no id or a null id: server chatter, belongs to nobody.
     Notification,
+    /// A request FROM the server (`method` and a non-null id, gh #734): the ids
+    /// are separate in each direction, so this is never one of our answers.
+    Request {
+        /// The id the server chose, of whatever JSON type it sent.
+        id: serde_json::Value,
+        /// The method the server asked for.
+        method: String,
+    },
     /// A reply for this id, carrying either the result or the server's error.
     Answer(u64, Reply),
     /// A JSON-RPC error carrying `"id": null`: the server's answer to a request
@@ -127,6 +233,15 @@ pub enum Dispatch {
 pub fn dispatch(message: &serde_json::Value) -> Dispatch {
     if is_notification(message) {
         return Dispatch::Notification;
+    }
+    if let Some(method) = message.get("method") {
+        return Dispatch::Request {
+            id: message
+                .get("id")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null),
+            method: method.as_str().unwrap_or_default().to_string(),
+        };
     }
     // gh #336: a JSON-RPC error the server could not attach to an id.
     //
@@ -367,6 +482,143 @@ mod tests {
         assert_eq!(
             dispatch(&parse(r#"{"jsonrpc":"2.0","id":"7","result":{}}"#)),
             Dispatch::Foreign
+        );
+    }
+
+    // Verifies: gh #734 - a message carrying a method is a server request or
+    // notification, never an answer, whatever JSON type its id has.
+    #[test]
+    fn a_message_with_a_method_is_never_an_answer() {
+        for (raw, id) in [
+            (
+                r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+                serde_json::json!(3),
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":"3","method":"ping"}"#,
+                serde_json::json!("3"),
+            ),
+        ] {
+            match dispatch(&parse(raw)) {
+                Dispatch::Request { id: got, method } => {
+                    assert_eq!(got, id);
+                    assert_eq!(method, "ping");
+                }
+                other => panic!("expected a server request, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            dispatch(&parse(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#)),
+            Dispatch::Notification
+        );
+        let envelope = parse_sse_messages(
+            "data: {\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ping\"}\n\n\
+             data: {\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"ok\":true}}\n\n",
+        );
+        assert_eq!(
+            select_response(&envelope, 5).expect("the real answer wins"),
+            serde_json::json!({"ok": true})
+        );
+    }
+
+    // Verifies: gh #734 - a ping from the server gets an empty result with the
+    // same id, whether the id is numeric or text.
+    #[test]
+    fn a_ping_gets_an_empty_result() {
+        for id in [serde_json::json!(3), serde_json::json!("abc")] {
+            assert_eq!(
+                server_reply(&id, "ping"),
+                serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}})
+            );
+        }
+    }
+
+    // Verifies: gh #734 - any other server request is refused with method not
+    // found, and the method name is cut at 100 characters.
+    #[test]
+    fn an_unknown_request_is_method_not_found() {
+        let reply = server_reply(&serde_json::json!(7), "sampling/createMessage");
+        assert_eq!(reply["id"], 7);
+        assert_eq!(reply["error"]["code"], -32601);
+        assert_eq!(
+            reply["error"]["message"],
+            "Method not found: sampling/createMessage"
+        );
+        let long = "x".repeat(150);
+        let reply = server_reply(&serde_json::json!("id"), &long);
+        let message = reply["error"]["message"].as_str().expect("message");
+        assert_eq!(message, format!("Method not found: {}", "x".repeat(100)));
+    }
+
+    // Verifies: gh #734 - a negotiated version must be usable in a header.
+    #[test]
+    fn a_version_that_cannot_be_a_header_is_refused() {
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!({"protocolVersion": 5}),
+            serde_json::json!({"protocolVersion": ""}),
+            serde_json::json!({"protocolVersion": "x".repeat(33)}),
+            serde_json::json!({"protocolVersion": "2025 11 25"}),
+            serde_json::json!({"protocolVersion": "2025-11-25\n"}),
+            serde_json::json!({"protocolVersion": "2025-11-25-\u{e9}"}),
+        ] {
+            assert_eq!(negotiated_version(&bad), None, "{bad}");
+        }
+        assert_eq!(
+            negotiated_version(&serde_json::json!({"protocolVersion": "2025-03-26"})),
+            Some("2025-03-26".to_string())
+        );
+        assert_eq!(
+            negotiated_version(&serde_json::json!({"protocolVersion": "x".repeat(32)})),
+            Some("x".repeat(32))
+        );
+    }
+
+    // Verifies: gh #734 - a failed later page keeps the pages already read and
+    // names the page and error, truncated at 200 characters.
+    #[test]
+    fn a_failed_later_page_keeps_the_earlier_ones() {
+        let long = "e".repeat(400);
+        let pages = read_pages(|cursor| match cursor {
+            None => Ok(serde_json::json!({"items": [1], "nextCursor": "next"})),
+            Some("next") => Err(long.clone()),
+            Some(_) => panic!("only one next page should be asked for"),
+        })
+        .expect("a later-page failure is a cut, not a list error");
+        assert_eq!(
+            pages.pages,
+            vec![serde_json::json!({"items": [1], "nextCursor": "next"})]
+        );
+        let cut = pages.cut.expect("cut reason");
+        assert!(cut.starts_with("page 2 failed: "), "{cut}");
+        let detail = cut.trim_start_matches("page 2 failed: ");
+        assert_eq!(detail.chars().count(), 200, "{cut}");
+        let first = read_pages(|_| Err("first failed".to_string())).expect_err("first error");
+        assert_eq!(first, "first failed");
+    }
+
+    // Verifies: gh #734 - reading stops at 50 pages and at a repeated cursor.
+    #[test]
+    fn fifty_pages_are_the_limit() {
+        let mut calls = 0usize;
+        let pages = read_pages(|_cursor| {
+            calls += 1;
+            Ok(serde_json::json!({
+                "items": [calls],
+                "nextCursor": format!("c{calls}"),
+            }))
+        })
+        .expect("many pages are a cut, not an error");
+        assert_eq!(pages.pages.len(), 50);
+        assert_eq!(calls, 50, "page 51 is never requested");
+        assert_eq!(pages.cut.as_deref(), Some("stopped after 50 pages"));
+
+        let repeated = read_pages(|_| Ok(serde_json::json!({"items": [], "nextCursor": "same"})))
+            .expect("a repeating cursor is a cut");
+        assert_eq!(repeated.pages.len(), 2);
+        assert_eq!(
+            repeated.cut.as_deref(),
+            Some("the server repeated a page marker")
         );
     }
 }

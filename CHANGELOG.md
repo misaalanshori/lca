@@ -237,6 +237,12 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **The MCP client now sends `MCP-Protocol-Version` after `initialize`, answers
+  server `ping` requests instead of mistaking them for replies, refuses other
+  server requests with `-32601`, and reads every page of a tool or template list
+  up to 50 pages** (gh #734). `/mcp` and `lca mcp list` note a cut list or an
+  unknown negotiated version; the guest client in `mcp-server` (0.2.1) follows
+  the same shared rules.
 - **OpenAI-compatible streams whose tool calls end with `finish_reason: "stop"`,
   repeat the call id and name on every fragment, or send arguments as a JSON
   object now run instead of being refused** (gh #735). A `stop` is judged only

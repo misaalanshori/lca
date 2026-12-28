@@ -39,6 +39,19 @@ pub struct ServerStatus {
     /// statement as "connected and said no" - a server still connecting has
     /// not been asked yet, so the reader must not take `false` as a denial.
     pub offers_resources: bool,
+    /// Connection notes: a list that was cut short, a protocol version this
+    /// LCA does not know (gh #734). Empty when there is nothing to say.
+    pub notes: Vec<String>,
+}
+
+/// The one connected-state label every surface shows (gh #734):
+/// `connected (120 tools)` or `connected (120 tools; list cut short: ...)`.
+pub(crate) fn connected_label(tools: usize, notes: &[String]) -> String {
+    if notes.is_empty() {
+        format!("connected ({tools} tools)")
+    } else {
+        format!("connected ({tools} tools; {})", notes.join("; "))
+    }
 }
 
 /// One managed server's connection state.
@@ -139,6 +152,11 @@ impl ManagedServer {
                 .map(|live| live.listing().len())
                 .unwrap_or(0),
             offers_resources: self.state.live().is_some_and(LiveServer::offers_resources),
+            notes: self
+                .state
+                .live()
+                .map(|live| live.notes().to_vec())
+                .unwrap_or_default(),
         }
     }
 
@@ -153,5 +171,20 @@ impl ManagedServer {
         {
             live.shutdown();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Verifies: gh #734 - one connected label renders the notes for every surface.
+    #[test]
+    fn connected_label_includes_the_connection_notes() {
+        assert_eq!(connected_label(120, &[]), "connected (120 tools)");
+        assert_eq!(
+            connected_label(120, &["list cut short: stopped after 50 pages".to_string()]),
+            "connected (120 tools; list cut short: stopped after 50 pages)"
+        );
     }
 }

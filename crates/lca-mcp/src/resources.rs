@@ -183,7 +183,7 @@ pub fn resource_tool_specs(exposure: lca_protocol::ToolExposure) -> Vec<lca_prot
     vec![
         spec(
             LIST_RESOURCES_TOOL,
-            "List MCP resources as JSON. With `server`, one page (`cursor` continues); without, the first page of every server.",
+            "List MCP resources as JSON. With `server`, one page (`cursor` continues); without, the first page of every server. Servers named in `more` have further resources; ask for one with `server`.",
             serde_json::json!({
                 "type": "object",
                 "properties": {

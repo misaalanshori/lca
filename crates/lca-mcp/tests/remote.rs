@@ -419,3 +419,41 @@ fn a_prompts_list_changed_notification_is_ignored_over_http() {
     assert_eq!(result.status, lca_protocol::ToolResultStatus::Ok);
     assert_eq!(result.content, "echo: after the prompt notification");
 }
+
+// Verifies: gh #734 - a configured MCP-Protocol-Version header wins and is sent
+// once, never doubled with the negotiated value.
+#[test]
+fn a_configured_version_header_is_not_doubled() {
+    let mock = mock_server();
+    let caps = sandbox("remote-version-header", lca_mcp::manifest_grants());
+    let mut server = remote_server(&mock, "/mcp");
+    server.headers.insert(
+        "MCP-Protocol-Version".to_string(),
+        "custom-version".to_string(),
+    );
+    let bridge = lca_mcp::McpBridge::connect_http(caps, vec![server]).expect("connect");
+    let _ = bridge.tool_specs().expect("specs");
+    let recorded = mock.requests.lock().expect("requests").clone();
+    assert!(!recorded.is_empty());
+    for (method, path, headers, _body) in &recorded {
+        for line in headers.lines() {
+            if let Some((name, value)) = line.split_once(':')
+                && name.trim().eq_ignore_ascii_case("mcp-protocol-version")
+            {
+                assert_eq!(value.trim(), "custom-version", "{method} {path}");
+            }
+        }
+        let count = headers
+            .lines()
+            .filter(|line| {
+                line.split_once(':').is_some_and(|(name, _)| {
+                    name.trim().eq_ignore_ascii_case("mcp-protocol-version")
+                })
+            })
+            .count();
+        assert_eq!(
+            count, 1,
+            "exactly one version header on {method} {path}: {headers}"
+        );
+    }
+}

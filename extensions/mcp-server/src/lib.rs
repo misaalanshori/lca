@@ -95,55 +95,68 @@ pub trait Session: Send {
     fn request(&mut self, method: &str, params: Value) -> Result<Value, String>;
     /// Send one notification (no id, no reply).
     fn notify(&mut self, method: &str) -> Result<(), String>;
+    /// Remember the version negotiated by `initialize` (gh #734).
+    fn set_protocol_version(&mut self, _version: &str) {}
+    /// Forget the previous version before a fresh `initialize` (gh #734).
+    fn clear_protocol_version(&mut self) {}
 
     /// The MCP opening handshake. Capabilities stay empty: this client does not
     /// implement sampling, roots or prompts (gh #596), and advertising one
     /// would invite a server to send work it cannot honour.
     fn initialize(&mut self) -> Result<(), String> {
+        self.clear_protocol_version();
         let result = self.request(
             "initialize",
             json!({
-                "protocolVersion": "2025-11-25",
+                "protocolVersion": lca_protocol::mcp::OFFERED_VERSION,
                 "capabilities": {},
                 "clientInfo": {"name": "lca-mcp-server", "version": env!("CARGO_PKG_VERSION")},
             }),
         )?;
-        if result.get("protocolVersion").is_none() {
-            return Err("the MCP server omitted its protocol version".to_string());
-        }
+        let version = lca_protocol::mcp::negotiated_version(&result)
+            .ok_or_else(|| "the MCP server omitted its protocol version".to_string())?;
+        self.set_protocol_version(&version);
         self.notify("notifications/initialized")
     }
 
-    /// List the server's tools.
+    /// List the server's tools, reading every page (gh #734).
     fn list_tools(&mut self) -> Result<Vec<McpTool>, String> {
-        let result = self.request("tools/list", json!({}))?;
-        let tools = result
-            .get("tools")
-            .and_then(Value::as_array)
-            .ok_or_else(|| {
-                "the MCP server answered tools/list without a tools array".to_string()
-            })?;
-        let mut out = Vec::with_capacity(tools.len());
-        for tool in tools {
-            let name = tool
-                .get("name")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "an MCP tool has no name".to_string())?
-                .to_string();
-            let description = tool
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let parameters = tool
-                .get("inputSchema")
-                .map(Value::to_string)
-                .unwrap_or_else(|| "{}".to_string());
-            out.push(McpTool {
-                name,
-                description,
-                parameters,
-            });
+        let pages = lca_protocol::mcp::read_pages(|cursor| {
+            let mut params = json!({});
+            if let Some(cursor) = cursor {
+                params["cursor"] = cursor.into();
+            }
+            self.request("tools/list", params)
+        })?;
+        if let Some(cut) = &pages.cut {
+            log_warning(&format!("tools list cut short: {cut}"));
+        }
+        let mut out = Vec::new();
+        for result in &pages.pages {
+            let Some(tools) = result.get("tools").and_then(Value::as_array) else {
+                return Err("the MCP server answered tools/list without a tools array".to_string());
+            };
+            for tool in tools {
+                let name = tool
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "an MCP tool has no name".to_string())?
+                    .to_string();
+                let description = tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let parameters = tool
+                    .get("inputSchema")
+                    .map(Value::to_string)
+                    .unwrap_or_else(|| "{}".to_string());
+                out.push(McpTool {
+                    name,
+                    description,
+                    parameters,
+                });
+            }
         }
         Ok(out)
     }
@@ -191,6 +204,14 @@ pub trait Session: Send {
             is_error,
         })
     }
+}
+
+/// Write one warning to the extension's log when running as a component.
+fn log_warning(message: &str) {
+    #[cfg(target_arch = "wasm32")]
+    crate::wasm::log_warning(message);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = message;
 }
 
 /// A JSON-RPC client over the host's `process` pipes: newline-delimited
@@ -268,6 +289,14 @@ impl Session for Client {
             use lca_protocol::mcp::{Dispatch, Reply, dispatch};
             match dispatch(&message) {
                 Dispatch::Notification | Dispatch::Foreign => continue,
+                Dispatch::Request {
+                    id: request_id,
+                    method,
+                } => {
+                    let reply = lca_protocol::mcp::server_reply(&request_id, &method);
+                    self.transport.write(format!("{reply}\n").as_bytes())?;
+                    continue;
+                }
                 Dispatch::Answer(got, reply) if got == id => {
                     return match reply {
                         Reply::Result(result) => Ok(result),
@@ -391,6 +420,7 @@ impl Catalog {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
 
     /// A scripted transport: one chunk per `read`; `hang` makes every read
     /// return the timeout error the host's bounded read produces.
@@ -547,5 +577,45 @@ mod tests {
         let result = catalog.call("snapshot", "{}").expect("call");
         assert!(result.is_error);
         assert_eq!(result.structured, Some(json!({"kind":"snapshot"})));
+    }
+
+    // Verifies: gh #734 - a ping from the server over stdio is answered while
+    // the call still waits for its own result.
+    #[test]
+    fn a_stdio_ping_from_the_server_is_answered() {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        struct Recording(Arc<Mutex<Vec<String>>>, VecDeque<Vec<u8>>);
+        impl Transport for Recording {
+            fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+                self.0
+                    .lock()
+                    .expect("written")
+                    .push(String::from_utf8_lossy(bytes).trim().to_string());
+                Ok(())
+            }
+            fn read(&mut self, _max: usize, _timeout: Duration) -> Result<Option<Vec<u8>>, String> {
+                Ok(self.1.pop_front())
+            }
+        }
+        let mut chunks = VecDeque::new();
+        chunks.push_back(
+            format!(
+                "{}\n{}\n",
+                json!({"jsonrpc":"2.0","id":1,"method":"ping"}),
+                json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"}})
+            )
+            .into_bytes(),
+        );
+        let mut client = Client::new(
+            Box::new(Recording(written.clone(), chunks)),
+            Duration::from_millis(50),
+        );
+        client.initialize().expect("initialize succeeds");
+        let written = written.lock().expect("written");
+        assert!(written.iter().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .ok()
+                .is_some_and(|value| value["id"] == 1 && value["result"] == json!({}))
+        }));
     }
 }

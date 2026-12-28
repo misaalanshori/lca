@@ -121,9 +121,9 @@ fn state_word(state: &crate::ServerStateKind) -> String {
 /// failure reads `failed` here and its cause is one `Enter` away. The stderr tail
 /// makes this distinction load-bearing rather than cosmetic - a traceback inlined
 /// into a row wraps three lines deep.
-fn list_state_summary(state: &crate::ServerStateKind, tools: usize) -> String {
+fn list_state_summary(state: &crate::ServerStateKind, tools: usize, notes: &[String]) -> String {
     match state {
-        crate::ServerStateKind::Connected => format!("connected ({tools} tools)"),
+        crate::ServerStateKind::Connected => crate::native::connected_label(tools, notes),
         crate::ServerStateKind::Disabled => "disabled".to_string(),
         crate::ServerStateKind::Connecting => "connecting".to_string(),
         crate::ServerStateKind::Failed(_) => "failed".to_string(),
@@ -132,9 +132,9 @@ fn list_state_summary(state: &crate::ServerStateKind, tools: usize) -> String {
 }
 
 /// The state as a sentence, with the failure's own message.
-fn state_detail(state: &crate::ServerStateKind, tools: usize) -> String {
+fn state_detail(state: &crate::ServerStateKind, tools: usize, notes: &[String]) -> String {
     match state {
-        crate::ServerStateKind::Connected => format!("connected ({tools} tools)"),
+        crate::ServerStateKind::Connected => crate::native::connected_label(tools, notes),
         crate::ServerStateKind::Disabled => "disabled".to_string(),
         crate::ServerStateKind::Connecting => "connecting".to_string(),
         crate::ServerStateKind::Failed(err) => format!("failed: {err}"),
@@ -206,7 +206,7 @@ impl McpManager {
                 // lines and pushes every other server off the visible box, which
                 // is the opposite of what an attention-sorted list is for. (Found
                 // in the live pane, not in a unit row.)
-                detail: list_state_summary(&status.state, status.tools),
+                detail: list_state_summary(&status.state, status.tools, &status.notes),
                 effective_exposure: exposure_word(status.exposure),
                 scope: match status.source {
                     ServerSource::User => "user",
@@ -246,10 +246,11 @@ impl McpManager {
             .statuses()
             .into_iter()
             .find(|status| status.name == server);
+        let notes = status.as_ref().map(|s| s.notes.clone()).unwrap_or_default();
         let (state_word, state_detail, tools_count) = match status.as_ref().map(|s| &s.state) {
             Some(state) => (
                 state_word(state),
-                state_detail(state, status.as_ref().map(|s| s.tools).unwrap_or(0)),
+                state_detail(state, status.as_ref().map(|s| s.tools).unwrap_or(0), &notes),
                 status.as_ref().map(|s| s.tools).unwrap_or(0),
             ),
             // A configured entry the bridge has no row for is not connected:

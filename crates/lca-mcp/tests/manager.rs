@@ -331,3 +331,101 @@ fn the_sign_in_copy_names_a_discovered_outside_host() {
     let same = lca_mcp::oauth::via_copy(&server, &["mcp.example.com:443".to_string()]);
     assert_eq!(same, "", "the server's own host says nothing");
 }
+
+// Verifies: gh #734 - `/mcp` text, modal row and modal detail share one
+// connected label that includes a cut-list note.
+#[test]
+fn the_mcp_status_and_modal_show_a_cut_list_note() {
+    use std::sync::{Arc, Mutex};
+
+    let server = lca_testkit::LoopbackServer::start(|request| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let id = body.get("id").cloned().unwrap_or_default();
+        let method = body
+            .get("method")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        match method {
+            "initialize" => lca_testkit::LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "cut", "version": "1"},
+                },
+            })),
+            "notifications/initialized" => {
+                lca_testkit::LoopbackResponse::new(202, "text/plain", "")
+            }
+            "tools/list" => lca_testkit::LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "tools": [{"name": "t1", "description": "", "inputSchema": {"type": "object"}}],
+                    "nextCursor": "same",
+                },
+            })),
+            _ => lca_testkit::LoopbackResponse::new(202, "text/plain", ""),
+        }
+    });
+    let entry = lca_mcp::config::ServerEntry {
+        name: "cut".to_string(),
+        kind: lca_mcp::config::EntryKind::Http {
+            url: format!("{}/mcp", server.url()),
+            headers: Default::default(),
+            timeout_secs: 5,
+            oauth: None,
+        },
+        enabled: true,
+        exposure: lca_mcp::config::McpExposure::Direct,
+        tool_exposure: Vec::new(),
+        description: String::new(),
+        source: lca_mcp::config::ServerSource::User,
+    };
+    let (grants, _) = lca_mcp::manager::manager_grants(std::slice::from_ref(&entry));
+    let root = lca_testkit::scratch_path("lca-mcp-cut-status");
+    let _ = std::fs::remove_dir_all(&root);
+    for dir in ["project", "private", "config", "data", "tmp"] {
+        std::fs::create_dir_all(root.join(dir)).expect("mkdir");
+    }
+    let caps = Arc::new(lca_tools::Capabilities::new(
+        "mcp",
+        grants,
+        lca_permissions::ScopeRoots {
+            workspace: root.join("project"),
+            private: root.join("private"),
+            home_config: root.join("config"),
+            temp: root.join("tmp"),
+            state_dir: root.join("data"),
+        },
+        Arc::new(Mutex::new(Always)),
+        Arc::new(Mutex::new(
+            lca_permissions::GrantStore::open(&root.join("grants.json")).expect("grants"),
+        )),
+        root.join("project"),
+        None,
+    ));
+    let manager = McpManager::load(caps, root.join("mcp.json"), None, vec![entry]);
+    manager.wait_until_settled(std::time::Duration::from_secs(10));
+    let text = manager.status_text();
+    assert!(
+        text.contains("connected (2 tools; list cut short: the server repeated a page marker)"),
+        "the /mcp text names the cut: {text}"
+    );
+    let rows = manager.modal_rows(&[]);
+    assert!(
+        rows.rows[0]
+            .detail
+            .contains("list cut short: the server repeated a page marker"),
+        "{:?}",
+        rows.rows
+    );
+    let detail = manager.modal_detail("cut").expect("detail");
+    assert!(
+        detail
+            .detail
+            .contains("list cut short: the server repeated a page marker"),
+        "{}",
+        detail.detail
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

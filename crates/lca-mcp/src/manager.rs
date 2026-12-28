@@ -364,7 +364,7 @@ impl McpManager {
         for status in &statuses {
             let state = match &status.state {
                 crate::ServerStateKind::Connected => {
-                    format!("connected ({} tools)", status.tools)
+                    crate::native::connected_label(status.tools, &status.notes)
                 }
                 crate::ServerStateKind::Disabled => "disabled".to_string(),
                 // gh #418 Phase E: honest, not silent. A server still

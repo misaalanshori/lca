@@ -415,7 +415,7 @@ const MAX_EVENT_STREAM_BYTES: usize = 4 * 1024 * 1024;
 /// sign-in's discovered hosts were reachable from another server's ordinary
 /// traffic - and one operation's cleanup cleared another's.
 pub(crate) fn post_attempt(
-    caps: &lca_tools::Capabilities,
+    caps: &Arc<lca_tools::Capabilities>,
     flow: Option<lca_tools::FlowId>,
     url: &str,
     headers: &[(String, String)],
@@ -455,8 +455,8 @@ pub(crate) fn post_attempt(
             return AttemptOutcome::Retryable(format!("no status: {err}"));
         }
     };
-    let headers = caps.net_response_headers(handle).unwrap_or_default();
-    let streamed = headers.iter().any(|(name, value)| {
+    let response_headers = caps.net_response_headers(handle).unwrap_or_default();
+    let streamed = response_headers.iter().any(|(name, value)| {
         name.eq_ignore_ascii_case("content-type") && value.contains("text/event-stream")
     });
     let mut body = Vec::new();
@@ -465,6 +465,7 @@ pub(crate) fn post_attempt(
     let mut parser = lca_protocol::sse::SseParser::new();
     let mut answered = false;
     let mut over_budget = false;
+    let mut replies_sent = 0usize;
     loop {
         if cancel
             .as_ref()
@@ -476,22 +477,64 @@ pub(crate) fn post_attempt(
         match caps.net_read_body(handle, 64 * 1024) {
             Ok(Some(chunk)) => {
                 body.extend_from_slice(&chunk);
-                if let (true, Some(id)) = (streamed, expected_id) {
+                if streamed {
+                    let mut requests: Vec<(serde_json::Value, String)> = Vec::new();
                     parser.feed(&chunk, &mut |frame| {
                         let Ok(message) = serde_json::from_str::<serde_json::Value>(&frame.data)
                         else {
                             return;
                         };
-                        // Our id's reply is the only thing worth stopping for:
-                        // a null-id error is a *fallback* answer, and a result
-                        // in the same envelope still outranks it (gh #336).
-                        if let crate::wire::Dispatch::Answer(got, _) =
-                            crate::wire::dispatch(&message)
-                            && got == id
-                        {
-                            answered = true;
+                        match crate::wire::dispatch(&message) {
+                            crate::wire::Dispatch::Request { id, method } => {
+                                requests.push((id, method));
+                            }
+                            // Our id's reply is the only thing worth stopping for:
+                            // a null-id error is a *fallback* answer, and a result
+                            // in the same envelope still outranks it (gh #336).
+                            crate::wire::Dispatch::Answer(got, _) if expected_id == Some(got) => {
+                                answered = true;
+                            }
+                            _ => {}
                         }
                     });
+                    // Answer server requests off the reader: each reply is a
+                    // detached fire-and-forget POST with its own 5 s limit, at
+                    // most 64 per exchange (gh #734).
+                    for (id, method) in requests {
+                        if replies_sent >= 64 {
+                            break;
+                        }
+                        let Ok(reply_body) =
+                            serde_json::to_vec(&crate::wire::server_reply(&id, &method))
+                        else {
+                            continue;
+                        };
+                        replies_sent += 1;
+                        let reply_caps = Arc::clone(caps);
+                        let reply_url = url.to_string();
+                        let reply_headers = headers.to_vec();
+                        let _ = std::thread::Builder::new()
+                            .name("mcp-reply".to_string())
+                            .spawn(move || {
+                                let _ = with_timeout(
+                                    Duration::from_secs(5),
+                                    "the MCP server request reply",
+                                    move || match post_attempt(
+                                        &reply_caps,
+                                        None,
+                                        &reply_url,
+                                        &reply_headers,
+                                        &reply_body,
+                                        None,
+                                        None,
+                                    ) {
+                                        AttemptOutcome::Exchanged(_) => Ok(()),
+                                        AttemptOutcome::Retryable(detail)
+                                        | AttemptOutcome::Denied(detail) => Err(detail),
+                                    },
+                                );
+                            });
+                    }
                     if answered {
                         break;
                     }
@@ -517,7 +560,7 @@ pub(crate) fn post_attempt(
     }
     AttemptOutcome::Exchanged(Attempt {
         status,
-        headers,
+        headers: response_headers,
         body,
     })
 }
@@ -609,6 +652,8 @@ pub struct HttpSession {
     caps: Arc<lca_tools::Capabilities>,
     server: HttpServerConfig,
     session_id: Option<String>,
+    /// The protocol version negotiated by `initialize` (gh #734).
+    protocol: Option<String>,
     next_id: u64,
     /// The per-call cancel flag the current exchange observes (gh #730).
     pub(crate) cancel: Option<lca_tools::CancelFlag>,
@@ -625,6 +670,7 @@ impl HttpSession {
             caps,
             server,
             session_id: None,
+            protocol: None,
             next_id: 1,
             cancel: None,
             renewal_failed_for: None,
@@ -951,6 +997,15 @@ impl HttpSession {
         if let Some(session) = &self.session_id {
             headers.push(("Mcp-Session-Id".to_string(), session.clone()));
         }
+        if let Some(protocol) = &self.protocol
+            && !self
+                .server
+                .headers
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("mcp-protocol-version"))
+        {
+            headers.push(("MCP-Protocol-Version".to_string(), protocol.clone()));
+        }
         Ok(headers)
     }
 
@@ -1025,16 +1080,22 @@ impl HttpSession {
     /// The MCP opening handshake over POST. Returns whether the
     /// server offers resources.
     pub fn initialize(&mut self) -> Result<bool, String> {
+        self.protocol = None;
         let result = self.post("initialize", crate::wire::initialize_params(), true)?;
-        if result.get("protocolVersion").is_none() {
-            return Err("MCP server omitted its protocol version".to_string());
-        }
+        let version = crate::wire::negotiated_version(&result)
+            .ok_or_else(|| "MCP server omitted its protocol version".to_string())?;
+        self.protocol = Some(version);
         let offers = result
             .get("capabilities")
             .and_then(|capabilities| capabilities.get("resources"))
             .is_some();
         self.notify("notifications/initialized")?;
         Ok(offers)
+    }
+
+    /// The protocol version the server negotiated in `initialize` (gh #734).
+    pub(crate) fn protocol_version(&self) -> Option<String> {
+        self.protocol.clone()
     }
 
     /// List one page of resources plus the next cursor.
@@ -1052,12 +1113,37 @@ impl HttpSession {
 
     /// List the URI templates (method-not-found reads as no
     /// templates, pi's `withoutTemplates`; anything else errors).
-    pub fn resource_templates(&mut self) -> Result<Vec<crate::McpResourceTemplate>, String> {
-        match self.post("resources/templates/list", serde_json::json!({}), true) {
-            Ok(result) => Ok(crate::templates_from_list(&result)),
-            Err(err) if err.contains("-32601") => Ok(Vec::new()),
-            Err(err) => Err(err),
+    pub fn resource_templates(
+        &mut self,
+    ) -> Result<(Vec<crate::McpResourceTemplate>, Option<String>), String> {
+        let mut first = true;
+        let pages = crate::wire::read_pages(|cursor| {
+            let mut params = serde_json::json!({});
+            if let Some(cursor) = cursor {
+                params["cursor"] = cursor.into();
+            }
+            match self.post("resources/templates/list", params, true) {
+                Ok(result) => {
+                    first = false;
+                    Ok(result)
+                }
+                // A JSON-RPC error on the first page means "no templates";
+                // a transport error still fails (gh #734).
+                Err(err) if first && err.starts_with("MCP server errored:") => {
+                    first = false;
+                    Ok(serde_json::json!({"resourceTemplates": []}))
+                }
+                Err(err) => {
+                    first = false;
+                    Err(err)
+                }
+            }
+        })?;
+        let mut templates = Vec::new();
+        for page in &pages.pages {
+            templates.extend(crate::templates_from_list(page));
         }
+        Ok((templates, pages.cut))
     }
 
     /// Read one resource by URI.
@@ -1067,9 +1153,22 @@ impl HttpSession {
     }
 
     /// List the server's tools, qualified for `server`.
-    pub fn tools(&mut self, server: &str) -> Result<Vec<crate::ServerTool>, String> {
-        let result = self.post("tools/list", serde_json::json!({}), true)?;
-        tools_from_list(server, &result)
+    pub fn tools(
+        &mut self,
+        server: &str,
+    ) -> Result<(Vec<crate::ServerTool>, Option<String>), String> {
+        let pages = crate::wire::read_pages(|cursor| {
+            let mut params = serde_json::json!({});
+            if let Some(cursor) = cursor {
+                params["cursor"] = cursor.into();
+            }
+            self.post("tools/list", params, true)
+        })?;
+        let mut tools = Vec::new();
+        for page in &pages.pages {
+            tools.extend(tools_from_list(server, page)?);
+        }
+        Ok((tools, pages.cut))
     }
 
     /// Call one server tool by its server-side name (never retried).
@@ -1088,21 +1187,5 @@ impl HttpSession {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Verifies: gh #53 - PKCE matches the RFC 7636 appendix vector
-    // (the bridge carries its own pair, not the subscription kit's,
-    // for NFR-1's budget).
-    #[test]
-    fn pkce_matches_the_rfc_vector() {
-        use sha2::Digest as _;
-        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-        let challenge = base64url(&sha2::Sha256::digest(verifier.as_bytes()));
-        assert_eq!(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-        let (verifier, challenge) = pkce_pair().expect("random pair");
-        assert_eq!(verifier.len(), 43);
-        assert_eq!(challenge.len(), 43);
-        assert_eq!(percent_encode("a b/c?"), "a%20b%2Fc%3F");
-    }
-}
+#[path = "remote_tests.rs"]
+mod tests;

@@ -439,6 +439,9 @@ fn print_list(report: &ListReport) {
                 .collect();
             println!("  tools: {}", tools.join(", "));
         }
+        for note in &server.notes {
+            println!("  {note}");
+        }
         if server.resources {
             println!("  offers resources");
         }

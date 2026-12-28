@@ -116,7 +116,9 @@ impl SessionHandle {
         }
     }
 
-    fn resource_templates(&self) -> Result<Vec<crate::McpResourceTemplate>, String> {
+    fn resource_templates(
+        &self,
+    ) -> Result<(Vec<crate::McpResourceTemplate>, Option<String>), String> {
         match self {
             SessionHandle::Stdio(session) => session.resource_templates(),
             SessionHandle::Http(session, active, cancel) => {
@@ -291,6 +293,7 @@ impl McpBridge {
                     .run_blocking("resources/list", &cancel, move || {
                         let mut rows = Vec::new();
                         let mut next = None;
+                        let mut more = Vec::new();
                         for target in &targets {
                             let (resources, page) = target
                                 .session
@@ -299,13 +302,20 @@ impl McpBridge {
                             for resource in resources {
                                 rows.push(crate::native::resource_row(&target.name, &resource));
                             }
-                            if targets.len() == 1 {
-                                next = page.map(|page| format!("{}:{page}", target.name));
+                            if let Some(page) = page {
+                                if targets.len() == 1 {
+                                    next = Some(format!("{}:{page}", target.name));
+                                } else {
+                                    more.push(target.name.clone());
+                                }
                             }
                         }
                         let mut answer = serde_json::json!({ "resources": rows });
                         if let Some(cursor) = next {
                             answer["nextCursor"] = cursor.into();
+                        }
+                        if !more.is_empty() {
+                            answer["more"] = serde_json::json!(more);
                         }
                         Ok::<_, String>((answer, call_id))
                     })
@@ -327,8 +337,9 @@ impl McpBridge {
                 let rows = self
                     .run_blocking("resources/templates/list", &cancel, move || {
                         let mut rows = Vec::new();
+                        let mut truncated = serde_json::Map::new();
                         for target in &targets {
-                            let templates = target
+                            let (templates, cut) = target
                                 .session
                                 .resource_templates()
                                 .map_err(|err| format!("MCP server {:?}: {err}", target.name))?;
@@ -339,17 +350,22 @@ impl McpBridge {
                                     "name": template.name,
                                 }));
                             }
+                            if let Some(reason) = cut {
+                                truncated
+                                    .insert(target.name.clone(), serde_json::Value::String(reason));
+                            }
                         }
-                        Ok::<_, String>((rows, call_id))
+                        let mut answer = serde_json::json!({ "templates": rows });
+                        if !truncated.is_empty() {
+                            answer["truncated"] = serde_json::Value::Object(truncated);
+                        }
+                        Ok::<_, String>((answer.to_string(), call_id))
                     })
                     .await?;
-                let Some((rows, call_id)) = rows else {
+                let Some((answer, call_id)) = rows else {
                     return Ok(cancelled_result(&call.call_id));
                 };
-                Ok(lca_protocol::ToolResult::ok(
-                    call_id,
-                    serde_json::json!({ "templates": rows }).to_string(),
-                ))
+                Ok(lca_protocol::ToolResult::ok(call_id, answer))
             }
             crate::READ_RESOURCE_TOOL => {
                 let (Some(server), Some(uri)) = (text("server"), text("uri")) else {

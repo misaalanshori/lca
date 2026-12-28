@@ -1122,3 +1122,7 @@ mod unusable_proxy_is_an_error;
 // Gh #735: complete tool calls were refused when a server ended with `stop`.
 #[path = "735-lenient-tool-call-endings.rs"]
 mod lenient_tool_call_endings;
+
+// Gh #734: MCP client protocol header, server pings, and paged tool lists.
+#[path = "734-mcp-protocol.rs"]
+mod mcp_protocol;

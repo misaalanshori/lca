@@ -1118,3 +1118,79 @@ fn a_hidden_server_reports_its_listed_tool_count() {
 fn echo_fixture() -> String {
     fixture_named("echo-mcp-server.py")
 }
+
+// Verifies: gh #734 - `lca mcp list` prints each connection note under tools:
+// and carries it in --json, while an empty notes list stays out of the JSON.
+#[test]
+fn a_cut_tool_list_shows_its_note_in_mcp_list() {
+    let server = lca_testkit::LoopbackServer::start(|request| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let id = body.get("id").cloned().unwrap_or_default();
+        let method = body
+            .get("method")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        match method {
+            "initialize" => lca_testkit::LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "cut", "version": "1"},
+                },
+            })),
+            "notifications/initialized" => {
+                lca_testkit::LoopbackResponse::new(202, "text/plain", "")
+            }
+            "tools/list" => lca_testkit::LoopbackResponse::json(&serde_json::json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "tools": [{"name": "t1", "description": "", "inputSchema": {"type": "object"}}],
+                    "nextCursor": "same",
+                },
+            })),
+            _ => lca_testkit::LoopbackResponse::new(202, "text/plain", ""),
+        }
+    });
+    let cut_box = sandbox("mcp-list-cut-note");
+    let added = mcp(
+        &cut_box,
+        &["add", "cut", "--url", &format!("{}/mcp", server.url())],
+    );
+    assert_eq!(added.status.code(), Some(0), "{}", common::stderr(&added));
+    let started = std::time::Instant::now();
+    let output = mcp(&cut_box, &["list"]);
+    let text = common::stdout(&output);
+    let message = diagnostics("mcp list", &output, started.elapsed());
+    let note_line = text
+        .lines()
+        .find(|line| line.trim() == "list cut short: the server repeated a page marker");
+    assert!(
+        note_line.is_some(),
+        "the note is printed under the tools row: {message}"
+    );
+    let json_output = mcp(&cut_box, &["list", "--json"]);
+    let report: serde_json::Value =
+        serde_json::from_str(&common::stdout(&json_output)).expect("the output is JSON");
+    assert_eq!(
+        report["servers"][0]["notes"][0], "list cut short: the server repeated a page marker",
+        "{report}"
+    );
+
+    // A normal server prints no note and omits the JSON field.
+    let quiet_box = sandbox("mcp-list-no-note");
+    let added = mcp(
+        &quiet_box,
+        &["add", "probe", "--", "python3", &probe_fixture()],
+    );
+    assert_eq!(added.status.code(), Some(0), "{}", common::stderr(&added));
+    if python3_available() {
+        let json_output = mcp(&quiet_box, &["list", "--json"]);
+        let report: serde_json::Value =
+            serde_json::from_str(&common::stdout(&json_output)).expect("the output is JSON");
+        assert!(
+            report["servers"][0].get("notes").is_none(),
+            "an empty notes list is left out of JSON: {report}"
+        );
+    }
+}

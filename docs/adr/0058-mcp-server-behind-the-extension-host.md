@@ -183,3 +183,16 @@ A future phase may add a **read-only projection** of extension-mounted servers t
 display, not a second control path, and it is not built because nobody has asked.
 
 **Annotated 2026-12-21 (gh #648):** the configuration filename in this record is `mcp.json`; the earlier filename prose was a typo, and no other filename is read.
+
+
+## Addendum 2026-12-28: the shared kit owns version, server requests, and paging (gh #734)
+
+The bridge in `lca-mcp` and the `mcp-server` guest now speak the same rules from
+`lca_protocol::mcp`: the `MCP-Protocol-Version` header carries the version the
+server negotiated in `initialize` on every later HTTP message (a configured
+header of that name wins), a server request with a method is classified as a
+request rather than a reply (a `ping` is answered with an empty result and
+anything else with `-32601` method not found, over stdio and HTTP), and tool and
+resource-template lists follow `nextCursor` to the end, at most 50 pages, with a
+visibly named cut when a cursor repeats or a later page fails. No world or
+export changed; the guest's manifest version moves to 0.2.1.

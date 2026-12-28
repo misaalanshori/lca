@@ -88,6 +88,8 @@ pub struct HttpClient {
     headers: Vec<(String, String)>,
     /// Minted by `initialize`'s response; sent on every later message.
     session_id: Option<String>,
+    /// Negotiated by `initialize`; sent on every later message (gh #734).
+    protocol: Option<String>,
     next_id: u64,
 }
 
@@ -99,6 +101,7 @@ impl HttpClient {
             url,
             headers,
             session_id: None,
+            protocol: None,
             next_id: 1,
         }
     }
@@ -121,7 +124,27 @@ impl HttpClient {
         if let Some(session) = &self.session_id {
             headers.push(("Mcp-Session-Id".to_string(), session.clone()));
         }
+        if let Some(protocol) = &self.protocol
+            && !self
+                .headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("mcp-protocol-version"))
+        {
+            headers.push(("MCP-Protocol-Version".to_string(), protocol.clone()));
+        }
         headers
+    }
+
+    /// Answer one request from the server with a POST and close that reply's
+    /// response at once (gh #734).
+    fn answer_server_request(&mut self, id: &Value, method: &str) {
+        let Ok(body) = serde_json::to_vec(&lca_protocol::mcp::server_reply(id, method)) else {
+            return;
+        };
+        let headers = self.message_headers();
+        if let Ok(handle) = self.net.request("POST", &self.url, &headers, Some(&body)) {
+            let _ = self.net.close(handle);
+        }
     }
 
     /// POST one envelope and read the answer.
@@ -160,32 +183,43 @@ impl HttpClient {
         // reassembled - `lca_protocol::sse` owns the framing, this only decides
         // when to stop.
         let mut parser = SseParser::new();
+        let mut replies_sent = 0usize;
         while let Some(chunk) = self.net.read_body(handle, READ_CHUNK)? {
             body.extend_from_slice(&chunk);
-            if !selecting {
+            if !streamed {
                 continue;
             }
+            let mut requests: Vec<(Value, String)> = Vec::new();
             parser.feed(&chunk, &mut |frame| {
                 if let Ok(message) = serde_json::from_str::<Value>(&frame.data) {
+                    if let Dispatch::Request { id, method } = dispatch(&message) {
+                        requests.push((id, method));
+                    }
                     frames.push(message);
                 }
             });
-            // `select_response` owns the precedence (a null-id error is a
-            // fallback, our own reply wins), so the loop asks it rather than
-            // re-deciding what an answer is.
-            let Some(id) = expected_id else { continue };
-            if frames
-                .iter()
-                .any(|message| matches!(dispatch(message), Dispatch::Answer(got, _) if got == id))
-            {
-                answered = Some(select_response(&frames, id));
-                break;
+            for (id, method) in requests {
+                if replies_sent < 64 {
+                    self.answer_server_request(&id, &method);
+                    replies_sent += 1;
+                }
             }
-            if body.len() > MAX_EVENT_STREAM_BYTES {
-                return Err(format!(
-                    "the MCP server streamed more than {MAX_EVENT_STREAM_MIB} MiB \
-                     without answering; the call was abandoned"
-                ));
+            if let Some(id) = expected_id {
+                // `select_response` owns the precedence (a null-id error is a
+                // fallback, our own reply wins), so the loop asks it rather than
+                // re-deciding what an answer is.
+                if frames.iter().any(
+                    |message| matches!(dispatch(message), Dispatch::Answer(got, _) if got == id),
+                ) {
+                    answered = Some(select_response(&frames, id));
+                    break;
+                }
+                if body.len() > MAX_EVENT_STREAM_BYTES {
+                    return Err(format!(
+                        "the MCP server streamed more than {MAX_EVENT_STREAM_MIB} MiB \
+                         without answering; the call was abandoned"
+                    ));
+                }
             }
         }
         if selecting && answered.is_none() {
@@ -241,6 +275,14 @@ impl HttpClient {
 }
 
 impl Session for HttpClient {
+    fn set_protocol_version(&mut self, version: &str) {
+        self.protocol = Some(version.to_string());
+    }
+
+    fn clear_protocol_version(&mut self) {
+        self.protocol = None;
+    }
+
     fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
         // One re-initialization per call, never a loop: a server that answers
         // `404` to a request carrying a session id has forgotten the session,
@@ -730,5 +772,109 @@ mod tests {
         ]);
         let tools = client.list_tools().expect("the split frame reassembles");
         assert!(tools.is_empty());
+    }
+
+    // Verifies: gh #734 - the guest sends the negotiated protocol version on
+    // every message after initialize, never on the initialize request.
+    #[test]
+    fn the_guest_names_the_protocol_version() {
+        let (mut client, sent) = client(vec![
+            json(
+                200,
+                r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}"#,
+            ),
+            json(202, ""),
+            json(
+                200,
+                r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo"}]}}"#,
+            ),
+        ]);
+        client.initialize().expect("handshake");
+        assert_eq!(client.list_tools().expect("listing").len(), 1);
+        let sent = sent.lock().expect("sent");
+        let version = |index: usize| {
+            sent[index]
+                .1
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("mcp-protocol-version"))
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            version(0),
+            None,
+            "initialize does not carry the version yet"
+        );
+        assert_eq!(version(1).as_deref(), Some("2025-03-26"));
+        assert_eq!(version(2).as_deref(), Some("2025-03-26"));
+    }
+
+    // Verifies: gh #734 - a ping from the server is answered with an empty
+    // result under the same id while the call still returns its own result.
+    #[test]
+    fn the_guest_answers_a_ping() {
+        let ping = "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n\n";
+        let result = "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\n\n";
+        let (mut client, sent) = client(vec![
+            json(
+                200,
+                r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"}}"#,
+            ),
+            json(202, ""),
+            sse(200, vec![ping.to_string(), result.to_string()]),
+        ]);
+        client.initialize().expect("handshake");
+        assert!(client.list_tools().expect("listing").is_empty());
+        let sent = sent.lock().expect("sent");
+        let answered = sent.iter().any(|(_, _, body)| {
+            let Ok(value) = serde_json::from_str::<Value>(body) else {
+                return false;
+            };
+            value.get("id") == Some(&serde_json::json!(2))
+                && value.get("result") == Some(&serde_json::json!({}))
+                && value.get("method").is_none()
+        });
+        assert!(answered, "the ping reply was posted: {sent:?}");
+    }
+
+    // Verifies: gh #734 - the guest reads every tools/list page.
+    #[test]
+    fn the_guest_reads_every_page() {
+        let (mut client, sent) = client(vec![
+            json(
+                200,
+                r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"}}"#,
+            ),
+            json(202, ""),
+            json(
+                200,
+                r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"t1"}],"nextCursor":"c2"}}"#,
+            ),
+            json(
+                200,
+                r#"{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"t2"}],"nextCursor":"c3"}}"#,
+            ),
+            json(
+                200,
+                r#"{"jsonrpc":"2.0","id":4,"result":{"tools":[{"name":"t3"}]}}"#,
+            ),
+        ]);
+        client.initialize().expect("handshake");
+        let tools = client.list_tools().expect("all pages");
+        let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+        assert_eq!(names, vec!["t1", "t2", "t3"]);
+        let sent = sent.lock().expect("sent");
+        let cursors: Vec<Option<String>> = sent
+            .iter()
+            .filter(|(_, _, body)| method_of(body) == "tools/list")
+            .map(|(_, _, body)| {
+                serde_json::from_str::<Value>(body)
+                    .ok()
+                    .and_then(|value| value["params"]["cursor"].as_str().map(str::to_string))
+            })
+            .collect();
+        assert_eq!(
+            cursors,
+            vec![None, Some("c2".to_string()), Some("c3".to_string())]
+        );
     }
 }

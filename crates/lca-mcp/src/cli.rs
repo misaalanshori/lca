@@ -37,6 +37,10 @@ pub struct ServerReport {
     /// The tool names the server lists (empty unless connected), `hidden`
     /// included (gh #586).
     pub tools: Vec<String>,
+    /// Connection notes (a cut list, an unknown protocol version, gh #734),
+    /// left out of JSON when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Each listed tool's **effective** exposure, keyed by the name `tools`
     /// carries, so the text form can annotate the tool it prints (gh #586).
     ///
@@ -444,6 +448,7 @@ impl CliMcp {
                     state,
                     transport,
                     tools,
+                    notes: status.notes.clone(),
                     tool_exposures,
                     tool_exposure,
                     // Gh #585: the fact comes from the connection that was made,

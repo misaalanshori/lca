@@ -275,6 +275,7 @@ fn a_disabled_http_session_refuses_a_queued_call() {
         listing: Vec::new(),
         exposure: lca_protocol::ToolExposure::Direct,
         resources: false,
+        notes: Vec::new(),
     };
     let handle = live.session(&lca_tools::CancelFlag::new());
     live.shutdown();

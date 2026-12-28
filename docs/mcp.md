@@ -340,7 +340,9 @@ the raw reply body.
 ## How the model reaches a server's tools
 
 Every tool is namespaced `mcp__<server>__<tool>`, with any character outside
-`[A-Za-z0-9_]` replaced by `_`. Two tools on one server that sanitize to the same
+`[A-Za-z0-9_]` replaced by `_`. A server's tool list is read to the end, at most
+50 pages, and `/mcp` says when one was cut (a repeated page marker or the page
+cap). Two tools on one server that sanitize to the same
 name (`do.thing` and `do_thing`), or a name over 64 characters, get a deterministic
 8-character hash suffix derived from the server and tool names — so both stay
 callable and the suffix is stable across restarts.
@@ -747,10 +749,11 @@ tokens, and there is no moment at which the file is world-readable.
 Worth stating, because a guide that only lists what works is a guide that makes
 you debug the rest:
 
-- **Servers cannot call back into the agent.** No `sampling`, no
-  `roots/list` handling, no `ping` reply. Server-initiated requests are not
-  implemented; a server that requires them will not work. `roots` is a client
-  capability that is not advertised, so a conforming server will not ask.
+- **Servers can call back only for `ping`.** LCA answers a ping with an empty
+  result, and every other server request (`sampling/createMessage`, `roots/list`,
+  `elicitation/create`) is refused with JSON-RPC `-32601` method not found.
+  `roots` and `sampling` are not advertised, so a conforming server will not ask;
+  a server that requires them will not work.
 - **`notifications/tools/list_changed` does not re-list automatically.** The
   notification is tolerated (it does not desync the stream) but the tool list is
   read at connect time, so a server that changes its tools mid-session needs a
@@ -760,10 +763,13 @@ you debug the rest:
   neither displayed nor written to a file. A server that reports its problems only
   through `notifications/message` will look silent; its stderr tail is the better
   diagnostic.
-- **No protocol-version negotiation.** LCA sends `2025-11-25` and accepts whatever
-  version the server answers with, as long as it answers with one. A server that
-  implements only an older revision is not rejected for it — which usually works,
-  but is not a parley.
+- **Version negotiation is the `initialize` exchange.** LCA offers
+  `2025-11-25` and sends whatever version the server answers with as
+  `MCP-Protocol-Version` on every later HTTP message. `2025-11-25`, `2025-06-18`,
+  `2025-03-26` and `2024-11-05` are the known revisions; another version still
+  works and `/mcp` notes that this LCA does not know it. A server that knows only
+  an older revision replies with the version it wants; a server that implements
+  only the 2026-07-28 era (no `initialize`) is refused with its own error.
 - **The legacy `sse` transport** is refused by name.
 - **`!command` values** are refused by design (see above).
 

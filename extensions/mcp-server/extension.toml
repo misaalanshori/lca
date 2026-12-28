@@ -1,5 +1,5 @@
 name = "mcp-server"
-version = "0.2.0"
+version = "0.2.1"
 abi = "0.7"
 worlds = ["tool-catalog"]
 description = "Wraps an external MCP server over stdio or streamable HTTP behind the extension sandbox and serves its tools through the tool-catalog world."

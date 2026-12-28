@@ -86,6 +86,8 @@ pub(crate) enum LiveServer {
         exposure: lca_protocol::ToolExposure,
         /// Whether the handshake offered resources.
         resources: bool,
+        /// Connection notes for `/mcp` and `lca mcp list` (gh #734).
+        notes: Vec<String>,
     },
     Http {
         /// Same rule as the stdio session above (gh #554).
@@ -104,6 +106,8 @@ pub(crate) enum LiveServer {
         exposure: lca_protocol::ToolExposure,
         /// Whether the handshake offered resources.
         resources: bool,
+        /// Connection notes for `/mcp` and `lca mcp list` (gh #734).
+        notes: Vec<String>,
     },
 }
 
@@ -155,6 +159,29 @@ impl LiveServer {
             LiveServer::Stdio { resources, .. } | LiveServer::Http { resources, .. } => *resources,
         }
     }
+
+    pub(crate) fn notes(&self) -> &[String] {
+        match self {
+            LiveServer::Stdio { notes, .. } | LiveServer::Http { notes, .. } => notes,
+        }
+    }
+}
+
+/// Notes from one connection (gh #734): a cut list and an unknown protocol
+/// version, in that order.
+fn connection_notes(version: Option<&str>, cut: Option<String>) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(reason) = cut {
+        notes.push(format!("list cut short: {reason}"));
+    }
+    if let Some(version) = version
+        && !lca_protocol::mcp::KNOWN_VERSIONS.contains(&version)
+    {
+        notes.push(format!(
+            "speaks MCP {version}, which this LCA does not know"
+        ));
+    }
+    notes
 }
 
 /// One `list_mcp_resources` row (pi's shape, plus the server).
@@ -295,6 +322,7 @@ mod state;
 // `lca mcp list`); the rest are the crate's own row type. Re-exported here so
 // every existing path - `crate::ServerStateKind`, `crate::native::ManagedServer`
 // - keeps naming the same item after the split.
+pub(crate) use state::connected_label;
 pub(crate) use state::{Landed, ManagedServer, ServerState};
 pub use state::{ServerStateKind, ServerStatus};
 
@@ -416,7 +444,8 @@ fn connect_one_stdio(
             handle,
         });
         let offers = session.initialize()?;
-        let listed = session.tools(&entry.name)?;
+        let (listed, cut) = session.tools(&entry.name)?;
+        let notes = connection_notes(session.protocol_version().as_deref(), cut);
         let qualified = qualify_listed(&entry.name, listed, entry)?;
         Ok(LiveServer::Stdio {
             caps: caps.clone(),
@@ -427,6 +456,7 @@ fn connect_one_stdio(
             listing: qualified.listing,
             exposure: entry.exposure.as_tool_exposure(),
             resources: offers,
+            notes,
         })
     })();
     match outcome {
@@ -466,9 +496,10 @@ fn connect_one_http(
             });
         }
     };
-    let listed = session
+    let (listed, cut) = session
         .tools(&entry.name)
         .map_err(ServerStateKind::Failed)?;
+    let notes = connection_notes(session.protocol_version().as_deref(), cut);
     let qualified = qualify_listed(&entry.name, listed, entry).map_err(ServerStateKind::Failed)?;
     Ok(LiveServer::Http {
         session: Arc::new(Mutex::new(session)),
@@ -478,6 +509,7 @@ fn connect_one_http(
         listing: qualified.listing,
         exposure: entry.exposure.as_tool_exposure(),
         resources: offers,
+        notes,
     })
 }
 

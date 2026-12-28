@@ -112,6 +112,11 @@ fn connect() -> Result<Box<dyn Session>, String> {
     }
 }
 
+/// Write one warning to the extension's log (gh #734).
+pub(crate) fn log_warning(message: &str) {
+    lca::host::log::warn(message);
+}
+
 static CATALOG: std::sync::Mutex<Option<Catalog>> = std::sync::Mutex::new(None);
 
 fn with_catalog<T>(f: impl FnOnce(&mut Catalog) -> T) -> Result<T, String> {
