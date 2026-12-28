@@ -689,7 +689,7 @@ pub(crate) async fn setup(
         Ok(wired) => wired,
         Err(code) => return Err(code),
     };
-    let proposals = if lock(&grants).is_trusted(cwd) {
+    let proposals = if lock(&grants).is_trusted_here(cwd) {
         Some(config.permissions_proposals().clone())
     } else {
         None
@@ -1057,7 +1057,7 @@ fn wire(
     // Gh #217: read trust once, up front - the `system_prompt` match
     // below holds its scrutinee guard through the whole literal, so a
     // second `lock(grants)` inside it would self-deadlock.
-    let trusted_now = lock(grants).is_trusted(cwd);
+    let trusted_now = lock(grants).is_trusted_here(cwd);
     // gh #271: the prompt must advertise what the run offers. Resolved here,
     // after `apply_tool_selection` ran and before the config literal below
     // moves `registry`, from the same predicate the request's declaration uses.

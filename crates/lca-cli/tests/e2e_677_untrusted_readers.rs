@@ -392,3 +392,58 @@ fn a_mid_session_trust_toggles_the_project_selection_rule_and_revocation_reverts
     session.send(&["/exit", "Enter"]);
     wait_for_pane_end(&session, Duration::from_secs(15));
 }
+
+// Verifies: gh #716 - answering "Trust this project (this session only)" in the
+// interface makes the next turn carry the project's `AGENTS.md`.
+#[cfg(unix)]
+#[test]
+fn trusting_for_the_session_loads_the_projects_rules() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed (real-terminal tests are Unix-only)");
+        return;
+    }
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![
+        Reply::Sse(sse_text("first reply")),
+        Reply::Sse(sse_text("second reply")),
+    ]));
+    let sandbox = sandbox("716-session-trust-tmux");
+    std::fs::write(sandbox.project().join("AGENTS.md"), "RULE-716\n").expect("AGENTS.md");
+    write_grants(&sandbox, false);
+    let turns = |mock: &Mock| -> Vec<String> {
+        mock.bodies()
+            .into_iter()
+            .filter(|body| body.contains("\"messages\""))
+            .collect()
+    };
+    let session = Tmux::new("gh716-session-trust");
+    session.spawn(&sandbox, Some(&mock), true, &[], &["--no-approve"]);
+    session.wait_for("openai-compatible/test-model", Duration::from_secs(90));
+    session.wait_for_input_ready(Duration::from_secs(20));
+
+    session.send(&["first question", "Enter"]);
+    session.wait_for("first reply", Duration::from_secs(30));
+    session.wait_settled_for("first reply", Duration::from_secs(20));
+    assert!(
+        !turns(&mock)[0].contains("RULE-716"),
+        "untrusted turn has no project rules"
+    );
+
+    session.send(&["/trust", "Enter"]);
+    session.wait_for("Trust this project (remember)", Duration::from_secs(15));
+    session.send(&["Down", "Enter"]);
+    session.wait_for_gone("Trust this project", Duration::from_secs(15));
+    session.wait_for_input_ready(Duration::from_secs(20));
+
+    session.send(&["second question", "Enter"]);
+    session.wait_for("second reply", Duration::from_secs(30));
+    session.wait_settled_for("second reply", Duration::from_secs(20));
+    let bodies = turns(&mock);
+    assert!(
+        bodies.len() >= 2 && bodies[1].contains("RULE-716"),
+        "after session trust the next turn carries AGENTS.md: {}",
+        bodies.get(1).cloned().unwrap_or_default()
+    );
+    session.send(&["/exit", "Enter"]);
+    wait_for_pane_end(&session, Duration::from_secs(15));
+}

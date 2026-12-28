@@ -406,7 +406,7 @@ mod native {
     }
 
     /// The native handle. `project_trusted` arrives at construction
-    /// from the host's trust store (`is_trusted(cwd)`): the sandbox
+    /// from the host's trust store (`is_trust_stored(cwd)`): the sandbox
     /// has no trust import, so the bit crosses here, not through a
     /// model-controlled argument (which prompt injection could set).
     pub struct ProjectMemoryNative {

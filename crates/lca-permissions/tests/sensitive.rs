@@ -190,7 +190,7 @@ fn trust_does_not_cover_sensitive_reads() {
     assert!(
         GrantStore::open(&root.join("grants.json"))
             .expect("reopen")
-            .is_trusted(&project),
+            .is_trust_stored(&project),
         "project is trusted"
     );
     let (allowed, asked, prompted) = decide(&project, ".env", vec![Decision::Once]);

@@ -1098,3 +1098,7 @@ mod session_listing_survives_strays;
 // Gh #724: a disabled extension stays disabled across reloads and installs.
 #[path = "724-disabled-extension-stays-disabled.rs"]
 mod disabled_extension_stays_disabled;
+
+// Gh #716: session trust loads the project's files and only startup asks stored trust.
+#[path = "716-approve-loads-project-files.rs"]
+mod approve_loads_project_files;

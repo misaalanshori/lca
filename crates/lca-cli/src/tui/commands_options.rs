@@ -37,7 +37,7 @@ impl Ui {
             crate::lock(&self.grants).permission_mode() == lca_permissions::PermissionMode::Yolo;
         let (keybinding_overrides, keybinding_error) =
             crate::load_user_keybindings(&crate::data_dir());
-        let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
+        let trusted = crate::lock(&self.grants).is_trusted_here(&self.cwd);
         // Gh #408: enabled extensions that declared `autocomplete-trigger`.
         // Discovery is one guest call per such handle; a refused prefix or a
         // failed enumeration lands as a startup warning line naming the cause.

@@ -618,3 +618,46 @@ async fn two_sessions_have_their_own_freshness_records() {
         "the other session has read nothing"
     );
 }
+
+// Verifies: gh #716 - the session uses the host's grant store, so session trust
+// in it lets a workspace write through without asking.
+#[tokio::test]
+async fn a_session_uses_the_store_the_host_passed() {
+    let root = scratch("sdk-host-grants");
+    let project = project_of(&root);
+    let provider = Arc::new(
+        FakeProvider::builder()
+            .turn(|t| {
+                t.tool_call(
+                    "write",
+                    r#"{"path":"note.txt","content":"from the host store"}"#,
+                )
+                .usage(Usage {
+                    input: 5,
+                    output: 1,
+                    ..Usage::default()
+                })
+            })
+            .turn(|t| {
+                t.text("done").usage(Usage {
+                    input: 5,
+                    output: 1,
+                    ..Usage::default()
+                })
+            })
+            .build(),
+    );
+    let mut store =
+        lca_permissions::GrantStore::open(&root.join("data/host-grants.json")).expect("host store");
+    store.trust_for_session(&project);
+    let grants = Arc::new(std::sync::Mutex::new(store));
+    let session = Session::create(project.clone(), root.join("data"), provider, "faux-1")
+        .expect("session starts")
+        .with_grants(grants);
+    session.send("write it").await;
+    let written = std::fs::read_to_string(project.join("note.txt")).unwrap_or_default();
+    assert_eq!(
+        written, "from the host store",
+        "the turn asked the host's own store for the workspace trust"
+    );
+}

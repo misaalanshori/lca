@@ -110,15 +110,15 @@ impl GrantStore {
         }
     }
 
-    /// Whether the folder is trusted at all (persisted or session), with no
-    /// refusal overriding it.
+    /// Whether the folder is trusted now: by a stored decision or for this session, with no refusal
+    /// and no `-na`. **This is the question to ask before anything of the project is loaded.**
     pub fn is_trusted_here(&self, project_dir: &Path) -> bool {
         self.project_trust(project_dir).is_trusted()
     }
 
-    /// Whether the store records trust for this project **and** nothing has
-    /// overridden it (a session refusal, `-na`).
-    pub fn is_trusted(&self, project_dir: &Path) -> bool {
+    /// Whether `grants.json` holds the trust, and nothing overrides it in this run. Only for deciding
+    /// what to do about the stored decision itself; it is false under `--approve` (gh #716).
+    pub fn is_trust_stored(&self, project_dir: &Path) -> bool {
         self.project_trust(project_dir).is_persisted()
     }
 

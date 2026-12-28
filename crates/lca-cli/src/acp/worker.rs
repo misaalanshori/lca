@@ -357,7 +357,7 @@ fn open_session(
     let model_info = models.iter().find(|entry| entry.id == model);
     let model_context_window = model_info.map(|entry| entry.context_window).unwrap_or(0);
     let image_policy = crate::models::image_policy_for(&models, &model);
-    let trusted_now = crate::lock(&grants).is_trusted(cwd);
+    let trusted_now = crate::lock(&grants).is_trusted_here(cwd);
     let system_prompt = {
         let effective = crate::prompt::effective_tools(&registry);
         let names: Vec<&str> = effective.iter().map(String::as_str).collect();
@@ -388,6 +388,7 @@ fn open_session(
 
     let prompt_bridge = bridge.clone();
     let session = session
+        .with_grants(grants.clone())
         .with_extensions(Arc::new(registry))
         .with_permission_prompt(move |display| {
             if yolo {

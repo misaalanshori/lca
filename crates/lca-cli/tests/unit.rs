@@ -628,7 +628,10 @@ fn startup_trust_precedence_flags_stored_default() {
         grants.is_trusted_here(&plain),
         "always trusts for the session"
     );
-    assert!(!grants.is_trusted(&plain), "session-scoped, never stored");
+    assert!(
+        !grants.is_trust_stored(&plain),
+        "session-scoped, never stored"
+    );
     let refused = root.join("refused");
     std::fs::create_dir_all(&refused).unwrap();
     apply_startup_trust(&mut grants, &refused, &CliFlags::default(), "never");
@@ -646,7 +649,7 @@ fn startup_trust_precedence_flags_stored_default() {
     };
     apply_startup_trust(&mut grants, &fresh, &flags, "ask");
     assert!(grants.is_trusted_here(&fresh));
-    assert!(!grants.is_trusted(&fresh), "never persisted");
+    assert!(!grants.is_trust_stored(&fresh), "never persisted");
 
     // `-na` flattens stored trust for the process.
     let flags = CliFlags {

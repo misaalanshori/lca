@@ -226,6 +226,40 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **`--approve` and session trust now load the project's files** (gh #716).
+  `--approve`, `trust.default_project = "always"` and the interface's "Trust
+  this session only" load the same `AGENTS.md`, skills, prompts, themes,
+  `mcp.json` and project extensions as stored trust, writing nothing; the run
+  now starts the servers in the project's `mcp.json`. `--no-approve` withholds
+  stored trust everywhere, including every `lca acp` session, which now shares
+  the host's one grant store (`lca_sdk::Session::with_grants`). `lca mcp` and
+  `lca export --html` follow the same flag-then-stored-then-default order.
+  Pinned by `session_trust_loads_what_stored_trust_loads`,
+  `only_the_startup_rule_asks_for_stored_trust`,
+  `session_trust_and_stored_trust_answer_the_same_general_question`,
+  `a_command_without_a_session_follows_the_same_order`,
+  `approve_loads_project_files_for_the_run`,
+  `no_approve_withholds_project_files_despite_stored_trust`,
+  `approve_loads_project_rules_over_rpc`,
+  `approve_loads_project_rules_in_an_editor_session`,
+  `no_approve_withholds_stored_trust_in_an_editor_session`,
+  `trusting_for_the_session_loads_the_projects_rules`, and
+  `a_session_uses_the_store_the_host_passed`.
+- **A disabled extension stays disabled across reloads and installs**
+  (gh #724). `/ext` now saves enablement in the session's own grant store, and
+  every `/reload` and hub install re-reads `grants.json` first, so a disable
+  stays off (its tools, hooks and web routes are gone) and an enable that was
+  made mid-session turns on; a disable from another terminal takes effect at
+  the next `/reload`. Session trust, refusals, `-na`, `--yolo`, `--allow-host`
+  hosts, rules and the permission mode survive the re-read; a broken file warns
+  and keeps the earlier copy. Pinned by
+  `a_disabled_extension_stays_disabled_after_reload_and_hub_install`,
+  `a_change_from_another_process_is_seen_after_a_reload`,
+  `reloading_the_store_keeps_session_state`,
+  `a_broken_store_file_leaves_the_store_as_it_was`,
+  `an_extension_disabled_in_ext_stays_off_after_reload`,
+  `a_hub_install_does_not_revive_a_disabled_extension`, and
+  `a_disable_from_another_terminal_takes_effect_at_reload`.
 - **A stray folder no longer breaks session listing and forking, and long logs
   read linearly** (gh #741). Session directories are scanned through one
   filter: a legal id with `meta.json`; `x copy`, `.stversions` and other stray

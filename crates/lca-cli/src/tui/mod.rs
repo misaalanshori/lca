@@ -880,7 +880,7 @@ impl Ui {
         }
         // #39: the resolved model's image behavior reaches the tools.
         let image_policy = crate::models::image_policy_for(&provider.list_models(), &model_id);
-        let trusted = crate::lock(&grants).is_trusted(cwd);
+        let trusted = crate::lock(&grants).is_trusted_here(cwd);
         let delegate_policy = crate::run_policy::delegate_policy(flags, yolo, &config, allow_host);
         let agent_config = agent_config_for(
             &config,

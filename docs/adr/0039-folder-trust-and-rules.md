@@ -517,3 +517,17 @@ typed (verb included, exact pattern, no expansion); removal deletes only that
 rule and leaves the rest in order, and a name that matches nothing removes
 nothing. A bare deny is listed without `(legacy: reads only)`, which marks only a
 verbless allow. Matching and precedence are unchanged.
+
+## Addendum (2026-12-28, gh #716) — session trust loads what stored trust loads
+
+The general trust question (`is_trusted_here`) is what every loader of project
+files asks: `AGENTS.md`, `.lca/skills`, `.lca/mcp.json`, themes, prompts,
+project extensions and proposals load under stored trust, `--approve`,
+`trust.default_project = "always"` and the interface's "Trust this project
+(this session only)" alike, with nothing persisted for the session forms.
+`--no-approve` withholds all of them, also in `lca acp`, whose SDK session now
+receives the host's grant store (`Session::with_grants`) instead of opening a
+second one. Only the startup rule asks the narrow stored-trust question
+(`is_trust_stored`); commands that open their own store (`lca export --html`,
+`lca mcp ...`) apply the same flag-then-stored-then-default order through
+`run_trusts`.

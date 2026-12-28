@@ -39,9 +39,7 @@ fn html_view(cwd: &Path, flags: &crate::CliFlags) -> HtmlView {
     // `--no-themes` say where a custom theme resolves, so the page honours them
     // exactly as the interface does. A trusted project's `.lca/themes` joins
     // only when the grant store trusts this folder (FR-PERM-9).
-    let trusted = lca_permissions::GrantStore::open(&crate::data_dir().join("grants.json"))
-        .map(|store| store.is_trusted(cwd))
-        .unwrap_or(false);
+    let trusted = crate::trust::run_trusts(cwd, flags);
     let dirs = crate::invoke::theme_extra_dirs(flags, cwd, &crate::data_dir(), trusted);
     let (theme, _) = lca_ui::theme::load_all_at(
         &setting,

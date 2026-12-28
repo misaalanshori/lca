@@ -30,11 +30,21 @@ fn drive_interleaved(
     mock: &common::Mock,
     lines: &[(std::time::Duration, String)],
 ) -> std::process::Output {
+    drive_interleaved_flags(box_, mock, &["--yolo"], lines)
+}
+
+fn drive_interleaved_flags(
+    box_: &common::Sandbox,
+    mock: &common::Mock,
+    flags: &[&str],
+    lines: &[(std::time::Duration, String)],
+) -> std::process::Output {
     use std::io::Write as _;
     use std::process::Stdio as Std;
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_lca"));
     command
-        .args(["--yolo", "--model", "zen-free", "--mode", "rpc"])
+        .args(flags)
+        .args(["--model", "zen-free", "--mode", "rpc"])
         .current_dir(box_.project())
         .env("HOME", &box_.home)
         .env("USERPROFILE", &box_.home)
@@ -862,6 +872,47 @@ fn rpc_all_joins_queued_follow_ups_into_one_turn() {
             .any(|p| p.contains("two") && p.contains("three")),
         "and the provider saw them joined, TUI's `texts.join(\"\\n\\n\")` shape: \
          {prompts:?}"
+    );
+    let _ = std::fs::remove_dir_all(&box_.root);
+}
+
+// Verifies: gh #716 - `--approve` loads the project's `AGENTS.md` and skills
+// over RPC.
+#[test]
+fn approve_loads_project_rules_over_rpc() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("ok"))]));
+    let box_ = sandbox("716-rpc-approve");
+    let project = box_.project();
+    std::fs::write(project.join("AGENTS.md"), "RULE-716\n").expect("AGENTS.md");
+    let skill = project.join(".lca/skills/skill716/SKILL.md");
+    std::fs::create_dir_all(skill.parent().expect("skill dir")).expect("mkdir skill");
+    std::fs::write(
+        &skill,
+        "---\nname: skill716\ndescription: skill716-marker\n---\nSkill body.\n",
+    )
+    .expect("skill");
+    let script = [
+        cmd("p1", "prompt", r#""message":"hi""#),
+        cmd("s1", "shutdown", ""),
+    ]
+    .concat();
+    let lines = [(std::time::Duration::ZERO, script)];
+    let output = drive_interleaved_flags(
+        &box_,
+        &mock,
+        &["--approve", "--allow-host", "127.0.0.1"],
+        &lines,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let body = mock.bodies().join("\n");
+    assert!(
+        body.contains("RULE-716"),
+        "AGENTS.md reaches the model: {body}"
+    );
+    assert!(
+        body.contains("skill716"),
+        "project skill reaches the model: {body}"
     );
     let _ = std::fs::remove_dir_all(&box_.root);
 }

@@ -16,6 +16,14 @@ agent-to-agent protocol. The implementation lives in
 `--mode json` or `--mode rpc` front-ends (those speak LCA's headless envelope
 and `type`-keyed command loop).
 
+## Trust flags
+
+`--approve`, `--no-approve` and `--allow-host` apply to every session the
+process opens: the editor session and the extension registry share one grant
+store, so `--approve` loads the project's `AGENTS.md`, skills and `mcp.json`
+without persisting anything, and `--no-approve` withholds a stored trust for
+every session.
+
 ## Dependency decision (gh #1)
 
 **Option 2: native stdio framing over newline-delimited JSON-RPC 2.0 using only

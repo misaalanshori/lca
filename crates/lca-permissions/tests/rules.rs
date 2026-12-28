@@ -148,7 +148,7 @@ fn forced_distrust_ignores_stored_trust_until_lifted() {
     store.set_trusted(&project, true).unwrap();
     assert!(store.is_trusted_here(&project));
     store.set_force_untrusted(true);
-    assert!(!store.is_trusted(&project), "stored trust ignored");
+    assert!(!store.is_trust_stored(&project), "stored trust ignored");
     assert!(!store.is_trusted_here(&project), "session view too");
     assert!(
         !store.is_allowed(&project, &shell(&project, "cargo build")),
@@ -259,4 +259,40 @@ fn a_star_backtracks_one_character_at_a_time() {
     assert!(!lca_permissions::wildcard_match("a*b", "ac"));
     assert!(!lca_permissions::wildcard_match("git status", "git push"));
     assert!(lca_permissions::wildcard_match("git *", "git push"));
+}
+
+// Verifies: gh #716 - session trust and stored trust answer the same general
+// question, and refusal or `-na` makes both false.
+#[test]
+fn session_trust_and_stored_trust_answer_the_same_general_question() {
+    let root = scratch("trust-general");
+    let stored_project = root.join("stored");
+    let session_project = root.join("session");
+    std::fs::create_dir_all(&stored_project).unwrap();
+    std::fs::create_dir_all(&session_project).unwrap();
+    let mut stored = GrantStore::open(&root.join("stored.json")).unwrap();
+    stored.set_trusted(&stored_project, true).unwrap();
+    let mut session = GrantStore::open(&root.join("session.json")).unwrap();
+    session.trust_for_session(&session_project);
+    assert!(stored.is_trusted_here(&stored_project));
+    assert!(session.is_trusted_here(&session_project));
+    assert!(stored.is_trust_stored(&stored_project));
+    assert!(!session.is_trust_stored(&session_project));
+
+    stored.distrust_for_session(&stored_project);
+    session.distrust_for_session(&session_project);
+    assert!(!stored.is_trusted_here(&stored_project));
+    assert!(!session.is_trusted_here(&session_project));
+    assert!(!stored.is_trust_stored(&stored_project));
+    assert!(!session.is_trust_stored(&session_project));
+
+    stored.trust_for_session(&stored_project);
+    session.trust_for_session(&session_project);
+    stored.set_force_untrusted(true);
+    session.set_force_untrusted(true);
+    assert!(!stored.is_trusted_here(&stored_project));
+    assert!(!session.is_trusted_here(&session_project));
+    assert!(!stored.is_trust_stored(&stored_project));
+    assert!(!session.is_trust_stored(&session_project));
+    let _ = std::fs::remove_dir_all(&root);
 }

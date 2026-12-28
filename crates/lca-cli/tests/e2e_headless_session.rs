@@ -506,3 +506,150 @@ fn a_headless_run_mounts_no_region() {
         );
     }
 }
+
+// Verifies: gh #716 - `--approve`, `trust.default_project = "always"` and
+// stored trust load the project's `AGENTS.md`, skills and `mcp.json`; nothing
+// else does, and `--approve` writes no grant file.
+#[cfg(unix)]
+fn write_716_fixture(box_: &common::Sandbox) -> std::path::PathBuf {
+    let project = box_.project();
+    std::fs::write(project.join("AGENTS.md"), "RULE-716\n").expect("AGENTS.md");
+    let skill = project.join(".lca/skills/skill716/SKILL.md");
+    std::fs::create_dir_all(skill.parent().expect("skill dir")).expect("mkdir skill");
+    std::fs::write(
+        &skill,
+        "---\nname: skill716\ndescription: skill716-marker\n---\nSkill body skill716-body.\n",
+    )
+    .expect("skill");
+    let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../lca-mcp/fixtures/spawn-probe-mcp-server.py");
+    std::fs::copy(&fixture, project.join("probe716.py")).expect("copy probe");
+    std::fs::create_dir_all(project.join(".lca")).expect("mkdir .lca");
+    std::fs::write(
+        project.join(".lca/mcp.json"),
+        r#"{"mcpServers": {"probe716": {"command": "python3", "args": ["probe716.py"]}}}"#,
+    )
+    .expect("mcp.json");
+    box_.root.join("probe-spawns.txt")
+}
+
+#[cfg(unix)]
+#[test]
+fn approve_loads_project_files_for_the_run() {
+    let runtime = rt();
+    let cases: [(&str, Option<bool>, Option<&str>, bool); 4] = [
+        ("none", None, None, false),
+        ("approve", Some(false), None, true),
+        ("default-always", None, Some("always"), true),
+        ("stored", Some(true), None, true),
+    ];
+    for (name, trust_mode, default_mode, want) in cases {
+        let box_ = sandbox(&format!("716-{name}"));
+        let spawn_marker = write_716_fixture(&box_);
+        let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("ok"))]));
+        let mut args = vec!["--model", "zen-free", "-p", "hi", "--mode", "json"];
+        if trust_mode == Some(false) {
+            args.push("--approve");
+        }
+        if trust_mode == Some(true) {
+            box_.approve_loopback_net(serde_json::json!({}));
+        } else {
+            // run_env writes a trusted store when none exists; pre-write an
+            // untrusted one so the run starts with only loopback allowed.
+            let project = std::fs::canonicalize(box_.project()).expect("canonical project");
+            let grants = serde_json::json!({
+                "version": 1,
+                "projects": {
+                    project.to_string_lossy(): { "net_patterns": ["127.0.0.1"] }
+                }
+            });
+            std::fs::create_dir_all(box_.state_dir()).expect("mkdir state");
+            std::fs::write(
+                box_.state_dir().join("grants.json"),
+                serde_json::to_vec_pretty(&grants).expect("grants json"),
+            )
+            .expect("write grants");
+        }
+        if let Some(default_mode) = default_mode {
+            let config = box_.state_dir().join("config.toml");
+            std::fs::create_dir_all(config.parent().expect("config dir")).expect("mkdir config");
+            std::fs::write(
+                &config,
+                format!("[trust]\ndefault_project = \"{default_mode}\"\n"),
+            )
+            .expect("config");
+        }
+        let grants = box_.state_dir().join("grants.json");
+        let before = std::fs::read(&grants).ok();
+        let output = box_.run_env(
+            Some(&mock),
+            &args,
+            &[("LCA_SPAWN_MARKER", spawn_marker.to_str().expect("utf8"))],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{name}: out={} err={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let body = mock.bodies().join("\n");
+        assert_eq!(
+            body.contains("RULE-716"),
+            want,
+            "{name}: AGENTS.md visibility"
+        );
+        assert_eq!(
+            body.contains("skill716"),
+            want,
+            "{name}: skill visibility in request"
+        );
+        assert_eq!(
+            spawn_marker.exists(),
+            want,
+            "{name}: project mcp.json server spawned"
+        );
+        if trust_mode == Some(false) {
+            assert_eq!(
+                std::fs::read(&grants).ok(),
+                before,
+                "an --approve run that approves nothing leaves grants.json unchanged"
+            );
+        }
+    }
+}
+
+// Verifies: gh #716 - `--no-approve` withholds the project's files even when
+// stored trust exists.
+#[cfg(unix)]
+#[test]
+fn no_approve_withholds_project_files_despite_stored_trust() {
+    let runtime = rt();
+    let box_ = sandbox("716-no-approve");
+    let spawn_marker = write_716_fixture(&box_);
+    box_.approve_loopback_net(serde_json::json!({}));
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("ok"))]));
+    let output = box_.run_env(
+        Some(&mock),
+        &[
+            "--model",
+            "zen-free",
+            "--no-approve",
+            "-p",
+            "hi",
+            "--mode",
+            "json",
+        ],
+        &[("LCA_SPAWN_MARKER", spawn_marker.to_str().expect("utf8"))],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let body = mock.bodies().join("\n");
+    assert!(!body.contains("RULE-716"), "no AGENTS.md: {body}");
+    assert!(!body.contains("skill716"), "no skill: {body}");
+    assert!(!spawn_marker.exists(), "no project MCP server spawn");
+}

@@ -229,6 +229,17 @@ deny. If you have used `--yolo` before this version, look through `/grants`:
 every command it ran is listed there, each now limited to its exact text, and
 you can remove them.
 
+## Session trust loads the same project files as stored trust (gh #716)
+
+`--approve`, `trust.default_project = "always"` and the interface's
+"Trust this project (this session only)" produce the same live trust as a
+stored grant: every project-file loader (configuration, `AGENTS.md`, skills,
+prompts, themes, `mcp.json`, project extensions, proposals) asks the general
+question, and the session answer writes nothing to `grants.json`. `--no-approve`
+withholds stored trust everywhere, including every `lca acp` session, whose SDK
+session shares the host's one grant store. Only the startup trust rule asks
+whether `grants.json` itself holds the trust.
+
 ## A project has one trust state (gh #630)
 
 Trust used to be four overlapping fields: the `trusted` flag in

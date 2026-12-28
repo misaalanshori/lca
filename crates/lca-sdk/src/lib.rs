@@ -367,6 +367,16 @@ impl Session {
         self.events.subscribe()
     }
 
+    /// Use the host's grant store instead of the one opened from the data directory (gh #716).
+    ///
+    /// A host that changed its store for this run - session trust, a refusal, a host allowed for one
+    /// run - must pass it here, or the turn asks a store that knows nothing of it. Call it before the
+    /// first turn.
+    pub fn with_grants(mut self, grants: Arc<std::sync::Mutex<GrantStore>>) -> Self {
+        self.grants = grants;
+        self
+    }
+
     /// Attach an extension registry (gh #309): the dispatch table the turn's
     /// tool calls, hooks, and context transforms run through. Registering
     /// here replaces whatever was set before, so it is meant for setup.

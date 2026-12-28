@@ -75,7 +75,7 @@ pub(super) fn open(
     // project-file gate sees them.
     let trust_default = crate::trust_default_fallback();
     crate::apply_startup_trust(&mut lock(&grants), cwd, flags, &trust_default);
-    let trusted = lock(&grants).is_trusted(cwd);
+    let trusted = lock(&grants).is_trusted_here(cwd);
     let config = crate::load_config_flags(cwd, &lock(&grants), false, yolo, flags)?;
     // Today's update check, if enabled and due: stamped, then spawned - the
     // startup path never waits on it (FR-CFG-6), and the status line picks

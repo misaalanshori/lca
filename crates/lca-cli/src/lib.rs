@@ -91,15 +91,12 @@ pub use rpc::rpc;
 /// untrusted, which is the safe direction: the project's `mcp.json` stays
 /// inert rather than silently participating.
 pub(crate) fn mcp_cli_trust(cwd: &std::path::Path, approve: bool, no_approve: bool) -> bool {
-    if no_approve {
-        return false;
-    }
-    if approve {
-        return true;
-    }
-    lca_permissions::GrantStore::open(&data_dir().join("grants.json"))
-        .map(|store| store.is_trusted(cwd))
-        .unwrap_or(false)
+    let flags = CliFlags {
+        approve,
+        no_approve,
+        ..CliFlags::default()
+    };
+    trust::run_trusts(cwd, &flags)
 }
 
 /// The `/login` picker flow (ADR-0033, `api-key-login-plan.md` D1): the

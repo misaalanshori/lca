@@ -82,7 +82,7 @@ fn revoking_trust_revokes_every_layer() {
     );
     assert!(!store.is_trusted_here(&project));
     assert!(!store.is_trusted_for_session(&project));
-    assert!(!store.is_trusted(&project));
+    assert!(!store.is_trust_stored(&project));
 
     // The persisted layer, the same way round: a folder trusted earlier and
     // revoked now is untrusted, and stays untrusted after a reload (the flag is
@@ -136,7 +136,7 @@ fn a_session_distrust_outranks_a_session_trust() {
         ProjectTrust::SessionDistrusted
     );
     assert!(
-        !store.is_trusted(&project),
+        !store.is_trust_stored(&project),
         "the persisted flag is still on disk, but this run does not act on it"
     );
 
@@ -182,7 +182,7 @@ fn forced_untrusted_overrides_without_erasing_the_projects_own_state() {
     store.set_force_untrusted(true);
     assert_eq!(store.project_trust(&project), ProjectTrust::Untrusted);
     assert!(!store.is_trusted_here(&project));
-    assert!(!store.is_trusted(&project));
+    assert!(!store.is_trust_stored(&project));
 
     store.set_force_untrusted(false);
     assert_eq!(

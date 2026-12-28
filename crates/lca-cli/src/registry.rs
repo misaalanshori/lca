@@ -106,7 +106,7 @@ pub(crate) fn assemble(
     // notice (invalid entries never block the valid ones). Built
     // before the provider takes the prompt handle below.
     let data = crate::data_dir();
-    let trusted = crate::lock(grants).is_trusted(cwd);
+    let trusted = crate::lock(grants).is_trusted_here(cwd);
     // gh #418 Phase E (gh #266): enablement is a question asked **before**
     // anything connects, not after. Both answers are per-run facts: the
     // persisted record (`/mcp disable`, `lca ext disable mcp`) and the
