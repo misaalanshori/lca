@@ -226,6 +226,8 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- A new release appears only when all its files are there, and every published
+  binary has been rebuilt elsewhere and compared (gh #747).
 - A failed commit no longer cancels the unstable release of the commit before
   it (gh #748).
 - `lca update` updates the program you run: in its own folder and on its

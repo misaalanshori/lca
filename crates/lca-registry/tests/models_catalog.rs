@@ -232,15 +232,16 @@ fn a_row_without_rates_still_reports_its_limit() {
 }
 
 // ---------------------------------------------------------------------------
-// gh #260 fix-up: NFR-17's reproducible double build
+// gh #260 fix-up: NFR-17's reproducible build
 // ---------------------------------------------------------------------------
 //
-// The pipeline's double build (`.github/workflows/publish.yml`) runs two
-// independent `CARGO_TARGET_DIR`s on one fresh checkout and compares the two
-// binary hashes. Before this fix both builds missed the cache and both
-// fetched models.dev across a network boundary, so an upstream or CDN
-// difference between the two responses changed a compressed blob inside the
-// binary and failed the gate for a reason unrelated to the commit.
+// The pipeline's reproducible rebuild (`scripts/release-rebuild.sh`, run by
+// `.github/workflows/publish.yml` for every target) builds the same commit
+// again in another folder with another cargo home and compares the two binary
+// hashes. Before this fix both builds missed the cache and both fetched
+// models.dev across a network boundary, so an upstream or CDN difference
+// between the two responses changed a compressed blob inside the binary and
+// failed the gate for a reason unrelated to the commit.
 //
 // Two mechanisms make it deterministic, and these rows pin both of them.
 // They drive the exact functions `build.rs` runs, rather than a copy of the
@@ -350,9 +351,8 @@ fn a_ci_build_chooses_the_stub_and_never_the_network() {
 // Verifies: gh #260 fix-up (NFR-17) - the cache lives where the build is.
 //
 // The defect this row was written for: `build.rs` hard-coded
-// `<workspace>/target`, so a build that set `CARGO_TARGET_DIR` (the release
-// job's `target/repro-a` / `target/repro-b`, or any `--target-dir` user)
-// never found its own cache and refetched every time.
+// `<workspace>/target`, so a build that set `CARGO_TARGET_DIR` (a rebuild or
+// any `--target-dir` user) never found its own cache and refetched every time.
 #[test]
 fn the_cache_follows_the_target_dir() {
     use build_support::{CACHE_FILE, cache_path};

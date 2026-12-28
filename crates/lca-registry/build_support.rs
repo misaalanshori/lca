@@ -54,10 +54,11 @@ pub fn flag(value: Option<&OsStr>) -> bool {
 /// Whether this build is running in CI.
 ///
 /// A CI or release build must never fetch the catalog. The pipeline's
-/// reproducible double build (NFR-17, `.github/workflows/publish.yml`) runs
-/// two independent `CARGO_TARGET_DIR`s on one fresh checkout and compares the
-/// two binary hashes; if each build fetched `models.dev` over the network,
-/// any upstream or CDN difference between the two fetches would change a
+/// reproducible rebuild (NFR-17, `scripts/release-rebuild.sh`, run by
+/// `.github/workflows/publish.yml` for every target) builds the same commit
+/// again in another folder with another cargo home and compares the two
+/// binary hashes; if either build fetched `models.dev` over the network, any
+/// upstream or CDN difference between the two fetches would change a
 /// compressed blob inside a 24 MB binary and fail the gate for a reason that
 /// has nothing to do with the commit.
 #[must_use]
@@ -69,8 +70,7 @@ pub fn in_ci(ci: Option<&OsStr>, github_actions: Option<&OsStr>) -> bool {
 ///
 /// `CARGO_TARGET_DIR` when it is set, else `<workspace>/target`. A relative
 /// `CARGO_TARGET_DIR` resolves against the workspace root, which is where
-/// cargo is invoked from in this repository and in the pipeline (its value is
-/// literally `target/repro-a` there).
+/// cargo is invoked from in this repository and in the pipeline.
 ///
 /// This follows the variable rather than hard-coding `<workspace>/target`
 /// because a build that sets `CARGO_TARGET_DIR` puts all of its state
@@ -128,8 +128,8 @@ pub struct ChooseInput {
 ///   when a usable cache is sitting right there. A cached artifact is
 ///   per-checkout state; a fresh CI checkout has none, so a rule that trusted
 ///   it would behave differently on the pipeline than on a developer's
-///   machine. Making CI *deterministically* the stub is what makes the two
-///   halves of the double build identical.
+///   machine. Making CI *deterministically* the stub is what makes both
+///   builds identical.
 /// * `refresh` never reaches the network in CI, because the CI arm returns
 ///   before `refresh` is read.
 #[must_use]

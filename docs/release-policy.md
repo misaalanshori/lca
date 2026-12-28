@@ -66,9 +66,19 @@ Annotation, 2026-12-28 (gh #749), on extension versions: a version tag is writte
 
 ## Tag checklist
 
-`release-targets-check` (gate 8) runs on the commit that will be tagged, before
-the tag exists; tags are created once and never moved. The release smoke runs
-against the built artifacts, not against `main`.
+**How to release `vX.Y.Z`** (gh #747). The workflow creates the release. Never create it by hand: that would make it the latest before its files exist.
+
+1. On `main`: set `version` under `[workspace.package]` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, rename `[Unreleased]` in `CHANGELOG.md` to `[X.Y.Z] - <date>`, and write the text of the release page in `docs/releases/vX.Y.Z.md`. Push and wait until `ci` is green.
+2. Rehearse: `gh workflow run publish.yml --ref main -f dry-run=true`. It builds and rebuilds all six binaries and the extension images, and publishes nothing. It takes about 45 minutes and has to be green.
+3. Take the binaries from the rehearsal (`gh run download <run id> -p 'binaries-*'`) and do the manual release gate below with them.
+4. `bash scripts/release-check.sh plan vX.Y.Z` has to pass.
+5. `git tag -a vX.Y.Z -m "lca X.Y.Z"`, then `git push origin vX.Y.Z`. That starts `publish.yml`.
+6. If the ABI line moved, or an extension that `publish-extensions.yml` lists has a new version: `gh workflow run publish-extensions.yml -f release-tag=vX.Y.Z`.
+7. When `publish.yml` is green, the release is public, complete and the latest. Check with `lca update` on one machine.
+
+**If a job fails, nothing is public** and the previous release stays the latest. For a network or runner problem: `gh run rerun <run id> --failed`. For a fault in the code: fix it on `main` and start again with the next patch version. The unused tag stays where it is and gets no release.
+
+A pull request that changes `publish.yml` is merged after a dry run on its branch.
 
 Compare the table in `extensions/anthropic/src/models.rs` with Anthropic's
 model deprecations page.
@@ -134,7 +144,7 @@ Each artifact ships with a SHA-256 checksum. The checksum file for the whole rel
 
 ## Reproducibility
 
-A tagged commit produces byte-identical binaries for a given target. This is a requirement, not an aspiration, and the pipeline checks it by building twice and comparing.
+A tagged commit produces byte-identical binaries for a given target. This is a requirement. `publish.yml` builds every target a second time, in another folder with another cargo home, and refuses to publish a file that differs. Anyone can repeat it: `git checkout vX.Y.Z && bash scripts/release-build.sh <target> out`, with the tool versions named in `publish.yml`, then compare with `artifacts.sha256`.
 
 What this needs: a pinned Rust toolchain in `rust-toolchain.toml`, a committed `Cargo.lock`, no build-time timestamps, no embedded absolute paths, and a pinned Wasmtime version.
 
@@ -151,6 +161,8 @@ A new dependency needs a written justification in the pull request: what it does
 The dependency count is a tracked number. A release that adds five dependencies without adding a feature is a signal worth discussing.
 
 Dependency updates land in their own pull requests, not bundled with feature work, so a regression can be bisected to a single change.
+
+Actions from outside GitHub are pinned to a full commit id with the version in a comment. Dependabot proposes updates weekly. A test fails when a pin is missing.
 
 ## Gate list
 

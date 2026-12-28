@@ -11,12 +11,14 @@ name: publish
 # here instead of in scripts/publish-oci.sh run by hand.
 
 on:
-  release:
-    types: [published]
-  # By hand: gh workflow run publish.yml --ref vX.Y.Z (gh #746). The run has to be
-  # on the tag, because the attestation records the commit of the run.
+  push:
+    tags: ["v[0-9]*"]     # v0.8.0 and v0.8.0-rc.1
   workflow_dispatch:
     inputs:
+      dry-run:
+        description: Build and check everything, publish nothing
+        type: boolean
+        default: false
       replace:
         description: Replace the files of a release that is already public
         type: boolean
@@ -40,47 +42,27 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v4
-      - name: This run may publish this tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPLACE: ${{ inputs.replace }}
-        run: bash scripts/release-check.sh ci
-  publish:
-    needs: check
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      packages: write
+    outputs:
+      newest: ${{ steps.check.outputs.newest }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # Full history and tags: the regression-backfill check needs the
-          # previous release tag to diff tests/regressions/.
-          fetch-depth: 0
-      - name: Check the regression backfill
+          fetch-depth: 0   # the regression backfill needs the previous tag
+      - id: check
+        name: This run may publish this tag
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          prev=$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)
-          if [ -z "$prev" ]; then
-            echo "no previous tag; first release, nothing to check"
-            exit 0
-          fi
-          fixed=$(git diff "$prev..$RELEASE_TAG" -- CHANGELOG.md | grep -c '^+.*### Fixed' || true)
-          if [ "$fixed" -eq 0 ]; then
-            echo "no '### Fixed' changelog section in this release"
-            exit 0
-          fi
-          changed=$(git diff --name-only "$prev..$RELEASE_TAG" -- tests/regressions/)
-          if [ -z "$changed" ]; then
-            echo "::error::the release changelog has a '### Fixed' section but tests/regressions/ gained no file since $prev (docs/testing-plan.md section 7, NFR-24)"
-            exit 1
-          fi
-          echo "regression backfill present:"
-          echo "$changed"
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          REPLACE: ${{ inputs.replace }}
+        run: bash scripts/release-check.sh ci
+  publish:
+    needs: [check, artifacts]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
       - name: Install the pinned toolchain
         run: |
           rustup set profile minimal
@@ -104,7 +86,6 @@ jobs:
       - name: Pack the HTTPS-archive asset (ADR-0010's zip)
         run: |
           abi=$(python3 -c "import sys;v=dict(l.split(' = ') for l in open(sys.argv[1]) if ' = ' in l)['abi'];print(v.strip().strip('\"'))" extensions/skills/extension.toml)
-          echo "SKILLS_ABI=$abi" >> "$GITHUB_ENV"
           python3 - "$abi" <<'PY'
           import sys, zipfile
           abi = sys.argv[1]
@@ -113,22 +94,23 @@ jobs:
                                  ("target/wasm32-wasip2/release/skills.wasm", "component.wasm")):
                   z.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), open(path, "rb").read())
           PY
-      - name: Upload the archive to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          gh release upload "${RELEASE_TAG}" "skills-abi-${SKILLS_ABI}.zip" --clobber
+      - name: Hand the archive to the release job
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-skills
+          path: skills-abi-*.zip
+          if-no-files-found: error
       - name: Publish the OCI artifacts (version, abi line, latest)
-        if: ${{ inputs.replace != true }}
+        if: ${{ inputs.replace != true && inputs.dry-run != true }}
         env:
           GH_TOKEN: ${{ github.token }}
           LCA_OCI_USER: ${{ github.actor }}
+          NEWEST: ${{ needs.check.outputs.newest }}
         run: bash scripts/publish-extensions.sh push $EXTENSIONS
       # Has no effect: GitHub offers no call for this and answers 404.
       # catalog-check.py is what notices a private package (gh #745).
       - name: Ensure the packages are public
-        if: ${{ inputs.replace != true }}
+        if: ${{ inputs.replace != true && inputs.dry-run != true }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -207,7 +189,7 @@ jobs:
           installed=$(clang-19 -dumpversion)
           echo "clang-19 $installed"
           dpkg --compare-versions "$installed" ge 19.1.7
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         if: runner.os == 'Linux'
         with:
           # Pinned to the local receipt's versions: xwin's SDK snapshot
@@ -215,42 +197,19 @@ jobs:
           # disagrees with clang-19 over __prefetch (wasmtime-fiber's
           # windows.c) - 0.23.1's snapshot compiles it.
           tool: cargo-zigbuild@0.23.4,cargo-xwin@0.23.1
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: runner.os == 'Linux'
         with:
           version: "0.16.0"
 
-      # Verifies: NFR-17's reproducible double build (a tagged commit
-      # reproduces byte for byte, or the published checksums are a
-      # lie) - on the linux leg, where the musl target builds twice
-      # without a cache between them.
-      - name: Reproducible double build (linux x86_64 musl)
-        if: matrix.name == 'linux'
-        run: |
-          set -euo pipefail
-          common="--remap-path-prefix=$PWD=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
-          CARGO_TARGET_DIR=target/repro-a \
-            RUSTFLAGS="$common --remap-path-prefix=$PWD/target/repro-a=/out" \
-            cargo zigbuild --release --target x86_64-unknown-linux-musl -p lca-cli
-          CARGO_TARGET_DIR=target/repro-b \
-            RUSTFLAGS="$common --remap-path-prefix=$PWD/target/repro-b=/out" \
-            cargo zigbuild --release --target x86_64-unknown-linux-musl -p lca-cli
-          a=target/repro-a/x86_64-unknown-linux-musl/release/lca
-          b=target/repro-b/x86_64-unknown-linux-musl/release/lca
-          sha_a=$(sha256sum "$a" | cut -d" " -f1)
-          sha_b=$(sha256sum "$b" | cut -d" " -f1)
-          echo "$sha_a vs $sha_b"
-          test "$sha_a" = "$sha_b"
-
       # Verifies: NFR-8 (the two linux musl targets), NFR-9 (the two
       # macOS targets, built natively on macOS), NFR-10 (the two
-      # Windows MSVC targets): all six artifacts come out of this
-      # matrix (docs/platform-notes.md names each pair).
-      - name: Build the assigned targets
+      # Windows MSVC targets) and NFR-17: every published binary is built a
+      # second time in another folder and has to come out identical.
+      - name: Build the assigned targets, then build them again elsewhere
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
           if [[ "${{ matrix.name }}" == "windows" ]]; then
             # ring's aarch64-Windows path forces plain gcc-mode clang
             # (its own FIXME) while cargo-xwin supplies MSVC-style flags;
@@ -264,24 +223,17 @@ jobs:
             export CC_aarch64_pc_windows_msvc=clang
           fi
           for target in ${{ matrix.targets }}; do
-            if [[ "$target" == *musl ]]; then
-              cargo zigbuild --release --target "$target" -p lca-cli
-              cp "target/$target/release/lca" "dist/lca-$target"
-            elif [[ "$target" == *windows-msvc ]]; then
-              cargo xwin build --release --target "$target" -p lca-cli
-              cp "target/$target/release/lca.exe" "dist/lca-$target.exe"
-            else
-              cargo build --release --target "$target" -p lca-cli
-              cp "target/$target/release/lca" "dist/lca-$target"
-            fi
-          done
-          # Cycle-3 §8: assert the binary exists before packaging. A bare
-          # `cargo build --release` once built the root regression package
-          # and produced no `lca`, and the failure surfaced only at `cp`.
-          for artifact in dist/lca-*; do
-            test -s "$artifact" || { echo "missing or empty binary: $artifact"; exit 1; }
+            bash scripts/release-build.sh "$target" dist
+            bash scripts/release-rebuild.sh "$target" dist
           done
           ls -l dist
+      - name: Keep two builds that differ
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: differs-${{ matrix.name }}
+          path: differs/
+          if-no-files-found: ignore
 
       - name: Upload this leg's artifacts
         uses: actions/upload-artifact@v4
@@ -291,7 +243,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [artifacts, check, publish]
+    needs: [check, artifacts, publish]
+    if: ${{ inputs.dry-run != true }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -304,6 +257,16 @@ jobs:
           pattern: binaries-*
           merge-multiple: true
           path: dist
+      - name: The set is complete
+        run: |
+          set -euo pipefail
+          for file in \
+            lca-x86_64-unknown-linux-musl lca-aarch64-unknown-linux-musl \
+            lca-x86_64-apple-darwin lca-aarch64-apple-darwin \
+            lca-x86_64-pc-windows-msvc.exe lca-aarch64-pc-windows-msvc.exe; do
+            test -s "dist/$file" || { echo "::error::$file is missing"; exit 1; }
+          done
+          ls dist/skills-abi-*.zip
       - name: Checksums
         run: |
           cd dist && sha256sum * > artifacts.sha256 && cat artifacts.sha256
@@ -317,19 +280,28 @@ jobs:
         run: python3 scripts/catalog-check.py extensions/catalog-next.toml --host "${GITHUB_REF_NAME#v}"
       - name: The tag has not moved
         run: bash scripts/release-check.sh tag
-      - name: Attach everything to the release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
           REPLACE: ${{ inputs.replace }}
+          NEWEST: ${{ needs.check.outputs.newest }}
         run: |
           set -euo pipefail
-          gh release upload "$RELEASE_TAG" dist/* --clobber
           if [ "$REPLACE" = true ]; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
             {
               gh release view "$RELEASE_TAG" --json body --jq .body
               printf '\nFiles replaced on %s, built from the tag at commit `%s` ([run %s](%s/%s/actions/runs/%s)).\n' \
                 "$(date -u +%F)" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             } > notes.md
             gh release edit "$RELEASE_TAG" --notes-file notes.md
+          else
+            abi=$(sed -n 's/^pub const ABI_VERSION: &str = "\(.*\)";$/\1/p' crates/lca-ext-abi/src/lib.rs)
+            prerelease=()
+            case "$RELEASE_TAG" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$RELEASE_TAG" dist/* --verify-tag \
+              --title "lca ${RELEASE_TAG#v} (abi $abi)" \
+              --notes-file "docs/releases/$RELEASE_TAG.md" \
+              --latest="$NEWEST" "${prerelease[@]}"
           fi

@@ -25,14 +25,14 @@
 //!
 //! ## Why the CI arm exists (NFR-17)
 //!
-//! `.github/workflows/publish.yml`'s reproducible double build runs two
-//! independent `CARGO_TARGET_DIR`s (`target/repro-a`, `target/repro-b`) on one
-//! fresh checkout and compares the two binary hashes. Neither sees a cache, so
-//! without this arm both would fetch `models.dev` across a network boundary,
-//! and any upstream or CDN difference between the two responses would change a
-//! compressed blob inside the binary - failing the gate for a reason that has
-//! nothing to do with the commit. Under CI the catalog is therefore the stub,
-//! deterministically.
+//! `scripts/release-rebuild.sh` (run by `.github/workflows/publish.yml` for
+//! every release target) builds the same commit again in another folder with
+//! another cargo home and compares the two binary hashes. The second build
+//! starts cold, so without this arm either build could fetch `models.dev`
+//! across a network boundary, and any upstream or CDN difference between the
+//! two responses would change a compressed blob inside the binary - failing
+//! the gate for a reason that has nothing to do with the commit. Under CI the
+//! catalog is therefore the stub, deterministically.
 //!
 //! `LCA_MODELS_CATALOG=<path>` remains the way a release that wants the full
 //! catalog gets it: pinned input, same bytes both times. The file may be the

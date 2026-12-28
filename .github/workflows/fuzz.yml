@@ -35,7 +35,7 @@ jobs:
         run: |
           rustup toolchain install nightly --profile minimal
           rustup component add rust-src --toolchain nightly
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-fuzz
       # Verifies: the testing plan's fuzz schedule (section 13): every

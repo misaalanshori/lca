@@ -1,0 +1,11 @@
+# Proposes new versions of the GitHub Actions in .github/workflows (gh #747).
+# Rust crates are left out: docs/release-policy.md asks for a written reason
+# and one pull request for each of them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

@@ -232,11 +232,11 @@ jobs:
           installed=$(clang-19 -dumpversion)
           echo "clang-19 $installed"
           dpkg --compare-versions "$installed" ge 19.1.7
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         if: runner.os == 'Linux'
         with:
           tool: cargo-zigbuild@0.23.4,cargo-xwin@0.23.1
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: runner.os == 'Linux'
         with:
           version: "0.16.0"
@@ -244,7 +244,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist
           if [[ "${{ matrix.name }}" == "windows" ]]; then
             # Same shim arrangement publish.yml needs (docs/platform-notes.md).
             sudo mkdir -p /opt/cc-shim
@@ -254,19 +253,7 @@ jobs:
             export CC_aarch64_pc_windows_msvc=clang
           fi
           for target in ${{ matrix.targets }}; do
-            if [[ "$target" == *musl ]]; then
-              cargo zigbuild --release --target "$target" -p lca-cli --features debug-trace
-              cp "target/$target/release/lca" "dist/lca-$target"
-            elif [[ "$target" == *windows-msvc ]]; then
-              cargo xwin build --release --target "$target" -p lca-cli --features debug-trace
-              cp "target/$target/release/lca.exe" "dist/lca-$target.exe"
-            else
-              cargo build --release --target "$target" -p lca-cli --features debug-trace
-              cp "target/$target/release/lca" "dist/lca-$target"
-            fi
-          done
-          for artifact in dist/lca-*; do
-            test -s "$artifact" || { echo "missing or empty binary: $artifact"; exit 1; }
+            bash scripts/release-build.sh "$target" dist --features debug-trace
           done
           ls -l dist
       - name: Upload this leg's artifacts

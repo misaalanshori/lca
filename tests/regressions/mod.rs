@@ -445,3 +445,7 @@ mod version_tags_do_not_move_749;
 // Gh #748: a run that ships nothing cannot cancel an unstable release.
 #[path = "748-unstable-is-not-cancelled.rs"]
 mod unstable_is_not_cancelled_748;
+
+// Gh #747: a release is public only when it is complete, and its binaries are the checked ones.
+#[path = "747-release-pipeline.rs"]
+mod release_pipeline_747;

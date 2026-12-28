@@ -59,10 +59,10 @@ jobs:
         run: |
           rustup set profile minimal
           rustup component add clippy
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: clippy (warnings denied)
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: docs (warnings denied)
@@ -157,10 +157,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
         run: rustup set profile minimal
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: clippy and docs (once per OS, warnings denied)
         # The plan keeps clippy and doc per-OS (they compile cfg-gated code);
         # running them on the `core` group of each OS gives Linux and macOS
@@ -286,10 +286,10 @@ jobs:
       # in all three test jobs.
       - name: rustfmt
         run: cargo fmt --check
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Verifies: NFR-4 (instantiation), NFR-5 (hook overhead against a
       # release wasmtime), NFR-29 (epoch interruption) - and NFR-30's
       # advisory predecessor lives in the deny step below (required
@@ -314,7 +314,7 @@ jobs:
       # The binary runs on the runner (not the action's docker image,
       # whose rustup default host flipped to musl and stopped resolving
       # the pinned toolchain (infra change under CI, not a code change).
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-deny
       - name: cargo-deny
@@ -383,7 +383,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the pinned toolchain
         run: rustup set profile minimal
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target\nfuzz -> fuzz/target"
       - name: Every fuzz target compiles
@@ -408,7 +408,7 @@ jobs:
         run: |
           rustup set profile minimal
           rustup target add wasm32-wasip2
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target"
       # Gh #192: the js-host guest compiles QuickJS C against the pinned WASI
@@ -429,7 +429,7 @@ jobs:
       # row that skipped and reported success. It stays in this job instead of
       # `test-split`'s `engines` group for the same reason - there, the artifact
       # is absent and the rows skip by name, which is honest but tests nothing.
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest
       - name: A bundled extension's WASM build answers like its native twin
@@ -532,11 +532,11 @@ jobs:
           echo "clang-19 $installed"
           dpkg --compare-versions "$installed" ge 19.1.7
           echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         if: runner.os == 'Linux'
         with:
           tool: cargo-xwin@0.23.1
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: runner.os == 'Linux'
         with:
           version: "0.16.0"
@@ -551,7 +551,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup set profile minimal
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the release binary
         run: cargo build --release -p lca-cli
       - name: Measure against the Phase 0 thresholds
