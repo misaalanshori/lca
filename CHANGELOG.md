@@ -215,6 +215,9 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Changed
+- The `/settings` row "Cache warming" is gone: it never did anything. A config
+  that sets `cache.warming = "idle"` still loads and says so at start-up
+  (gh #752).
 - Extension versions are now real pins: a published version never changes, and
   twelve first-party extensions have new versions (gh #749).
 - **A server's `Retry-After` longer than `provider.retry_max_delay_ms` now ends

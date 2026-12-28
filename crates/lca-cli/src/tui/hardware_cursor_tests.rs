@@ -294,24 +294,19 @@ fn settings_offers_the_key_with_pis_wording() {
         "the product's own copy never names the project it was ported from: {description}"
     );
 
-    // The inventory a `/settings` open builds: `settings_rows` needs a whole
-    // `Ui`, so the row list is read through the same `setting_meta`/row table
-    // by the assertion below. The *key* is in the row list is what matters, so
-    // it is read from the source table rather than half-building a `Ui`.
-    let source =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tui/display.rs"))
-            .expect("read display.rs");
-    let row_at = source
-        .find("\"ui.show_hardware_cursor\",")
+    // The inventory a `/settings` open builds: the row is read from the data
+    // table, so it names its section and first cycle value without a `Ui`.
+    let (section, _, values) = crate::tui::settings_inventory::SETTINGS_ROWS
+        .iter()
+        .find(|(_, key, _)| *key == "ui.show_hardware_cursor")
         .expect("the key is offered as a settings row");
-    let around = &source[row_at.saturating_sub(400)..row_at];
-    assert!(
-        around.contains("\"Display & Appearance\""),
-        "it sits in the display group (pi puts it there): {around}"
+    assert_eq!(
+        *section, "Display & Appearance",
+        "it sits in the display group (pi puts it there)"
     );
-    assert!(
-        source[row_at..]
-            .starts_with("\"ui.show_hardware_cursor\",\n                &[\"false\", \"true\"],"),
+    assert_eq!(
+        values.first().copied(),
+        Some("false"),
         "and it cycles off then on, so the default is the cycle's starting point"
     );
 }

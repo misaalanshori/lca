@@ -1,19 +1,16 @@
 package lca:ext@0.7.0;
 
-/// The `hooks-cache` world: `cache_warming_decision` (gh #45, pi's
-/// event). The host plants prompt-cache breakpoints on
-/// Anthropic-family requests only while at least one extension
-/// declares this world; every declaration votes, and any `false`
-/// skips the breakpoints for that request. No declaration, no
-/// breakpoints: request bytes are exactly what they were before
-/// this world existed. Opt-in by declaring it in the manifest.
+/// The `hooks-cache` world: a vote on refreshing an idle prompt cache (gh #45).
+/// **Not called yet** (gh #752): LCA does not refresh idle caches, so no host
+/// of the 0.7 line asks. Declaring the world is allowed and changes nothing.
+/// Cache breakpoints are planted without a vote.
 world hooks-cache {
   import lca:host/log@0.7.0;
   export hook-cache-warming;
 }
 
 interface hook-cache-warming {
-  /// Whether to plant cache breakpoints on this request.
+  /// Whether the idle cache may be refreshed.
   record cache-decision {
     warm: bool,
   }

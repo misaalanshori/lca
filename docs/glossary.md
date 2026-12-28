@@ -106,7 +106,7 @@ Terms as used across this document set specifically. Several of these have a bro
 
 **Theme role.** One named entry in the palette (`Role`, `crates/lca-ui/src/theme/mod.rs`): pi's `ThemeColor`/`ThemeBg` tokens - including the background roles and the nine `syntax*` classes - fifty-six in all, each a color in every built-in palette and overridable from a custom theme file. Two accessors: `theme.role(r)` paints the foreground and `theme.bg(r)` the background, and both reset only the channel they opened (`ESC[39m` / `ESC[49m`). A role is data, never a literal in a renderer; the cycle-9 audit (role to where it is used to pi's own usage) is in the cycle report.
 
-**Usage (record).** A `usage` session record: model-attributed usage outside any assistant message (cache warms, compaction calls, reported nested work). Accounting, never model content. See `docs/session-log-format.md`.
+**Usage (record).** A `usage` session record: model-attributed usage outside any assistant message (compaction calls, reported nested work). Accounting, never model content. See `docs/session-log-format.md`.
 
 **Turn.** One round of the agent loop: a user or system input, a model's response, any tool calls that response triggers and their results, repeated until the model stops without requesting a tool. Not the same as a single model API call; a turn with three sequential tool calls involves four calls to the provider.
 

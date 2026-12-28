@@ -293,7 +293,7 @@ fix. The vocabulary is:
 | `hooks-stream-guard` | live mid-stream rule interception (gh #194) |
 | `hooks-settle` | append entries and continue once before settling |
 | `hooks-compaction` | veto compaction, observe its failure |
-| `hooks-cache` | vote on prompt-cache warming |
+| `hooks-cache` | reserved for a vote on refreshing an idle prompt cache; **not called yet** |
 | `hooks-trust` | vote on project trust |
 | `provider` | models, streamed completions, account identity |
 | `compaction` | replace a record range with a summary |
@@ -1046,8 +1046,8 @@ stream closes (observation never steers a live stream);
 `hooks-settle` (`turn_end`, then `agent_before_settle`) may append
 context entries and continue exactly one more provider request per
 turn; `hooks-compaction` vetoes a compaction with its reason and
-observes failures; `hooks-cache` votes on prompt-cache warming
-(any decline skips it); `hooks-trust` votes yes/no/undecided on
+observes failures; `hooks-cache` is reserved and is not called yet (gh #752):
+declaring it changes nothing; `hooks-trust` votes yes/no/undecided on
 project trust before the operator is asked. A broken hook is skipped
 with a warning, never a silent veto — except `pre-tool-use`, whose
 deny is the verdict. The `context` and `context_with_system` points

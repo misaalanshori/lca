@@ -78,8 +78,6 @@ fn a_description_states_cost_and_alternative_where_it_matters() {
         yolo.contains("yolo") && yolo.contains("deny rules still deny"),
         "{yolo}"
     );
-    let warm = setting_meta_with("cache.warming", &default).1;
-    assert!(warm.contains("tokens"), "{warm}");
     let update = setting_meta_with("update.check", &default).1;
     assert!(update.contains("network request"), "{update}");
     let edit = setting_meta_with("tool.edit_requires_read", &default).1;

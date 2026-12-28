@@ -62,18 +62,15 @@ fn ambient_signals_default_off_and_are_reachable_from_settings() {
 
     // And the `/settings` row table actually offers both rows, cycling from
     // the off default, so they are reachable without hand-editing config.
-    let source =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tui/display.rs"))
-            .expect("read display.rs");
     for key in ["terminal.title_spinner", "terminal.notify_on_complete"] {
-        let needle = format!("\"{key}\",");
-        let at = source
-            .find(&needle)
+        let (_, _, values) = crate::tui::settings_inventory::SETTINGS_ROWS
+            .iter()
+            .find(|(_, candidate, _)| *candidate == key)
             .unwrap_or_else(|| panic!("{key} is offered as a settings row"));
-        let around = &source[at..at + 120];
-        assert!(
-            around.contains("&[\"false\", \"true\"]"),
-            "{key} cycles off then on: {around}"
+        assert_eq!(
+            values.first().copied(),
+            Some("false"),
+            "{key} cycles off then on"
         );
     }
 }

@@ -26,6 +26,8 @@ pub use cli_args::{
 /// `lca acp`: the Agent Client Protocol stdio server (gh #1).
 mod acp;
 pub use trust::{apply_startup_trust, load_config, load_config_flags, trust_default_fallback};
+mod settings_notes;
+pub use settings_notes::setting_without_effect;
 
 /// `lca auth ...`: pi's credential commands without the printers (gh
 /// #72, #38).

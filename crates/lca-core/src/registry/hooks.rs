@@ -375,7 +375,7 @@ impl ExtensionRegistry {
 
     /// `cache_warming_decision` votes (gh #45): every enabled
     /// `hooks-cache` extension votes; any `false` skips warming.
-    /// Errors warm (FR-EXT-3).
+    /// Errors warm (FR-EXT-3). Not called by the agent yet (gh #752).
     pub async fn cache_warm(&self, provider: &str, model: &str) -> bool {
         for handle in self
             .enabled()

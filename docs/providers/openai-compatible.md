@@ -153,7 +153,7 @@ reaches its host through the ad hoc `net` consent at login, as above.
 |---|---|---|
 | `image.vision` | `"true"` (takes image input) or `"false"`; absent means unknown and bytes pass through | The tool executor's image policy |
 | `image.resize` | `WIDTHxHEIGHT:BYTES` vendor-sourced profile | Image downscaling before send |
-| `prompt_cache` | `short=SEC,long=SEC` cache lifetimes | The cache-warming eligibility gate (gh #42, #64) |
+| `prompt_cache` | `short=SEC,long=SEC` cache lifetimes | Nothing yet (gh #752) |
 | `thinking_levels` | Comma-joined canonical reasoning levels; present-but-empty means the model does not reason | The `/thinking` picker (gh #242) |
 
 ## Cache behavior

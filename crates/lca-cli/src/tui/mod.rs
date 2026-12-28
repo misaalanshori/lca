@@ -71,6 +71,7 @@ mod runner;
 mod screen;
 mod session_control;
 mod session_hooks;
+mod settings_inventory;
 pub mod startup;
 pub mod tmux_doctor;
 
@@ -869,6 +870,9 @@ impl Ui {
         // something false. It is also the only place the token is rendered.
         if let Some(notice) = session_http.notice() {
             initial_head.push(notice);
+        }
+        if let Some(line) = crate::setting_without_effect(&config) {
+            initial_head.push(line.to_string());
         }
 
         let context_window = model_context_window(provider.as_ref(), &model_id);

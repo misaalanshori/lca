@@ -329,7 +329,7 @@ pub trait ExtensionDispatch: Send + Sync {
     }
 
     /// Cache-warming vote (`hooks-cache` world, gh #45). The
-    /// default warms.
+    /// default warms. Not called by the agent yet (gh #752).
     fn on_cache_warming_decision<'a>(
         &'a self,
         _provider: &'a str,

@@ -500,6 +500,9 @@ pub(crate) async fn setup(
             return Err(exit::USAGE);
         }
     };
+    if let Some(line) = crate::setting_without_effect(&config) {
+        eprintln!("warning: {line}");
+    }
     // Headless makes no request unless the option was switched on
     // (the config default is off); when it was, there is no status
     // line to report through, so stderr carries the notice.

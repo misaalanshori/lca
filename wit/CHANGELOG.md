@@ -36,6 +36,12 @@ entry below), gh #629 (below) adds a parameter to the `oauth` import, gh #645
 opened the line with a host-import addition, and gh #407 §4.8 (below) adds the
 dialog ladder's multi-line `editor` member.
 
+### gh #752: the comments of `hooks-cache` say that it is not called yet
+
+```
+gh #752: the comments of `hooks-cache` say that it is not called yet. No interface change.
+```
+
 ### gh #192 P3: `trust` on `tool`/`tool-catalog`/`command`/`hooks`, and `log` on `command`
 
 Four worlds gain the already-registered, always-granted `lca:host/trust@0.7.0`

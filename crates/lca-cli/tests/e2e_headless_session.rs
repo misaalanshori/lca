@@ -653,3 +653,47 @@ fn no_approve_withholds_project_files_despite_stored_trust() {
     assert!(!body.contains("skill716"), "no skill: {body}");
     assert!(!spawn_marker.exists(), "no project MCP server spawn");
 }
+
+// Verifies: gh #752 - a headless run with `cache.warming = "idle"` warns once
+// on standard error, and standard output carries only the answer.
+#[test]
+fn a_headless_run_warns_once_about_a_setting_without_effect() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![Reply::Sse(sse_text("answer"))]));
+    let box_ = sandbox("headless-cache-warming-warning");
+    let config = box_.state_dir().join("config.toml");
+    std::fs::create_dir_all(config.parent().expect("config dir")).expect("mkdir config");
+    std::fs::write(&config, "cache.warming = \"idle\"\n").expect("config");
+    let output = box_.run(
+        Some(&mock),
+        &["--model", "zen-free", "-p", "hi", "--mode", "json"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        err.matches("cache.warming has no effect yet").count(),
+        1,
+        "the warning appears exactly once: {err}"
+    );
+    let out = String::from_utf8_lossy(&output.stdout);
+    let envelopes: Vec<serde_json::Value> = out
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).expect("json line"))
+        .collect();
+    assert!(
+        envelopes
+            .iter()
+            .any(|line| line["type"] == "turn-end" && line["status"] == "ok"),
+        "the run completed: {out}"
+    );
+    assert!(
+        !out.contains("cache.warming"),
+        "standard output does not carry the warning: {out}"
+    );
+}

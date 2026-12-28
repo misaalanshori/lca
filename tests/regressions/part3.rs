@@ -1110,3 +1110,7 @@ mod mcp_keeps_its_refresh_token;
 // Gh #722: one login refresh across processes keeps the login.
 #[path = "722-refresh-race-keeps-the-login.rs"]
 mod refresh_race_keeps_the_login;
+
+// Gh #752: "/settings" offered a cache-warming row that nothing read.
+#[path = "752-every-setting-is-read.rs"]
+mod every_setting_is_read;

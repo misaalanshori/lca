@@ -125,6 +125,7 @@ pub mod hooks_compaction {
 }
 
 /// The `hooks-cache` world (gh #45): cache-warming votes.
+/// Not called by the agent yet (gh #752).
 pub mod hooks_cache {
     wasmtime::component::bindgen!({ path: "../../wit", world: "hooks-cache" });
 }

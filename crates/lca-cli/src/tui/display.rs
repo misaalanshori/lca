@@ -416,10 +416,6 @@ pub(super) fn setting_meta_with(
             "Cache noise floor",
             "Cache misses below this are not counted (lower reports smaller misses)",
         ),
-        "cache.warming" => known(
-            "Cache warming",
-            "Idle prompt-cache refresh: off, or idle past the TTL (may spend tokens on idle refreshes)",
-        ),
         "cache.miss_notices" => known(
             "Cache miss notices",
             "Notice when a counted cache miss lands",
@@ -462,24 +458,12 @@ pub(super) fn setting_description(
     description
 }
 
-/// Pi's `fullscreenWheelScrollLines` presets
-/// (`settings-selector.ts`, `1, 2, 3, 5, 10`).
-///
-/// Gh #397: a numeric row needs a preset list to be a *cycle* at all. The list is
-/// only the offered stops - the picker unions the value the file holds, so a
-/// hand-set `4` is reachable too rather than being clobbered.
-const WHEEL_LINE_PRESETS: &[&str] = &["1", "2", "3", "5", "10"];
-
-/// Pi's `imageWidthCells` presets (`settings-selector.ts`, `60, 80, 120`).
-const IMAGE_WIDTH_PRESETS: &[&str] = &["60", "80", "120"];
-
 pub(super) fn settings_rows(
     ui: &Arc<super::Ui>,
     data: std::path::PathBuf,
 ) -> Option<lca_ui::SettingsRows> {
     let ui = ui.clone();
     Some(Arc::new(move || {
-        use lca_config::{PERMISSION_MODES, SHELL_TOOLS, THINKING_VISIBILITIES};
         use lca_ui::SettingRow;
         // The winning layer per key (FR-CFG-2's column) -
         // re-read now, not from the startup snapshot: the
@@ -586,144 +570,10 @@ pub(super) fn settings_rows(
         // `model`, and `models.enabled` keep their own
         // pickers; table keys (`models.thinking_levels`,
         // `permissions.proposals`) have no row shape.
-        use lca_config::{
-            CACHE_WARMING_MODES, CODEBLOCK_BORDERS, FULLSCREEN_EXIT_OUTPUTS, FULLSCREEN_SCROLLBARS,
-            MERMAID_MODES,
-        };
-        vec![
-            row("Display & Appearance", "ui.theme", &[]),
-            row("Display & Appearance", "ui.color", &["auto", "never"]),
-            // Gh #371 bug 4: pi places its hardware-cursor row in the display
-            // group; same place here, and `false` first so the default is the
-            // row's own starting point.
-            row(
-                "Display & Appearance",
-                "ui.show_hardware_cursor",
-                &["false", "true"],
-            ),
-            row("Display & Appearance", "ui.fullscreen", &["false", "true"]),
-            row(
-                "Display & Appearance",
-                "ui.quiet_startup",
-                &["false", "true", "header"],
-            ),
-            row("Display & Appearance", "ui.autocomplete_max_visible", &[]),
-            row("Display & Appearance", "ui.editor_padding_x", &[]),
-            row("Display & Appearance", "ui.spinner_frames", &[]),
-            row("Display & Appearance", "ui.output_pad", &["1", "0"]),
-            row(
-                "Display & Appearance",
-                "markdown.codeblock_border",
-                CODEBLOCK_BORDERS,
-            ),
-            row("Model & Reasoning", "thinking", &[]),
-            row("Model & Reasoning", "ui.thinking", THINKING_VISIBILITIES),
-            row(
-                "Permissions & Security",
-                "permissions.mode",
-                PERMISSION_MODES,
-            ),
-            row(
-                "Context & Compaction",
-                "compaction.enabled",
-                &["false", "true"],
-            ),
-            row("Context & Compaction", "compaction.threshold", &[]),
-            row("Context & Compaction", "compaction.reserve_tokens", &[]),
-            row("Context & Compaction", "compaction.keep_recent_tokens", &[]),
-            row("Terminal & Execution", "shell.tool", SHELL_TOOLS),
-            row("Terminal & Execution", "shell.path", &[]),
-            row("Terminal & Execution", "shell.command_prefix", &[]),
-            row("Terminal & Execution", "tool.timeout_seconds", &[]),
-            row("Terminal & Execution", "tool.result_limit_bytes", &[]),
-            row("Terminal & Execution", "tool.max_iterations", &[]),
-            row("Terminal & Execution", "provider.retry_limit", &[]),
-            row(
-                "Terminal & Execution",
-                "tool.edit_requires_read",
-                &["false", "true"],
-            ),
-            row(
-                "Terminal & Execution",
-                "ui.double_escape_action",
-                lca_config::DOUBLE_ESCAPE_ACTIONS,
-            ),
-            row(
-                "Terminal & Execution",
-                "ui.tree_filter_mode",
-                lca_config::TREE_FILTER_MODES,
-            ),
-            row(
-                "Terminal & Execution",
-                "ui.fullscreen_scrollbar",
-                FULLSCREEN_SCROLLBARS,
-            ),
-            row(
-                "Terminal & Execution",
-                "ui.fullscreen_copy_on_select",
-                &["true", "false"],
-            ),
-            // Gh #397: the numeric rows cycle pi's presets, so a value the
-            // presets do not contain is a *stop on the cycle* rather than a
-            // free-text edit. That is the issue's own example
-            // (`fullscreenWheelScrollLines: 4` against `1, 2, 3, 5, 10`), and
-            // without a preset list here the row never takes the cycle path at
-            // all - found in a live pane, where `→` opened the editor instead.
-            row(
-                "Terminal & Execution",
-                "ui.fullscreen_wheel_lines",
-                WHEEL_LINE_PRESETS,
-            ),
-            row(
-                "Terminal & Execution",
-                "ui.fullscreen_exit_output",
-                FULLSCREEN_EXIT_OUTPUTS,
-            ),
-            row(
-                "Terminal & Execution",
-                "terminal.show_images",
-                &["true", "false"],
-            ),
-            row(
-                "Terminal & Execution",
-                "terminal.image_width_cells",
-                IMAGE_WIDTH_PRESETS,
-            ),
-            row(
-                "Terminal & Execution",
-                "terminal.show_progress",
-                &["true", "false"],
-            ),
-            row(
-                "Terminal & Execution",
-                "terminal.title_spinner",
-                &["false", "true"],
-            ),
-            row(
-                "Terminal & Execution",
-                "terminal.notify_on_complete",
-                &["false", "true"],
-            ),
-            // Gh #538: pi places its clear-on-shrink row right after terminal
-            // progress; same order here.
-            row(
-                "Terminal & Execution",
-                "terminal.clear_on_shrink",
-                &["false", "true"],
-            ),
-            row(
-                "Terminal & Execution",
-                "images.auto_resize",
-                &["true", "false"],
-            ),
-            row("Terminal & Execution", "markdown.code_block_indent", &[]),
-            row("Terminal & Execution", "markdown.mermaid", MERMAID_MODES),
-            row("Data & Updates", "cache.noise_floor_tokens", &[]),
-            row("Data & Updates", "cache.warming", CACHE_WARMING_MODES),
-            row("Data & Updates", "cache.miss_notices", &["false", "true"]),
-            row("Data & Updates", "extensions.log_limit_bytes", &[]),
-            row("Data & Updates", "update.check", &["false", "true"]),
-        ]
+        super::settings_inventory::SETTINGS_ROWS
+            .iter()
+            .map(|(section, key, values)| row(section, key, values))
+            .collect()
     }))
 }
 

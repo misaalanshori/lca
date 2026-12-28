@@ -217,7 +217,8 @@ pub struct WarmingQuery<'a> {
 /// the model declares a cache lifetime, the session sat idle past
 /// the TTL but inside the safety cap, and the expected savings
 /// clear the floor. Pure, so the warmer (and its tests) decide
-/// without timers or network. Lifetimes come from the model's
+/// without timers or network. Not called by the agent yet (gh #752).
+/// Lifetimes come from the model's
 /// `prompt_cache` metadata (`models.toml`, gh #64); the short tier
 /// wins when both declare.
 #[must_use]

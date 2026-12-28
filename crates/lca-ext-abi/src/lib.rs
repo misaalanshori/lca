@@ -117,6 +117,7 @@ pub enum World {
     /// world, gh #45).
     HooksCompaction,
     /// Vote on prompt-cache warming (`hooks-cache` world, gh #45).
+    /// Not called by the agent yet (gh #752).
     HooksCache,
     /// Vote on project trust (`hooks-trust` world, gh #45).
     HooksTrust,
