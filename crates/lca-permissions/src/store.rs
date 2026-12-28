@@ -184,6 +184,21 @@ pub struct GrantStore {
     pub(crate) force_untrusted: bool,
 }
 
+/// Read one store file, or an empty store when it does not exist yet.
+fn read_file(path: &Path) -> Result<StoreData, Error> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str::<StoreData>(&text).map_err(|source| Error::Corrupt {
+            path: path.to_path_buf(),
+            source,
+        }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(StoreData::default()),
+        Err(source) => Err(Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
 impl GrantStore {
     /// The mode prompts are answered in for this process (ADR-0042).
     pub fn permission_mode(&self) -> PermissionMode {
@@ -218,21 +233,7 @@ impl GrantStore {
 
     /// Open (or create) a store file.
     pub fn open(path: &Path) -> Result<GrantStore, Error> {
-        let data = match std::fs::read_to_string(path) {
-            Ok(text) => {
-                serde_json::from_str::<StoreData>(&text).map_err(|source| Error::Corrupt {
-                    path: path.to_path_buf(),
-                    source,
-                })?
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => StoreData::default(),
-            Err(source) => {
-                return Err(Error::Io {
-                    path: path.to_path_buf(),
-                    source,
-                });
-            }
-        };
+        let data = read_file(path)?;
         Ok(GrantStore {
             mode: PermissionMode::default(),
             shell: None,
@@ -241,6 +242,17 @@ impl GrantStore {
             session: SessionGrants::default(),
             force_untrusted: false,
         })
+    }
+
+    /// Read the store file again: what another process saved since this handle
+    /// opened it (gh #724). Session answers, the permission mode and `-na` stay.
+    /// On an error nothing changes.
+    pub fn reload(&mut self) -> Result<(), Error> {
+        if self.path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        self.data = read_file(&self.path)?;
+        Ok(())
     }
 
     /// Whether the store records trust for this canonical project key (gh #630).
@@ -900,20 +912,13 @@ impl GrantStore {
     /// refused rather than overwritten, because clobbering a store this build
     /// cannot read is how a user loses every grant they ever made.
     fn read_disk(&self) -> Result<StoreData, Error> {
-        match std::fs::read_to_string(&self.path) {
-            Ok(text) => serde_json::from_str::<StoreData>(&text).map_err(|source| Error::Corrupt {
-                path: self.path.clone(),
-                source,
-            }),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(StoreData::default()),
+        read_file(&self.path).map_err(|err| match err {
             // This read happens inside a save, so a failure here is a save that
             // did not happen - the same copy as a failed write, because the
             // user's question is "did my decision land?" either way.
-            Err(source) => Err(Error::Save {
-                path: self.path.clone(),
-                source,
-            }),
-        }
+            Error::Io { path, source } => Error::Save { path, source },
+            other => other,
+        })
     }
 
     /// Take the cross-process lock, waiting at most [`LOCK_WAIT`].

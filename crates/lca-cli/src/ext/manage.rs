@@ -72,7 +72,14 @@ pub(super) fn set_enabled_in(
     name: &str,
     enabled: bool,
 ) -> i32 {
-    match set_extension_enabled(data, cwd, name, enabled) {
+    let mut store = match lca_permissions::GrantStore::open(&data.join("grants.json")) {
+        Ok(store) => store,
+        Err(err) => {
+            eprintln!("error: cannot open the grant store: {err}");
+            return crate::exit::INTERNAL;
+        }
+    };
+    match set_extension_enabled(&mut store, cwd, name, enabled) {
         Ok(notice) => {
             println!("{notice}");
             crate::exit::OK
@@ -84,11 +91,10 @@ pub(super) fn set_enabled_in(
     }
 }
 
-/// Toggle one extension without printing (gh #3, the TUI manager):
-/// persist per project in the grant store; the caller applies it live.
-/// Returns the notice to show.
+/// Switch one extension on or off for this project, in the store the caller holds (gh #724).
+/// The interface passes its own, the command line the one it opened. Returns the notice to show.
 pub fn set_extension_enabled(
-    data: &std::path::Path,
+    store: &mut lca_permissions::GrantStore,
     cwd: &std::path::Path,
     name: &str,
     enabled: bool,
@@ -96,8 +102,6 @@ pub fn set_extension_enabled(
     // gh #139: `builtin:` is pi's spelling for a first-party extension,
     // not a second record — the loader reads the plain name.
     let name = name.strip_prefix("builtin:").unwrap_or(name);
-    let mut store = lca_permissions::GrantStore::open(&data.join("grants.json"))
-        .map_err(|err| format!("cannot open the grant store: {err}"))?;
     store
         .set_extension_enabled(cwd, name, enabled)
         .map_err(|err| err.to_string())?;

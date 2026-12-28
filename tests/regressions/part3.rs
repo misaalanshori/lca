@@ -1094,3 +1094,7 @@ mod tab_bookkeeping;
 // Gh #741: stray folders do not break session listing or forking.
 #[path = "741-session-listing-survives-strays.rs"]
 mod session_listing_survives_strays;
+
+// Gh #724: a disabled extension stays disabled across reloads and installs.
+#[path = "724-disabled-extension-stays-disabled.rs"]
+mod disabled_extension_stays_disabled;

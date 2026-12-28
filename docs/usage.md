@@ -847,7 +847,7 @@ everyday set:
   an OSC-52-only result states that the terminal may have ignored it.
 - `/mcp`, `/ext`, `/skill` — servers, extensions, and skills.
 
-`/reload` composes the same run wiring startup does: it re-applies
+`/reload` composes the same run wiring startup does: it reads `grants.json` again first, so an extension that `lca ext disable` switched off in another terminal goes off here too. It re-applies
 `--tools`/`--exclude-tools`/`--no-builtin-tools`/`--no-tools`, keeps the
 provider and model of the session unless you changed them in the
 configuration since it last read them, or the provider is gone (reporting

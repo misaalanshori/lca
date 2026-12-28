@@ -60,9 +60,22 @@ impl Ui {
                 self.rebuild_registry_change(Some(*config), None)
             }
             RegistryChange::Installed { name } => {
-                self.rebuild_registry_change(None, Some(name.as_str()))
+                let warning = self.reread_grants();
+                let mut report = self.rebuild_registry_change(None, Some(name.as_str()));
+                if let Some(warning) = warning {
+                    report.warnings.insert(0, warning);
+                }
+                report
             }
         }
+    }
+
+    /// Take over what another LCA process saved in `grants.json` (gh #724).
+    /// Returns a warning when it cannot.
+    pub(super) fn reread_grants(&self) -> Option<String> {
+        crate::lock(&self.grants).reload().err().map(|err| {
+            format!("could not read the saved permissions again, so the earlier ones stay: {err}")
+        })
     }
 
     /// Rebuild the live agent config from the current cells without moving the
@@ -97,7 +110,7 @@ impl Ui {
             .backend
             .current()
             .map(|_| Arc::new(self.backend.clone()) as Arc<dyn lca_tools::CompletionBackend>);
-        let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
+        let trusted = crate::lock(&self.grants).is_trusted_here(&self.cwd);
         let delegate_policy = self.delegate_policy(&config);
         let agent_config = super::agent_config_for(
             &config,
@@ -284,7 +297,6 @@ impl Ui {
                 drop(live_change);
                 continue;
             }
-            // Gh #724's reread_grants call sits here, before everything below.
             let disabled_now = crate::lock(&self.grants).disabled_extensions(&self.cwd);
             for name in &disabled_before {
                 if !disabled_now.contains(name) {
@@ -333,7 +345,7 @@ impl Ui {
                 .backend
                 .current()
                 .map(|_| Arc::new(self.backend.clone()) as Arc<dyn lca_tools::CompletionBackend>);
-            let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
+            let trusted = crate::lock(&self.grants).is_trusted_here(&self.cwd);
             let delegate_policy = self.delegate_policy(&now_config);
             let agent_config = match super::agent_config_for(
                 &now_config,

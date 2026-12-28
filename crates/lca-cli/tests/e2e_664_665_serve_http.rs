@@ -5,6 +5,9 @@
 //! a loopback catalog + OCI mock so the production worker/activation path runs.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
+#[cfg(unix)]
+#[path = "e2e_724/mod.rs"]
+mod gh724;
 
 #[cfg(unix)]
 use common::*;

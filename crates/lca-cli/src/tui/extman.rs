@@ -37,7 +37,13 @@ impl Ui {
     /// Toggle one extension: persist per project, apply live through the one
     /// activation path (registry, caches, HTTP reconcile), report.
     pub(super) fn toggle_managed(&self, name: String, enabled: bool) -> String {
-        match crate::ext::set_extension_enabled(&crate::data_dir(), &self.cwd, &name, enabled) {
+        let saved = crate::ext::set_extension_enabled(
+            &mut crate::lock(&self.grants),
+            &self.cwd,
+            &name,
+            enabled,
+        );
+        match saved {
             Ok(notice) => {
                 let plain = name
                     .strip_prefix("builtin:")

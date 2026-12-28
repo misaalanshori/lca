@@ -64,6 +64,7 @@ impl Ui {
             key_bindings: Default::default(),
             keybinding_error: None,
         };
+        let grants_warning = self.reread_grants();
         let config = match crate::load_config_flags(
             &self.cwd,
             &crate::lock(&self.grants),
@@ -74,12 +75,15 @@ impl Ui {
             Ok(config) => config,
             Err(err) => return fail(err.to_string()),
         };
-        let trusted = crate::lock(&self.grants).is_trusted(&self.cwd);
-        let report = self.apply_registry_change(super::activation::RegistryChange::Reloaded {
+        let trusted = crate::lock(&self.grants).is_trusted_here(&self.cwd);
+        let mut report = self.apply_registry_change(super::activation::RegistryChange::Reloaded {
             config: Box::new(config),
         });
         if let Some(err) = report.error {
             return fail(err);
+        }
+        if let Some(warning) = grants_warning {
+            report.warnings.insert(0, warning);
         }
         let mut notice = format!(
             "reloaded: {} extensions, settings, prompts, themes, keybindings",

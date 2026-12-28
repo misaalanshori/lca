@@ -319,7 +319,7 @@ fn trust_state_persists_per_canonical_path() {
     std::fs::create_dir_all(&project).expect("mkdir");
     let store = std::sync::Mutex::new(GrantStore::open(&store_path(&root)).expect("open"));
     assert!(
-        !store.lock().unwrap().is_trusted(&project),
+        !store.lock().unwrap().is_trust_stored(&project),
         "distrust by default"
     );
     store
@@ -328,7 +328,7 @@ fn trust_state_persists_per_canonical_path() {
         .set_trusted(&project, true)
         .expect("save");
     let reloaded = GrantStore::open(&store_path(&root)).expect("reopen");
-    assert!(reloaded.is_trusted(&project));
+    assert!(reloaded.is_trust_stored(&project));
 }
 
 // Pattern approval breadth: the matcher must behave predictably, since a
@@ -538,7 +538,7 @@ fn an_empty_store_grants_nothing() {
         cwd: PathBuf::from("/"),
     };
     assert!(!store.is_allowed(std::path::Path::new("/any"), &action));
-    assert!(!store.is_trusted(std::path::Path::new("/any")));
+    assert!(!store.is_trust_stored(std::path::Path::new("/any")));
 }
 
 // Verifies: a bad ad-hoc `net` pattern is a validation error, not a fake
@@ -1038,4 +1038,81 @@ fn the_dialog_slot_forwards_notices_and_a_plain_dialog_dismisses_questions() {
     let mut empty = SharedDialogs::default();
     empty.notify("nobody listens", "info");
     assert_eq!(empty.questionnaire("setup", &questions), None);
+}
+
+// Verifies: gh #724 - `reload` replaces only the file data; session trust,
+// refusal, session net patterns, session rules and the permission mode stay.
+#[test]
+fn reloading_the_store_keeps_session_state() {
+    let dir = scratch("lca-724-reload-session");
+    let _ = std::fs::remove_dir_all(&dir);
+    let trusted = dir.join("trusted");
+    let refused = dir.join("refused");
+    let third = dir.join("third");
+    for project in [&trusted, &refused, &third] {
+        std::fs::create_dir_all(project).expect("mkdir");
+    }
+    let mut store = GrantStore::open(&store_path(&dir)).expect("open");
+    store.trust_for_session(&trusted);
+    store.distrust_for_session(&refused);
+    store
+        .attach_session_net_pattern(&trusted, "127.0.0.1")
+        .expect("attach host");
+    store
+        .add_rule(
+            &trusted,
+            RuleScope::Session,
+            RuleDecision::Allow,
+            ScopedRule::untyped("cargo test*"),
+        )
+        .expect("session rule");
+    store.set_permission_mode(lca_permissions::PermissionMode::Yolo);
+    store.reload().expect("reload");
+    assert!(store.is_trusted_for_session(&trusted));
+    assert!(store.is_refused_for_session(&refused));
+    assert!(store.session_net_pattern(&trusted, "127.0.0.1"));
+    assert_eq!(
+        store.permission_mode(),
+        lca_permissions::PermissionMode::Yolo
+    );
+    assert!(
+        store
+            .rules(&trusted)
+            .iter()
+            .any(|rule| rule.scope == RuleScope::Session),
+        "session rule survives reload"
+    );
+    store.set_force_untrusted(true);
+    store.reload().expect("reload");
+    assert!(!store.is_trusted_here(&trusted));
+    assert!(!store.is_trusted_here(&refused));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Verifies: gh #724 - a broken store file leaves the reloaded store as it was.
+#[test]
+fn a_broken_store_file_leaves_the_store_as_it_was() {
+    let dir = scratch("lca-724-reload-broken");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let path = store_path(&dir);
+    let mut store = GrantStore::open(&path).expect("open");
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).expect("mkdir");
+    store
+        .add_rule(
+            &project,
+            RuleScope::Project,
+            RuleDecision::Allow,
+            ScopedRule::untyped("cargo test*"),
+        )
+        .expect("rule saved");
+    std::fs::write(&path, "{").expect("corrupt");
+    assert!(store.reload().is_err(), "a broken file is an error");
+    assert_eq!(
+        store.rules(&project).len(),
+        1,
+        "the earlier rule still counts after a failed reload"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
