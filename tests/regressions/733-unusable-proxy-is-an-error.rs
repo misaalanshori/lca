@@ -169,7 +169,12 @@ fn no_text_contains_the_password() {
     )]);
     let described = good.describe("http");
     assert!(described.contains("with credentials"), "{described}");
-    assert!(!format!("{good:?}").contains("s3cret"));
+    let debug = format!("{good:?}");
+    assert!(
+        debug.contains("<set>"),
+        "Debug names the credential as set: {debug}"
+    );
+    assert!(!debug.contains("s3cret"), "{debug}");
     assert!(!described.contains("s3cret"));
 
     let bad = lookup(vec![(

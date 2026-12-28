@@ -108,6 +108,17 @@ fn three_reloads_keep_one_copy_of_an_mcp_server() {
             "reload {round} started a fresh server: {:?}",
             pids(&marker)
         );
+        // The new copy must be the live one immediately after this reload: a
+        // stale server holding the fixed port makes the new one exit 3.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let all = pids(&marker);
+        let latest = *all.last().expect("pids");
+        let living: Vec<u32> = all.iter().copied().filter(|pid| alive(*pid)).collect();
+        assert_eq!(
+            living,
+            vec![latest],
+            "reload {round} left one live server, the newest: {all:?}"
+        );
     }
     session.wait_for_input_ready(std::time::Duration::from_secs(20));
     std::thread::sleep(std::time::Duration::from_millis(500));
