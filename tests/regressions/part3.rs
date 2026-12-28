@@ -1088,3 +1088,6 @@ mod update_keeps_channel_and_folder_765;
 // Gh #738: ACP shows the tool call before asking permission and bounds live output.
 #[path = "738-acp-order-and-volume.rs"]
 mod acp_order_and_volume;
+// Gh #737: queued prompts run in order and closing a tab lands on the previous one.
+#[path = "737-tab-bookkeeping.rs"]
+mod tab_bookkeeping;

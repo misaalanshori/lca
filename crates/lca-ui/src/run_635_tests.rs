@@ -21,7 +21,14 @@ use lca_protocol::{QueueMode, SubmitMode};
 fn tabbed_chat() -> crate::chat::Chat {
     let mut opts = super::tests::options();
     opts.hooks.current_session_id = Some(Arc::new(|| "s1".to_string()));
-    opts.hooks.new_session = Some(Arc::new(|| Some("s3".to_string())));
+    let minted = Arc::new(std::sync::Mutex::new(3u32));
+    let next = minted.clone();
+    opts.hooks.new_session = Some(Arc::new(move || {
+        let mut n = next.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let id = format!("s{}", *n);
+        *n += 1;
+        Some(id)
+    }));
     opts.hooks.switch_session = Some(Arc::new(|id: &str| {
         Some(vec![lca_protocol::Record::User {
             v: lca_protocol::FORMAT_VERSION,
@@ -430,5 +437,157 @@ fn a_teardown_answers_an_open_permission_modal_before_joining() {
         worker.join().expect("the worker finished"),
         Ok(lca_permissions::Decision::Denied),
         "a queued request the loop never showed is answered too"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Gh #737: the free worker takes the oldest waiting prompt, from any tab.
+// ---------------------------------------------------------------------------
+
+/// A prompt typed into `tab` while another tab's turn is running waits in that
+/// tab's own queue.
+fn queue_in_tab(chat: &mut crate::chat::Chat, tab: usize, text: &str) {
+    chat.select_tab(tab);
+    chat.editor.set_text(text);
+    chat.handle_key("\r");
+}
+
+/// Start the prompt the loop has been handed, owned by its own tab, and return
+/// a `TurnState` with a finished turn ready to reap.
+fn start_submitted_turn(chat: &mut crate::chat::Chat) -> TurnState {
+    let submitted = chat.take_submitted().expect("a submitted prompt");
+    let _ = chat.with_tab_state(submitted.tab, |chat| {
+        chat.begin_turn(lca_protocol::steer_queue());
+    });
+    turns_with_a_finished_turn()
+}
+
+// Verifies: gh #737 - a prompt queued in a hidden third tab runs when the
+// worker is free, even while a different tab is visible.
+#[test]
+fn a_prompt_queued_in_a_hidden_tab_runs_when_the_worker_is_free() {
+    let mut chat = tabbed_chat();
+    chat.handle_key("\x14"); // tab 1
+    chat.handle_key("\x14"); // tab 2
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    queue_in_tab(&mut chat, 2, "prompt in tab two");
+    chat.select_tab(1);
+
+    let mut turns = turns_with_a_finished_turn();
+    assert!(turns.reap(&mut chat), "the turn reaped");
+    assert_eq!(
+        chat.submitted_for_test(),
+        Some(("prompt in tab two".to_string(), 2)),
+        "the hidden tab's queued prompt was handed to the free worker"
+    );
+}
+
+// Verifies: gh #737 - the owner's queue goes first, then the oldest waiting
+// prompt across the other tabs runs before newer ones.
+#[test]
+fn waiting_prompts_run_in_the_order_they_were_sent() {
+    let mut chat = tabbed_chat();
+    chat.handle_key("\x14"); // tab 1
+    chat.handle_key("\x14"); // tab 2
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    queue_in_tab(&mut chat, 2, "from tab two");
+    queue_in_tab(&mut chat, 1, "from tab one");
+    queue_in_tab(&mut chat, 0, "from tab zero");
+    chat.select_tab(1);
+
+    let mut turns = turns_with_a_finished_turn();
+    assert!(turns.reap(&mut chat), "the first turn reaped");
+    assert_eq!(
+        chat.submitted_for_test(),
+        Some(("from tab zero".to_string(), 0)),
+        "the finished turn's own queue goes first"
+    );
+
+    turns = start_submitted_turn(&mut chat);
+    assert!(turns.reap(&mut chat), "the second turn reaped");
+    assert_eq!(
+        chat.submitted_for_test(),
+        Some(("from tab two".to_string(), 2)),
+        "the older of the two other tabs' prompts runs next"
+    );
+
+    turns = start_submitted_turn(&mut chat);
+    assert!(turns.reap(&mut chat), "the third turn reaped");
+    assert_eq!(
+        chat.submitted_for_test(),
+        Some(("from tab one".to_string(), 1)),
+        "the newer prompt runs last"
+    );
+}
+
+// Verifies: gh #737 - a cancelled turn returns its own queue to its composer
+// and lets the prompts waiting in other tabs run.
+#[test]
+fn a_cancelled_turn_lets_the_other_tabs_go_on() {
+    let mut chat = tabbed_chat();
+    chat.handle_key("\x14"); // tab 1
+    chat.handle_key("\x14"); // tab 2
+    chat.select_tab(0);
+    chat.begin_turn(lca_protocol::steer_queue());
+    queue_in_tab(&mut chat, 0, "owner queued");
+    queue_in_tab(&mut chat, 2, "prompt in tab two");
+    chat.select_tab(1);
+
+    let mut turns = turns_with_a_finished_turn();
+    turns.aborted = true;
+    assert!(turns.reap(&mut chat), "the aborted turn reaped");
+    assert_eq!(
+        chat.submitted_for_test(),
+        Some(("prompt in tab two".to_string(), 2)),
+        "another tab's prompt runs after the cancel"
+    );
+    assert_eq!(
+        chat.tab_draft(0).as_deref(),
+        Some("owner queued"),
+        "the cancelled tab's own queue went back to its composer"
+    );
+}
+
+// Verifies: gh #737 - a compacting tab is skipped while its compaction runs,
+// and its waiting prompt runs once the compaction is Done.
+#[test]
+fn a_compacting_tab_is_not_given_a_turn() {
+    use crate::state::{CompactOutcome, CompactState};
+    use std::sync::{Arc, Mutex};
+    let state = Arc::new(Mutex::new(CompactState::Idle));
+    let mut chat = tabbed_chat();
+    let hook_state = state.clone();
+    chat.world.options.hooks.poll_compact = Some(Arc::new(move || {
+        hook_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }));
+    chat.queue_submit(
+        "wait for compaction".into(),
+        lca_protocol::SubmitMode::FollowUp,
+    );
+    *state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = CompactState::Running(lca_ui_reason());
+    assert!(chat.poll_compact(), "the compaction started");
+    let owner = chat.tabs[0].id;
+    assert!(
+        !chat.submit_next_waiting(Some(owner)),
+        "nothing starts while its tab compacts"
+    );
+    assert!(chat.submitted_for_test().is_none());
+
+    *state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        CompactState::Done(CompactOutcome::Failed("done".into()));
+    assert!(chat.poll_compact(), "the compaction finished");
+    assert_eq!(
+        chat.submitted_for_test(),
+        Some(("wait for compaction".to_string(), 0)),
+        "the waiting prompt runs once the compaction is Done"
     );
 }

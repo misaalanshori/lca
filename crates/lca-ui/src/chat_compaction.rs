@@ -37,6 +37,7 @@ impl Chat {
                     chat.separator.idle();
                     chat.resume_compaction_queue();
                 });
+                self.submit_next_waiting(Some(owner));
                 true
             }
             crate::state::CompactState::Running(reason) => {
@@ -70,6 +71,7 @@ impl Chat {
                     chat.separator.idle();
                     chat.paint_compaction_outcome(outcome);
                 });
+                self.submit_next_waiting(Some(owner));
                 true
             }
         }

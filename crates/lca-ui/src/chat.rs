@@ -56,6 +56,9 @@ pub struct PendingMessage {
     /// A slash command queued mid-turn: it dispatches as a command at
     /// turn end (the composer-polish fold-in), never as model text.
     pub is_command: bool,
+    /// The order this message joined the queue (gh #737): kept when it moves
+    /// from one queue to another, so the oldest waiting prompt runs first.
+    pub(crate) order: u64,
 }
 
 /// A prompt waiting for the loop to start its turn (gh #635).
@@ -369,8 +372,12 @@ pub struct Chat {
     /// queue drain running for a background tab attributes its result to that
     /// tab without being told which one it is.
     pub(crate) live_tab: usize,
-    /// The previously active tab (a close lands here).
-    pub(crate) prev_tab: usize,
+    /// The next queue order to mint (gh #737): one counter across every tab's
+    /// queues, so the oldest waiting prompt anywhere is known.
+    pub(crate) next_queue_order: u64,
+    /// The tabs viewed before the visible one, latest at the end, each at most
+    /// once (gh #737): closing a tab lands on the one viewed before it.
+    pub(crate) tab_history: Vec<crate::chat_tab_ids::TabId>,
     /// The open transcript search query (FR-UI-12), when any.
     pub search: Option<String>,
     /// The matches the query found, as per-row segments (gh #376 gap 1): one entry
@@ -672,7 +679,8 @@ impl Chat {
             next_tab_id: 1,
             active_tab: 0,
             live_tab: 0,
-            prev_tab: 0,
+            next_queue_order: 0,
+            tab_history: Vec::new(),
             search: None,
             search_matches: Vec::new(),
             search_index: 0,

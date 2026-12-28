@@ -287,7 +287,9 @@ impl Chat {
             state: None,
             fleet: new_fleet(),
         });
-        self.prev_tab = self.active_tab;
+        let left = self.visible_tab();
+        self.tab_history.retain(|id| *id != tab_id);
+        self.tab_history.push(left);
         self.active_tab = self.tabs.len() - 1;
         self.live_tab = self.active_tab;
         self.sync_open_sessions();
@@ -310,7 +312,9 @@ impl Chat {
         // gh #462: park the visible tab's live state on the tab, take the
         // incoming tab's.
         self.live_into(self.active_tab);
-        self.prev_tab = self.active_tab;
+        let entered = self.tabs[index].id;
+        self.tab_history.retain(|id| *id != entered);
+        self.tab_history.push(self.visible_tab());
         self.active_tab = index;
         self.live_tab = index;
         self.sync_open_sessions();
@@ -445,6 +449,27 @@ impl Chat {
         self.select_tab(next);
     }
 
+    /// Take tab `index` out of the bar: the only place that shortens `tabs`
+    /// (gh #737). The caller has asked `tab_work`, and at least two tabs are
+    /// open. Returns whether the visible tab changed.
+    fn remove_tab(&mut self, index: usize) -> bool {
+        let closed = self.tabs.remove(index).id;
+        self.tab_history.retain(|id| *id != closed);
+        let landed = index == self.active_tab;
+        if landed {
+            self.active_tab = self
+                .tab_history
+                .pop()
+                .and_then(|id| self.tab_index(id))
+                .unwrap_or_else(|| index.min(self.tabs.len() - 1));
+        } else if index < self.active_tab {
+            self.active_tab -= 1;
+        }
+        self.live_tab = self.active_tab;
+        self.sync_open_sessions();
+        landed
+    }
+
     /// Close the active tab (gh #209: Ctrl+W on empty / `×`). The
     /// session persists on disk - only the unsent draft goes with
     /// the tab. One tab left refuses.
@@ -481,13 +506,8 @@ impl Chat {
             self.say(text.to_string());
             return;
         }
-        let removed = self.active_tab;
-        self.tabs.remove(removed);
-        self.sync_open_sessions();
-        let landed = self.prev_tab.min(self.tabs.len() - 1);
-        self.active_tab = landed;
-        self.live_tab = landed;
-        self.prev_tab = landed;
+        self.remove_tab(self.active_tab);
+        let landed = self.active_tab;
         let id = self.tabs[landed].session_id.clone();
         self.enter_tab_session(&id);
         self.live_from(landed);
@@ -677,16 +697,7 @@ impl Chat {
                         };
                         self.toast(text.to_string());
                     } else if self.tabs.len() > 1 {
-                        self.tabs.remove(index);
-                        if index < self.active_tab {
-                            self.active_tab -= 1;
-                        }
-                        // The live state is the visible tab's outside
-                        // `with_tab_state`; keep the two in step (gh #635).
-                        self.live_tab = self.active_tab;
-                        if index < self.prev_tab || self.prev_tab >= self.tabs.len() {
-                            self.prev_tab = self.prev_tab.min(self.tabs.len() - 1);
-                        }
+                        self.remove_tab(index);
                     }
                 }
                 true
@@ -814,7 +825,7 @@ impl Chat {
         }];
         self.active_tab = 0;
         self.live_tab = 0;
-        self.prev_tab = 0;
+        self.tab_history.clear();
         self.sync_open_sessions();
         self.sync_live_fleet();
     }
@@ -996,12 +1007,7 @@ impl Chat {
         let owner = self.turn_tab.unwrap_or(self.visible_tab());
         self.settle_turn_tab();
         self.turn_running = false;
-        if let Some(next) = self
-            .with_tab_state(owner, |chat| chat.take_next_pending())
-            .flatten()
-        {
-            self.submit_for(owner, next);
-        }
+        self.submit_next_waiting(Some(owner));
     }
 
     /// Whether a turn is running at all.

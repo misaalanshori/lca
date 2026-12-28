@@ -605,12 +605,13 @@ rather than treating it as a cancel.
 `/settings` decides under `ui.double_escape_action`).
 
 Queued messages sit above the editor as `Steering:` and `Follow-up:`
-lines. Stopping the turn with `Esc` puts the whole queue back in the
-editor, ahead of anything you typed meanwhile, so nothing is lost and
-nothing is sent without you. `Alt+Up` does the same on demand while
-the turn keeps running. Typing during `/compact` queues the message
-in that tab for the moment compaction finishes instead of being refused;
-other tabs go on as usual.
+lines. One turn runs at a time. When it ends, its own tab's queue goes
+first, then the oldest message that waits in any tab. Stopping the turn
+with `Esc` puts the whole queue back in the editor, ahead of anything
+you typed meanwhile, so nothing is lost and nothing is sent without you.
+`Alt+Up` does the same on demand while the turn keeps running. Typing
+during `/compact` queues the message in that tab for the moment
+compaction finishes instead of being refused; other tabs go on as usual.
 
 ## Stream guards (TTSR)
 
@@ -770,7 +771,7 @@ handed over, because there is no interface holding one.
 keeps its own session, its own draft, and its own place in the scroll.
 `Alt+1`..`Alt+9` jump straight to a tab, `Ctrl+Tab`/`Shift+Ctrl+Tab`
 cycle, and `Ctrl+W` closes one (the session stays on disk; only the
-unsent draft goes). A tab whose turn, compaction, branch summary or `!`
+unsent draft goes). You return to the tab you looked at before. A tab whose turn, compaction, branch summary or `!`
 command is running does not close.
 
 **An open panel or dialog belongs to the tab you opened it in.** Switching

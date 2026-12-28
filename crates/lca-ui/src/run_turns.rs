@@ -193,32 +193,17 @@ impl TurnState {
             self.completion = None;
             chat.restore_pending_for(owner);
             self.aborted = false;
+            // Gh #737: a cancel stops one turn; prompts waiting in other tabs
+            // were not cancelled, so the oldest one runs next.
+            chat.submit_next_waiting(None);
         } else {
             // Gh #369: an aborted turn is the user looking at the screen; a
             // completed/failed one may be in a background tab, so queue the
             // opt-in completion notification for this settle.
             self.completion = Some(crate::ambient::classify_completion(&outcome));
-            if let Some(next) = chat
-                .with_tab_state(owner, |chat| chat.take_next_pending())
-                .flatten()
-            {
-                // The owner's own queue starts its own next turn, even when
-                // another tab is visible: `start` binds the host to that tab's
-                // session.
-                chat.submit_for(owner, next);
-            } else if owner != chat.visible_tab() {
-                // Nothing left for the owner. The visible tab may have queued
-                // text of its own while the worker was busy (a submit in Tab 1
-                // while Tab 0 ran); with the worker now free it starts *its*
-                // turn, which is what "queued until the turn ends" promised it.
-                let visible = chat.visible_tab();
-                if let Some(next) = chat
-                    .with_tab_state(visible, |chat| chat.take_next_pending())
-                    .flatten()
-                {
-                    chat.submit_for(visible, next);
-                }
-            }
+            // Gh #737: the owner's follow-ups go first, then the oldest waiting
+            // prompt in any tab.
+            chat.submit_next_waiting(Some(owner));
         }
         true
     }

@@ -619,6 +619,82 @@ fn a_closed_tabs_namespace_returns_404_and_an_open_tabs_keeps_working() {
     exit_session(&session, &sandbox);
 }
 
+// Verifies: gh #737 - closing a background tab with its mouse `×` retires the
+// namespace at once while the visible tab keeps serving.
+#[cfg(unix)]
+#[test]
+fn closing_a_background_tab_with_the_mouse_returns_404() {
+    if !tmux_available() {
+        eprintln!("skip: tmux is not installed");
+        return;
+    }
+    let sandbox = webcontrol_sandbox("http-737-mouse-close", true);
+    let session = Tmux::new("http-737-mouse-close");
+    session.spawn(&sandbox, None, false, &[], &[]);
+    let pane = session.wait_for(
+        "Web interface on http://127.0.0.1:",
+        Duration::from_secs(90),
+    );
+    let (port, token) = endpoint(&pane);
+    session.wait_for_input_ready(Duration::from_secs(20));
+    let first = wait_for_sessions(&session, port, &token, 1, Duration::from_secs(20)).remove(0);
+
+    // Fullscreen captures the mouse so the synthesized `×` click reaches the
+    // tab bar (row 0).
+    session.send(&["/fullscreen", "Enter"]);
+    session.wait_for("app-owned screen", Duration::from_secs(15));
+    session.send(&["C-t"]); // tab B active; tab A is background
+    let ids = wait_for_sessions(&session, port, &token, 2, Duration::from_secs(30));
+    let second = ids.into_iter().find(|id| id != &first).expect("tab B");
+    let pane = wait_until(
+        &session,
+        "two tab close glyphs",
+        Duration::from_secs(15),
+        |pane| {
+            pane.lines()
+                .next()
+                .is_some_and(|row| row.matches('×').count() >= 2)
+        },
+    );
+    let row = pane.lines().next().expect("tab bar row 0");
+    let col = column_of(row, "×").expect("the background tab's close glyph");
+    session.send_literal(&format!("\x1b[<0;{};1M", col + 1));
+    session.send_literal(&format!("\x1b[<0;{};1m", col + 1));
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = http(
+            port,
+            "GET",
+            &format!("/{first}/webcontrol/frame"),
+            &token,
+            "",
+        )
+        .0;
+        if status == 404 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "closed background tab still routed: status {status}"
+        );
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    assert_eq!(
+        http(
+            port,
+            "GET",
+            &format!("/{second}/webcontrol/frame"),
+            &token,
+            ""
+        )
+        .0,
+        200,
+        "the remaining visible tab keeps working"
+    );
+    exit_session(&session, &sandbox);
+}
+
 // Verifies: gh #664 - `/ext` enabling a serve-http extension starts the inert
 // listener and prints the URL once, disabling 404s every route, and re-enabling
 // restores them on the same listener/token without a second URL notice.

@@ -119,25 +119,26 @@ impl Chat {
                         "a command finished after its tab was closed; its result was dropped"
                             .to_string(),
                     );
-                    self.resume_parked_queue(tab);
+                    self.resume_parked_queue(None);
                     return true;
                 }
                 let _ = self.with_tab_state(tab, |chat| {
                     let _ = chat.run_command_effects(effects);
                 });
-                self.resume_parked_queue(tab);
+                self.resume_parked_queue(Some(tab));
                 true
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => false,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.dialog_command = None;
-                if self.tab_index(tab).is_none() {
+                let closed = self.tab_index(tab).is_none();
+                if closed {
                     self.toast(
                         "a command finished after its tab was closed; its result was dropped"
                             .to_string(),
                     );
                 }
-                self.resume_parked_queue(tab);
+                self.resume_parked_queue((!closed).then_some(tab));
                 true
             }
         }
@@ -145,7 +146,9 @@ impl Chat {
 
     /// Resume a queue a dialog-capable command parked (gh #224, gh #726): the
     /// parked queue belongs to the command's tab, not to whatever tab is visible.
-    fn resume_parked_queue(&mut self, owner: crate::chat_tab_ids::TabId) {
+    /// A closed command tab passes `None`, so the oldest waiting tab goes next
+    /// (gh #737).
+    fn resume_parked_queue(&mut self, owner: Option<crate::chat_tab_ids::TabId>) {
         if !self.queue_parked_for_command {
             return;
         }
@@ -153,19 +156,14 @@ impl Chat {
         if self.dialog_command.is_some() || self.turn_running || self.has_submitted() {
             return;
         }
-        let next = self.with_tab_state(owner, |chat| {
-            if !chat.compaction_queued.is_empty() {
-                let _ = chat.flush_compaction_queue();
-                return None;
-            }
-            if !chat.pending.is_empty() {
-                return chat.take_next_pending();
-            }
-            None
-        });
-        if let Some(Some(next)) = next {
-            self.submit_for(owner, next);
+        if let Some(tab) = owner {
+            let _ = self.with_tab_state(tab, |chat| {
+                if !chat.compaction_queued.is_empty() {
+                    let _ = chat.flush_compaction_queue();
+                }
+            });
         }
+        self.submit_next_waiting(owner);
     }
 
     /// Apply an ordered plan (gh #123). See the module doc for the stop rule.

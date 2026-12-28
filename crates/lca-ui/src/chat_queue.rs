@@ -4,8 +4,65 @@
 //! ceiling (gate 11); behaviour unchanged.
 
 use super::chat::{Chat, PendingMessage};
+use crate::chat_tab_ids::TabId;
 
 impl Chat {
+    /// Mint the next queue order (gh #737).
+    pub(crate) fn next_queue_order(&mut self) -> u64 {
+        let order = self.next_queue_order;
+        self.next_queue_order = self.next_queue_order.saturating_add(1);
+        order
+    }
+
+    /// The tab whose queue runs next: `first` when it has something, otherwise
+    /// the tab whose oldest message is the oldest of all (gh #737). A compacting
+    /// tab waits for its compaction.
+    fn next_waiting_tab(&self, first: Option<TabId>) -> Option<TabId> {
+        let oldest = |tab: TabId| -> Option<u64> {
+            if self.tab_is_compacting(tab) {
+                return None;
+            }
+            let index = self.tab_index(tab)?;
+            let pending = if index == self.live_tab {
+                &self.live.pending
+            } else {
+                &self.tabs[index].state.as_ref()?.pending
+            };
+            pending.iter().map(|message| message.order).min()
+        };
+        if let Some(tab) = first
+            && oldest(tab).is_some()
+        {
+            return Some(tab);
+        }
+        self.tabs
+            .iter()
+            .filter_map(|tab| oldest(tab.id).map(|order| (tab.id, order)))
+            .min_by_key(|(_, order)| *order)
+            .map(|(tab, _)| tab)
+    }
+
+    /// Hand the free worker its next prompt (gh #737). Returns whether one was
+    /// submitted, or a command now runs.
+    pub(crate) fn submit_next_waiting(&mut self, first: Option<TabId>) -> bool {
+        loop {
+            if self.turn_running || self.has_submitted() || self.dialog_command.is_some() {
+                return true;
+            }
+            let Some(tab) = self.next_waiting_tab(first) else {
+                return false;
+            };
+            if let Some(text) = self
+                .with_tab_state(tab, |chat| chat.take_next_pending())
+                .flatten()
+            {
+                self.submit_for(tab, text);
+                return true;
+            }
+            // Only commands waited there and they ran. Look again.
+        }
+    }
+
     /// Queue a message submitted while a turn runs (ADR-0038). `Steer`
     /// entries also go to the boundary queue of the turn the **live tab owns**.
     ///
@@ -21,10 +78,12 @@ impl Chat {
         {
             turn.steer(text.clone(), mode);
         }
+        let order = self.next_queue_order();
         self.pending.push(PendingMessage {
             text,
             mode,
             is_command: false,
+            order,
         });
     }
 
@@ -33,10 +92,12 @@ impl Chat {
     /// queue (command text is never model input), and [`Self::take_next_pending`]
     /// dispatches it when the turn ends.
     pub fn queue_command(&mut self, text: String, mode: lca_protocol::SubmitMode) {
+        let order = self.next_queue_order();
         self.pending.push(PendingMessage {
             text,
             mode,
             is_command: true,
+            order,
         });
     }
 
@@ -111,10 +172,12 @@ impl Chat {
     /// session, so starting a turn now would race it; refusing the text
     /// would lose it, which is the failure this replaces.
     pub fn queue_for_compaction(&mut self, text: String, mode: lca_protocol::SubmitMode) {
+        let order = self.next_queue_order();
         self.compaction_queued.push(PendingMessage {
             text,
             mode,
             is_command: false,
+            order,
         });
         self.say("Queued message for after compaction");
     }
@@ -125,10 +188,12 @@ impl Chat {
     /// message queued before its extension registered, which is exactly
     /// the case pi's `flushCompactionQueue` also defends.
     pub fn queue_command_for_compaction(&mut self, text: String, mode: lca_protocol::SubmitMode) {
+        let order = self.next_queue_order();
         self.compaction_queued.push(PendingMessage {
             text,
             mode,
             is_command: true,
+            order,
         });
         self.say("Queued message for after compaction");
     }

@@ -57,10 +57,12 @@ impl Chat {
         }
         let count = moved.len();
         for message in moved {
+            let order = self.next_queue_order();
             self.pending.push(super::PendingMessage {
                 text: message.text,
                 mode: message.mode,
                 is_command: false,
+                order,
             });
         }
         count

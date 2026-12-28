@@ -226,6 +226,23 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **A prompt queued in a hidden tab runs, mouse-closing a tab retires its web
+  route, and closing lands on the tab viewed before it** (gh #737). Every
+  queued message carries one queue order across tabs: a finishing turn drains
+  its own tab first, then the oldest waiting prompt anywhere; a cancelled turn
+  puts its own queue back in its composer and lets the other tabs go on; a
+  compacting tab waits for its compaction. Closing a tab with the mouse updates
+  the shared open-session set at once (its serve-http namespace answers 404),
+  and tab history returns to the tab viewed before it, again on the next close.
+  Pinned by `a_prompt_queued_in_a_hidden_tab_runs_when_the_worker_is_free`,
+  `waiting_prompts_run_in_the_order_they_were_sent`,
+  `a_cancelled_turn_lets_the_other_tabs_go_on`,
+  `a_compacting_tab_is_not_given_a_turn`,
+  `closing_a_background_tab_by_mouse_unmounts_its_session`,
+  `closing_a_tab_returns_to_the_previous_one`,
+  `closing_a_hidden_tab_does_not_change_the_way_back`, and the real-tmux
+  `closing_a_background_tab_with_the_mouse_returns_404`; docs:
+  `docs/usage.md`.
 - **ACP shows the tool call before asking permission, bounds live output, and
   removes its temp folders** (gh #738). One ordered turn writer carries model
   text, `tool_call`, `session/request_permission`, and the answer's
