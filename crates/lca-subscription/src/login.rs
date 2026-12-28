@@ -4,11 +4,11 @@
 use lca_protocol::{IdentityOutcome, OauthCap, ProviderCap};
 
 use crate::IdentityFailure;
+use crate::account::{account_from_jwt, account_from_userinfo};
 use crate::credentials::{CredentialKind, Credentials};
 use crate::crypto::{base64url, percent, random_bytes};
 use crate::json_error_message;
 use crate::spec::{AccountStrategy, OAuthSpec, endpoint, stored};
-use crate::token::{account_from_jwt, account_from_userinfo};
 use crate::transport::post_form;
 
 /// `login`: the loopback OAuth PKCE flow every subscription gateway
