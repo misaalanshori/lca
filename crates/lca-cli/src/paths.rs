@@ -390,8 +390,11 @@ mod tests {
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt as _;
+            // FILE_WRITE_ATTRIBUTES (0x0100) with FILE_FLAG_BACKUP_SEMANTICS
+            // (0x0200_0000): a directory handle SetFileTime accepts.
             std::fs::OpenOptions::new()
-                .read(true)
+                .access_mode(0x0100)
+                .share_mode(0x7)
                 .custom_flags(0x0200_0000)
                 .open(path)
                 .expect("open dir handle")
