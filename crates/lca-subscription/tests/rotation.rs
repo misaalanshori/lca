@@ -253,12 +253,18 @@ fn a_rotated_credential_is_never_read_half_updated() {
     assert_eq!(token, "A2");
 
     let writes = cap.writes.lock().unwrap();
+    let record_writes: Vec<_> = writes.iter().filter(|(key, _)| key == "session").collect();
     assert_eq!(
-        writes.len(),
+        record_writes.len(),
         1,
-        "one write for the whole rotation: {writes:?}"
+        "one record write for the whole rotation (gh #722 adds claim writes): {writes:?}"
     );
-    assert_eq!(writes[0].0, "session", "the record, not the three old keys");
+    assert!(
+        writes
+            .iter()
+            .all(|(key, _)| key == "session" || key == "refresh-claim"),
+        "only the record and the claim key are written: {writes:?}"
+    );
 
     // Every snapshot taken immediately before a write (the window a second
     // reader could observe) pairs an access token with the refresh token that

@@ -24,7 +24,9 @@ pub fn purge_tokens(cap: &dyn ProviderCap) {
     Credentials::clear(cap);
 }
 
-pub use lca_protocol::oauth::{refresh_grant_is_dead, refresh_rejection_ends_the_login};
+use lca_protocol::oauth::{
+    Claimed, RefreshClaim, await_replacement, claim_refresh, refresh_rejection_ends_the_login,
+};
 
 /// The access token, refreshed first when it is within the skew window of its
 /// expiry and a refresh token exists (FR-PROV-5). A rejected refresh purges, so
@@ -191,17 +193,83 @@ fn refresh_flight(
     // between the first read and this one, and a follower must not refresh
     // again on a value it read before the rotation landed.
     let current = Credentials::load(cap).ok_or_else(|| no_login(spec))?;
-    single_flight(spec.name, &current, || {
-        let stored = Credentials::load(cap).ok_or_else(|| no_login(spec))?;
-        if !force && stored.is_fresh() {
-            return Ok(stored.access);
-        }
+    refresh_once(cap, spec.name, &current, force, |stored, claim| {
         let refresh = stored
             .refresh_token()
             .ok_or_else(|| expired_without_refresh(spec))?
             .to_string();
-        exchange(cap, spec, &stored, &refresh)
+        exchange(cap, spec, stored, &refresh, claim)
     })
+}
+
+/// Renew one login once, whoever else is trying. `current` is the record the
+/// caller read (gh #722).
+pub fn refresh_once(
+    cap: &dyn ProviderCap,
+    provider: &'static str,
+    current: &Credentials,
+    force: bool,
+    exchange: impl FnOnce(&Credentials, &RefreshClaim<'_>) -> Result<String, IdentityFailure>,
+) -> Result<String, IdentityFailure> {
+    single_flight(provider, current, || {
+        let mut landed = || {
+            let stored = Credentials::load(cap)?;
+            if (!force && stored.is_fresh()) || (force && stored.access != current.access) {
+                Some(stored.access)
+            } else {
+                None
+            }
+        };
+        let mut wait = |span| {
+            crate::wait::wait_sliced(cap, span).map_err(|_| {
+                IdentityFailure(format!(
+                    "cancelled while another LCA process renewed the {provider} login"
+                ))
+            })
+        };
+        match claim_refresh(cap, crate::credentials::CLAIM_KEY, &mut landed, &mut wait)? {
+            Claimed::Landed(token) => Ok(token),
+            Claimed::Mine(claim) => {
+                let stored = Credentials::load(cap).ok_or_else(|| {
+                    IdentityFailure(format!(
+                        "the {provider} login was removed; run /login {provider}"
+                    ))
+                })?;
+                exchange(&stored, &claim)
+            }
+        }
+    })
+}
+
+/// The server refused `sent` for good. `Some(access)` when another process
+/// renewed the login meanwhile (gh #722).
+pub fn purge_if_unchanged(
+    cap: &dyn ProviderCap,
+    sent: &str,
+) -> Result<Option<String>, IdentityFailure> {
+    let mut replaced = || match Credentials::load(cap) {
+        None => Some(None),
+        Some(stored) => {
+            if stored.refresh_token() != Some(sent) {
+                Some(Some(stored.access))
+            } else {
+                None
+            }
+        }
+    };
+    let mut wait = |span| {
+        crate::wait::wait_sliced(cap, span).map_err(|_| {
+            IdentityFailure("cancelled while another LCA process renewed the login".to_string())
+        })
+    };
+    match await_replacement(&mut replaced, &mut wait)? {
+        Some(Some(access)) => Ok(Some(access)),
+        Some(None) => Ok(None),
+        None => {
+            Credentials::clear(cap);
+            Ok(None)
+        }
+    }
 }
 
 /// The refresh POST and the record write.
@@ -210,12 +278,16 @@ fn exchange(
     spec: &OAuthSpec,
     stored: &Credentials,
     refresh: &str,
+    claim: &RefreshClaim<'_>,
 ) -> Result<String, IdentityFailure> {
+    claim.renew();
     let url = endpoint(cap, "token_endpoint", spec.token_endpoint);
     let (status, text) = post_form_refresh(cap, &url, spec, refresh)?;
     if !(200..300).contains(&status) {
         if refresh_rejection_ends_the_login(status, &text) {
-            purge_tokens(cap);
+            if let Some(access) = purge_if_unchanged(cap, refresh)? {
+                return Ok(access);
+            }
             return Err(IdentityFailure(format!(
                 "the {} session has expired or was revoked; run /login {} to sign in again",
                 spec.name, spec.name

@@ -14,8 +14,8 @@ use lca_protocol::{
     OauthCap, ProviderCap, ResponseGuard, StreamEvent, Usage,
 };
 use lca_subscription::{
-    AttemptFailure, Credentials, IdentityFailure, percent_encode, pkce_pair, post_json,
-    refresh_rejection_ends_the_login, single_flight, with_401_retry,
+    AttemptFailure, Credentials, IdentityFailure, RefreshClaim, percent_encode, pkce_pair,
+    post_json, purge_if_unchanged, refresh_once, refresh_rejection_ends_the_login, with_401_retry,
 };
 
 /// pi's public OAuth client id (its source carries it base64-encoded;
@@ -406,13 +406,18 @@ fn exchange_code(
 /// The rejection rule is the shared one, and it matters most here: this used to
 /// delete the refresh token on **any** non-2xx, so a transient `503` or `429`
 /// from the token endpoint logged the user out.
-fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String, IdentityFailure> {
+fn refresh_tokens(
+    cap: &dyn ProviderCap,
+    stored: &Credentials,
+    claim: &RefreshClaim<'_>,
+) -> Result<String, IdentityFailure> {
     let Some(refresh) = stored.refresh.clone() else {
         return Err(IdentityFailure(
             "the stored login is expired and there is no refresh token; run /login anthropic"
                 .to_string(),
         ));
     };
+    claim.renew();
     let url = endpoint(cap, "token_endpoint", TOKEN_URL);
     let (status, text) = post_json(
         cap,
@@ -425,7 +430,9 @@ fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String,
     )?;
     if !(200..300).contains(&status) {
         if refresh_rejection_ends_the_login(status, &text) {
-            Credentials::clear(cap);
+            if let Some(access) = purge_if_unchanged(cap, &refresh)? {
+                return Ok(access);
+            }
             return Err(IdentityFailure(format!(
                 "token refresh failed; run /login anthropic ({})",
                 error_line(&text)
@@ -558,12 +565,8 @@ fn no_login() -> IdentityFailure {
 /// share a flight.
 fn refresh_flight(cap: &dyn ProviderCap, force: bool) -> Result<String, IdentityFailure> {
     let current = Credentials::load(cap).ok_or_else(no_login)?;
-    single_flight("anthropic", &current, || {
-        let stored = Credentials::load(cap).ok_or_else(no_login)?;
-        if !force && stored.is_fresh() {
-            return Ok(stored.access);
-        }
-        refresh_tokens(cap, &stored)
+    refresh_once(cap, "anthropic", &current, force, |stored, claim| {
+        refresh_tokens(cap, stored, claim)
     })
 }
 

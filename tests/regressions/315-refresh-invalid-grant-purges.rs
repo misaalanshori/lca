@@ -91,18 +91,18 @@ fn a_purged_session_says_to_log_in_again() {
         kit().contains("run /login {}"),
         "the dead-grant failure must name the way back"
     );
-    // And it is the *purge* arm that says it, not the generic arm: locate
-    // the purge call and require the actionable copy in the same statement
-    // chain, with whitespace normalized (rustfmt reflows this block).
+    // And it is the *purge* arm that says it, not the generic arm: gh #722
+    // routes the purge through `purge_if_unchanged` so another process's
+    // renewal is kept; the refusal branch still carries the actionable copy
+    // right after it.
     let flat = kit().split_whitespace().collect::<Vec<_>>().join(" ");
     let arm_start = flat
-        .find("purge_tokens(cap);")
-        .expect("the purge call exists");
+        .find("purge_if_unchanged(cap, refresh)")
+        .expect("the guarded purge call exists");
     let arm = &flat[arm_start..];
     assert!(
-        arm.starts_with("purge_tokens(cap); return Err(IdentityFailure(")
-            && arm[..arm.len().min(300)].contains("run /login {} to sign in again"),
+        arm[..arm.len().min(600)].contains("run /login {} to sign in again"),
         "the purge arm must carry the sign-in-again copy, got: {}",
-        &arm[..arm.len().min(300)]
+        &arm[..arm.len().min(600)]
     );
 }

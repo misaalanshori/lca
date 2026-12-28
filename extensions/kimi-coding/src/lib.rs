@@ -5,8 +5,9 @@
 
 use lca_protocol::{CompletionRequest, OauthCap, ProviderCap, StreamEvent, Usage};
 use lca_subscription::{
-    AttemptFailure, Credentials, IdentityFailure, device_code_url, poll_device_code,
-    post_form_accept, refresh_rejection_ends_the_login, request_device_code, single_flight,
+    AttemptFailure, Credentials, IdentityFailure, RefreshClaim, device_code_url, poll_device_code,
+    post_form_accept, purge_if_unchanged, refresh_once, refresh_rejection_ends_the_login,
+    request_device_code,
 };
 use lca_wire_openai::StreamFailure;
 
@@ -156,7 +157,11 @@ fn store_tokens(
 /// The refresh (pi's `refreshToken`): 429/5xx retry with backoff, a
 /// 401/403/`invalid_grant` kills the credential with the re-login
 /// error, anything else fails loudly and keeps the login.
-fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String, IdentityFailure> {
+fn refresh_tokens(
+    cap: &dyn ProviderCap,
+    stored: &Credentials,
+    claim: &RefreshClaim<'_>,
+) -> Result<String, IdentityFailure> {
     let Some(refresh) = stored.refresh.clone() else {
         return Err(IdentityFailure(
             "the stored kimi login is expired and has no refresh token; run /login kimi-coding"
@@ -166,6 +171,7 @@ fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String,
     let url = format!("{}/api/oauth/token", oauth_host(cap));
     let mut last_error = String::new();
     for attempt in 0..=REFRESH_MAX_RETRIES {
+        claim.renew();
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_secs(1 << (attempt - 1)));
         }
@@ -195,7 +201,9 @@ fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String,
         // RFC 6749's `400 invalid_grant` ends the login; a transient failure
         // (this one retries 429/5xx above, then reports) does not.
         if refresh_rejection_ends_the_login(status, &text) {
-            Credentials::clear(cap);
+            if let Some(access) = purge_if_unchanged(cap, &refresh)? {
+                return Ok(access);
+            }
             return Err(IdentityFailure(
                 "kimi Code token refresh unauthorized; run /login kimi-coding".to_string(),
             ));
@@ -225,12 +233,8 @@ fn no_login() -> IdentityFailure {
 /// share a flight.
 fn refresh_flight(cap: &dyn ProviderCap, force: bool) -> Result<String, IdentityFailure> {
     let current = Credentials::load(cap).ok_or_else(no_login)?;
-    single_flight("kimi-coding", &current, || {
-        let stored = Credentials::load(cap).ok_or_else(no_login)?;
-        if !force && stored.is_fresh() {
-            return Ok(stored.access);
-        }
-        refresh_tokens(cap, &stored)
+    refresh_once(cap, "kimi-coding", &current, force, |stored, claim| {
+        refresh_tokens(cap, stored, claim)
     })
 }
 

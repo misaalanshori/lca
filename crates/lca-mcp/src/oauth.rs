@@ -16,7 +16,7 @@ use crate::remote::{
     AttemptOutcome, DEFAULT_TOKEN_LIFETIME_SECS, TokenStore, get_document, now_ms, pkce_pair,
     post_attempt, with_timeout,
 };
-use lca_protocol::oauth::TokenFailure;
+use lca_protocol::oauth::{Claimed, RefreshClaim, TokenFailure, await_replacement, claim_refresh};
 
 use crate::{HttpServerConfig, StoredToken, merge_scopes};
 
@@ -841,26 +841,74 @@ pub(crate) fn refresh_within(
     wait: std::time::Duration,
 ) -> Result<bool, String> {
     let store = TokenStore::new(caps.clone(), server);
-    let Some(stored) = store.load()? else {
-        return Ok(false);
-    };
-    let Some(refresh_token) = stored.refresh_token.clone() else {
-        return Ok(false);
-    };
     let server = server.clone();
     with_timeout(wait, "the token exchange", move || {
-        refresh_work(caps, &server, &store, stored, &refresh_token)
+        refresh_claimed(caps, &server, &store)
     })
 }
 
-/// One refresh exchange and its save, on the worker thread.
+/// Load the token, take the cross-process claim, then exchange and save under
+/// it (gh #722).
+fn refresh_claimed(
+    caps: Arc<lca_tools::Capabilities>,
+    server: &HttpServerConfig,
+    store: &TokenStore,
+) -> Result<bool, String> {
+    let Some(stored) = store.load()? else {
+        return Ok(false);
+    };
+    if stored.refresh_token.is_none() {
+        return Ok(false);
+    }
+    let key = store.claim_key();
+    let mut landed = || -> Option<bool> {
+        match store.load() {
+            Ok(Some(current)) => {
+                if current.refresh_token != stored.refresh_token
+                    || current.access_token != stored.access_token
+                {
+                    Some(true)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    };
+    let wait_caps = caps.clone();
+    let mut wait = |span| crate::remote::sleep_unless_cancelled(&wait_caps, None, span);
+    let cap_ref: &dyn lca_protocol::ProviderCap = caps.as_ref();
+    match claim_refresh(cap_ref, &key, &mut landed, &mut wait)? {
+        Claimed::Landed(fresh) => Ok(fresh),
+        Claimed::Mine(claim) => {
+            // Another process could have saved between the settle check and
+            // here; use the newest record rather than replaying a spent token.
+            let Some(current) = store.load()? else {
+                return Ok(false);
+            };
+            if current.refresh_token != stored.refresh_token
+                || current.access_token != stored.access_token
+            {
+                return Ok(true);
+            }
+            let Some(refresh_token) = current.refresh_token.clone() else {
+                return Ok(false);
+            };
+            refresh_work(caps.clone(), server, store, current, &refresh_token, &claim)
+        }
+    }
+}
+
+/// One refresh exchange and its save, under the held claim.
 fn refresh_work(
     caps: Arc<lca_tools::Capabilities>,
     server: &HttpServerConfig,
     store: &TokenStore,
     stored: StoredToken,
     refresh_token: &str,
+    claim: &RefreshClaim<'_>,
 ) -> Result<bool, String> {
+    claim.renew();
     let mut pairs = vec![
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
@@ -900,19 +948,30 @@ fn refresh_work(
             Ok(true)
         }
         Err(failure) if failure.ends_the_login() => {
-            // Another process may have renewed the login meanwhile; keep what
-            // it saved and report a fresh token (gh #723; #722 makes this safe
-            // across processes).
-            if let Ok(Some(current)) = store.load()
-                && current
-                    .refresh_token
-                    .as_deref()
-                    .is_some_and(|token| token != refresh_token)
-            {
-                return Ok(true);
+            // Another process may have renewed the login meanwhile; look for
+            // its result before clearing (gh #722).
+            let mut replaced = || -> Option<Option<bool>> {
+                match store.load() {
+                    Ok(None) => Some(None),
+                    Ok(Some(current))
+                        if current.refresh_token.as_deref() != Some(refresh_token)
+                            || current.access_token != stored.access_token =>
+                    {
+                        Some(Some(true))
+                    }
+                    _ => None,
+                }
+            };
+            let wait_caps = caps.clone();
+            let mut wait = |span| crate::remote::sleep_unless_cancelled(&wait_caps, None, span);
+            match await_replacement(&mut replaced, &mut wait)? {
+                Some(Some(fresh)) => Ok(fresh),
+                Some(None) => Ok(false),
+                None => {
+                    let _ = store.clear();
+                    Ok(false)
+                }
             }
-            let _ = store.clear();
-            Ok(false)
         }
         Err(failure) => Err(failure.to_string()),
     }

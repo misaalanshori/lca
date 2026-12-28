@@ -9,6 +9,10 @@
 
 mod common;
 
+// Gh #722: two MCP processes renew one login once.
+#[path = "mcp_cli/gh722.rs"]
+mod gh722;
+
 use std::path::{Path, PathBuf};
 
 use common::sandbox;

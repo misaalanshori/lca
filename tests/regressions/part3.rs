@@ -1106,3 +1106,7 @@ mod approve_loads_project_files;
 // Gh #723: an MCP renewal keeps the stored refresh token and tolerates outages.
 #[path = "723-mcp-keeps-its-refresh-token.rs"]
 mod mcp_keeps_its_refresh_token;
+
+// Gh #722: one login refresh across processes keeps the login.
+#[path = "722-refresh-race-keeps-the-login.rs"]
+mod refresh_race_keeps_the_login;

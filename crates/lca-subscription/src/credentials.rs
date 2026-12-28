@@ -27,6 +27,9 @@ use lca_protocol::ProviderCap;
 /// The credential key the record is stored under.
 pub(crate) const RECORD_KEY: &str = "session";
 
+/// The cross-process refresh claim key (gh #722).
+pub(crate) const CLAIM_KEY: &str = "refresh-claim";
+
 /// The keys the record replaces, in the order a legacy store wrote them.
 pub(crate) const LEGACY_KEYS: [&str; 3] = ["access", "refresh", "expires"];
 
@@ -248,6 +251,7 @@ impl Credentials {
     /// already the desired end state.
     pub fn clear(cap: &dyn ProviderCap) {
         let _ = cap.credentials_delete(RECORD_KEY);
+        let _ = cap.credentials_delete(CLAIM_KEY);
         for key in LEGACY_KEYS {
             let _ = cap.credentials_delete(key);
         }

@@ -216,7 +216,9 @@ impl From<StreamFailure> for IdentityFailure {
 // The failure vocabulary lives in the shared wire kit (gh #189);
 // this extension keeps only its deliberate difference: an identity
 // failure here is `auth` (re-authenticate), not `invalid`.
-use lca_subscription::{Credentials, refresh_rejection_ends_the_login, single_flight};
+use lca_subscription::{
+    Credentials, RefreshClaim, purge_if_unchanged, refresh_once, refresh_rejection_ends_the_login,
+};
 use lca_wire_openai::{StreamFailure, failure_for_status, json_error_message};
 
 impl From<IdentityFailure> for StreamFailure {
@@ -294,13 +296,8 @@ fn refresh_flight(cap: &dyn ProviderCap, force: bool) -> Result<String, Identity
     // The flight speaks the kit's error type; this crate has its own (it banks
     // `IdentityFailure` as a public shape). One conversion at the seam, rather
     // than a second implementation of the guard.
-    let outcome = single_flight("antigravity", &current, || {
-        let stored = Credentials::load(cap)
-            .ok_or_else(|| lca_subscription::IdentityFailure(no_login().0))?;
-        if !force && stored.is_fresh() {
-            return Ok(stored.access);
-        }
-        refresh_tokens(cap, &stored).map_err(|err| lca_subscription::IdentityFailure(err.0))
+    let outcome = refresh_once(cap, "antigravity", &current, force, |stored, claim| {
+        refresh_tokens(cap, stored, claim).map_err(|err| lca_subscription::IdentityFailure(err.0))
     });
     outcome.map_err(|err| IdentityFailure(err.0))
 }
@@ -327,7 +324,11 @@ fn force_refresh(cap: &dyn ProviderCap) -> Result<String, IdentityFailure> {
 /// reports a revoked refresh token as `400 invalid_grant`, and the old code
 /// purged only on `401` - so a dead grant looped forever, one failing turn
 /// after another, and `/login` was the only exit nobody was told about.
-fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String, IdentityFailure> {
+fn refresh_tokens(
+    cap: &dyn ProviderCap,
+    stored: &Credentials,
+    claim: &RefreshClaim<'_>,
+) -> Result<String, IdentityFailure> {
     let Some(refresh) = stored.refresh.clone() else {
         return Err(IdentityFailure(
             "the stored token is expired and there is no refresh token; \
@@ -335,6 +336,7 @@ fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String,
                 .to_string(),
         ));
     };
+    claim.renew();
     let url = endpoint(cap, "token_endpoint", DEFAULT_TOKEN_ENDPOINT);
     let (client_id, client_secret) = client_pair(cap);
     if client_id.is_empty() {
@@ -354,7 +356,11 @@ fn refresh_tokens(cap: &dyn ProviderCap, stored: &Credentials) -> Result<String,
     let (status, text) = post_json(cap, &url, "", &body)?;
     if !(200..300).contains(&status) {
         if refresh_rejection_ends_the_login(status, &text) {
-            purge_tokens(cap);
+            if let Some(access) =
+                purge_if_unchanged(cap, &refresh).map_err(|err| IdentityFailure(err.0))?
+            {
+                return Ok(access);
+            }
             return Err(IdentityFailure(format!(
                 "the Antigravity session has expired or was revoked; run /login antigravity \
                  to sign in again ({})",
@@ -640,9 +646,10 @@ pub fn run_usage(cap: &dyn ProviderCap) -> Result<lca_protocol::Usage, IdentityF
         &serde_json::json!({}),
     )?;
     if !(200..300).contains(&status) {
-        if status == 401 {
+        if status == 401 && Credentials::load(cap).is_some_and(|stored| stored.access == token) {
             // The token the quota call carried is rejected: purge it so
-            // the next call re-authenticates instead of looping.
+            // the next call re-authenticates instead of looping, unless
+            // another process already saved a newer one.
             purge_tokens(cap);
         }
         if status == 403 {

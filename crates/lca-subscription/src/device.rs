@@ -220,71 +220,14 @@ pub fn open_failure_event(failure: &StreamFailure) -> (String, bool) {
     (failure.message.clone(), failure.retryable)
 }
 
-/// The resource path a device-flow wait probes between sleep slices (gh #566).
-///
-/// Nothing is ever stored here: every host answers "not found", and that answer
-/// is not the point. The call is.
-const WAIT_PROBE_RESOURCE: &str = "lca/device-flow-wait";
-
-/// Sleep `span`, in 25 ms slices, touching the capability view between them
-/// (gh #566).
-///
-/// The rule (`docs/capabilities.md`): a wait longer than the cancellation budget
-/// polls in short slices. A WASM guest has no flag it could read - the only
-/// thing that can interrupt it is a Wasmtime epoch trap, and a trap fires at a
-/// **guest code point**, never inside a blocked host call. So each slice ends
-/// with one real host import call, which is exactly the boundary the epoch
-/// deadline can fire at; a single 5-15 s `thread::sleep` has no such boundary,
-/// which is why a cancel during it waited out the whole interval.
-///
-/// Natively the same call reaches the capability engine the host's
-/// `interrupt()` flagged. A host that aborts an in-flight call answers `Io`
-/// ("request cancelled by the user"), so the wait reports the cancellation
-/// instead of sleeping out the rest of the interval.
-///
-/// The flag is `ProviderCap::is_cancelled` - **defaulted to `false` on the
-/// trait** (gh #566). It is not a host import: a guest keeps the default, because
-/// no ABI import could carry a cancellation to it and a polled value could not
-/// be acted on without the epoch trap that fires at its next host call. The
-/// **native** view overrides it with the engine's real flag, and that is what
-/// makes this wait work natively - the probe call beside it alone does *not*,
-/// because `resource_read` is served from the extension's own tree and never
-/// consults the flag (measured: the wait slept out its whole interval).
+/// Sleep `span` through the shared sliced wait, keeping the device flow's copy
+/// prefix (gh #566, gh #722).
 fn sleep_between_polls(
     cap: &dyn ProviderCap,
     span: std::time::Duration,
 ) -> Result<(), IdentityFailure> {
-    use std::time::{Duration, Instant};
-    const SLICE: Duration = Duration::from_millis(25);
-    let deadline = Instant::now() + span;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok(());
-        }
-        std::thread::sleep(remaining.min(SLICE));
-        // Two observations, because the two delivery modes can see the cancel
-        // in different places: the probe is a real host call (a guest's epoch
-        // boundary), and the flag is what a native engine answers with. A host
-        // call alone is not enough - `resource_read` is served from the
-        // extension's own tree and never consults the flag, so a native wait
-        // leaning on it alone sleeps out the whole interval (measured, gh #566).
-        if cap.is_cancelled() {
-            return Err(IdentityFailure(
-                "device flow cancelled: the sign-in was interrupted".to_string(),
-            ));
-        }
-        match cap.resource_read(WAIT_PROBE_RESOURCE) {
-            // An abort: the host stopped the call, which is the cancel. Anything
-            // else is this extension's own tree answering about a path it does
-            // not define (not found, or a sandbox without the resources grant).
-            Err(lca_protocol::CapabilityError::Io(reason))
-            | Err(lca_protocol::CapabilityError::Timeout(reason)) => {
-                return Err(IdentityFailure(format!("device flow cancelled: {reason}")));
-            }
-            _ => {}
-        }
-    }
+    crate::wait::wait_sliced(cap, span)
+        .map_err(|reason| IdentityFailure(format!("device flow cancelled: {reason}")))
 }
 
 /// Drive the poll loop to a token (pi's `pollOAuthDeviceCodeFlow`):

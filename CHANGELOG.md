@@ -226,6 +226,23 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **Two LCA processes no longer sign each other out when renewing one login**
+  (gh #722). Renewal takes a short claim written into the credential store
+  (`refresh-claim`, 15 seconds, renewed before each attempt), so one process
+  renews and the others wait for its result instead of replaying a single-use
+  refresh token; a refusal is checked against the store before a login is
+  deleted, an abandoned claim expires, and cancelling the wait deletes
+  nothing. `lca_subscription::refresh_once`, `purge_if_unchanged` and
+  `wait_sliced` carry it for the kit and for `anthropic`, `kimi-coding` and
+  `antigravity`; MCP sign-ins share the claim and logout removes it.
+  Pinned by `a_claim_from_the_future_counts_as_free`,
+  `only_the_owner_releases_a_claim`,
+  `a_store_that_refuses_the_claim_does_not_block_the_renewal`,
+  `waiting_ends_after_twenty_seconds`,
+  `two_processes_renewing_at_once_send_the_refresh_token_once`,
+  `a_rejected_refresh_keeps_a_login_another_process_renewed`,
+  `a_revoked_login_is_still_cleared`, `an_abandoned_claim_expires`, and
+  `two_processes_renewing_at_once_both_stay_signed_in`.
 - **MCP sign-in survives renewals without a repeated refresh token and a token
   server outage** (gh #723). A renewal answer that omits `refresh_token` keeps
   the stored one, so three token lifetimes pass without a new sign-in; an

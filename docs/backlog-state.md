@@ -550,6 +550,12 @@ to stop — a brief aimed at text rather than at the tree.
 |---|---|---|---|
 | An install or `/reload` keeps the session's live provider/model while they exist; `/reload` follows a changed configured provider/model, a removed/disabled provider falls back with a two-line notice; both print transitions and append `model-change` records; config/strategy/toggle changes during an install stay in force | done | `installing_an_extension_keeps_a_provider_picked_with_model`, `installing_an_extension_keeps_the_model_chosen_from_another_provider` (`lca-regressions`); `a_changed_configured_model_is_taken_from_the_live_provider_when_it_offers_it`, `a_missing_live_provider_falls_back_to_the_configured_model` (`lca-cli` cells); `a_provider_picked_in_the_session_survives_reload`, `a_removed_provider_falls_back_and_is_recorded` (`e2e_reload_668`); `a_hub_install_keeps_the_picked_provider`, `a_setting_changed_during_an_install_stays_in_force` (`e2e_664_665_serve_http`) | #736's MCP stop/restart remains separate |
 
+## #722 — one refresh across processes (2026-12-28)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| A cross-process claim in the credential store makes two LCA processes (or parallel delegate workers, or WASM instances) renew one login once; the loser waits for the winner's result; a refusal checks for another process's renewal before clearing; abandoned claims expire; cancels during the wait delete nothing; subscription kit and anthropic/kimi-coding/antigravity use `refresh_once`/`purge_if_unchanged`; MCP shares the claim via `mcp-oauth-claim:<name>:<url>`; logout deletes `refresh-claim` | done | unit rows `a_claim_from_the_future_counts_as_free`, `only_the_owner_releases_a_claim`, `a_store_that_refuses_the_claim_does_not_block_the_renewal`, `waiting_ends_after_twenty_seconds` (`lca-protocol`); `two_processes_renewing_at_once_send_the_refresh_token_once`, `a_rejected_refresh_keeps_a_login_another_process_renewed`, `a_revoked_login_is_still_cleared`, `an_abandoned_claim_expires` (`regressions`); `two_processes_renewing_at_once_both_stay_signed_in` (`lca-cli` `mcp_cli`); #633/#650 rows stay green | A new host import for locks and multiple logins per provider remain out of scope |
+
 ## #723 — MCP keeps its refresh token and tolerates a token-server outage (2026-12-28)
 
 | behaviour | state | evidence | what is left |

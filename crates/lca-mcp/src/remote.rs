@@ -98,7 +98,7 @@ const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(250), Duration::from_
 /// the cancellation flag within NFR-21's window, and one long sleep cannot.
 /// The slice is 25 ms so the observation lands far inside the 1 s second
 /// backoff and well inside NFR-29's 50 ms budget.
-fn sleep_unless_cancelled(
+pub(crate) fn sleep_unless_cancelled(
     caps: &Arc<lca_tools::Capabilities>,
     cancel: Option<&lca_tools::CancelFlag>,
     delay: Duration,
@@ -261,9 +261,10 @@ impl TokenStore {
         self.caps
             .credentials_delete(&self.key)
             .map_err(|err| format!("cannot clear the token store: {err}"))?;
-        // Pending scopes die with the grant; a best-effort delete
-        // (absence is the common case).
+        // Pending scopes and the refresh claim die with the grant; a
+        // best-effort delete (absence is the common case).
         let _ = self.caps.credentials_delete(&self.pending_key());
+        let _ = self.caps.credentials_delete(&self.claim_key());
         Ok(())
     }
 
@@ -278,6 +279,11 @@ impl TokenStore {
     fn pending_key(&self) -> String {
         // Rebuilt from the token key so the two can never drift apart.
         self.key.replacen("mcp-oauth:", "mcp-oauth-pending:", 1)
+    }
+
+    /// The cross-process refresh claim key for this server (gh #722).
+    pub(crate) fn claim_key(&self) -> String {
+        self.key.replacen("mcp-oauth:", "mcp-oauth-claim:", 1)
     }
 
     /// The `WWW-Authenticate` challenge a 401 advertised, waiting for the

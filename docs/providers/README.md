@@ -51,7 +51,13 @@ the user out mid-turn. A refresh reply that omits a new `refresh_token` keeps th
 stored one (RFC 6749 §6). A refresh that rotates the token but cannot save the
 new record fails loudly, because the previous refresh token is already dead
 server-side and the silent version of that failure is a logout at the next
-expiry, hours later.
+expiry, hours later. Processes agree through a claim written into the
+credential store itself (`refresh-claim`, 15-second lifetime, renewed before
+each HTTP attempt): one process renews and the others wait for its result
+rather than replaying the refresh token, and a refusal is checked against the
+store before any login is deleted (gh #722). The claim works in WASM, natively
+and on every host version because it is an ordinary credential key, not a new
+host lock.
 
 **One retry on a 401, then ask.** A model request that answered `401` while
 carrying a refreshable bearer refreshes **once** and retries **once** with the
