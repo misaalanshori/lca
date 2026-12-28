@@ -836,7 +836,8 @@ everyday set:
   run's tool selection, and rebuild the provider/model wiring, commands and
   skill loadout from the fresh registry/config without restarting (a shell
   backend or markdown-transformer change still needs a restart; see
-  [Configuration](configuration.md#key-bindings)).
+  [Configuration](configuration.md#key-bindings)). MCP servers are stopped and
+  started again; a tool call that is running on one ends.
 - `/settings`, `/config`, `/theme`, `/fullscreen` — the interface itself.
 - `/attach`, `/paste` — stage an image for the next message. `/paste` follows pi's
   ladder: a clipboard holding **copied files** pastes their paths (one per line,
@@ -854,8 +855,10 @@ configuration since it last read them, or the provider is gone (reporting
 the zero-model state with recovery hints if the provider is missing or no
 longer offers the current model), and refreshes `/help`, `/` completion,
 dialog-capable dispatch, and the next turn's skill loadout. An install from
-`/extensions` keeps them too. `/config` toggling a packaged skill changes
-the next turn immediately; no manual reload is needed.
+`/extensions` keeps them too. MCP servers are stopped and started again; a tool
+call that is running on one ends, and the old process has exited before the new
+one starts. `/config` toggling a packaged skill changes the next turn
+immediately; no manual reload is needed.
 
 **`/extensions` offers only what the running version can install** (gh #745).
 A release reads its catalog at its own tag and hides rows whose `min_host` is

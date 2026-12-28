@@ -341,6 +341,29 @@ impl McpManager {
         self.reset_startup_wait();
     }
 
+    /// Stop every server and every connection attempt of this manager, and
+    /// wait for the processes to exit (gh #736). Returns the server whose
+    /// sign-in was running, if one was.
+    pub fn shutdown(&self) -> Option<String> {
+        lca_ext_abi::ExtensionDispatch::interrupt(self.bridge.as_ref());
+        self.bridge.close();
+        self.caps.cancel();
+        self.caps.kill_processes();
+        self.drain_landed();
+        self.login
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+            .map(|task| task.server)
+    }
+
+    /// Connect again after a `shutdown`, when a reload failed (gh #736).
+    pub fn restart(&self) {
+        self.caps.reset_cancellation();
+        lca_ext_abi::ExtensionDispatch::turn_started(self.bridge.as_ref());
+        self.rebuild();
+    }
+
     /// A sender that feeds this manager's landing channel.
     ///
     /// The channel is owned by the manager (one receiver), so a rebuild needs
@@ -713,4 +736,10 @@ pub fn servers_section(entries: &[ServerEntry]) -> Option<String> {
         lines.push(format!("- {what} ({reach})."));
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+impl Drop for McpManager {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
+    }
 }

@@ -93,7 +93,7 @@ fn placeholders_bridge(entries: Vec<crate::config::ServerEntry>, generation: u64
     McpBridge {
         servers: Mutex::new(rows),
         servers_version: std::sync::atomic::AtomicU64::new(0),
-        generation: std::sync::atomic::AtomicU64::new(generation),
+        generation: Arc::new(std::sync::atomic::AtomicU64::new(generation)),
         caps: capabilities("native-lifecycle"),
         cancels: crate::cancel::CallCancels::default(),
     }

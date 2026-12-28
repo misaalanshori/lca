@@ -350,6 +350,32 @@ impl Capabilities {
         }
     }
 
+    /// Kill every process handle in the table (gh #736).
+    ///
+    /// Responses and terminals stay. The table lock is released before any
+    /// kill, because `kill_tree` waits for each process to exit.
+    pub fn kill_processes(&self) {
+        let mut children = Vec::new();
+        {
+            let mut table = lock(&self.handles);
+            let ids: Vec<u32> = table
+                .entries
+                .iter()
+                .filter_map(|(id, entry)| {
+                    matches!(entry, HandleEntry::Process { .. }).then_some(*id)
+                })
+                .collect();
+            for id in ids {
+                if let Some(HandleEntry::Process { child, .. }) = table.entries.remove(&id) {
+                    children.push(child);
+                }
+            }
+        }
+        for mut child in children {
+            child.kill_tree();
+        }
+    }
+
     // ------------------------------------------------------------------
     // pty
     // ------------------------------------------------------------------

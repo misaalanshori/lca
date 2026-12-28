@@ -21,7 +21,7 @@ use super::hooks_mcp::{to_ui_detail, to_ui_row};
 /// root confusion as the false `skipping project extension` warning, reached
 /// through a second path. A directory that is the data home has nothing
 /// project-local in it, so it does not wait.
-fn project_extensions_wait(cwd: &std::path::Path, data_dir: &std::path::Path) -> bool {
+pub(super) fn project_extensions_wait(cwd: &std::path::Path, data_dir: &std::path::Path) -> bool {
     let dir = cwd.join(".lca").join("extensions");
     if crate::project_ext::same_path(&dir, &data_dir.join("extensions")) {
         return false;
@@ -447,66 +447,12 @@ impl Ui {
                 }))
             },
             trust_needed: {
-                let grants = self.grants.clone();
-                let cwd = self.cwd.clone();
-                let registry = self.registry().clone();
-                Some(Arc::new(move || {
-                    // gh #80: a startup override settles the question
-                    // before any vote or prompt: forced distrust and a
-                    // session refusal both mean no ask.
-                    {
-                        let store = grants.lock().unwrap_or_else(|p| p.into_inner());
-                        if store.is_force_untrusted() || store.is_refused_for_session(&cwd) {
-                            return false;
-                        }
-                    }
-                    // Gh #45's vote runs before the operator is asked:
-                    // the first yes/no decides (remembered or not),
-                    // undecided falls through to the prompt below.
-                    let cwd_text = cwd.to_string_lossy().into_owned();
-                    let voter = registry.clone();
-                    let (vote, remember) =
-                        lca_core::drive_blocking(
-                            async move { voter.project_trust(&cwd_text).await },
-                        );
-                    match vote {
-                        lca_protocol::TrustVote::Yes | lca_protocol::TrustVote::No => {
-                            let trusted = vote == lca_protocol::TrustVote::Yes;
-                            let mut store = grants.lock().unwrap_or_else(|p| p.into_inner());
-                            if remember {
-                                let _ = store.set_trusted(&cwd, trusted);
-                            } else if trusted {
-                                store.trust_for_session(&cwd);
-                            } else {
-                                // Gh #630: an unremembered "no" used to record
-                                // nothing, so the vote that answered the
-                                // question did not suppress the question and
-                                // the next check asked again.
-                                store.distrust_for_session(&cwd);
-                            }
-                            return false;
-                        }
-                        lca_protocol::TrustVote::Undecided => {}
-                    }
-                    // Prompt only when there is something to gate: a project
-                    // `.lca/config.toml` that is not trusted yet (ADR-0039),
-                    // or project-local extensions waiting on that same
-                    // trust (gh #138).
-                    let trusted = grants
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .is_trusted_here(&cwd);
-                    // gh #463: the same `cwd == data_dir` check the extension
-                    // scan makes, because a project config file is also the
-                    // user's own when the project root is the data home.
-                    let data_dir = crate::data_dir();
-                    let project_config_is_the_user_file =
-                        crate::project_ext::same_path(&cwd.join(".lca"), &data_dir);
-                    !trusted
-                        && !project_config_is_the_user_file
-                        && (cwd.join(".lca").join("config.toml").is_file()
-                            || project_extensions_wait(&cwd, &data_dir))
-                }))
+                // Hand hooks the cell. A captured registry keeps its MCP servers running (#736).
+                Some(super::trust_hook::trust_needed_hook(
+                    self.grants.clone(),
+                    self.cwd.clone(),
+                    self.registry.clone(),
+                ))
             },
             stage_bug: {
                 // Gh #411: stage a **scrubbed copy** of the transcript from the

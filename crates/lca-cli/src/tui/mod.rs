@@ -74,6 +74,7 @@ mod session_hooks;
 mod settings_inventory;
 pub mod startup;
 pub mod tmux_doctor;
+mod trust_hook;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

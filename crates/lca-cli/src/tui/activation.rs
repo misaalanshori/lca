@@ -196,6 +196,10 @@ impl Ui {
         };
         let temp_dir = self.temp_dir();
         let freshness = self.freshness.clone();
+        // Gh #736: stop the old MCP servers and let their processes exit before
+        // the new registry spawns fresh ones.
+        let old_mcp = self.mcp_manager();
+        let stopped_sign_in = old_mcp.shutdown();
         let (mut fresh, mcp_manager, mcp_warnings) = super::startup::load_registry(
             &self.cwd,
             &config_for_load,
@@ -362,6 +366,8 @@ impl Ui {
             ) {
                 Ok(agent_config) => agent_config,
                 Err(err) => {
+                    mcp_manager.shutdown();
+                    old_mcp.restart();
                     return RegistryChangeReport {
                         extensions: fresh.registered_names().len(),
                         warnings,
@@ -482,6 +488,11 @@ impl Ui {
             && provider_installed
         {
             notices.push(format!("run /reload to use {name}"));
+        }
+        if let Some(name) = stopped_sign_in {
+            notices.push(format!(
+                "the sign-in to \"{name}\" was stopped by the reload; start it again with /mcp login {name}"
+            ));
         }
         notices.extend(self.reconcile_http_notice());
         RegistryChangeReport {

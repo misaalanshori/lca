@@ -322,9 +322,11 @@ fn a_reconnect_does_not_wait_for_an_in_flight_call() {
     // The call's server was killed underneath it, so it reports a failure rather
     // than hanging or lying.
     let answer = guard(&done_rx, "the in-flight call after its server was killed");
+    // Gh #736: dropping the manager now runs `shutdown`, which interrupts the
+    // call, so it may end as the cancelled tool result instead of a transport error.
     assert!(
-        answer.is_err(),
-        "a killed server's call reports the failure: {answer:?}"
+        answer.is_err() || answer.as_deref() == Ok("cancelled by the user"),
+        "a killed server's call reports cancelled or failure: {answer:?}"
     );
     let _ = caller.join();
     eprintln!("the reconnect returned in {reconnect_cost:?} into a 3 s in-flight call");

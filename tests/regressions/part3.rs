@@ -1126,3 +1126,7 @@ mod lenient_tool_call_endings;
 // Gh #734: MCP client protocol header, server pings, and paged tool lists.
 #[path = "734-mcp-protocol.rs"]
 mod mcp_protocol;
+
+// Gh #736: a reload stops the old MCP servers before starting the new ones.
+#[path = "736-reload-replaces-mcp-servers.rs"]
+mod reload_replaces_mcp_servers;

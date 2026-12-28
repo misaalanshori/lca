@@ -346,3 +346,114 @@ fn a_landing_moves_the_version_the_interface_watches() {
         bridge.specs_version()
     );
 }
+
+// Verifies: gh #736 - shutdown twice, then Drop (which calls shutdown), is safe.
+#[test]
+fn a_shutdown_manager_can_be_dropped_twice_safely() {
+    if !python3_available() {
+        eprintln!("skip: python3 is not installed");
+        return;
+    }
+    let manager = manager("lifecycle-shutdown-twice", vec![entry("srv", Vec::new())]);
+    assert!(
+        manager
+            .wait_until_settled(std::time::Duration::from_secs(20))
+            .is_empty(),
+        "the fixture connects before shutdown"
+    );
+    let _ = manager.shutdown();
+    let _ = manager.shutdown();
+    drop(manager);
+}
+
+// Verifies: gh #736 - restarting an unchanged HTTP server uses the stored token;
+// no sign-in or dynamic registration is requested again.
+#[test]
+fn an_http_server_reconnects_with_its_stored_token() {
+    let mock = common::mock_server();
+    let caps = sandbox("lifecycle-http-token", lca_mcp::manifest_grants());
+    let server = common::remote_server(&mock, "/mcp");
+    let store = lca_mcp::TokenStore::new(caps.clone(), &server);
+    store
+        .save(&lca_mcp::StoredToken {
+            access_token: "stored-token".to_string(),
+            refresh_token: None,
+            expires_at_ms: Some(u64::MAX / 2),
+            client_id: "stored-client".to_string(),
+            client_secret: None,
+            scope: None,
+            token_url: format!("{}/token", mock.base),
+        })
+        .expect("seed token");
+    mock.guard(Some("stored-token"), None);
+    let entry = ServerEntry {
+        name: "remote".to_string(),
+        kind: EntryKind::Http {
+            url: server.url.clone(),
+            headers: Default::default(),
+            timeout_secs: 10,
+            oauth: None,
+        },
+        enabled: true,
+        exposure: lca_mcp::config::McpExposure::Direct,
+        tool_exposure: Vec::new(),
+        description: String::new(),
+        source: ServerSource::User,
+    };
+    let user_path = lca_testkit::scratch_path("lca-mcp-http-token-mcp.json");
+    let _ = std::fs::remove_file(&user_path);
+    let manager = McpManager::load(caps, user_path, None, vec![entry]);
+    assert!(
+        manager
+            .wait_until_settled(std::time::Duration::from_secs(20))
+            .is_empty(),
+        "the HTTP server connects"
+    );
+    let token_requests = || {
+        mock.requests_of("/token")
+            .into_iter()
+            .filter(|request| request.starts_with("POST /token"))
+            .count()
+    };
+    let register_requests = || {
+        mock.requests_of("/register")
+            .into_iter()
+            .filter(|request| request.starts_with("POST /register"))
+            .count()
+    };
+    let (tokens_before, registers_before) = (token_requests(), register_requests());
+    assert_eq!(tokens_before, 0, "no token exchange at connect");
+    assert_eq!(registers_before, 0, "no registration at connect");
+
+    manager.shutdown();
+    manager.restart();
+    assert!(
+        manager
+            .wait_until_settled(std::time::Duration::from_secs(20))
+            .is_empty(),
+        "the server reconnects after restart"
+    );
+    let status = manager.bridge().statuses().into_iter().next().expect("row");
+    assert!(
+        matches!(status.state, ServerStateKind::Connected),
+        "{:?}",
+        status.state
+    );
+    assert_eq!(
+        token_requests(),
+        tokens_before,
+        "no token request on reconnect"
+    );
+    assert_eq!(
+        register_requests(),
+        registers_before,
+        "no registration on reconnect"
+    );
+    let mcp_posts = mock.requests_of("POST /mcp");
+    assert!(
+        mcp_posts
+            .iter()
+            .any(|request| request.to_ascii_lowercase().contains("bearer stored-token")),
+        "the reconnect presented the stored token: {mcp_posts:?}"
+    );
+}

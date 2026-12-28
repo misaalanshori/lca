@@ -10,11 +10,16 @@ where checking the tool list only proves the tools were filtered afterwards.
 `LCA_PROBE_DELAY` sleeps that many seconds before answering `initialize`,
 which is how the non-blocking-startup rows get a slow server.
 
+`LCA_PROBE_PORT` binds that port on 127.0.0.1 before answering and exits 3 if
+it is already taken, which is how the reload rows prove a second copy cannot
+start beside the old one.
+
 One tool, `probe`, so the server also serves as a normal reachable server once
 it lands.
 """
 import json
 import os
+import socket
 import sys
 import time
 
@@ -34,6 +39,14 @@ def send(message):
 
 def main():
     marker("spawn")
+    port = os.environ.get("LCA_PROBE_PORT")
+    if port:
+        holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            holder.bind(("127.0.0.1", int(port)))
+            holder.listen(1)
+        except OSError:
+            sys.exit(3)
     delay = float(os.environ.get("LCA_PROBE_DELAY", "0") or 0)
     if delay > 0:
         time.sleep(delay)

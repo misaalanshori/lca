@@ -237,6 +237,11 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **`/reload` now stops the old MCP servers and waits for their processes to
+  exit before starting the new ones** (gh #736), so repeated reloads keep one
+  process per configured server and a fixed-port server is available again. A
+  failed reload restarts the old set; the trust hook reads the current registry
+  rather than the launch one.
 - **The MCP client now sends `MCP-Protocol-Version` after `initialize`, answers
   server `ping` requests instead of mistaking them for replies, refuses other
   server requests with `-32601`, and reads every page of a tool or template list

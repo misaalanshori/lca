@@ -676,6 +676,12 @@ While a server is still connecting, `/mcp` says `connecting` rather than guessin
 reporting "failed" for a server that simply has not answered yet would be a lie
 that costs a debugging session.
 
+**`/reload` stops and starts every MCP server** (gh #736): the old servers are
+shut down and their processes exit before the new ones start, and a tool call
+running on an old server ends (cancelled if the turn cancel reaches it). A
+failed reload restarts the old set, and an HTTP server reconnects with its
+stored token without signing in again.
+
 **A row's state carries its session, and a reconnect has a generation** (gh #632).
 The state is one value - `disabled`, `connecting`, `connected`, `failed`,
 `needs-auth` - and "connected" holds the live session *inside* it, so a row cannot

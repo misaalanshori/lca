@@ -167,8 +167,7 @@ impl LiveServer {
     }
 }
 
-/// Notes from one connection (gh #734): a cut list and an unknown protocol
-/// version, in that order.
+/// Notes from one connection (gh #734): cut list, then unknown version.
 fn connection_notes(version: Option<&str>, cut: Option<String>) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some(reason) = cut {
@@ -349,7 +348,7 @@ pub struct McpBridge {
     /// The generation each rebuild mints (gh #632 §2). A worker carries the
     /// value it started under, and only the placeholder of that same value
     /// accepts its landing.
-    generation: std::sync::atomic::AtomicU64,
+    generation: Arc<std::sync::atomic::AtomicU64>,
     /// Which calls of this bridge a turn cancel has reached (gh #730). A turn
     /// records its starting generation, and a call sees the difference.
     pub(crate) cancels: crate::cancel::CallCancels,
@@ -576,7 +575,7 @@ impl McpBridge {
         McpBridge {
             servers: Mutex::new(servers),
             servers_version: std::sync::atomic::AtomicU64::new(0),
-            generation: std::sync::atomic::AtomicU64::new(1),
+            generation: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             caps,
             cancels: crate::cancel::CallCancels::default(),
         }
@@ -666,7 +665,7 @@ impl McpBridge {
         McpBridge {
             servers: Mutex::new(servers),
             servers_version: std::sync::atomic::AtomicU64::new(0),
-            generation: std::sync::atomic::AtomicU64::new(generation),
+            generation: Arc::new(std::sync::atomic::AtomicU64::new(generation)),
             caps: caps.clone(),
             cancels: crate::cancel::CallCancels::default(),
         }
@@ -712,14 +711,20 @@ impl McpBridge {
         for (index, (generation, entry)) in work.into_iter().enumerate() {
             let caps_for_worker = caps.clone();
             let done_for_worker = done.clone();
+            let current = Arc::clone(&self.generation);
             // A named thread per server: a hung handshake must not consume a
             // shared pool worker for the whole 10-second window (and the
             // process capability's spawn is a blocking call by design).
             let spawned = std::thread::Builder::new()
                 .name(format!("mcp-connect-{index}"))
                 .spawn(move || {
-                    let row = McpBridge::connect_entry(&caps_for_worker, entry);
-                    let _ = done_for_worker.send((generation, row));
+                    McpBridge::connect_and_report(
+                        &caps_for_worker,
+                        entry,
+                        generation,
+                        current.as_ref(),
+                        &done_for_worker,
+                    );
                 });
             if let Err(err) = spawned {
                 // The thread could not start: say so rather than leave the row
@@ -736,6 +741,28 @@ impl McpBridge {
             }
         }
         self
+    }
+
+    /// One worker's connect: never land after the generation moved (gh #736).
+    fn connect_and_report(
+        caps: &Arc<lca_tools::Capabilities>,
+        entry: crate::config::ServerEntry,
+        mine: u64,
+        current: &std::sync::atomic::AtomicU64,
+        done: &std::sync::mpsc::Sender<Landed>,
+    ) {
+        use std::sync::atomic::Ordering;
+        if current.load(Ordering::SeqCst) != mine {
+            return; // replaced before it started
+        }
+        let mut row = McpBridge::connect_entry(caps, entry);
+        if current.load(Ordering::SeqCst) != mine {
+            row.shutdown(); // replaced while it connected
+            return;
+        }
+        if let Err(std::sync::mpsc::SendError((_, mut row))) = done.send((mine, row)) {
+            row.shutdown();
+        }
     }
 
     /// Land one finished row: install it iff the placeholder waiting for it is
@@ -865,24 +892,41 @@ impl McpBridge {
         }
         // Published: every enabled row now waits for `generation`, so a worker
         // from an older one is dropped by `land` instead of resurrecting it.
-        McpBridge::start_workers(&caps, work, done);
+        McpBridge::start_workers(&caps, &self.generation, work, done);
     }
 
-    /// Start the workers for `work` (the free-function half of [`Self::starting`],
-    /// used by a rebuild that already published its placeholders).
+    /// Stop every server and move the generation on (gh #736).
+    pub(crate) fn close(&self) {
+        let mut servers = self.locked_mut();
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        for server in servers.iter_mut() {
+            server.shutdown();
+        }
+        servers.clear();
+    }
+
+    /// Start reconnect workers for `work` (gh #736).
     fn start_workers(
         caps: &Arc<lca_tools::Capabilities>,
+        current_generation: &Arc<std::sync::atomic::AtomicU64>,
         work: Vec<(u64, crate::config::ServerEntry)>,
         done: std::sync::mpsc::Sender<Landed>,
     ) {
         for (index, (generation, entry)) in work.into_iter().enumerate() {
             let caps_for_worker = caps.clone();
             let done_for_worker = done.clone();
+            let current = Arc::clone(current_generation);
             let spawned = std::thread::Builder::new()
                 .name(format!("mcp-reconnect-{index}"))
                 .spawn(move || {
-                    let row = McpBridge::connect_entry(&caps_for_worker, entry);
-                    let _ = done_for_worker.send((generation, row));
+                    McpBridge::connect_and_report(
+                        &caps_for_worker,
+                        entry,
+                        generation,
+                        current.as_ref(),
+                        &done_for_worker,
+                    );
                 });
             if let Err(err) = spawned {
                 // A thread that cannot start leaves its placeholder waiting
