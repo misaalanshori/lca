@@ -216,3 +216,17 @@ release and compares its own `.b<sha>` with the commit line in the release notes
 (gh #748). The updater passes the running program's folder and `--no-path` to the
 installer and keeps the channel flag, so it never writes into a default folder or
 turns a channel switch into a side effect of updating.
+
+## Addendum 2026-12-28 (gh #748): runs wait instead of cancelling
+
+A failed CI run used to cancel a build in progress, because the concurrency group
+covered runs that would ship nothing. Now only a run that ships enters the group,
+no run is cancelled, and the newest waiting commit goes next. The release notes
+name the commit the files were built from; a run for an older commit skips
+itself. A run counts only if CI ran for a push to this repository's `main`, or if
+it was started by hand on `main`.
+
+Correction to "Provenance" above: for a `workflow_run` event GitHub sets the
+run's commit to the last commit on `main`, so the attestation can name a newer
+commit than the one that was built. The built commit is the one in `lca --version`
+and in the release notes.

@@ -441,3 +441,7 @@ mod publish_builds_the_tag_746;
 // Gh #749: a published extension version never changes its content.
 #[path = "749-version-tags-do-not-move.rs"]
 mod version_tags_do_not_move_749;
+
+// Gh #748: a run that ships nothing cannot cancel an unstable release.
+#[path = "748-unstable-is-not-cancelled.rs"]
+mod unstable_is_not_cancelled_748;

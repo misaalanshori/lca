@@ -226,6 +226,8 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- A failed commit no longer cancels the unstable release of the commit before
+  it (gh #748).
 - `lca update` updates the program you run: in its own folder and on its
   own channel (gh #765). Older versions cannot do this themselves. If you
   installed in another folder or use the unstable channel, run the installer

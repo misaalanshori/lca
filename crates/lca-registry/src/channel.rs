@@ -10,7 +10,7 @@
 //!
 //! **The fact that decides**: the product version carries `.b<sha7>` iff the
 //! unstable workflow built this binary - it bakes
-//! `LCA_BUILD_VERSION=<workspace version>.b<sha7>` (`.github/workflows/unstable.yml:163`),
+//! `LCA_BUILD_VERSION=<workspace version>.b<sha7>` (the step `Bake the product version` of `.github/workflows/unstable.yml`),
 //! `crates/lca-cli/build.rs:12` turns that into `PRODUCT_VERSION`, and this crate
 //! reads the same variable through its own `build.rs` (identical fallback, so a
 //! stable build is unchanged). Nothing else - no setting, no file, no network

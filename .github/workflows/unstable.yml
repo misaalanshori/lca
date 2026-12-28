@@ -29,15 +29,56 @@ env:
   # The commit CI proved green (workflow_run), or the dispatched ref.
   BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-# Rolling line: the newest green commit wins, so a superseded build must
-# not clobber assets from a newer one. (publish.yml queues instead of
-# cancelling because a tagged release is deliberate; this one is a
-# channel.)
+# One run ships at a time, and it is never cancelled: a cancel during the
+# upload would leave files of two commits. While one runs, the newest other
+# one waits; GitHub drops the older waiting one before it starts. A run that
+# will not ship (CI failed, or the CI run was not a push to this repository's
+# main) gets a group of its own, because the group applies before any job's
+# `if` (gh #748). The condition is the same as the one on `ready`.
 concurrency:
-  group: unstable-line
-  cancel-in-progress: true
+  group: >-
+    ${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    || (github.event.workflow_run.conclusion == 'success'
+    && github.event.workflow_run.event == 'push'
+    && github.event.workflow_run.head_repository.full_name == github.repository))
+    && 'unstable-line' || format('unstable-skipped-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 jobs:
+  ready:
+    name: a green commit that is not older than the release
+    # The same condition as in `concurrency` above. workflow_run fires for every result.
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      || (github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_repository.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.newer.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          fetch-depth: 0
+      - id: newer
+        name: Skip a commit that is older than the released one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes=$(gh release view unstable --json body --jq .body || true)
+          released=$(sed -n 's/^Built from commit `\([0-9a-f]\{40\}\)`.*/\1/p' <<<"$notes" | head -n 1)
+          build=true
+          if [ -n "$released" ] && [ "$released" != "$BUILD_SHA" ] \
+            && git merge-base --is-ancestor "$BUILD_SHA" "$released"; then
+            echo "::notice::the release already holds $released, which is newer than $BUILD_SHA"
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   extensions:
     # The unstable extension channel (gh #251, ADR-0043 addendum
     # 2026-10-13): every green main commit builds the curated
@@ -45,8 +86,9 @@ jobs:
     # `:b<sha7>` (immutable pin) to ghcr.io. This is the full set of
     # extensions/catalog-next.toml: the hub on this channel asks only
     # for the `unstable` tag, so every row needs one here (gh #745).
-    # workflow_run fires for every conclusion; only green builds ship.
-    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'workflow_dispatch' }}
+    needs: ready
+    if: ${{ needs.ready.outputs.build == 'true' }}
+    timeout-minutes: 90
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -127,8 +169,9 @@ jobs:
         run: python3 scripts/catalog-check.py extensions/catalog-next.toml --tag unstable
 
   artifacts:
-    # workflow_run fires for every conclusion; only green builds ship.
-    if: ${{ github.event.workflow_run.conclusion == 'success' || github.event_name == 'workflow_dispatch' }}
+    needs: ready
+    if: ${{ needs.ready.outputs.build == 'true' }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -235,6 +278,7 @@ jobs:
 
   release:
     needs: artifacts
+    timeout-minutes: 90
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -275,6 +319,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload unstable dist/* --clobber
-          gh release view unstable --json tagName,isPrerelease,publishedAt,assets \
-            --jq '{tag: .tagName, prerelease: .isPrerelease, published: .publishedAt, assets: [.assets[].name]}'
+          set -euo pipefail
+          want=$(cd dist && sha256sum * | awk '{print "sha256:" $1, $2}' | sort)
+          for attempt in 1 2 3; do
+            gh release upload unstable dist/* --clobber || echo "upload $attempt failed"
+            have=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/unstable" \
+              --jq '.assets[] | .digest + " " + .name' | sort) || have=""
+            [ "$have" = "$want" ] && break
+            if [ "$attempt" = 3 ]; then
+              echo "::error::the unstable release does not hold exactly the files of $BUILD_SHA. Re-run this job."
+              diff <(echo "$want") <(echo "$have") || true
+              exit 1
+            fi
+            sleep 15
+          done
+          printf '%s\n\n%s\n' \
+            'Rolling pre-release of every green commit on main (ADR-0043). The tag names the channel; the assets are replaced per commit and each binary reports `X.Y.Z.b<sha7>` from `lca --version`. Not a release pin: no changelog entry, and it may break. Stable stays at releases/latest.' \
+            "Built from commit \`$BUILD_SHA\`." > notes.md
+          gh release edit unstable --notes-file notes.md
+          gh release view unstable --json tagName,isPrerelease,assets \
+            --jq '{tag: .tagName, prerelease: .isPrerelease, assets: [.assets[].name]}'
