@@ -260,9 +260,11 @@ fn the_release_flags_hide_checkout_cargo_home_and_target_folder() {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     };
     let flags = run(&[]);
+    // The checkout remap is the script's own `$PWD`, which keeps the logical
+    // path (on macOS /var/... is not rewritten to /private/var/...).
     let expected = format!(
         "--remap-path-prefix={}=/src --remap-path-prefix={}=/cargo --remap-path-prefix={}=/out",
-        canonical.display(),
+        root.display(),
         cargo_home.display(),
         target_dir.display()
     );
