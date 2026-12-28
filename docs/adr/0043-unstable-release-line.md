@@ -206,3 +206,13 @@ still refusing an image whose manifest declares a capability the row did not
 name (gh #745 also enumerates every capability the manifest schema can carry:
 `env`, `serve-http`, `screen`, `tool-renderer`, `editor-component`, `cli`,
 `session-control`, `autocomplete.trigger`, `stream-guard`).
+
+## Addendum 2026-12-28 (gh #765): the updater follows the build's channel
+
+`lca update` and the daily check follow the channel of the running build
+(`docs/adr/0043`'s `PRODUCT_VERSION` marker, `Channel::from_product_version`).
+A release build asks `releases/latest`; an unstable build asks the `unstable`
+release and compares its own `.b<sha>` with the commit line in the release notes
+(gh #748). The updater passes the running program's folder and `--no-path` to the
+installer and keeps the channel flag, so it never writes into a default folder or
+turns a channel switch into a side effect of updating.

@@ -69,3 +69,5 @@ Evidence that a real, motivated third-party packager exists for any platform (a 
 Evidence that raw.githubusercontent rate-limiting or availability actually blocks installs in the wild; the fallback then is publishing the scripts as release assets and pointing the one-liner at a pinned release URL, which costs the "always latest script" property and gains immutability.
 
 Evidence that users routinely pipe the script into a shell without reading it *and* ask for a stronger first-run story, which would justify signing the script itself rather than strengthening the documentation around reading it first.
+
+**Annotation 2026-12-28 (gh #765): the installer gets the running program's folder and `--no-path`.** `lca update` passes `--install-dir <folder> --no-path` (Windows: `-InstallDir <folder> -NoPath`) and the channel flag (`--unstable`/`-Unstable`) when the running build is an unstable one. `LCA_INSTALL_DIR` still decides where a new installation goes; an update follows the file the user ran. A local cargo build or a program not called `lca` is refused before the installer runs, with the one-line command that does the job.

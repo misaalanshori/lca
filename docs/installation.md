@@ -70,6 +70,14 @@ Switching lines is just running the other form: no flag installs (or re-installs
 
 **Trust stance.** The unstable line verifies exactly like the stable one: `artifacts.sha256` from the same directory, mismatch refuses and leaves the old binary in place, and the same `actions/attest-build-provenance` attestation is produced per artifact, so `gh attestation verify ./lca --repo misaalanshori/lca` works on an unstable binary too. What it does not carry is a promise: no changelog entry, no support window, and a build that may be broken by design. When in doubt, run the one-liner without the flag.
 
+## Updating
+
+`lca update` replaces the program that runs it, in its own folder, on its own channel, and never edits the `PATH`. It passes `--install-dir <folder> --no-path` to the installer (the Windows form is `-InstallDir <folder> -NoPath`), and adds `--unstable`/`-Unstable` when the running build reports an unstable `X.Y.Z.b<sha7>` version. The installer's own verified move is still the only write; `LCA_BASE_URL` mirrors are inherited unchanged.
+
+It refuses two programs the installer cannot replace, and names the one-line command to use instead: a local cargo build (the folder holds `.cargo-lock`), and a program not called `lca` (`lca.exe` on Windows).
+
+To change the channel, run the installer again, with `--unstable` or without it. An unstable build compares itself with the unstable release's commit line; a release build compares itself with `releases/latest`.
+
 ## Platform matrix
 
 The six release assets are the six names `docs/release-policy.md` publishes; the mapping is exactly this (FR-INSTALL-7 covers everything outside the table):

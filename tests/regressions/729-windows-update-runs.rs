@@ -23,7 +23,7 @@ fn marker_script(marker: &Path, code: i32, hold_ms: Option<u64>) -> String {
             .map(|ms| format!("Start-Sleep -Milliseconds {ms}; "))
             .unwrap_or_default();
         format!(
-            "Set-Content -LiteralPath {marker} -Value $PSCommandPath -Encoding Ascii; {hold}exit {code}"
+            "param([string]$InstallDir, [switch]$NoPath, [switch]$Unstable)\nSet-Content -LiteralPath {marker} -Value $PSCommandPath -Encoding Ascii; {hold}exit {code}"
         )
     }
     #[cfg(not(windows))]
@@ -38,6 +38,13 @@ fn one_liner() -> &'static str {
         "irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1 | iex"
     } else {
         "curl -fsSL https://raw.githubusercontent.com/misaalanshori/lca/main/install.sh | sh"
+    }
+}
+
+fn target(root: &Path) -> lca_cli::update::InstallTarget {
+    lca_cli::update::InstallTarget {
+        folder: root.to_path_buf(),
+        unstable: false,
     }
 }
 
@@ -61,7 +68,8 @@ fn the_staged_installer_runs() {
     std::fs::create_dir_all(&root).expect("mkdir");
     let marker = root.join("marker");
     let script = marker_script(&marker, 0, None);
-    lca_cli::update::run_installer(script.as_bytes()).expect("the staged script runs");
+    lca_cli::update::run_installer(script.as_bytes(), &target(&root))
+        .expect("the staged script runs");
     let staged = read_marker(&marker);
     let name = staged
         .file_name()
@@ -93,8 +101,8 @@ fn a_failing_installer_reports_its_code_and_leaves_nothing_behind() {
     std::fs::create_dir_all(&root).expect("mkdir");
     let marker = root.join("marker");
     let script = marker_script(&marker, 3, None);
-    let err =
-        lca_cli::update::run_installer(script.as_bytes()).expect_err("a non-zero exit is an error");
+    let err = lca_cli::update::run_installer(script.as_bytes(), &target(&root))
+        .expect_err("a non-zero exit is an error");
     assert!(
         err.contains("exited with code 3"),
         "the code is named: {err}"
@@ -122,8 +130,10 @@ fn two_updates_do_not_share_a_file() {
     let second = root.join("second");
     let s1 = marker_script(&first, 0, Some(500));
     let s2 = marker_script(&second, 0, Some(500));
-    let t1 = std::thread::spawn(move || lca_cli::update::run_installer(s1.as_bytes()));
-    let t2 = std::thread::spawn(move || lca_cli::update::run_installer(s2.as_bytes()));
+    let t1_target = target(&root);
+    let t2_target = target(&root);
+    let t1 = std::thread::spawn(move || lca_cli::update::run_installer(s1.as_bytes(), &t1_target));
+    let t2 = std::thread::spawn(move || lca_cli::update::run_installer(s2.as_bytes(), &t2_target));
     t1.join().expect("thread one").expect("first update");
     t2.join().expect("thread two").expect("second update");
     let p1 = read_marker(&first);

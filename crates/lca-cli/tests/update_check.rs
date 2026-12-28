@@ -46,6 +46,18 @@ fn newer_release_detection() {
         !update::is_newer("0.2.0", "not-a-version"),
         "either side: no"
     );
+    assert!(
+        update::is_newer("0.8.0", "0.8.0-rc.1"),
+        "a pre-release is older than its release"
+    );
+    assert!(
+        !update::is_newer("0.7.0", "0.8.0-rc.1"),
+        "an older release does not replace a newer pre-release"
+    );
+    assert!(
+        !update::is_newer("0.8.0-rc.1", "0.8.0-rc.1"),
+        "the release feed never names a pre-release"
+    );
 }
 
 #[test]
@@ -83,7 +95,11 @@ fn the_staged_installer_is_private() {
          dirname \"$0\" >> '{receipt}'\n",
         receipt = receipt.display()
     );
-    update::run_installer(script.as_bytes()).expect("run installer");
+    let target = update::InstallTarget {
+        folder: root.join("bin"),
+        unstable: false,
+    };
+    update::run_installer(script.as_bytes(), &target).expect("run installer");
     let text = std::fs::read_to_string(&receipt).expect("receipt");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 3, "three receipt lines: {text:?}");

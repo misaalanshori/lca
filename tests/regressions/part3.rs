@@ -1081,3 +1081,7 @@ mod retry_after_everywhere;
 // Gh #766: a service's model list replaces every name LCA had for it.
 #[path = "766-no-invented-model-names.rs"]
 mod no_invented_model_names;
+
+// Gh #765: `lca update` replaces the program that runs, on its own channel.
+#[path = "765-update-keeps-channel-and-folder.rs"]
+mod update_keeps_channel_and_folder_765;

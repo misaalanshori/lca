@@ -66,7 +66,7 @@ fetch on its own:
 
 ## Update lca
 
-`lca update` runs the same installer the one-liner does, after fetching the script fresh: `--check` only reports, `--extensions` updates installed extensions, `--models` refreshes catalogs, `--all` does everything, and `--force` reinstalls when current. On Windows it works while `lca` is running: the old `lca.exe` is renamed aside and removed by the next run (gh #729). Windows builds of 0.7.0 and older cannot install this version through `lca update`; run once: `irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1 | iex`.
+`lca update` replaces the program that runs it, in its own folder, on its own channel, and never edits the `PATH`; it runs the same installer the one-liner does, after fetching the script fresh: `--check` only reports, `--extensions` updates installed extensions, `--models` refreshes catalogs, `--all` does everything, and `--force` reinstalls when current. On Windows it works while `lca` is running: the old `lca.exe` is renamed aside and removed by the next run (gh #729). Windows builds of 0.7.0 and older cannot install this version through `lca update`; run once: `irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1 | iex`.
 
 ## Send a prompt
 
