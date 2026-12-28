@@ -1091,3 +1091,6 @@ mod acp_order_and_volume;
 // Gh #737: queued prompts run in order and closing a tab lands on the previous one.
 #[path = "737-tab-bookkeeping.rs"]
 mod tab_bookkeeping;
+// Gh #741: stray folders do not break session listing or forking.
+#[path = "741-session-listing-survives-strays.rs"]
+mod session_listing_survives_strays;

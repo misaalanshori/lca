@@ -32,6 +32,25 @@ pub(super) fn last_id_in(buf: &[u8]) -> Option<String> {
     None
 }
 
+/// The newest record id in a log, reading from the end (gh #741): 16 KiB first,
+/// then twice as much each time, until a complete line that names an id is found.
+pub(super) fn last_id_from_end<R: Read + Seek>(file: &mut R, len: u64) -> Result<Option<String>> {
+    let mut take: u64 = 16 * 1024;
+    loop {
+        let start = len.saturating_sub(take);
+        file.seek(SeekFrom::Start(start))?;
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)?;
+        if let Some(id) = last_id_in(&buf) {
+            return Ok(Some(id));
+        }
+        if start == 0 {
+            return Ok(None);
+        }
+        take = take.saturating_mul(2);
+    }
+}
+
 /// The project directory a session lives under. A session directory is
 /// always `<data>/sessions/<project>/<id>`, so its parent is the project
 /// key; a session whose directory has no parent is a broken handle, reported
@@ -109,4 +128,109 @@ pub(super) fn read_range(file: &mut std::fs::File, offset: u64, len: u64) -> Res
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(&mut bytes)?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    struct Counting {
+        inner: Cursor<Vec<u8>>,
+        bytes: u64,
+    }
+
+    impl Read for Counting {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.bytes += n as u64;
+            Ok(n)
+        }
+    }
+
+    impl Seek for Counting {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    fn counting(bytes: Vec<u8>) -> (u64, Counting) {
+        let len = bytes.len() as u64;
+        (
+            len,
+            Counting {
+                inner: Cursor::new(bytes),
+                bytes: 0,
+            },
+        )
+    }
+
+    fn record_line(index: usize, pad: usize) -> String {
+        let base = format!("{{\"v\":1,\"id\":\"r-{index:06}\",\"pad\":\"");
+        let tail = "\"}\n";
+        let extra = pad.saturating_sub(base.len() + tail.len());
+        format!("{base}{}{tail}", "x".repeat(extra))
+    }
+
+    // Verifies: gh #741 - finding the last id of a large log with small records
+    // reads only the last 16 KiB.
+    #[test]
+    fn an_append_reads_only_the_tail_it_needs() {
+        let mut log = String::new();
+        let mut index = 0;
+        while log.len() < 4 * 1024 * 1024 {
+            log.push_str(&record_line(index, 199));
+            index += 1;
+        }
+        let (len, mut file) = counting(log.into_bytes());
+        let id = last_id_from_end(&mut file, len).expect("read last id");
+        assert_eq!(id.as_deref(), Some(format!("r-{:06}", index - 1).as_str()));
+        assert!(
+            file.bytes <= 16 * 1024,
+            "read {} bytes, not the whole 4 MiB log",
+            file.bytes
+        );
+    }
+
+    // Verifies: gh #741 - a last record larger than the first read is found by
+    // doubling, still well under four times its size.
+    #[test]
+    fn a_large_last_record_is_still_found() {
+        let mut log = String::new();
+        let mut index = 0;
+        while log.len() < 150 * 1024 {
+            log.push_str(&record_line(index, 199));
+            index += 1;
+        }
+        log.push_str(&format!(
+            "{{\"v\":1,\"id\":\"big-last\",\"pad\":\"{}\"}}\n",
+            "y".repeat(100 * 1024)
+        ));
+        let (len, mut file) = counting(log.into_bytes());
+        let id = last_id_from_end(&mut file, len).expect("read last id");
+        assert_eq!(id.as_deref(), Some("big-last"));
+        assert!(
+            file.bytes < 400_000,
+            "doubling costs under 4x the last record: {} bytes",
+            file.bytes
+        );
+    }
+
+    // Verifies: gh #741 - a torn final line is skipped and the last complete
+    // record's id wins.
+    #[test]
+    fn a_torn_last_line_is_skipped() {
+        let log = format!(
+            "{}{}",
+            record_line(0, 199),
+            "{\"v\":1,\"t\":\"user\",\"id\":\"torn"
+        );
+        let (len, mut file) = counting(log.into_bytes());
+        assert_eq!(
+            last_id_from_end(&mut file, len)
+                .expect("read last id")
+                .as_deref(),
+            Some("r-000000")
+        );
+    }
 }

@@ -346,9 +346,6 @@ impl SessionStore {
                 record_id: record_id.to_string(),
             },
         )?;
-        // The parent's project entry now holds a child; refresh the cache.
-        let project = project_dir.to_path_buf();
-        self.rebuild_index_from_key(&project)?;
         guard.disarm();
         Ok(session)
     }

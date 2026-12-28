@@ -79,10 +79,50 @@ fn index_is_rebuilt_when_missing() {
     store
         .append(&session, user_record("r1", "hi"))
         .expect("append");
+    let _ = store.list_sessions(&project).expect("list writes index");
     std::fs::remove_file(store.index_path(&project)).expect("remove index");
     let listed = store.list_sessions(&project).expect("list");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].message_count, 1);
+}
+
+// Verifies: gh #741 - creating, renaming, re-identifying and forking open no
+// other session's log and never touch `index.json`; only a listing writes it.
+#[test]
+fn creating_renaming_and_forking_do_not_touch_the_index() {
+    let store = store("no-index-refresh");
+    let project = scratch("no-index-refresh-project");
+    let session = store.create_session(&project, "first").expect("create");
+    store
+        .append(&session, user_record("r1", "hello"))
+        .expect("append");
+    let _ = store.list_sessions(&project).expect("listing writes index");
+    let index = store.index_path(&project);
+    assert!(index.is_file(), "the listing wrote index.json");
+    std::fs::remove_file(&index).expect("remove index");
+
+    let created = store.create_session(&project, "second").expect("create");
+    assert!(!index.exists(), "creating a session leaves index alone");
+    store.rename(&created, "renamed").expect("rename");
+    assert!(!index.exists(), "renaming a session leaves index alone");
+    let new_id = "1700000000000-abc12345";
+    let moved = store.reid(&created, new_id).expect("reid");
+    assert!(
+        !index.exists(),
+        "re-identifying a session leaves index alone"
+    );
+    store
+        .append(&moved, user_record("r2", "more"))
+        .expect("append moved");
+    let _fork = store.fork(&moved, "r2").expect("fork");
+    assert!(!index.exists(), "forking a session leaves index alone");
+
+    let listed = store.list_sessions(&project).expect("list");
+    assert!(!listed.is_empty());
+    assert!(
+        index.is_file(),
+        "a listing writes index.json for an outside reader"
+    );
 }
 
 // Verifies: FR-SESS-2 (the listing reflects current content, not a cache

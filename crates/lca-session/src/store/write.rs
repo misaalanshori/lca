@@ -80,7 +80,6 @@ impl SessionStore {
                 working_dir: meta.working_dir.clone(),
             },
         )?;
-        self.rebuild_index(project_dir)?;
         Ok(session)
     }
 

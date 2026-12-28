@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::Result;
 use crate::view::ViewMode;
 
-use super::lines::{last_id_in, project_dir_of, write_atomic};
+use super::lines::{last_id_from_end, project_dir_of, write_atomic};
 use super::rows::{IndexFile, ReadOutcome, SessionSummary};
 use super::{Session, SessionStore};
 
@@ -212,7 +212,9 @@ impl SessionStore {
             if !dir.is_dir() {
                 continue;
             }
-            let id = entry.file_name().to_string_lossy().into_owned();
+            let Some(id) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
             if !crate::valid_session_id(&id) || !dir.join("meta.json").is_file() {
                 continue;
             }
@@ -227,8 +229,6 @@ impl SessionStore {
     /// whole file. A partial crash tail is skipped like the reader
     /// skips it; a missing log means a first write (`None`).
     pub(super) fn tip_id(&self, session: &Session) -> Result<Option<String>> {
-        use std::io::{Read, Seek, SeekFrom};
-        const TAIL: u64 = 1_048_576;
         let path = session.log_path();
         let mut file = match std::fs::File::open(&path) {
             Ok(file) => file,
@@ -238,20 +238,7 @@ impl SessionStore {
             }
         };
         let len = file.metadata()?.len();
-        let start = len.saturating_sub(TAIL);
-        file.seek(SeekFrom::Start(start))?;
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
-        if let Some(id) = last_id_in(&buf) {
-            return Ok(Some(id));
-        }
-        if start == 0 {
-            return Ok(None);
-        }
-        // A single line over a megabyte (pathological: spills cap far
-        // below it): correctness first, forward scan.
-        let full = std::fs::read(&path)?;
-        Ok(last_id_in(&full))
+        last_id_from_end(&mut file, len)
     }
 
     /// The record a turn should link to (gh #625 §2): the log's tip when it is a
@@ -346,15 +333,11 @@ impl SessionStore {
         self.read_with(session, mode)
     }
 
-    /// List this project's sessions, newest first (FR-SESS-2). Rebuilds
-    /// `index.json` when it is missing or unreadable.
-    /// List a project's sessions, newest first. Rebuilt from the session
-    /// directories on every call: the index cache is only refreshed on
-    /// create, rename, and gc, so trusting it showed a session's message
-    /// count frozen at creation (`lca resume` said `0 messages` for a
-    /// session that had grown). ponytail: O(sessions) directory scan; this
-    /// is a human-facing listing, so add an mtime-guarded cache only if a
-    /// huge project ever makes it slow.
+    /// List a project's sessions, newest first (FR-SESS-2). Built by scanning
+    /// the session directories on every call and writes `index.json` for an
+    /// outside reader; LCA never reads that file (gh #741).
+    /// ponytail: O(sessions) directory scan; this is a human-facing listing,
+    /// so add an mtime-guarded cache only if a huge project ever makes it slow.
     pub fn list_sessions(&self, project_dir: &Path) -> Result<Vec<SessionSummary>> {
         self.rebuild_index(project_dir)
     }
@@ -414,7 +397,13 @@ impl SessionStore {
                 if !entry.path().is_dir() {
                     continue;
                 }
-                ids.push(entry.file_name().to_string_lossy().into_owned());
+                let Some(id) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if !crate::valid_session_id(&id) {
+                    continue;
+                }
+                ids.push(id);
             }
         }
         ids.sort_by(|left, right| right.cmp(left));
@@ -536,18 +525,9 @@ impl SessionStore {
     pub(super) fn rebuild_index_from_key(&self, project_dir: &Path) -> Result<Vec<SessionSummary>> {
         lca_permissions::ensure_private_dir(&self.sessions_dir())?;
         let mut sessions = Vec::new();
-        if project_dir.is_dir() {
-            for entry in std::fs::read_dir(project_dir)? {
-                let entry = entry?;
-                let dir = entry.path();
-                if !dir.is_dir() {
-                    continue;
-                }
-                let id = entry.file_name().to_string_lossy().into_owned();
-                let handle = Session::new(id, dir)?;
-                if let Some(summary) = self.summary_for(&handle) {
-                    sessions.push(summary);
-                }
+        for handle in self.session_dirs(project_dir)? {
+            if let Some(summary) = self.summary_for(&handle) {
+                sessions.push(summary);
             }
         }
         sessions.sort_by(|a, b| b.id.cmp(&a.id));

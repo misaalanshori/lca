@@ -132,29 +132,27 @@ fn a_fork_with_a_taken_session_id_leaves_no_directory() {
 // Verifies: gh #626 item 1 - a clone that fails **after** it created its
 // directory removes the partial copy instead of orphaning it.
 //
-// The failure is injected where it is deterministic: the project's
-// `index.json` becomes a directory, so the clone's final index rebuild fails
-// after the fork records are already written.
+// Gh #741 changed the injection: the fork no longer rebuilds `index.json`, so
+// the failure comes from a missing parent, after the new directory exists.
 #[test]
 fn a_fork_that_fails_midway_leaves_no_partial_directory() {
     let store = SessionStore::new(scratch("midway-store"));
     let project = make_project("midway");
     let parent = parent_with_record(&store, &project);
-    // The blocker is created after the parent's own creation/append, so only
-    // the clone's rebuild hits it. Fork directories live under the project's
-    // session root, beside the parent.
-    let sessions_dir = parent.dir().parent().expect("session root").to_path_buf();
-    let index = sessions_dir.join("index.json");
-    let _ = std::fs::remove_file(&index);
-    std::fs::create_dir_all(&index).expect("block the index");
+    let middle = store.fork(&parent, "r1").expect("fork parent");
+    store
+        .append(&middle, user("m1", "middle record"))
+        .expect("append middle");
+    std::fs::remove_dir_all(parent.dir()).expect("delete parent");
+    let sessions_dir = middle.dir().parent().expect("session root").to_path_buf();
 
     let before = dirs(&sessions_dir);
     let err = store
-        .clone_session(&parent, Some("Fork of parent"))
-        .expect_err("the index rebuild cannot land");
+        .clone_session(&middle, Some("Fork of middle"))
+        .expect_err("the missing parent cannot resolve");
     assert!(
-        matches!(err, lca_session::Error::Io(_)),
-        "the failure is the injected one: {err}"
+        matches!(err, lca_session::Error::MissingParent { .. }),
+        "the failure is the missing parent: {err}"
     );
     assert_eq!(
         dirs(&sessions_dir),

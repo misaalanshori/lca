@@ -226,6 +226,23 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **A stray folder no longer breaks session listing and forking, and long logs
+  read linearly** (gh #741). Session directories are scanned through one
+  filter: a legal id with `meta.json`; `x copy`, `.stversions` and other stray
+  folders are ignored by listing, id enumeration, fork, rename and gc. Creating,
+  renaming, re-identifying and forking no longer rewrite `index.json` (which
+  nothing inside LCA reads; a listing still writes it for an outside reader).
+  The ancestry walk uses one id-to-position map instead of a linear search per
+  record, and an append reads the last id from the end in 16 KiB doubling reads
+  instead of up to 1 MiB. Pinned by
+  `a_directory_that_is_not_a_session_does_not_break_the_listing`,
+  `creating_renaming_and_forking_do_not_touch_the_index`,
+  `a_very_long_session_is_walked_in_linear_time`,
+  `the_first_record_with_a_repeated_id_wins`,
+  `an_append_reads_only_the_tail_it_needs`,
+  `a_large_last_record_is_still_found`, `a_torn_last_line_is_skipped`, and
+  `two_stores_appending_to_one_session_keep_one_chain`; docs:
+  `docs/session-log-format.md`.
 - **A prompt queued in a hidden tab runs, mouse-closing a tab retires its web
   route, and closing lands on the tab viewed before it** (gh #737). Every
   queued message carries one queue order across tabs: a finishing turn drains

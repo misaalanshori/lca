@@ -218,21 +218,15 @@ impl SessionStore {
 
     /// Rename a session's id (gh #69: `--fork X --session-id Y`
     /// chooses the fork's id): meta carries no self-id and records
-    /// reference parents, so moving the directory and rebuilding the
-    /// index is the whole move.
+    /// reference parents, so moving the directory is the whole move.
     pub fn reid(&self, session: &Session, new_id: &str) -> Result<Session> {
         let target = self.reid_target(session, new_id)?;
         let dir = session.dir().to_path_buf();
         std::fs::rename(&dir, &target)?;
-        let project = target
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new(""))
-            .to_path_buf();
-        self.rebuild_index_from_key(&project)?;
         Ok(Session::trusted(new_id.to_string(), target))
     }
 
-    /// Rename a session: `meta.json` atomically, then the index cache.
+    /// Rename a session: the log entry and `meta.json` atomically.
     pub fn rename(&self, session: &Session, title: &str) -> Result<()> {
         // Gh #625: a rename **is** content - `docs/session-log-format.md` says the
         // log carries it as an entry (gh #37), so it materializes a pending
@@ -251,9 +245,6 @@ impl SessionStore {
         let mut meta = self.meta(session)?;
         meta.title = title.to_string();
         write_atomic(&session.meta_path(), &serde_json::to_vec_pretty(&meta)?)?;
-        if let Some(project_dir) = session.dir().parent() {
-            self.rebuild_index_from_key(project_dir)?;
-        }
         Ok(())
     }
 

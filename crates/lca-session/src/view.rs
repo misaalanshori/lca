@@ -216,11 +216,15 @@ fn cut_out(records: &[Record], parent: usize, child: usize) -> Vec<&Record> {
 /// a link cycle stops the walk and keeps what it proved - corruption
 /// handling in the FR-SESS-6 spirit, never silent invention.
 pub(crate) fn ancestry(records: &[Record], start: &str) -> (Vec<Record>, Vec<String>) {
-    use std::collections::{BTreeMap, BTreeSet};
-    let by_id: BTreeMap<&str, &Record> = records
-        .iter()
-        .filter_map(|r| r.id().map(|id| (id, r)))
-        .collect();
+    use std::collections::{BTreeSet, HashMap};
+    // The first record with an id wins, as before (gh #741): one map gives both
+    // look-ups, so the walk is linear in the log length.
+    let mut first: HashMap<&str, usize> = HashMap::with_capacity(records.len());
+    for (pos, record) in records.iter().enumerate() {
+        if let Some(id) = record.id() {
+            first.entry(id).or_insert(pos);
+        }
+    }
     let mut warnings = Vec::new();
     let mut rev: Vec<&Record> = Vec::new();
     let mut seen = BTreeSet::new();
@@ -234,7 +238,7 @@ pub(crate) fn ancestry(records: &[Record], start: &str) -> (Vec<Record>, Vec<Str
             ));
             break;
         }
-        let Some(pos) = records.iter().position(|r| r.id() == Some(id)) else {
+        let Some(&pos) = first.get(id) else {
             warnings.push(format!("ancestry link `{id}` not found; history truncated"));
             break;
         };
@@ -243,7 +247,7 @@ pub(crate) fn ancestry(records: &[Record], start: &str) -> (Vec<Record>, Vec<Str
             rev.extend(cut_out(records, pos, child).into_iter().rev());
         }
         if let Record::BranchPoint { target_id, .. } = record {
-            if by_id.contains_key(target_id.as_str()) {
+            if first.contains_key(target_id.as_str()) {
                 child = None;
                 current = Some(target_id);
                 continue;
@@ -378,4 +382,55 @@ fn replaced_positions(records: &[Record]) -> BTreeSet<usize> {
         }
     }
     suppressed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lca_protocol::{FORMAT_VERSION, Record};
+
+    fn user(id: &str, parent: Option<&str>, content: &str) -> Record {
+        Record::User {
+            v: FORMAT_VERSION,
+            ts: 1,
+            id: id.to_string(),
+            parent: parent.map(str::to_string),
+            content: content.to_string(),
+            attachments: Vec::new(),
+            queue: None,
+        }
+    }
+
+    // Verifies: gh #741 - displaying a 200,000-record session walks the linked
+    // chain in linear time and returns every record in order.
+    #[test]
+    fn a_very_long_session_is_walked_in_linear_time() {
+        let count = 200_000usize;
+        let mut records = Vec::with_capacity(count);
+        for index in 0..count {
+            let id = format!("r{index}");
+            let parent = (index > 0).then(|| format!("r{}", index - 1));
+            records.push(user(&id, parent.as_deref(), ""));
+        }
+        let start = format!("r{}", count - 1);
+        let (out, warnings) = ancestry(&records, &start);
+        assert!(warnings.is_empty(), "no warnings: {warnings:?}");
+        assert_eq!(out.len(), count, "every record came back");
+        assert_eq!(out.first().and_then(Record::id), Some("r0"));
+        assert_eq!(out.last().and_then(Record::id), Some(start.as_str()));
+    }
+
+    // Verifies: gh #741 - a repeated id resolves to its first record, as the
+    // old linear search did.
+    #[test]
+    fn the_first_record_with_a_repeated_id_wins() {
+        let records = vec![user("dup", None, "first"), user("dup", None, "second")];
+        let (out, warnings) = ancestry(&records, "dup");
+        assert!(warnings.is_empty(), "no warnings: {warnings:?}");
+        assert_eq!(out.len(), 1);
+        match &out[0] {
+            Record::User { content, .. } => assert_eq!(content, "first"),
+            other => panic!("not a user record: {other:?}"),
+        }
+    }
 }

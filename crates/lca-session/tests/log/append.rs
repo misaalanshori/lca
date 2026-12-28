@@ -90,3 +90,41 @@ fn session_start_records_the_contract_abi_version() {
         other => panic!("not a session-start: {other:?}"),
     }
 }
+
+// Verifies: gh #741 - two stores appending to one session still link each
+// record to the file's true tip, so the display holds all twenty in file order.
+#[test]
+fn two_stores_appending_to_one_session_keep_one_chain() {
+    let root = super::common::scratch("two-stores");
+    let one = lca_session::SessionStore::new(root.clone());
+    let two = lca_session::SessionStore::new(root);
+    let project = super::common::scratch("two-stores-project");
+    let session = one.create_session(&project, "shared").expect("create");
+    for index in 0..10 {
+        one.append(
+            &session,
+            user_record(&format!("a{index}"), &format!("from-one-{index}")),
+        )
+        .expect("append one");
+        two.append(
+            &session,
+            user_record(&format!("b{index}"), &format!("from-two-{index}")),
+        )
+        .expect("append two");
+    }
+    let view = one
+        .read_with(&session, lca_session::ViewMode::Display)
+        .expect("resolved view");
+    let contents: Vec<String> = view
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            lca_protocol::Record::User { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<String> = (0..10)
+        .flat_map(|index| [format!("from-one-{index}"), format!("from-two-{index}")])
+        .collect();
+    assert_eq!(contents, expected, "all twenty user records in file order");
+}

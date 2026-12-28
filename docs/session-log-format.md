@@ -23,7 +23,7 @@ Sessions live under the user data directory, grouped by project.
 
 `<session-id>` is a sortable identifier with a timestamp prefix, so a directory listing is chronological without reading any file.
 
-`index.json` holds a summary of each session in the project: identifier, title, creation time, last modification time, message count, and parent session for a fork. It is a cache. It is rebuilt from the session directories when it is missing or unreadable, and nothing depends on it being correct.
+`index.json` holds a summary of each session in the project: identifier, title, creation time, last modification time, message count, and parent session for a fork. It is written by each listing, for a reader outside LCA. LCA itself reads the session folders and never this file. A folder whose name is not a session id, or that holds no `meta.json`, is ignored.
 
 `meta.json` holds session metadata: format version, creation time, the model and provider last used, the working directory, a title, and the fork origin when there is one. A fork also carries `truncated_session` (gh #626): `true` when the history it inherited was already truncated when the fork was taken, so the provenance outlives a parent that is later repaired, moved, or deleted. Old metas load with the field absent, which reads as `false`.
 
