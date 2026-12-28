@@ -102,15 +102,13 @@ fn a_stop_finish_leaves_a_cut_call_open() {
 #[test]
 fn a_stop_between_two_fragments_does_not_end_the_call() {
     let body = format!(
-        "{}{}{}{}{}{}{}{}data: [DONE]\n\n",
-        call(Some(0), Some("call-1"), Some("read"), r#"{"pa"#),
+        "{}{}{}{}{}{}data: [DONE]\n\n",
+        call(Some(0), Some("call-1"), Some("read"), ""),
         finish_chunk("stop"),
-        call(Some(0), None, None, r#"th":"#),
+        call(Some(0), None, None, r#"{"pa"#),
         finish_chunk("stop"),
-        call(Some(0), None, None, r#""a"}"#),
-        finish_chunk("stop"),
-        "",
-        ""
+        call(Some(0), None, None, r#"th":"a"}"#),
+        finish_chunk("stop")
     );
     let done = run(&body);
     assert_eq!(done.calls.len(), 1, "{done:?}");
