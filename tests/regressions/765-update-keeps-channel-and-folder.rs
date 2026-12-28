@@ -179,7 +179,11 @@ fn a_local_build_and_a_renamed_program_are_refused() {
     let good = normal.join(exe_name());
     std::fs::write(&good, b"").expect("exe");
     let target = install_target(&good, "0.7.0").expect("normal install is accepted");
-    assert_eq!(target.folder, normal.canonicalize().expect("canonical"));
+    #[cfg(windows)]
+    let expected = normal.clone();
+    #[cfg(not(windows))]
+    let expected = normal.canonicalize().expect("canonical");
+    assert_eq!(target.folder, expected);
     assert!(!target.unstable);
 }
 

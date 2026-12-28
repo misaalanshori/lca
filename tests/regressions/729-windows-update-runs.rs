@@ -33,14 +33,6 @@ fn marker_script(marker: &Path, code: i32, hold_ms: Option<u64>) -> String {
     }
 }
 
-fn one_liner() -> &'static str {
-    if cfg!(windows) {
-        "irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1 | iex"
-    } else {
-        "curl -fsSL https://raw.githubusercontent.com/misaalanshori/lca/main/install.sh | sh"
-    }
-}
-
 fn target(root: &Path) -> lca_cli::update::InstallTarget {
     lca_cli::update::InstallTarget {
         folder: root.to_path_buf(),
@@ -107,10 +99,18 @@ fn a_failing_installer_reports_its_code_and_leaves_nothing_behind() {
         err.contains("exited with code 3"),
         "the code is named: {err}"
     );
-    assert!(
-        err.contains(one_liner()),
-        "the fallback one-liner is named: {err}"
-    );
+    let folder = root.display().to_string();
+    if cfg!(windows) {
+        assert!(
+            err.contains(&format!("-InstallDir '{folder}'")) && err.contains("install.ps1"),
+            "the fallback one-liner names the folder and installer: {err}"
+        );
+    } else {
+        assert!(
+            err.contains(&format!("--install-dir '{folder}'")) && err.contains("install.sh"),
+            "the fallback one-liner names the folder and installer: {err}"
+        );
+    }
     let staged = read_marker(&marker);
     assert!(
         !staged.parent().expect("parent").exists(),
