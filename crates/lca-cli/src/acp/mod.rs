@@ -9,6 +9,7 @@
 mod frame;
 mod mapping;
 mod permission;
+mod turn_writer;
 mod worker;
 
 use lca_core::TurnOutcome;
@@ -53,7 +54,7 @@ pub(crate) enum Event {
     },
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -106,10 +107,11 @@ pub fn acp(
         yolo,
         allow_host: allow_host.to_vec(),
     });
+    let temp_owner = crate::paths::claim_acp_temp(&options.data_dir);
     let out = Out::new();
     let (events_tx, event_rx) = std::sync::mpsc::channel::<Event>();
-    let worker_tx = match worker::spawn(events_tx.clone(), out.clone()) {
-        Ok(sender) => sender,
+    let worker = match worker::spawn(events_tx.clone(), out.clone()) {
+        Ok(handle) => handle,
         Err(err) => {
             eprintln!("error: {err}");
             return crate::exit::INTERNAL;
@@ -128,7 +130,7 @@ pub fn acp(
 
     let mut server = Server {
         options,
-        worker_tx,
+        worker_tx: worker.commands,
         out,
         sessions: Vec::new(),
     };
@@ -150,6 +152,11 @@ pub fn acp(
         }
         state.bridge.close();
     }
+    drop(server);
+    let _ = worker
+        .finished
+        .recv_timeout(std::time::Duration::from_secs(2));
+    drop(temp_owner);
     crate::exit::OK
 }
 

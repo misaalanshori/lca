@@ -173,6 +173,129 @@ impl SessionTemp {
     }
 }
 
+/// This process's mark on its `acp-<pid>-…` temp folders: a locked
+/// `tmp/acp-<pid>.lock`. Dropping it unlocks and removes the lock file.
+pub(crate) struct AcpTempOwner {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl Drop for AcpTempOwner {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Take the mark, and remove the folders of processes that are gone (gh #738).
+/// Best effort: no error stops the start.
+pub(crate) fn claim_acp_temp(data_dir: &Path) -> Option<AcpTempOwner> {
+    let root = data_dir.join("tmp");
+    std::fs::create_dir_all(&root).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700));
+    }
+    let lock_path = root.join(format!("acp-{}.lock", std::process::id()));
+    let mut lock_options = std::fs::OpenOptions::new();
+    lock_options
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        lock_options.mode(0o600);
+    }
+    let lock_file = lock_options.open(&lock_path).ok()?;
+    if lock_file.try_lock().is_err() {
+        return None;
+    }
+    let owner = AcpTempOwner {
+        file: lock_file,
+        path: lock_path,
+    };
+    let our_pid = std::process::id();
+    let now = std::time::SystemTime::now();
+    let mut stale_locks: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Some((pid, _ms)) = parse_acp_temp_name(&name) else {
+                continue;
+            };
+            let dir = entry.path();
+            if pid == our_pid {
+                let _ = std::fs::remove_dir_all(&dir);
+                continue;
+            }
+            let lock = root.join(format!("acp-{pid}.lock"));
+            match std::fs::symlink_metadata(&lock) {
+                Ok(meta) if meta.file_type().is_file() => {
+                    let Ok(file) = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&lock)
+                    else {
+                        continue;
+                    };
+                    let gone = file.try_lock().is_ok();
+                    drop(file);
+                    if gone {
+                        let _ = std::fs::remove_dir_all(&dir);
+                        stale_locks.push(lock);
+                    }
+                }
+                Ok(_) => {
+                    // A link or another non-file at the lock name is left alone.
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    let old = std::fs::metadata(&dir)
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                        .and_then(|modified| now.duration_since(modified).ok())
+                        .is_some_and(|age| age >= std::time::Duration::from_secs(24 * 60 * 60));
+                    if old {
+                        let _ = std::fs::remove_dir_all(&dir);
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    stale_locks.sort();
+    stale_locks.dedup();
+    for lock in stale_locks {
+        let _ = std::fs::remove_file(lock);
+    }
+    Some(owner)
+}
+
+/// Parse exactly `acp-<pid>-<ms>`; anything else is not an ACP temp folder.
+fn parse_acp_temp_name(name: &str) -> Option<(u32, u64)> {
+    let rest = name.strip_prefix("acp-")?;
+    let (pid, ms) = rest.split_once('-')?;
+    if pid.is_empty() || ms.is_empty() || pid.contains('-') || ms.contains('-') {
+        return None;
+    }
+    if !pid.bytes().all(|byte| byte.is_ascii_digit())
+        || !ms.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((pid.parse().ok()?, ms.parse().ok()?))
+}
+
 /// The platform configuration directory `home-config` resolves to. This is
 /// the directory an extension reads *another tool's* saved login from, not
 /// the agent's own subdirectory; the state-directory exclusion keeps the
@@ -258,5 +381,112 @@ mod tests {
             "and says so loud: {err:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    fn open_dir_handle(path: &Path) -> std::fs::File {
+        #[cfg(unix)]
+        {
+            std::fs::File::open(path).expect("open dir handle")
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(0x0200_0000)
+                .open(path)
+                .expect("open dir handle")
+        }
+    }
+
+    fn acp_temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("lca-acp-temp-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+        root
+    }
+
+    // Verifies: gh #738 - owned and lockless stale ACP temp folders are removed
+    // on the next start, while another process's live lock protects its folder.
+    #[test]
+    fn folders_of_a_gone_process_are_removed() {
+        let root = acp_temp_root("gone");
+        let data = root.join("data");
+        let tmp = data.join("tmp");
+        std::fs::create_dir_all(&tmp).expect("mkdir tmp");
+        let gone_pid = std::process::id().saturating_add(7);
+        let gone = tmp.join(format!("acp-{gone_pid}-100"));
+        std::fs::create_dir_all(&gone).expect("mkdir gone");
+        std::fs::write(tmp.join(format!("acp-{gone_pid}.lock")), "").expect("lock file");
+        let ours = tmp.join(format!("acp-{}-101", std::process::id()));
+        std::fs::create_dir_all(&ours).expect("mkdir ours");
+        let keep = tmp.join("acp-not-a-session");
+        std::fs::create_dir_all(&keep).expect("mkdir stray");
+        let owner = claim_acp_temp(&data).expect("claim");
+        assert!(!gone.exists(), "a gone process's folder is removed");
+        assert!(!ours.exists(), "our own stale folder is removed");
+        assert!(
+            keep.exists(),
+            "a name that is not an ACP folder is left alone"
+        );
+        drop(owner);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folders_of_a_running_process_stay() {
+        let root = acp_temp_root("running");
+        let data = root.join("data");
+        let tmp = data.join("tmp");
+        std::fs::create_dir_all(&tmp).expect("mkdir tmp");
+        let running_pid = std::process::id().saturating_add(9);
+        let running = tmp.join(format!("acp-{running_pid}-100"));
+        std::fs::create_dir_all(&running).expect("mkdir running");
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(tmp.join(format!("acp-{running_pid}.lock")))
+            .expect("lock file");
+        lock.try_lock().expect("hold the running lock");
+        let owner = claim_acp_temp(&data).expect("claim");
+        assert!(running.exists(), "a running process's folder stays");
+        let probe = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(tmp.join(format!("acp-{running_pid}.lock")))
+            .expect("probe lock file");
+        assert!(matches!(
+            probe.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        drop(probe);
+        drop(owner);
+        drop(lock);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_without_a_lock_goes_after_a_day() {
+        let root = acp_temp_root("old");
+        let data = root.join("data");
+        let tmp = data.join("tmp");
+        std::fs::create_dir_all(&tmp).expect("mkdir tmp");
+        let old_pid = std::process::id().saturating_add(11);
+        let old = tmp.join(format!("acp-{old_pid}-100"));
+        std::fs::create_dir_all(&old).expect("mkdir old");
+        let file = open_dir_handle(&old);
+        file.set_modified(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 60 * 60),
+        )
+        .expect("age folder");
+        let young_pid = std::process::id().saturating_add(13);
+        let young = tmp.join(format!("acp-{young_pid}-100"));
+        std::fs::create_dir_all(&young).expect("mkdir young");
+        let owner = claim_acp_temp(&data).expect("claim");
+        assert!(!old.exists(), "a day-old lockless folder is removed");
+        assert!(young.exists(), "a fresh lockless folder is left alone");
+        drop(owner);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

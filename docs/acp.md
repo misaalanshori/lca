@@ -99,7 +99,7 @@ open, prompts on a busy session are refused until cancelled/ended).
 | `ReasoningDelta` | `agent_thought_chunk` | Streamed as arrives. |
 | `UserInjected` | `user_message_chunk` | A steer/follow-up injected at a boundary. |
 | `ToolStarted` | `tool_call` | `toolCallId`, `title`, `name`, `kind`, `status: "pending"`, `rawInput`. |
-| `ToolOutputChunk` | `tool_call_update` | `status: "in_progress"`, content replaced with the accumulated output. |
+| `ToolOutputChunk` | `tool_call_update` | `status: "in_progress"`, content replaced with the last 16 KiB of the output, at most every 250 ms. Earlier bytes are cut at a line boundary and a first line names how many bytes were left out; the final update carries the full result. |
 | `ToolFinished` | `tool_call_update` | `status: "completed"` for `ok`, `"failed"` for error/denied/timeout; text content plus `rawOutput` when the shell result spilled or exited. |
 | `Error` | omitted as an update | The error text rides `_meta.error` on the terminal idle update. |
 | `TurnStarted` / `MessageStarted` / `MessageEnded` / `TurnEnded` | omitted | Turn framing; the prompt response and idle update carry the outcome. |
@@ -130,6 +130,17 @@ sees the outcome. No other v2-unstable feature is implemented.
 
 ## Permission flow
 
+A permission question is written through the turn's one ordered stream, so it
+cannot overtake the model's words or the tool call it is about (gh #738). For a
+permission-gated tool call the client sees, in this order:
+
+1. `agent_message_chunk` — the model's text before the call.
+2. `tool_call`, `toolCallId: "call-1"`, `status: "pending"`.
+3. `session/request_permission` with `toolCall.toolCallId: "call-1"`.
+4. The client's answer.
+5. `tool_call_update` with `status: "in_progress"` for an allow answer.
+6. `tool_call_update` with the output, then `completed` (or `failed`).
+
 An action that needs approval becomes an agent→client
 `session/request_permission` request (never a stderr prompt):
 
@@ -141,9 +152,8 @@ An action that needs approval becomes an agent→client
   "params": {
     "sessionId": "…",
     "toolCall": {
-      "toolCallId": "perm-1",
+      "toolCallId": "call_1",
       "title": "shell command (in /workspace)",
-      "kind": "other",
       "status": "pending"
     },
     "options": [
@@ -154,6 +164,14 @@ An action that needs approval becomes an agent→client
   }
 }
 ```
+
+The request carries only the changed fields (`toolCallId`, `title`, `status`);
+the tool call's `kind` and `rawInput` came with its `tool_call` update. A
+question outside a tool call — an environment-configured provider endpoint host
+that is not granted, or any capability question before a tool starts — brings
+its own `tool_call` update first, with `toolCallId` equal to the permission id
+(`perm-N`), `kind: "other"`, and `status: "pending"`; its answer settles that
+call as `completed` or `failed`. The JSON-RPC request id stays `perm-N`.
 
 The answer is a JSON-RPC response with
 `{"result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}` or

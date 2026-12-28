@@ -3,10 +3,10 @@
 //!
 //! The turn runs on the session worker thread, so blocking there is fine as
 //! long as the protocol loop is free to read the client's answer. The callback
-//! writes its request straight to the shared stdout writer (the worker has
-//! already written any preceding `tool_call` row), registers a pending entry,
-//! and waits on a standard channel until the loop resolves it, the turn is
-//! cancelled, or the connection closes.
+//! drains the turn's ordered writer (so the model's text and the `tool_call`
+//! come before the question; gh #738), writes the question through the same
+//! writer, registers a pending entry, and waits on a standard channel until
+//! the loop resolves it, the turn is cancelled, or the connection closes.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -16,6 +16,8 @@ use lca_permissions::{Action, Decision, PermissionPrompt, ProposalDiff};
 use lca_tools::CancelFlag;
 use serde_json::Value;
 
+use super::mapping::session_update;
+use super::turn_writer::TurnWriter;
 use super::{Out, json_str};
 
 /// The option ids this server offers in `session/request_permission`.
@@ -40,6 +42,7 @@ pub(crate) struct PermissionBridge {
     out: Arc<Out>,
     pending: Mutex<Vec<Pending>>,
     active_cancel: Mutex<Option<CancelFlag>>,
+    turn: Mutex<Option<Arc<Mutex<TurnWriter>>>>,
     closed: AtomicBool,
 }
 
@@ -58,6 +61,7 @@ impl PermissionBridge {
             out,
             pending: Mutex::new(Vec::new()),
             active_cancel: Mutex::new(None),
+            turn: Mutex::new(None),
             closed: AtomicBool::new(false),
         }
     }
@@ -70,6 +74,11 @@ impl PermissionBridge {
     /// Point the bridge at the turn that is running now (or clear it).
     pub(crate) fn set_active_cancel(&self, cancel: Option<CancelFlag>) {
         *lock(&self.active_cancel) = cancel;
+    }
+
+    /// Point the bridge at the turn's ordered writer (gh #738).
+    pub(crate) fn set_turn(&self, turn: Option<Arc<Mutex<TurnWriter>>>) {
+        *lock(&self.turn) = turn;
     }
 
     /// Whether a request id is still waiting for its answer.
@@ -93,26 +102,61 @@ impl PermissionBridge {
             reply,
         });
         let session_id = lock(&self.session_id).clone();
-        let request = format!(
-            r#"{{"jsonrpc":"2.0","id":{},"method":"session/request_permission","params":{{"sessionId":{},"toolCall":{{"toolCallId":{},"title":{},"kind":"other","status":"pending","rawInput":null}},"options":[{{"optionId":"{}","name":"Allow once","kind":"allow_once"}},{{"optionId":"{}","name":"Always allow this pattern","kind":"allow_always"}},{{"optionId":"{}","name":"Deny","kind":"reject_once"}}{}]}}}}"#,
-            json_str(&id),
-            json_str(&session_id),
-            json_str(&id),
-            json_str(display),
-            ALLOW_ONCE,
-            ALLOW_ALWAYS,
-            REJECT_ONCE,
-            options_extra(public_site)
-        );
-        self.out.line(request);
+        let turn = lock(&self.turn).clone();
+        let mut own_call = false;
+        let tool_call_id = if let Some(writer) = &turn {
+            let mut writer = lock(writer);
+            writer.drain();
+            let tool_call_id = match writer.asking_call().map(str::to_string) {
+                Some(call) => call,
+                None => {
+                    own_call = true;
+                    writer.write_update(question_call(&id, display));
+                    id.clone()
+                }
+            };
+            let request = permission_request(&id, &session_id, &tool_call_id, display, public_site);
+            self.out.line(request);
+            tool_call_id
+        } else {
+            if !session_id.is_empty() {
+                own_call = true;
+                self.out
+                    .line(session_update(&session_id, question_call(&id, display)));
+            }
+            let request = permission_request(&id, &session_id, &id, display, public_site);
+            self.out.line(request);
+            id.clone()
+        };
         let cancel = lock(&self.active_cancel).clone().unwrap_or_default();
-        match crate::dialog_wait::wait_for_answer_until(&answer, &cancel, None) {
+        let decision = match crate::dialog_wait::wait_for_answer_until(&answer, &cancel, None) {
             Some(decision) => decision,
             None => {
                 lock(&self.pending).retain(|pending| pending.id != id);
                 Decision::Denied
             }
+        };
+        if let Some(writer) = &turn {
+            let status = if own_call {
+                Some(if matches!(decision, Decision::Denied) {
+                    "failed"
+                } else {
+                    "completed"
+                })
+            } else if matches!(decision, Decision::Denied) {
+                None
+            } else {
+                Some("in_progress")
+            };
+            if let Some(status) = status {
+                lock(writer).write_update(format!(
+                    r#"{{"sessionUpdate":"tool_call_update","toolCallId":{},"status":{}}}"#,
+                    json_str(&tool_call_id),
+                    json_str(status)
+                ));
+            }
         }
+        decision
     }
 
     /// Resolve one `session/request_permission` response.
@@ -211,6 +255,38 @@ impl BridgePrompt {
     pub(crate) fn new(bridge: Arc<PermissionBridge>, yolo: bool) -> BridgePrompt {
         BridgePrompt { bridge, yolo }
     }
+}
+
+/// The `tool_call` update a permission question outside a tool call brings for
+/// itself (gh #738).
+fn question_call(id: &str, display: &str) -> String {
+    format!(
+        r#"{{"sessionUpdate":"tool_call","toolCallId":{},"title":{},"kind":"other","status":"pending"}}"#,
+        json_str(id),
+        json_str(display)
+    )
+}
+
+/// The `session/request_permission` request line; only changed `toolCall`
+/// fields are sent, so a real call's own values are never overwritten (gh #738).
+fn permission_request(
+    id: &str,
+    session_id: &str,
+    tool_call_id: &str,
+    display: &str,
+    public_site: bool,
+) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{},"method":"session/request_permission","params":{{"sessionId":{},"toolCall":{{"toolCallId":{},"title":{},"status":"pending"}},"options":[{{"optionId":"{}","name":"Allow once","kind":"allow_once"}},{{"optionId":"{}","name":"Always allow this pattern","kind":"allow_always"}},{{"optionId":"{}","name":"Deny","kind":"reject_once"}}{}]}}}}"#,
+        json_str(id),
+        json_str(session_id),
+        json_str(tool_call_id),
+        json_str(display),
+        ALLOW_ONCE,
+        ALLOW_ALWAYS,
+        REJECT_ONCE,
+        options_extra(public_site)
+    )
 }
 
 /// The extra fourth option JSON for a public-site question (gh #777): a

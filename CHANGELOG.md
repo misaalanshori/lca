@@ -226,6 +226,27 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **ACP shows the tool call before asking permission, bounds live output, and
+  removes its temp folders** (gh #738). One ordered turn writer carries model
+  text, `tool_call`, `session/request_permission`, and the answer's
+  `in_progress` update, so the question names the real call (`toolCallId`) and
+  arrives after it; a question outside a tool call gets its own `perm-N` call.
+  Live output resends at most the last 16 KiB every 250 ms with a dropped-bytes
+  note, and the final update keeps the full result. `lca acp` waits up to two
+  seconds for its worker to finish and removes its temp folder; a locked
+  `tmp/acp-<pid>.lock` also cleans up folders left by crashed processes on the
+  next start. Environment-configured provider endpoint hosts now ask through the
+  same permission flow before the turn. Pinned by
+  `the_tool_call_update_precedes_its_permission_request`,
+  `long_output_is_not_resent_for_every_chunk`,
+  `a_closed_connection_removes_its_temp_directory`,
+  `a_question_outside_a_tool_call_brings_its_own_call`,
+  `live_output_is_sent_at_most_every_quarter_second`,
+  `a_waiting_piece_is_sent_when_the_command_goes_quiet`,
+  `cut_output_starts_at_a_line_and_says_what_is_missing`,
+  `cutting_never_splits_a_character`, `a_nested_call_is_the_one_that_asks`,
+  `folders_of_a_gone_process_are_removed`, `folders_of_a_running_process_stay`,
+  and `a_folder_without_a_lock_goes_after_a_day`; docs: `docs/acp.md`.
 - A new release appears only when all its files are there, and every published
   binary has been rebuilt elsewhere and compared (gh #747).
 - A failed commit no longer cancels the unstable release of the commit before

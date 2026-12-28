@@ -11,14 +11,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::time::Instant;
 
-use lca_core::{TurnEvent, TurnOutcome, TurnStatus};
+use lca_core::{TurnOutcome, TurnStatus};
 use lca_permissions::{Decision, GrantStore};
 use lca_protocol::StopReason;
 use lca_tools::CancelFlag;
 
 use super::permission::{BridgePrompt, PermissionBridge};
-use super::{Event, Out};
+use super::turn_writer::TurnWriter;
+use super::{Event, Out, lock};
 
 /// What one session's `session/new` or `session/resume` needs from the CLI.
 pub(crate) struct SessionOptions {
@@ -60,22 +62,41 @@ pub(crate) enum WorkerCmd {
 /// The session the worker holds for one ACP id.
 struct OpenedSession {
     session: lca_sdk::Session,
+    bridge: Arc<PermissionBridge>,
+    grants: Arc<Mutex<GrantStore>>,
+    store: lca_session::SessionStore,
+    session_handle: lca_session::Session,
+    endpoint_host: Option<String>,
+    yolo: bool,
     _temp: crate::SessionTempGuard,
     _mcp: Arc<lca_mcp::manager::McpManager>,
     _cwd: PathBuf,
+}
+
+/// The session worker's command channel and the signal its thread dropped.
+pub(crate) struct WorkerHandle {
+    pub(crate) commands: std::sync::mpsc::Sender<WorkerCmd>,
+    pub(crate) finished: std::sync::mpsc::Receiver<()>,
 }
 
 /// Start the session worker thread with its own current-thread runtime.
 pub(crate) fn spawn(
     events: std::sync::mpsc::Sender<Event>,
     out: Arc<Out>,
-) -> Result<std::sync::mpsc::Sender<WorkerCmd>, String> {
+) -> Result<WorkerHandle, String> {
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+    let (finished_tx, finished_rx) = std::sync::mpsc::channel::<()>();
     std::thread::Builder::new()
         .name("lca-acp-session".to_string())
-        .spawn(move || worker_loop(cmd_rx, events, out))
+        .spawn(move || {
+            worker_loop(cmd_rx, events, out);
+            drop(finished_tx);
+        })
         .map_err(|err| format!("cannot start the ACP session worker: {err}"))?;
-    Ok(cmd_tx)
+    Ok(WorkerHandle {
+        commands: cmd_tx,
+        finished: finished_rx,
+    })
 }
 
 fn worker_loop(
@@ -164,29 +185,75 @@ async fn run_turn(
     session_id: &str,
     input: &str,
     cancel: &CancelFlag,
-    out: &Out,
+    out: &Arc<Out>,
 ) -> (TurnOutcome, Option<String>) {
-    let mut mapping = super::mapping::TurnMapping::default();
-    let mut receiver = entry.session.subscribe();
-    let mut receiver_open = true;
-    let mut send_event = |event: TurnEvent| {
-        if let Some(update) = mapping.on_event(&event) {
-            out.line(super::mapping::session_update(session_id, update));
+    let mut _lease = None;
+    if let Some(host) = entry.endpoint_host.as_deref() {
+        let mut prompt = BridgePrompt::new(entry.bridge.clone(), entry.yolo);
+        match crate::net_consent::endpoint_consent(
+            host,
+            &entry.grants,
+            entry._cwd.as_path(),
+            &mut prompt,
+            &entry.store,
+            &entry.session_handle,
+        ) {
+            crate::net_consent::EndpointConsent::Denied => {
+                return (
+                    TurnOutcome {
+                        status: TurnStatus::Error,
+                        stop_reason: StopReason::Error,
+                        usage: Default::default(),
+                        error: Some(crate::net_consent::denied_message(host)),
+                        error_class: Some("permission".to_string()),
+                    },
+                    None,
+                );
+            }
+            crate::net_consent::EndpointConsent::AllowedOnce => {
+                _lease =
+                    lca_permissions::HostLease::open(&entry.grants, entry._cwd.as_path(), host)
+                        .ok();
+            }
+            crate::net_consent::EndpointConsent::Granted
+            | crate::net_consent::EndpointConsent::Allowed => {}
         }
-    };
+    }
+    let writer = Arc::new(Mutex::new(TurnWriter::new(
+        entry.session.subscribe(),
+        session_id.to_string(),
+        out.clone(),
+    )));
+    entry.bridge.set_turn(Some(writer.clone()));
+    let mut wake = entry.session.subscribe();
+    let mut wake_open = true;
     let outcome = {
         let send = entry.session.send_with_cancel(input, cancel);
         tokio::pin!(send);
         loop {
+            let due = lock(&writer).next_flush();
+            let sleep = async {
+                match due {
+                    Some(at) => {
+                        tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
+                    }
+                    None => std::future::pending::<()>().await,
+                }
+            };
             tokio::select! {
                 biased;
-                event = receiver.recv(), if receiver_open => match event {
-                    Ok(event) => send_event(event),
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                        receiver_open = false;
+                woke = wake.recv(), if wake_open => {
+                    match woke {
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            wake_open = false;
+                        }
                     }
-                },
+                    lock(&writer).drain();
+                }
+                () = sleep => {
+                    lock(&writer).flush_due(Instant::now());
+                }
                 finished = &mut send => break finished,
             }
         }
@@ -194,14 +261,9 @@ async fn run_turn(
     // `send` returns after the turn's own TurnEnded event is queued; drain any
     // buffered events so the terminal update never arrives before the text or
     // tool result that preceded it.
-    loop {
-        match receiver.try_recv() {
-            Ok(event) => send_event(event),
-            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
-            Err(_) => break,
-        }
-    }
-    let error = mapping.error().map(str::to_string);
+    lock(&writer).drain();
+    entry.bridge.set_turn(None);
+    let error = lock(&writer).error();
     (outcome, error)
 }
 
@@ -268,6 +330,11 @@ fn open_session(
     }
 
     let provider_name = config.provider().to_string();
+    let endpoint_host = if crate::secrets::provider_ready(&provider_name, &data) {
+        crate::net_consent::env_configured_host(&data, &provider_name, Some(&registry))
+    } else {
+        None
+    };
     let handle = registry
         .provider(&provider_name)
         .ok_or_else(|| crate::no_model_message(&provider_name))?;
@@ -281,6 +348,10 @@ fn open_session(
             .map_err(|err| format!("cannot create a session: {err}"))?,
     };
     bridge.set_session_id(session.id());
+    let store = lca_session::SessionStore::new(data.clone());
+    let session_handle = store
+        .session(cwd, session.id())
+        .map_err(|err| format!("cannot reopen the new session: {err}"))?;
 
     let models = provider.list_models();
     let model_info = models.iter().find(|entry| entry.id == model);
@@ -352,6 +423,12 @@ fn open_session(
         });
     Ok(OpenedSession {
         session,
+        bridge,
+        grants,
+        store,
+        session_handle,
+        endpoint_host,
+        yolo,
         _temp: temp_guard,
         _mcp: mcp,
         _cwd: cwd.to_path_buf(),

@@ -40,6 +40,15 @@ struct AcpClient {
 
 impl AcpClient {
     fn spawn(box_: &Sandbox, mock: &Mock, extra_args: &[&str]) -> AcpClient {
+        Self::spawn_env(box_, mock, extra_args, &[])
+    }
+
+    fn spawn_env(
+        box_: &Sandbox,
+        mock: &Mock,
+        extra_args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> AcpClient {
         let mut args: Vec<&str> = vec!["--model", "zen-free"];
         args.extend_from_slice(extra_args);
         args.push("acp");
@@ -57,9 +66,11 @@ impl AcpClient {
             .env("OPENAI_API_KEY", "test-key")
             .env("OPENAI_MODEL", "test-model")
             .env("LCA_UPDATE_CHECK", "false")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdin(Stdio::piped());
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().expect("spawn lca acp");
         let stdout = child.stdout.take().expect("piped stdout");
         let (tx, lines) = std::sync::mpsc::channel();
@@ -207,8 +218,12 @@ impl AcpClient {
     }
 
     fn finish(&mut self) -> (ExitStatus, Vec<Value>) {
+        self.finish_within(Duration::from_secs(30))
+    }
+
+    fn finish_within(&mut self, budget: Duration) -> (ExitStatus, Vec<Value>) {
         drop(self.stdin.take());
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + budget;
         let status = loop {
             match self.child.try_wait().expect("try_wait") {
                 Some(status) => break status,
@@ -895,4 +910,123 @@ fn the_option_is_offered_for_public_sites_only() {
     assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
     let (status, _) = client.finish();
     assert!(status.success(), "stderr: {}", client.stderr_text());
+}
+
+// Verifies: gh #738 - every closed connection leaves no ACP temp directory
+// behind, including when a turn (a 30 s sleep) was running at the disconnect.
+#[test]
+fn a_closed_connection_removes_its_temp_directory() {
+    let runtime = rt();
+    let sleep_calls = (0..10)
+        .map(|_| Reply::Sse(sse_tool_call("shell", r#"{"command":"sleep 30"}"#)))
+        .collect::<Vec<_>>();
+    let mock = runtime.block_on(start_mock(sleep_calls));
+    let box_ = sandbox("acp-temp-cleanup");
+    box_.approve_loopback_net(json!({}));
+    for round in 0..50 {
+        let mut client = AcpClient::spawn(&box_, &mock, &["--yolo"]);
+        client.initialize();
+        let session_id = client.new_session(&box_);
+        if round % 5 == 0 {
+            let _prompt = client.request(
+                "session/prompt",
+                json!({
+                    "sessionId": session_id,
+                    "prompt": [{"type": "text", "text": "sleep"}]
+                }),
+            );
+            client.wait_for(|record| {
+                record.get("method") == Some(&json!("session/update"))
+                    && record["params"]["update"]["sessionUpdate"] == "tool_call"
+            });
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let started = Instant::now();
+        let (status, _) = client.finish_within(Duration::from_secs(5));
+        assert!(
+            status.success(),
+            "round {round}: clean EOF exits 0; stderr: {}",
+            client.stderr_text()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "round {round}: exited within 5 s"
+        );
+    }
+    let tmp = box_.state_dir().join("tmp");
+    if tmp.is_dir() {
+        let leftovers: Vec<String> = std::fs::read_dir(&tmp)
+            .expect("read tmp")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("acp-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "no ACP temp entries left after 50 connections: {leftovers:?}"
+        );
+    }
+}
+
+// Verifies: gh #738 - a permission question asked outside a tool call (an
+// ungranted provider host) brings its own `tool_call` update with the
+// permission id, and the request itself carries no `kind` or `rawInput`.
+#[test]
+fn a_question_outside_a_tool_call_brings_its_own_call() {
+    let runtime = rt();
+    let mock = runtime.block_on(start_mock(vec![]));
+    let box_ = sandbox("acp-question-outside");
+    box_.approve_loopback_net(json!({}));
+    let base = format!("http://uncovered.example:{}/v1", mock.addr.port());
+    let mut client = AcpClient::spawn_env(&box_, &mock, &[], &[("OPENAI_BASE_URL", base.as_str())]);
+    client.initialize();
+    let session_id = client.new_session(&box_);
+    let prompt = client.request(
+        "session/prompt",
+        json!({
+            "sessionId": session_id,
+            "prompt": [{"type": "text", "text": "hello"}]
+        }),
+    );
+    let permission = client
+        .wait_for(|record| record.get("method") == Some(&json!("session/request_permission")));
+    let call_id = permission["params"]["toolCall"]["toolCallId"]
+        .as_str()
+        .expect("toolCallId")
+        .to_string();
+    assert_eq!(
+        permission["id"].as_str(),
+        Some(call_id.as_str()),
+        "the question's own call uses the permission id: {permission}"
+    );
+    assert!(
+        permission["params"]["toolCall"].get("kind").is_none()
+            && permission["params"]["toolCall"].get("rawInput").is_none(),
+        "the request carries only changed toolCall fields: {permission}"
+    );
+    assert!(
+        client.seen.iter().any(|record| {
+            let update = &record["params"]["update"];
+            record.get("method") == Some(&json!("session/update"))
+                && record["params"]["sessionId"] == json!(session_id)
+                && update["sessionUpdate"] == "tool_call"
+                && update["toolCallId"] == json!(call_id)
+                && update["kind"] == "other"
+                && update["status"] == "pending"
+        }),
+        "a tool_call update with the same id came before the question: {:?}",
+        client.seen
+    );
+    client.write(&json!({
+        "jsonrpc": "2.0",
+        "id": permission["id"],
+        "result": {"outcome": {"outcome": "selected", "optionId": "reject-once"}}
+    }));
+    let _ = client.response(prompt);
+    let (status, _) = client.finish();
+    assert!(
+        status.success(),
+        "clean EOF exits 0; stderr: {}",
+        client.stderr_text()
+    );
 }
