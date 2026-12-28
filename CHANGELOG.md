@@ -226,6 +226,25 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **MCP sign-in survives renewals without a repeated refresh token and a token
+  server outage** (gh #723). A renewal answer that omits `refresh_token` keeps
+  the stored one, so three token lifetimes pass without a new sign-in; an
+  unreachable token server leaves a still-valid access token usable with one
+  early attempt per token; an expired token with a dead server says the sign-in
+  expired and could not be renewed, names `/mcp login <name>`, and keeps the
+  login; `400 invalid_grant`, `401` and `403` end the login (a `503` that
+  mentions `invalid_grant` does not), unless another process renewed the login
+  meanwhile; error text carries only the parsed error code and description, cut
+  at 200 characters. `lca_protocol::oauth` now owns the shared refusal verdicts
+  and the typed `TokenFailure`. Pinned by
+  `a_renewal_without_a_refresh_token_keeps_the_stored_one`,
+  `a_503_that_mentions_invalid_grant_keeps_the_login`, `the_verdict_table`,
+  `a_failure_text_never_contains_the_reply_body`, `a_long_description_is_cut`,
+  `a_renewal_that_rotates_replaces_the_stored_token`,
+  `an_unreachable_token_server_does_not_fail_a_valid_token`,
+  `one_early_renewal_is_tried_per_token`,
+  `an_expired_token_and_a_dead_token_server_name_both`, and
+  `a_refused_renewal_keeps_a_login_another_process_renewed`.
 - **`--approve` and session trust now load the project's files** (gh #716).
   `--approve`, `trust.default_project = "always"` and the interface's "Trust
   this session only" load the same `AGENTS.md`, skills, prompts, themes,

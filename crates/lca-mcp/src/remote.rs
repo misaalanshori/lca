@@ -606,6 +606,9 @@ pub struct HttpSession {
     next_id: u64,
     /// The per-call cancel flag the current exchange observes (gh #730).
     pub(crate) cancel: Option<lca_tools::CancelFlag>,
+    /// The `expires_at_ms` of the token whose early renewal failed (gh #723),
+    /// so one attempt per token is enough.
+    renewal_failed_for: Option<u64>,
 }
 
 impl HttpSession {
@@ -618,12 +621,19 @@ impl HttpSession {
             session_id: None,
             next_id: 1,
             cancel: None,
+            renewal_failed_for: None,
         }
     }
 
     /// The bearer token to send, refreshing a near-expiry grant first.
     /// `None` means anonymous (or static headers, which skip OAuth
     /// entirely, exactly like pi).
+    ///
+    /// A token more than the skew from expiry is sent as-is. A token without
+    /// an expiry counts as valid with thirty seconds left. A token server that
+    /// cannot be reached keeps the current token while it is still valid, and
+    /// only one early renewal is tried per token (gh #723). A token that has
+    /// expired and cannot be renewed fails with what to do.
     fn token(&mut self) -> Result<Option<String>, String> {
         if self.server.has_static_auth() {
             return Ok(None);
@@ -632,16 +642,45 @@ impl HttpSession {
         let Some(stored) = store.load()? else {
             return Ok(None);
         };
-        let stale = stored
+        let now = now_ms();
+        let left_ms = stored
             .expires_at_ms
-            .is_none_or(|at| at.saturating_sub(now_ms()) < REFRESH_SKEW_MS);
-        if stale && stored.refresh_token.is_some() {
-            // A dead grant purges inside `refresh`; anything else
-            // keeps the stale token for one best-effort attempt.
-            let _ = crate::oauth::refresh(self.caps.clone(), &self.server)?;
-            return Ok(store.load()?.map(|fresh| fresh.access_token));
+            .map(|at| at.saturating_sub(now))
+            .unwrap_or(REFRESH_SKEW_MS);
+        if stored.expires_at_ms.is_some() && left_ms > REFRESH_SKEW_MS {
+            return Ok(Some(stored.access_token));
         }
-        Ok(Some(stored.access_token))
+        if stored.refresh_token.is_none() {
+            return Ok(Some(stored.access_token));
+        }
+        let expiry_key = stored.expires_at_ms.unwrap_or(0);
+        if left_ms > 0 && self.renewal_failed_for == Some(expiry_key) {
+            return Ok(Some(stored.access_token));
+        }
+        let wait = if left_ms > 0 {
+            self.server
+                .timeout()
+                .min(Duration::from_secs(10))
+                .min(Duration::from_millis(left_ms / 2))
+                .max(Duration::from_secs(1))
+        } else {
+            self.server.timeout()
+        };
+        match crate::oauth::refresh_within(self.caps.clone(), &self.server, wait) {
+            Ok(true) => {
+                self.renewal_failed_for = None;
+                Ok(store.load()?.map(|fresh| fresh.access_token))
+            }
+            Ok(false) => Ok(None),
+            Err(_detail) if left_ms > 0 => {
+                self.renewal_failed_for = Some(expiry_key);
+                Ok(Some(stored.access_token))
+            }
+            Err(detail) => Err(format!(
+                "MCP server {:?}: the sign-in has expired and could not be renewed: {detail}. Try again, or run /mcp login {}.",
+                self.server.name, self.server.name
+            )),
+        }
     }
 
     /// The sign-in report: what to do (plus the missing scopes, when
@@ -804,11 +843,19 @@ impl HttpSession {
                 Ok(AttemptOutcome::Retryable(detail)) => return Err(detail),
                 Ok(AttemptOutcome::Exchanged(exchange)) => {
                     if exchange.status == 401 && !refreshed {
-                        if crate::oauth::refresh(self.caps.clone(), &self.server)? {
-                            refreshed = true;
-                            continue;
+                        match crate::oauth::refresh(self.caps.clone(), &self.server) {
+                            Ok(true) => {
+                                refreshed = true;
+                                continue;
+                            }
+                            Ok(false) => return Err(self.remember_step_up(&exchange.headers)),
+                            Err(detail) => {
+                                return Err(format!(
+                                    "MCP server {:?} refused the token, and it could not be renewed: {detail}. Try again, or run /mcp login {}.",
+                                    self.server.name, self.server.name
+                                ));
+                            }
                         }
-                        return Err(self.remember_step_up(&exchange.headers));
                     }
                     if exchange.status == 401 {
                         return Err(self.remember_step_up(&exchange.headers));
@@ -905,8 +952,8 @@ impl HttpSession {
     ///
     /// Two rules the request path already has and this path was missing
     /// (gh #632): a `401` refreshes the grant **once** and replays (the refresh
-    /// itself is single-flighted in `oauth::refresh`, so concurrent callers
-    /// cannot mint competing tokens), and a `404` on a request that carried a
+    /// keeps a login that another process renewed; #722 makes concurrent
+    /// refreshes one exchange), and a `404` on a request that carried a
     /// session id means the server has forgotten the session - the id is
     /// dropped so nothing is ever stamped with it again, and the failure is
     /// named.
@@ -937,10 +984,16 @@ impl HttpSession {
                 Ok(exchange) if exchange.status == 202 || exchange.status == 200 => return Ok(()),
                 Ok(exchange) if exchange.status == 401 && !refreshed => {
                     refreshed = true;
-                    if crate::oauth::refresh(self.caps.clone(), &self.server)? {
-                        continue;
+                    match crate::oauth::refresh(self.caps.clone(), &self.server) {
+                        Ok(true) => continue,
+                        Ok(false) => return Err(self.remember_step_up(&exchange.headers)),
+                        Err(detail) => {
+                            return Err(format!(
+                                "MCP server {:?} refused the token, and it could not be renewed: {detail}. Try again, or run /mcp login {}.",
+                                self.server.name, self.server.name
+                            ));
+                        }
                     }
-                    return Err(self.remember_step_up(&exchange.headers));
                 }
                 Ok(exchange) if exchange.status == 401 => {
                     return Err(self.remember_step_up(&exchange.headers));

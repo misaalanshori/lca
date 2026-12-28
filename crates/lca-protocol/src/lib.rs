@@ -19,6 +19,7 @@ pub mod mcp;
 pub mod message;
 /// Context-overflow error recognition shared by compaction and notification
 /// remediation (gh #36, gh #369).
+pub mod oauth;
 pub mod overflow;
 pub mod plan;
 pub mod provider;
@@ -54,6 +55,7 @@ pub use login::{
     CREDENTIAL_UNRESOLVED, EXTRA_CREDENTIAL_ENV, EXTRA_CREDENTIAL_STATE, LoginAnswer, LoginOption,
 };
 pub use message::{ChatMessage, ContentBlock, MessageRole, base64_encode, sniff_image_media_type};
+pub use oauth::{TokenFailure, refresh_grant_is_dead, refresh_rejection_ends_the_login};
 pub use overflow::is_overflow_error;
 pub use provider::{
     CompletionRequest, EventSink, GENERATION_US_EXTRA, IMAGE_RESIZE_EXTRA, IMAGE_VISION_EXTRA,

@@ -40,13 +40,11 @@ pub use device::{
     DeviceAuthorization, DevicePollOutcome, device_code_url, open_failure_event, poll_device_code,
     poll_device_code_with, poll_device_once, request_device_code,
 };
+pub use lca_protocol::oauth::{refresh_grant_is_dead, refresh_rejection_ends_the_login};
 pub use login::{run_login, run_logout};
 pub use retry::{AttemptFailure, with_401_retry};
 pub use spec::{AccountStrategy, OAuthSpec};
-pub use token::{
-    access_token, account_from_jwt, force_refresh, purge_tokens, refresh_grant_is_dead,
-    refresh_rejection_ends_the_login, single_flight,
-};
+pub use token::{access_token, account_from_jwt, force_refresh, purge_tokens, single_flight};
 pub use transport::{now_epoch, post_form_accept, post_json, post_json_with_headers};
 
 /// An identity operation failed; the string is shown to the user.

@@ -24,7 +24,10 @@
 // fragment (the predicate moved to `token.rs`), so this reads the module - the
 // same `module_text` walk gh #574's guards use.
 fn kit() -> String {
-    crate::module_text("crates/lca-subscription/src/lib.rs")
+    crate::text_of(&[
+        "crates/lca-subscription/src/lib.rs",
+        "crates/lca-protocol/src/oauth.rs",
+    ])
 }
 
 // Verifies: gh #315 acceptance 2 - the status check includes 400 alongside

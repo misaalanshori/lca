@@ -550,6 +550,12 @@ to stop — a brief aimed at text rather than at the tree.
 |---|---|---|---|
 | An install or `/reload` keeps the session's live provider/model while they exist; `/reload` follows a changed configured provider/model, a removed/disabled provider falls back with a two-line notice; both print transitions and append `model-change` records; config/strategy/toggle changes during an install stay in force | done | `installing_an_extension_keeps_a_provider_picked_with_model`, `installing_an_extension_keeps_the_model_chosen_from_another_provider` (`lca-regressions`); `a_changed_configured_model_is_taken_from_the_live_provider_when_it_offers_it`, `a_missing_live_provider_falls_back_to_the_configured_model` (`lca-cli` cells); `a_provider_picked_in_the_session_survives_reload`, `a_removed_provider_falls_back_and_is_recorded` (`e2e_reload_668`); `a_hub_install_keeps_the_picked_provider`, `a_setting_changed_during_an_install_stays_in_force` (`e2e_664_665_serve_http`) | #736's MCP stop/restart remains separate |
 
+## #723 — MCP keeps its refresh token and tolerates a token-server outage (2026-12-28)
+
+| behaviour | state | evidence | what is left |
+|---|---|---|---|
+| A renewal answer without `refresh_token` keeps the stored one; an unreachable token server leaves a valid token usable with one early attempt per token; an expired token and dead server fail with the sign-in hint and keep the login; a refused renewal keeps a login another process renewed; `400 invalid_grant` and `401`/`403` end the login while `429`/`5xx` do not; error text carries only parsed fields and is cut at 200 chars | done | `a_renewal_without_a_refresh_token_keeps_the_stored_one`, `a_503_that_mentions_invalid_grant_keeps_the_login` (`regressions`); `the_verdict_table`, `a_failure_text_never_contains_the_reply_body`, `a_long_description_is_cut` (`lca-protocol`); `a_renewal_that_rotates_replaces_the_stored_token`, `an_unreachable_token_server_does_not_fail_a_valid_token`, `one_early_renewal_is_tried_per_token`, `an_expired_token_and_a_dead_token_server_name_both`, `a_refused_renewal_keeps_a_login_another_process_renewed`, `a_bad_refresh_purges_and_needs_sign_in` (`lca-mcp`); #315's source-reading rows read `lca-protocol/src/oauth.rs` | Cross-process single exchange is #722; a login that already lost its refresh token needs one sign-in |
+
 ## #716 — session trust loads the project's files (2026-12-28)
 
 | behaviour | state | evidence | what is left |

@@ -24,36 +24,7 @@ pub fn purge_tokens(cap: &dyn ProviderCap) {
     Credentials::clear(cap);
 }
 
-/// Whether a refresh rejection means the grant itself is dead (gh #315):
-/// RFC 6749 §5.2's `invalid_grant`.
-///
-/// Read from the parsed `error` FIELD, never from the body text: the
-/// description of an unrelated failure can contain the same words, and
-/// signing a user out over a server-side error is worse than the error.
-/// An unparseable body is not a verdict either - the conservative
-/// direction is one more failed call, not a forced re-login.
-pub fn refresh_grant_is_dead(body: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|json| {
-            json.get("error")
-                .and_then(|error| error.as_str())
-                .map(str::to_string)
-        })
-        .is_some_and(|error| error == "invalid_grant")
-}
-
-/// The one verdict on a rejected refresh (gh #633 §1): does this end the login?
-///
-/// `401`/`403` say the client or the grant is not acceptable, and RFC 6749
-/// §5.2's `400 invalid_grant` says the refresh token itself is dead or revoked.
-/// Everything else - a `429`, a `5xx`, a network failure, a `400` naming a
-/// different error - says nothing about the token's validity, and purging there
-/// would force a re-login over an outage (the defect anthropic shipped: a
-/// transient `503` deleted a good refresh token).
-pub fn refresh_rejection_ends_the_login(status: u16, body: &str) -> bool {
-    status == 401 || status == 403 || (status == 400 && refresh_grant_is_dead(body))
-}
+pub use lca_protocol::oauth::{refresh_grant_is_dead, refresh_rejection_ends_the_login};
 
 /// The access token, refreshed first when it is within the skew window of its
 /// expiry and a refresh token exists (FR-PROV-5). A rejected refresh purges, so

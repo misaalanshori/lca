@@ -16,6 +16,8 @@ use crate::remote::{
     AttemptOutcome, DEFAULT_TOKEN_LIFETIME_SECS, TokenStore, get_document, now_ms, pkce_pair,
     post_attempt, with_timeout,
 };
+use lca_protocol::oauth::TokenFailure;
+
 use crate::{HttpServerConfig, StoredToken, merge_scopes};
 
 /// The authorization server behind one MCP server (RFC 8414's
@@ -687,7 +689,7 @@ fn token_post(
     server: &HttpServerConfig,
     token_url: &str,
     pairs: &[(&str, &str)],
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, TokenFailure> {
     let encoded = pairs
         .iter()
         .map(|(key, value)| format!("{}={}", percent_encode(key), percent_encode(value)))
@@ -711,15 +713,14 @@ fn token_post(
             AttemptOutcome::Exchanged(attempt) => Ok(attempt),
             AttemptOutcome::Retryable(detail) | AttemptOutcome::Denied(detail) => Err(detail),
         }
-    })?;
-    if attempt.status != 200 {
-        return Err(format!(
-            "token endpoint answered {}: {}",
-            attempt.status,
-            String::from_utf8_lossy(&attempt.body)
-        ));
+    })
+    .map_err(TokenFailure::Unreachable)?;
+    if !(200..300).contains(&attempt.status) {
+        let body = String::from_utf8_lossy(&attempt.body);
+        return Err(TokenFailure::refused(attempt.status, &body));
     }
-    serde_json::from_slice(&attempt.body).map_err(|err| format!("bad token JSON: {err}"))
+    serde_json::from_slice(&attempt.body)
+        .map_err(|err| TokenFailure::Malformed(format!("bad token JSON: {err}")))
 }
 
 /// Store an issuance (code or refresh grant) against its client.
@@ -730,6 +731,7 @@ fn store_issuance(
     client_secret: Option<&str>,
     token_url: &str,
     fallback_scope: Option<&str>,
+    fallback_refresh: Option<&str>,
 ) -> Result<(), String> {
     let access_token = answer
         .get("access_token")
@@ -745,6 +747,8 @@ fn store_issuance(
         refresh_token: answer
             .get("refresh_token")
             .and_then(|token| token.as_str())
+            .filter(|token| !token.is_empty())
+            .or(fallback_refresh)
             .map(str::to_string),
         expires_at_ms: Some(now_ms() + lifetime * 1000),
         client_id: client_id.to_string(),
@@ -801,7 +805,8 @@ fn exchange(
         secret = secret_value.to_string();
         pairs.push(("client_secret", secret.as_str()));
     }
-    let answer = token_post(caps, flow, server, &meta.token_endpoint, &pairs)?;
+    let answer = token_post(caps, flow, server, &meta.token_endpoint, &pairs)
+        .map_err(|failure| failure.to_string())?;
     store_issuance(
         store,
         &answer,
@@ -809,6 +814,7 @@ fn exchange(
         exchange.client_secret,
         &meta.token_endpoint,
         exchange.scope,
+        None,
     )?;
     // The grant now covers the stepped-up scopes: forget the pending
     // memory (a best-effort delete; absence is the common case).
@@ -824,6 +830,16 @@ pub fn refresh(
     caps: Arc<lca_tools::Capabilities>,
     server: &HttpServerConfig,
 ) -> Result<bool, String> {
+    refresh_within(caps, server, server.timeout())
+}
+
+/// Renew within `wait`; the request and the save run on one worker thread, so
+/// an answer that arrives after the wait is still saved (gh #723).
+pub(crate) fn refresh_within(
+    caps: Arc<lca_tools::Capabilities>,
+    server: &HttpServerConfig,
+    wait: std::time::Duration,
+) -> Result<bool, String> {
     let store = TokenStore::new(caps.clone(), server);
     let Some(stored) = store.load()? else {
         return Ok(false);
@@ -831,9 +847,23 @@ pub fn refresh(
     let Some(refresh_token) = stored.refresh_token.clone() else {
         return Ok(false);
     };
+    let server = server.clone();
+    with_timeout(wait, "the token exchange", move || {
+        refresh_work(caps, &server, &store, stored, &refresh_token)
+    })
+}
+
+/// One refresh exchange and its save, on the worker thread.
+fn refresh_work(
+    caps: Arc<lca_tools::Capabilities>,
+    server: &HttpServerConfig,
+    store: &TokenStore,
+    stored: StoredToken,
+    refresh_token: &str,
+) -> Result<bool, String> {
     let mut pairs = vec![
         ("grant_type", "refresh_token"),
-        ("refresh_token", refresh_token.as_str()),
+        ("refresh_token", refresh_token),
         ("client_id", stored.client_id.as_str()),
     ];
     let secret;
@@ -859,20 +889,32 @@ pub fn refresh(
     match outcome {
         Ok(answer) => {
             store_issuance(
-                &store,
+                store,
                 &answer,
                 &stored.client_id,
                 stored.client_secret.as_deref(),
                 &stored.token_url,
                 stored.scope.as_deref(),
+                Some(refresh_token),
             )?;
             Ok(true)
         }
-        Err(detail) if detail.contains("invalid_grant") => {
+        Err(failure) if failure.ends_the_login() => {
+            // Another process may have renewed the login meanwhile; keep what
+            // it saved and report a fresh token (gh #723; #722 makes this safe
+            // across processes).
+            if let Ok(Some(current)) = store.load()
+                && current
+                    .refresh_token
+                    .as_deref()
+                    .is_some_and(|token| token != refresh_token)
+            {
+                return Ok(true);
+            }
             let _ = store.clear();
             Ok(false)
         }
-        Err(detail) => Err(detail),
+        Err(failure) => Err(failure.to_string()),
     }
 }
 

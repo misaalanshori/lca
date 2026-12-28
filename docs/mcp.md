@@ -324,11 +324,15 @@ same lifecycle.
 
 ### Tokens expire
 
-A stored token set is refreshed proactively and reactively. The refresh is
-guarded by a cross-process lockfile, so two LCA processes sharing one credential
-do not race their refresh and invalidate each other's token. A refresh that the
-server rejects outright clears the stored set, which sends the server back to
-`needs-auth` rather than looping.
+A stored token set is refreshed proactively and reactively. A refresh token is
+kept when the server does not send a new one. If the token server cannot be
+reached, the current token is used while it is valid (one early attempt is tried
+per token); an expired token that cannot be renewed fails with what to do and
+keeps the login. A refresh that the server rejects outright (`400
+invalid_grant`, `401`, `403`) clears the login, unless another LCA process has
+renewed it meanwhile, which sends the server back to `needs-auth` rather than
+looping. Error messages carry the parsed error code and description only, never
+the raw reply body.
 
 ---
 

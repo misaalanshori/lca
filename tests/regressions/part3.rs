@@ -1102,3 +1102,7 @@ mod disabled_extension_stays_disabled;
 // Gh #716: session trust loads the project's files and only startup asks stored trust.
 #[path = "716-approve-loads-project-files.rs"]
 mod approve_loads_project_files;
+
+// Gh #723: an MCP renewal keeps the stored refresh token and tolerates outages.
+#[path = "723-mcp-keeps-its-refresh-token.rs"]
+mod mcp_keeps_its_refresh_token;

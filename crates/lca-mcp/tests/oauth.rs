@@ -400,3 +400,219 @@ fn the_mcp_sign_in_address_does_not_carry_the_verifier() {
         "the challenge must be derived from the verifier, not the visible state"
     );
 }
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("runtime")
+}
+
+fn closed_port_url() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    drop(listener);
+    format!("http://{addr}")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn seed_token(
+    store: &lca_mcp::TokenStore,
+    access: &str,
+    refresh: Option<&str>,
+    expires_at_ms: Option<u64>,
+    token_url: String,
+) {
+    store
+        .save(&lca_mcp::StoredToken {
+            access_token: access.to_string(),
+            refresh_token: refresh.map(str::to_string),
+            expires_at_ms,
+            client_id: "mock-client".to_string(),
+            client_secret: Some("mock-secret".to_string()),
+            scope: Some("base".to_string()),
+            token_url,
+        })
+        .expect("seed");
+}
+
+// Verifies: gh #723 - a renewal that rotates replaces the stored refresh token.
+#[test]
+fn a_renewal_that_rotates_replaces_the_stored_token() {
+    let mock = mock_server();
+    let caps = sandbox("oauth-723-rotate", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    let store = lca_mcp::TokenStore::new(caps.clone(), &server);
+    seed_token(
+        &store,
+        "stale-access",
+        Some("old-refresh"),
+        Some(1),
+        format!("{}/token", mock.base),
+    );
+    mock.set_token(
+        r#"{"access_token":"rotated-access","refresh_token":"new-refresh","expires_in":1800,"scope":"base"}"#,
+    );
+    mock.guard(Some("rotated-access"), None);
+    let bridge = lca_mcp::McpBridge::connect_http(caps.clone(), vec![server]).expect("connect");
+    assert_eq!(bridge.tool_specs().expect("specs").len(), 4);
+    let stored = store.load().expect("load").expect("stored");
+    assert_eq!(stored.access_token, "rotated-access");
+    assert_eq!(stored.refresh_token.as_deref(), Some("new-refresh"));
+}
+
+// Verifies: gh #723 - with the token server down and a valid token, connect
+// and a tool call succeed.
+#[test]
+fn an_unreachable_token_server_does_not_fail_a_valid_token() {
+    let mock = mock_server();
+    let caps = sandbox("oauth-723-unreachable", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    let store = lca_mcp::TokenStore::new(caps.clone(), &server);
+    seed_token(
+        &store,
+        "still-valid",
+        Some("old-refresh"),
+        Some(now_ms() + 20_000),
+        format!("{}/token", closed_port_url()),
+    );
+    mock.guard(Some("still-valid"), None);
+    let bridge = lca_mcp::McpBridge::connect_http(caps.clone(), vec![server]).expect("connect");
+    let tool = bridge.tool_specs().expect("specs")[0].name.clone();
+    let result = runtime()
+        .block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+            call_id: "call-723".to_string(),
+            name: tool,
+            arguments: r#"{"text":"still here"}"#.to_string(),
+            parent_call_id: None,
+        }))
+        .expect("tool call");
+    assert_eq!(result.status, lca_protocol::ToolResultStatus::Ok);
+}
+
+// Verifies: gh #723 - one early renewal is tried per token while the token
+// server refuses connections.
+#[test]
+fn one_early_renewal_is_tried_per_token() {
+    let mock = mock_server();
+    let caps = sandbox("oauth-723-one-try", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    let token_server = lca_testkit::LoopbackServer::refusing();
+    let store = lca_mcp::TokenStore::new(caps.clone(), &server);
+    seed_token(
+        &store,
+        "valid-access",
+        Some("old-refresh"),
+        Some(now_ms() + 20_000),
+        format!("{}/token", token_server.url()),
+    );
+    mock.guard(Some("valid-access"), None);
+    let bridge = lca_mcp::McpBridge::connect_http(caps.clone(), vec![server]).expect("connect");
+    let tool = bridge.tool_specs().expect("specs")[0].name.clone();
+    for round in 0..2 {
+        let result = runtime()
+            .block_on(bridge.execute_tool(&lca_protocol::ToolCall {
+                call_id: format!("call-723-{round}"),
+                name: tool.clone(),
+                arguments: r#"{"text":"ok"}"#.to_string(),
+                parent_call_id: None,
+            }))
+            .expect("tool call");
+        assert_eq!(result.status, lca_protocol::ToolResultStatus::Ok);
+    }
+    assert_eq!(
+        token_server.hits(),
+        1,
+        "the dead token server was tried once for this token"
+    );
+}
+
+// Verifies: gh #723 - an expired token with a dead token server names the
+// failure and the sign-in command, without moving the row to needs-sign-in.
+#[test]
+fn an_expired_token_and_a_dead_token_server_name_both() {
+    let mock = mock_server();
+    let caps = sandbox("oauth-723-expired-dead", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    let store = lca_mcp::TokenStore::new(caps.clone(), &server);
+    seed_token(
+        &store,
+        "expired-access",
+        Some("old-refresh"),
+        Some(1),
+        format!("{}/token", closed_port_url()),
+    );
+    mock.guard(Some("never"), None);
+    let err = match lca_mcp::McpBridge::connect_http(caps.clone(), vec![server]) {
+        Ok(_) => panic!("an expired token and dead server fail"),
+        Err(err) => err,
+    };
+    assert!(err.contains("could not be renewed"), "{err}");
+    assert!(err.contains("/mcp login remote"), "{err}");
+    assert!(!err.contains("requires sign-in"), "{err}");
+}
+
+// Verifies: gh #723 - a refused renewal keeps a login another process renewed
+// concurrently, and the call uses the new pair.
+#[test]
+fn a_refused_renewal_keeps_a_login_another_process_renewed() {
+    let mock = mock_server();
+    let caps = sandbox("oauth-723-other-renew", lca_mcp::manifest_grants());
+    let server = authed_server(&mock);
+    let store = lca_mcp::TokenStore::new(caps.clone(), &server);
+    seed_token(
+        &store,
+        "stale-access",
+        Some("old-refresh"),
+        Some(1),
+        String::new(),
+    );
+    let token_server = lca_testkit::LoopbackServer::start({
+        let store = store.clone();
+        let token_url = format!("{}/token", mock.base);
+        let _ = token_url;
+        move |request: &lca_testkit::LoopbackRequest| {
+            assert_eq!(request.path(), "/token");
+            seed_token(
+                &store,
+                "new-access",
+                Some("new-refresh"),
+                Some(now_ms() + 3_600_000),
+                request
+                    .header("host")
+                    .map(|host| format!("http://{host}/token"))
+                    .unwrap_or_default(),
+            );
+            lca_testkit::LoopbackResponse::new(
+                400,
+                "application/json",
+                serde_json::json!({
+                    "error": "invalid_grant",
+                    "error_description": "already used"
+                })
+                .to_string(),
+            )
+        }
+    });
+    // Re-seed with the loopback token URL now that it exists.
+    seed_token(
+        &store,
+        "stale-access",
+        Some("old-refresh"),
+        Some(1),
+        format!("{}/token", token_server.url()),
+    );
+    mock.guard(Some("new-access"), None);
+    let bridge = lca_mcp::McpBridge::connect_http(caps.clone(), vec![server]).expect("connect");
+    assert_eq!(bridge.tool_specs().expect("specs").len(), 4);
+    let stored = store.load().expect("load").expect("stored");
+    assert_eq!(stored.access_token, "new-access");
+    assert_eq!(stored.refresh_token.as_deref(), Some("new-refresh"));
+}
