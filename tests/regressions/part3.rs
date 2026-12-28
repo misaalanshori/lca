@@ -1118,3 +1118,7 @@ mod every_setting_is_read;
 // Gh #733: an unusable proxy must not silently connect directly.
 #[path = "733-unusable-proxy-is-an-error.rs"]
 mod unusable_proxy_is_an_error;
+
+// Gh #735: complete tool calls were refused when a server ended with `stop`.
+#[path = "735-lenient-tool-call-endings.rs"]
+mod lenient_tool_call_endings;

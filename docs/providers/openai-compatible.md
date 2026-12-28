@@ -14,6 +14,8 @@ gives; `0`, the default when nothing is known, means unknown and never
 compacts (the FR-SESS-4 compaction threshold needs a window to divide
 by). Authentication is a bearer token in the request header, read from the `credentials` capability, with an environment variable fallback for a user who prefers not to store it through the agent. Every request also carries `x-opencode-session`, the conversation's session id (from `extras`), which OpenCode Go refuses requests without and every other OpenAI-shaped server ignores; see ADR-0023.
 
+Servers differ in how they stream tool calls. LCA accepts a call that ends with `stop`, an id and name on every fragment, argument text that is sent again in full, several calls at one index, and arguments sent as an object.
+
 ## Manifest
 
 ```toml

@@ -237,6 +237,12 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **OpenAI-compatible streams whose tool calls end with `finish_reason: "stop"`,
+  repeat the call id and name on every fragment, or send arguments as a JSON
+  object now run instead of being refused** (gh #735). A `stop` is judged only
+  when the stream ends, so a proxy that sends `stop` after every chunk neither
+  closes a call early nor loses a fragment; cut arguments still refuse the
+  batch, and two calls at one index both close.
 - **Percent-encoded proxy passwords are decoded before they are sent**
   (gh #733): `user:p%40ss` authenticates as `user:p@ss`, a username without a
   colon is sent as `user:`, and a `%` without two hex digits stays. Plain-http
