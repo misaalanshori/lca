@@ -264,7 +264,7 @@ fn the_release_and_channel_workflows_run_the_catalog_check() {
 
     let extensions = read(".github/workflows/publish-extensions.yml");
     let pushed = extensions
-        .find("Publish the OCI artifacts (abi line tag + version tag)")
+        .find("Publish the OCI artifacts")
         .expect("extensions publishes images");
     let pushed_check = extensions
         .find(

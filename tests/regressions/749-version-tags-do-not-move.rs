@@ -1,5 +1,6 @@
 //! Gh #749: a published extension version never changes its content.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use lca_testkit::{LoopbackResponse, LoopbackServer};
 use serde_json::json;

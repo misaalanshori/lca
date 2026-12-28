@@ -434,10 +434,7 @@ async fn run_self(plan: UpdatePlan) -> Result<(), String> {
         }
         return Ok(());
     }
-    let newer = match latest.newer {
-        Some(newer) => newer,
-        None => true,
-    };
+    let newer = latest.newer.unwrap_or(true);
     if !plan.force && !newer {
         println!("lca {current} is current");
         return Ok(());
