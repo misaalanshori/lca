@@ -124,7 +124,26 @@ fn two_processes_renewing_at_once_both_stay_signed_in() {
     };
     let box_ = sandbox("mcp-722-two-processes");
     box_.approve_loopback_net(serde_json::json!({}));
-    common::write_oauth_mcp_config(&box_.home, &url, &server.url());
+    let config_path = box_.home.join(".lca/mcp.json");
+    std::fs::create_dir_all(config_path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(
+        &config_path,
+        serde_json::json!({
+            "mcpServers": {
+                "remote": {
+                    "url": url,
+                    "oauth": {
+                        "authServerMetadataUrl": format!(
+                            "{}/.well-known/oauth-authorization-server",
+                            server.url()
+                        )
+                    }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .expect("write mcp.json");
     box_.write_credentials(
         "mcp",
         serde_json::json!({

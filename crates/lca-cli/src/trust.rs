@@ -63,42 +63,6 @@ fn run_trusts_in(data: &Path, cwd: &Path, flags: &CliFlags, default: &str) -> bo
     store.is_trusted_here(cwd)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Verifies: gh #716 - a command that opens its own store follows the same
-    // flag-then-stored-then-default order as a session.
-    #[test]
-    fn a_command_without_a_session_follows_the_same_order() {
-        let root = lca_testkit::scratch_path("lca-716-run-trusts");
-        let _ = std::fs::remove_dir_all(&root);
-        let data = root.join("data");
-        let stored = root.join("stored");
-        let plain = root.join("plain");
-        std::fs::create_dir_all(&data).expect("mkdir");
-        std::fs::create_dir_all(&stored).expect("mkdir");
-        std::fs::create_dir_all(&plain).expect("mkdir");
-        let mut seed = GrantStore::open(&data.join("grants.json")).expect("open");
-        seed.set_trusted(&stored, true).expect("trust stored");
-        drop(seed);
-        let check = |cwd: &Path, approve: bool, no_approve: bool, default: &str| {
-            let flags = CliFlags {
-                approve,
-                no_approve,
-                ..CliFlags::default()
-            };
-            run_trusts_in(&data, cwd, &flags, default)
-        };
-        assert!(check(&stored, false, false, "ask"), "stored trust");
-        assert!(!check(&plain, false, false, "ask"), "untrusted by default");
-        assert!(check(&plain, false, false, "always"), "default always");
-        assert!(check(&plain, true, false, "ask"), "--approve");
-        assert!(!check(&stored, false, true, "ask"), "--no-approve");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
-
 /// The configured trust fallback ahead of the merge (gh #80): peeks at
 /// the user file only, since a project file cannot set it (FR-CFG-7).
 /// An unreadable user file falls back to `ask` here - the full merge
@@ -170,4 +134,40 @@ pub(crate) fn load_config_flags_with_user_file(
         headless,
     };
     Ok(Config::load(&input)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Verifies: gh #716 - a command that opens its own store follows the same
+    // flag-then-stored-then-default order as a session.
+    #[test]
+    fn a_command_without_a_session_follows_the_same_order() {
+        let root = lca_testkit::scratch_path("lca-716-run-trusts");
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("data");
+        let stored = root.join("stored");
+        let plain = root.join("plain");
+        std::fs::create_dir_all(&data).expect("mkdir");
+        std::fs::create_dir_all(&stored).expect("mkdir");
+        std::fs::create_dir_all(&plain).expect("mkdir");
+        let mut seed = GrantStore::open(&data.join("grants.json")).expect("open");
+        seed.set_trusted(&stored, true).expect("trust stored");
+        drop(seed);
+        let check = |cwd: &Path, approve: bool, no_approve: bool, default: &str| {
+            let flags = CliFlags {
+                approve,
+                no_approve,
+                ..CliFlags::default()
+            };
+            run_trusts_in(&data, cwd, &flags, default)
+        };
+        assert!(check(&stored, false, false, "ask"), "stored trust");
+        assert!(!check(&plain, false, false, "ask"), "untrusted by default");
+        assert!(check(&plain, false, false, "always"), "default always");
+        assert!(check(&plain, true, false, "ask"), "--approve");
+        assert!(!check(&stored, false, true, "ask"), "--no-approve");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
