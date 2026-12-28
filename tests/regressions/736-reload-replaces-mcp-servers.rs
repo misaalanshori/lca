@@ -178,6 +178,10 @@ fn a_reload_leaves_one_running_copy_of_each_stdio_server() {
             "round {round}: exactly one old process may be alive: {all_pids:?}"
         );
         manager.shutdown();
+        assert!(
+            manager.bridge().statuses().is_empty(),
+            "shutdown leaves no rows behind"
+        );
         wait_dead(latest);
     }
 }
