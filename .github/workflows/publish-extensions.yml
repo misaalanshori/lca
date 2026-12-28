@@ -3,9 +3,9 @@ name: publish-extensions
 # Extensions-only releases: first-party components to ghcr.io WITHOUT
 # binaries (binaries ride the unstable line; this workflow never builds
 # or uploads one). Curated per release: only the extensions enumerated
-# in "Build the release set" publish (both tags); source-identical ones
-# keep their versions and tags untouched (immutable tag rule), and a
-# later release edits that list. Test-only and reference probes
+# in "Build the release set" publish (both tags); an extension whose version
+# is already published with the same content is skipped (immutable tag rule),
+# and a later release edits that list. Test-only and reference probes
 # (conformance, hooks-example, tool-legacy, ui-example) never ship.
 #
 # HTTPS-archive zips plug in here when a zipped extension ships (the
@@ -82,30 +82,12 @@ jobs:
           path: .cache/wasi-sdk-24
           key: wasi-sdk-24-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/wasi-sdk.sh') }}
       - name: Build the release set
-        run: |
-          export WASI_SDK="$(bash scripts/wasi-sdk.sh)"
-          cargo build --release --target wasm32-wasip2 $(printf -- '-p %s ' $EXTENSIONS)
-      - name: Publish the OCI artifacts (abi line tag + version tag)
+        run: bash scripts/publish-extensions.sh build $EXTENSIONS
+      - name: Publish the OCI artifacts (version, abi line, latest)
         env:
           GH_TOKEN: ${{ github.token }}
           LCA_OCI_USER: ${{ github.actor }}
-        run: |
-          publish() {
-            local image="$1" wasm="$2" manifest="$3" version abi
-            # strip() before strip('"'): the line carries its newline, so
-            # a bare strip('"') leaves it inside the tag and the registry
-            # looks for a tag that is not there (404).
-            version=$(python3 -c "import sys;v=dict(l.split(' = ') for l in open(sys.argv[1]) if ' = ' in l)['version'];print(v.strip().strip('\"'))" "$manifest")
-            abi=$(python3 -c "import sys;v=dict(l.split(' = ') for l in open(sys.argv[1]) if ' = ' in l)['abi'];print(v.strip().strip('\"'))" "$manifest")
-            bash scripts/publish-oci.sh "misaalanshori/lca/${image}" "abi-${abi}" "$wasm" "$manifest"
-            bash scripts/publish-oci.sh "misaalanshori/lca/${image}" "${version}" "$wasm" "$manifest"
-            # The canonical rolling-stable tag (gh #257): plain OCI
-            # clients default to :latest, which 404'd before this line.
-            bash scripts/publish-oci.sh "misaalanshori/lca/${image}" "latest" "$wasm" "$manifest"
-          }
-          for name in $EXTENSIONS; do
-            publish "$name" "target/wasm32-wasip2/release/${name//-/_}.wasm" "extensions/$name/extension.toml"
-          done
+        run: bash scripts/publish-extensions.sh push $EXTENSIONS
       # Has no effect: GitHub offers no call for this and answers 404.
       # catalog-check.py is what notices a private package (gh #745).
       - name: Ensure the packages are public

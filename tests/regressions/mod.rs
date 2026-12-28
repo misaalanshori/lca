@@ -437,3 +437,7 @@ mod delegate_policy_663;
 // Gh #746: a publish run is on its release tag, and finished files stay.
 #[path = "746-publish-builds-the-tag.rs"]
 mod publish_builds_the_tag_746;
+
+// Gh #749: a published extension version never changes its content.
+#[path = "749-version-tags-do-not-move.rs"]
+mod version_tags_do_not_move_749;

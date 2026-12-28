@@ -215,6 +215,8 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Changed
+- Extension versions are now real pins: a published version never changes, and
+  twelve first-party extensions have new versions (gh #749).
 - **A server's `Retry-After` longer than `provider.retry_max_delay_ms` now ends
   the turn at once and names the time** (gh #750), instead of retrying after
   the shortened maximum and failing later. `provider.retry_max_delay_ms = 0`

@@ -38,7 +38,7 @@ capabilities = ["net", "oauth", "credentials"]
 
 [[extension]]
 name = "codex"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 category = "provider"
 description = "OpenAI Codex models via ChatGPT subscription login."
@@ -56,7 +56,7 @@ capabilities = ["net", "credentials"]
 
 [[extension]]
 name = "grok"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 category = "provider"
 description = "xAI Grok models via SuperGrok / X subscription."
@@ -65,7 +65,7 @@ capabilities = ["net", "oauth", "credentials"]
 
 [[extension]]
 name = "kimi-coding"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 category = "provider"
 description = "Moonshot Kimi models via Kimi Code subscription."
@@ -74,7 +74,7 @@ capabilities = ["net", "credentials"]
 
 [[extension]]
 name = "llama"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 category = "provider"
 description = "Local llama-server router models via chat completions and load/unload commands."
@@ -83,7 +83,7 @@ capabilities = ["net-local", "credentials"]
 
 [[extension]]
 name = "meta"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 category = "provider"
 description = "Meta Llama and Muse models via Meta account subscription."
@@ -101,7 +101,7 @@ capabilities = ["net", "oauth", "credentials"]
 
 [[extension]]
 name = "compaction-default"
-version = "1.0.0"
+version = "1.0.1"
 abi = "0.7"
 category = "compaction"
 description = "The default compaction strategy: summarize the old range through the active provider, with a mechanical fallback."
@@ -193,7 +193,7 @@ min_host = "0.8.0"
 
 [[extension]]
 name = "skills"
-version = "1.0.0"
+version = "1.0.1"
 abi = "0.7"
 category = "context-transform"
 description = "Match a project skill against the latest user message and inject its instructions before the model sees the turn."

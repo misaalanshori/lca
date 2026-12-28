@@ -1821,7 +1821,7 @@ wkg oci push ghcr.io/yourname/word-count:0.1.0 word_count.wasm
 wkg oci push ghcr.io/yourname/word-count:abi-0.7 word_count.wasm
 ```
 
-Push two tags. The version tag is immutable and identifies this exact release. The ABI line tag moves and is what the update resolver reads.
+Push two tags. The version tag is immutable and identifies this exact release. The ABI line tag moves and is what the update resolver reads. The first-party publish script enforces this: it never writes a version tag that exists with other content.
 
 Note what this publishes: the **component and its manifest**, which is what
 `lca ext install` consumes. It does not publish the WIT package `lca:ext` —
@@ -1873,6 +1873,12 @@ lowercase hex characters is accepted — that is the one form this build can che
 and an unchecked pin is not a pin. A pin names no tag, so the channel rule
 leaves it alone, and a two-layer artifact (`extension.toml` in `layers[1]`, no
 config blob) verifies each blob against **its own** descriptor.
+
+To pin a first-party extension, use the full name:
+`lca ext install ghcr.io/misaalanshori/lca/antigravity@sha256:<64 hex>`. The
+short name does not take a digest. The publish log prints the digest of every
+image after `published`. `lca ext update` leaves a pinned extension alone and
+says so.
 
 ### The token endpoint must be the registry's own origin (gh #631)
 

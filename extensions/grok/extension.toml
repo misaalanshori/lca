@@ -1,5 +1,5 @@
 name = "grok"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 worlds = ["provider"]
 description = "xAI Grok models via SuperGrok / X subscription."

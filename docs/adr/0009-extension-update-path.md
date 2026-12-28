@@ -24,6 +24,8 @@ The failure path is specified, because this is where a user gets stuck. When the
 
 **Annotation 2026-12-27 (gh #727): "the digest" compared at update time is the whole package.** The lockfile records a package digest (manifest text, component digest and resources) beside the component digest that names the loaded blob. An update that changes only `extension.toml` or a file under `resources/` is an update, and goes through the same consent check; a new comment in the manifest counts as a change. An entry written before this annotation computes the package digest from the installed files, so unchanged extensions from older versions do not report an update.
 
+**Annotation 2026-12-28 (gh #749): the version tag is enforced, not only promised.** `scripts/publish-oci.sh` skips a version tag whose content is the same and refuses one whose content differs (exit 3); `scripts/publish-extensions.sh push` checks every version before it moves any rolling tag, and CI's `scripts/extension-versions.sh` fails a pull request that changed an extension since the last release without raising its version. Until v0.7.0 version tags were overwritten at every release; those that exist hold the content of v0.7.0 (`antigravity:1.0.0`: v0.6.0). The decision is unchanged; it is now enforced.
+
 ## Alternatives considered
 
 Manual reinstall with no update command. Smallest implementation. It gives the user no way to find out that a compatible version exists, which turns a one-command fix into a support question.

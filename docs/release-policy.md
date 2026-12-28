@@ -62,6 +62,8 @@ Annotation, 2026-10-02 (ADR-0043), on the tag rule above: `unstable` is the exce
 
 Annotation, 2026-10-13 (gh #257), on extension tags: stable extension releases publish `:latest` alongside `abi-*` and the version tag, so default-tag OCI pulls resolve. The unstable extension channel prunes superseded `:unstable` carriers, stale `:b<sha7>` pins, and untagged orphans down to the live carrier plus one spare after each green commit — and its tag-name guard shields every semver, `abi-*`, and `latest` tag from deletion, unconditionally. Full rule in ADR-0043's second addendum.
 
+Annotation, 2026-12-28 (gh #749), on extension versions: a version tag is written once. `scripts/publish-oci.sh` skips it when the content is the same and refuses when it is not, and CI fails when an extension changed since the last release without a new version. Until v0.7.0 version tags were overwritten at every release; those that exist hold the content of v0.7.0 (`antigravity:1.0.0`: v0.6.0).
+
 ## Tag checklist
 
 `release-targets-check` (gate 8) runs on the commit that will be tagged, before
@@ -78,6 +80,11 @@ the ABI line moved, or when an extension in its list is new or has a new
 version. `publish.yml` checks every row without signing in before the release
 becomes public. If that step fails, repair what it names and run
 `gh run rerun <run id> --failed`.
+
+If the images moved on an ABI line that `extensions/catalog.toml` still serves,
+copy their new versions into that file and push it right away. Installed
+releases read it from `main` and refuse an image whose version differs from the
+row (gh #749).
 
 **The list of v0.7.0** is `extensions/catalog.toml` on `main`. It changes only
 after its images have changed; `catalog.yml` checks it every day.

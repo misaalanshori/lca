@@ -1,5 +1,5 @@
 name = "llama"
-version = "0.1.0"
+version = "0.1.1"
 abi = "0.7"
 worlds = ["provider", "command"]
 description = "Local llama-server router models via chat completions and load/unload commands."

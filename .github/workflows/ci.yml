@@ -274,6 +274,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Tags from the base repository: extension-versions.sh compares with
+          # the last release tag (gh #749).
+          fetch-depth: 0
       - name: Install the pinned toolchain
         run: |
           rustup set profile minimal
@@ -327,6 +331,9 @@ jobs:
       - name: test-split coverage
         shell: bash
         run: bash scripts/ci-coverage.sh
+      - name: extension versions (gh #749)
+        shell: bash
+        run: bash scripts/extension-versions.sh
       # Gate 11: the workspace's 1,200-line per-file ceiling, twice
       # breached by hand before this check existed (see testing plan 13).
       - name: file-size ceiling (gate 11)
