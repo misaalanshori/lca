@@ -80,6 +80,8 @@ fn a_new_session_is_readable_by_its_owner_only() {
     let data = root.join("data");
     let store = lca_session::SessionStore::new(data);
     let session = store.create_session(&project, "t").expect("create");
+    // Gh #741: a listing (not creation) writes index.json, for an outside reader.
+    let _ = store.list_sessions(&project).expect("listing writes index");
     let project_key = session.dir().parent().expect("project key");
     for (label, path, expected) in [
         ("session log", session.log_path(), 0o600),
