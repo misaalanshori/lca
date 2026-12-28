@@ -71,7 +71,7 @@ jobs:
       # even when the selected packages do not use it, so no build path can
       # fall into rquickjs-sys's curl fallback.
       - name: Cache the pinned WASI SDK
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/wasi-sdk-24
           key: wasi-sdk-24-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/wasi-sdk.sh') }}

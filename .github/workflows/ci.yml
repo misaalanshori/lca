@@ -414,7 +414,7 @@ jobs:
       # Gh #192: the js-host guest compiles QuickJS C against the pinned WASI
       # SDK; cache the extracted SDK so CI downloads it once and builds offline.
       - name: Cache the pinned WASI SDK
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/wasi-sdk-24
           key: wasi-sdk-24-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/wasi-sdk.sh') }}
