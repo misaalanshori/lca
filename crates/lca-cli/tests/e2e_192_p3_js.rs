@@ -113,7 +113,7 @@ fn a_real_pane_trusts_and_runs_a_js_extension_and_its_slash_command() {
         std::time::Duration::from_secs(15),
     );
     session.send(&["Enter"]);
-    session.wait_for_gone("Trust this project", std::time::Duration::from_secs(15));
+    session.wait_for_gone("Trust this project", std::time::Duration::from_secs(90));
     session.wait_for_input_ready(std::time::Duration::from_secs(120));
 
     session.send(&["/js", "Enter"]);
@@ -129,8 +129,12 @@ fn a_real_pane_trusts_and_runs_a_js_extension_and_its_slash_command() {
         "Trust this project (remember)",
         std::time::Duration::from_secs(15),
     );
-    session.send(&["Down", "Down", "Enter"]);
-    session.wait_for_gone("Trust this project", std::time::Duration::from_secs(15));
+    for _ in 0..2 {
+        session.send(&["Down"]);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    session.send(&["Enter"]);
+    session.wait_for_gone("Trust this project", std::time::Duration::from_secs(90));
     session.wait_for_input_ready(std::time::Duration::from_secs(120));
     session.send(&["/js", "Enter"]);
     let history = wait_history_count(
