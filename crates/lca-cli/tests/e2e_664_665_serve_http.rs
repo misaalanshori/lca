@@ -638,7 +638,6 @@ fn closing_a_background_tab_with_the_mouse_returns_404() {
     let (port, token) = endpoint(&pane);
     session.wait_for_input_ready(Duration::from_secs(20));
     let first = wait_for_sessions(&session, port, &token, 1, Duration::from_secs(20)).remove(0);
-
     // Fullscreen captures the mouse so the synthesized `×` click reaches the
     // tab bar (row 0).
     session.send(&["/fullscreen", "Enter"]);
@@ -660,17 +659,10 @@ fn closing_a_background_tab_with_the_mouse_returns_404() {
     let col = column_of(row, "×").expect("the background tab's close glyph");
     session.send_literal(&format!("\x1b[<0;{};1M", col + 1));
     session.send_literal(&format!("\x1b[<0;{};1m", col + 1));
-
+    let frame = |id: &str| format!("/{id}/webcontrol/frame");
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let status = http(
-            port,
-            "GET",
-            &format!("/{first}/webcontrol/frame"),
-            &token,
-            "",
-        )
-        .0;
+        let status = http(port, "GET", &frame(&first), &token, "").0;
         if status == 404 {
             break;
         }
@@ -681,14 +673,7 @@ fn closing_a_background_tab_with_the_mouse_returns_404() {
         std::thread::sleep(Duration::from_millis(120));
     }
     assert_eq!(
-        http(
-            port,
-            "GET",
-            &format!("/{second}/webcontrol/frame"),
-            &token,
-            ""
-        )
-        .0,
+        http(port, "GET", &frame(&second), &token, "").0,
         200,
         "the remaining visible tab keeps working"
     );
