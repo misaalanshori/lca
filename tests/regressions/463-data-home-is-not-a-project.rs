@@ -120,6 +120,7 @@ fn the_genuine_warning_is_still_emitted() {
 fn the_trust_prompt_uses_the_same_check() {
     // Gh #543: read the module (see `crates::module_text`).
     let hooks = crate::module_text("crates/lca-cli/src/tui/hooks.rs");
+    let trust = crate::module_text("crates/lca-cli/src/tui/trust_hook.rs");
     assert!(
         hooks.contains(
             "fn project_extensions_wait(cwd: &std::path::Path, data_dir: &std::path::Path)"
@@ -131,7 +132,7 @@ fn the_trust_prompt_uses_the_same_check() {
         "and reuses the one comparison, so the two paths cannot drift apart"
     );
     assert!(
-        hooks.contains("project_config_is_the_user_file"),
+        trust.contains("project_config_is_the_user_file"),
         "a project config file that is the user's own must not trigger a trust prompt"
     );
 }

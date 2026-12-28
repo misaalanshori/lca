@@ -267,8 +267,11 @@ fn each_trust_state_says_what_it_is_in_the_users_words() {
 fn both_untrusted_for_this_session_answers_record_the_refusal() {
     let hooks = std::fs::read_to_string(repo_root().join("crates/lca-cli/src/tui/hooks.rs"))
         .expect("hooks");
+    let trust = std::fs::read_to_string(repo_root().join("crates/lca-cli/src/tui/trust_hook.rs"))
+        .expect("trust hook");
     assert_eq!(
-        hooks.matches("distrust_for_session(&cwd)").count(),
+        (hooks.matches("distrust_for_session(&cwd)").count()
+            + trust.matches("distrust_for_session(&cwd)").count()),
         2,
         "the vote's unremembered no and the panel's session no both record it"
     );

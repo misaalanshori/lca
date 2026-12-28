@@ -348,23 +348,21 @@ fn no_documented_key_falls_outside_the_vocabulary() {
 /// in `resolved()` renders the `<unset> [default]` fallback, so a typo'd key
 /// looks like an unset setting instead of an error.
 fn selector_row_keys() -> BTreeSet<String> {
-    let source = std::fs::read_to_string(repo().join("crates/lca-cli/src/tui/display.rs"))
-        .expect("read display.rs");
+    let source =
+        std::fs::read_to_string(repo().join("crates/lca-cli/src/tui/settings_inventory.rs"))
+            .expect("read settings_inventory.rs");
     let mut keys = BTreeSet::new();
     for line in source.lines() {
-        let trimmed = line.trim();
-        if !trimmed.starts_with("row(") {
-            continue;
-        }
-        // `row("Section", "key", &[...])`, single- or multi-line: take the
-        // quoted string that is not the section label (sections have spaces
-        // and capitals, keys never do).
-        for (index, part) in trimmed.split('"').enumerate() {
+        // `("Section", "key", &[...])`, single- or multi-line: take the quoted
+        // string that is not the section label (sections have spaces and
+        // capitals, keys never do).
+        for (index, part) in line.split('"').enumerate() {
             if index % 2 == 1
                 && part
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c == '.' || c == '_')
                 && part.contains('.')
+                && !part.ends_with(".rs")
             {
                 keys.insert(part.to_string());
             }

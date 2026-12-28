@@ -471,8 +471,9 @@ fn the_key_is_offered_in_settings() {
         display.contains("\"ui.show_hardware_cursor\" => known("),
         "the selector has its label and description"
     );
+    let rows = read("crates/lca-cli/src/tui/settings_inventory.rs");
     assert!(
-        display.contains("\"ui.show_hardware_cursor\",\n                &[\"false\", \"true\"],"),
+        rows.contains("\"ui.show_hardware_cursor\",\n        &[\"false\", \"true\"],"),
         "and offers it as a cycle, off first"
     );
     let meta = display
