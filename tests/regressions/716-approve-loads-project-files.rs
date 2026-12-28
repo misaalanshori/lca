@@ -65,7 +65,7 @@ fn only_the_startup_rule_asks_for_stored_trust() {
                         .strip_prefix(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
                         .unwrap_or(&path)
                         .to_string_lossy()
-                        .into_owned();
+                        .replace('\\', "/");
                     hits.push(rel);
                 }
             }
