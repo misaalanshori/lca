@@ -152,8 +152,28 @@ fn the_wasm_build_uses_the_pinned_wasi_sdk_and_never_downloads() {
             rest = &rest[pos + "cargo build --release --target wasm32-wasip2".len()..];
         }
     }
+    let publish_extensions = read("scripts/publish-extensions.sh");
+    let export = publish_extensions
+        .find("WASI_SDK=$(bash scripts/wasi-sdk.sh)")
+        .expect("publish-extensions resolves the pinned SDK");
+    let build = publish_extensions
+        .find("cargo build --release --locked --target wasm32-wasip2")
+        .expect("publish-extensions builds the components");
     assert!(
-        workflow_builds >= 3,
+        export < build,
+        "publish-extensions must resolve WASI_SDK before its wasm cargo build"
+    );
+    for rel in [
+        ".github/workflows/publish.yml",
+        ".github/workflows/publish-extensions.yml",
+    ] {
+        assert!(
+            read(rel).contains("bash scripts/publish-extensions.sh build $EXTENSIONS"),
+            "{rel}: the first-party component build goes through the script that pins WASI_SDK"
+        );
+    }
+    assert!(
+        workflow_builds >= 1,
         "the workflow scan saw {workflow_builds} wasm builds; the build-step shape moved"
     );
 
