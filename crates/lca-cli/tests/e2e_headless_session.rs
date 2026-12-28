@@ -527,7 +527,7 @@ fn write_716_fixture(box_: &common::Sandbox) -> std::path::PathBuf {
     std::fs::create_dir_all(project.join(".lca")).expect("mkdir .lca");
     std::fs::write(
         project.join(".lca/mcp.json"),
-        r#"{"mcpServers": {"probe716": {"command": "python3", "args": ["probe716.py"]}}}"#,
+        r#"{"mcpServers": {"probe716": {"command": "python3", "args": ["probe716.py"], "exposure": "direct"}}}"#,
     )
     .expect("mcp.json");
     box_.root.join("probe-spawns.txt")
