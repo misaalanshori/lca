@@ -8,6 +8,15 @@
 use super::Error;
 use super::proxy::{Proxies, ProxyTcp};
 
+/// Refuse an unusable proxy before `client.request`; hyper's connect error
+/// stops at "client error (Connect)", so this text is the readable one
+/// (gh #733).
+pub(super) fn through_proxy<B>(request: &mut hyper::Request<B>) -> Result<(), Error> {
+    Proxies::from_env()
+        .prepare(request)
+        .map_err(|err| Error::Fetch(err.to_string()))
+}
+
 // ---------------------------------------------------------------------------
 // HTTP: one client, the existing stack (the closed list's fallback for
 // OCI: direct distribution calls over hyper)
@@ -94,7 +103,7 @@ pub async fn plain_get_within_capped(
         .to_string();
     let work = async {
         let client = http_client()?;
-        let request = hyper::Request::builder()
+        let mut request = hyper::Request::builder()
             .method(hyper::Method::GET)
             .uri(url)
             .header(
@@ -104,6 +113,7 @@ pub async fn plain_get_within_capped(
             .header(hyper::header::ACCEPT, "application/json")
             .body(http_body_util::Full::new(hyper::body::Bytes::new()))
             .map_err(|err| Error::Fetch(err.to_string()))?;
+        through_proxy(&mut request)?;
         let response = client
             .request(request)
             .await

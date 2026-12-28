@@ -74,7 +74,7 @@ pub use oci::{
     OCI_MAX_REDIRECTS, fetch_oci_public, fetch_oci_within, fetch_oci_within_capped,
 };
 use oci::{Artifact, Bearer, fetch_bytes, fetch_oci};
-pub use proxy::{Proxies, ProxyEndpoint, ProxyStream, ProxyTcp, parse_proxy_for_tests};
+pub use proxy::{Proxies, ProxyEndpoint, ProxyError, ProxyStream, ProxyTcp};
 pub use store::InstallTree;
 
 /// One resolved artifact, verified and ready to install: the two files

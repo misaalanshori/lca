@@ -314,6 +314,11 @@ impl Capabilities {
                 ));
             }
         };
+        // Gh #733: an unusable proxy stops the request before any DNS check or
+        // consent question. `Invalid` is not retried by providers.
+        self.proxies
+            .endpoint_for(&scheme, &host, port)
+            .map_err(|err| CapabilityError::Invalid(err.to_string()))?;
 
         // Tier1: named hosts (`net` grants plus ad hoc attachments, plus the
         // OAuth flow's own discovered hosts when this *is* the flow).
@@ -643,11 +648,14 @@ impl Capabilities {
         if !has_user_agent {
             builder = builder.header(hyper::header::USER_AGENT, default_user_agent());
         }
-        let request = builder
+        let mut request = builder
             .body(Full::new(hyper::body::Bytes::copy_from_slice(
                 body.unwrap_or(&[]),
             )))
             .map_err(|err| CapabilityError::Invalid(format!("bad request: {err}")))?;
+        self.proxies
+            .prepare(&mut request)
+            .map_err(|err| CapabilityError::Invalid(err.to_string()))?;
         // Gh #629 §1: the head is bounded. A peer that accepts the connection
         // and never answers used to block this thread forever (the request
         // future has no deadline of its own), which is a capability an

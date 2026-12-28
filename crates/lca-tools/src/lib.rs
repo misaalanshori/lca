@@ -59,9 +59,10 @@ pub use capabilities::{
     BrowserError, CompletionError, FlowId, MAX_OAUTH_FLOW_HOSTS, OAuthHostScope,
 };
 pub use capabilities::{
-    BrowserOpener, Capabilities, CapabilityGrants, Denial, RESOURCE_FILE_MAX_BYTES,
-    RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES, ResourceSource, STATE_TOTAL_MAX_BYTES,
-    STATE_VALUE_MAX_BYTES, decode_query_component, loopback_oauth_page, parse_callback_query,
+    BrowserOpener, Capabilities, CapabilityGrants, Denial, Proxies, ProxyEndpoint, ProxyError,
+    RESOURCE_FILE_MAX_BYTES, RESOURCE_PACKAGE_MAX_BYTES, RESOURCE_READ_MAX_BYTES, ResourceSource,
+    STATE_TOTAL_MAX_BYTES, STATE_VALUE_MAX_BYTES, base64_encode, decode_query_component,
+    loopback_oauth_page, parse_callback_query,
 };
 /// The session-turn feed a command guest reads (gh #354, ADR-0052).
 pub use capabilities::{

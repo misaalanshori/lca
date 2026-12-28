@@ -1,211 +1,11 @@
-//! Proxy routing for the registry's HTTP client (gh #308): the rule set the `net`
-//! capability uses - env read once per client build, uppercase-then-lowercase,
-//! `ALL_PROXY` as the fallback for both schemes, curl's `NO_PROXY` tail match, and a
-//! `CONNECT` tunnel for https with credentials from the URL userinfo.
+//! Proxy routing for the registry's HTTP client (gh #308, gh #733): the rule
+//! set and parser are the `net` capability's, shared from `lca-tools`, so the
+//! two clients cannot drift. This file keeps the registry's plain connector
+//! wrapper.
 //!
-//! It lives apart from `http.rs` because these rules are a self-contained parser
-//! plus a connector, and reading them should not require reading the OCI token
-//! dance. Credentials are never logged.
+//! Credentials are never logged.
 
-// ---------------------------------------------------------------------------
-// Proxy routing (gh #308): the `net` client's rules, in this crate
-// ---------------------------------------------------------------------------
-//
-// `lca-tools`' `proxy` module is private and its `ProxyTcp` is typed over that
-// crate's pinned DNS resolver, so it is not reachable from here without
-// widening another crate's API (or, worse, forking a second parser that
-// drifts). The rule set below is deliberately the same rule set: env read once
-// per client build, uppercase-then-lowercase, `ALL_PROXY` as the fallback for
-// both schemes, curl's `NO_PROXY` tail match, and a `CONNECT` tunnel for
-// https with proxy credentials from the URL userinfo. Credentials are never
-// logged here or anywhere else.
-
-/// One proxy to dial: host, port, and optional `user:pass` credentials.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProxyEndpoint {
-    /// The proxy's hostname or IP literal.
-    pub host: String,
-    /// The proxy's port (curl's 1080 when the variable names none).
-    pub port: u16,
-    /// Raw `user:pass` credentials from the URL userinfo, when present.
-    pub auth: Option<String>,
-}
-
-/// The process proxy configuration: one endpoint per scheme plus the bypass
-/// list.
-#[derive(Debug, Clone, Default)]
-pub struct Proxies {
-    http: Option<ProxyEndpoint>,
-    https: Option<ProxyEndpoint>,
-    no_proxy: Vec<String>,
-}
-
-impl Proxies {
-    /// Read the proxy configuration from the process environment.
-    pub fn from_env() -> Proxies {
-        Self::from_lookup(|name| std::env::var(name).ok())
-    }
-
-    /// Read the configuration through an injected variable lookup.
-    ///
-    /// The seam exists because a test that asserts "`HTTPS_PROXY` reaches the
-    /// decision" has only two honest options: mutate the process environment - which
-    /// races every other row sharing the binary, since `http_client` reads it too -
-    /// or inject the lookup. This is the second. It is not a test-only hook: a future
-    /// caller with its own configuration source (a profile file, a flag layer) uses
-    /// the same entry point.
-    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Proxies {
-        let get = |upper: &str, lower: &str| lookup(upper).or_else(|| lookup(lower));
-        let all = get("ALL_PROXY", "all_proxy");
-        let parse = |value: Option<String>| value.as_deref().and_then(parse_proxy);
-        Proxies {
-            http: parse(get("HTTP_PROXY", "http_proxy").or_else(|| all.clone())),
-            https: parse(get("HTTPS_PROXY", "https_proxy").or(all)),
-            no_proxy: get("NO_PROXY", "no_proxy")
-                .map(split_list)
-                .unwrap_or_default(),
-        }
-    }
-
-    /// Build a configuration directly (the tests' seam: no process environment
-    /// to mutate, which would race every other row in the binary).
-    pub fn new(
-        http: Option<ProxyEndpoint>,
-        https: Option<ProxyEndpoint>,
-        no_proxy: Vec<String>,
-    ) -> Proxies {
-        Proxies {
-            http,
-            https,
-            no_proxy,
-        }
-    }
-
-    /// The endpoint for one request, if any: the per-scheme variable (or the
-    /// `ALL_PROXY` fallback) minus the `NO_PROXY` bypass list.
-    pub fn endpoint_for(&self, scheme: &str, host: &str, port: u16) -> Option<&ProxyEndpoint> {
-        let endpoint = match scheme {
-            "http" => self.http.as_ref(),
-            "https" => self.https.as_ref(),
-            _ => None,
-        }?;
-        if self.bypasses(host, port) {
-            return None;
-        }
-        Some(endpoint)
-    }
-
-    /// Whether `NO_PROXY` bypasses this target (curl's tail match: an entry
-    /// matches its exact host and every subdomain; a `:port` qualifier
-    /// restricts to that port; `*` bypasses everything).
-    pub fn bypasses(&self, host: &str, port: u16) -> bool {
-        let host = host.to_ascii_lowercase();
-        for entry in &self.no_proxy {
-            let entry = entry.trim().to_ascii_lowercase();
-            if entry == "*" {
-                return true;
-            }
-            let (mut name, entry_port) = match entry.rsplit_once(':') {
-                Some((name, port)) if !name.is_empty() && port.parse::<u16>().is_ok() => {
-                    (name, Some(port))
-                }
-                _ => (entry.as_str(), None),
-            };
-            if let Some(entry_port) = entry_port
-                && entry_port.parse::<u16>().ok() != Some(port)
-            {
-                continue;
-            }
-            name = name.trim_start_matches('.');
-            if name.is_empty() {
-                continue;
-            }
-            if host == name || host.ends_with(&format!(".{name}")) {
-                return true;
-            }
-        }
-        false
-    }
-}
-
-/// Parse one proxy variable (the tests' seam: the inner parser is private, and a
-/// row that pins the env parser's behaviour is cheaper than one that mutates
-/// the process environment).
-pub fn parse_proxy_for_tests(value: &str) -> Option<ProxyEndpoint> {
-    parse_proxy(value)
-}
-
-fn split_list(value: String) -> Vec<String> {
-    value
-        .split(',')
-        .map(|entry| entry.trim().to_string())
-        .filter(|entry| !entry.is_empty())
-        .collect()
-}
-
-/// Parse one proxy variable into an endpoint: a bare `host:port` gains the
-/// `http://` scheme curl assumes; anything unparseable (or a non-http scheme,
-/// proxy-to-proxy TLS being out of scope) is ignored rather than fatal, exactly
-/// like an unset variable.
-fn parse_proxy(value: &str) -> Option<ProxyEndpoint> {
-    let value = value.trim();
-    if value.is_empty() {
-        return None;
-    }
-    let with_scheme = if value.contains("://") {
-        value.to_string()
-    } else {
-        format!("http://{value}")
-    };
-    let uri: hyper::Uri = with_scheme.parse().ok()?;
-    if uri.scheme_str() != Some("http") {
-        return None;
-    }
-    let authority = uri.authority()?;
-    let raw = authority.as_str();
-    let (userinfo, hostport) = match raw.rsplit_once('@') {
-        Some((user, rest)) => (Some(user.to_string()), rest),
-        None => (None, raw),
-    };
-    let (host, port) = match hostport.rsplit_once(':') {
-        Some((host, port)) => match port.parse::<u16>() {
-            Ok(port) => (host.to_string(), port),
-            Err(_) => (hostport.to_string(), 1080),
-        },
-        None => (hostport.to_string(), 1080),
-    };
-    if host.is_empty() {
-        return None;
-    }
-    Some(ProxyEndpoint {
-        host,
-        port,
-        auth: userinfo.filter(|user| !user.is_empty()),
-    })
-}
-
-/// Standard base-64 for `Proxy-Authorization` (hand-rolled, as the `net`
-/// client does: the only use is one header value).
-fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let mut word = 0u32;
-        for byte in chunk {
-            word = (word << 8) | u32::from(*byte);
-        }
-        word <<= 8 * (3 - chunk.len());
-        let digits = chunk.len() + 1;
-        for index in 0..4 {
-            if index < digits {
-                out.push(ALPHABET[((word >> (18 - 6 * index)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
+pub use lca_tools::{Proxies, ProxyEndpoint, ProxyError, base64_encode};
 
 /// The TCP layer under rustls: dials the proxy when the environment selects
 /// one, tunnels `CONNECT` for https, and delegates untouched otherwise. Always
@@ -257,7 +57,13 @@ impl tower_service::Service<hyper::Uri> for ProxyTcp {
         let port = uri
             .port_u16()
             .unwrap_or(if scheme == "https" { 443 } else { 80 });
-        let endpoint = self.proxies.endpoint_for(&scheme, &host, port).cloned();
+        let endpoint = match self.proxies.endpoint_for(&scheme, &host, port) {
+            Ok(endpoint) => endpoint.cloned(),
+            Err(err) => {
+                let message = err.to_string();
+                return Box::pin(async move { Err(std::io::Error::other(message)) });
+            }
+        };
         let mut inner = self.inner.clone();
         Box::pin(async move {
             let io_error = |err: &dyn std::fmt::Display| std::io::Error::other(err.to_string());
@@ -276,11 +82,12 @@ impl tower_service::Service<hyper::Uri> for ProxyTcp {
                 let mut tunnel =
                     hyper_util::client::legacy::connect::proxy::Tunnel::new(proxy_uri, inner);
                 if let Some(credentials) = endpoint.auth.as_deref() {
-                    let value = hyper::header::HeaderValue::from_str(&format!(
+                    let mut value = hyper::header::HeaderValue::from_str(&format!(
                         "Basic {}",
-                        base64_encode(credentials.as_bytes())
+                        base64_encode(credentials)
                     ))
                     .map_err(|err| io_error(&err))?;
+                    value.set_sensitive(true);
                     tunnel = tunnel.with_auth(value);
                 }
                 return tunnel

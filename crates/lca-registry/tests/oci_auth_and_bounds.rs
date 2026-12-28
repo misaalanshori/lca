@@ -616,6 +616,7 @@ fn proxy_routing_follows_the_net_clients_rules() {
     assert_eq!(
         proxies
             .endpoint_for("https", "ghcr.io", 443)
+            .expect("usable proxy")
             .map(|endpoint| endpoint.port),
         Some(8443),
         "https uses HTTPS_PROXY"
@@ -623,42 +624,60 @@ fn proxy_routing_follows_the_net_clients_rules() {
     assert_eq!(
         proxies
             .endpoint_for("http", "ghcr.io", 80)
+            .expect("usable proxy")
             .map(|endpoint| endpoint.port),
         Some(3128),
         "http uses HTTP_PROXY"
     );
     assert!(
-        proxies.endpoint_for("ftp", "ghcr.io", 21).is_none(),
+        proxies
+            .endpoint_for("ftp", "ghcr.io", 21)
+            .expect("unknown scheme is never proxied")
+            .is_none(),
         "an unknown scheme is never proxied"
     );
 
     // NO_PROXY: exact host, subdomain tail match, port qualifier, dot prefix.
     assert!(
-        proxies.endpoint_for("https", "example.com", 443).is_none(),
+        proxies
+            .endpoint_for("https", "example.com", 443)
+            .expect("bypass is not an error")
+            .is_none(),
         "an exact host bypasses"
     );
     assert!(
         proxies
             .endpoint_for("https", "api.example.com", 443)
+            .expect("bypass is not an error")
             .is_none(),
         "a subdomain bypasses (tail match)"
     );
     assert!(
         proxies
             .endpoint_for("https", "notexample.com", 443)
+            .expect("usable proxy")
             .is_some(),
         "a lookalike does NOT bypass"
     );
     assert!(
-        proxies.endpoint_for("http", "127.0.0.1", 8080).is_none(),
+        proxies
+            .endpoint_for("http", "127.0.0.1", 8080)
+            .expect("bypass is not an error")
+            .is_none(),
         "the port qualifier matches"
     );
     assert!(
-        proxies.endpoint_for("http", "127.0.0.1", 9090).is_some(),
+        proxies
+            .endpoint_for("http", "127.0.0.1", 9090)
+            .expect("usable proxy")
+            .is_some(),
         "and only that port"
     );
     assert!(
-        proxies.endpoint_for("https", "svc.internal", 443).is_none(),
+        proxies
+            .endpoint_for("https", "svc.internal", 443)
+            .expect("bypass is not an error")
+            .is_none(),
         "a leading dot means the domain and below"
     );
 
@@ -668,9 +687,17 @@ fn proxy_routing_follows_the_net_clients_rules() {
         Some(endpoint("proxy.https", 8443)),
         vec!["*".to_string()],
     );
-    assert!(star.endpoint_for("https", "anything.at.all", 443).is_none());
+    assert!(
+        star.endpoint_for("https", "anything.at.all", 443)
+            .expect("bypass is not an error")
+            .is_none()
+    );
     let none = Proxies::new(None, None, Vec::new());
-    assert!(none.endpoint_for("https", "ghcr.io", 443).is_none());
+    assert!(
+        none.endpoint_for("https", "ghcr.io", 443)
+            .expect("direct is not an error")
+            .is_none()
+    );
 }
 
 /// `ALL_PROXY` is the fallback for both schemes, and a lowercase variable is
@@ -680,24 +707,58 @@ fn proxy_environment_precedence_matches_the_net_client() {
     // Read through the same parser the client uses. This row exists because a
     // silently-dropped `ALL_PROXY` would make every proxied registry pull fail
     // with a connection error that looks like a network problem.
-    let parsed = lca_registry::parse_proxy_for_tests("proxy.example:8080").expect("parses");
-    assert_eq!(parsed.host, "proxy.example");
-    assert_eq!(parsed.port, 8080);
-    assert_eq!(parsed.auth, None, "no userinfo, no credentials");
+    let lookup = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        }
+    };
+    let parsed =
+        lca_registry::Proxies::from_lookup(lookup(&[("HTTP_PROXY", "proxy.example:8080")]));
+    let endpoint = parsed
+        .endpoint_for("http", "target", 80)
+        .expect("usable")
+        .expect("proxied");
+    assert_eq!(endpoint.host, "proxy.example");
+    assert_eq!(endpoint.port, 8080);
+    assert_eq!(endpoint.auth, None, "no userinfo, no credentials");
 
-    let with_auth =
-        lca_registry::parse_proxy_for_tests("http://user:pass@proxy.example:3128").expect("parses");
-    assert_eq!(with_auth.auth.as_deref(), Some("user:pass"));
+    let with_auth = lca_registry::Proxies::from_lookup(lookup(&[(
+        "HTTPS_PROXY",
+        "http://user:pass@proxy.example:3128",
+    )]));
+    let endpoint = with_auth
+        .endpoint_for("https", "target", 443)
+        .expect("usable")
+        .expect("proxied");
+    assert_eq!(endpoint.auth.as_deref(), Some(b"user:pass".as_slice()));
     // curl's default port.
     assert_eq!(
-        lca_registry::parse_proxy_for_tests("http://proxy.example")
-            .expect("parses")
+        lca_registry::Proxies::from_lookup(lookup(&[("HTTP_PROXY", "http://proxy.example")]))
+            .endpoint_for("http", "target", 80)
+            .expect("usable")
+            .expect("proxied")
             .port,
         1080
     );
-    // Unusable values are ignored, not fatal - exactly like an unset variable.
-    assert!(lca_registry::parse_proxy_for_tests("").is_none());
-    assert!(lca_registry::parse_proxy_for_tests("socks5://proxy.example:1080").is_none());
+    // Unusable values are refused, naming the variable.
+    let empty = lca_registry::Proxies::from_lookup(lookup(&[("HTTP_PROXY", "")]));
+    assert!(
+        empty
+            .endpoint_for("http", "target", 80)
+            .expect("empty is direct")
+            .is_none()
+    );
+    let socks = lca_registry::Proxies::from_lookup(lookup(&[(
+        "HTTP_PROXY",
+        "socks5://proxy.example:1080",
+    )]));
+    let err = socks
+        .endpoint_for("http", "target", 80)
+        .expect_err("an unsupported proxy is refused");
+    assert!(err.to_string().contains("HTTP_PROXY"), "{err}");
 }
 
 // ---------------------------------------------------------------------------
@@ -805,6 +866,7 @@ fn proxy_environment_is_read_into_the_route_decision() {
     assert_eq!(
         proxies
             .endpoint_for("https", "ghcr.io", 443)
+            .expect("usable proxy")
             .map(|endpoint| (endpoint.host.as_str(), endpoint.port)),
         Some(("env-proxy", 3128)),
         "HTTPS_PROXY reaches the decision"
@@ -816,7 +878,10 @@ fn proxy_environment_is_read_into_the_route_decision() {
         ("NO_PROXY", "ghcr.io"),
     ]));
     assert!(
-        proxies.endpoint_for("https", "ghcr.io", 443).is_none(),
+        proxies
+            .endpoint_for("https", "ghcr.io", 443)
+            .expect("bypass is not an error")
+            .is_none(),
         "NO_PROXY bypasses"
     );
 
@@ -824,6 +889,7 @@ fn proxy_environment_is_read_into_the_route_decision() {
     assert!(
         proxies
             .endpoint_for("https", "api.github.com", 443)
+            .expect("usable proxy")
             .is_some(),
         "NO_PROXY is a list, not a switch"
     );
@@ -892,5 +958,108 @@ async fn a_token_request_encodes_the_challenge_and_scope() {
     assert!(
         !token.contains('#'),
         "no fragment was left in the request line: {token}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Gh #733: unusable proxy and decoded password through the real registry client
+// ---------------------------------------------------------------------------
+
+/// Run an ignored child test of this binary with the proxy environment set.
+fn run_proxy_child(helper: &str, vars: &[(&str, &str)], url: &str) -> std::process::Output {
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args(["--exact", helper, "--ignored", "--nocapture"])
+        .env("LCA_PROXY_TEST_URL", url);
+    for key in [
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ] {
+        command.env_remove(key);
+    }
+    for (key, value) in vars {
+        command.env(key, value);
+    }
+    command.output().expect("spawn probe helper")
+}
+
+/// The child half of `an_extension_download_refuses_an_unsupported_proxy`.
+#[tokio::test]
+#[ignore]
+async fn proxy_child_refuses_an_unsupported_proxy() {
+    let url = std::env::var("LCA_PROXY_TEST_URL").expect("child URL");
+    let err = before_the_ceiling(lca_registry::plain_get(&url))
+        .await
+        .expect_err("the unusable proxy must stop the fetch");
+    let text = err.to_string();
+    assert!(text.contains("HTTP_PROXY"), "{text}");
+    assert!(text.contains("a SOCKS proxy"), "{text}");
+    assert!(!text.contains("s3cret"), "{text}");
+}
+
+/// The child half of `an_extension_download_decodes_the_proxy_password`.
+#[tokio::test]
+#[ignore]
+async fn proxy_child_decodes_the_proxy_password() {
+    let url = std::env::var("LCA_PROXY_TEST_URL").expect("child URL");
+    let body = before_the_ceiling(lca_registry::plain_get(&url))
+        .await
+        .expect("the proxied fetch succeeds");
+    assert_eq!(body, b"ok");
+}
+
+// Verifies: gh #733 - an unusable proxy stops a registry fetch before any
+// connection, naming the variable instead of falling back to a direct fetch.
+#[test]
+fn an_extension_download_refuses_an_unsupported_proxy() {
+    let target = lca_testkit::LoopbackServer::refusing();
+    let output = run_proxy_child(
+        "proxy_child_refuses_an_unsupported_proxy",
+        &[("HTTP_PROXY", "socks5://user:s3cret@127.0.0.1:9")],
+        &target.url(),
+    );
+    assert!(
+        output.status.success(),
+        "child failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(target.hits(), 0, "the registry client connected directly");
+}
+
+// Verifies: gh #733 - the registry's client sends the decoded password in a
+// Proxy-Authorization header for a plain-http target.
+#[test]
+fn an_extension_download_decodes_the_proxy_password() {
+    let proxy = lca_testkit::LoopbackServer::start(|request| {
+        if request.header("proxy-authorization") == Some("Basic dXNlcjpwQHNz") {
+            lca_testkit::LoopbackResponse::text("ok")
+        } else {
+            lca_testkit::LoopbackResponse::new(407, "text/plain", "auth required")
+        }
+    });
+    let proxy_url = format!("http://user:p%40ss@127.0.0.1:{}", proxy.port());
+    let output = run_proxy_child(
+        "proxy_child_decodes_the_proxy_password",
+        &[("HTTP_PROXY", &proxy_url)],
+        "http://127.0.0.1:1/archive.zip",
+    );
+    assert!(
+        output.status.success(),
+        "child failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let requests = proxy.requests();
+    assert_eq!(requests.len(), 1, "the proxy saw one request");
+    assert_eq!(
+        requests[0].header("proxy-authorization"),
+        Some("Basic dXNlcjpwQHNz")
     );
 }

@@ -11,14 +11,17 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::GaiResolver;
 
-use super::{Capabilities, PinnedAddress, PinnedResolver, proxy};
+use super::{Capabilities, PinnedAddress, PinnedResolver, Proxies, proxy};
 use lca_protocol::CapabilityError;
 
 /// The pinned-DNS HTTP connector under the proxy layer (gh #145): one
 /// builder for the engine's own client and for trust-anchor rebuilds,
 /// so the two can never disagree about pins, `enforce_http`, or proxy
 /// discipline.
-pub(super) fn proxied_stack(pins: &Arc<Mutex<HashMap<String, PinnedAddress>>>) -> proxy::ProxyTcp {
+pub(super) fn proxied_stack(
+    pins: &Arc<Mutex<HashMap<String, PinnedAddress>>>,
+    proxies: &Proxies,
+) -> proxy::ProxyTcp {
     let mut http = HttpConnector::new_with_resolver(PinnedResolver {
         inner: GaiResolver::new(),
         pins: pins.clone(),
@@ -32,7 +35,7 @@ pub(super) fn proxied_stack(pins: &Arc<Mutex<HashMap<String, PinnedAddress>>>) -
     // gh #145: the proxy layer sits under rustls, over the pinned
     // connector, so direct paths keep their exact behavior and
     // proxied ones inherit the pin/DNS discipline above.
-    proxy::ProxyTcp::new(http, proxy::proxies_from_env())
+    proxy::ProxyTcp::new(http, proxies.clone())
 }
 
 impl Capabilities {
@@ -67,8 +70,22 @@ impl Capabilities {
             .with_tls_config(config)
             .https_or_http()
             .enable_http1()
-            .wrap_connector(proxied_stack(&self.pins));
+            .wrap_connector(proxied_stack(&self.pins, &self.proxies));
         self.client = Client::builder(hyper_util::rt::TokioExecutor::new()).build(https);
         Ok(())
+    }
+
+    /// Replace the proxy configuration and rebuild the client (gh #733).
+    ///
+    /// For tests and embedders; an extension cannot reach this. In-flight
+    /// requests keep the old client.
+    pub fn set_proxies(&mut self, proxies: Proxies) {
+        self.proxies = proxies;
+        let https = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_webpki_roots()
+            .https_or_http()
+            .enable_http1()
+            .wrap_connector(proxied_stack(&self.pins, &self.proxies));
+        self.client = Client::builder(hyper_util::rt::TokioExecutor::new()).build(https);
     }
 }

@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 
 /// Build the dump for one data directory and project.
 pub fn report(data_dir: &Path, cwd: &Path) -> String {
+    report_with(data_dir, cwd, &lca_tools::Proxies::from_env())
+}
+
+/// Build the dump with an explicit proxy configuration (gh #733).
+pub fn report_with(data_dir: &Path, cwd: &Path, proxies: &lca_tools::Proxies) -> String {
     let mut out = String::new();
     out.push_str(&crate::version_text());
     out.push('\n');
@@ -38,6 +43,15 @@ pub fn report(data_dir: &Path, cwd: &Path) -> String {
             present(&cwd.join(".lca").join("config.toml"))
         };
     row(&mut out, "project config", &project_state);
+    row(&mut out, "proxy for http", &proxies.describe("http"));
+    row(&mut out, "proxy for https", &proxies.describe("https"));
+    let bypass = proxies.no_proxy();
+    let bypass_text = if bypass.is_empty() {
+        "none".to_string()
+    } else {
+        bypass.join(", ")
+    };
+    row(&mut out, "no proxy for", &bypass_text);
     let ext_root = data_dir.join("extensions");
     let installed = if !ext_root.is_dir() {
         "none".to_string()
@@ -152,6 +166,48 @@ mod tests {
             text.contains("project config: present"),
             "a real project file is reported as itself: {text}"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // Verifies: gh #733 - doctor names an unusable proxy without leaking its
+    // value or password.
+    #[test]
+    fn the_dump_names_an_unusable_proxy() {
+        let root = lca_testkit::scratch_path("lca-doctor-proxy");
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("data");
+        let project = root.join("project");
+        std::fs::create_dir_all(&data).expect("mkdir");
+        std::fs::create_dir_all(&project).expect("mkdir");
+        let proxies = lca_tools::Proxies::from_lookup(|name| match name {
+            "HTTP_PROXY" => Some("socks5://user:s3cret@proxy.example:1080".to_string()),
+            "HTTPS_PROXY" => Some("http://proxy.example:3128".to_string()),
+            "NO_PROXY" => Some("localhost, .internal".to_string()),
+            _ => None,
+        });
+        let text = super::report_with(&data, &project, &proxies);
+        assert!(
+            text.contains("proxy for http: cannot be used: HTTP_PROXY names a SOCKS proxy"),
+            "{text}"
+        );
+        assert!(
+            text.contains("proxy for https: http://proxy.example:3128 (HTTPS_PROXY)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("no proxy for: localhost, .internal"),
+            "{text}"
+        );
+        assert!(!text.contains("s3cret"), "password leaked: {text}");
+        assert!(
+            !text.contains("proxy.example:1080"),
+            "raw value leaked: {text}"
+        );
+        let none = lca_tools::Proxies::from_lookup(|_| None);
+        let text = super::report_with(&data, &project, &none);
+        assert!(text.contains("proxy for http: none"), "{text}");
+        assert!(text.contains("proxy for https: none"), "{text}");
+        assert!(text.contains("no proxy for: none"), "{text}");
         let _ = std::fs::remove_dir_all(root);
     }
 

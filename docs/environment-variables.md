@@ -51,15 +51,31 @@ into existence.
 
 ## Proxies (standard names, no prefix)
 
-`HTTP_PROXY` / `HTTPS_PROXY` (lowercase honored), `ALL_PROXY` as
-fallback, `NO_PROXY` for bypasses (curl tail match, `:port`
-qualifiers, `*`). They route the `net` host client's outbound
+`HTTP_PROXY` / `HTTPS_PROXY` (lowercase honored, uppercase wins),
+`ALL_PROXY` as the fallback only when the scheme variable is unset
+(an empty value means direct, not the fallback), and `NO_PROXY` for
+bypasses (curl tail match, `:port` qualifiers, `*`). A bare
+`host:port` gains `http://`; without a port the proxy defaults to
+1080 as curl does. They route the `net` host client's outbound
 requests and the extension registry's own fetches (`lca ext
 install`, the OCI blob pulls and archive downloads behind it);
 loopback targets need an explicit `NO_PROXY` entry or they route
 into the proxy too. Read once per client build — a change needs a
-restart. A proxy URL carries credentials, so it lives here by
-decision and never in a config file, and never in a log line.
+restart.
+
+Only `http://` proxies are supported. A variable set to anything LCA
+cannot use — `https://`, SOCKS, an unknown scheme, a missing host,
+an unusable port, or an unencoded `/`, `?` or `#` in credentials —
+stops the request with an error naming the variable; LCA never falls
+back to a direct connection. Set `NO_PROXY=*` (or list the target
+host) if the request must stay direct. Proxy URLs carry credentials
+in the userinfo; percent-encoded passwords (`p%40ss` for `p@ss`) are
+decoded before sending, and a username without a colon becomes
+`user:`. Credentials are marked sensitive and never appear in an
+error, log line, `Debug` output or `lca doctor`, which prints the
+proxy for each scheme and the bypass list (`proxy for http`,
+`proxy for https`, `no proxy for`). A proxy URL lives here by
+decision and never in a config file.
 
 ## What shell children see
 

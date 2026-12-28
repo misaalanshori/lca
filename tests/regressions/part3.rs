@@ -1114,3 +1114,7 @@ mod refresh_race_keeps_the_login;
 // Gh #752: "/settings" offered a cache-warming row that nothing read.
 #[path = "752-every-setting-is-read.rs"]
 mod every_setting_is_read;
+
+// Gh #733: an unusable proxy must not silently connect directly.
+#[path = "733-unusable-proxy-is-an-error.rs"]
+mod unusable_proxy_is_an_error;

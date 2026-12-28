@@ -215,6 +215,14 @@ Dates are UTC.
   ADR-0049 addendum.
 
 ### Changed
+- **A proxy variable set to a value LCA cannot use now stops the request and
+  names the variable instead of silently connecting directly** (gh #733). This
+  covers `https://` and SOCKS proxies, unknown schemes, malformed addresses and
+  ports, and unencoded `?`/`#`/`/` in credentials, across the `net` client and
+  the extension registry (`lca ext install`, catalogs, the update check and the
+  installer download). `NO_PROXY` still bypasses, and `NO_PROXY=*` keeps every
+  request direct; `lca doctor` prints the proxy for each scheme and the bypass
+  list. `docs/environment-variables.md` documents the accepted forms.
 - The `/settings` row "Cache warming" is gone: it never did anything. A config
   that sets `cache.warming = "idle"` still loads and says so at start-up
   (gh #752).
@@ -229,6 +237,11 @@ Dates are UTC.
   `docs/configuration.md`, `docs/lca-srdd.md` (FR-CORE-6), `docs/flows.md`.
 
 ### Fixed
+- **Percent-encoded proxy passwords are decoded before they are sent**
+  (gh #733): `user:p%40ss` authenticates as `user:p@ss`, a username without a
+  colon is sent as `user:`, and a `%` without two hex digits stays. Plain-http
+  targets now receive `Proxy-Authorization` too, marked sensitive; credentials
+  never appear in errors, logs, `Debug` output or `lca doctor`.
 - **Two LCA processes no longer sign each other out when renewing one login**
   (gh #722). Renewal takes a short claim written into the credential store
   (`refresh-claim`, 15 seconds, renewed before each attempt), so one process

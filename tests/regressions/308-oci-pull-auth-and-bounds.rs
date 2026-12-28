@@ -418,19 +418,20 @@ async fn a_stalled_response_fails_inside_the_deadline() {
 /// selection, and curl's `NO_PROXY` tail match.
 #[test]
 fn proxy_selection_mirrors_the_net_capability_client() {
-    let endpoint = |host: &str, port: u16, auth: Option<&str>| ProxyEndpoint {
+    let endpoint = |host: &str, port: u16, auth: Option<&[u8]>| ProxyEndpoint {
         host: host.to_string(),
         port,
-        auth: auth.map(str::to_string),
+        auth: auth.map(<[u8]>::to_vec),
     };
     let proxies = Proxies::new(
         Some(endpoint("http-proxy", 3128, None)),
-        Some(endpoint("https-proxy", 8443, Some("u:p"))),
+        Some(endpoint("https-proxy", 8443, Some(b"u:p"))),
         vec!["internal.example".to_string(), "127.0.0.1:8080".to_string()],
     );
     assert_eq!(
         proxies
             .endpoint_for("https", "ghcr.io", 443)
+            .expect("usable")
             .map(|endpoint| (endpoint.host.as_str(), endpoint.port)),
         Some(("https-proxy", 8443)),
         "https reads HTTPS_PROXY"
@@ -438,6 +439,7 @@ fn proxy_selection_mirrors_the_net_capability_client() {
     assert_eq!(
         proxies
             .endpoint_for("http", "ghcr.io", 80)
+            .expect("usable")
             .map(|endpoint| endpoint.port),
         Some(3128),
         "http reads HTTP_PROXY"
@@ -445,42 +447,69 @@ fn proxy_selection_mirrors_the_net_capability_client() {
     assert!(
         proxies
             .endpoint_for("https", "internal.example", 443)
+            .expect("bypass is not an error")
             .is_none(),
         "NO_PROXY bypasses an exact host"
     );
     assert!(
         proxies
             .endpoint_for("https", "deep.internal.example", 443)
+            .expect("bypass is not an error")
             .is_none(),
         "and its subdomains"
     );
     assert!(
-        proxies.endpoint_for("http", "127.0.0.1", 8080).is_none(),
+        proxies
+            .endpoint_for("http", "127.0.0.1", 8080)
+            .expect("bypass is not an error")
+            .is_none(),
         "a :port qualifier restricts the bypass to that port"
     );
     assert!(
-        proxies.endpoint_for("http", "127.0.0.1", 8081).is_some(),
+        proxies
+            .endpoint_for("http", "127.0.0.1", 8081)
+            .expect("usable")
+            .is_some(),
         "and only that port"
     );
 
     // The parser: curl defaults, userinfo captured separately (never logged),
-    // unusable values ignored like an unset variable.
-    let parsed =
-        lca_registry::parse_proxy_for_tests("http://user:secret@proxy:3128").expect("parses");
+    // and gh #733's strict errors for values LCA cannot use.
+    let lookup = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        }
+    };
+    let parsed = lca_registry::Proxies::from_lookup(lookup(&[(
+        "HTTP_PROXY",
+        "http://user:secret@proxy:3128",
+    )]));
+    let parsed = parsed
+        .endpoint_for("http", "ghcr.io", 80)
+        .expect("usable")
+        .expect("proxied");
     assert_eq!(parsed.host, "proxy");
     assert_eq!(parsed.port, 3128);
-    assert_eq!(parsed.auth.as_deref(), Some("user:secret"));
+    assert_eq!(parsed.auth.as_deref(), Some(b"user:secret".as_slice()));
+    let default_port = lca_registry::Proxies::from_lookup(lookup(&[("HTTP_PROXY", "proxy-only")]));
     assert_eq!(
-        lca_registry::parse_proxy_for_tests("proxy-only")
-            .expect("parses")
+        default_port
+            .endpoint_for("http", "ghcr.io", 80)
+            .expect("usable")
+            .expect("proxied")
             .port,
         1080,
         "curl's default port"
     );
-    assert!(
-        lca_registry::parse_proxy_for_tests("socks5://proxy:1080").is_none(),
-        "a non-http scheme is ignored, not fatal"
-    );
+    let socks =
+        lca_registry::Proxies::from_lookup(lookup(&[("HTTP_PROXY", "socks5://proxy:1080")]));
+    let err = socks
+        .endpoint_for("http", "ghcr.io", 80)
+        .expect_err("a non-http scheme is refused, not ignored");
+    assert!(err.to_string().contains("HTTP_PROXY"), "{err}");
 }
 
 /// A cross-origin redirect must not carry the bearer, even though the retry now

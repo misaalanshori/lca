@@ -6,7 +6,7 @@
 //! that exercises a cap exercises what ships (gh #308/#355).
 
 use super::Error;
-use super::http::{HttpsClient, http_client};
+use super::http::{HttpsClient, http_client, through_proxy};
 
 /// Which artifact a request is asking for, when the caller knows: this is what
 /// turns a bare registry status into a sentence a user can act on.
@@ -175,11 +175,12 @@ pub async fn fetch_oci_within_capped(
 /// head is what let a stalled registry hang an install forever.
 async fn bounded_head(
     client: &HttpsClient,
-    request: hyper::Request<http_body_util::Full<hyper::body::Bytes>>,
+    mut request: hyper::Request<http_body_util::Full<hyper::body::Bytes>>,
     label: &str,
     url: &str,
     after: std::time::Duration,
 ) -> Result<hyper::Response<hyper::body::Incoming>, Error> {
+    through_proxy(&mut request)?;
     match tokio::time::timeout(after, client.request(request)).await {
         Ok(Ok(response)) => Ok(response),
         Ok(Err(err)) => Err(Error::Fetch(format!("{url}: {err}"))),

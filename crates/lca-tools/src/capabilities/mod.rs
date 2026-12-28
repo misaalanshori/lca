@@ -43,6 +43,8 @@ mod oauth_page;
 mod pinned_tests;
 mod process_io;
 mod proxy;
+mod proxy_rules;
+pub use proxy_rules::{Proxies, ProxyEndpoint, ProxyError, base64_encode};
 #[cfg(test)]
 mod query_tests;
 mod screen;
@@ -385,6 +387,8 @@ pub struct Capabilities {
     /// The last session's drain conclusion (gh #606's diagnostic).
     last_drain: Arc<Mutex<Option<crate::pty::DrainDiagnostic>>>,
     client: HttpClient,
+    /// The proxy rules read once at engine build (gh #733).
+    proxies: Proxies,
     /// Addresses already checked for a hostname, consulted by
     /// [`PinnedResolver`] so the connect uses the checked address.
     pins: Arc<Mutex<HashMap<String, PinnedAddress>>>,
@@ -447,11 +451,12 @@ impl Capabilities {
         // read resolves against a real root rather than a dangling path.
         let _ = std::fs::create_dir_all(&roots.private);
         let pins: Arc<Mutex<HashMap<String, PinnedAddress>>> = Arc::new(Mutex::new(HashMap::new()));
+        let proxies = Proxies::from_env();
         let https = hyper_rustls::HttpsConnectorBuilder::new()
             .with_webpki_roots()
             .https_or_http()
             .enable_http1()
-            .wrap_connector(proxied_stack(&pins));
+            .wrap_connector(proxied_stack(&pins, &proxies));
         Capabilities {
             name,
             grants,
@@ -476,6 +481,7 @@ impl Capabilities {
             handle_owner: std::sync::atomic::AtomicU64::new(0),
             last_drain: Arc::new(Mutex::new(None)),
             client: Client::builder(hyper_util::rt::TokioExecutor::new()).build(https),
+            proxies,
             pins,
             flows: Arc::new(Mutex::new(HashMap::new())),
             next_flow: std::sync::atomic::AtomicU32::new(1),
