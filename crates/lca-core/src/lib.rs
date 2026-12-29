@@ -61,14 +61,7 @@ use lca_provider::Provider;
 use lca_session::{Session, SessionStore};
 use lca_tools::{CancelFlag, ToolExecutor};
 
-/// Lock a mutex, recovering a poisoned guard rather than panicking.
-///
-/// A panic while another thread held the lock leaves it poisoned; refusing
-/// to recover would take the whole agent down with a lock that is still
-/// perfectly usable (S3: one poison-tolerant style everywhere).
-pub(crate) fn lock<T: ?Sized>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
+pub(crate) use lca_protocol::sync::lock;
 
 /// Static configuration for the loop, built from merged configuration.
 #[derive(Clone)]

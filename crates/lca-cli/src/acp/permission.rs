@@ -10,7 +10,9 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
+
+use lca_protocol::sync::lock;
 
 use lca_permissions::{Action, Decision, PermissionPrompt, ProposalDiff};
 use lca_tools::CancelFlag;
@@ -44,12 +46,6 @@ pub(crate) struct PermissionBridge {
     active_cancel: Mutex<Option<CancelFlag>>,
     turn: Mutex<Option<Arc<Mutex<TurnWriter>>>>,
     closed: AtomicBool,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl PermissionBridge {

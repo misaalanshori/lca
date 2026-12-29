@@ -33,6 +33,8 @@ pub mod skills;
 pub mod sse;
 pub mod stream;
 pub mod stream_failure;
+/// The one poison-tolerant lock helper (gh #755).
+pub mod sync;
 pub mod tool;
 pub mod turn;
 pub mod ui;

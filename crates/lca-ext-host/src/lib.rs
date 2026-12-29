@@ -99,14 +99,7 @@ use tool_hooks::{
 use transform::{compact_work, transform_work};
 use ui::{event_work, render_editor_work, render_tool_card_work, render_work};
 
-/// Lock a mutex, recovering a poisoned guard rather than panicking.
-///
-/// A panic while another thread held the lock leaves it poisoned; refusing
-/// to recover would take the whole agent down with a lock that is still
-/// perfectly usable (S3: one poison-tolerant style everywhere).
-pub(crate) fn lock<T: ?Sized>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
+pub(crate) use lca_protocol::sync::lock;
 
 /// The ABI lines this host loads: the current minor and the one before it
 /// (NFR-19).

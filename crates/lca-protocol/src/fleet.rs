@@ -297,7 +297,5 @@ pub type SharedFleet = Arc<Mutex<Fleet>>;
 
 /// Lock the fleet, recovering a poisoned guard rather than panicking.
 pub fn lock(shared: &SharedFleet) -> std::sync::MutexGuard<'_, Fleet> {
-    shared
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    crate::sync::lock(shared)
 }

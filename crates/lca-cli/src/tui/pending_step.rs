@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use lca_protocol::sync::lock;
 use lca_ui::LoginNext;
 
 /// #102 (QA-016): one background identity/discovery step. The interface
@@ -102,13 +103,6 @@ impl PendingStep {
     pub(super) fn take(&self) -> Option<LoginNext> {
         lock(&self.slot).take()
     }
-}
-
-/// Lock a mutex, recovering a poisoned guard rather than panicking.
-fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

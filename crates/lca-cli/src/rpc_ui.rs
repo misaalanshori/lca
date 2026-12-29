@@ -46,6 +46,7 @@ use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
 use lca_permissions::{Answer, AnswerPick, DialogPrompt, Question, SharedDialogs};
+use lca_protocol::sync::lock;
 use lca_protocol::{DialogAnswer, UiAnswer, UiDialog, UiQuestion};
 use lca_tools::CancelFlag;
 
@@ -133,10 +134,6 @@ fn unknown(id: &str) -> String {
     format!(
         "no request with id `{id}` is waiting; it was already answered, cancelled, or never asked"
     )
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The loop's handle on the bridge: what answers a response line, what closes

@@ -17,7 +17,9 @@ use lca_tools::CancelFlag;
 use serde_json::Value;
 use std::io::{BufWriter, Read as _, Write as _};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
+
+pub(crate) use lca_protocol::sync::lock;
 
 use permission::PermissionBridge;
 use worker::{SessionOptions, WorkerCmd};
@@ -52,12 +54,6 @@ pub(crate) enum Event {
         /// The last surfaced error event, when any.
         error: Option<String>,
     },
-}
-
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The one stdout writer: complete compact JSON lines, flushed per line.

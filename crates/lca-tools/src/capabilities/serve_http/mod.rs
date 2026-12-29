@@ -61,6 +61,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lca_protocol::CapabilityError;
+use lca_protocol::sync::lock;
 
 use super::Capabilities;
 
@@ -1077,10 +1078,6 @@ fn status_text(status: u16) -> &'static str {
 #[must_use]
 pub fn host_matches_for_test(host: &str, authority: &str) -> bool {
     host_matches(host, authority)
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Capabilities {

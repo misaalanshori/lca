@@ -3,7 +3,9 @@
 //! the three-key store with one record and one in-flight refresh).
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
+
+use lca_protocol::sync::lock;
 
 use lca_protocol::ProviderCap;
 use sha2::{Digest, Sha256};
@@ -108,14 +110,6 @@ impl FlightKey {
             credential: fingerprint,
         }
     }
-}
-
-/// Lock without panicking: poisoning is a previous holder's panic, and the map
-/// (or the slot) is still perfectly usable (S3: one poison-tolerant style).
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Run `refresh` once for this credential, or await the run already in flight
