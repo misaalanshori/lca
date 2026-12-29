@@ -1,7 +1,9 @@
 //! Gh #754: checks fail when the thing they check is broken.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -272,8 +274,7 @@ fn the_fuzz_workflow_runs_every_target_the_crate_has() {
     let step = &workflow[step_start..step_start + step_end];
     let loop_line = step
         .lines()
-        .filter(|line| line.trim_start().starts_with("for target in "))
-        .last()
+        .rfind(|line| line.trim_start().starts_with("for target in "))
         .expect("the run step loops over targets");
     let names = loop_line
         .trim()

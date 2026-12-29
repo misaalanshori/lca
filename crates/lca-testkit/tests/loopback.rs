@@ -2,6 +2,8 @@
 //! silent client does not block the next one, requests arrive whole, and
 //! dropping the server releases its thread and port.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code: a panic here is a failed assertion.
+
 use std::io::{Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
 use std::time::{Duration, Instant};

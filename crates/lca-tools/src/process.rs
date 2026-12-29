@@ -511,6 +511,7 @@ pub fn write_all(writer: &mut impl Write, bytes: &[u8]) -> std::io::Result<u64> 
 }
 
 /// Write what the other side takes now, without waiting. `Ok(0)`: its buffer is full (gh #743).
+#[cfg(unix)]
 pub(crate) fn write_available(writer: &mut impl Write, bytes: &[u8]) -> std::io::Result<u64> {
     let mut sent = 0;
     while sent < bytes.len() {

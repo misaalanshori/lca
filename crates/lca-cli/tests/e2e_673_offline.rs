@@ -10,6 +10,7 @@
 mod common;
 
 use common::*;
+#[cfg(unix)]
 use std::time::Duration;
 
 #[cfg(unix)]

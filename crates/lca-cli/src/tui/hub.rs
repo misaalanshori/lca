@@ -275,15 +275,13 @@ fn install_row(
         Ok(manifest) => manifest,
         Err(err) => return Err(format!("the artifact failed validation: {err}")),
     };
-    if let Err(stale) = verify_against_row(
+    verify_against_row(
         &manifest,
         row_name,
         row_version,
         row_capabilities,
         lca_registry::Channel::current(),
-    ) {
-        return Err(stale);
-    }
+    )?;
     match registry.install(resolved) {
         Ok(entry) => Ok(format!(
             "installed {row_name} {} ({})",
