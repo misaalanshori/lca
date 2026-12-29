@@ -68,6 +68,22 @@ fetch on its own:
 
 `lca update` replaces the program that runs it, in its own folder, on its own channel, and never edits the `PATH`; it runs the same installer the one-liner does, after fetching the script fresh: `--check` only reports, `--extensions` updates installed extensions, `--models` refreshes catalogs, `--all` does everything, and `--force` reinstalls when current. On Windows it works while `lca` is running: the old `lca.exe` is renamed aside and removed by the next run (gh #729). Windows builds of 0.7.0 and older cannot install this version through `lca update`; run once: `irm https://raw.githubusercontent.com/misaalanshori/lca/main/install.ps1 | iex`.
 
+## Installed extensions and disk use
+
+Installed extensions live under `~/.lca/extensions/<name>/`: the manifest, the
+component named by its digest, and a `compiled/` folder holding the newest
+compiled copy for this computer (keyed by the component's digest and LCA's
+runtime compatibility hash). The copy takes about 3.5 times the component's
+size (the 20 MB browser prototype's copy is 67 MB), is prepared during
+`lca ext install` and `lca ext update`, is ignored and rebuilt when damaged or
+made by another LCA version, is replaced on update, and is removed with
+`lca ext remove`. A component over 5 MB prints one `Preparing ...` line while
+its copy is made; a preparation failure is a warning, not a failed install.
+
+At load the component is checked against the lockfile digest. A changed file
+is skipped with `warning: skipping `NAME`: its file changed after you installed it. Install it again: lca ext install NAME`,
+and `lca ext info NAME` prints `file: changed after install`.
+
 ## Send a prompt
 
 The editor holds one message. `Enter` sends it; `Shift+Enter` inserts

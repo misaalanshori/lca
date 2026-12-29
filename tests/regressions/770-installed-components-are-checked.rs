@@ -13,7 +13,7 @@ abi = "0.7"
 worlds = ["tool"]
 "#;
 
-// Verifies: gh #770 - install a fixture, flip one byte, and reading the
+// Verifies: FR-DIST-10, gh #770 - install a fixture, flip one byte, and reading the
 // component refuses it as a digest mismatch (FR-DIST-10).
 #[test]
 fn a_component_changed_after_install_is_refused() {

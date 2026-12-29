@@ -176,6 +176,7 @@ sequenceDiagram
         alt digest mismatch
             Host-->>Core: refuse, report tampering
         end
+        Host->>Host: load the compiled copy, or compile and save it
         Host->>Host: parse manifest, validate against schema
         Host->>Host: check declared abi against supported window
         alt abi unsupported
@@ -205,7 +206,7 @@ The granted set, not the declared set, governs every call: the host links each c
 
 Native-linked extensions skip everything from the digest check through instantiation. They register directly and carry an unsandboxed label. This is the only path where the capability resolution does not run, and it is reserved for code that ships in the binary.
 
-Resource limits are applied to the store at instantiation: a memory ceiling and a fuel budget per call. Both come from the manifest clamped to host maximums. The production default is 25M fuel per call (gh #236, measured 2026-10-10: a 12 KiB / 32-model Antigravity catalog lists for ~1.5M, a 49 KiB / 128-model one for ~6M, so the default covers ~150 KiB catalogs while every guest call stays bounded). A fuel trap answers the caller with an error, never silently: model listing warns loudly and falls back, and the margin probe pins half the budget against 4x today's catalog.
+Resource limits are applied to the store at instantiation: a memory ceiling and a fuel budget per call. Both come from the manifest clamped to host maximums (512 MiB and 1,000,000,000,000 fuel; gh #769). The production default is 25M fuel per call (gh #236, measured 2026-10-10: a 12 KiB / 32-model Antigravity catalog lists for ~1.5M, a 49 KiB / 128-model one for ~6M, so the default covers ~150 KiB catalogs while every guest call stays bounded). A fuel trap answers the caller with an error, never silently: model listing warns loudly and falls back, and the margin probe pins half the budget against 4x today's catalog. A refused memory growth is reported with its MiB ceiling, not as a plain trap; `on_crash = "restart"` discards the instance and restarts up to three crashes in ten minutes instead of disabling on the first; `cancel_grace_ms` lets a cancelled call finish and keep its instance for up to two seconds; and `exclusive` serialises tool calls on one instance.
 
 A trap during `initialize` disables the extension for the session and does not stop the agent from starting.
 

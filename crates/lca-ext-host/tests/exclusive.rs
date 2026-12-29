@@ -105,7 +105,7 @@ fn wait_in_flight(handle: &WasmExtension) {
     }
 }
 
-// Verifies: gh #769 part 5 - two concurrent calls from two sessions share one
+// Verifies: FR-EXT-14, gh #769 part 5 - two concurrent calls from two sessions share one
 // instance: the answers are `call 1` then `call 2`, never two fresh `call 1`s.
 #[test]
 fn two_calls_share_one_instance_one_after_the_other() {

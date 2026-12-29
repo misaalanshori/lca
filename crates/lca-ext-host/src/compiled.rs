@@ -224,7 +224,7 @@ mod tests {
         }
     }
 
-    // Verifies: gh #770 - a saved copy loads and answers exactly like the
+    // Verifies: FR-EXT-15, gh #770 - a saved copy loads and answers exactly like the
     // original: the same tool list and the same tool answer.
     #[test]
     fn a_saved_copy_loads_and_answers_like_the_original() {

@@ -97,7 +97,7 @@ fn wait_in_flight(handle: &WasmExtension) {
     }
 }
 
-// Verifies: gh #769 part 4 - a guest that returns when its blocking import is
+// Verifies: FR-EXT-13, gh #769 part 4 - a guest that returns when its blocking import is
 // cancelled finishes inside its grace, checks its instance back in, and the
 // next call sees the state it kept (`call 2`).
 #[test]

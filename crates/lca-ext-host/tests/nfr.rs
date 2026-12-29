@@ -64,7 +64,7 @@ fn load() -> (lca_ext_host::WasmExtension, ExtHost) {
     (extension, host)
 }
 
-// Verifies: gh #770 - loading an installed extension from a saved copy does
+// Verifies: FR-EXT-15, gh #770 - loading an installed extension from a saved copy does
 // not compile it again. Counted with `compile_count`, never a stopwatch.
 #[test]
 fn loading_a_saved_copy_does_not_compile() {

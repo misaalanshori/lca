@@ -72,3 +72,23 @@ concurrent execution (turns plus the interface's background workers).
 host-wide accessor is removed. Engine construction is load-time (the
 component compile dominates it); per-engine memory overhead is
 unmeasured and watched by the NFR-6 idle gate.
+
+## Annotation, 2026-12-29 (gh #769)
+
+Four manifest opt-ins extend the host rules without changing the separate
+mechanisms above. A guest whose memory growth is refused is named as out of
+memory through a store-limiter flag (`crash.rs`), not guessed from a trap
+string. `on_crash = "restart"` discards the instance after the cache eviction
+the trap already performs and keeps the extension enabled for two failures in
+ten minutes; the third disables it, so a crash loop stays bounded (FR-EXT-12).
+`cancel_grace_ms` records when the cancel landed on each scope: the epoch bump
+still happens at once, but the store's deadline callback answers
+`Continue(1)` until the grace ends, and one `lca-ext-grace` thread holding a
+`Weak<Inner>` bumps again then; a blocking import still returns as soon as the
+capability engine is cancelled, so a guest that treats that error as stop and
+returns keeps its instance (FR-EXT-13). The default stays zero, so NFR-29's
+50 ms holds for every extension without the key. `exclusive` adds a
+one-permit gate around tool calls so two sessions share one instance instead
+of each getting a fresh one; spec discovery tries the gate and answers from
+the declared specs while a call holds it, and a waiting call ends on Esc
+instead of waiting out the running call (FR-EXT-14). No WIT or ABI change.

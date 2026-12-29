@@ -813,11 +813,17 @@ exactly as above.
 
 A manifest may also carry a `[limits]` table, which is **not** a
 capability and grants nothing: it hints at resource ceilings the host may
-lower. `memory_mb` is mebibytes (1..512, default 64) and `fuel_per_call`
-is the execution budget for one call (1,000..1,000,000,000; the host's
-default when the key is absent is **25,000,000**, `DEFAULT_FUEL_PER_CALL`). The table applies whether or not the
-manifest declares `[capabilities]`. See the authoring guide's "Capabilities
-in practice" for the practical advice.
+lower, up to the host maximums. `memory_mb` is mebibytes (1..512, default
+64) and `fuel_per_call` is the execution budget for one call
+(1,000..1,000,000,000,000; the host's default when the key is absent is
+**25,000,000**, `DEFAULT_FUEL_PER_CALL`). `cancel_grace_ms` (0..2000, default
+0) lets a cancelled call finish for that long and keep its instance.
+`on_crash` is `"disable"` (default) or `"restart"`: restart discards the
+instance and keeps the extension enabled up to three crashes in ten minutes.
+`exclusive = true` (default false) runs at most one tool call of the
+extension at a time so sessions share one instance. The table applies whether
+or not the manifest declares `[capabilities]`. See the authoring guide's
+"Capabilities in practice" for the practical advice.
 
 ## Capabilities deliberately absent from 0.1
 

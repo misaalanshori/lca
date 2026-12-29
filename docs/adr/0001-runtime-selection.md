@@ -43,3 +43,32 @@ Pulley makes the web target simpler than it would otherwise be, but it is not th
 ## Revisit conditions
 
 Phase 0 measurements showing the Cranelift build more than double the size target. A Component Model release in wasmi that covers the worlds in `lca:ext`. A Wasmtime advisory pattern that makes the pinning burden unreasonable. Any of these reopens the choice.
+
+## Annotation, 2026-12-29 (gh #770)
+
+The per-digest precompilation decision is built as written. An installed
+component's bytes are hashed and compared with the lockfile digest before it
+loads (FR-DIST-10); a difference refuses that extension by name and
+`lca ext info` prints `file: changed after install`. The compiled copy lives
+at `<extensions>/<name>/compiled/<key>-<sum>.bin`, where `<key>` is the first
+16 hex digits of SHA-256 over the component's digest, a zero byte, and the
+hash of `Engine::precompile_compatibility_hash` (Wasmtime version, CPU
+features, engine settings including fuel and epochs), and `<sum>` is the
+SHA-256 of the file itself. The file is written through `lca_permissions::replace_private`
+(0600 file and 0700 folder on Unix), replaces older `*.bin` files, and is
+removed with the extension or replaced wholesale on update. `load` maps the
+file with `Component::deserialize_file` on Unix and deserializes the bytes on
+Windows, where a mapped file cannot be replaced while another LCA runs; any
+damage, truncation, or other-engine copy is ignored and compiled again.
+
+Measured on Wasmtime 50.0.5 with a 24-thread desktop: the 20 MB browser
+prototype took 2.9 s to compile (7.0 s with four threads) and 57 ms to load
+from its saved 67 MB copy (16 ms read, 29 ms SHA-256, 11 ms load); producing
+the copy took 43 ms and writing it 38 ms. This is the one `unsafe` exemption
+in `lca-ext-host`: `lib.rs` changes from `forbid(unsafe_code)` to
+`deny(unsafe_code)` and `compiled.rs::deserialize_component` carries
+`#[allow(unsafe_code)]` with a SAFETY note. The hash finds damage, not an
+attacker: someone who can write that folder can already replace the grants
+file or the `lca` program itself. Install and update prepare the copy before
+the first start (with a `Preparing ...` line above 5 MB); a failure is a
+warning, because the next start compiles as before. No WIT or ABI change.

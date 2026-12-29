@@ -481,6 +481,29 @@ shell page sends `referrer-policy: no-referrer`. The MCP sign-in `state` is
 independent of its PKCE verifier, so the visible address carries neither the
 verifier nor anything to derive it from.
 
+## Installed components and compiled copies (gh #770)
+
+Before an installed component is loaded, `InstallTree::component` hashes the
+bytes it read and compares them with the lockfile's recorded digest. A
+changed, damaged, or replaced file is refused with
+`warning: skipping `NAME`: its file changed after you installed it. Install it again: lca ext install NAME`,
+the extension is not registered, and `lca ext info NAME` prints
+`file: changed after install`. A component missing from the folder is still
+the resources-only package shape and is skipped as before.
+
+The compiled copy of each installed extension lives at
+`<extensions>/<name>/compiled/<key>-<sum>.bin`. The key combines the
+component's content digest with Wasmtime's `precompile_compatibility_hash`
+(version, CPU features, engine settings including fuel and epochs), and the
+sum is the SHA-256 of the file itself. It is written through the private-file
+helpers (an owner-only `0600` file in a `0700` folder on Unix, an owner-only
+DACL on Windows), only the newest `*.bin` is kept, an update replaces the
+whole folder and `lca ext remove` removes it. Loading is the one `unsafe`
+exemption in `lca-ext-host` (`Component::deserialize_file` on Unix,
+`Component::deserialize` on Windows); the hash finds damage and a stale or
+foreign-engine copy, not an attacker. Someone who can write that folder can
+already replace the grants file or the `lca` binary itself.
+
 ## Isolation
 
 Strongest practical option first: run the agent itself inside a

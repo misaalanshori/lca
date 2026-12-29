@@ -1743,7 +1743,13 @@ Test the denied path. A user can revoke a grant, and an extension that panics wh
 
 Declare `license = "Apache-2.0"` in `extension.toml`. The licence check (`cargo deny --workspace --all-features check`) covers every crate of the workspace, extensions included, so a GPL dependency fails the gate before a component is published.
 
-A `[limits]` table is optional and independent of `[capabilities]` — a limits-only package still gets it applied. `memory_mb` is **mebibytes** (1..512, default 64) and caps the instance's linear memory; `fuel_per_call` is the execution budget for a single call (1,000..1,000,000,000; the host's default when the key is absent is 25,000,000, `DEFAULT_FUEL_PER_CALL`, measured for a 32-model provider catalog). The host clamps each request to its own maximum, so asking for more is a hint, not an error. The whole table is a resource hint: it never grants anything and never widens what the manifest asked for.
+A `[limits]` table is optional and independent of `[capabilities]` — a limits-only package still gets it applied. `memory_mb` is **mebibytes** (1..512, default 64) and caps the instance's linear memory; `fuel_per_call` is the execution budget for a single call (1,000..1,000,000,000,000; the host's default when the key is absent is 25,000,000, `DEFAULT_FUEL_PER_CALL`, measured for a 32-model provider catalog). The host clamps each request to its own maximum, so asking for more is a hint, not an error. The whole table is a resource hint: it never grants anything and never widens what the manifest asked for.
+
+The other three keys opt in to state-preserving behaviour:
+
+- `cancel_grace_ms` (0..2000, default 0) lets a cancelled call finish for that long before it is interrupted. A blocking import still returns as soon as the turn is cancelled, so a guest that sets this key must treat that error as "stop now" and return; the instance is then kept. A guest that never returns is stopped when the grace ends, and a call that inherits a cancel at its start gets no grace. Zero keeps the 50 ms cancellation rule (NFR-29).
+- `on_crash` is `"disable"` (the default) or `"restart"`. With `"restart"`, a trap or a memory-limit failure discards the instance and reports what happened (including the MiB ceiling for an out-of-memory failure) while keeping the extension enabled; the third such failure within ten minutes disables it. Fuel exhaustion and cancellation never count as crashes. State in the old instance is gone after a crash either way.
+- `exclusive = true` (default false) runs at most one tool call of the extension at a time, so two sessions share one instance one after the other instead of each getting a fresh one. A waiting call still ends on Esc. While a call runs, the tool list is answered from the specs already declared, so the interface does not wait for a page load.
 
 ## Testing
 
@@ -1784,6 +1790,8 @@ install often fixes it: `lca ext install word-count`.
 ```
 
 The crash is classified from `wasmtime::Trap`'s own variant, never by reading the message text, and the runtime's words are not shown: a trap payload can carry a memory address, a module path or one of your constants, and that is not something a user needs in their scrollback. The raw text is kept for `LCA_DEBUG` and the session record.
+
+With `on_crash = "restart"`, the first two crashes in ten minutes discard the instance and answer that it was restarted (naming the MiB ceiling for an out-of-memory failure), leaving the extension enabled for the next call; the third disables it with the ordinary message. Fuel exhaustion and cancellation do not disable anything either way.
 
 Two consequences for you as an author:
 

@@ -80,7 +80,7 @@ fn call_number(content: &str) -> u64 {
         .unwrap_or_else(|_| panic!("not a call count: {content}"))
 }
 
-// Verifies: gh #769 part 2 + 3 - a guest over its 64 MiB ceiling is named
+// Verifies: FR-EXT-12, gh #769 part 2 + 3 - a guest over its 64 MiB ceiling is named
 // with the MiB count, restarted, and the next call works on a fresh instance.
 #[test]
 fn a_guest_that_runs_out_of_memory_is_named_and_restarted() {

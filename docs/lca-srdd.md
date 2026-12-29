@@ -398,9 +398,13 @@ FR-EXT-2. WHEN the agent starts, the agent SHALL instantiate each enabled extens
 
 FR-EXT-3. IF an extension traps during a call, THEN the agent SHALL disable that extension for the session, report the failure, and continue.
 
+Annotation, 2026-12-29 (gh #769): unless the manifest sets `on_crash = "restart"` (FR-EXT-12), a trap disables the extension as above.
+
 FR-EXT-4. IF an extension exceeds its fuel budget during a call, THEN the agent SHALL cancel the call and return an error to the caller.
 
 FR-EXT-5. IF an extension exceeds its memory limit, THEN the agent SHALL stop the instance and disable the extension for the session.
+
+Annotation, 2026-12-29 (gh #769): unless the manifest sets `on_crash = "restart"` (FR-EXT-12), a memory-limit failure disables the extension as above; the failure names the MiB ceiling rather than reporting a plain trap.
 
 FR-EXT-6. WHERE an extension is compiled into the binary, the agent SHALL register it through the same dispatch interface as a WASM extension.
 
@@ -413,6 +417,14 @@ FR-EXT-9. WHEN the user inspects an extension, the agent SHALL show the denial c
 FR-EXT-10. IF an extension log message exceeds the configured limit, THEN the host SHALL truncate it before writing it to diagnostic output.
 
 FR-EXT-11. IF an extension registers a tool or command name that collides with a built-in name or with a name an already-enabled extension registered, THEN the agent SHALL keep the earlier or built-in registration, disable the later one for the session, and report the collision.
+
+FR-EXT-12. WHERE a manifest sets `on_crash = "restart"`, IF the extension traps or exceeds its memory limit, THEN the agent SHALL discard the instance, report it, and keep the extension enabled, and SHALL disable it on the third such failure within ten minutes.
+
+FR-EXT-13. WHERE a manifest sets `cancel_grace_ms`, WHEN a turn is cancelled, the agent SHALL let a running call of that extension finish for that long, at most two seconds, before it interrupts the call.
+
+FR-EXT-14. WHERE a manifest sets `exclusive`, the agent SHALL run at most one tool call of that extension at a time.
+
+FR-EXT-15. The agent SHALL keep a compiled copy of each installed extension, keyed by the component's digest and the runtime's compatibility hash, and SHALL compile again when no valid copy exists.
 
 ### Capabilities and permissions
 
@@ -611,6 +623,8 @@ FR-DIST-7. WHEN the user runs the update command, the agent SHALL resolve the ex
 FR-DIST-8. The agent SHALL load an installed extension by its recorded digest and SHALL NOT resolve a moving tag at ordinary load time.
 
 FR-DIST-9. The agent SHALL fetch an extension from a plain HTTPS-hosted archive as an alternative to an OCI reference, applying the same digest verification and consent flow as an OCI-sourced install.
+
+FR-DIST-10. WHEN the agent loads an installed extension, the agent SHALL compare the component with its recorded digest and SHALL refuse a component that differs.
 
 ### Installers
 

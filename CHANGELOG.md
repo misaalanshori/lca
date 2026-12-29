@@ -7,6 +7,38 @@ Dates are UTC.
 ## [Unreleased]
 
 ### Added
+- **Extension host manifest controls** (gh #769 parts 2–5): a refused memory
+  growth is reported with its MiB ceiling rather than a plain trap;
+  `on_crash = "restart"` discards the instance and keeps the extension enabled
+  up to three crashes in ten minutes; `cancel_grace_ms` lets a cancelled call
+  finish and keep its state before the grace-end interrupt; `exclusive` runs
+  one tool call at a time on one instance while spec discovery answers from
+  declared specs. Limits now reach the manifest's ceiling (512 MiB, 1e12
+  fuel). Pinned by `a_guest_that_runs_out_of_memory_is_named_and_restarted`,
+  `the_third_crash_in_ten_minutes_disables_the_extension`,
+  `without_the_key_one_crash_disables_as_before`,
+  `a_guest_that_returns_in_time_keeps_its_state`,
+  `a_guest_that_does_not_return_is_stopped_after_the_grace`,
+  `two_calls_share_one_instance_one_after_the_other`,
+  `the_tool_list_is_answered_while_a_call_runs`, and
+  `an_extension_gets_the_limits_its_manifest_asks_for`; docs
+  `docs/extension-authoring.md`, `docs/capabilities.md`, ADR-0014 addendum.
+- **Installed extensions load a compiled copy once per digest** (gh #770):
+  `<extensions>/<name>/compiled/<key>-<sum>.bin` is prepared at install and
+  update, loaded without recompiling, ignored and replaced when damaged or
+  built by another engine, and removed with the extension. The installed
+  component is checked against the lockfile digest at load: a changed file is
+  refused with `warning: skipping ...` and `lca ext info` prints
+  `file: changed after install`. Pinned by
+  `a_component_changed_after_install_is_refused`,
+  `an_install_prepares_the_extension_before_the_first_start`,
+  `ext_info_names_a_component_changed_after_install`,
+  `a_saved_copy_loads_and_answers_like_the_original`,
+  `a_damaged_copy_is_ignored_and_replaced`,
+  `a_copy_for_other_engine_settings_is_not_found`,
+  `saving_keeps_only_the_newest_copy`, and
+  `loading_a_saved_copy_does_not_compile`; docs `docs/security.md`,
+  `docs/usage.md`, ADR-0001 addendum.
 - **MCP servers that speak only revision 2026-07-28 connect** (gh #767): the
   bridge probes with `server/discover` only after `initialize` is refused, sends
   the three `_meta` keys plus matching `MCP-Protocol-Version`/`Mcp-Method`/
