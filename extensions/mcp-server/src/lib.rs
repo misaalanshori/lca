@@ -121,7 +121,7 @@ pub trait Session: Send {
 
     /// List the server's tools, reading every page (gh #734).
     fn list_tools(&mut self) -> Result<Vec<McpTool>, String> {
-        let pages = lca_protocol::mcp::read_pages(|cursor| {
+        let pages = lca_protocol::mcp::read_pages(true, |cursor| {
             let mut params = json!({});
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();

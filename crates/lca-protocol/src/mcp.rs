@@ -59,6 +59,7 @@ pub struct Pages {
 /// first page. An error on the first page is the error of the whole list; an
 /// error on a later page keeps what was read and names the page in `cut`.
 pub fn read_pages(
+    empty_ends: bool,
     mut page: impl FnMut(Option<&str>) -> Result<serde_json::Value, String>,
 ) -> Result<Pages, String> {
     let mut pages = Vec::new();
@@ -80,7 +81,7 @@ pub fn read_pages(
         let next = result
             .get("nextCursor")
             .and_then(|cursor| cursor.as_str())
-            .filter(|cursor| !cursor.is_empty())
+            .filter(|cursor| !empty_ends || !cursor.is_empty())
             .map(str::to_string);
         pages.push(result);
         let Some(next) = next else {
@@ -579,7 +580,7 @@ mod tests {
     #[test]
     fn a_failed_later_page_keeps_the_earlier_ones() {
         let long = "e".repeat(400);
-        let pages = read_pages(|cursor| match cursor {
+        let pages = read_pages(true, |cursor| match cursor {
             None => Ok(serde_json::json!({"items": [1], "nextCursor": "next"})),
             Some("next") => Err(long.clone()),
             Some(_) => panic!("only one next page should be asked for"),
@@ -593,7 +594,7 @@ mod tests {
         assert!(cut.starts_with("page 2 failed: "), "{cut}");
         let detail = cut.trim_start_matches("page 2 failed: ");
         assert_eq!(detail.chars().count(), 200, "{cut}");
-        let first = read_pages(|_| Err("first failed".to_string())).expect_err("first error");
+        let first = read_pages(true, |_| Err("first failed".to_string())).expect_err("first error");
         assert_eq!(first, "first failed");
     }
 
@@ -601,7 +602,7 @@ mod tests {
     #[test]
     fn fifty_pages_are_the_limit() {
         let mut calls = 0usize;
-        let pages = read_pages(|_cursor| {
+        let pages = read_pages(true, |_cursor| {
             calls += 1;
             Ok(serde_json::json!({
                 "items": [calls],
@@ -613,8 +614,10 @@ mod tests {
         assert_eq!(calls, 50, "page 51 is never requested");
         assert_eq!(pages.cut.as_deref(), Some("stopped after 50 pages"));
 
-        let repeated = read_pages(|_| Ok(serde_json::json!({"items": [], "nextCursor": "same"})))
-            .expect("a repeating cursor is a cut");
+        let repeated = read_pages(true, |_| {
+            Ok(serde_json::json!({"items": [], "nextCursor": "same"}))
+        })
+        .expect("a repeating cursor is a cut");
         assert_eq!(repeated.pages.len(), 2);
         assert_eq!(
             repeated.cut.as_deref(),

@@ -35,6 +35,7 @@
 mod cancel;
 pub mod cli;
 pub mod config;
+mod era;
 
 /// The crate's error, so a caller can tell a config refusal from a missing
 /// server from an auth-required state without substring-matching prose

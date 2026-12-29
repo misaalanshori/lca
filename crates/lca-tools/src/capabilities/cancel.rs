@@ -41,6 +41,7 @@ impl Capabilities {
     /// cancellation, which aborts the in-flight request.
     pub(super) fn drive_cancellable<F: std::future::Future>(
         &self,
+        stop: Option<&crate::CancelFlag>,
         future: F,
     ) -> Result<F::Output, CapabilityError> {
         // Gh #627: **the cancel that matters is the one that lands while this
@@ -58,6 +59,14 @@ impl Capabilities {
                 () = wait_cancelled_since(&generation, &notify, seen) => {
                     Err(CapabilityError::Io("request cancelled by the user".into()))
                 }
+                () = async {
+                    match stop {
+                        Some(stop) => stop.wait_cancelled().await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    Err(CapabilityError::Io("request stopped".into()))
+                }
                 output = future => Ok(output),
             }
         })
@@ -72,7 +81,7 @@ impl Capabilities {
         &self,
         future: F,
     ) -> Result<F::Output, CapabilityError> {
-        self.drive_cancellable(future)
+        self.drive_cancellable(None, future)
     }
 
     /// Signal that this extension's in-flight work is cancelled. Blocking

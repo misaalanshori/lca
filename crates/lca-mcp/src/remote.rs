@@ -1117,7 +1117,7 @@ impl HttpSession {
         &mut self,
     ) -> Result<(Vec<crate::McpResourceTemplate>, Option<String>), String> {
         let mut first = true;
-        let pages = crate::wire::read_pages(|cursor| {
+        let pages = crate::wire::read_pages(true, |cursor| {
             let mut params = serde_json::json!({});
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();
@@ -1157,7 +1157,7 @@ impl HttpSession {
         &mut self,
         server: &str,
     ) -> Result<(Vec<crate::ServerTool>, Option<String>), String> {
-        let pages = crate::wire::read_pages(|cursor| {
+        let pages = crate::wire::read_pages(true, |cursor| {
             let mut params = serde_json::json!({});
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();

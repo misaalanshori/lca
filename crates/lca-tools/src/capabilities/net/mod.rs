@@ -47,26 +47,31 @@ fn is_local_name(host: &str) -> bool {
 /// deadline is by definition one that bounds its work and therefore one whose
 /// ask a human is expected to answer.
 #[derive(Clone, Copy, Default)]
-struct Ask {
+struct Ask<'a> {
     /// Whether an ungranted host may be offered for consent.
     may_ask: bool,
     /// When the caller gives up asking (gh #634).
     deadline: Option<std::time::Instant>,
+    /// A per-request stop flag: when it fires the in-flight exchange is
+    /// dropped, closing the connection (gh #767).
+    stop: Option<&'a crate::CancelFlag>,
 }
 
-impl Ask {
+impl Ask<'static> {
     /// Never ask: a provider probe or a retry after an approval, where a second
     /// modal cannot fix the refusal it just got.
-    const DENY: Ask = Ask {
+    const DENY: Ask<'static> = Ask {
         may_ask: false,
         deadline: None,
+        stop: None,
     };
 
     /// A user-initiated call, with an optional deadline.
-    fn asking(deadline: Option<std::time::Instant>) -> Ask {
+    fn asking(deadline: Option<std::time::Instant>) -> Ask<'static> {
         Ask {
             may_ask: true,
             deadline,
+            stop: None,
         }
     }
 }
@@ -96,6 +101,23 @@ impl Capabilities {
         body: Option<&[u8]>,
     ) -> Result<u32, CapabilityError> {
         self.net_request_once(method, url, headers, body, Ask::DENY, None)
+    }
+
+    /// [`Self::net_request`] with a stop flag: cancelling it drops the
+    /// in-flight exchange, which closes the HTTP/1.1 connection (gh #767).
+    pub fn net_request_until(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+        stop: &crate::CancelFlag,
+    ) -> Result<u32, CapabilityError> {
+        let ask = Ask {
+            stop: Some(stop),
+            ..Ask::DENY
+        };
+        self.net_request_once(method, url, headers, body, ask, None)
     }
 
     /// Reach one host **for one OAuth flow only** (gh #418 Phase D, gh #632).
@@ -248,7 +270,7 @@ impl Capabilities {
         url: &str,
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
-        ask: Ask,
+        ask: Ask<'_>,
         flow: Option<FlowId>,
     ) -> Result<u32, CapabilityError> {
         self.net_request_with(method, url, headers, body, ask, flow, None)
@@ -265,7 +287,7 @@ impl Capabilities {
         url: &str,
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
-        ask: Ask,
+        ask: Ask<'_>,
         flow: Option<FlowId>,
         approved: Option<&lca_permissions::NetPattern>,
     ) -> Result<u32, CapabilityError> {
@@ -385,7 +407,7 @@ impl Capabilities {
                 // Connect to the address just checked, not a fresh lookup.
                 self.pin(&host, &addrs);
             }
-            return self.http_exchange(method, url, headers, body);
+            return self.http_exchange(method, url, headers, body, ask.stop);
         }
 
         // Tier2: local network.
@@ -407,7 +429,7 @@ impl Capabilities {
             "net-local"
         };
         if self.grants.net_local.iter().any(|p| p.matches_name(&host)) {
-            return self.http_exchange(method, url, headers, body);
+            return self.http_exchange(method, url, headers, body, ask.stop);
         }
         if let Ok(ip) = host.parse::<IpAddr>() {
             let ip = normalize_ip(ip);
@@ -418,7 +440,7 @@ impl Capabilities {
                     // only, exactly like tier1's ad hoc local rule.
                     && adhoc.iter().any(|p| p.matches_host(&host)))
             {
-                return self.http_exchange(method, url, headers, body);
+                return self.http_exchange(method, url, headers, body, ask.stop);
             }
             // Gh #302: consent covers an ungranted local target too -
             // it is the same "nothing covers this" case as tier 1's tail,
@@ -466,7 +488,7 @@ impl Capabilities {
                     .all(|addr| self.grants.net_local.iter().any(|p| p.matches_ip(*addr)))
             {
                 self.pin(&host, &addrs);
-                return self.http_exchange(method, url, headers, body);
+                return self.http_exchange(method, url, headers, body, ask.stop);
             }
             return Err(self.refused(
                 capability,
@@ -514,7 +536,7 @@ impl Capabilities {
         &self,
         host: &str,
         port: u16,
-        ask: Ask,
+        ask: Ask<'_>,
     ) -> Option<lca_permissions::NetPattern> {
         // Gh #634: a call that has already given up asks nothing. Without this
         // check an abandoned worker could still raise a modal **after** its
@@ -623,6 +645,7 @@ impl Capabilities {
         url: &str,
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
+        stop: Option<&crate::CancelFlag>,
     ) -> Result<u32, CapabilityError> {
         log_http_request(method, url, headers, body);
         let started = std::time::Instant::now();
@@ -661,7 +684,7 @@ impl Capabilities {
         // future has no deadline of its own), which is a capability an
         // extension can be wedged on. The body keeps its own, longer clock.
         let deadline = self.http_header_timeout();
-        let response = match self.drive_cancellable(async {
+        let response = match self.drive_cancellable(stop, async {
             tokio::time::timeout(deadline, self.client.request(request)).await
         }) {
             Ok(Ok(Ok(response))) => response,

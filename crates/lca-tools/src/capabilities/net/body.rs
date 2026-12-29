@@ -46,6 +46,26 @@ impl Capabilities {
         handle: u32,
         max: usize,
     ) -> Result<Option<Vec<u8>>, CapabilityError> {
+        self.net_read_body_inner(handle, max, None)
+    }
+
+    /// [`Self::net_read_body`] with a stop flag: cancelling it drops the
+    /// in-flight frame wait, closing the connection (gh #767).
+    pub fn net_read_body_until(
+        &self,
+        handle: u32,
+        max: usize,
+        stop: &crate::CancelFlag,
+    ) -> Result<Option<Vec<u8>>, CapabilityError> {
+        self.net_read_body_inner(handle, max, Some(stop))
+    }
+
+    fn net_read_body_inner(
+        &self,
+        handle: u32,
+        max: usize,
+        stop: Option<&crate::CancelFlag>,
+    ) -> Result<Option<Vec<u8>>, CapabilityError> {
         use http_body_util::BodyExt as _;
         let max = max.max(1);
         let Some(mut checkout) = ResponseCheckout::take(&self.handles, handle)? else {
@@ -68,7 +88,7 @@ impl Capabilities {
                 };
                 // The timeout is constructed where it is polled: inside
                 // the runtime `drive` establishes, never before it.
-                let pulled = self.drive_cancellable(async {
+                let pulled = self.drive_cancellable(stop, async {
                     tokio::time::timeout(deadline, body.frame()).await
                 });
                 match pulled {

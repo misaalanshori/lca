@@ -471,7 +471,7 @@ impl<T: Stdio + 'static> Session<T> {
     /// reads as no templates, never an error; gh #291, gh #734).
     pub fn resource_templates(&self) -> Result<(Vec<McpResourceTemplate>, Option<String>), String> {
         let mut first = true;
-        let pages = crate::wire::read_pages(|cursor| {
+        let pages = crate::wire::read_pages(true, |cursor| {
             let mut params = serde_json::json!({});
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();
@@ -505,7 +505,7 @@ impl<T: Stdio + 'static> Session<T> {
 
     /// List the server's tools, reading every page (gh #734).
     pub fn tools(&self, server: &str) -> Result<(Vec<ServerTool>, Option<String>), String> {
-        let pages = crate::wire::read_pages(|cursor| {
+        let pages = crate::wire::read_pages(true, |cursor| {
             let mut params = serde_json::json!({});
             if let Some(cursor) = cursor {
                 params["cursor"] = cursor.into();
